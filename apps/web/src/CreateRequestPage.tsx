@@ -33,15 +33,23 @@ export function CreateRequestPage(): React.JSX.Element {
   const [recommendationReason, setRecommendationReason] = useState("");
   const [requestedDecision, setRequestedDecision] = useState("");
   const [expectedBenefit, setExpectedBenefit] = useState("");
+  const [locationsError, setLocationsError] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
     if (!auth.token) return;
-    void listLocations(auth.token).then((items) => {
-      setLocations(items);
-      setLocationId((current) => current || items[0]?.id || "");
-    });
+    setLocationsError("");
+    void listLocations(auth.token)
+      .then((items) => {
+        setLocations(items);
+        setLocationId((current) => current || items[0]?.id || "");
+      })
+      .catch((caught) => {
+        setLocationsError(
+          caught instanceof Error ? caught.message : "Locațiile nu au putut fi încărcate.",
+        );
+      });
   }, [auth.token]);
 
   useEffect(() => {
@@ -110,6 +118,7 @@ export function CreateRequestPage(): React.JSX.Element {
         <label>
           Locația
           <select onChange={(event) => setLocationId(event.target.value)} value={locationId}>
+            {locations.length === 0 ? <option value="">Nicio locație disponibilă</option> : null}
             {locations.map((location) => (
               <option key={location.id} value={location.id}>
                 {location.name}
@@ -117,6 +126,7 @@ export function CreateRequestPage(): React.JSX.Element {
             ))}
           </select>
         </label>
+        {locationsError ? <p className="error">{locationsError}</p> : null}
         {kind === "PROBLEM_REPORT" ? (
           <>
             <label>

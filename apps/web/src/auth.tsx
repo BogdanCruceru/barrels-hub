@@ -1,6 +1,13 @@
 import type { AuthPrincipal, LoginInput } from "@barrels/contracts";
-import { createContext, type PropsWithChildren, useContext, useMemo, useState } from "react";
-import { login as apiLogin } from "./api";
+import {
+  createContext,
+  type PropsWithChildren,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
+import { getMe, login as apiLogin, unauthorizedEvent } from "./api";
 
 interface AuthContextValue {
   login(input: LoginInput): Promise<void>;
@@ -20,6 +27,30 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
     const stored = localStorage.getItem(principalKey);
     return stored ? (JSON.parse(stored) as AuthPrincipal) : null;
   });
+
+  useEffect(() => {
+    function clearExpiredSession(): void {
+      localStorage.removeItem(tokenKey);
+      localStorage.removeItem(principalKey);
+      setPrincipal(null);
+      setToken(null);
+    }
+
+    window.addEventListener(unauthorizedEvent, clearExpiredSession);
+
+    if (token) {
+      void getMe(token)
+        .then((currentPrincipal) => {
+          localStorage.setItem(principalKey, JSON.stringify(currentPrincipal));
+          setPrincipal(currentPrincipal);
+        })
+        .catch(() => {
+          // Răspunsurile 401 sunt tratate central prin unauthorizedEvent.
+        });
+    }
+
+    return () => window.removeEventListener(unauthorizedEvent, clearExpiredSession);
+  }, [token]);
 
   const value = useMemo<AuthContextValue>(
     () => ({

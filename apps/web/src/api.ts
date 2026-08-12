@@ -21,6 +21,7 @@ import type {
 } from "@barrels/contracts";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
+export const unauthorizedEvent = "barrels:unauthorized";
 
 export interface LocationDto {
   id: string;
@@ -31,6 +32,9 @@ export interface LocationDto {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${apiUrl}${path}`, options);
   if (!response.ok) {
+    if (response.status === 401) {
+      window.dispatchEvent(new Event(unauthorizedEvent));
+    }
     const error = await response.json().catch(() => ({ message: "Cererea a eșuat." }));
     const fieldMessages = error.fields
       ? Object.values(error.fields as Record<string, string[]>)
