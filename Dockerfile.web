@@ -22,3 +22,6 @@ FROM caddy:2.10-alpine
 
 COPY Caddyfile /etc/caddy/Caddyfile
 COPY --from=build /app/apps/web/dist /usr/share/caddy
+
+ENTRYPOINT ["caddy"]
+CMD ["run", "--config", "/etc/caddy/Caddyfile", "--adapter", "caddyfile"]
