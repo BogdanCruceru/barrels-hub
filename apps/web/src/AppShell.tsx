@@ -7,6 +7,7 @@ import { useAuth } from "./auth";
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
   const location = useLocation();
+  const isAdminPage = location.pathname.startsWith("/admin");
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
@@ -40,19 +41,19 @@ export function AppShell(): React.JSX.Element {
         </div>
         <div className="topbar-actions">
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
-            <NavLink className="ghost admin-link" to="/admin/users">
-              Administrare
+            <NavLink className="ghost admin-link" to={isAdminPage ? "/" : "/admin/users"}>
+              {isAdminPage ? "Înapoi acasă" : "Administrare"}
             </NavLink>
           ) : null}
           <button className="ghost" onClick={auth.logout} type="button">
-            Ieșire
+            Deconectează-te
           </button>
         </div>
       </header>
       <main className="content">
         <Outlet />
       </main>
-      <nav className="bottom-nav" aria-label="Navigație principală">
+      {!isAdminPage ? <nav className="bottom-nav" aria-label="Navigație principală">
         <NavLink to="/">Acasă</NavLink>
         <NavLink to="/new">Creează</NavLink>
         <NavLink to="/requests">Cereri</NavLink>
@@ -66,7 +67,7 @@ export function AppShell(): React.JSX.Element {
             <span className="notification-badge">{notificationSummary.unread}</span>
           ) : null}
         </NavLink>
-      </nav>
+      </nav> : null}
     </div>
   );
 }
