@@ -694,6 +694,12 @@ export class WorkRequestsService {
       payload: { assigneeId: assignee.id, requestId: request.id, taskCode: task.code },
       type: "task.assigned",
     });
+    await this.pushNotifications.notifyUser(assignee.id, {
+      body: `Ai primit un task nou: ${task.title}. Deschide Barrels Hub pentru detalii.`,
+      tag: `task-assigned-${task.id}`,
+      title: `Task atribuit · ${task.code}`,
+      url: "/tasks",
+    });
     return saved;
   }
 

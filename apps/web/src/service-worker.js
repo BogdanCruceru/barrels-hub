@@ -37,7 +37,9 @@ self.addEventListener("notificationclick", (event) => {
   event.waitUntil(
     self.clients.matchAll({ includeUncontrolled: true, type: "window" }).then((windows) => {
       const matchingWindow = windows.find((client) => client.url.startsWith(self.location.origin));
-      return matchingWindow ? matchingWindow.focus() : self.clients.openWindow(targetUrl);
+      return matchingWindow
+        ? matchingWindow.navigate(targetUrl).then(() => matchingWindow.focus())
+        : self.clients.openWindow(targetUrl);
     }),
   );
 });

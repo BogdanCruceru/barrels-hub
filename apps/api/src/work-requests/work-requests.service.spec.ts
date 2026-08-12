@@ -21,6 +21,7 @@ function createService(): {
   const outbox = new OutboxService();
   const pushNotifications = {
     notifyLocationManagers: async (): Promise<void> => undefined,
+    notifyUser: async (): Promise<void> => undefined,
   } as unknown as PushNotificationsService;
   return {
     audit,

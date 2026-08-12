@@ -77,6 +77,12 @@ export class PushNotificationsService {
     await Promise.all(subscriptions.map((subscription) => this.send(subscription, payload)));
   }
 
+  async notifyUser(userId: string, payload: PushPayload): Promise<void> {
+    if (!this.configured) return;
+    const subscriptions = await this.repository.listForUsers([userId]);
+    await Promise.all(subscriptions.map((subscription) => this.send(subscription, payload)));
+  }
+
   private get configured(): boolean {
     return Boolean(this.publicKey && this.privateKey);
   }

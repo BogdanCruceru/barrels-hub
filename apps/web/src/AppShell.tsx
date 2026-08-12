@@ -34,14 +34,15 @@ export function AppShell(): React.JSX.Element {
         ]);
         setTaskSummary(nextTaskSummary);
         setNotificationSummary(nextNotificationSummary);
-        void updateAppBadge(nextNotificationSummary.unread);
+        const unreadTotal = nextTaskSummary.unread + nextNotificationSummary.unread;
+        void updateAppBadge(unreadTotal);
 
         const previousUnread = lastUnreadNotificationCount.current;
-        lastUnreadNotificationCount.current = nextNotificationSummary.unread;
-        if (previousUnread !== null && nextNotificationSummary.unread > previousUnread) {
+        lastUnreadNotificationCount.current = unreadTotal;
+        if (previousUnread !== null && unreadTotal > previousUnread) {
           void notifyAboutNewItems(
-            nextNotificationSummary.unread - previousUnread,
-            nextNotificationSummary.unread,
+            unreadTotal - previousUnread,
+            unreadTotal,
           );
         }
       } catch {
