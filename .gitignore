@@ -1,0 +1,13 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+.env
+.env.*
+!.env.example
+.pnpm-store/
+*.log
+.DS_Store
+apps/web/public/sw.js
+apps/web/public/workbox-*.js
+data/

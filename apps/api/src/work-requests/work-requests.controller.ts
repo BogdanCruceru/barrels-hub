@@ -1,0 +1,120 @@
+import type {
+  AuthPrincipal,
+  DirectoryUserDto,
+  ManagerNotificationDto,
+  ManagerNotificationSummaryDto,
+  TaskDto,
+  TaskSummaryDto,
+  WorkRequestDto,
+} from "@barrels/contracts";
+import { Body, Controller, Get, Headers, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { JwtAuthGuard } from "../auth/auth.guard";
+import { CurrentPrincipal } from "../auth/current-principal.decorator";
+import { WorkRequestsService } from "./work-requests.service";
+
+@Controller("requests")
+@UseGuards(JwtAuthGuard)
+export class WorkRequestsController {
+  constructor(private readonly requests: WorkRequestsService) {}
+
+  @Post()
+  create(
+    @Body() input: unknown,
+    @Headers("idempotency-key") idempotencyKey: string | undefined,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    return this.requests.create(input, idempotencyKey, principal);
+  }
+
+  @Get()
+  list(@CurrentPrincipal() principal: AuthPrincipal): Promise<WorkRequestDto[]> {
+    return this.requests.list(principal);
+  }
+
+  @Get("inbox")
+  inbox(@CurrentPrincipal() principal: AuthPrincipal): Promise<WorkRequestDto[]> {
+    return this.requests.listInbox(principal);
+  }
+
+  @Get("assignees")
+  assignees(
+    @Query("locationId") locationId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<DirectoryUserDto[]> {
+    return this.requests.listAssignableUsers(locationId, principal);
+  }
+
+  @Get("tasks")
+  tasks(@CurrentPrincipal() principal: AuthPrincipal): Promise<TaskDto[]> {
+    return this.requests.listTasks(principal);
+  }
+
+  @Get("task-summary")
+  taskSummary(@CurrentPrincipal() principal: AuthPrincipal): Promise<TaskSummaryDto> {
+    return this.requests.getTaskSummary(principal);
+  }
+
+  @Post("tasks/:taskId/transition")
+  transitionTask(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    return this.requests.transitionTask(taskId, input, principal);
+  }
+
+  @Post("tasks/:taskId/verification")
+  verifyTaskResolution(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    return this.requests.verifyTaskResolution(taskId, input, principal);
+  }
+
+  @Get("notifications")
+  notifications(@CurrentPrincipal() principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
+    return this.requests.listManagerNotifications(principal);
+  }
+
+  @Get("notification-summary")
+  notificationSummary(
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<ManagerNotificationSummaryDto> {
+    return this.requests.getManagerNotificationSummary(principal);
+  }
+
+  @Post("notifications/:notificationId/read")
+  markNotificationRead(
+    @Param("notificationId") notificationId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<ManagerNotificationDto> {
+    return this.requests.markManagerNotificationRead(notificationId, principal);
+  }
+
+  @Post(":id/assign")
+  assign(
+    @Param("id") id: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    return this.requests.assignDirectly(id, input, principal);
+  }
+
+  @Post(":id/assignment-decision")
+  decideAssignment(
+    @Param("id") id: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    return this.requests.decideAssignment(id, input, principal);
+  }
+
+  @Get(":id")
+  get(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    return this.requests.get(id, principal);
+  }
+}

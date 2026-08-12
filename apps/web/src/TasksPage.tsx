@@ -1,0 +1,222 @@
+import type { TaskDto, TaskStatus, TaskTransitionInput } from "@barrels/contracts";
+import { useEffect, useState } from "react";
+import { listTasks, transitionTask } from "./api";
+import { useAuth } from "./auth";
+
+const statusLabels: Record<TaskStatus, string> = {
+  ACKNOWLEDGED: "Preluat",
+  ASSIGNED: "Așteaptă preluarea",
+  BLOCKED: "Blocat",
+  IN_PROGRESS: "În lucru",
+  RESOLVED: "Rezolvat",
+};
+
+interface TaskActionsProps {
+  onUpdated(task: TaskDto): void;
+  task: TaskDto;
+  token: string;
+}
+
+function TaskActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+  const [blockReason, setBlockReason] = useState("");
+  const [resolutionNotes, setResolutionNotes] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function perform(input: TaskTransitionInput): Promise<void> {
+    setError("");
+    setPending(true);
+    try {
+      const updated = await transitionTask(token, task.id, input);
+      onUpdated(updated);
+      window.dispatchEvent(new Event("barrels:tasks-changed"));
+      setBlockReason("");
+      setResolutionNotes("");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Acțiunea nu a putut fi salvată.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="task-actions">
+      {task.status === "ASSIGNED" ? (
+        <button
+          className="primary"
+          disabled={pending}
+          onClick={() => void perform({ action: "ACKNOWLEDGE" })}
+          type="button"
+        >
+          Confirmă preluarea
+        </button>
+      ) : null}
+
+      {task.status === "ACKNOWLEDGED" ? (
+        <button
+          className="primary"
+          disabled={pending}
+          onClick={() => void perform({ action: "START" })}
+          type="button"
+        >
+          Începe lucrul
+        </button>
+      ) : null}
+
+      {task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS" ? (
+        <div className="task-action-section">
+          <label>
+            Motivul blocajului
+            <textarea
+              onChange={(event) => setBlockReason(event.target.value)}
+              placeholder="Exemplu: aștept o piesă sau accesul furnizorului"
+              rows={2}
+              value={blockReason}
+            />
+          </label>
+          <button
+            className="secondary compact"
+            disabled={pending || !blockReason.trim()}
+            onClick={() => void perform({ action: "BLOCK", note: blockReason })}
+            type="button"
+          >
+            Raportează blocaj
+          </button>
+        </div>
+      ) : null}
+
+      {task.status === "BLOCKED" ? (
+        <div className="task-action-section">
+          <button
+            className="primary compact"
+            disabled={pending}
+            onClick={() => void perform({ action: "RESUME" })}
+            type="button"
+          >
+            Reia lucrul
+          </button>
+        </div>
+      ) : null}
+
+      {task.status === "IN_PROGRESS" ? (
+        <div className="task-action-section resolution-section">
+          <label>
+            Cum ai rezolvat problema?
+            <textarea
+              onChange={(event) => setResolutionNotes(event.target.value)}
+              placeholder="Descrie intervenția și verificarea efectuată"
+              rows={3}
+              value={resolutionNotes}
+            />
+          </label>
+          <button
+            className="primary compact"
+            disabled={pending || !resolutionNotes.trim()}
+            onClick={() => void perform({ action: "RESOLVE", note: resolutionNotes })}
+            type="button"
+          >
+            Marchează rezolvat
+          </button>
+        </div>
+      ) : null}
+
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
+export function TasksPage(): React.JSX.Element {
+  const auth = useAuth();
+  const [items, setItems] = useState<TaskDto[]>([]);
+  const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (!auth.token || !auth.principal) return;
+    const token = auth.token;
+    const userId = auth.principal.userId;
+    void listTasks(token)
+      .then(async (tasks) => {
+        const unseen = tasks.filter((task) => task.assigneeId === userId && !task.seenAt);
+        setNewTaskIds(new Set(unseen.map((task) => task.id)));
+        const markedById = new Map(
+          await Promise.all(
+            unseen.map(
+              async (task) =>
+                [task.id, await transitionTask(token, task.id, { action: "MARK_SEEN" })] as const,
+            ),
+          ),
+        );
+        setItems(tasks.map((task) => markedById.get(task.id) ?? task));
+        if (unseen.length) window.dispatchEvent(new Event("barrels:tasks-changed"));
+      })
+      .catch((caught: unknown) =>
+        setError(caught instanceof Error ? caught.message : "Taskurile nu au putut fi încărcate."),
+      )
+      .finally(() => setLoading(false));
+  }, [auth.principal, auth.token]);
+
+  function updateTask(updated: TaskDto): void {
+    setItems((current) => current.map((task) => (task.id === updated.id ? updated : task)));
+    setNewTaskIds((current) => {
+      const next = new Set(current);
+      next.delete(updated.id);
+      return next;
+    });
+  }
+
+  return (
+    <section>
+      <p className="eyebrow">EXECUȚIE</p>
+      <h1>Taskuri</h1>
+      {loading ? <p className="muted">Se încarcă…</p> : null}
+      {error ? <p className="error">{error}</p> : null}
+      {!loading && !error && items.length === 0 ? (
+        <div className="empty">Nu există taskuri vizibile.</div>
+      ) : null}
+      <div className="request-list">
+        {items.map((task) => {
+          const isOwnTask = task.assigneeId === auth.principal?.userId;
+          return (
+            <article className="request-card task-card" key={task.id}>
+              <div className="request-meta">
+                <span>
+                  {task.code}
+                  {newTaskIds.has(task.id) ? <em className="new-label">Nou</em> : null}
+                </span>
+                <span>Sursă: {task.sourceRequestCode}</span>
+              </div>
+              <h2>{task.title}</h2>
+              <p>{task.description}</p>
+              <p className="decision-note">Responsabil: {task.assigneeName}</p>
+              {task.status === "BLOCKED" && task.blockReason ? (
+                <p className="block-note">Blocaj raportat: {task.blockReason}</p>
+              ) : null}
+              {task.status === "RESOLVED" && task.resolutionNotes ? (
+                <p className="resolution-note">Rezolvare raportată: {task.resolutionNotes}</p>
+              ) : null}
+              {task.managerDecision === "REOPENED" && task.reopenReason ? (
+                <p className="manager-feedback reopened">
+                  Managerul a redeschis taskul: {task.reopenReason}
+                </p>
+              ) : null}
+              {task.managerDecision === "CLOSED" ? (
+                <p className="manager-feedback closed">
+                  Managerul a confirmat rezolvarea și a închis problema.
+                </p>
+              ) : null}
+              <div className="request-footer">
+                <strong>{statusLabels[task.status]}</strong>
+                <time>{new Date(task.updatedAt).toLocaleString("ro-RO")}</time>
+              </div>
+              {isOwnTask && auth.token && task.status !== "RESOLVED" ? (
+                <TaskActions onUpdated={updateTask} task={task} token={auth.token} />
+              ) : null}
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}

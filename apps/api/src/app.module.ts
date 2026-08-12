@@ -1,0 +1,25 @@
+import { Module } from "@nestjs/common";
+import { ConfigModule } from "@nestjs/config";
+import { AdminUsersModule } from "./admin-users/admin-users.module";
+import { AuditModule } from "./audit/audit.module";
+import { AuthModule } from "./auth/auth.module";
+import { AuthorizationModule } from "./authorization/authorization.module";
+import { DatabaseModule } from "./database/database.module";
+import { HealthController } from "./health.controller";
+import { OrganizationModule } from "./organization/organization.module";
+import { WorkRequestsModule } from "./work-requests/work-requests.module";
+
+@Module({
+  controllers: [HealthController],
+  imports: [
+    ConfigModule.forRoot({ isGlobal: true }),
+    DatabaseModule,
+    AdminUsersModule,
+    AuditModule,
+    AuthModule,
+    AuthorizationModule,
+    OrganizationModule,
+    WorkRequestsModule,
+  ],
+})
+export class AppModule {}

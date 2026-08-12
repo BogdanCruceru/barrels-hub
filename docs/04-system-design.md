@@ -1,0 +1,314 @@
+# Arhitectura sistemului
+
+## 1. Stil arhitectural
+
+Aplicația pornește ca monolit modular:
+
+- un singur deployment pentru API;
+- module de domeniu cu interfețe publice explicite;
+- dependențe unidirecționale;
+- baze de date separate logic prin scheme sau ownership de tabele;
+- evenimente pentru efecte secundare și integrare;
+- posibilitatea de extragere ulterioară a modulelor cu profil diferit de scalare.
+
+Nu se introduc microservicii înainte de apariția unui motiv măsurabil: volum, izolare, echipă separată sau cerință de disponibilitate diferită.
+
+## 2. Module backend
+
+### Core
+
+- `IdentityModule` — autentificare și sesiuni;
+- `OrganizationModule` — organizație, divizii, locații, departamente și echipe;
+- `AuthorizationModule` — roluri, permisiuni și scopuri;
+- `FilesModule` — upload, validare și acces la fișiere;
+- `NotificationsModule` — preferințe, șabloane și livrare;
+- `AuditModule` — jurnal append-only;
+- `ConfigurationModule` — configurare versionată și feature flags;
+- `JobsModule` — joburi, retry și programare;
+- `ReportingModule` — proiecții și exporturi.
+
+### Work Management
+
+- `RequestsModule`;
+- `IncidentsModule`;
+- `SimpleApprovalsModule`;
+- `SuggestionsModule`;
+- `TasksModule`;
+- `WorkflowModule`;
+- `SlaModule`;
+- `CommentsModule`;
+- `ActivityModule`.
+
+## 3. Reguli între module
+
+- un modul nu scrie direct în tabelele altui modul;
+- citirea sincronă se face prin interfața publică a modulului;
+- notificările și analiticele consumă evenimente;
+- fișierele sunt deținute de `FilesModule`, iar modulele de business păstrează referințe;
+- identitatea utilizatorului este stabilă, chiar dacă persoana își schimbă locația;
+- configurația publicată este imuabilă; o editare creează o versiune nouă.
+
+## 4. Structură de proiect propusă
+
+```text
+barrels-hub/
+├── apps/
+│   ├── api/
+│   └── web/
+├── packages/
+│   ├── contracts/
+│   ├── ui/
+│   ├── config/
+│   └── testing/
+├── docs/
+└── infrastructure/
+```
+
+În API, fiecare modul conține propriile entități, servicii de aplicație, controllere, repository-uri și evenimente.
+
+## 5. Model de date inițial
+
+### Persistența incrementului curent
+
+API-ul folosește aceeași schemă SQL în două moduri:
+
+- `pglite`, implicit pentru dezvoltare locală și persistență fără servicii externe;
+- `postgres`, pentru pilot și producție, configurat prin `DATABASE_URL`.
+
+Migrarea v1 creează tabelele `work_requests`, `tasks`, `manager_notifications`, `audit_events` și `outbox_events`, plus secvențe persistente pentru codurile `BH-*` și `BT-*`. Migrarea v2 introduce tabela `users`, cu roluri, locații, metodă de autentificare și stare activă persistente. Modificarea modului de stocare nu schimbă serviciile de domeniu sau contractele API.
+
+### Organizație și acces
+
+- `organizations`;
+- `divisions`;
+- `locations`;
+- `departments`;
+- `teams`;
+- `users`;
+- `memberships`;
+- `roles`;
+- `permissions`;
+- `role_permissions`;
+- `user_role_scopes`.
+
+### Configurare
+
+- `module_instances`;
+- `module_config_versions`;
+- `incident_categories`;
+- `custom_field_definitions`;
+- `workflow_definitions`;
+- `workflow_transitions`;
+- `sla_policies`;
+- `routing_rules`;
+- `notification_templates`.
+
+### Operațional
+
+- `work_requests`;
+- `incidents`;
+- `approval_requests`;
+- `suggestions`;
+- `request_custom_values`;
+- `tasks`;
+- `task_checklist_items`;
+- `comments`;
+- `attachments`;
+- `watchers`;
+- `activity_events`;
+- `sla_timers`;
+- `outbox_events`;
+- `notification_deliveries`.
+
+### Coloane esențiale pentru `work_requests`
+
+- `id`, UUID intern;
+- `code`, identificator lizibil și unic;
+- `kind`: `PROBLEM_REPORT`, `APPROVAL_REQUEST` sau `SUGGESTION`;
+- `organization_id`;
+- `location_id`;
+- `department_id`, opțional;
+- `category_id`;
+- `config_version_id`;
+- `workflow_version_id`;
+- `sla_policy_version_id`;
+- `title`;
+- `description`;
+- `reported_severity`;
+- `operational_priority`;
+- `status`;
+- `reporter_id`;
+- `owner_team_id`;
+- `assignee_id`, opțional;
+- `source`;
+- `asset_reference`, opțional în MVP;
+- `response_due_at`;
+- `resolution_due_at`;
+- `resolved_at`, `verified_at`, `closed_at`;
+- `created_at`, `updated_at`;
+- `row_version` pentru control concurent.
+
+Datele specifice tipului sunt păstrate în `incidents`, `approval_requests` și `suggestions`. Taskurile rămân entități separate și referă cererea sursă.
+
+## 6. Contract API inițial
+
+API-ul este versionat sub `/api/v1`.
+
+### Sesiune și context
+
+- `POST /auth/login`;
+- `POST /auth/refresh`;
+- `POST /auth/logout`;
+- `GET /me`;
+- `GET /me/permissions`.
+
+### Administrare utilizatori
+
+- `GET /admin/users`;
+- `POST /admin/users`;
+- `PATCH /admin/users/:userId`.
+
+Aceste endpointuri sunt controlate pe server: numai un Executive Manager le poate utiliza. Parolele/PIN-urile sunt stocate doar ca hash, iar un cont inactiv nu se poate autentifica sau folosi o sesiune verificată ulterior.
+
+### Cereri operaționale
+
+- `POST /requests`;
+- `GET /requests`;
+- `GET /requests/:id`;
+
+### Probleme raportate
+
+- `POST /incidents/:id/triage`;
+- `POST /incidents/:id/assign`;
+- `POST /incidents/:id/transition`;
+- `POST /incidents/:id/resolve`;
+- `POST /incidents/:id/verify`;
+- `POST /incidents/:id/reopen`;
+- `POST /incidents/:id/comments`;
+- `POST /incidents/:id/attachments`;
+- `GET /incidents/:id/activity`;
+- `GET /incidents/export`.
+
+### Aprobări simple și sugestii
+
+- `POST /approval-requests/:id/submit`;
+- `POST /approval-requests/:id/decide`;
+- `POST /suggestions/:id/review`;
+- `POST /suggestions/:id/accept`;
+- `POST /suggestions/:id/reject`.
+
+### Taskuri
+
+- `POST /tasks`;
+- `GET /tasks`;
+- `GET /tasks/:id`;
+- `POST /tasks/:id/assign`;
+- `POST /tasks/:id/transition`;
+- `POST /tasks/:id/checklist/:itemId/toggle`;
+- `POST /tasks/:id/comments`;
+- `POST /tasks/:id/attachments`.
+
+### Configurare
+
+- `GET /admin/work-management/config`;
+- `POST /admin/work-management/config/drafts`;
+- `PUT /admin/work-management/config/drafts/:id`;
+- `POST /admin/work-management/config/drafts/:id/validate`;
+- `POST /admin/work-management/config/drafts/:id/publish`;
+- `GET /admin/work-management/config/versions`;
+- `POST /admin/work-management/config/versions/:id/rollback`.
+
+Comenzile acceptă un `Idempotency-Key` pentru a preveni duplicatele produse de retry sau sincronizare offline.
+
+## 7. Configurarea modulului
+
+Un contract de configurare conține:
+
+- metadate și versiune;
+- locațiile în care este activ;
+- categorii și formulare;
+- workflow-uri;
+- SLA-uri;
+- reguli de repartizare;
+- dovezi obligatorii;
+- notificări;
+- permisiuni suplimentare;
+- dashboarduri disponibile.
+
+Publicarea parcurge validări:
+
+- toate stările active sunt accesibile;
+- nu există tranziții fără sursă sau destinație;
+- fiecare categorie are un workflow și un SLA valid;
+- regulile de repartizare nu trimit către echipe inactive;
+- câmpurile obligatorii există în schema publicată;
+- șabloanele folosesc numai variabile permise.
+
+## 8. Offline și sincronizare
+
+MVP-ul suportă offline în principal pentru creare și atașamente:
+
+- formularul este salvat local;
+- clientul generează un identificator și o cheie de idempotency;
+- trimiterea se reia automat;
+- starea `în curs de sincronizare` este vizibilă;
+- serverul deduplicatează cererile;
+- fotografiile folosesc upload reluabil sau retry separat;
+- conflictele de editare folosesc `row_version` și nu suprascriu silențios.
+
+Nu se promite editare offline completă a tuturor fluxurilor în MVP.
+
+## 9. Notificări și SLA
+
+Notificările sunt efecte secundare ale evenimentelor, nu sunt trimise direct din tranzacția principală.
+
+Canale inițiale:
+
+- inbox în aplicație;
+- e-mail;
+- push web, dacă dispozitivul și politica browserului permit.
+
+Fiecare livrare are status, număr de încercări și motivul eșecului. Utilizatorii pot avea preferințe, dar notificările obligatorii și escaladările critice nu pot fi dezactivate individual.
+
+## 10. Audit
+
+Auditul păstrează:
+
+- actorul și tipul actorului;
+- data și fusul orar normalizat;
+- acțiunea;
+- resursa;
+- valorile vechi și noi pentru câmpurile relevante;
+- motivul, dacă este cerut;
+- sursa cererii;
+- correlation ID;
+- adresa IP și dispozitivul, unde este justificat.
+
+Jurnalul este append-only. Corecțiile generează evenimente noi.
+
+## 11. Cerințe nefuncționale inițiale
+
+- interfața principală optimizată pentru telefon;
+- operațiile uzuale răspund în mod normal sub o secundă, fără a include uploadul;
+- uploadurile mari nu blochează restul formularului;
+- API-urile sunt idempotente unde clientul poate repeta cererea;
+- datele sunt stocate cu fus orar UTC și afișate local;
+- backup automat și test periodic de restaurare;
+- loguri fără parole, tokenuri sau conținut sensibil inutil;
+- scanare antivirus pentru atașamente;
+- rate limiting pentru autentificare și upload;
+- migrații de bază de date versionate;
+- contracte OpenAPI generate și verificate în CI;
+- teste automate pentru permisiuni și tranziții de workflow.
+
+## 12. Scalare ulterioară
+
+Primele candidate pentru extracție din monolit sunt:
+
+- procesarea fișierelor și OCR;
+- notificările multi-canal;
+- AI;
+- GPS și dispeceratul de livrări;
+- raportarea analitică grea.
+
+Baza de date nu se partiționează prematur. Tabelele de audit și evenimente pot fi partiționate ulterior după volum și profilul real al interogărilor.

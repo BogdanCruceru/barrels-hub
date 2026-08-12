@@ -1,0 +1,420 @@
+import type {
+  DirectoryUserDto,
+  ManagerNotificationDto,
+  WorkRequestDto,
+  WorkRequestKind,
+  WorkRequestStatus,
+} from "@barrels/contracts";
+import { type FormEvent, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import {
+  assignRequest,
+  decideAssignment,
+  listAssignableUsers,
+  listInbox,
+  listManagerNotifications,
+  listRequests,
+  markManagerNotificationRead,
+  verifyTaskResolution,
+} from "./api";
+import { useAuth } from "./auth";
+
+const kindLabels: Record<WorkRequestKind, string> = {
+  APPROVAL_REQUEST: "Aprobare",
+  PROBLEM_REPORT: "Problemă",
+  SUGGESTION: "Sugestie",
+};
+
+const statusLabels: Record<WorkRequestStatus, string> = {
+  ACCEPTED: "Acceptată",
+  APPROVED: "Aprobată",
+  ASSIGNED: "Atribuită",
+  AWAITING_ASSIGNMENT_APPROVAL: "Așteaptă aprobarea atribuirii",
+  AWAITING_TRIAGE: "În așteptarea triajului",
+  CANCELLED: "Anulată",
+  CLOSED: "Închisă",
+  IMPLEMENTED: "Implementată",
+  IN_PROGRESS: "În rezolvare",
+  IN_REVIEW: "În analiză",
+  NEW: "Nouă",
+  REJECTED: "Respinsă",
+  REOPENED: "Redeschisă",
+  RESOLVED: "Rezolvată",
+  SUBMITTED: "Trimisă",
+  TRIAGE: "În triere",
+  VERIFIED: "Verificată",
+  WAITING: "În așteptare",
+};
+
+interface ResolutionVerificationProps {
+  notification: ManagerNotificationDto;
+  onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
+  token: string;
+}
+
+function ResolutionVerification({
+  notification,
+  onDecision,
+  token,
+}: ResolutionVerificationProps): React.JSX.Element {
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function decide(action: "CONFIRM_CLOSE" | "REOPEN"): Promise<void> {
+    setError("");
+    setPending(true);
+    try {
+      const updated = await verifyTaskResolution(token, notification.taskId, {
+        action,
+        reason: reason || undefined,
+      });
+      if (updated.managerDecision) onDecision(updated.id, updated.managerDecision);
+      window.dispatchEvent(new Event("barrels:notifications-changed"));
+      window.dispatchEvent(new Event("barrels:tasks-changed"));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="verification-panel">
+      <button
+        className="primary compact"
+        disabled={pending}
+        onClick={() => void decide("CONFIRM_CLOSE")}
+        type="button"
+      >
+        Confirmă și închide
+      </button>
+      <label>
+        Motivul redeschiderii
+        <textarea
+          onChange={(event) => setReason(event.target.value)}
+          placeholder="Explică ce nu a fost rezolvat"
+          rows={2}
+          value={reason}
+        />
+      </label>
+      <button
+        className="danger compact"
+        disabled={pending || !reason.trim()}
+        onClick={() => void decide("REOPEN")}
+        type="button"
+      >
+        Respinge și redeschide
+      </button>
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
+function ManagerNotifications({ token }: { token: string }): React.JSX.Element {
+  const [notifications, setNotifications] = useState<ManagerNotificationDto[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    void listManagerNotifications(token)
+      .then(setNotifications)
+      .catch((caught: unknown) =>
+        setError(
+          caught instanceof Error ? caught.message : "Notificările nu au putut fi încărcate.",
+        ),
+      )
+      .finally(() => setLoading(false));
+  }, [token]);
+
+  async function markRead(notificationId: string): Promise<void> {
+    try {
+      const updated = await markManagerNotificationRead(token, notificationId);
+      setNotifications((current) =>
+        current.map((notification) => (notification.id === updated.id ? updated : notification)),
+      );
+      window.dispatchEvent(new Event("barrels:notifications-changed"));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Notificarea nu a putut fi actualizată.");
+    }
+  }
+
+  function recordDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void {
+    setNotifications((current) =>
+      current.map((notification) =>
+        notification.taskId === taskId
+          ? {
+              ...notification,
+              read: true,
+              readAt: new Date().toISOString(),
+              taskManagerDecision: decision,
+              taskStatus: decision === "REOPENED" ? "IN_PROGRESS" : "RESOLVED",
+            }
+          : notification,
+      ),
+    );
+  }
+
+  const unreadCount = notifications.filter((notification) => !notification.read).length;
+
+  return (
+    <section className="notification-section">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">EVENIMENTE OPERAȚIONALE</p>
+          <h2>Blocaje și rezolvări</h2>
+        </div>
+        <span>
+          {unreadCount} {unreadCount === 1 ? "necitită" : "necitite"}
+        </span>
+      </div>
+      {loading ? <p className="muted">Se încarcă notificările…</p> : null}
+      {error ? <p className="error">{error}</p> : null}
+      {!loading && !error && notifications.length === 0 ? (
+        <div className="empty">Nu există notificări operaționale.</div>
+      ) : null}
+      <div className="notification-list">
+        {notifications.map((notification) => (
+          <article
+            className={`notification-card ${notification.read ? "read" : "unread"}`}
+            key={notification.id}
+          >
+            <div className="notification-icon" aria-hidden="true">
+              {notification.type === "TASK_BLOCKED" ? "!" : "✓"}
+            </div>
+            <div className="notification-body">
+              <div className="request-meta">
+                <span>
+                  {notification.type === "TASK_BLOCKED" ? "Task blocat" : "Task rezolvat"}
+                </span>
+                <span>
+                  {notification.taskCode} · {notification.requestCode}
+                </span>
+              </div>
+              <h3>{notification.title}</h3>
+              <p>{notification.message}</p>
+              {notification.type === "TASK_RESOLVED" &&
+              notification.taskStatus === "RESOLVED" &&
+              !notification.taskManagerDecision ? (
+                <ResolutionVerification
+                  notification={notification}
+                  onDecision={recordDecision}
+                  token={token}
+                />
+              ) : null}
+              {notification.taskManagerDecision ? (
+                <p className="manager-decision">
+                  {notification.taskManagerDecision === "CLOSED"
+                    ? "Rezolvare confirmată · problema este închisă"
+                    : "Rezolvare respinsă · taskul a fost redeschis"}
+                </p>
+              ) : null}
+              <div className="notification-footer">
+                <time>{new Date(notification.createdAt).toLocaleString("ro-RO")}</time>
+                {!notification.read ? (
+                  <button
+                    className="secondary compact"
+                    onClick={() => void markRead(notification.id)}
+                    type="button"
+                  >
+                    Marchează citită
+                  </button>
+                ) : (
+                  <span>Citită</span>
+                )}
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+interface AssignmentActionsProps {
+  item: WorkRequestDto;
+  onUpdated(): void;
+  token: string;
+}
+
+function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): React.JSX.Element {
+  const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
+  const [selectedAssigneeId, setSelectedAssigneeId] = useState("");
+  const [rejectionReason, setRejectionReason] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    void listAssignableUsers(token, item.locationId).then((users) => {
+      setAssignees(users);
+      setSelectedAssigneeId((current) => current || users[0]?.id || "");
+    });
+  }, [item.locationId, token]);
+
+  async function act(action: () => Promise<unknown>): Promise<void> {
+    setError("");
+    setPending(true);
+    try {
+      await action();
+      onUpdated();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  function reject(event: FormEvent): void {
+    event.preventDefault();
+    if (!rejectionReason.trim()) return;
+    void act(() => decideAssignment(token, item.id, { action: "REJECT", reason: rejectionReason }));
+  }
+
+  const proposal = item.assignmentProposal;
+  return (
+    <div className="assignment-panel">
+      {proposal?.status === "PENDING" ? (
+        <>
+          <div className="proposal-summary">
+            <span>Responsabil recomandat</span>
+            <strong>{proposal.proposedAssigneeName}</strong>
+            {proposal.reason ? <p>Motiv: {proposal.reason}</p> : null}
+          </div>
+          <div className="action-row">
+            <button
+              className="primary compact"
+              disabled={pending}
+              onClick={() =>
+                void act(() => decideAssignment(token, item.id, { action: "APPROVE" }))
+              }
+              type="button"
+            >
+              Aprobă atribuirea
+            </button>
+          </div>
+        </>
+      ) : null}
+
+      <label>
+        {proposal?.status === "PENDING" ? "Alege alt responsabil" : "Atribuie responsabil"}
+        <select
+          onChange={(event) => setSelectedAssigneeId(event.target.value)}
+          value={selectedAssigneeId}
+        >
+          {assignees.map((assignee) => (
+            <option key={assignee.id} value={assignee.id}>
+              {assignee.displayName}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="secondary compact"
+        disabled={pending || !selectedAssigneeId}
+        onClick={() =>
+          void act(() =>
+            proposal?.status === "PENDING"
+              ? decideAssignment(token, item.id, {
+                  action: "CHANGE",
+                  assigneeId: selectedAssigneeId,
+                })
+              : assignRequest(token, item.id, { assigneeId: selectedAssigneeId }),
+          )
+        }
+        type="button"
+      >
+        {proposal?.status === "PENDING" ? "Schimbă și atribuie" : "Atribuie direct"}
+      </button>
+
+      {proposal?.status === "PENDING" ? (
+        <form className="reject-form" onSubmit={reject}>
+          <label>
+            Motivul respingerii recomandării
+            <textarea
+              onChange={(event) => setRejectionReason(event.target.value)}
+              required
+              rows={2}
+              value={rejectionReason}
+            />
+          </label>
+          <button className="danger compact" disabled={pending} type="submit">
+            Respinge recomandarea
+          </button>
+        </form>
+      ) : null}
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
+export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.Element {
+  const auth = useAuth();
+  const [searchParams] = useSearchParams();
+  const [items, setItems] = useState<WorkRequestDto[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    if (!auth.token) return;
+    setLoading(true);
+    setError("");
+    const loader = inbox ? listInbox : listRequests;
+    void loader(auth.token)
+      .then(setItems)
+      .catch((caught: unknown) =>
+        setError(caught instanceof Error ? caught.message : "Lista nu a putut fi încărcată."),
+      )
+      .finally(() => setLoading(false));
+  }, [auth.token, inbox, refreshKey]);
+
+  return (
+    <section>
+      <p className="eyebrow">{inbox ? "DECIZII DE MANAGEMENT" : "ACTIVITATE"}</p>
+      <h1>{inbox ? "Inbox management" : "Cererile mele"}</h1>
+      {searchParams.get("created") ? (
+        <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
+      ) : null}
+      {loading ? <p className="muted">Se încarcă…</p> : null}
+      {error ? <p className="error">{error}</p> : null}
+      {inbox && auth.token ? <ManagerNotifications token={auth.token} /> : null}
+      {inbox ? <h2 className="section-title">Atribuiri de decis</h2> : null}
+      {!loading && !error && items.length === 0 ? (
+        <div className="empty">
+          {inbox ? "Nu există atribuiri care așteaptă o decizie." : "Nu există cereri vizibile."}
+        </div>
+      ) : null}
+      <div className="request-list">
+        {items.map((item) => (
+          <article className="request-card" key={item.id}>
+            <div className="request-meta">
+              <span>{kindLabels[item.kind]}</span>
+              <span>{item.code}</span>
+            </div>
+            <h2>{item.title}</h2>
+            <p>{item.description}</p>
+            {item.assignmentProposal && item.assignmentProposal.status !== "PENDING" ? (
+              <p className="decision-note">
+                Recomandare: {item.assignmentProposal.proposedAssigneeName} · Decizie:{" "}
+                {item.assignmentProposal.status === "REJECTED"
+                  ? "respinsă"
+                  : `atribuit lui ${item.assignmentProposal.finalAssigneeName}`}
+              </p>
+            ) : null}
+            <div className="request-footer">
+              <strong>{statusLabels[item.status]}</strong>
+              <time>{new Date(item.createdAt).toLocaleString("ro-RO")}</time>
+            </div>
+            {inbox && auth.token ? (
+              <AssignmentActions
+                item={item}
+                onUpdated={() => setRefreshKey((current) => current + 1)}
+                token={auth.token}
+              />
+            ) : null}
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}

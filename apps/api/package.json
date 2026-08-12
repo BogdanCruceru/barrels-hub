@@ -1,0 +1,34 @@
+{
+  "name": "@barrels/api",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "nest build",
+    "dev": "pnpm --filter @barrels/contracts build && nest start --watch",
+    "start": "node dist/main.js",
+    "test": "vitest run",
+    "typecheck": "pnpm --filter @barrels/contracts build && tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@barrels/contracts": "workspace:*",
+    "@electric-sql/pglite": "^0.5.4",
+    "@nestjs/common": "latest",
+    "@nestjs/config": "latest",
+    "@nestjs/core": "latest",
+    "@nestjs/jwt": "latest",
+    "@nestjs/platform-express": "latest",
+    "class-transformer": "latest",
+    "class-validator": "latest",
+    "pg": "^8.23.0",
+    "reflect-metadata": "latest",
+    "rxjs": "latest"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "latest",
+    "@types/express": "latest",
+    "@types/node": "latest",
+    "@types/pg": "^8.21.0",
+    "typescript": "^6.0.0",
+    "vitest": "latest"
+  }
+}

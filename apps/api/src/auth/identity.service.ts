@@ -1,0 +1,429 @@
+import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
+import type {
+  AdminCreateUserInput,
+  AdminUpdateUserInput,
+  AdminUserDto,
+  AuthPrincipal,
+  DirectoryUserDto,
+  RoleCode,
+} from "@barrels/contracts";
+import { ConflictException, Injectable, OnModuleInit, Optional } from "@nestjs/common";
+import type { QueryResultRow } from "pg";
+import { DatabaseService } from "../database/database.service";
+
+interface UserRecord {
+  active: boolean;
+  createdAt: string;
+  displayName: string;
+  email?: string;
+  employeeCode?: string;
+  id: string;
+  locationIds: string[];
+  roles: RoleCode[];
+  secretHash: string;
+  updatedAt: string;
+}
+
+interface UserRow extends QueryResultRow {
+  active: boolean;
+  created_at: Date | string;
+  display_name: string;
+  email: string | null;
+  employee_code: string | null;
+  id: string;
+  location_ids: string[];
+  roles: RoleCode[];
+  secret_hash: string;
+  updated_at: Date | string;
+}
+
+function hashSecret(secret: string, salt = randomBytes(16).toString("hex")): string {
+  const digest = scryptSync(secret, salt, 64).toString("hex");
+  return `${salt}:${digest}`;
+}
+
+function verifySecret(secret: string, stored: string): boolean {
+  const [salt, expectedHex] = stored.split(":");
+  if (!salt || !expectedHex) return false;
+  const actual = scryptSync(secret, salt, 64);
+  const expected = Buffer.from(expectedHex, "hex");
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
+
+function iso(value: Date | string): string {
+  return value instanceof Date ? value.toISOString() : value;
+}
+
+function normalizeOptional(value: string | null | undefined): string | undefined {
+  const normalized = value?.trim().toLowerCase();
+  return normalized || undefined;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && "code" in error && error.code === "23505");
+}
+
+@Injectable()
+export class IdentityService implements OnModuleInit {
+  private readonly users: UserRecord[] = this.seedUsers();
+
+  constructor(@Optional() private readonly database?: DatabaseService) {}
+
+  async onModuleInit(): Promise<void> {
+    if (!this.database?.enabled) return;
+    for (const user of this.users) {
+      await this.database.query(
+        `INSERT INTO users
+           (id, display_name, email, employee_code, secret_hash, active, roles, location_ids,
+            created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10)
+         ON CONFLICT (id) DO NOTHING`,
+        [
+          user.id,
+          user.displayName,
+          user.email ?? null,
+          user.employeeCode ?? null,
+          user.secretHash,
+          user.active,
+          JSON.stringify(user.roles),
+          JSON.stringify(user.locationIds),
+          user.createdAt,
+          user.updatedAt,
+        ],
+      );
+    }
+  }
+
+  async authenticate(
+    identifier: string,
+    method: "EMAIL" | "PIN",
+    secret: string,
+  ): Promise<AuthPrincipal | null> {
+    const normalized = identifier.trim().toLowerCase();
+    const user = this.database?.enabled
+      ? await this.findDatabaseUserByIdentifier(normalized, method)
+      : this.users.find((candidate) =>
+          method === "EMAIL"
+            ? candidate.email === normalized
+            : candidate.employeeCode === normalized,
+        );
+
+    if (!user?.active || !verifySecret(secret, user.secretHash)) return null;
+
+    return {
+      displayName: user.displayName,
+      locationIds: [...user.locationIds],
+      roles: [...user.roles],
+      userId: user.id,
+    };
+  }
+
+  async findDirectoryUser(userId: string): Promise<DirectoryUserDto | undefined> {
+    const user = await this.findActiveUser(userId);
+    return user ? this.toDirectoryUser(user) : undefined;
+  }
+
+  async isAssignableToLocation(userId: string, locationId: string): Promise<boolean> {
+    const user = await this.findActiveUser(userId);
+    return Boolean(
+      user?.locationIds.includes(locationId) && !user.roles.includes("EXTERNAL_PARTNER"),
+    );
+  }
+
+  async listAssignableUsers(locationId: string): Promise<DirectoryUserDto[]> {
+    const users = this.database?.enabled ? await this.listDatabaseUsers() : this.users;
+    return users
+      .filter(
+        (user) =>
+          user.active &&
+          user.locationIds.includes(locationId) &&
+          !user.roles.includes("EXTERNAL_PARTNER"),
+      )
+      .map((user) => this.toDirectoryUser(user))
+      .sort((left, right) => left.displayName.localeCompare(right.displayName, "ro"));
+  }
+
+  async listAdminUsers(): Promise<AdminUserDto[]> {
+    const users = this.database?.enabled ? await this.listDatabaseUsers() : this.users;
+    return users
+      .map((user) => this.toAdminUser(user))
+      .sort((left, right) => left.displayName.localeCompare(right.displayName, "ro"));
+  }
+
+  async findAdminUser(userId: string): Promise<AdminUserDto | undefined> {
+    const user = this.database?.enabled
+      ? await this.findDatabaseUserById(userId)
+      : this.users.find((candidate) => candidate.id === userId);
+    return user ? this.toAdminUser(user) : undefined;
+  }
+
+  async createUser(input: AdminCreateUserInput): Promise<AdminUserDto> {
+    const now = new Date().toISOString();
+    const user: UserRecord = {
+      active: input.active,
+      createdAt: now,
+      displayName: input.displayName.trim(),
+      email: normalizeOptional(input.email),
+      employeeCode: normalizeOptional(input.employeeCode),
+      id: randomUUID(),
+      locationIds: [...new Set(input.locationIds)],
+      roles: [...new Set(input.roles)],
+      secretHash: hashSecret(input.secret),
+      updatedAt: now,
+    };
+
+    if (this.database?.enabled) {
+      try {
+        const result = await this.database.query<UserRow>(
+          `INSERT INTO users
+             (id, display_name, email, employee_code, secret_hash, active, roles, location_ids,
+              created_at, updated_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8::jsonb, $9, $10)
+           RETURNING *`,
+          [
+            user.id,
+            user.displayName,
+            user.email ?? null,
+            user.employeeCode ?? null,
+            user.secretHash,
+            user.active,
+            JSON.stringify(user.roles),
+            JSON.stringify(user.locationIds),
+            user.createdAt,
+            user.updatedAt,
+          ],
+        );
+        const saved = result.rows[0];
+        if (!saved) throw new Error("Utilizatorul nu a putut fi salvat.");
+        return this.toAdminUser(this.fromRow(saved));
+      } catch (error) {
+        if (isUniqueViolation(error)) {
+          throw new ConflictException("E-mailul sau codul de angajat este deja folosit.");
+        }
+        throw error;
+      }
+    }
+
+    this.assertUniqueMemoryIdentifiers(user);
+    this.users.push(user);
+    return this.toAdminUser(user);
+  }
+
+  async updateUser(userId: string, input: AdminUpdateUserInput): Promise<AdminUserDto | undefined> {
+    const current = this.database?.enabled
+      ? await this.findDatabaseUserById(userId)
+      : this.users.find((candidate) => candidate.id === userId);
+    if (!current) return undefined;
+
+    const updated: UserRecord = {
+      ...current,
+      active: input.active,
+      displayName: input.displayName.trim(),
+      email: normalizeOptional(input.email),
+      employeeCode: normalizeOptional(input.employeeCode),
+      locationIds: [...new Set(input.locationIds)],
+      roles: [...new Set(input.roles)],
+      secretHash: input.secret ? hashSecret(input.secret) : current.secretHash,
+      updatedAt: new Date().toISOString(),
+    };
+
+    if (this.database?.enabled) {
+      try {
+        const result = await this.database.query<UserRow>(
+          `UPDATE users
+           SET display_name = $2, email = $3, employee_code = $4, secret_hash = $5,
+               active = $6, roles = $7::jsonb, location_ids = $8::jsonb, updated_at = $9
+           WHERE id = $1
+           RETURNING *`,
+          [
+            updated.id,
+            updated.displayName,
+            updated.email ?? null,
+            updated.employeeCode ?? null,
+            updated.secretHash,
+            updated.active,
+            JSON.stringify(updated.roles),
+            JSON.stringify(updated.locationIds),
+            updated.updatedAt,
+          ],
+        );
+        const saved = result.rows[0];
+        return saved ? this.toAdminUser(this.fromRow(saved)) : undefined;
+      } catch (error) {
+        if (isUniqueViolation(error)) {
+          throw new ConflictException("E-mailul sau codul de angajat este deja folosit.");
+        }
+        throw error;
+      }
+    }
+
+    this.assertUniqueMemoryIdentifiers(updated, userId);
+    const index = this.users.findIndex((candidate) => candidate.id === userId);
+    this.users[index] = updated;
+    return this.toAdminUser(updated);
+  }
+
+  private async findActiveUser(userId: string): Promise<UserRecord | undefined> {
+    const user = this.database?.enabled
+      ? await this.findDatabaseUserById(userId)
+      : this.users.find((candidate) => candidate.id === userId);
+    return user?.active ? user : undefined;
+  }
+
+  private async findDatabaseUserByIdentifier(
+    identifier: string,
+    method: "EMAIL" | "PIN",
+  ): Promise<UserRecord | undefined> {
+    const column = method === "EMAIL" ? "email" : "employee_code";
+    const result = await this.database?.query<UserRow>(
+      `SELECT * FROM users WHERE lower(${column}) = $1 LIMIT 1`,
+      [identifier],
+    );
+    const row = result?.rows[0];
+    return row ? this.fromRow(row) : undefined;
+  }
+
+  private async findDatabaseUserById(userId: string): Promise<UserRecord | undefined> {
+    const result = await this.database?.query<UserRow>("SELECT * FROM users WHERE id = $1", [
+      userId,
+    ]);
+    const row = result?.rows[0];
+    return row ? this.fromRow(row) : undefined;
+  }
+
+  private async listDatabaseUsers(): Promise<UserRecord[]> {
+    const result = await this.database?.query<UserRow>("SELECT * FROM users ORDER BY display_name");
+    return result?.rows.map((row) => this.fromRow(row)) ?? [];
+  }
+
+  private fromRow(row: UserRow): UserRecord {
+    return {
+      active: row.active,
+      createdAt: iso(row.created_at),
+      displayName: row.display_name,
+      email: row.email ?? undefined,
+      employeeCode: row.employee_code ?? undefined,
+      id: row.id,
+      locationIds: [...row.location_ids],
+      roles: [...row.roles],
+      secretHash: row.secret_hash,
+      updatedAt: iso(row.updated_at),
+    };
+  }
+
+  private toDirectoryUser(user: UserRecord): DirectoryUserDto {
+    return {
+      displayName: user.displayName,
+      id: user.id,
+      locationIds: [...user.locationIds],
+      roles: [...user.roles],
+    };
+  }
+
+  private toAdminUser(user: UserRecord): AdminUserDto {
+    return {
+      active: user.active,
+      createdAt: user.createdAt,
+      displayName: user.displayName,
+      email: user.email,
+      employeeCode: user.employeeCode,
+      id: user.id,
+      locationIds: [...user.locationIds],
+      roles: [...user.roles],
+      updatedAt: user.updatedAt,
+    };
+  }
+
+  private assertUniqueMemoryIdentifiers(user: UserRecord, ignoredId?: string): void {
+    const duplicate = this.users.some(
+      (candidate) =>
+        candidate.id !== ignoredId &&
+        ((user.email && candidate.email === user.email) ||
+          (user.employeeCode && candidate.employeeCode === user.employeeCode)),
+    );
+    if (duplicate) {
+      throw new ConflictException("E-mailul sau codul de angajat este deja folosit.");
+    }
+  }
+
+  private seedUsers(): UserRecord[] {
+    const now = "2026-08-01T00:00:00.000Z";
+    return [
+      {
+        active: true,
+        createdAt: now,
+        displayName: "Bogdan Cruceru",
+        email: "bogdan@barrels.local",
+        id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+        locationIds: [
+          "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+          "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02",
+          "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03",
+        ],
+        roles: ["EXECUTIVE_MANAGER"],
+        secretHash: hashSecret("BarrelsDemo2026!"),
+        updatedAt: now,
+      },
+      {
+        active: true,
+        createdAt: now,
+        displayName: "Staff Barrels Pub",
+        employeeCode: "staff.pub",
+        id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+        locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
+        roles: ["STAFF"],
+        secretHash: hashSecret("2468"),
+        updatedAt: now,
+      },
+      {
+        active: true,
+        createdAt: now,
+        displayName: "Manager Barrels Pub",
+        email: "manager.pub@barrels.local",
+        id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
+        locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
+        roles: ["LOCATION_MANAGER"],
+        secretHash: hashSecret("BarrelsDemo2026!"),
+        updatedAt: now,
+      },
+      {
+        active: true,
+        createdAt: now,
+        displayName: "Manager Restaurant Nava",
+        email: "manager.nava@barrels.local",
+        id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104",
+        locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a02"],
+        roles: ["LOCATION_MANAGER"],
+        secretHash: hashSecret("BarrelsDemo2026!"),
+        updatedAt: now,
+      },
+      {
+        active: true,
+        createdAt: now,
+        displayName: "Division Manager Pilot",
+        email: "division@barrels.local",
+        id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4105",
+        locationIds: [
+          "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+          "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02",
+          "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03",
+        ],
+        roles: ["DIVISION_MANAGER"],
+        secretHash: hashSecret("BarrelsDemo2026!"),
+        updatedAt: now,
+      },
+      {
+        active: true,
+        createdAt: now,
+        displayName: "Tehnic Barrels Pub",
+        email: "tehnic.pub@barrels.local",
+        employeeCode: "tehnic.pub",
+        id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106",
+        locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
+        roles: ["TECHNICAL"],
+        secretHash: hashSecret("3579"),
+        updatedAt: now,
+      },
+    ];
+  }
+}

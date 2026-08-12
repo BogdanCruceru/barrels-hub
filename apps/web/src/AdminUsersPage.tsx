@@ -1,0 +1,378 @@
+import {
+  type AdminCreateUserInput,
+  type AdminUpdateUserInput,
+  type AdminUserDto,
+  type RoleCode,
+} from "@barrels/contracts";
+import { type FormEvent, useEffect, useState } from "react";
+import {
+  createAdminUser,
+  type LocationDto,
+  listAdminUsers,
+  listLocations,
+  updateAdminUser,
+} from "./api";
+import { useAuth } from "./auth";
+
+const roleLabels: Record<RoleCode, string> = {
+  ACCOUNTING: "Contabilitate",
+  CASHIER: "Casier",
+  DEPARTMENT_MANAGER: "Department Manager",
+  DIVISION_MANAGER: "Division Manager",
+  EXECUTIVE_MANAGER: "Executive Manager",
+  EXTERNAL_PARTNER: "Partener extern",
+  LOCATION_MANAGER: "Location Manager",
+  MARKETING: "Marketing",
+  STAFF: "Staff",
+  TECHNICAL: "Tehnic",
+  WAREHOUSE_STAFF: "Depozit",
+};
+
+const roleCodes: readonly RoleCode[] = [
+  "EXECUTIVE_MANAGER",
+  "DIVISION_MANAGER",
+  "LOCATION_MANAGER",
+  "DEPARTMENT_MANAGER",
+  "STAFF",
+  "CASHIER",
+  "WAREHOUSE_STAFF",
+  "ACCOUNTING",
+  "TECHNICAL",
+  "MARKETING",
+  "EXTERNAL_PARTNER",
+];
+
+interface UserFormState {
+  active: boolean;
+  displayName: string;
+  email: string;
+  employeeCode: string;
+  locationIds: string[];
+  roles: RoleCode[];
+  secret: string;
+}
+
+const emptyForm: UserFormState = {
+  active: true,
+  displayName: "",
+  email: "",
+  employeeCode: "",
+  locationIds: [],
+  roles: ["STAFF"],
+  secret: "",
+};
+
+function formFromUser(user: AdminUserDto): UserFormState {
+  return {
+    active: user.active,
+    displayName: user.displayName,
+    email: user.email ?? "",
+    employeeCode: user.employeeCode ?? "",
+    locationIds: [...user.locationIds],
+    roles: [...user.roles],
+    secret: "",
+  };
+}
+
+function optional(value: string): string | undefined {
+  return value.trim() || undefined;
+}
+
+export function AdminUsersPage(): React.JSX.Element {
+  const auth = useAuth();
+  const [users, setUsers] = useState<AdminUserDto[]>([]);
+  const [locations, setLocations] = useState<LocationDto[]>([]);
+  const [editing, setEditing] = useState<AdminUserDto | null>(null);
+  const [form, setForm] = useState<UserFormState>(emptyForm);
+  const [formOpen, setFormOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
+
+  useEffect(() => {
+    if (!auth.token) return;
+    void Promise.all([listAdminUsers(auth.token), listLocations(auth.token)])
+      .then(([nextUsers, nextLocations]) => {
+        setUsers(nextUsers);
+        setLocations(nextLocations);
+      })
+      .catch((caught: unknown) =>
+        setError(caught instanceof Error ? caught.message : "Datele nu au putut fi încărcate."),
+      );
+  }, [auth.token]);
+
+  function openCreate(): void {
+    setEditing(null);
+    setForm(emptyForm);
+    setError("");
+    setSuccess("");
+    setFormOpen(true);
+  }
+
+  function openEdit(user: AdminUserDto): void {
+    setEditing(user);
+    setForm(formFromUser(user));
+    setError("");
+    setSuccess("");
+    setFormOpen(true);
+  }
+
+  function toggleRole(role: RoleCode): void {
+    setForm((current) => ({
+      ...current,
+      roles: current.roles.includes(role)
+        ? current.roles.filter((candidate) => candidate !== role)
+        : [...current.roles, role],
+    }));
+  }
+
+  function toggleLocation(locationId: string): void {
+    setForm((current) => ({
+      ...current,
+      locationIds: current.locationIds.includes(locationId)
+        ? current.locationIds.filter((candidate) => candidate !== locationId)
+        : [...current.locationIds, locationId],
+    }));
+  }
+
+  async function save(event: FormEvent): Promise<void> {
+    event.preventDefault();
+    if (!auth.token) return;
+    setPending(true);
+    setError("");
+    setSuccess("");
+    try {
+      let saved: AdminUserDto;
+      if (editing) {
+        const input: AdminUpdateUserInput = {
+          active: form.active,
+          displayName: form.displayName,
+          email: optional(form.email),
+          employeeCode: optional(form.employeeCode),
+          locationIds: form.locationIds,
+          roles: form.roles,
+          secret: optional(form.secret),
+        };
+        saved = await updateAdminUser(auth.token, editing.id, input);
+      } else {
+        const input: AdminCreateUserInput = {
+          active: form.active,
+          displayName: form.displayName,
+          email: optional(form.email),
+          employeeCode: optional(form.employeeCode),
+          locationIds: form.locationIds,
+          roles: form.roles,
+          secret: form.secret,
+        };
+        saved = await createAdminUser(auth.token, input);
+      }
+      setUsers((current) =>
+        [...current.filter((user) => user.id !== saved.id), saved].sort((left, right) =>
+          left.displayName.localeCompare(right.displayName, "ro"),
+        ),
+      );
+      setFormOpen(false);
+      setSuccess(
+        editing ? "Accesul utilizatorului a fost actualizat." : "Utilizatorul a fost creat.",
+      );
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Salvarea a eșuat.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  async function toggleActive(user: AdminUserDto): Promise<void> {
+    if (!auth.token || user.id === auth.principal?.userId) return;
+    setPending(true);
+    setError("");
+    setSuccess("");
+    try {
+      const saved = await updateAdminUser(auth.token, user.id, {
+        active: !user.active,
+        displayName: user.displayName,
+        email: user.email,
+        employeeCode: user.employeeCode,
+        locationIds: user.locationIds,
+        roles: user.roles,
+      });
+      setUsers((current) =>
+        current.map((candidate) => (candidate.id === saved.id ? saved : candidate)),
+      );
+      setSuccess(saved.active ? "Utilizatorul a fost activat." : "Utilizatorul a fost dezactivat.");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Actualizarea a eșuat.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  const locationNames = new Map(locations.map((location) => [location.id, location.name]));
+  const activeCount = users.filter((user) => user.active).length;
+
+  return (
+    <section className="admin-page">
+      <div className="admin-heading">
+        <div>
+          <p className="eyebrow">ADMINISTRARE · CORE</p>
+          <h1>Utilizatori și acces</h1>
+          <p className="muted">
+            {activeCount} conturi active din {users.length}
+          </p>
+        </div>
+        <button className="primary compact" onClick={openCreate} type="button">
+          Adaugă utilizator
+        </button>
+      </div>
+
+      {error ? <p className="error">{error}</p> : null}
+      {success ? <p className="success">{success}</p> : null}
+
+      {formOpen ? (
+        <form autoComplete="off" className="admin-user-form" onSubmit={(event) => void save(event)}>
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">{editing ? "EDITARE ACCES" : "CONT NOU"}</p>
+              <h2>{editing ? editing.displayName : "Adaugă un utilizator"}</h2>
+            </div>
+            <button className="secondary compact" onClick={() => setFormOpen(false)} type="button">
+              Anulează
+            </button>
+          </div>
+
+          <div className="admin-fields">
+            <label>
+              Nume complet
+              <input
+                autoComplete="off"
+                name="admin-user-display-name"
+                required
+                value={form.displayName}
+                onChange={(event) => setForm({ ...form, displayName: event.target.value })}
+              />
+            </label>
+            <label>
+              Adresă de e-mail
+              <input
+                autoComplete="off"
+                name="admin-user-email"
+                type="email"
+                value={form.email}
+                onChange={(event) => setForm({ ...form, email: event.target.value })}
+              />
+            </label>
+            <label>
+              Cod angajat
+              <input
+                autoComplete="off"
+                name="admin-user-employee-code"
+                value={form.employeeCode}
+                onChange={(event) => setForm({ ...form, employeeCode: event.target.value })}
+              />
+            </label>
+            <label>
+              {editing ? "Parolă/PIN nou (opțional)" : "Parolă sau PIN inițial"}
+              <input
+                autoComplete="new-password"
+                minLength={4}
+                name="admin-user-new-secret"
+                required={!editing}
+                type="password"
+                value={form.secret}
+                onChange={(event) => setForm({ ...form, secret: event.target.value })}
+              />
+            </label>
+          </div>
+
+          <fieldset className="access-fieldset">
+            <legend>Roluri</legend>
+            <div className="choice-grid roles-grid">
+              {roleCodes.map((role) => (
+                <label className="choice" key={role}>
+                  <input
+                    checked={form.roles.includes(role)}
+                    onChange={() => toggleRole(role)}
+                    type="checkbox"
+                  />
+                  <span>{roleLabels[role]}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="access-fieldset">
+            <legend>Locații accesibile</legend>
+            <div className="choice-grid">
+              {locations.map((location) => (
+                <label className="choice" key={location.id}>
+                  <input
+                    checked={form.locationIds.includes(location.id)}
+                    onChange={() => toggleLocation(location.id)}
+                    type="checkbox"
+                  />
+                  <span>{location.name}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <label className="status-choice">
+            <input
+              checked={form.active}
+              onChange={(event) => setForm({ ...form, active: event.target.checked })}
+              type="checkbox"
+            />
+            Cont activ
+          </label>
+
+          <button className="primary compact" disabled={pending} type="submit">
+            {pending ? "Se salvează…" : editing ? "Salvează modificările" : "Creează utilizatorul"}
+          </button>
+        </form>
+      ) : null}
+
+      <div className="admin-user-list">
+        {users.map((user) => (
+          <article className={`admin-user-card ${user.active ? "" : "inactive"}`} key={user.id}>
+            <div className="user-card-heading">
+              <div>
+                <span className={`user-status ${user.active ? "active" : ""}`}>
+                  {user.active ? "Activ" : "Inactiv"}
+                </span>
+                <h2>{user.displayName}</h2>
+                <p>{user.email ?? user.employeeCode}</p>
+              </div>
+              <div className="action-row">
+                <button className="secondary compact" onClick={() => openEdit(user)} type="button">
+                  Editează accesul
+                </button>
+                <button
+                  className={user.active ? "danger compact" : "secondary compact"}
+                  disabled={pending || user.id === auth.principal?.userId}
+                  onClick={() => void toggleActive(user)}
+                  type="button"
+                >
+                  {user.active ? "Dezactivează" : "Activează"}
+                </button>
+              </div>
+            </div>
+            <div className="access-summary">
+              <div>
+                <strong>Roluri</strong>
+                <p>{user.roles.map((role) => roleLabels[role]).join(" · ")}</p>
+              </div>
+              <div>
+                <strong>Locații</strong>
+                <p>
+                  {user.locationIds
+                    .map((locationId) => locationNames.get(locationId) ?? locationId)
+                    .join(" · ")}
+                </p>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}

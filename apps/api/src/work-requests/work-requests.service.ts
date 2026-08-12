@@ -1,0 +1,704 @@
+import { randomUUID } from "node:crypto";
+import {
+  type AssignmentDecisionInput,
+  type AuthPrincipal,
+  assignmentDecisionSchema,
+  type CreateWorkRequestInput,
+  createWorkRequestSchema,
+  type DirectoryUserDto,
+  directAssignmentSchema,
+  type ManagerNotificationDto,
+  type ManagerNotificationSummaryDto,
+  type TaskDto,
+  type TaskSummaryDto,
+  type TaskTransitionInput,
+  type TaskVerificationInput,
+  taskTransitionSchema,
+  taskVerificationSchema,
+  type WorkRequestDto,
+  type WorkRequestKind,
+  type WorkRequestStatus,
+} from "@barrels/contracts";
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from "@nestjs/common";
+import { AuditService, OutboxService } from "../audit/audit.service";
+import { IdentityService } from "../auth/identity.service";
+import { AuthorizationService } from "../authorization/authorization.service";
+import { OrganizationService } from "../organization/organization.service";
+import type { ManagerNotificationRecord } from "./work-requests.repository";
+import { TaskVerificationConflictError, WorkRequestsRepository } from "./work-requests.repository";
+
+function initialStatus(kind: WorkRequestKind, hasRecommendation: boolean): WorkRequestStatus {
+  if (kind !== "PROBLEM_REPORT") return "SUBMITTED";
+  return hasRecommendation ? "AWAITING_ASSIGNMENT_APPROVAL" : "AWAITING_TRIAGE";
+}
+
+@Injectable()
+export class WorkRequestsService {
+  constructor(
+    private readonly audit: AuditService,
+    private readonly authorization: AuthorizationService,
+    private readonly organization: OrganizationService,
+    private readonly outbox: OutboxService,
+    private readonly repository: WorkRequestsRepository,
+    private readonly identity: IdentityService,
+  ) {}
+
+  async create(
+    rawInput: unknown,
+    idempotencyKey: string | undefined,
+    principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    if (!idempotencyKey?.trim()) {
+      throw new BadRequestException("Headerul Idempotency-Key este obligatoriu.");
+    }
+
+    const existing = await this.repository.findByIdempotency(principal.userId, idempotencyKey);
+    if (existing) return existing;
+
+    const parsed = createWorkRequestSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const input: CreateWorkRequestInput = parsed.data;
+    if (!this.organization.locationExists(input.locationId)) {
+      throw new BadRequestException("Locația nu există.");
+    }
+    this.authorization.assertCanCreateRequest(principal, input.locationId);
+
+    if (input.kind !== "PROBLEM_REPORT" && input.recommendedAssigneeId) {
+      throw new BadRequestException(
+        "Responsabilul poate fi recomandat numai la raportarea unei probleme.",
+      );
+    }
+
+    const recommendedAssignee = input.recommendedAssigneeId
+      ? await this.getAssignableUser(input.recommendedAssigneeId, input.locationId)
+      : undefined;
+    const directAssignment = Boolean(
+      recommendedAssignee && this.authorization.canAssignDirectly(principal, input.locationId),
+    );
+    const now = new Date().toISOString();
+    const request: WorkRequestDto = {
+      ...input,
+      code: await this.repository.nextRequestCode(),
+      createdAt: now,
+      id: randomUUID(),
+      reporterId: principal.userId,
+      status: directAssignment
+        ? "AWAITING_TRIAGE"
+        : initialStatus(input.kind, Boolean(recommendedAssignee)),
+      updatedAt: now,
+    };
+
+    if (recommendedAssignee && !directAssignment) {
+      request.assignmentProposal = {
+        id: randomUUID(),
+        proposedAssigneeId: recommendedAssignee.id,
+        proposedAssigneeName: recommendedAssignee.displayName,
+        proposedAt: now,
+        proposedById: principal.userId,
+        reason: input.recommendationReason,
+        status: "PENDING",
+      };
+    }
+
+    let saved = await this.repository.save(request, idempotencyKey);
+    if (saved.id !== request.id) return saved;
+    await this.audit.record({
+      action: "request.created",
+      actorId: principal.userId,
+      metadata: { code: saved.code, kind: saved.kind, locationId: saved.locationId },
+      resourceId: saved.id,
+      resourceType: "work_request",
+    });
+    await this.outbox.append({
+      aggregateId: saved.id,
+      payload: { code: saved.code, kind: saved.kind, locationId: saved.locationId },
+      type: "request.created",
+    });
+
+    if (recommendedAssignee && directAssignment) {
+      saved = await this.createAssignedTask(saved, recommendedAssignee, principal.userId);
+    } else if (recommendedAssignee) {
+      await this.audit.record({
+        action: "assignment.proposed",
+        actorId: principal.userId,
+        metadata: {
+          proposedAssigneeId: recommendedAssignee.id,
+          proposedAssigneeName: recommendedAssignee.displayName,
+        },
+        resourceId: saved.id,
+        resourceType: "work_request",
+      });
+      await this.outbox.append({
+        aggregateId: saved.id,
+        payload: { proposedAssigneeId: recommendedAssignee.id },
+        type: "assignment.approval_requested",
+      });
+    }
+
+    return saved;
+  }
+
+  async get(id: string, principal: AuthPrincipal): Promise<WorkRequestDto> {
+    const request = await this.repository.findById(id);
+    if (!request || !this.authorization.canReadRequest(principal, request)) {
+      throw new NotFoundException("Cererea nu a fost găsită.");
+    }
+    return request;
+  }
+
+  async list(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
+    return (await this.repository.list())
+      .filter((request) => this.authorization.canReadRequest(principal, request))
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  }
+
+  async listInbox(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
+    return (await this.repository.list())
+      .filter(
+        (request) =>
+          this.authorization.canApproveAssignment(principal, request.locationId) &&
+          (request.status === "AWAITING_TRIAGE" ||
+            request.assignmentProposal?.status === "PENDING"),
+      )
+      .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }
+
+  async listAssignableUsers(
+    locationId: string,
+    principal: AuthPrincipal,
+  ): Promise<DirectoryUserDto[]> {
+    if (!this.organization.locationExists(locationId)) {
+      throw new BadRequestException("Locația nu există.");
+    }
+    this.authorization.assertCanCreateRequest(principal, locationId);
+    return this.identity.listAssignableUsers(locationId);
+  }
+
+  async listTasks(principal: AuthPrincipal): Promise<TaskDto[]> {
+    const visibleTasks: TaskDto[] = [];
+    for (const task of await this.repository.listTasks()) {
+      if (task.assigneeId === principal.userId) {
+        visibleTasks.push(task);
+        continue;
+      }
+      const request = await this.repository.findById(task.sourceRequestId);
+      if (request && this.authorization.canReadRequest(principal, request)) visibleTasks.push(task);
+    }
+    return visibleTasks.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  }
+
+  async getTaskSummary(principal: AuthPrincipal): Promise<TaskSummaryDto> {
+    const ownTasks = (await this.repository.listTasks()).filter(
+      (task) => task.assigneeId === principal.userId,
+    );
+    return {
+      active: ownTasks.filter((task) => task.status !== "RESOLVED").length,
+      assigned: ownTasks.filter((task) => task.status === "ASSIGNED").length,
+      blocked: ownTasks.filter((task) => task.status === "BLOCKED").length,
+      inProgress: ownTasks.filter((task) => task.status === "IN_PROGRESS").length,
+      unread: ownTasks.filter((task) => task.status !== "RESOLVED" && !task.seenAt).length,
+    };
+  }
+
+  async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
+    const records = (await this.repository.listManagerNotifications())
+      .filter((notification) =>
+        this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
+      )
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+    return Promise.all(
+      records.map((notification) => this.toManagerNotificationDto(notification, principal.userId)),
+    );
+  }
+
+  async getManagerNotificationSummary(
+    principal: AuthPrincipal,
+  ): Promise<ManagerNotificationSummaryDto> {
+    const unread = (await this.listManagerNotifications(principal)).filter(
+      (notification) => !notification.read,
+    );
+    return {
+      blocked: unread.filter((notification) => notification.type === "TASK_BLOCKED").length,
+      resolved: unread.filter((notification) => notification.type === "TASK_RESOLVED").length,
+      unread: unread.length,
+    };
+  }
+
+  async markManagerNotificationRead(
+    notificationId: string,
+    principal: AuthPrincipal,
+  ): Promise<ManagerNotificationDto> {
+    const notification = await this.repository.findManagerNotification(notificationId);
+    if (
+      !notification ||
+      !this.authorization.canReceiveTaskNotifications(principal, notification.locationId)
+    ) {
+      throw new NotFoundException("Notificarea nu a fost găsită.");
+    }
+    const readAt = new Date().toISOString();
+    await this.repository.markManagerNotificationRead(notification.id, principal.userId, readAt);
+    return this.toManagerNotificationDto(
+      {
+        ...notification,
+        readAtByUserId: { ...notification.readAtByUserId, [principal.userId]: readAt },
+      },
+      principal.userId,
+    );
+  }
+
+  async transitionTask(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const parsed = taskTransitionSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const task = await this.repository.findTaskById(taskId);
+    if (!task || task.assigneeId !== principal.userId) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
+
+    const transition: TaskTransitionInput = parsed.data;
+    const now = new Date().toISOString();
+    if (transition.action === "MARK_SEEN") {
+      if (task.seenAt) return task;
+      return this.repository.updateTask({ ...task, seenAt: now, updatedAt: now });
+    }
+
+    const updated = this.applyTaskTransition(task, transition, now);
+    const saved = await this.repository.updateTask(updated);
+    const request = await this.repository.findById(task.sourceRequestId);
+    if (request) {
+      const requestStatus =
+        transition.action === "BLOCK"
+          ? "WAITING"
+          : transition.action === "RESOLVE"
+            ? "RESOLVED"
+            : transition.action === "START" || transition.action === "RESUME"
+              ? "IN_PROGRESS"
+              : request.status;
+      await this.repository.update({ ...request, status: requestStatus, updatedAt: now });
+      if (transition.action === "BLOCK" || transition.action === "RESOLVE") {
+        await this.createManagerNotification(saved, request, transition, now);
+      }
+    }
+
+    await this.audit.record({
+      action: `task.${transition.action.toLowerCase()}`,
+      actorId: principal.userId,
+      metadata: { note: transition.note, status: saved.status },
+      resourceId: saved.id,
+      resourceType: "task",
+    });
+    await this.outbox.append({
+      aggregateId: saved.id,
+      payload: { status: saved.status, taskCode: saved.code },
+      type: `task.${transition.action.toLowerCase()}`,
+    });
+    return saved;
+  }
+
+  async verifyTaskResolution(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const parsed = taskVerificationSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const task = await this.repository.findTaskById(taskId);
+    if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
+    if (!this.authorization.canReceiveTaskNotifications(principal, task.locationId)) {
+      throw new ForbiddenException("Nu poți verifica acest task.");
+    }
+    if (task.assigneeId === principal.userId) {
+      throw new ForbiddenException("Responsabilul nu își poate verifica propria rezolvare.");
+    }
+    if (task.status !== "RESOLVED" || task.managerDecision === "CLOSED") {
+      throw new ConflictException("Rezolvarea nu mai așteaptă verificarea managerului.");
+    }
+
+    const request = await this.repository.findById(task.sourceRequestId);
+    if (!request) throw new NotFoundException("Problema sursă nu a fost găsită.");
+    const decision: TaskVerificationInput = parsed.data;
+    const now = new Date().toISOString();
+    const reopened = decision.action === "REOPEN";
+    let savedTask: TaskDto;
+    try {
+      savedTask = await this.repository.updateTaskAfterResolution(
+        reopened
+          ? {
+              ...task,
+              managerDecision: "REOPENED",
+              reopenedAt: now,
+              reopenReason: decision.reason,
+              seenAt: undefined,
+              status: "IN_PROGRESS",
+              updatedAt: now,
+              verifiedAt: undefined,
+              verifiedById: principal.userId,
+            }
+          : {
+              ...task,
+              managerDecision: "CLOSED",
+              updatedAt: now,
+              verificationNote: decision.reason,
+              verifiedAt: now,
+              verifiedById: principal.userId,
+            },
+      );
+    } catch (error) {
+      if (error instanceof TaskVerificationConflictError) {
+        throw new ConflictException("Rezolvarea a fost deja verificată de alt manager.");
+      }
+      throw error;
+    }
+
+    await this.repository.update(
+      reopened
+        ? {
+            ...request,
+            reopenedAt: now,
+            reopenReason: decision.reason,
+            status: "REOPENED",
+            updatedAt: now,
+            verifiedById: principal.userId,
+          }
+        : {
+            ...request,
+            closedAt: now,
+            status: "CLOSED",
+            updatedAt: now,
+            verifiedById: principal.userId,
+          },
+    );
+    await this.markTaskResolutionNotificationsRead(task.id, principal.userId, now);
+
+    const eventType = reopened ? "task.reopened" : "task.closed";
+    await this.audit.record({
+      action: eventType,
+      actorId: principal.userId,
+      metadata: { reason: decision.reason },
+      resourceId: task.id,
+      resourceType: "task",
+    });
+    await this.outbox.append({
+      aggregateId: task.id,
+      payload: { reason: decision.reason, requestId: request.id, taskCode: task.code },
+      type: eventType,
+    });
+    return savedTask;
+  }
+
+  async assignDirectly(
+    id: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    const parsed = directAssignmentSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const request = await this.getRequestForAssignment(id);
+    this.authorization.assertCanApproveAssignment(principal, request.locationId);
+    this.assertProblemCanBeAssigned(request);
+    const assignee = await this.getAssignableUser(parsed.data.assigneeId, request.locationId);
+
+    if (request.assignmentProposal?.status === "PENDING") {
+      request.assignmentProposal = {
+        ...request.assignmentProposal,
+        decidedAt: new Date().toISOString(),
+        decidedById: principal.userId,
+        finalAssigneeId: assignee.id,
+        finalAssigneeName: assignee.displayName,
+        status:
+          request.assignmentProposal.proposedAssigneeId === assignee.id
+            ? "APPROVED"
+            : "APPROVED_WITH_CHANGE",
+      };
+    }
+
+    return this.createAssignedTask(request, assignee, principal.userId);
+  }
+
+  async decideAssignment(
+    id: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    const parsed = assignmentDecisionSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const request = await this.getRequestForAssignment(id);
+    this.authorization.assertCanApproveAssignment(principal, request.locationId);
+    const proposal = request.assignmentProposal;
+    if (proposal?.status !== "PENDING") {
+      throw new ConflictException("Propunerea nu mai este în așteptarea unei decizii.");
+    }
+
+    const decision: AssignmentDecisionInput = parsed.data;
+    const decidedAt = new Date().toISOString();
+    if (decision.action === "REJECT") {
+      request.assignmentProposal = {
+        ...proposal,
+        decidedAt,
+        decidedById: principal.userId,
+        decisionReason: decision.reason,
+        status: "REJECTED",
+      };
+      request.status = "AWAITING_TRIAGE";
+      request.updatedAt = decidedAt;
+      const saved = await this.repository.update(request);
+      await this.audit.record({
+        action: "assignment.rejected",
+        actorId: principal.userId,
+        metadata: { reason: decision.reason },
+        resourceId: saved.id,
+        resourceType: "work_request",
+      });
+      await this.outbox.append({
+        aggregateId: saved.id,
+        payload: { reason: decision.reason },
+        type: "assignment.rejected",
+      });
+      return saved;
+    }
+
+    const selectedAssigneeId =
+      decision.action === "CHANGE" ? decision.assigneeId : proposal.proposedAssigneeId;
+    if (!selectedAssigneeId) {
+      throw new BadRequestException("Responsabilul este obligatoriu.");
+    }
+    const assignee = await this.getAssignableUser(selectedAssigneeId, request.locationId);
+    request.assignmentProposal = {
+      ...proposal,
+      decidedAt,
+      decidedById: principal.userId,
+      decisionReason: decision.reason,
+      finalAssigneeId: assignee.id,
+      finalAssigneeName: assignee.displayName,
+      status: decision.action === "CHANGE" ? "APPROVED_WITH_CHANGE" : "APPROVED",
+    };
+
+    return this.createAssignedTask(request, assignee, principal.userId);
+  }
+
+  private assertProblemCanBeAssigned(request: WorkRequestDto): void {
+    if (request.kind !== "PROBLEM_REPORT") {
+      throw new BadRequestException("Numai problemele pot fi atribuite prin acest flux.");
+    }
+    if (request.assignedTaskId) {
+      throw new ConflictException("Problema are deja un task atribuit.");
+    }
+  }
+
+  private async createManagerNotification(
+    task: TaskDto,
+    request: WorkRequestDto,
+    transition: TaskTransitionInput,
+    createdAt: string,
+  ): Promise<void> {
+    const blocked = transition.action === "BLOCK";
+    await this.repository.saveManagerNotification({
+      assigneeName: task.assigneeName,
+      createdAt,
+      id: randomUUID(),
+      locationId: task.locationId,
+      message: blocked
+        ? `${task.assigneeName} a raportat un blocaj: ${transition.note}`
+        : `${task.assigneeName} a raportat rezolvarea: ${transition.note}`,
+      readAtByUserId: {},
+      requestCode: request.code,
+      requestId: request.id,
+      taskCode: task.code,
+      taskId: task.id,
+      title: task.title,
+      type: blocked ? "TASK_BLOCKED" : "TASK_RESOLVED",
+    });
+  }
+
+  private async toManagerNotificationDto(
+    notification: ManagerNotificationRecord,
+    userId: string,
+  ): Promise<ManagerNotificationDto> {
+    const readAt = notification.readAtByUserId[userId];
+    const task = await this.repository.findTaskById(notification.taskId);
+    return {
+      assigneeName: notification.assigneeName,
+      createdAt: notification.createdAt,
+      id: notification.id,
+      locationId: notification.locationId,
+      message: notification.message,
+      read: Boolean(readAt),
+      readAt,
+      requestCode: notification.requestCode,
+      requestId: notification.requestId,
+      taskCode: notification.taskCode,
+      taskId: notification.taskId,
+      taskManagerDecision: task?.managerDecision,
+      taskStatus: task?.status,
+      title: notification.title,
+      type: notification.type,
+    };
+  }
+
+  private async markTaskResolutionNotificationsRead(
+    taskId: string,
+    userId: string,
+    readAt: string,
+  ): Promise<void> {
+    for (const notification of await this.repository.listManagerNotifications()) {
+      if (notification.taskId === taskId && notification.type === "TASK_RESOLVED") {
+        await this.repository.markManagerNotificationRead(notification.id, userId, readAt);
+      }
+    }
+  }
+
+  private applyTaskTransition(
+    task: TaskDto,
+    transition: TaskTransitionInput,
+    now: string,
+  ): TaskDto {
+    const base = { ...task, seenAt: task.seenAt ?? now, updatedAt: now };
+    switch (transition.action) {
+      case "ACKNOWLEDGE":
+        this.assertTaskStatus(task, ["ASSIGNED"], "Taskul nu mai poate fi preluat.");
+        return { ...base, acknowledgedAt: now, status: "ACKNOWLEDGED" };
+      case "START":
+        this.assertTaskStatus(task, ["ACKNOWLEDGED"], "Taskul trebuie mai întâi preluat.");
+        return { ...base, startedAt: now, status: "IN_PROGRESS" };
+      case "BLOCK":
+        this.assertTaskStatus(
+          task,
+          ["ACKNOWLEDGED", "IN_PROGRESS"],
+          "Taskul nu poate fi blocat în starea curentă.",
+        );
+        return {
+          ...base,
+          blockedAt: now,
+          blockReason: transition.note,
+          status: "BLOCKED",
+        };
+      case "RESUME":
+        this.assertTaskStatus(task, ["BLOCKED"], "Numai un task blocat poate fi reluat.");
+        return { ...base, status: "IN_PROGRESS" };
+      case "RESOLVE":
+        this.assertTaskStatus(
+          task,
+          ["IN_PROGRESS"],
+          "Numai un task aflat în lucru poate fi rezolvat.",
+        );
+        return {
+          ...base,
+          managerDecision: undefined,
+          resolutionNotes: transition.note,
+          resolvedAt: now,
+          status: "RESOLVED",
+          verificationNote: undefined,
+          verifiedAt: undefined,
+          verifiedById: undefined,
+        };
+      default:
+        throw new BadRequestException("Tranziția taskului nu este validă.");
+    }
+  }
+
+  private assertTaskStatus(task: TaskDto, allowed: TaskDto["status"][], message: string): void {
+    if (!allowed.includes(task.status)) throw new ConflictException(message);
+  }
+
+  private async createAssignedTask(
+    request: WorkRequestDto,
+    assignee: DirectoryUserDto,
+    actorId: string,
+  ): Promise<WorkRequestDto> {
+    this.assertProblemCanBeAssigned(request);
+    const now = new Date().toISOString();
+    const task: TaskDto = {
+      assigneeId: assignee.id,
+      assigneeName: assignee.displayName,
+      code: await this.repository.nextTaskCode(),
+      createdAt: now,
+      description: request.description,
+      id: randomUUID(),
+      locationId: request.locationId,
+      sourceRequestCode: request.code,
+      sourceRequestId: request.id,
+      status: "ASSIGNED",
+      title: request.title,
+      updatedAt: now,
+    };
+    await this.repository.saveTask(task);
+
+    const saved = await this.repository.update({
+      ...request,
+      assignedTaskId: task.id,
+      status: "ASSIGNED",
+      updatedAt: now,
+    });
+    await this.audit.record({
+      action: "task.assigned",
+      actorId,
+      metadata: {
+        assigneeId: assignee.id,
+        assigneeName: assignee.displayName,
+        taskCode: task.code,
+      },
+      resourceId: task.id,
+      resourceType: "task",
+    });
+    await this.outbox.append({
+      aggregateId: task.id,
+      payload: { assigneeId: assignee.id, requestId: request.id, taskCode: task.code },
+      type: "task.assigned",
+    });
+    return saved;
+  }
+
+  private async getAssignableUser(userId: string, locationId: string): Promise<DirectoryUserDto> {
+    if (!(await this.identity.isAssignableToLocation(userId, locationId))) {
+      throw new BadRequestException("Responsabilul nu este activ sau nu aparține locației.");
+    }
+    const user = await this.identity.findDirectoryUser(userId);
+    if (!user) throw new BadRequestException("Responsabilul nu există.");
+    return user;
+  }
+
+  private async getRequestForAssignment(id: string): Promise<WorkRequestDto> {
+    const request = await this.repository.findById(id);
+    if (!request) throw new NotFoundException("Cererea nu a fost găsită.");
+    return request;
+  }
+}
