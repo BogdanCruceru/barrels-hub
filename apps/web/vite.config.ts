@@ -6,6 +6,10 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
+      filename: "service-worker.js",
+      injectManifest: {
+        maximumFileSizeToCacheInBytes: 3_000_000,
+      },
       manifest: {
         background_color: "#f6f1e8",
         description: "Platforma operațională Barrels",
@@ -28,6 +32,8 @@ export default defineConfig({
         theme_color: "#14251e",
       },
       registerType: "autoUpdate",
+      srcDir: "src",
+      strategies: "injectManifest",
     }),
   ],
   server: { port: 5173 },

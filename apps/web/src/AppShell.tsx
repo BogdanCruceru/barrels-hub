@@ -9,6 +9,7 @@ import {
   requestNotificationPermission,
   updateAppBadge,
 } from "./notifications";
+import { subscribeDeviceToPush } from "./push";
 
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
@@ -18,6 +19,9 @@ export function AppShell(): React.JSX.Element {
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
   const [notificationPermission, setNotificationPermission] = useState(getNotificationPermission);
+  const [pushEnabled, setPushEnabled] = useState(false);
+  const [pushMessage, setPushMessage] = useState("");
+  const [pushPending, setPushPending] = useState(false);
   const lastUnreadNotificationCount = useRef<number | null>(null);
 
   useEffect(() => {
@@ -57,8 +61,26 @@ export function AppShell(): React.JSX.Element {
   }, [auth.token, location.pathname]);
 
   async function enableNotifications(): Promise<void> {
-    const permission = await requestNotificationPermission();
-    setNotificationPermission(permission);
+    setPushPending(true);
+    setPushMessage("");
+    try {
+      const permission = await requestNotificationPermission();
+      setNotificationPermission(permission);
+      if (permission !== "granted") {
+        setPushMessage("Permisiunea pentru notificări nu a fost acordată.");
+        return;
+      }
+      if (!auth.token) return;
+      await subscribeDeviceToPush(auth.token);
+      setPushEnabled(true);
+      setPushMessage("Alertele push sunt active pe acest telefon.");
+    } catch (caught) {
+      setPushMessage(
+        caught instanceof Error ? caught.message : "Alertele push nu au putut fi activate.",
+      );
+    } finally {
+      setPushPending(false);
+    }
   }
 
   return (
@@ -72,9 +94,14 @@ export function AppShell(): React.JSX.Element {
           </div>
         </div>
         <div className="topbar-actions">
-          {notificationPermission === "default" ? (
-            <button className="ghost" onClick={() => void enableNotifications()} type="button">
-              Activează alertele
+          {notificationPermission !== "denied" && !pushEnabled ? (
+            <button
+              className="ghost"
+              disabled={pushPending}
+              onClick={() => void enableNotifications()}
+              type="button"
+            >
+              {pushPending ? "Se activează…" : "Activează alertele"}
             </button>
           ) : null}
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
@@ -87,6 +114,7 @@ export function AppShell(): React.JSX.Element {
           </button>
         </div>
       </header>
+      {pushMessage ? <p className="push-message" role="status">{pushMessage}</p> : null}
       <main className="content">
         <Outlet />
       </main>

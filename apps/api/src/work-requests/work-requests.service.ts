@@ -30,6 +30,7 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
+import { PushNotificationsService } from "../push-notifications/push-notifications.service";
 import type { ManagerNotificationRecord } from "./work-requests.repository";
 import { TaskVerificationConflictError, WorkRequestsRepository } from "./work-requests.repository";
 
@@ -47,6 +48,7 @@ export class WorkRequestsService {
     private readonly outbox: OutboxService,
     private readonly repository: WorkRequestsRepository,
     private readonly identity: IdentityService,
+    private readonly pushNotifications: PushNotificationsService,
   ) {}
 
   async create(
@@ -546,6 +548,14 @@ export class WorkRequestsService {
       taskId: task.id,
       title: task.title,
       type: blocked ? "TASK_BLOCKED" : "TASK_RESOLVED",
+    });
+    await this.pushNotifications.notifyLocationManagers(task.locationId, {
+      body: blocked
+        ? "Un task necesită atenția ta. Deschide Barrels Hub pentru detalii."
+        : "Un task a fost marcat rezolvat. Deschide Barrels Hub pentru verificare.",
+      tag: `task-${task.id}`,
+      title: blocked ? `Task blocat · ${task.code}` : `Task rezolvat · ${task.code}`,
+      url: "/inbox",
     });
   }
 

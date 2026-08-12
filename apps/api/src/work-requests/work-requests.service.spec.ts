@@ -4,6 +4,7 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
+import { PushNotificationsService } from "../push-notifications/push-notifications.service";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
 
@@ -18,6 +19,9 @@ function createService(): {
 } {
   const audit = new AuditService();
   const outbox = new OutboxService();
+  const pushNotifications = {
+    notifyLocationManagers: async (): Promise<void> => undefined,
+  } as unknown as PushNotificationsService;
   return {
     audit,
     outbox,
@@ -28,6 +32,7 @@ function createService(): {
       outbox,
       new WorkRequestsRepository(),
       new IdentityService(),
+      pushNotifications,
     ),
   };
 }

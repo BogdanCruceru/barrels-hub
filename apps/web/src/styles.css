@@ -249,6 +249,16 @@ textarea:focus {
   align-items: center;
   gap: 9px;
 }
+.push-message {
+  width: min(100% - 32px, 900px);
+  margin: 10px auto -12px;
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: #175e2c;
+  background: #def1e2;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
 .admin-link.active {
   border-color: #efb367;
   color: #17231d;

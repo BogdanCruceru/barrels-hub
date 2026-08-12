@@ -21,13 +21,15 @@
     "class-validator": "latest",
     "pg": "^8.23.0",
     "reflect-metadata": "latest",
-    "rxjs": "latest"
+    "rxjs": "latest",
+    "web-push": "^3.6.7"
   },
   "devDependencies": {
     "@nestjs/cli": "latest",
     "@types/express": "latest",
     "@types/node": "latest",
     "@types/pg": "^8.21.0",
+    "@types/web-push": "^3.6.4",
     "typescript": "^6.0.0",
     "vitest": "latest"
   }

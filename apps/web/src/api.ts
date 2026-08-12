@@ -11,6 +11,8 @@ import type {
   LoginResult,
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
+  PushConfigurationDto,
+  PushSubscriptionInput,
   TaskDto,
   TaskSummaryDto,
   TaskTransitionInput,
@@ -39,6 +41,7 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       fieldMessages || (Array.isArray(error.message) ? error.message.join(" ") : error.message);
     throw new Error(message ?? "Cererea a eșuat.");
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -147,6 +150,17 @@ export function getManagerNotificationSummary(
   return request<ManagerNotificationSummaryDto>(
     "/requests/notification-summary",
     authorized(token),
+  );
+}
+
+export function getPushConfiguration(token: string): Promise<PushConfigurationDto> {
+  return request<PushConfigurationDto>("/push/configuration", authorized(token));
+}
+
+export function savePushSubscription(token: string, input: PushSubscriptionInput): Promise<void> {
+  return request<void>(
+    "/push/subscriptions",
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }
 
