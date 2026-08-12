@@ -16,7 +16,7 @@ COPY . .
 ARG VITE_API_URL
 ENV VITE_API_URL=$VITE_API_URL
 
-RUN pnpm --filter @barrels/web build
+RUN pnpm --filter @barrels/contracts build && pnpm --filter @barrels/web build
 
 FROM caddy:2.10-alpine
 
