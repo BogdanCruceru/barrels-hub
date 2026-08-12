@@ -217,7 +217,7 @@ export class WorkRequestsService {
   async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
     const records = (await this.repository.listManagerNotifications())
       .filter((notification) =>
-        this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
+        this.authorization.canReceiveManagerInboxNotifications(principal, notification.locationId),
       )
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
     return Promise.all(
@@ -245,7 +245,7 @@ export class WorkRequestsService {
     const notification = await this.repository.findManagerNotification(notificationId);
     if (
       !notification ||
-      !this.authorization.canReceiveTaskNotifications(principal, notification.locationId)
+      !this.authorization.canReceiveManagerInboxNotifications(principal, notification.locationId)
     ) {
       throw new NotFoundException("Notificarea nu a fost găsită.");
     }
@@ -333,7 +333,7 @@ export class WorkRequestsService {
 
     const task = await this.repository.findTaskById(taskId);
     if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
-    if (!this.authorization.canReceiveTaskNotifications(principal, task.locationId)) {
+    if (!this.authorization.canVerifyTaskResolution(principal, task.locationId)) {
       throw new ForbiddenException("Nu poți verifica acest task.");
     }
     if (task.assigneeId === principal.userId) {

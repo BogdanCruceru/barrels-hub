@@ -74,7 +74,7 @@ export function CreateRequestPage(): React.JSX.Element {
         kind,
         locationId,
         recommendationReason:
-          kind === "PROBLEM_REPORT" && recommendedAssigneeId
+          kind === "PROBLEM_REPORT" && recommendedAssigneeId && !canAssignDirectly
             ? recommendationReason || undefined
             : undefined,
         recommendedAssigneeId:
@@ -152,7 +152,7 @@ export function CreateRequestPage(): React.JSX.Element {
                   : "Recomandarea devine activă numai după aprobarea unui Executive sau Division Manager."}
               </small>
             </label>
-            {recommendedAssigneeId ? (
+            {recommendedAssigneeId && !canAssignDirectly ? (
               <label>
                 Motivul recomandării
                 <textarea

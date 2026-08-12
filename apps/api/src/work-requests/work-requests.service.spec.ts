@@ -185,6 +185,11 @@ describe("WorkRequestsService", () => {
       technical,
     );
     expect((await service.getManagerNotificationSummary(executive)).blocked).toBe(1);
+    expect(await service.getManagerNotificationSummary(locationManager)).toEqual({
+      blocked: 0,
+      resolved: 0,
+      unread: 0,
+    });
     await service.transitionTask(task.id, { action: "RESUME" }, technical);
     await service.transitionTask(
       task.id,

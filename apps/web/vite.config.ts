@@ -11,7 +11,7 @@ export default defineConfig({
         maximumFileSizeToCacheInBytes: 3_000_000,
       },
       manifest: {
-        background_color: "#f6f1e8",
+        background_color: "#ffffff",
         description: "Platforma operațională Barrels",
         display: "standalone",
         icons: [

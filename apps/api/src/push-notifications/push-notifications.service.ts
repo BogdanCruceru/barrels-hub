@@ -4,18 +4,18 @@ import {
   type PushSubscriptionInput,
   pushSubscriptionSchema,
 } from "@barrels/contracts";
-import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from "@nestjs/common";
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  ServiceUnavailableException,
+} from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import webpush from "web-push";
 import { IdentityService } from "../auth/identity.service";
 import { PushNotificationsRepository } from "./push-notifications.repository";
 
-const notificationRoles = new Set([
-  "EXECUTIVE_MANAGER",
-  "DIVISION_MANAGER",
-  "LOCATION_MANAGER",
-  "DEPARTMENT_MANAGER",
-]);
+const notificationRoles = new Set(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"]);
 
 interface PushPayload {
   body: string;
@@ -59,7 +59,8 @@ export class PushNotificationsService {
   }
 
   async unsubscribe(endpoint: string, principal: AuthPrincipal): Promise<void> {
-    if (!endpoint.trim()) throw new BadRequestException("Endpointul abonamentului este obligatoriu.");
+    if (!endpoint.trim())
+      throw new BadRequestException("Endpointul abonamentului este obligatoriu.");
     await this.repository.deleteForUser(principal.userId, endpoint);
   }
 
@@ -108,7 +109,9 @@ export class PushNotificationsService {
         await this.repository.deleteEndpoint(subscription.endpoint);
         return;
       }
-      this.logger.warn(`Transmiterea unei notificari push a esuat${statusCode ? ` (${statusCode})` : ""}.`);
+      this.logger.warn(
+        `Transmiterea unei notificari push a esuat${statusCode ? ` (${statusCode})` : ""}.`,
+      );
     }
   }
 }
