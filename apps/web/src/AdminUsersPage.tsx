@@ -209,6 +209,7 @@ export function AdminUsersPage(): React.JSX.Element {
 
   const locationNames = new Map(locations.map((location) => [location.id, location.name]));
   const activeCount = users.filter((user) => user.active).length;
+  const listedUsers = editing ? users.filter((user) => user.id !== editing.id) : users;
 
   return (
     <section className="admin-page">
@@ -332,7 +333,7 @@ export function AdminUsersPage(): React.JSX.Element {
       ) : null}
 
       <div className="admin-user-list">
-        {users.map((user) => (
+        {listedUsers.map((user) => (
           <article className={`admin-user-card ${user.active ? "" : "inactive"}`} key={user.id}>
             <div className="user-card-heading">
               <div>
