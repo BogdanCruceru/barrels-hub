@@ -1,8 +1,14 @@
 import type { ManagerNotificationSummaryDto, TaskSummaryDto } from "@barrels/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { getManagerNotificationSummary, getTaskSummary } from "./api";
 import { useAuth } from "./auth";
+import {
+  getNotificationPermission,
+  notifyAboutNewItems,
+  requestNotificationPermission,
+  updateAppBadge,
+} from "./notifications";
 
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
@@ -11,23 +17,49 @@ export function AppShell(): React.JSX.Element {
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
+  const [notificationPermission, setNotificationPermission] = useState(getNotificationPermission);
+  const lastUnreadNotificationCount = useRef<number | null>(null);
 
   useEffect(() => {
     if (!auth.token) return;
-    const load = (): void => {
-      void getTaskSummary(auth.token ?? "").then(setTaskSummary);
-      void getManagerNotificationSummary(auth.token ?? "").then(setNotificationSummary);
+    const load = async (): Promise<void> => {
+      try {
+        const [nextTaskSummary, nextNotificationSummary] = await Promise.all([
+          getTaskSummary(auth.token ?? ""),
+          getManagerNotificationSummary(auth.token ?? ""),
+        ]);
+        setTaskSummary(nextTaskSummary);
+        setNotificationSummary(nextNotificationSummary);
+        void updateAppBadge(nextNotificationSummary.unread);
+
+        const previousUnread = lastUnreadNotificationCount.current;
+        lastUnreadNotificationCount.current = nextNotificationSummary.unread;
+        if (previousUnread !== null && nextNotificationSummary.unread > previousUnread) {
+          void notifyAboutNewItems(
+            nextNotificationSummary.unread - previousUnread,
+            nextNotificationSummary.unread,
+          );
+        }
+      } catch {
+        // Individual pages surface actionable API errors; navigation remains usable meanwhile.
+      }
     };
-    load();
-    const intervalId = window.setInterval(load, 15_000);
-    window.addEventListener("barrels:tasks-changed", load);
-    window.addEventListener("barrels:notifications-changed", load);
+    void load();
+    const intervalId = window.setInterval(() => void load(), 15_000);
+    const reload = (): void => void load();
+    window.addEventListener("barrels:tasks-changed", reload);
+    window.addEventListener("barrels:notifications-changed", reload);
     return () => {
       window.clearInterval(intervalId);
-      window.removeEventListener("barrels:tasks-changed", load);
-      window.removeEventListener("barrels:notifications-changed", load);
+      window.removeEventListener("barrels:tasks-changed", reload);
+      window.removeEventListener("barrels:notifications-changed", reload);
     };
   }, [auth.token, location.pathname]);
+
+  async function enableNotifications(): Promise<void> {
+    const permission = await requestNotificationPermission();
+    setNotificationPermission(permission);
+  }
 
   return (
     <div className="app-shell">
@@ -40,6 +72,11 @@ export function AppShell(): React.JSX.Element {
           </div>
         </div>
         <div className="topbar-actions">
+          {notificationPermission === "default" ? (
+            <button className="ghost" onClick={() => void enableNotifications()} type="button">
+              Activează alertele
+            </button>
+          ) : null}
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
             <NavLink className="ghost admin-link" to={isAdminPage ? "/" : "/admin/users"}>
               {isAdminPage ? "Înapoi acasă" : "Administrare"}

@@ -10,6 +10,18 @@ export default defineConfig({
         background_color: "#f6f1e8",
         description: "Platforma operațională Barrels",
         display: "standalone",
+        icons: [
+          {
+            sizes: "192x192",
+            src: "/pwa-192x192.png",
+            type: "image/png",
+          },
+          {
+            sizes: "512x512",
+            src: "/pwa-512x512.png",
+            type: "image/png",
+          },
+        ],
         name: "Barrels Hub",
         short_name: "Barrels Hub",
         start_url: "/",
