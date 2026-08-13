@@ -45,8 +45,9 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       fieldMessages || (Array.isArray(error.message) ? error.message.join(" ") : error.message);
     throw new Error(message ?? "Cererea a eșuat.");
   }
-  if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  const body = await response.text();
+  if (!body.trim()) return undefined as T;
+  return JSON.parse(body) as T;
 }
 
 function authorized(token: string, options: RequestInit = {}): RequestInit {
