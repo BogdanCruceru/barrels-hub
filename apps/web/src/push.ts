@@ -87,8 +87,6 @@ export async function syncExistingPushSubscription(token: string): Promise<boole
   if (!("pushManager" in registration)) return false;
   const configuration = await getPushConfiguration(token);
   if (!configuration.enabled || !configuration.publicKey) return false;
-  const existing = await registration.pushManager.getSubscription();
-  if (!existing) return false;
   const subscription = await getCompatibleSubscription(
     registration,
     configuration.publicKey,

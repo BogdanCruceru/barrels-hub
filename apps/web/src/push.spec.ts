@@ -39,10 +39,42 @@ describe("push subscriptions", () => {
 
     await expect(syncExistingPushSubscription("staff-token")).resolves.toBe(true);
 
-    expect(getSubscription).toHaveBeenCalledTimes(2);
+    expect(getSubscription).toHaveBeenCalledOnce();
     expect(savePushSubscription).toHaveBeenCalledWith(
       "staff-token",
       expect.objectContaining({ endpoint: "https://push.example.test/subscription" }),
+    );
+  });
+
+  it("restores a missing subscription when notification permission is already granted", async () => {
+    vi.mocked(getPushConfiguration).mockResolvedValue({ enabled: true, publicKey: "AQID" });
+    const restoredSubscription = {
+      toJSON: () => ({
+        endpoint: "https://push.example.test/restored",
+        expirationTime: null,
+        keys: { auth: "a".repeat(16), p256dh: "p".repeat(32) },
+      }),
+    };
+    const getSubscription = vi.fn().mockResolvedValue(null);
+    const subscribe = vi.fn().mockResolvedValue(restoredSubscription);
+    const notificationApi = { permission: "granted" };
+    vi.stubGlobal("window", { Notification: notificationApi, atob: globalThis.atob });
+    vi.stubGlobal("Notification", notificationApi);
+    vi.stubGlobal("navigator", {
+      serviceWorker: {
+        ready: Promise.resolve({ pushManager: { getSubscription, subscribe } }),
+      },
+    });
+
+    await expect(syncExistingPushSubscription("staff-token")).resolves.toBe(true);
+
+    expect(subscribe).toHaveBeenCalledWith({
+      applicationServerKey: new Uint8Array([1, 2, 3]).buffer,
+      userVisibleOnly: true,
+    });
+    expect(savePushSubscription).toHaveBeenCalledWith(
+      "staff-token",
+      expect.objectContaining({ endpoint: "https://push.example.test/restored" }),
     );
   });
 
