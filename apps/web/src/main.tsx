@@ -8,20 +8,6 @@ import "./styles.css";
 const root = document.getElementById("root");
 if (!root) throw new Error("Elementul root nu există.");
 
-if ("serviceWorker" in navigator) {
-  let reloadingForUpdate = false;
-  navigator.serviceWorker.addEventListener("controllerchange", () => {
-    if (reloadingForUpdate) return;
-    reloadingForUpdate = true;
-    window.location.reload();
-  });
-  window.addEventListener("load", () => {
-    void navigator.serviceWorker
-      .register("/service-worker.js", { scope: "/", updateViaCache: "none" })
-      .then((registration) => registration.update());
-  });
-}
-
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <BrowserRouter>

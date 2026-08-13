@@ -320,15 +320,6 @@ export interface PushConfigurationDto {
   publicKey?: string;
 }
 
-export interface PushDeliverySummaryDto {
-  failed: number;
-  sent: number;
-  subscriptions: number;
-}
-
-export const pushTestSchema = z.object({ endpoint: z.string().url().max(2000) });
-export type PushTestInput = z.infer<typeof pushTestSchema>;
-
 export interface WorkRequestDto extends CreateWorkRequestInput {
   assignedTaskId?: string;
   assignmentProposal?: AssignmentProposalDto;

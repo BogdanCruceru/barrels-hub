@@ -12,9 +12,7 @@ import type {
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
   PushConfigurationDto,
-  PushDeliverySummaryDto,
   PushSubscriptionInput,
-  PushTestInput,
   TaskDto,
   TaskSummaryDto,
   TaskTransitionInput,
@@ -47,9 +45,8 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       fieldMessages || (Array.isArray(error.message) ? error.message.join(" ") : error.message);
     throw new Error(message ?? "Cererea a eșuat.");
   }
-  const body = await response.text();
-  if (!body.trim()) return undefined as T;
-  return JSON.parse(body) as T;
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
 }
 
 function authorized(token: string, options: RequestInit = {}): RequestInit {
@@ -167,16 +164,6 @@ export function getPushConfiguration(token: string): Promise<PushConfigurationDt
 export function savePushSubscription(token: string, input: PushSubscriptionInput): Promise<void> {
   return request<void>(
     "/push/subscriptions",
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
-  );
-}
-
-export function testPushNotification(
-  token: string,
-  input: PushTestInput,
-): Promise<PushDeliverySummaryDto> {
-  return request<PushDeliverySummaryDto>(
-    "/push/test",
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }

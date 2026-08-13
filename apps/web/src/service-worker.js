@@ -4,12 +4,7 @@ import { cleanupOutdatedCaches, precacheAndRoute } from "workbox-precaching";
 self.skipWaiting();
 clientsClaim();
 cleanupOutdatedCaches();
-precacheAndRoute(
-  self.__WB_MANIFEST.filter((entry) => {
-    const url = typeof entry === "string" ? entry : entry.url;
-    return !url.endsWith(".html");
-  }),
-);
+precacheAndRoute(self.__WB_MANIFEST);
 
 self.addEventListener("push", (event) => {
   const fallback = {
@@ -24,22 +19,15 @@ self.addEventListener("push", (event) => {
   } catch {
     // The fallback is shown when a push provider sends an empty or malformed payload.
   }
-  const updateBadge = self.navigator.setAppBadge
-    ? self.navigator.setAppBadge(1).catch(() => undefined)
-    : Promise.resolve();
   event.waitUntil(
-    Promise.all([
-      updateBadge,
-      self.registration.showNotification(payload.title, {
-        badge: "/pwa-badge-96x96.png",
-        body: payload.body,
-        data: { url: payload.url },
-        icon: "/pwa-512x512.png",
-        silent: false,
-        tag: payload.tag,
-        vibrate: [100, 70, 100],
-      }),
-    ]),
+    self.registration.showNotification(payload.title, {
+      badge: "/pwa-badge-96x96.png",
+      body: payload.body,
+      data: { url: payload.url },
+      icon: "/pwa-512x512.png",
+      tag: payload.tag,
+      vibrate: [100, 70, 100],
+    }),
   );
 });
 

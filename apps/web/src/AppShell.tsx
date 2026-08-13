@@ -9,11 +9,7 @@ import {
   requestNotificationPermission,
   updateAppBadge,
 } from "./notifications";
-import {
-  subscribeDeviceToPush,
-  syncExistingPushSubscription,
-  testDevicePushNotification,
-} from "./push";
+import { subscribeDeviceToPush } from "./push";
 
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
@@ -23,39 +19,10 @@ export function AppShell(): React.JSX.Element {
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
   const [notificationPermission, setNotificationPermission] = useState(getNotificationPermission);
-  const [pushChecked, setPushChecked] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushMessage, setPushMessage] = useState("");
   const [pushPending, setPushPending] = useState(false);
   const lastUnreadNotificationCount = useRef<number | null>(null);
-
-  useEffect(() => {
-    setPushChecked(false);
-    setPushEnabled(false);
-    if (!auth.token || notificationPermission !== "granted") {
-      setPushChecked(true);
-      return;
-    }
-
-    let cancelled = false;
-    void syncExistingPushSubscription(auth.token)
-      .then((enabled) => {
-        if (!cancelled) setPushEnabled(enabled);
-      })
-      .catch((caught) => {
-        if (!cancelled) {
-          const reason = caught instanceof Error ? caught.message : "Eroare necunoscută.";
-          setPushMessage(`Abonamentul nu a putut fi verificat: ${reason}`);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setPushChecked(true);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [auth.token, notificationPermission]);
 
   useEffect(() => {
     if (!auth.token) return;
@@ -72,8 +39,11 @@ export function AppShell(): React.JSX.Element {
 
         const previousUnread = lastUnreadNotificationCount.current;
         lastUnreadNotificationCount.current = unreadTotal;
-        if (!pushEnabled && previousUnread !== null && unreadTotal > previousUnread) {
-          void notifyAboutNewItems(unreadTotal - previousUnread, unreadTotal);
+        if (previousUnread !== null && unreadTotal > previousUnread) {
+          void notifyAboutNewItems(
+            unreadTotal - previousUnread,
+            unreadTotal,
+          );
         }
       } catch {
         // Individual pages surface actionable API errors; navigation remains usable meanwhile.
@@ -89,7 +59,7 @@ export function AppShell(): React.JSX.Element {
       window.removeEventListener("barrels:tasks-changed", reload);
       window.removeEventListener("barrels:notifications-changed", reload);
     };
-  }, [auth.token, location.pathname, pushEnabled]);
+  }, [auth.token, location.pathname]);
 
   async function enableNotifications(): Promise<void> {
     setPushPending(true);
@@ -114,36 +84,6 @@ export function AppShell(): React.JSX.Element {
     }
   }
 
-  const pushStatus = !pushChecked
-    ? "Se verifică abonamentul…"
-    : notificationPermission === "denied"
-      ? "Notificările sunt blocate în Chrome."
-      : pushEnabled
-        ? "Alertele sunt active pe acest dispozitiv."
-        : "Alertele nu sunt active pe acest dispozitiv.";
-
-  async function testNotifications(): Promise<void> {
-    if (!auth.token) return;
-    setPushPending(true);
-    setPushMessage("");
-    try {
-      const result = await testDevicePushNotification(auth.token);
-      if (result.sent > 0) {
-        setPushMessage("Alerta de test a fost trimisă către acest cont.");
-      } else if (result.subscriptions === 0) {
-        setPushEnabled(false);
-        setPushMessage("Telefonul nu este abonat. Activează din nou alertele.");
-      } else {
-        setPushEnabled(false);
-        setPushMessage("Serviciul push a refuzat alerta. Activează din nou alertele.");
-      }
-    } catch (caught) {
-      setPushMessage(caught instanceof Error ? caught.message : "Testul alertelor a eșuat.");
-    } finally {
-      setPushPending(false);
-    }
-  }
-
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -157,22 +97,12 @@ export function AppShell(): React.JSX.Element {
         <div className="topbar-actions">
           {notificationPermission !== "denied" && !pushEnabled ? (
             <button
-              className="ghost push-action"
+              className="ghost"
               disabled={pushPending}
               onClick={() => void enableNotifications()}
               type="button"
             >
               {pushPending ? "Se activează…" : "Activează alertele"}
-            </button>
-          ) : null}
-          {pushEnabled ? (
-            <button
-              className="ghost push-action"
-              disabled={pushPending}
-              onClick={() => void testNotifications()}
-              type="button"
-            >
-              Testează alertele
             </button>
           ) : null}
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
@@ -185,68 +115,25 @@ export function AppShell(): React.JSX.Element {
           </button>
         </div>
       </header>
-      <section className="mobile-push-panel" aria-label="Stare alerte">
-        <div>
-          <strong>Stare alerte</strong>
-          <small>{pushStatus}</small>
-        </div>
-        <div className="mobile-push-actions">
-          {pushEnabled ? (
-            <>
-              <button
-                className="secondary compact"
-                disabled={pushPending}
-                onClick={() => void testNotifications()}
-                type="button"
-              >
-                Testează
-              </button>
-              <button
-                className="secondary compact"
-                disabled={pushPending}
-                onClick={() => void enableNotifications()}
-                type="button"
-              >
-                Reînnoiește
-              </button>
-            </>
-          ) : notificationPermission !== "denied" ? (
-            <button
-              className="secondary compact"
-              disabled={pushPending || !pushChecked}
-              onClick={() => void enableNotifications()}
-              type="button"
-            >
-              Activează
-            </button>
-          ) : null}
-        </div>
-      </section>
-      {pushMessage ? (
-        <p className="push-message" role="status">
-          {pushMessage}
-        </p>
-      ) : null}
+      {pushMessage ? <p className="push-message" role="status">{pushMessage}</p> : null}
       <main className="content">
         <Outlet />
       </main>
-      {!isAdminPage ? (
-        <nav className="bottom-nav" aria-label="Navigație principală">
-          <NavLink to="/">Acasă</NavLink>
-          <NavLink to="/new">Creează</NavLink>
-          <NavLink to="/requests">Cereri</NavLink>
-          <NavLink to="/tasks">
-            Taskuri
-            {taskSummary?.active ? <span className="task-badge">{taskSummary.active}</span> : null}
-          </NavLink>
-          <NavLink to="/inbox">
-            Inbox
-            {notificationSummary?.unread ? (
-              <span className="notification-badge">{notificationSummary.unread}</span>
-            ) : null}
-          </NavLink>
-        </nav>
-      ) : null}
+      {!isAdminPage ? <nav className="bottom-nav" aria-label="Navigație principală">
+        <NavLink to="/">Acasă</NavLink>
+        <NavLink to="/new">Creează</NavLink>
+        <NavLink to="/requests">Cereri</NavLink>
+        <NavLink to="/tasks">
+          Taskuri
+          {taskSummary?.active ? <span className="task-badge">{taskSummary.active}</span> : null}
+        </NavLink>
+        <NavLink to="/inbox">
+          Inbox
+          {notificationSummary?.unread ? (
+            <span className="notification-badge">{notificationSummary.unread}</span>
+          ) : null}
+        </NavLink>
+      </nav> : null}
     </div>
   );
 }

@@ -259,9 +259,6 @@ textarea:focus {
   font-size: 0.82rem;
   font-weight: 700;
 }
-.mobile-push-panel {
-  display: none;
-}
 .admin-link.active {
   border-color: #efb367;
   color: #17231d;
@@ -807,41 +804,6 @@ textarea:focus {
     border: 1px solid #ddd5c9;
     border-radius: 18px;
     box-shadow: 0 12px 40px #17231d26;
-  }
-}
-
-@media (max-width: 900px) {
-  .topbar-actions .push-action {
-    display: none;
-  }
-  .mobile-push-panel {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    width: min(100% - 32px, 900px);
-    margin: 12px auto -14px;
-    border: 1px solid #ddd5c9;
-    border-radius: 12px;
-    padding: 10px 12px;
-    background: #fffdf8;
-  }
-  .mobile-push-panel > div:first-child {
-    display: grid;
-    gap: 2px;
-  }
-  .mobile-push-panel small {
-    color: #657069;
-  }
-  .mobile-push-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 6px;
-  }
-  .mobile-push-actions .compact {
-    padding: 7px 9px;
-    font-size: 0.74rem;
   }
 }
 

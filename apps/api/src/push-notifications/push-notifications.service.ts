@@ -1,10 +1,8 @@
 import {
   type AuthPrincipal,
   type PushConfigurationDto,
-  type PushDeliverySummaryDto,
   type PushSubscriptionInput,
   pushSubscriptionSchema,
-  pushTestSchema,
 } from "@barrels/contracts";
 import {
   BadRequestException,
@@ -81,45 +79,9 @@ export class PushNotificationsService {
   }
 
   async notifyUser(userId: string, payload: PushPayload): Promise<void> {
-    await this.deliverToUser(userId, payload);
-  }
-
-  async sendTest(rawInput: unknown, userId: string): Promise<PushDeliverySummaryDto> {
-    this.assertConfigured();
-    const parsed = pushTestSchema.safeParse(rawInput);
-    if (!parsed.success) throw new BadRequestException("Abonamentul testat nu este valid.");
-    const subscriptions = (await this.repository.listForUsers([userId])).filter(
-      (subscription) => subscription.endpoint === parsed.data.endpoint,
-    );
-    return this.deliverSubscriptions(subscriptions, {
-      body: "Dacă vezi acest mesaj, alertele Barrels Hub funcționează în fundal.",
-      tag: `push-test-${Date.now()}`,
-      title: "Test alerte Barrels Hub",
-      url: "/tasks",
-    });
-  }
-
-  private async deliverToUser(
-    userId: string,
-    payload: PushPayload,
-  ): Promise<PushDeliverySummaryDto> {
-    if (!this.configured) return { failed: 0, sent: 0, subscriptions: 0 };
+    if (!this.configured) return;
     const subscriptions = await this.repository.listForUsers([userId]);
-    return this.deliverSubscriptions(subscriptions, payload);
-  }
-
-  private async deliverSubscriptions(
-    subscriptions: PushSubscriptionInput[],
-    payload: PushPayload,
-  ): Promise<PushDeliverySummaryDto> {
-    const results = await Promise.all(
-      subscriptions.map((subscription) => this.send(subscription, payload)),
-    );
-    return {
-      failed: results.filter((result) => result === "FAILED").length,
-      sent: results.filter((result) => result === "SENT").length,
-      subscriptions: subscriptions.length,
-    };
+    await Promise.all(subscriptions.map((subscription) => this.send(subscription, payload)));
   }
 
   private get configured(): boolean {
@@ -132,16 +94,12 @@ export class PushNotificationsService {
     }
   }
 
-  private async send(
-    subscription: PushSubscriptionInput,
-    payload: PushPayload,
-  ): Promise<"FAILED" | "REMOVED" | "SENT"> {
+  private async send(subscription: PushSubscriptionInput, payload: PushPayload): Promise<void> {
     try {
       await webpush.sendNotification(subscription, JSON.stringify(payload), {
         TTL: 60 * 60,
         urgency: "high",
       });
-      return "SENT";
     } catch (error) {
       const statusCode =
         error && typeof error === "object" && "statusCode" in error
@@ -149,12 +107,11 @@ export class PushNotificationsService {
           : undefined;
       if (statusCode === 404 || statusCode === 410) {
         await this.repository.deleteEndpoint(subscription.endpoint);
-        return "REMOVED";
+        return;
       }
       this.logger.warn(
         `Transmiterea unei notificari push a esuat${statusCode ? ` (${statusCode})` : ""}.`,
       );
-      return "FAILED";
     }
   }
 }
