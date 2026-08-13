@@ -4,7 +4,12 @@ import { cleanupOutdatedCaches, precacheAndRoute } from "workbox-precaching";
 self.skipWaiting();
 clientsClaim();
 cleanupOutdatedCaches();
-precacheAndRoute(self.__WB_MANIFEST);
+precacheAndRoute(
+  self.__WB_MANIFEST.filter((entry) => {
+    const url = typeof entry === "string" ? entry : entry.url;
+    return !url.endsWith(".html");
+  }),
+);
 
 self.addEventListener("push", (event) => {
   const fallback = {

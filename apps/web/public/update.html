@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ro">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#14251e" />
+    <title>Actualizare Barrels Hub</title>
+    <style>
+      :root {
+        color: #17231d;
+        background: #f7f2e9;
+        font-family: Arial, sans-serif;
+      }
+      body {
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        margin: 0;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      main {
+        width: min(100%, 480px);
+        border: 1px solid #ddd5c9;
+        border-radius: 18px;
+        padding: 28px;
+        background: #fffdf8;
+        box-shadow: 0 18px 50px #17231d1f;
+      }
+      h1 {
+        margin: 0 0 12px;
+        font-family: Georgia, serif;
+        font-size: 2rem;
+      }
+      p {
+        margin: 0;
+        line-height: 1.5;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Se actualizează Barrels Hub</h1>
+      <p id="status">Se elimină versiunea veche. Păstrează această pagină deschisă.</p>
+    </main>
+    <script>
+      async function recoverApplication() {
+        const status = document.getElementById("status");
+        try {
+          if ("serviceWorker" in navigator) {
+            const registrations = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(registrations.map((registration) => registration.unregister()));
+          }
+          if ("caches" in window) {
+            const cacheNames = await caches.keys();
+            await Promise.all(cacheNames.map((cacheName) => caches.delete(cacheName)));
+          }
+          status.textContent = "Versiunea veche a fost eliminată. Se deschide aplicația actualizată…";
+          window.setTimeout(() => {
+            window.location.replace(`/?recovered=${Date.now()}`);
+          }, 800);
+        } catch (error) {
+          status.textContent = `Actualizarea nu a putut fi finalizată: ${
+            error instanceof Error ? error.message : "eroare necunoscută"
+          }`;
+        }
+      }
+
+      void recoverApplication();
+    </script>
+  </body>
+</html>

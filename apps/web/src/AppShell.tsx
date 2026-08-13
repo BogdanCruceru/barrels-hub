@@ -42,8 +42,11 @@ export function AppShell(): React.JSX.Element {
       .then((enabled) => {
         if (!cancelled) setPushEnabled(enabled);
       })
-      .catch(() => {
-        // Butonul rămâne disponibil pentru reîncercare manuală.
+      .catch((caught) => {
+        if (!cancelled) {
+          const reason = caught instanceof Error ? caught.message : "Eroare necunoscută.";
+          setPushMessage(`Abonamentul nu a putut fi verificat: ${reason}`);
+        }
       })
       .finally(() => {
         if (!cancelled) setPushChecked(true);
