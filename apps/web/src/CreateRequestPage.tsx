@@ -56,12 +56,6 @@ export function CreateRequestPage(): React.JSX.Element {
     });
   }, [auth.token, kind, locationId]);
 
-  const canAssignDirectly = Boolean(
-    auth.principal?.roles.some(
-      (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
-    ),
-  );
-
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
     if (!auth.token) return;
@@ -134,7 +128,7 @@ export function CreateRequestPage(): React.JSX.Element {
               </select>
             </label>
             <label>
-              {canAssignDirectly ? "Atribuie direct unui responsabil" : "Recomandă un responsabil"}
+              Recomandă un responsabil
               <select
                 onChange={(event) => setRecommendedAssigneeId(event.target.value)}
                 value={recommendedAssigneeId}
@@ -147,9 +141,7 @@ export function CreateRequestPage(): React.JSX.Element {
                 ))}
               </select>
               <small className="helper">
-                {canAssignDirectly
-                  ? "Selectarea creează și atribuie imediat taskul."
-                  : "Recomandarea devine activă numai după aprobarea unui Executive sau Division Manager."}
+                Recomandarea devine activă numai după aprobarea unui Executive sau Division Manager.
               </small>
             </label>
             {recommendedAssigneeId ? (

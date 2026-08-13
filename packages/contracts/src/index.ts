@@ -193,36 +193,29 @@ export type CreateWorkRequestInput = z.infer<typeof createWorkRequestSchema>;
 
 export const directAssignmentSchema = z.object({
   assigneeId: z.string().uuid(),
-  dueAt: z.string().datetime({ offset: true }).optional(),
+  dueAt: z.string().datetime({ offset: true }),
 });
 export type DirectAssignmentInput = z.infer<typeof directAssignmentSchema>;
 
-export const assignmentDecisionSchema = z
-  .object({
-    action: z.enum(["APPROVE", "CHANGE", "REJECT"]),
-    assigneeId: z.string().uuid().optional(),
-    dueAt: z.string().datetime({ offset: true }).optional(),
+export const assignmentDecisionSchema = z.discriminatedUnion("action", [
+  z.object({
+    action: z.literal("APPROVE"),
+    dueAt: z.string().datetime({ offset: true }),
     reason: z.string().trim().max(1000).optional(),
-  })
-  .superRefine((value, context) => {
-    if (value.action === "CHANGE" && !value.assigneeId) {
-      context.addIssue({
-        code: "custom",
-        message: "Noul responsabil este obligatoriu.",
-        path: ["assigneeId"],
-      });
-    }
-    if (value.action === "REJECT" && !value.reason) {
-      context.addIssue({
-        code: "custom",
-        message: "Motivul respingerii este obligatoriu.",
-        path: ["reason"],
-      });
-    }
-    if (value.action !== "REJECT" && !value.dueAt) {
-      context.addIssue({ code: "custom", message: "Termenul este obligatoriu.", path: ["dueAt"] });
-    }
-  });
+  }),
+  z
+    .object({
+      action: z.literal("CHANGE"),
+      assigneeId: z.string().uuid(),
+      dueAt: z.string().datetime({ offset: true }),
+      reason: z.string().trim().max(1000).optional(),
+    }),
+  z
+    .object({
+      action: z.literal("REJECT"),
+      reason: z.string().trim().min(1).max(1000),
+    }),
+]);
 export type AssignmentDecisionInput = z.infer<typeof assignmentDecisionSchema>;
 
 export interface DirectoryUserDto {

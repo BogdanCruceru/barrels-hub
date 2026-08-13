@@ -190,6 +190,9 @@ export function TasksPage(): React.JSX.Element {
               <h2>{task.title}</h2>
               <p>{task.description}</p>
               <p className="decision-note">Responsabil: {task.assigneeName}</p>
+              <p className="decision-note">
+                Termen: {task.dueAt ? new Date(task.dueAt).toLocaleString("ro-RO") : "Termen nestabilit"}
+              </p>
               {task.status === "BLOCKED" && task.blockReason ? (
                 <p className="block-note">Blocaj raportat: {task.blockReason}</p>
               ) : null}

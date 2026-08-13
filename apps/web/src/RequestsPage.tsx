@@ -237,9 +237,16 @@ interface AssignmentActionsProps {
   token: string;
 }
 
+function toDueAtIso(value: string): string | undefined {
+  if (!value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
 function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): React.JSX.Element {
   const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
   const [selectedAssigneeId, setSelectedAssigneeId] = useState("");
+  const [dueAt, setDueAt] = useState("");
   const [rejectionReason, setRejectionReason] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -270,6 +277,12 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
     void act(() => decideAssignment(token, item.id, { action: "REJECT", reason: rejectionReason }));
   }
 
+  function dueAtForRequest(): string | undefined {
+    const iso = toDueAtIso(dueAt);
+    if (!iso) setError("Termenul este obligatoriu și trebuie să fie valid.");
+    return iso;
+  }
+
   const proposal = item.assignmentProposal;
   return (
     <div className="assignment-panel">
@@ -283,10 +296,12 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
           <div className="action-row">
             <button
               className="primary compact"
-              disabled={pending}
-              onClick={() =>
-                void act(() => decideAssignment(token, item.id, { action: "APPROVE" }))
-              }
+              disabled={pending || !dueAt}
+              onClick={() => {
+                const iso = dueAtForRequest();
+                if (!iso) return;
+                void act(() => decideAssignment(token, item.id, { action: "APPROVE", dueAt: iso }));
+              }}
               type="button"
             >
               Aprobă atribuirea
@@ -294,6 +309,17 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
           </div>
         </>
       ) : null}
+
+      <label>
+        Termen obligatoriu
+        <input
+          aria-label="Termen obligatoriu"
+          onChange={(event) => setDueAt(event.target.value)}
+          required
+          type="datetime-local"
+          value={dueAt}
+        />
+      </label>
 
       <label>
         {proposal?.status === "PENDING" ? "Alege alt responsabil" : "Atribuie responsabil"}
@@ -310,17 +336,20 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
       </label>
       <button
         className="secondary compact"
-        disabled={pending || !selectedAssigneeId}
-        onClick={() =>
+        disabled={pending || !selectedAssigneeId || !dueAt}
+        onClick={() => {
+          const iso = dueAtForRequest();
+          if (!iso) return;
           void act(() =>
             proposal?.status === "PENDING"
               ? decideAssignment(token, item.id, {
                   action: "CHANGE",
                   assigneeId: selectedAssigneeId,
+                  dueAt: iso,
                 })
-              : assignRequest(token, item.id, { assigneeId: selectedAssigneeId }),
-          )
-        }
+              : assignRequest(token, item.id, { assigneeId: selectedAssigneeId, dueAt: iso }),
+          );
+        }}
         type="button"
       >
         {proposal?.status === "PENDING" ? "Schimbă și atribuie" : "Atribuie direct"}
