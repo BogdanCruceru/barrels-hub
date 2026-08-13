@@ -16,7 +16,9 @@ if ("serviceWorker" in navigator) {
     window.location.reload();
   });
   window.addEventListener("load", () => {
-    void navigator.serviceWorker.getRegistration().then((registration) => registration?.update());
+    void navigator.serviceWorker
+      .register("/service-worker.js", { scope: "/", updateViaCache: "none" })
+      .then((registration) => registration.update());
   });
 }
 

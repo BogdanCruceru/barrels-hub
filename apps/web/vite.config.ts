@@ -7,6 +7,7 @@ export default defineConfig({
     react(),
     VitePWA({
       filename: "service-worker.js",
+      injectRegister: false,
       injectManifest: {
         maximumFileSizeToCacheInBytes: 3_000_000,
       },
