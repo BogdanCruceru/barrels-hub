@@ -1,4 +1,9 @@
-import type { CreateWorkRequestInput, DirectoryUserDto, WorkRequestKind } from "@barrels/contracts";
+import {
+  type CreateWorkRequestInput,
+  type DirectoryUserDto,
+  pilotLocations,
+  type WorkRequestKind,
+} from "@barrels/contracts";
 import { type FormEvent, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { createRequest, listAssignableUsers, listLocations } from "./api";
@@ -7,6 +12,13 @@ import { useAuth } from "./auth";
 interface LocationOption {
   id: string;
   name: string;
+}
+
+function allowedPilotLocations(locationIds: readonly string[]): LocationOption[] {
+  const allowed = new Set(locationIds);
+  return pilotLocations
+    .filter((location) => allowed.has(location.id))
+    .map(({ id, name }) => ({ id, name }));
 }
 
 const labels: Record<WorkRequestKind, string> = {
@@ -21,8 +33,10 @@ export function CreateRequestPage(): React.JSX.Element {
   const [searchParams] = useSearchParams();
   const initialKind = (searchParams.get("kind") as WorkRequestKind | null) ?? "PROBLEM_REPORT";
   const [kind, setKind] = useState<WorkRequestKind>(initialKind);
-  const [locations, setLocations] = useState<LocationOption[]>([]);
-  const [locationId, setLocationId] = useState("");
+  const initialLocations = allowedPilotLocations(auth.principal?.locationIds ?? []);
+  const [locations, setLocations] = useState<LocationOption[]>(initialLocations);
+  const [locationId, setLocationId] = useState(initialLocations[0]?.id ?? "");
+  const [locationsLoading, setLocationsLoading] = useState(true);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [reportedSeverity, setReportedSeverity] = useState<"CRITICAL" | "HIGH" | "NORMAL" | "LOW">(
@@ -38,19 +52,36 @@ export function CreateRequestPage(): React.JSX.Element {
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
-    if (!auth.token) return;
+    if (!auth.token) {
+      setLocationsLoading(false);
+      return;
+    }
+    const fallbackLocations = allowedPilotLocations(auth.principal?.locationIds ?? []);
+    setLocations((current) => (current.length > 0 ? current : fallbackLocations));
+    setLocationId((current) => current || fallbackLocations[0]?.id || "");
     setLocationsError("");
+    setLocationsLoading(true);
     void listLocations(auth.token)
       .then((items) => {
-        setLocations(items);
-        setLocationId((current) => current || items[0]?.id || "");
+        const availableLocations = items.length > 0 ? items : fallbackLocations;
+        setLocations(availableLocations);
+        setLocationId((current) =>
+          availableLocations.some((location) => location.id === current)
+            ? current
+            : availableLocations[0]?.id || "",
+        );
       })
       .catch((caught) => {
+        setLocations(fallbackLocations);
+        setLocationId((current) => current || fallbackLocations[0]?.id || "");
         setLocationsError(
           caught instanceof Error ? caught.message : "Locațiile nu au putut fi încărcate.",
         );
+      })
+      .finally(() => {
+        setLocationsLoading(false);
       });
-  }, [auth.token]);
+  }, [auth.principal?.locationIds, auth.token]);
 
   useEffect(() => {
     if (!auth.token || !locationId || kind !== "PROBLEM_REPORT") {
@@ -117,8 +148,17 @@ export function CreateRequestPage(): React.JSX.Element {
         </label>
         <label>
           Locația
-          <select onChange={(event) => setLocationId(event.target.value)} value={locationId}>
-            {locations.length === 0 ? <option value="">Nicio locație disponibilă</option> : null}
+          <select
+            aria-busy={locationsLoading}
+            disabled={locations.length === 0}
+            onChange={(event) => setLocationId(event.target.value)}
+            value={locationId}
+          >
+            {locations.length === 0 ? (
+              <option value="">
+                {locationsLoading ? "Se încarcă locațiile…" : "Nicio locație disponibilă"}
+              </option>
+            ) : null}
             {locations.map((location) => (
               <option key={location.id} value={location.id}>
                 {location.name}
