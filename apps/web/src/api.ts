@@ -11,8 +11,6 @@ import type {
   LoginResult,
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
-  PushConfigurationDto,
-  PushSubscriptionInput,
   TaskDto,
   TaskSummaryDto,
   TaskTransitionInput,
@@ -21,7 +19,6 @@ import type {
 } from "@barrels/contracts";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
-export const unauthorizedEvent = "barrels:unauthorized";
 
 export interface LocationDto {
   id: string;
@@ -32,9 +29,6 @@ export interface LocationDto {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${apiUrl}${path}`, options);
   if (!response.ok) {
-    if (response.status === 401) {
-      window.dispatchEvent(new Event(unauthorizedEvent));
-    }
     const error = await response.json().catch(() => ({ message: "Cererea a eșuat." }));
     const fieldMessages = error.fields
       ? Object.values(error.fields as Record<string, string[]>)
@@ -45,7 +39,6 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       fieldMessages || (Array.isArray(error.message) ? error.message.join(" ") : error.message);
     throw new Error(message ?? "Cererea a eșuat.");
   }
-  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -154,17 +147,6 @@ export function getManagerNotificationSummary(
   return request<ManagerNotificationSummaryDto>(
     "/requests/notification-summary",
     authorized(token),
-  );
-}
-
-export function getPushConfiguration(token: string): Promise<PushConfigurationDto> {
-  return request<PushConfigurationDto>("/push/configuration", authorized(token));
-}
-
-export function savePushSubscription(token: string, input: PushSubscriptionInput): Promise<void> {
-  return request<void>(
-    "/push/subscriptions",
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }
 

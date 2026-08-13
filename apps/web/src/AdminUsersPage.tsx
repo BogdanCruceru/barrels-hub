@@ -117,12 +117,6 @@ export function AdminUsersPage(): React.JSX.Element {
     setFormOpen(true);
   }
 
-  function cancelForm(): void {
-    setEditing(null);
-    setForm(emptyForm);
-    setFormOpen(false);
-  }
-
   function toggleRole(role: RoleCode): void {
     setForm((current) => ({
       ...current,
@@ -149,7 +143,6 @@ export function AdminUsersPage(): React.JSX.Element {
     setSuccess("");
     try {
       let saved: AdminUserDto;
-      const savedWasEdit = Boolean(editing);
       if (editing) {
         const input: AdminUpdateUserInput = {
           active: form.active,
@@ -178,9 +171,9 @@ export function AdminUsersPage(): React.JSX.Element {
           left.displayName.localeCompare(right.displayName, "ro"),
         ),
       );
-      cancelForm();
+      setFormOpen(false);
       setSuccess(
-        savedWasEdit ? "Accesul utilizatorului a fost actualizat." : "Utilizatorul a fost creat.",
+        editing ? "Accesul utilizatorului a fost actualizat." : "Utilizatorul a fost creat.",
       );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Salvarea a eșuat.");
@@ -216,116 +209,7 @@ export function AdminUsersPage(): React.JSX.Element {
 
   const locationNames = new Map(locations.map((location) => [location.id, location.name]));
   const activeCount = users.filter((user) => user.active).length;
-
-  function renderUserForm(key?: string): React.JSX.Element {
-    return (
-      <form
-        autoComplete="off"
-        className="admin-user-form"
-        key={key}
-        onSubmit={(event) => void save(event)}
-      >
-        <div className="section-heading">
-          <div>
-            <p className="eyebrow">{editing ? "EDITARE ACCES" : "CONT NOU"}</p>
-            <h2>{editing ? editing.displayName : "Adaugă un utilizator"}</h2>
-          </div>
-          <button className="secondary compact" onClick={cancelForm} type="button">
-            Anulează
-          </button>
-        </div>
-
-        <div className="admin-fields">
-          <label>
-            Nume complet
-            <input
-              autoComplete="off"
-              name="admin-user-display-name"
-              required
-              value={form.displayName}
-              onChange={(event) => setForm({ ...form, displayName: event.target.value })}
-            />
-          </label>
-          <label>
-            Adresă de e-mail
-            <input
-              autoComplete="off"
-              name="admin-user-email"
-              type="email"
-              value={form.email}
-              onChange={(event) => setForm({ ...form, email: event.target.value })}
-            />
-          </label>
-          <label>
-            Cod angajat
-            <input
-              autoComplete="off"
-              name="admin-user-employee-code"
-              value={form.employeeCode}
-              onChange={(event) => setForm({ ...form, employeeCode: event.target.value })}
-            />
-          </label>
-          <label>
-            {editing ? "Parolă/PIN nou (opțional)" : "Parolă sau PIN inițial"}
-            <input
-              autoComplete="new-password"
-              minLength={4}
-              name="admin-user-new-secret"
-              required={!editing}
-              type="password"
-              value={form.secret}
-              onChange={(event) => setForm({ ...form, secret: event.target.value })}
-            />
-          </label>
-        </div>
-
-        <fieldset className="access-fieldset">
-          <legend>Roluri</legend>
-          <div className="choice-grid roles-grid">
-            {roleCodes.map((role) => (
-              <label className="choice" key={role}>
-                <input
-                  checked={form.roles.includes(role)}
-                  onChange={() => toggleRole(role)}
-                  type="checkbox"
-                />
-                <span>{roleLabels[role]}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <fieldset className="access-fieldset">
-          <legend>Locații accesibile</legend>
-          <div className="choice-grid">
-            {locations.map((location) => (
-              <label className="choice" key={location.id}>
-                <input
-                  checked={form.locationIds.includes(location.id)}
-                  onChange={() => toggleLocation(location.id)}
-                  type="checkbox"
-                />
-                <span>{location.name}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
-
-        <label className="status-choice">
-          <input
-            checked={form.active}
-            onChange={(event) => setForm({ ...form, active: event.target.checked })}
-            type="checkbox"
-          />
-          Cont activ
-        </label>
-
-        <button className="primary compact" disabled={pending} type="submit">
-          {pending ? "Se salvează…" : editing ? "Salvează modificările" : "Creează utilizatorul"}
-        </button>
-      </form>
-    );
-  }
+  const listedUsers = editing ? users.filter((user) => user.id !== editing.id) : users;
 
   return (
     <section className="admin-page">
@@ -345,57 +229,150 @@ export function AdminUsersPage(): React.JSX.Element {
       {error ? <p className="error">{error}</p> : null}
       {success ? <p className="success">{success}</p> : null}
 
-      {formOpen && !editing ? renderUserForm() : null}
+      {formOpen ? (
+        <form autoComplete="off" className="admin-user-form" onSubmit={(event) => void save(event)}>
+          <div className="section-heading">
+            <div>
+              <p className="eyebrow">{editing ? "EDITARE ACCES" : "CONT NOU"}</p>
+              <h2>{editing ? editing.displayName : "Adaugă un utilizator"}</h2>
+            </div>
+            <button className="secondary compact" onClick={() => setFormOpen(false)} type="button">
+              Anulează
+            </button>
+          </div>
+
+          <div className="admin-fields">
+            <label>
+              Nume complet
+              <input
+                autoComplete="off"
+                name="admin-user-display-name"
+                required
+                value={form.displayName}
+                onChange={(event) => setForm({ ...form, displayName: event.target.value })}
+              />
+            </label>
+            <label>
+              Adresă de e-mail
+              <input
+                autoComplete="off"
+                name="admin-user-email"
+                type="email"
+                value={form.email}
+                onChange={(event) => setForm({ ...form, email: event.target.value })}
+              />
+            </label>
+            <label>
+              Cod angajat
+              <input
+                autoComplete="off"
+                name="admin-user-employee-code"
+                value={form.employeeCode}
+                onChange={(event) => setForm({ ...form, employeeCode: event.target.value })}
+              />
+            </label>
+            <label>
+              {editing ? "Parolă/PIN nou (opțional)" : "Parolă sau PIN inițial"}
+              <input
+                autoComplete="new-password"
+                minLength={4}
+                name="admin-user-new-secret"
+                required={!editing}
+                type="password"
+                value={form.secret}
+                onChange={(event) => setForm({ ...form, secret: event.target.value })}
+              />
+            </label>
+          </div>
+
+          <fieldset className="access-fieldset">
+            <legend>Roluri</legend>
+            <div className="choice-grid roles-grid">
+              {roleCodes.map((role) => (
+                <label className="choice" key={role}>
+                  <input
+                    checked={form.roles.includes(role)}
+                    onChange={() => toggleRole(role)}
+                    type="checkbox"
+                  />
+                  <span>{roleLabels[role]}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <fieldset className="access-fieldset">
+            <legend>Locații accesibile</legend>
+            <div className="choice-grid">
+              {locations.map((location) => (
+                <label className="choice" key={location.id}>
+                  <input
+                    checked={form.locationIds.includes(location.id)}
+                    onChange={() => toggleLocation(location.id)}
+                    type="checkbox"
+                  />
+                  <span>{location.name}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
+
+          <label className="status-choice">
+            <input
+              checked={form.active}
+              onChange={(event) => setForm({ ...form, active: event.target.checked })}
+              type="checkbox"
+            />
+            Cont activ
+          </label>
+
+          <button className="primary compact" disabled={pending} type="submit">
+            {pending ? "Se salvează…" : editing ? "Salvează modificările" : "Creează utilizatorul"}
+          </button>
+        </form>
+      ) : null}
 
       <div className="admin-user-list">
-        {users.map((user) =>
-          editing?.id === user.id ? (
-            renderUserForm(user.id)
-          ) : (
-            <article className={`admin-user-card ${user.active ? "" : "inactive"}`} key={user.id}>
-              <div className="user-card-heading">
-                <div>
-                  <span className={`user-status ${user.active ? "active" : ""}`}>
-                    {user.active ? "Activ" : "Inactiv"}
-                  </span>
-                  <h2>{user.displayName}</h2>
-                  <p>{user.email ?? user.employeeCode}</p>
-                </div>
-                <div className="action-row">
-                  <button
-                    className="secondary compact"
-                    onClick={() => openEdit(user)}
-                    type="button"
-                  >
-                    Editează accesul
-                  </button>
-                  <button
-                    className={user.active ? "danger compact" : "secondary compact"}
-                    disabled={pending || user.id === auth.principal?.userId}
-                    onClick={() => void toggleActive(user)}
-                    type="button"
-                  >
-                    {user.active ? "Dezactivează" : "Activează"}
-                  </button>
-                </div>
+        {listedUsers.map((user) => (
+          <article className={`admin-user-card ${user.active ? "" : "inactive"}`} key={user.id}>
+            <div className="user-card-heading">
+              <div>
+                <span className={`user-status ${user.active ? "active" : ""}`}>
+                  {user.active ? "Activ" : "Inactiv"}
+                </span>
+                <h2>{user.displayName}</h2>
+                <p>{user.email ?? user.employeeCode}</p>
               </div>
-              <div className="access-summary">
-                <div>
-                  <strong>Roluri</strong>
-                  <p>{user.roles.map((role) => roleLabels[role]).join(" · ")}</p>
-                </div>
-                <div>
-                  <strong>Locații</strong>
-                  <p>
-                    {user.locationIds
-                      .map((locationId) => locationNames.get(locationId) ?? locationId)
-                      .join(" · ")}
-                  </p>
-                </div>
+              <div className="action-row">
+                <button className="secondary compact" onClick={() => openEdit(user)} type="button">
+                  Editează accesul
+                </button>
+                <button
+                  className={user.active ? "danger compact" : "secondary compact"}
+                  disabled={pending || user.id === auth.principal?.userId}
+                  onClick={() => void toggleActive(user)}
+                  type="button"
+                >
+                  {user.active ? "Dezactivează" : "Activează"}
+                </button>
               </div>
-            </article>
-          ),
-        )}
+            </div>
+            <div className="access-summary">
+              <div>
+                <strong>Roluri</strong>
+                <p>{user.roles.map((role) => roleLabels[role]).join(" · ")}</p>
+              </div>
+              <div>
+                <strong>Locații</strong>
+                <p>
+                  {user.locationIds
+                    .map((locationId) => locationNames.get(locationId) ?? locationId)
+                    .join(" · ")}
+                </p>
+              </div>
+            </div>
+          </article>
+        ))}
       </div>
     </section>
   );

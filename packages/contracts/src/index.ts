@@ -305,21 +305,6 @@ export interface ManagerNotificationSummaryDto {
   unread: number;
 }
 
-export const pushSubscriptionSchema = z.object({
-  endpoint: z.string().url().max(2000),
-  expirationTime: z.number().nullable().optional(),
-  keys: z.object({
-    auth: z.string().min(16).max(300),
-    p256dh: z.string().min(32).max(300),
-  }),
-});
-export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>;
-
-export interface PushConfigurationDto {
-  enabled: boolean;
-  publicKey?: string;
-}
-
 export interface WorkRequestDto extends CreateWorkRequestInput {
   assignedTaskId?: string;
   assignmentProposal?: AssignmentProposalDto;

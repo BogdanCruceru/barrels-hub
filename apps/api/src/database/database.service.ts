@@ -106,20 +106,6 @@ const schemaMigration = `
 
   INSERT INTO schema_migrations (version) VALUES (2)
   ON CONFLICT (version) DO NOTHING;
-
-  CREATE TABLE IF NOT EXISTS push_subscriptions (
-    endpoint text PRIMARY KEY,
-    user_id uuid NOT NULL,
-    payload jsonb NOT NULL,
-    created_at timestamptz NOT NULL,
-    updated_at timestamptz NOT NULL
-  );
-
-  CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx
-    ON push_subscriptions (user_id);
-
-  INSERT INTO schema_migrations (version) VALUES (3)
-  ON CONFLICT (version) DO NOTHING;
 `;
 
 @Injectable()
@@ -162,7 +148,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     if (this.pglite) await this.pglite.exec(schemaMigration);
     else await this.pool?.query(schemaMigration);
-    this.logger.log(`${this.storage} conectat; schema v3 este pregatita.`);
+    this.logger.log(`${this.storage} conectat; schema v2 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {

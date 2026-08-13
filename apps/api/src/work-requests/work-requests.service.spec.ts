@@ -4,7 +4,6 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
-import { PushNotificationsService } from "../push-notifications/push-notifications.service";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
 
@@ -19,10 +18,6 @@ function createService(): {
 } {
   const audit = new AuditService();
   const outbox = new OutboxService();
-  const pushNotifications = {
-    notifyLocationManagers: async (): Promise<void> => undefined,
-    notifyUser: async (): Promise<void> => undefined,
-  } as unknown as PushNotificationsService;
   return {
     audit,
     outbox,
@@ -33,7 +28,6 @@ function createService(): {
       outbox,
       new WorkRequestsRepository(),
       new IdentityService(),
-      pushNotifications,
     ),
   };
 }
@@ -185,11 +179,6 @@ describe("WorkRequestsService", () => {
       technical,
     );
     expect((await service.getManagerNotificationSummary(executive)).blocked).toBe(1);
-    expect(await service.getManagerNotificationSummary(locationManager)).toEqual({
-      blocked: 0,
-      resolved: 0,
-      unread: 0,
-    });
     await service.transitionTask(task.id, { action: "RESUME" }, technical);
     await service.transitionTask(
       task.id,

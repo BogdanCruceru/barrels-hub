@@ -6,34 +6,16 @@ export default defineConfig({
   plugins: [
     react(),
     VitePWA({
-      filename: "service-worker.js",
-      injectManifest: {
-        maximumFileSizeToCacheInBytes: 3_000_000,
-      },
       manifest: {
-        background_color: "#ffffff",
+        background_color: "#f6f1e8",
         description: "Platforma operațională Barrels",
         display: "standalone",
-        icons: [
-          {
-            sizes: "192x192",
-            src: "/pwa-192x192.png",
-            type: "image/png",
-          },
-          {
-            sizes: "512x512",
-            src: "/pwa-512x512.png",
-            type: "image/png",
-          },
-        ],
         name: "Barrels Hub",
         short_name: "Barrels Hub",
         start_url: "/",
         theme_color: "#14251e",
       },
       registerType: "autoUpdate",
-      srcDir: "src",
-      strategies: "injectManifest",
     }),
   ],
   server: { port: 5173 },

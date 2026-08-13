@@ -11,7 +11,6 @@ const managementRoles = new Set([
 ]);
 
 const assignmentApproverRoles = new Set(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"]);
-const managerNotificationRoles = new Set(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"]);
 const operationalManagerRoles = new Set([
   "EXECUTIVE_MANAGER",
   "DIVISION_MANAGER",
@@ -62,14 +61,7 @@ export class AuthorizationService {
     return this.canApproveAssignment(principal, locationId);
   }
 
-  canReceiveManagerInboxNotifications(principal: AuthPrincipal, locationId: string): boolean {
-    return (
-      principal.locationIds.includes(locationId) &&
-      principal.roles.some((role) => managerNotificationRoles.has(role))
-    );
-  }
-
-  canVerifyTaskResolution(principal: AuthPrincipal, locationId: string): boolean {
+  canReceiveTaskNotifications(principal: AuthPrincipal, locationId: string): boolean {
     return (
       principal.locationIds.includes(locationId) &&
       principal.roles.some((role) => operationalManagerRoles.has(role))

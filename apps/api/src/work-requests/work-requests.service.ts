@@ -30,7 +30,6 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
-import { PushNotificationsService } from "../push-notifications/push-notifications.service";
 import type { ManagerNotificationRecord } from "./work-requests.repository";
 import { TaskVerificationConflictError, WorkRequestsRepository } from "./work-requests.repository";
 
@@ -48,7 +47,6 @@ export class WorkRequestsService {
     private readonly outbox: OutboxService,
     private readonly repository: WorkRequestsRepository,
     private readonly identity: IdentityService,
-    private readonly pushNotifications: PushNotificationsService,
   ) {}
 
   async create(
@@ -217,7 +215,7 @@ export class WorkRequestsService {
   async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
     const records = (await this.repository.listManagerNotifications())
       .filter((notification) =>
-        this.authorization.canReceiveManagerInboxNotifications(principal, notification.locationId),
+        this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
       )
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
     return Promise.all(
@@ -245,7 +243,7 @@ export class WorkRequestsService {
     const notification = await this.repository.findManagerNotification(notificationId);
     if (
       !notification ||
-      !this.authorization.canReceiveManagerInboxNotifications(principal, notification.locationId)
+      !this.authorization.canReceiveTaskNotifications(principal, notification.locationId)
     ) {
       throw new NotFoundException("Notificarea nu a fost găsită.");
     }
@@ -333,7 +331,7 @@ export class WorkRequestsService {
 
     const task = await this.repository.findTaskById(taskId);
     if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
-    if (!this.authorization.canVerifyTaskResolution(principal, task.locationId)) {
+    if (!this.authorization.canReceiveTaskNotifications(principal, task.locationId)) {
       throw new ForbiddenException("Nu poți verifica acest task.");
     }
     if (task.assigneeId === principal.userId) {
@@ -549,14 +547,6 @@ export class WorkRequestsService {
       title: task.title,
       type: blocked ? "TASK_BLOCKED" : "TASK_RESOLVED",
     });
-    await this.pushNotifications.notifyLocationManagers(task.locationId, {
-      body: blocked
-        ? "Un task necesită atenția ta. Deschide Barrels Hub pentru detalii."
-        : "Un task a fost marcat rezolvat. Deschide Barrels Hub pentru verificare.",
-      tag: `task-${task.id}`,
-      title: blocked ? `Task blocat · ${task.code}` : `Task rezolvat · ${task.code}`,
-      url: "/inbox",
-    });
   }
 
   private async toManagerNotificationDto(
@@ -693,12 +683,6 @@ export class WorkRequestsService {
       aggregateId: task.id,
       payload: { assigneeId: assignee.id, requestId: request.id, taskCode: task.code },
       type: "task.assigned",
-    });
-    await this.pushNotifications.notifyUser(assignee.id, {
-      body: `Ai primit un task nou: ${task.title}. Deschide Barrels Hub pentru detalii.`,
-      tag: `task-assigned-${task.id}`,
-      title: `Task atribuit · ${task.code}`,
-      url: "/tasks",
     });
     return saved;
   }
