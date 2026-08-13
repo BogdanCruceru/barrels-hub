@@ -23,14 +23,19 @@ export function AppShell(): React.JSX.Element {
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
   const [notificationPermission, setNotificationPermission] = useState(getNotificationPermission);
+  const [pushChecked, setPushChecked] = useState(false);
   const [pushEnabled, setPushEnabled] = useState(false);
   const [pushMessage, setPushMessage] = useState("");
   const [pushPending, setPushPending] = useState(false);
   const lastUnreadNotificationCount = useRef<number | null>(null);
 
   useEffect(() => {
+    setPushChecked(false);
     setPushEnabled(false);
-    if (!auth.token || notificationPermission !== "granted") return;
+    if (!auth.token || notificationPermission !== "granted") {
+      setPushChecked(true);
+      return;
+    }
 
     let cancelled = false;
     void syncExistingPushSubscription(auth.token)
@@ -39,6 +44,9 @@ export function AppShell(): React.JSX.Element {
       })
       .catch(() => {
         // Butonul rămâne disponibil pentru reîncercare manuală.
+      })
+      .finally(() => {
+        if (!cancelled) setPushChecked(true);
       });
 
     return () => {
@@ -103,6 +111,14 @@ export function AppShell(): React.JSX.Element {
     }
   }
 
+  const pushStatus = !pushChecked
+    ? "Se verifică abonamentul…"
+    : notificationPermission === "denied"
+      ? "Notificările sunt blocate în Chrome."
+      : pushEnabled
+        ? "Alertele sunt active pe acest dispozitiv."
+        : "Alertele nu sunt active pe acest dispozitiv.";
+
   async function testNotifications(): Promise<void> {
     if (!auth.token) return;
     setPushPending(true);
@@ -138,7 +154,7 @@ export function AppShell(): React.JSX.Element {
         <div className="topbar-actions">
           {notificationPermission !== "denied" && !pushEnabled ? (
             <button
-              className="ghost"
+              className="ghost push-action"
               disabled={pushPending}
               onClick={() => void enableNotifications()}
               type="button"
@@ -148,7 +164,7 @@ export function AppShell(): React.JSX.Element {
           ) : null}
           {pushEnabled ? (
             <button
-              className="ghost"
+              className="ghost push-action"
               disabled={pushPending}
               onClick={() => void testNotifications()}
               type="button"
@@ -166,6 +182,43 @@ export function AppShell(): React.JSX.Element {
           </button>
         </div>
       </header>
+      <section className="mobile-push-panel" aria-label="Stare alerte">
+        <div>
+          <strong>Stare alerte</strong>
+          <small>{pushStatus}</small>
+        </div>
+        <div className="mobile-push-actions">
+          {pushEnabled ? (
+            <>
+              <button
+                className="secondary compact"
+                disabled={pushPending}
+                onClick={() => void testNotifications()}
+                type="button"
+              >
+                Testează
+              </button>
+              <button
+                className="secondary compact"
+                disabled={pushPending}
+                onClick={() => void enableNotifications()}
+                type="button"
+              >
+                Reînnoiește
+              </button>
+            </>
+          ) : notificationPermission !== "denied" ? (
+            <button
+              className="secondary compact"
+              disabled={pushPending || !pushChecked}
+              onClick={() => void enableNotifications()}
+              type="button"
+            >
+              Activează
+            </button>
+          ) : null}
+        </div>
+      </section>
       {pushMessage ? (
         <p className="push-message" role="status">
           {pushMessage}
