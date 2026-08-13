@@ -46,3 +46,21 @@ export async function subscribeDeviceToPush(token: string): Promise<void> {
     }));
   await savePushSubscription(token, toPushSubscriptionInput(subscription));
 }
+
+export async function syncExistingPushSubscription(token: string): Promise<boolean> {
+  if (
+    !("Notification" in window) ||
+    Notification.permission !== "granted" ||
+    !("serviceWorker" in navigator)
+  ) {
+    return false;
+  }
+
+  const registration = await navigator.serviceWorker.ready;
+  if (!("pushManager" in registration)) return false;
+  const subscription = await registration.pushManager.getSubscription();
+  if (!subscription) return false;
+
+  await savePushSubscription(token, toPushSubscriptionInput(subscription));
+  return true;
+}

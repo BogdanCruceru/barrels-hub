@@ -9,7 +9,7 @@ import {
   requestNotificationPermission,
   updateAppBadge,
 } from "./notifications";
-import { subscribeDeviceToPush } from "./push";
+import { subscribeDeviceToPush, syncExistingPushSubscription } from "./push";
 
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
@@ -23,6 +23,24 @@ export function AppShell(): React.JSX.Element {
   const [pushMessage, setPushMessage] = useState("");
   const [pushPending, setPushPending] = useState(false);
   const lastUnreadNotificationCount = useRef<number | null>(null);
+
+  useEffect(() => {
+    setPushEnabled(false);
+    if (!auth.token || notificationPermission !== "granted") return;
+
+    let cancelled = false;
+    void syncExistingPushSubscription(auth.token)
+      .then((enabled) => {
+        if (!cancelled) setPushEnabled(enabled);
+      })
+      .catch(() => {
+        // Butonul rămâne disponibil pentru reîncercare manuală.
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.token, notificationPermission]);
 
   useEffect(() => {
     if (!auth.token) return;
@@ -40,10 +58,7 @@ export function AppShell(): React.JSX.Element {
         const previousUnread = lastUnreadNotificationCount.current;
         lastUnreadNotificationCount.current = unreadTotal;
         if (previousUnread !== null && unreadTotal > previousUnread) {
-          void notifyAboutNewItems(
-            unreadTotal - previousUnread,
-            unreadTotal,
-          );
+          void notifyAboutNewItems(unreadTotal - previousUnread, unreadTotal);
         }
       } catch {
         // Individual pages surface actionable API errors; navigation remains usable meanwhile.
@@ -115,25 +130,31 @@ export function AppShell(): React.JSX.Element {
           </button>
         </div>
       </header>
-      {pushMessage ? <p className="push-message" role="status">{pushMessage}</p> : null}
+      {pushMessage ? (
+        <p className="push-message" role="status">
+          {pushMessage}
+        </p>
+      ) : null}
       <main className="content">
         <Outlet />
       </main>
-      {!isAdminPage ? <nav className="bottom-nav" aria-label="Navigație principală">
-        <NavLink to="/">Acasă</NavLink>
-        <NavLink to="/new">Creează</NavLink>
-        <NavLink to="/requests">Cereri</NavLink>
-        <NavLink to="/tasks">
-          Taskuri
-          {taskSummary?.active ? <span className="task-badge">{taskSummary.active}</span> : null}
-        </NavLink>
-        <NavLink to="/inbox">
-          Inbox
-          {notificationSummary?.unread ? (
-            <span className="notification-badge">{notificationSummary.unread}</span>
-          ) : null}
-        </NavLink>
-      </nav> : null}
+      {!isAdminPage ? (
+        <nav className="bottom-nav" aria-label="Navigație principală">
+          <NavLink to="/">Acasă</NavLink>
+          <NavLink to="/new">Creează</NavLink>
+          <NavLink to="/requests">Cereri</NavLink>
+          <NavLink to="/tasks">
+            Taskuri
+            {taskSummary?.active ? <span className="task-badge">{taskSummary.active}</span> : null}
+          </NavLink>
+          <NavLink to="/inbox">
+            Inbox
+            {notificationSummary?.unread ? (
+              <span className="notification-badge">{notificationSummary.unread}</span>
+            ) : null}
+          </NavLink>
+        </nav>
+      ) : null}
     </div>
   );
 }

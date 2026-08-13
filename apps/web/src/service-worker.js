@@ -19,15 +19,22 @@ self.addEventListener("push", (event) => {
   } catch {
     // The fallback is shown when a push provider sends an empty or malformed payload.
   }
+  const updateBadge = self.navigator.setAppBadge
+    ? self.navigator.setAppBadge().catch(() => undefined)
+    : Promise.resolve();
   event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      badge: "/pwa-badge-96x96.png",
-      body: payload.body,
-      data: { url: payload.url },
-      icon: "/pwa-512x512.png",
-      tag: payload.tag,
-      vibrate: [100, 70, 100],
-    }),
+    Promise.all([
+      updateBadge,
+      self.registration.showNotification(payload.title, {
+        badge: "/pwa-badge-96x96.png",
+        body: payload.body,
+        data: { url: payload.url },
+        icon: "/pwa-512x512.png",
+        silent: false,
+        tag: payload.tag,
+        vibrate: [100, 70, 100],
+      }),
+    ]),
   );
 });
 
