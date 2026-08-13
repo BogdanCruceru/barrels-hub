@@ -193,6 +193,7 @@ export type CreateWorkRequestInput = z.infer<typeof createWorkRequestSchema>;
 
 export const directAssignmentSchema = z.object({
   assigneeId: z.string().uuid(),
+  dueAt: z.string().datetime({ offset: true }).optional(),
 });
 export type DirectAssignmentInput = z.infer<typeof directAssignmentSchema>;
 
@@ -200,6 +201,7 @@ export const assignmentDecisionSchema = z
   .object({
     action: z.enum(["APPROVE", "CHANGE", "REJECT"]),
     assigneeId: z.string().uuid().optional(),
+    dueAt: z.string().datetime({ offset: true }).optional(),
     reason: z.string().trim().max(1000).optional(),
   })
   .superRefine((value, context) => {
@@ -216,6 +218,9 @@ export const assignmentDecisionSchema = z
         message: "Motivul respingerii este obligatoriu.",
         path: ["reason"],
       });
+    }
+    if (value.action !== "REJECT" && !value.dueAt) {
+      context.addIssue({ code: "custom", message: "Termenul este obligatoriu.", path: ["dueAt"] });
     }
   });
 export type AssignmentDecisionInput = z.infer<typeof assignmentDecisionSchema>;
@@ -251,6 +256,7 @@ export interface TaskDto {
   code: string;
   createdAt: string;
   description: string;
+  dueAt?: string;
   id: string;
   locationId: string;
   managerDecision?: "CLOSED" | "REOPENED";

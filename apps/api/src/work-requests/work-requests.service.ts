@@ -84,9 +84,6 @@ export class WorkRequestsService {
     const recommendedAssignee = input.recommendedAssigneeId
       ? await this.getAssignableUser(input.recommendedAssigneeId, input.locationId)
       : undefined;
-    const directAssignment = Boolean(
-      recommendedAssignee && this.authorization.canAssignDirectly(principal, input.locationId),
-    );
     const now = new Date().toISOString();
     const request: WorkRequestDto = {
       ...input,
@@ -94,13 +91,11 @@ export class WorkRequestsService {
       createdAt: now,
       id: randomUUID(),
       reporterId: principal.userId,
-      status: directAssignment
-        ? "AWAITING_TRIAGE"
-        : initialStatus(input.kind, Boolean(recommendedAssignee)),
+      status: initialStatus(input.kind, Boolean(recommendedAssignee)),
       updatedAt: now,
     };
 
-    if (recommendedAssignee && !directAssignment) {
+    if (recommendedAssignee) {
       request.assignmentProposal = {
         id: randomUUID(),
         proposedAssigneeId: recommendedAssignee.id,
@@ -127,9 +122,7 @@ export class WorkRequestsService {
       type: "request.created",
     });
 
-    if (recommendedAssignee && directAssignment) {
-      saved = await this.createAssignedTask(saved, recommendedAssignee, principal.userId);
-    } else if (recommendedAssignee) {
+    if (recommendedAssignee) {
       await this.audit.record({
         action: "assignment.proposed",
         actorId: principal.userId,
@@ -429,6 +422,7 @@ export class WorkRequestsService {
     const request = await this.getRequestForAssignment(id);
     this.authorization.assertCanApproveAssignment(principal, request.locationId);
     this.assertProblemCanBeAssigned(request);
+    this.assertFutureDueAt(parsed.data.dueAt);
     const assignee = await this.getAssignableUser(parsed.data.assigneeId, request.locationId);
 
     if (request.assignmentProposal?.status === "PENDING") {
@@ -445,7 +439,7 @@ export class WorkRequestsService {
       };
     }
 
-    return this.createAssignedTask(request, assignee, principal.userId);
+    return this.createAssignedTask(request, assignee, principal.userId, parsed.data.dueAt);
   }
 
   async decideAssignment(
@@ -496,6 +490,8 @@ export class WorkRequestsService {
       return saved;
     }
 
+    this.assertFutureDueAt(decision.dueAt);
+
     const selectedAssigneeId =
       decision.action === "CHANGE" ? decision.assigneeId : proposal.proposedAssigneeId;
     if (!selectedAssigneeId) {
@@ -512,7 +508,7 @@ export class WorkRequestsService {
       status: decision.action === "CHANGE" ? "APPROVED_WITH_CHANGE" : "APPROVED",
     };
 
-    return this.createAssignedTask(request, assignee, principal.userId);
+    return this.createAssignedTask(request, assignee, principal.userId, decision.dueAt);
   }
 
   private assertProblemCanBeAssigned(request: WorkRequestDto): void {
@@ -643,6 +639,7 @@ export class WorkRequestsService {
     request: WorkRequestDto,
     assignee: DirectoryUserDto,
     actorId: string,
+    dueAt: string,
   ): Promise<WorkRequestDto> {
     this.assertProblemCanBeAssigned(request);
     const now = new Date().toISOString();
@@ -652,6 +649,7 @@ export class WorkRequestsService {
       code: await this.repository.nextTaskCode(),
       createdAt: now,
       description: request.description,
+      dueAt: new Date(dueAt).toISOString(),
       id: randomUUID(),
       locationId: request.locationId,
       sourceRequestCode: request.code,
@@ -685,6 +683,12 @@ export class WorkRequestsService {
       type: "task.assigned",
     });
     return saved;
+  }
+
+  private assertFutureDueAt(dueAt: string | undefined): asserts dueAt is string {
+    if (!dueAt || !Number.isFinite(Date.parse(dueAt)) || new Date(dueAt).getTime() <= Date.now()) {
+      throw new BadRequestException("Termenul trebuie să fie o dată validă în viitor.");
+    }
   }
 
   private async getAssignableUser(userId: string, locationId: string): Promise<DirectoryUserDto> {

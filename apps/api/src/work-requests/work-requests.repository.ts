@@ -12,6 +12,20 @@ interface PayloadRow<T> {
   payload: T;
 }
 
+interface TaskRow {
+  due_at: string | null;
+  payload: Omit<TaskDto, "dueAt">;
+}
+
+function taskFromRow(row: TaskRow): TaskDto {
+  return row.due_at ? { ...row.payload, dueAt: new Date(row.due_at).toISOString() } : row.payload;
+}
+
+function taskPayload(task: TaskDto): Omit<TaskDto, "dueAt"> {
+  const { dueAt: _dueAt, ...payload } = task;
+  return payload;
+}
+
 @Injectable()
 export class WorkRequestsRepository {
   private readonly idempotency = new Map<string, string>();
@@ -104,11 +118,11 @@ export class WorkRequestsRepository {
 
   async findTaskById(id: string): Promise<TaskDto | undefined> {
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<TaskDto>>(
-        "SELECT payload FROM tasks WHERE id = $1",
+      const result = await this.database.query<TaskRow>(
+        "SELECT payload, due_at FROM tasks WHERE id = $1",
         [id],
       );
-      return result.rows[0]?.payload;
+      return result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
     }
     const task = this.tasks.get(id);
     return task ? structuredClone(task) : undefined;
@@ -116,32 +130,33 @@ export class WorkRequestsRepository {
 
   async listTasks(): Promise<TaskDto[]> {
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<TaskDto>>(
-        "SELECT payload FROM tasks ORDER BY created_at DESC",
+      const result = await this.database.query<TaskRow>(
+        "SELECT payload, due_at FROM tasks ORDER BY created_at DESC",
       );
-      return result.rows.map((row) => row.payload);
+      return result.rows.map(taskFromRow);
     }
     return [...this.tasks.values()].map((task) => structuredClone(task));
   }
 
   async saveTask(task: TaskDto): Promise<TaskDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<TaskDto>>(
+      const result = await this.database.query<TaskRow>(
         `INSERT INTO tasks
-           (id, source_request_id, assignee_id, location_id, payload, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
-         RETURNING payload`,
+           (id, source_request_id, assignee_id, location_id, due_at, payload, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
+         RETURNING payload, due_at`,
         [
           task.id,
           task.sourceRequestId,
           task.assigneeId,
           task.locationId,
-          JSON.stringify(task),
+          task.dueAt ?? null,
+          JSON.stringify(taskPayload(task)),
           task.createdAt,
           task.updatedAt,
         ],
       );
-      return result.rows[0]?.payload ?? task;
+      return result.rows[0] ? taskFromRow(result.rows[0]) : task;
     }
     this.tasks.set(task.id, structuredClone(task));
     return structuredClone(task);
@@ -149,14 +164,14 @@ export class WorkRequestsRepository {
 
   async updateTask(task: TaskDto): Promise<TaskDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<TaskDto>>(
+      const result = await this.database.query<TaskRow>(
         `UPDATE tasks
-         SET payload = $2::jsonb, updated_at = $3
+         SET payload = $2::jsonb, due_at = $3, updated_at = $4
          WHERE id = $1
-         RETURNING payload`,
-        [task.id, JSON.stringify(task), task.updatedAt],
+         RETURNING payload, due_at`,
+        [task.id, JSON.stringify(taskPayload(task)), task.dueAt ?? null, task.updatedAt],
       );
-      const saved = result.rows[0]?.payload;
+      const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
       if (!saved) throw new Error(`Taskul ${task.id} nu exista in PostgreSQL.`);
       return saved;
     }
@@ -166,16 +181,16 @@ export class WorkRequestsRepository {
 
   async updateTaskAfterResolution(task: TaskDto): Promise<TaskDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<TaskDto>>(
+      const result = await this.database.query<TaskRow>(
         `UPDATE tasks
-         SET payload = $2::jsonb, updated_at = $3
+         SET payload = $2::jsonb, due_at = $3, updated_at = $4
          WHERE id = $1
            AND payload->>'status' = 'RESOLVED'
            AND payload->>'managerDecision' IS NULL
-         RETURNING payload`,
-        [task.id, JSON.stringify(task), task.updatedAt],
+         RETURNING payload, due_at`,
+        [task.id, JSON.stringify(taskPayload(task)), task.dueAt ?? null, task.updatedAt],
       );
-      const saved = result.rows[0]?.payload;
+      const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
       if (!saved) throw new TaskVerificationConflictError();
       return saved;
     }

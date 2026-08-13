@@ -39,6 +39,8 @@ const schemaMigration = `
     updated_at timestamptz NOT NULL
   );
 
+  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_at timestamptz NULL;
+
   CREATE INDEX IF NOT EXISTS tasks_assignee_idx ON tasks (assignee_id);
   CREATE INDEX IF NOT EXISTS tasks_location_idx ON tasks (location_id);
   CREATE INDEX IF NOT EXISTS tasks_status_idx ON tasks ((payload->>'status'));
@@ -105,6 +107,9 @@ const schemaMigration = `
   CREATE INDEX IF NOT EXISTS users_active_idx ON users (active);
 
   INSERT INTO schema_migrations (version) VALUES (2)
+  ON CONFLICT (version) DO NOTHING;
+
+  INSERT INTO schema_migrations (version) VALUES (4)
   ON CONFLICT (version) DO NOTHING;
 `;
 
