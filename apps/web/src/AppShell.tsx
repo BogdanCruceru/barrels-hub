@@ -9,7 +9,11 @@ import {
   requestNotificationPermission,
   updateAppBadge,
 } from "./notifications";
-import { subscribeDeviceToPush, syncExistingPushSubscription } from "./push";
+import {
+  subscribeDeviceToPush,
+  syncExistingPushSubscription,
+  testDevicePushNotification,
+} from "./push";
 
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
@@ -57,7 +61,7 @@ export function AppShell(): React.JSX.Element {
 
         const previousUnread = lastUnreadNotificationCount.current;
         lastUnreadNotificationCount.current = unreadTotal;
-        if (previousUnread !== null && unreadTotal > previousUnread) {
+        if (!pushEnabled && previousUnread !== null && unreadTotal > previousUnread) {
           void notifyAboutNewItems(unreadTotal - previousUnread, unreadTotal);
         }
       } catch {
@@ -74,7 +78,7 @@ export function AppShell(): React.JSX.Element {
       window.removeEventListener("barrels:tasks-changed", reload);
       window.removeEventListener("barrels:notifications-changed", reload);
     };
-  }, [auth.token, location.pathname]);
+  }, [auth.token, location.pathname, pushEnabled]);
 
   async function enableNotifications(): Promise<void> {
     setPushPending(true);
@@ -99,6 +103,28 @@ export function AppShell(): React.JSX.Element {
     }
   }
 
+  async function testNotifications(): Promise<void> {
+    if (!auth.token) return;
+    setPushPending(true);
+    setPushMessage("");
+    try {
+      const result = await testDevicePushNotification(auth.token);
+      if (result.sent > 0) {
+        setPushMessage("Alerta de test a fost trimisă către acest cont.");
+      } else if (result.subscriptions === 0) {
+        setPushEnabled(false);
+        setPushMessage("Telefonul nu este abonat. Activează din nou alertele.");
+      } else {
+        setPushEnabled(false);
+        setPushMessage("Serviciul push a refuzat alerta. Activează din nou alertele.");
+      }
+    } catch (caught) {
+      setPushMessage(caught instanceof Error ? caught.message : "Testul alertelor a eșuat.");
+    } finally {
+      setPushPending(false);
+    }
+  }
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -118,6 +144,16 @@ export function AppShell(): React.JSX.Element {
               type="button"
             >
               {pushPending ? "Se activează…" : "Activează alertele"}
+            </button>
+          ) : null}
+          {pushEnabled ? (
+            <button
+              className="ghost"
+              disabled={pushPending}
+              onClick={() => void testNotifications()}
+              type="button"
+            >
+              Testează alertele
             </button>
           ) : null}
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (

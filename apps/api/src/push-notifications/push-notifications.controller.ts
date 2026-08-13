@@ -1,4 +1,8 @@
-import type { AuthPrincipal, PushConfigurationDto } from "@barrels/contracts";
+import type {
+  AuthPrincipal,
+  PushConfigurationDto,
+  PushDeliverySummaryDto,
+} from "@barrels/contracts";
 import {
   Body,
   Controller,
@@ -30,6 +34,14 @@ export class PushNotificationsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<void> {
     await this.pushNotifications.subscribe(input, principal);
+  }
+
+  @Post("test")
+  test(
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<PushDeliverySummaryDto> {
+    return this.pushNotifications.sendTest(input, principal.userId);
   }
 
   @Delete("subscriptions")

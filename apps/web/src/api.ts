@@ -12,7 +12,9 @@ import type {
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
   PushConfigurationDto,
+  PushDeliverySummaryDto,
   PushSubscriptionInput,
+  PushTestInput,
   TaskDto,
   TaskSummaryDto,
   TaskTransitionInput,
@@ -165,6 +167,16 @@ export function getPushConfiguration(token: string): Promise<PushConfigurationDt
 export function savePushSubscription(token: string, input: PushSubscriptionInput): Promise<void> {
   return request<void>(
     "/push/subscriptions",
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function testPushNotification(
+  token: string,
+  input: PushTestInput,
+): Promise<PushDeliverySummaryDto> {
+  return request<PushDeliverySummaryDto>(
+    "/push/test",
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }

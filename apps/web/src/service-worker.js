@@ -20,7 +20,7 @@ self.addEventListener("push", (event) => {
     // The fallback is shown when a push provider sends an empty or malformed payload.
   }
   const updateBadge = self.navigator.setAppBadge
-    ? self.navigator.setAppBadge().catch(() => undefined)
+    ? self.navigator.setAppBadge(1).catch(() => undefined)
     : Promise.resolve();
   event.waitUntil(
     Promise.all([
