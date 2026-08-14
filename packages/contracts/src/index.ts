@@ -174,6 +174,8 @@ export const createWorkRequestSchema = z
     reportedSeverity: z.enum(["CRITICAL", "HIGH", "NORMAL", "LOW"]).optional(),
     recommendedAssigneeId: z.string().uuid().optional(),
     recommendationReason: z.string().trim().max(1000).optional(),
+    assigneeId: z.string().uuid().optional(),
+    dueAt: z.string().datetime({ offset: true }).optional(),
     requestedDecision: z.string().trim().min(3).max(2000).optional(),
     expectedBenefit: z.string().trim().min(3).max(2000).optional(),
   })
@@ -310,7 +312,7 @@ export interface ManagerNotificationSummaryDto {
   unread: number;
 }
 
-export interface WorkRequestDto extends CreateWorkRequestInput {
+export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt"> {
   assignedTaskId?: string;
   assignmentProposal?: AssignmentProposalDto;
   closedAt?: string;

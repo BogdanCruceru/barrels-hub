@@ -15,6 +15,29 @@ const labels: Record<WorkRequestKind, string> = {
   SUGGESTION: "Trimite o sugestie",
 };
 
+function localDateInputValue(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+const deadlineHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
+const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
+  String(index * 5).padStart(2, "0"),
+);
+
+function toDueAtIso(
+  dateValue: string,
+  hourValue: string,
+  minuteValue: string,
+): string | undefined {
+  if (!dateValue || !hourValue || !minuteValue) return undefined;
+  const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
+  if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) return undefined;
+  return date.toISOString();
+}
+
 export function CreateRequestPage(): React.JSX.Element {
   const auth = useAuth();
   const navigate = useNavigate();
@@ -31,10 +54,24 @@ export function CreateRequestPage(): React.JSX.Element {
   const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
   const [recommendedAssigneeId, setRecommendedAssigneeId] = useState("");
   const [recommendationReason, setRecommendationReason] = useState("");
+  const [assigneeId, setAssigneeId] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [dueHour, setDueHour] = useState("");
+  const [dueMinute, setDueMinute] = useState("");
   const [requestedDecision, setRequestedDecision] = useState("");
   const [expectedBenefit, setExpectedBenefit] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const canAssignDirectly = Boolean(
+    auth.principal?.roles.some(
+      (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
+    ),
+  );
+  const isDirectProblemAssignment = kind === "PROBLEM_REPORT" && canAssignDirectly;
+  const dueAt = isDirectProblemAssignment
+    ? toDueAtIso(dueDate, dueHour, dueMinute)
+    : undefined;
+  const today = localDateInputValue();
 
   useEffect(() => {
     if (!auth.token) return;
@@ -53,6 +90,7 @@ export function CreateRequestPage(): React.JSX.Element {
     void listAssignableUsers(auth.token, locationId).then((items) => {
       setAssignees(items);
       setRecommendedAssigneeId("");
+      setAssigneeId("");
     });
   }, [auth.token, kind, locationId]);
 
@@ -60,19 +98,27 @@ export function CreateRequestPage(): React.JSX.Element {
     event.preventDefault();
     if (!auth.token) return;
     setError("");
+    if (isDirectProblemAssignment && (!assigneeId || !dueAt)) {
+      setError("Responsabilul și termenul valid, strict în viitor, sunt obligatorii.");
+      return;
+    }
     setPending(true);
     try {
       const input: CreateWorkRequestInput = {
+        assigneeId: isDirectProblemAssignment ? assigneeId : undefined,
         description,
+        dueAt,
         expectedBenefit: kind === "SUGGESTION" ? expectedBenefit : undefined,
         kind,
         locationId,
         recommendationReason:
-          kind === "PROBLEM_REPORT" && recommendedAssigneeId
+          kind === "PROBLEM_REPORT" && !isDirectProblemAssignment && recommendedAssigneeId
             ? recommendationReason || undefined
             : undefined,
         recommendedAssigneeId:
-          kind === "PROBLEM_REPORT" && recommendedAssigneeId ? recommendedAssigneeId : undefined,
+          kind === "PROBLEM_REPORT" && !isDirectProblemAssignment && recommendedAssigneeId
+            ? recommendedAssigneeId
+            : undefined,
         reportedSeverity: kind === "PROBLEM_REPORT" ? reportedSeverity : undefined,
         requestedDecision: kind === "APPROVAL_REQUEST" ? requestedDecision : undefined,
         title,
@@ -127,35 +173,97 @@ export function CreateRequestPage(): React.JSX.Element {
                 <option value="LOW">Scăzută</option>
               </select>
             </label>
-            <label>
-              Recomandă un responsabil
-              <select
-                onChange={(event) => setRecommendedAssigneeId(event.target.value)}
-                value={recommendedAssigneeId}
-              >
-                <option value="">Fără responsabil recomandat</option>
-                {assignees.map((assignee) => (
-                  <option key={assignee.id} value={assignee.id}>
-                    {assignee.displayName}
-                  </option>
-                ))}
-              </select>
-              <small className="helper">
-                Recomandarea devine activă numai după aprobarea unui Executive sau Division Manager.
-              </small>
-            </label>
-            {recommendedAssigneeId ? (
-              <label>
-                Motivul recomandării
-                <textarea
-                  maxLength={1000}
-                  onChange={(event) => setRecommendationReason(event.target.value)}
-                  placeholder="De ce este această persoană potrivită?"
-                  rows={2}
-                  value={recommendationReason}
-                />
-              </label>
-            ) : null}
+            {isDirectProblemAssignment ? (
+              <>
+                <label>
+                  Responsabil
+                  <select
+                    onChange={(event) => setAssigneeId(event.target.value)}
+                    required
+                    value={assigneeId}
+                  >
+                    <option value="">Selectează responsabilul</option>
+                    {assignees.map((assignee) => (
+                      <option key={assignee.id} value={assignee.id}>
+                        {assignee.displayName}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Data termenului
+                  <input
+                    min={today}
+                    onChange={(event) => setDueDate(event.target.value)}
+                    required
+                    type="date"
+                    value={dueDate}
+                  />
+                </label>
+                <label>
+                  Ora
+                  <select
+                    onChange={(event) => setDueHour(event.target.value)}
+                    required
+                    value={dueHour}
+                  >
+                    <option value="">Selectează ora</option>
+                    {deadlineHours.map((hour) => (
+                      <option key={hour} value={hour}>
+                        {hour}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Minute
+                  <select
+                    onChange={(event) => setDueMinute(event.target.value)}
+                    required
+                    value={dueMinute}
+                  >
+                    <option value="">Selectează minutele</option>
+                    {deadlineMinutes.map((minute) => (
+                      <option key={minute} value={minute}>
+                        {minute}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            ) : (
+              <>
+                <label>
+                  Recomandă un responsabil
+                  <select
+                    onChange={(event) => setRecommendedAssigneeId(event.target.value)}
+                    value={recommendedAssigneeId}
+                  >
+                    <option value="">Fără responsabil recomandat</option>
+                    {assignees.map((assignee) => (
+                      <option key={assignee.id} value={assignee.id}>
+                        {assignee.displayName}
+                      </option>
+                    ))}
+                  </select>
+                  <small className="helper">
+                    Recomandarea devine activă numai după aprobarea unui Executive sau Division Manager.
+                  </small>
+                </label>
+                {recommendedAssigneeId ? (
+                  <label>
+                    Motivul recomandării
+                    <textarea
+                      maxLength={1000}
+                      onChange={(event) => setRecommendationReason(event.target.value)}
+                      placeholder="De ce este această persoană potrivită?"
+                      rows={2}
+                      value={recommendationReason}
+                    />
+                  </label>
+                ) : null}
+              </>
+            )}
           </>
         ) : null}
         <label>
@@ -199,7 +307,15 @@ export function CreateRequestPage(): React.JSX.Element {
           </label>
         ) : null}
         {error ? <p className="error">{error}</p> : null}
-        <button className="primary" disabled={pending || !locationId} type="submit">
+        <button
+          className="primary"
+          disabled={
+            pending ||
+            !locationId ||
+            (isDirectProblemAssignment && (!assigneeId || !dueAt))
+          }
+          type="submit"
+        >
           {pending ? "Se trimite…" : "Trimite cererea"}
         </button>
       </form>

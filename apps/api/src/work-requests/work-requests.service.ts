@@ -81,18 +81,52 @@ export class WorkRequestsService {
     }
     this.authorization.assertCanCreateRequest(principal, input.locationId);
 
-    if (input.kind !== "PROBLEM_REPORT" && input.recommendedAssigneeId) {
+    const {
+      assigneeId: requestedAssigneeId,
+      dueAt: requestedDueAt,
+      ...requestInput
+    } = input;
+    const canAssignDirectly =
+      input.kind === "PROBLEM_REPORT" &&
+      this.authorization.canAssignDirectly(principal, input.locationId);
+
+    if (
+      input.kind !== "PROBLEM_REPORT" &&
+      (input.recommendedAssigneeId || requestedAssigneeId || requestedDueAt)
+    ) {
       throw new BadRequestException(
-        "Responsabilul poate fi recomandat numai la raportarea unei probleme.",
+        "Responsabilul și termenul pot fi stabilite numai la raportarea unei probleme.",
       );
     }
 
-    const recommendedAssignee = input.recommendedAssigneeId
-      ? await this.getAssignableUser(input.recommendedAssigneeId, input.locationId)
-      : undefined;
+    let directAssignment: { assignee: DirectoryUserDto; dueAt: string } | undefined;
+    let recommendedAssignee: DirectoryUserDto | undefined;
+    if (canAssignDirectly) {
+      if (input.recommendedAssigneeId || input.recommendationReason) {
+        throw new BadRequestException(
+          "Managerul atribuie direct problema și nu poate trimite o recomandare.",
+        );
+      }
+      if (!requestedAssigneeId) {
+        throw new BadRequestException("Responsabilul este obligatoriu.");
+      }
+      this.assertFutureDueAt(requestedDueAt);
+      directAssignment = {
+        assignee: await this.getAssignableUser(requestedAssigneeId, input.locationId),
+        dueAt: requestedDueAt,
+      };
+    } else {
+      if (requestedAssigneeId || requestedDueAt) {
+        this.authorization.assertCanApproveAssignment(principal, input.locationId);
+      }
+      recommendedAssignee = input.recommendedAssigneeId
+        ? await this.getAssignableUser(input.recommendedAssigneeId, input.locationId)
+        : undefined;
+    }
+
     const now = new Date().toISOString();
     const request: WorkRequestDto = {
-      ...input,
+      ...requestInput,
       code: await this.repository.nextRequestCode(),
       createdAt: now,
       id: randomUUID(),
@@ -127,6 +161,15 @@ export class WorkRequestsService {
       payload: { code: saved.code, kind: saved.kind, locationId: saved.locationId },
       type: "request.created",
     });
+
+    if (directAssignment) {
+      return this.createAssignedTask(
+        saved,
+        directAssignment.assignee,
+        principal.userId,
+        directAssignment.dueAt,
+      );
+    }
 
     if (recommendedAssignee) {
       await this.audit.record({

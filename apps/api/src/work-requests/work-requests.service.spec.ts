@@ -63,6 +63,13 @@ const locationManager: AuthPrincipal = {
   userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
 };
 
+const departmentManager: AuthPrincipal = {
+  displayName: "Department Manager",
+  locationIds: [barrelsPub],
+  roles: ["DEPARTMENT_MANAGER"],
+  userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4105",
+};
+
 const technical: AuthPrincipal = {
   displayName: "Tehnic Barrels Pub",
   locationIds: [barrelsPub],
@@ -88,6 +95,17 @@ function problemInput(title: string) {
 }
 
 const dueAt = new Date(Date.now() + 86_400_000).toISOString();
+
+function directProblemInput(title: string, assigneeId = technicalUserId, deadline = dueAt) {
+  return {
+    assigneeId,
+    description: "Este necesară o intervenție tehnică.",
+    dueAt: deadline,
+    kind: "PROBLEM_REPORT" as const,
+    locationId: barrelsPub,
+    title,
+  };
+}
 
 async function createAlternateAssignee(
   identity: IdentityService,
@@ -175,6 +193,24 @@ describe("WorkRequestsService", () => {
     expect(await service.listTasks(executive)).toHaveLength(1);
   });
 
+  it("keeps a staff problem without a recommendation in triage without creating a task", async () => {
+    const { service } = createService();
+    const request = await service.create(
+      {
+        description: "Problemă fără recomandare.",
+        kind: "PROBLEM_REPORT",
+        locationId: barrelsPub,
+        title: "Problemă de analizat",
+      },
+      "staff-without-recommendation",
+      staff,
+    );
+
+    expect(request.status).toBe("AWAITING_TRIAGE");
+    expect(request.assignmentProposal).toBeUndefined();
+    expect(await service.listTasks(staff)).toHaveLength(0);
+  });
+
   it("returns a rejected recommendation to triage", async () => {
     const { service } = createService();
     const request = await service.create(problemInput("Echipament de verificat"), "reject", staff);
@@ -206,14 +242,88 @@ describe("WorkRequestsService", () => {
     ).rejects.toThrow();
   });
 
-  it("lets an Executive Manager recommend but not assign automatically", async () => {
+  it("lets an Executive Manager create and assign a task directly", async () => {
     const { service } = createService();
-    const request = await service.create(problemInput("Problemă tehnică"), "direct", executive);
+    const request = await service.create(
+      directProblemInput("Problemă tehnică"),
+      "direct-executive",
+      executive,
+    );
+    const task = (await service.listTasks(executive))[0];
 
-    expect(request.status).toBe("AWAITING_ASSIGNMENT_APPROVAL");
-    expect(request.assignedTaskId).toBeUndefined();
-    expect(request.assignmentProposal?.status).toBe("PENDING");
-    expect(await service.listTasks(executive)).toHaveLength(0);
+    expect(request.status).toBe("ASSIGNED");
+    expect(request.assignedTaskId).toBe(task?.id);
+    expect(request.assignmentProposal).toBeUndefined();
+    expect(task).toMatchObject({ assigneeId: technicalUserId, dueAt });
+    expect((await service.listInbox(executive)).some((item) => item.id === request.id)).toBe(false);
+  });
+
+  it("lets a Division Manager create and assign a task directly", async () => {
+    const { service } = createService();
+    const request = await service.create(
+      directProblemInput("Problemă de divizie"),
+      "direct-division",
+      divisionManager,
+    );
+    const task = (await service.listTasks(divisionManager))[0];
+
+    expect(request.status).toBe("ASSIGNED");
+    expect(request.assignedTaskId).toBe(task?.id);
+    expect(task).toMatchObject({ assigneeId: technicalUserId, dueAt });
+    expect((await service.listInbox(divisionManager)).some((item) => item.id === request.id)).toBe(
+      false,
+    );
+  });
+
+  it("requires assignee and dueAt for Executive and Division Manager problem reports", async () => {
+    const { service } = createService();
+    const withoutAssignee = {
+      ...directProblemInput("Fără responsabil"),
+      assigneeId: undefined,
+    };
+    const withoutDueAt = {
+      ...directProblemInput("Fără termen"),
+      dueAt: undefined,
+    };
+
+    await expect(
+      service.create(withoutAssignee, "executive-without-assignee", executive),
+    ).rejects.toThrow();
+    await expect(
+      service.create(withoutDueAt, "executive-without-deadline", executive),
+    ).rejects.toThrow();
+    await expect(
+      service.create(withoutAssignee, "division-without-assignee", divisionManager),
+    ).rejects.toThrow();
+    await expect(
+      service.create(withoutDueAt, "division-without-deadline", divisionManager),
+    ).rejects.toThrow();
+  });
+
+  it("rejects a past dueAt for direct assignment", async () => {
+    const { service } = createService();
+
+    await expect(
+      service.create(
+        directProblemInput(
+          "Termen expirat",
+          technicalUserId,
+          new Date(Date.now() - 1_000).toISOString(),
+        ),
+        "direct-past-deadline",
+        executive,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("rejects direct assignment by Location or Department Manager", async () => {
+    const { service } = createService();
+    const input = directProblemInput("Atribuire nepermisă");
+
+    await expect(service.create(input, "direct-location-manager", locationManager)).rejects.toThrow();
+    await expect(
+      service.create(input, "direct-department-manager", departmentManager),
+    ).rejects.toThrow();
   });
 
   it("lets a Division Manager approve with a future dueAt", async () => {
