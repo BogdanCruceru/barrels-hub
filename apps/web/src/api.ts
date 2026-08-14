@@ -12,6 +12,7 @@ import type {
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
   TaskDto,
+  TaskReassignmentInput,
   TaskSummaryDto,
   TaskTransitionInput,
   TaskVerificationInput,
@@ -122,6 +123,17 @@ export function transitionTask(
 ): Promise<TaskDto> {
   return request<TaskDto>(
     `/requests/tasks/${taskId}/transition`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function reassignTask(
+  token: string,
+  taskId: string,
+  input: TaskReassignmentInput,
+): Promise<TaskDto> {
+  return request<TaskDto>(
+    `/requests/tasks/${taskId}/reassign`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }

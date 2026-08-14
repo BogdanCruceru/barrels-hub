@@ -5,7 +5,10 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
-import { WorkRequestsRepository } from "./work-requests.repository";
+import {
+  TaskReassignmentConflictError,
+  WorkRequestsRepository,
+} from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
 
 const barrelsPub = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
@@ -14,21 +17,27 @@ const technicalUserId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106";
 
 function createService(): {
   audit: AuditService;
+  identity: IdentityService;
   outbox: OutboxService;
+  repository: WorkRequestsRepository;
   service: WorkRequestsService;
 } {
   const audit = new AuditService();
+  const identity = new IdentityService();
   const outbox = new OutboxService();
+  const repository = new WorkRequestsRepository();
   return {
     audit,
+    identity,
     outbox,
+    repository,
     service: new WorkRequestsService(
       audit,
       new AuthorizationService(),
       new OrganizationService(),
       outbox,
-      new WorkRequestsRepository(),
-      new IdentityService(),
+      repository,
+      identity,
     ),
   };
 }
@@ -79,6 +88,28 @@ function problemInput(title: string) {
 }
 
 const dueAt = new Date(Date.now() + 86_400_000).toISOString();
+
+async function createAlternateAssignee(
+  identity: IdentityService,
+  options: { active?: boolean; locationId?: string; roles?: AuthPrincipal["roles"] } = {},
+) {
+  return identity.createUser({
+    active: options.active ?? true,
+    displayName: `Executant alternativ ${crypto.randomUUID().slice(0, 8)}`,
+    employeeCode: `alt.${crypto.randomUUID()}`,
+    locationIds: [options.locationId ?? barrelsPub],
+    roles: options.roles ?? ["TECHNICAL"],
+    secret: "2468",
+  });
+}
+
+async function createAssignedTask(service: WorkRequestsService, key: string) {
+  const request = await service.create(problemInput(`Problemă ${key}`), key, staff);
+  await service.decideAssignment(request.id, { action: "APPROVE", dueAt }, executive);
+  const task = (await service.listTasks(executive))[0];
+  if (!task) throw new Error("Taskul de test lipsește.");
+  return { request, task };
+}
 
 describe("WorkRequestsService", () => {
   it("deduplicates repeated submissions", async () => {
@@ -246,6 +277,213 @@ describe("WorkRequestsService", () => {
     expect(insertParams[4]).toBe(dueAt);
     expect(persistedPayload).not.toHaveProperty("dueAt");
     expect(saved.dueAt).toBe(dueAt);
+  });
+
+  it("lets an Executive Manager reassign an ASSIGNED task", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-executive");
+    const assignee = await createAlternateAssignee(identity);
+    const newDueAt = new Date(Date.now() + 172_800_000).toISOString();
+
+    const reassigned = await service.reassignTask(
+      task.id,
+      { assigneeId: assignee.id, dueAt: newDueAt },
+      executive,
+    );
+
+    expect(reassigned).toMatchObject({
+      assigneeId: assignee.id,
+      dueAt: newDueAt,
+      id: task.id,
+      sourceRequestId: task.sourceRequestId,
+      status: "ASSIGNED",
+    });
+  });
+
+  it("lets a Division Manager reassign a task", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-division");
+    const assignee = await createAlternateAssignee(identity);
+
+    const reassigned = await service.reassignTask(
+      task.id,
+      { assigneeId: assignee.id, dueAt },
+      divisionManager,
+    );
+
+    expect(reassigned.assigneeId).toBe(assignee.id);
+  });
+
+  it("rejects reassignment by Location Manager or staff", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-permissions");
+    const assignee = await createAlternateAssignee(identity);
+    const input = { assigneeId: assignee.id, dueAt };
+
+    await expect(service.reassignTask(task.id, input, locationManager)).rejects.toThrow();
+    await expect(service.reassignTask(task.id, input, staff)).rejects.toThrow();
+  });
+
+  it("rejects an inactive new assignee", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-inactive");
+    const assignee = await createAlternateAssignee(identity, { active: false });
+
+    await expect(
+      service.reassignTask(task.id, { assigneeId: assignee.id, dueAt }, executive),
+    ).rejects.toThrow();
+  });
+
+  it("rejects an EXTERNAL_PARTNER new assignee", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-external");
+    const assignee = await createAlternateAssignee(identity, { roles: ["EXTERNAL_PARTNER"] });
+
+    await expect(
+      service.reassignTask(task.id, { assigneeId: assignee.id, dueAt }, executive),
+    ).rejects.toThrow();
+  });
+
+  it("rejects a new assignee from another location", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-location");
+    const assignee = await createAlternateAssignee(identity, { locationId: restaurantNava });
+
+    await expect(
+      service.reassignTask(task.id, { assigneeId: assignee.id, dueAt }, executive),
+    ).rejects.toThrow();
+  });
+
+  it("requires a future dueAt for reassignment", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-deadline");
+    const assignee = await createAlternateAssignee(identity);
+
+    await expect(
+      service.reassignTask(task.id, { assigneeId: assignee.id }, executive),
+    ).rejects.toThrow();
+    await expect(
+      service.reassignTask(
+        task.id,
+        { assigneeId: assignee.id, dueAt: new Date(Date.now() - 1_000).toISOString() },
+        executive,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("rejects reassignment of a RESOLVED task", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-resolved");
+    const assignee = await createAlternateAssignee(identity);
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    await service.transitionTask(task.id, { action: "START" }, technical);
+    await service.transitionTask(task.id, { action: "RESOLVE", note: "Rezolvat." }, technical);
+
+    await expect(
+      service.reassignTask(task.id, { assigneeId: assignee.id, dueAt }, executive),
+    ).rejects.toThrow();
+  });
+
+  it("resets current operational state when reassigning an IN_PROGRESS task", async () => {
+    const { identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-progress");
+    const assignee = await createAlternateAssignee(identity);
+    await service.transitionTask(task.id, { action: "MARK_SEEN" }, technical);
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    await service.transitionTask(task.id, { action: "START" }, technical);
+
+    const reassigned = await service.reassignTask(
+      task.id,
+      { assigneeId: assignee.id, dueAt },
+      executive,
+    );
+
+    expect(reassigned).toMatchObject({ assigneeId: assignee.id, dueAt, status: "ASSIGNED" });
+    expect(reassigned.seenAt).toBeUndefined();
+    expect(reassigned.acknowledgedAt).toBeUndefined();
+    expect(reassigned.startedAt).toBeUndefined();
+  });
+
+  it("preserves the previous block reason in audit when reassigning a BLOCKED task", async () => {
+    const { audit, identity, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-blocked");
+    const assignee = await createAlternateAssignee(identity);
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    await service.transitionTask(
+      task.id,
+      { action: "BLOCK", note: "Aștept piesa de schimb." },
+      technical,
+    );
+
+    const reassigned = await service.reassignTask(
+      task.id,
+      { assigneeId: assignee.id, dueAt },
+      executive,
+    );
+    const event = (await audit.list()).find((candidate) => candidate.action === "task.reassigned");
+
+    expect(reassigned.status).toBe("ASSIGNED");
+    expect(reassigned.blockReason).toBeUndefined();
+    expect(event?.metadata?.previousBlockReason).toBe("Aștept piesa de schimb.");
+  });
+
+  it("rejects reassignment to the same assignee", async () => {
+    const { service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-noop");
+
+    await expect(
+      service.reassignTask(task.id, { assigneeId: task.assigneeId, dueAt }, executive),
+    ).rejects.toThrow();
+  });
+
+  it("does not record a successful reassignment audit when the guarded update conflicts", async () => {
+    const { audit, identity, repository, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-conflict");
+    const assignee = await createAlternateAssignee(identity);
+    vi.spyOn(repository, "reassignTask").mockRejectedValueOnce(
+      new TaskReassignmentConflictError(),
+    );
+
+    await expect(
+      service.reassignTask(task.id, { assigneeId: assignee.id, dueAt }, executive),
+    ).rejects.toThrow("Taskul a fost modificat");
+
+    const unchanged = await repository.findTaskById(task.id);
+    expect(unchanged).toMatchObject({
+      assigneeId: task.assigneeId,
+      dueAt: task.dueAt,
+      status: task.status,
+    });
+    expect((await audit.list()).filter((event) => event.action === "task.reassigned")).toHaveLength(
+      0,
+    );
+  });
+
+  it("stores reassigned dueAt only in due_at", async () => {
+    const task = {
+      assigneeId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4301",
+      assigneeName: "Executant nou",
+      code: "BT-2026-0003",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      description: "Task reatribuit",
+      dueAt,
+      id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4302",
+      locationId: barrelsPub,
+      sourceRequestCode: "BH-2026-0003",
+      sourceRequestId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4303",
+      status: "ASSIGNED" as const,
+      title: "Task reatribuit",
+      updatedAt: new Date().toISOString(),
+    };
+    const query = vi.fn().mockResolvedValue({ rows: [{ payload: { ...task, dueAt: undefined }, due_at: dueAt }] });
+    const repository = new WorkRequestsRepository({ enabled: true, query } as unknown as DatabaseService);
+
+    await repository.reassignTask(task, "2026-01-02T00:00:00.000Z");
+    const params = query.mock.calls[0]?.[1] as unknown[];
+    const payload = JSON.parse(String(params[2])) as Record<string, unknown>;
+
+    expect(params[3]).toBe(dueAt);
+    expect(payload).not.toHaveProperty("dueAt");
   });
 
   it("executes and closes a task after manager verification", async () => {

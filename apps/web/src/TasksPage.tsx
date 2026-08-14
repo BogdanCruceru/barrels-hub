@@ -1,6 +1,6 @@
-import type { TaskDto, TaskStatus, TaskTransitionInput } from "@barrels/contracts";
+import type { DirectoryUserDto, TaskDto, TaskStatus, TaskTransitionInput } from "@barrels/contracts";
 import { useEffect, useState } from "react";
-import { listTasks, transitionTask } from "./api";
+import { listAssignableUsers, listTasks, reassignTask, transitionTask } from "./api";
 import { useAuth } from "./auth";
 
 const statusLabels: Record<TaskStatus, string> = {
@@ -10,6 +10,25 @@ const statusLabels: Record<TaskStatus, string> = {
   IN_PROGRESS: "În lucru",
   RESOLVED: "Rezolvat",
 };
+
+const deadlineHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
+const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
+  String(index * 5).padStart(2, "0"),
+);
+
+function localDateInputValue(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function toDueAtIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
+  if (!dateValue || !hourValue || !minuteValue) return undefined;
+  const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
+  if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) return undefined;
+  return date.toISOString();
+}
 
 interface TaskActionsProps {
   onUpdated(task: TaskDto): void;
@@ -125,6 +144,99 @@ function TaskActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.El
   );
 }
 
+function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+  const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
+  const [assigneeId, setAssigneeId] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [dueHour, setDueHour] = useState("");
+  const [dueMinute, setDueMinute] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    void listAssignableUsers(token, task.locationId).then((users) => {
+      setAssignees(users.filter((user) => user.id !== task.assigneeId));
+      setAssigneeId("");
+    });
+    if (!task.dueAt) return;
+    const currentDueAt = new Date(task.dueAt);
+    if (Number.isNaN(currentDueAt.getTime()) || currentDueAt.getTime() <= Date.now()) return;
+    const minute = String(currentDueAt.getMinutes()).padStart(2, "0");
+    setDueDate(localDateInputValue(currentDueAt));
+    setDueHour(String(currentDueAt.getHours()).padStart(2, "0"));
+    setDueMinute(deadlineMinutes.includes(minute) ? minute : "");
+  }, [task.assigneeId, task.dueAt, task.locationId, token]);
+
+  const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
+  async function submit(): Promise<void> {
+    if (!assigneeId || !dueAt) return;
+    setError("");
+    setPending(true);
+    try {
+      const updated = await reassignTask(token, task.id, { assigneeId, dueAt });
+      onUpdated(updated);
+      window.dispatchEvent(new Event("barrels:tasks-changed"));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Taskul nu a putut fi reatribuit.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="task-actions">
+      <h3>Reatribuie taskul</h3>
+      <label>
+        Executant nou
+        <select onChange={(event) => setAssigneeId(event.target.value)} value={assigneeId}>
+          <option value="">Selectează alt executant</option>
+          {assignees.map((assignee) => (
+            <option key={assignee.id} value={assignee.id}>
+              {assignee.displayName}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Data termenului
+        <input
+          min={localDateInputValue(new Date())}
+          onChange={(event) => setDueDate(event.target.value)}
+          type="date"
+          value={dueDate}
+        />
+      </label>
+      <label>
+        Ora
+        <select onChange={(event) => setDueHour(event.target.value)} value={dueHour}>
+          <option value="">Selectează ora</option>
+          {deadlineHours.map((hour) => (
+            <option key={hour} value={hour}>{hour}</option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Minute
+        <select onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
+          <option value="">Selectează minutele</option>
+          {deadlineMinutes.map((minute) => (
+            <option key={minute} value={minute}>{minute}</option>
+          ))}
+        </select>
+      </label>
+      <button
+        className="secondary compact"
+        disabled={pending || !assigneeId || !dueAt}
+        onClick={() => void submit()}
+        type="button"
+      >
+        Reatribuie
+      </button>
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
 export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
   const [items, setItems] = useState<TaskDto[]>([]);
@@ -178,6 +290,13 @@ export function TasksPage(): React.JSX.Element {
       <div className="request-list">
         {items.map((task) => {
           const isOwnTask = task.assigneeId === auth.principal?.userId;
+          const canReassign = Boolean(
+            task.status !== "RESOLVED" &&
+              auth.principal?.locationIds.includes(task.locationId) &&
+              auth.principal.roles.some(
+                (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
+              ),
+          );
           return (
             <article className="request-card task-card" key={task.id}>
               <div className="request-meta">
@@ -215,6 +334,9 @@ export function TasksPage(): React.JSX.Element {
               </div>
               {isOwnTask && auth.token && task.status !== "RESOLVED" ? (
                 <TaskActions onUpdated={updateTask} task={task} token={auth.token} />
+              ) : null}
+              {canReassign && auth.token ? (
+                <ReassignmentActions onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
             </article>
           );

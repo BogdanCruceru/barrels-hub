@@ -63,6 +63,15 @@ export class WorkRequestsController {
     return this.requests.transitionTask(taskId, input, principal);
   }
 
+  @Post("tasks/:taskId/reassign")
+  reassignTask(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    return this.requests.reassignTask(taskId, input, principal);
+  }
+
   @Post("tasks/:taskId/verification")
   verifyTaskResolution(
     @Param("taskId") taskId: string,

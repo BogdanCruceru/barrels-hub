@@ -6,7 +6,7 @@
     "build": "nest build",
     "dev": "pnpm --filter @barrels/contracts build && nest start --watch",
     "start": "node dist/main.js",
-    "test": "vitest run",
+    "test": "pnpm --filter @barrels/contracts build && vitest run",
     "typecheck": "pnpm --filter @barrels/contracts build && tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

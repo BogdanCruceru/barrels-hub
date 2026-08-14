@@ -142,6 +142,12 @@ export const taskTransitionSchema = z
   });
 export type TaskTransitionInput = z.infer<typeof taskTransitionSchema>;
 
+export const taskReassignmentSchema = z.object({
+  assigneeId: z.string().uuid(),
+  dueAt: z.string().datetime({ offset: true }),
+});
+export type TaskReassignmentInput = z.infer<typeof taskReassignmentSchema>;
+
 export const taskVerificationSchema = z
   .object({
     action: z.enum(["CONFIRM_CLOSE", "REOPEN"]),

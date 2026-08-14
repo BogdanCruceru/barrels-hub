@@ -10,10 +10,12 @@ import {
   type ManagerNotificationDto,
   type ManagerNotificationSummaryDto,
   type TaskDto,
+  type TaskReassignmentInput,
   type TaskSummaryDto,
   type TaskTransitionInput,
   type TaskVerificationInput,
   taskTransitionSchema,
+  taskReassignmentSchema,
   taskVerificationSchema,
   type WorkRequestDto,
   type WorkRequestKind,
@@ -31,7 +33,11 @@ import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
 import type { ManagerNotificationRecord } from "./work-requests.repository";
-import { TaskVerificationConflictError, WorkRequestsRepository } from "./work-requests.repository";
+import {
+  TaskReassignmentConflictError,
+  TaskVerificationConflictError,
+  WorkRequestsRepository,
+} from "./work-requests.repository";
 
 function initialStatus(kind: WorkRequestKind, hasRecommendation: boolean): WorkRequestStatus {
   if (kind !== "PROBLEM_REPORT") return "SUBMITTED";
@@ -305,6 +311,98 @@ export class WorkRequestsService {
       aggregateId: saved.id,
       payload: { status: saved.status, taskCode: saved.code },
       type: `task.${transition.action.toLowerCase()}`,
+    });
+    return saved;
+  }
+
+  async reassignTask(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const parsed = taskReassignmentSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const task = await this.repository.findTaskById(taskId);
+    if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
+    this.authorization.assertCanApproveAssignment(principal, task.locationId);
+    if (task.status === "RESOLVED") {
+      throw new ConflictException("Taskul rezolvat trebuie redeschis înainte de reatribuire.");
+    }
+    if (!["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status)) {
+      throw new ConflictException("Taskul nu poate fi reatribuit în starea curentă.");
+    }
+
+    const input: TaskReassignmentInput = parsed.data;
+    this.assertFutureDueAt(input.dueAt);
+    if (input.assigneeId === task.assigneeId) {
+      throw new ConflictException("Selectează un executant diferit pentru reatribuire.");
+    }
+    const assignee = await this.getAssignableUser(input.assigneeId, task.locationId);
+    const now = new Date().toISOString();
+    const dueAt = new Date(input.dueAt).toISOString();
+
+    const reassigned: TaskDto = {
+      assigneeId: assignee.id,
+      assigneeName: assignee.displayName,
+      code: task.code,
+      createdAt: task.createdAt,
+      description: task.description,
+      dueAt,
+      id: task.id,
+      locationId: task.locationId,
+      sourceRequestCode: task.sourceRequestCode,
+      sourceRequestId: task.sourceRequestId,
+      status: "ASSIGNED",
+      title: task.title,
+      updatedAt: now,
+    };
+
+    let saved: TaskDto;
+    try {
+      saved = await this.repository.reassignTask(reassigned, task.updatedAt);
+    } catch (error) {
+      if (error instanceof TaskReassignmentConflictError) {
+        throw new ConflictException("Taskul a fost modificat între timp. Reîncarcă și încearcă din nou.");
+      }
+      throw error;
+    }
+
+    await this.audit.record({
+      action: "task.reassigned",
+      actorId: principal.userId,
+      metadata: {
+        previousAssigneeId: task.assigneeId,
+        previousAssigneeName: task.assigneeName,
+        previousBlockReason: task.blockReason,
+        previousDueAt: task.dueAt,
+        previousStatus: task.status,
+        newAssigneeId: assignee.id,
+        newAssigneeName: assignee.displayName,
+        newDueAt: dueAt,
+      },
+      resourceId: task.id,
+      resourceType: "task",
+    });
+
+    const request = await this.repository.findById(task.sourceRequestId);
+    if (request) {
+      await this.repository.update({ ...request, status: "ASSIGNED", updatedAt: now });
+    }
+    await this.outbox.append({
+      aggregateId: saved.id,
+      payload: {
+        newAssigneeId: saved.assigneeId,
+        previousAssigneeId: task.assigneeId,
+        requestId: task.sourceRequestId,
+        taskCode: task.code,
+      },
+      type: "task.reassigned",
     });
     return saved;
   }
