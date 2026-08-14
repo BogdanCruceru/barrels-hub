@@ -1,5 +1,6 @@
 import type { DirectoryUserDto, TaskDto, TaskStatus, TaskTransitionInput } from "@barrels/contracts";
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { listAssignableUsers, listTasks, reassignTask, transitionTask } from "./api";
 import { useAuth } from "./auth";
 
@@ -248,10 +249,12 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
 
 export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
+  const [searchParams] = useSearchParams();
   const [items, setItems] = useState<TaskDto[]>([]);
   const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const focusedTaskId = searchParams.get("taskId");
 
   useEffect(() => {
     if (!auth.token || !auth.principal) return;
@@ -277,6 +280,14 @@ export function TasksPage(): React.JSX.Element {
       )
       .finally(() => setLoading(false));
   }, [auth.principal, auth.token]);
+
+  useEffect(() => {
+    if (loading || !focusedTaskId) return;
+    const taskCard = document.getElementById(`task-${focusedTaskId}`);
+    if (!taskCard) return;
+    taskCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    taskCard.focus({ preventScroll: true });
+  }, [focusedTaskId, items, loading]);
 
   function updateTask(updated: TaskDto): void {
     setItems((current) => current.map((task) => (task.id === updated.id ? updated : task)));
@@ -307,7 +318,12 @@ export function TasksPage(): React.JSX.Element {
               ),
           );
           return (
-            <article className="request-card task-card" key={task.id}>
+            <article
+              className={`request-card task-card ${task.id === focusedTaskId ? "focused-task" : ""}`}
+              id={`task-${task.id}`}
+              key={task.id}
+              tabIndex={-1}
+            >
               <div className="request-meta">
                 <span>
                   {task.code}

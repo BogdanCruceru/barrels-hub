@@ -6,7 +6,7 @@ import type {
   WorkRequestStatus,
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   assignRequest,
   decideAssignment,
@@ -112,6 +112,7 @@ function ResolutionVerification({
 }
 
 function ManagerNotifications({ token }: { token: string }): React.JSX.Element {
+  const navigate = useNavigate();
   const [notifications, setNotifications] = useState<ManagerNotificationDto[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -127,13 +128,17 @@ function ManagerNotifications({ token }: { token: string }): React.JSX.Element {
       .finally(() => setLoading(false));
   }, [token]);
 
-  async function markRead(notificationId: string): Promise<void> {
+  async function openTask(notification: ManagerNotificationDto): Promise<void> {
+    setError("");
     try {
-      const updated = await markManagerNotificationRead(token, notificationId);
-      setNotifications((current) =>
-        current.map((notification) => (notification.id === updated.id ? updated : notification)),
-      );
-      window.dispatchEvent(new Event("barrels:notifications-changed"));
+      if (!notification.read) {
+        const updated = await markManagerNotificationRead(token, notification.id);
+        setNotifications((current) =>
+          current.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        window.dispatchEvent(new Event("barrels:notifications-changed"));
+      }
+      navigate(`/tasks?taskId=${encodeURIComponent(notification.taskId)}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Notificarea nu a putut fi actualizată.");
     }
@@ -211,17 +216,16 @@ function ManagerNotifications({ token }: { token: string }): React.JSX.Element {
               ) : null}
               <div className="notification-footer">
                 <time>{new Date(notification.createdAt).toLocaleString("ro-RO")}</time>
-                {!notification.read ? (
+                <div className="action-row">
+                  {notification.read ? <span>Citită</span> : null}
                   <button
                     className="secondary compact"
-                    onClick={() => void markRead(notification.id)}
+                    onClick={() => void openTask(notification)}
                     type="button"
                   >
-                    Marchează citită
+                    Deschide taskul
                   </button>
-                ) : (
-                  <span>Citită</span>
-                )}
+                </div>
               </div>
             </div>
           </article>

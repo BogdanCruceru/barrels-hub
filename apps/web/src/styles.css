@@ -528,6 +528,11 @@ textarea:focus {
   color: #175e2c;
   background: #def1e2;
 }
+.task-card.focused-task {
+  scroll-margin-top: 90px;
+  border-color: #c98a47;
+  box-shadow: 0 0 0 3px #efb36755, 0 12px 30px #7d321f18;
+}
 .notification-section {
   display: grid;
   gap: 14px;
