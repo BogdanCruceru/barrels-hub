@@ -537,13 +537,34 @@ describe("WorkRequestsService", () => {
     expect(event?.metadata?.previousBlockReason).toBe("Aștept piesa de schimb.");
   });
 
-  it("rejects reassignment to the same assignee", async () => {
-    const { service } = createService();
-    const { task } = await createAssignedTask(service, "reassign-noop");
+  it("lets an Executive Manager reassign a task to the same assignee", async () => {
+    const { audit, service } = createService();
+    const { task } = await createAssignedTask(service, "reassign-same-assignee");
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    await service.transitionTask(task.id, { action: "START" }, technical);
+    const newDueAt = new Date(Date.now() + 172_800_000).toISOString();
 
-    await expect(
-      service.reassignTask(task.id, { assigneeId: task.assigneeId, dueAt }, executive),
-    ).rejects.toThrow();
+    const reassigned = await service.reassignTask(
+      task.id,
+      { assigneeId: task.assigneeId, dueAt: newDueAt },
+      executive,
+    );
+    const event = (await audit.list()).find((candidate) => candidate.action === "task.reassigned");
+
+    expect(reassigned).toMatchObject({
+      assigneeId: task.assigneeId,
+      dueAt: newDueAt,
+      id: task.id,
+      sourceRequestId: task.sourceRequestId,
+      status: "ASSIGNED",
+    });
+    expect(reassigned.acknowledgedAt).toBeUndefined();
+    expect(reassigned.startedAt).toBeUndefined();
+    expect(event?.metadata).toMatchObject({
+      newAssigneeId: task.assigneeId,
+      previousAssigneeId: task.assigneeId,
+      previousStatus: "IN_PROGRESS",
+    });
   });
 
   it("does not record a successful reassignment audit when the guarded update conflicts", async () => {

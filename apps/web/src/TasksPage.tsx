@@ -151,11 +151,12 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const [dueHour, setDueHour] = useState("");
   const [dueMinute, setDueMinute] = useState("");
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState(false);
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
     void listAssignableUsers(token, task.locationId).then((users) => {
-      setAssignees(users.filter((user) => user.id !== task.assigneeId));
+      setAssignees(users);
       setAssigneeId("");
     });
     if (!task.dueAt) return;
@@ -167,14 +168,21 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
     setDueMinute(deadlineMinutes.includes(minute) ? minute : "");
   }, [task.assigneeId, task.dueAt, task.locationId, token]);
 
+  useEffect(() => {
+    setError("");
+    setSuccess(false);
+  }, [task.id]);
+
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
   async function submit(): Promise<void> {
     if (!assigneeId || !dueAt) return;
     setError("");
+    setSuccess(false);
     setPending(true);
     try {
       const updated = await reassignTask(token, task.id, { assigneeId, dueAt });
       onUpdated(updated);
+      setSuccess(true);
       window.dispatchEvent(new Event("barrels:tasks-changed"));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Taskul nu a putut fi reatribuit.");
@@ -189,7 +197,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       <label>
         Executant nou
         <select onChange={(event) => setAssigneeId(event.target.value)} value={assigneeId}>
-          <option value="">Selectează alt executant</option>
+          <option value="">Selectează executantul</option>
           {assignees.map((assignee) => (
             <option key={assignee.id} value={assignee.id}>
               {assignee.displayName}
@@ -232,6 +240,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       >
         Reatribuie
       </button>
+      {success ? <p className="success">Task-ul a fost reatribuit.</p> : null}
       {error ? <p className="error">{error}</p> : null}
     </div>
   );

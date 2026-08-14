@@ -383,9 +383,6 @@ export class WorkRequestsService {
 
     const input: TaskReassignmentInput = parsed.data;
     this.assertFutureDueAt(input.dueAt);
-    if (input.assigneeId === task.assigneeId) {
-      throw new ConflictException("Selectează un executant diferit pentru reatribuire.");
-    }
     const assignee = await this.getAssignableUser(input.assigneeId, task.locationId);
     const now = new Date().toISOString();
     const dueAt = new Date(input.dueAt).toISOString();
