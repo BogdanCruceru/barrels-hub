@@ -1,6 +1,10 @@
 import type { AdminUserDto } from "@barrels/contracts";
 import { describe, expect, it } from "vitest";
-import { buildAdminUserRows, replaceAdminUserInPlace } from "./AdminUsersPage";
+import {
+  buildAdminUserCardPresentation,
+  buildAdminUserRows,
+  replaceAdminUserInPlace,
+} from "./AdminUsersPage";
 
 const users: AdminUserDto[] = [
   {
@@ -82,5 +86,37 @@ describe("AdminUsersPage inline editing model", () => {
     expect(buildAdminUserRows(users, users[2]?.id).map((row) => row.user.displayName)).toEqual(
       users.map((user) => user.displayName),
     );
+  });
+});
+
+describe("AdminUsersPage card presentation", () => {
+  it("keeps Edit access and does not expose a deactivate card action", () => {
+    expect(buildAdminUserCardPresentation(users[0]!).actions).toEqual(["EDIT_ACCESS"]);
+  });
+
+  it("shows the user's name and role label in the card summary", () => {
+    expect(buildAdminUserCardPresentation(users[0]!)).toMatchObject({
+      displayName: "Division Manager",
+      roleText: "Division Manager",
+    });
+  });
+
+  it("does not expose the email in the card presentation", () => {
+    const presentation = buildAdminUserCardPresentation({
+      ...users[0]!,
+      email: "division.manager@example.test",
+    });
+
+    expect(presentation).not.toHaveProperty("email");
+    expect(Object.values(presentation)).not.toContain("division.manager@example.test");
+  });
+
+  it("shows multiple roles without inventing a primary role", () => {
+    expect(
+      buildAdminUserCardPresentation({
+        ...users[0]!,
+        roles: ["DIVISION_MANAGER", "ACCOUNTING"],
+      }).roleText,
+    ).toBe("Division Manager · Contabilitate");
   });
 });

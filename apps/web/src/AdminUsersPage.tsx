@@ -83,6 +83,22 @@ export interface AdminUserRow {
   user: AdminUserDto;
 }
 
+export interface AdminUserCardPresentation {
+  actions: readonly ["EDIT_ACCESS"];
+  displayName: string;
+  roleText: string;
+}
+
+export function buildAdminUserCardPresentation(
+  user: AdminUserDto,
+): AdminUserCardPresentation {
+  return {
+    actions: ["EDIT_ACCESS"],
+    displayName: user.displayName,
+    roleText: user.roles.map((role) => roleLabels[role]).join(" · "),
+  };
+}
+
 export function buildAdminUserRows(
   users: AdminUserDto[],
   editingUserId: string | undefined,
@@ -204,31 +220,6 @@ export function AdminUsersPage(): React.JSX.Element {
       );
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Salvarea a eșuat.");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  async function toggleActive(user: AdminUserDto): Promise<void> {
-    if (!auth.token || user.id === auth.principal?.userId) return;
-    setPending(true);
-    setError("");
-    setSuccess("");
-    try {
-      const saved = await updateAdminUser(auth.token, user.id, {
-        active: !user.active,
-        displayName: user.displayName,
-        email: user.email,
-        employeeCode: user.employeeCode,
-        locationIds: user.locationIds,
-        roles: user.roles,
-      });
-      setUsers((current) =>
-        current.map((candidate) => (candidate.id === saved.id ? saved : candidate)),
-      );
-      setSuccess(saved.active ? "Utilizatorul a fost activat." : "Utilizatorul a fost dezactivat.");
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Actualizarea a eșuat.");
     } finally {
       setPending(false);
     }
@@ -361,52 +352,51 @@ export function AdminUsersPage(): React.JSX.Element {
       {formOpen && !editing ? editor : null}
 
       <div className="admin-user-list">
-        {userRows.map(({ editing: isEditing, user }) => (
-          <article
-            className={`admin-user-card ${user.active ? "" : "inactive"} ${
-              isEditing ? "editing" : ""
-            }`}
-            key={user.id}
-          >
-            <div className="user-card-heading">
-              <div>
-                <span className={`user-status ${user.active ? "active" : ""}`}>
-                  {user.active ? "Activ" : "Inactiv"}
-                </span>
-                <h2>{user.displayName}</h2>
-                <p>{user.email ?? user.employeeCode}</p>
+        {userRows.map(({ editing: isEditing, user }) => {
+          const card = buildAdminUserCardPresentation(user);
+          return (
+            <article
+              className={`admin-user-card ${user.active ? "" : "inactive"} ${
+                isEditing ? "editing" : ""
+              }`}
+              key={user.id}
+            >
+              <div className="user-card-heading">
+                <div>
+                  <span className={`user-status ${user.active ? "active" : ""}`}>
+                    {user.active ? "Activ" : "Inactiv"}
+                  </span>
+                  <h2>{card.displayName}</h2>
+                  <p>{card.roleText}</p>
+                </div>
+                <div className="action-row">
+                  <button
+                    className="secondary compact"
+                    onClick={() => openEdit(user)}
+                    type="button"
+                  >
+                    Editează accesul
+                  </button>
+                </div>
               </div>
-              <div className="action-row">
-                <button className="secondary compact" onClick={() => openEdit(user)} type="button">
-                  Editează accesul
-                </button>
-                <button
-                  className={user.active ? "danger compact" : "secondary compact"}
-                  disabled={pending || user.id === auth.principal?.userId}
-                  onClick={() => void toggleActive(user)}
-                  type="button"
-                >
-                  {user.active ? "Dezactivează" : "Activează"}
-                </button>
+              <div className="access-summary">
+                <div>
+                  <strong>Roluri</strong>
+                  <p>{user.roles.map((role) => roleLabels[role]).join(" · ")}</p>
+                </div>
+                <div>
+                  <strong>Locații</strong>
+                  <p>
+                    {user.locationIds
+                      .map((locationId) => locationNames.get(locationId) ?? locationId)
+                      .join(" · ")}
+                  </p>
+                </div>
               </div>
-            </div>
-            <div className="access-summary">
-              <div>
-                <strong>Roluri</strong>
-                <p>{user.roles.map((role) => roleLabels[role]).join(" · ")}</p>
-              </div>
-              <div>
-                <strong>Locații</strong>
-                <p>
-                  {user.locationIds
-                    .map((locationId) => locationNames.get(locationId) ?? locationId)
-                    .join(" · ")}
-                </p>
-              </div>
-            </div>
-            {formOpen && isEditing ? editor : null}
-          </article>
-        ))}
+              {formOpen && isEditing ? editor : null}
+            </article>
+          );
+        })}
       </div>
     </section>
   );
