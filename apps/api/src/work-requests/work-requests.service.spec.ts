@@ -1,4 +1,4 @@
-import type { AuthPrincipal } from "@barrels/contracts";
+import type { AuthPrincipal, TaskDto } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
 import type { DatabaseService } from "../database/database.service";
 import { AuditService, OutboxService } from "../audit/audit.service";
@@ -141,6 +141,16 @@ async function createBlockedTask(service: WorkRequestsService, key: string) {
     technical,
   );
   return { request, task: blocked };
+}
+
+async function setTaskDueAt(
+  repository: WorkRequestsRepository,
+  taskId: string,
+  deadline: string | undefined,
+): Promise<TaskDto> {
+  const task = await repository.findTaskById(taskId);
+  if (!task) throw new Error("Taskul de test lipsește.");
+  return repository.updateTask({ ...task, dueAt: deadline });
 }
 
 function managerNotification(
@@ -969,6 +979,179 @@ describe("WorkRequestsService", () => {
 
     expect(params[3]).toBe(dueAt);
     expect(payload).not.toHaveProperty("dueAt");
+  });
+
+  it("counts an IN_PROGRESS task with a past dueAt as overdue", async () => {
+    const { repository, service } = createService();
+    const { task } = await createAssignedTask(service, "overdue-in-progress");
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    await service.transitionTask(task.id, { action: "START" }, technical);
+    await setTaskDueAt(repository, task.id, new Date(Date.now() - 60_000).toISOString());
+
+    expect(await service.getTaskSummary(technical)).toMatchObject({ overdue: 1 });
+  });
+
+  it("counts an ACKNOWLEDGED task with a past dueAt as overdue", async () => {
+    const { repository, service } = createService();
+    const { task } = await createAssignedTask(service, "overdue-acknowledged");
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    await setTaskDueAt(repository, task.id, new Date(Date.now() - 60_000).toISOString());
+
+    expect(await service.getTaskSummary(technical)).toMatchObject({ overdue: 1 });
+  });
+
+  it("counts an ASSIGNED task with a past dueAt as overdue", async () => {
+    const { repository, service } = createService();
+    const { task } = await createAssignedTask(service, "overdue-assigned");
+    await setTaskDueAt(repository, task.id, new Date(Date.now() - 60_000).toISOString());
+
+    expect(await service.getTaskSummary(technical)).toMatchObject({ overdue: 1 });
+  });
+
+  it("does not treat an already BLOCKED task with a past dueAt as overdue", async () => {
+    const { repository, service } = createService();
+    const { task } = await createBlockedTask(service, "overdue-blocked");
+    const blocked = await setTaskDueAt(
+      repository,
+      task.id,
+      new Date(Date.now() - 60_000).toISOString(),
+    );
+
+    expect(blocked).toMatchObject({ blockReason: "Aștept piesa de schimb.", status: "BLOCKED" });
+    expect(await service.getTaskSummary(technical)).toMatchObject({ overdue: 0 });
+  });
+
+  it("does not treat a RESOLVED task as overdue", async () => {
+    const { repository, service } = createService();
+    const { task } = await createAssignedTask(service, "overdue-resolved");
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    await service.transitionTask(task.id, { action: "START" }, technical);
+    await service.transitionTask(
+      task.id,
+      { action: "RESOLVE", note: "Intervenția a fost finalizată." },
+      technical,
+    );
+    await setTaskDueAt(repository, task.id, new Date(Date.now() - 60_000).toISOString());
+
+    expect(await service.getTaskSummary(technical)).toMatchObject({ overdue: 0 });
+  });
+
+  it("does not treat an ADMIN_CLOSED task as overdue", async () => {
+    const { repository, service } = createService();
+    const { task } = await createBlockedTask(service, "overdue-admin-closed");
+    await service.adminCloseTask(
+      task.id,
+      { closureReason: "Taskul nu mai este necesar." },
+      executive,
+    );
+    await setTaskDueAt(repository, task.id, new Date(Date.now() - 60_000).toISOString());
+
+    expect(await service.getTaskSummary(technical)).toMatchObject({ overdue: 0 });
+  });
+
+  it("does not treat a historical task without dueAt as overdue", async () => {
+    const { repository, service } = createService();
+    const { task } = await createAssignedTask(service, "overdue-historical");
+    await setTaskDueAt(repository, task.id, undefined);
+
+    expect(await service.getTaskSummary(technical)).toMatchObject({ overdue: 0 });
+  });
+
+  it("prevents overdue tasks from bypassing BLOCK through normal transitions", async () => {
+    const assignedContext = createService();
+    const assigned = await createAssignedTask(assignedContext.service, "overdue-bypass-assigned");
+    await setTaskDueAt(
+      assignedContext.repository,
+      assigned.task.id,
+      new Date(Date.now() - 60_000).toISOString(),
+    );
+
+    const acknowledgedContext = createService();
+    const acknowledged = await createAssignedTask(
+      acknowledgedContext.service,
+      "overdue-bypass-acknowledged",
+    );
+    await acknowledgedContext.service.transitionTask(
+      acknowledged.task.id,
+      { action: "ACKNOWLEDGE" },
+      technical,
+    );
+    await setTaskDueAt(
+      acknowledgedContext.repository,
+      acknowledged.task.id,
+      new Date(Date.now() - 60_000).toISOString(),
+    );
+
+    const progressContext = createService();
+    const progress = await createAssignedTask(progressContext.service, "overdue-bypass-progress");
+    await progressContext.service.transitionTask(
+      progress.task.id,
+      { action: "ACKNOWLEDGE" },
+      technical,
+    );
+    await progressContext.service.transitionTask(
+      progress.task.id,
+      { action: "START" },
+      technical,
+    );
+    await setTaskDueAt(
+      progressContext.repository,
+      progress.task.id,
+      new Date(Date.now() - 60_000).toISOString(),
+    );
+
+    await expect(
+      assignedContext.service.transitionTask(
+        assigned.task.id,
+        { action: "ACKNOWLEDGE" },
+        technical,
+      ),
+    ).rejects.toThrow("Raportează obligatoriu motivul blocajului");
+    await expect(
+      acknowledgedContext.service.transitionTask(
+        acknowledged.task.id,
+        { action: "START" },
+        technical,
+      ),
+    ).rejects.toThrow("Raportează obligatoriu motivul blocajului");
+    await expect(
+      progressContext.service.transitionTask(
+        progress.task.id,
+        { action: "RESOLVE", note: "Încercare de evitare." },
+        technical,
+      ),
+    ).rejects.toThrow("Raportează obligatoriu motivul blocajului");
+  });
+
+  it("allows an overdue task to become BLOCKED with a reason and preserves dueAt", async () => {
+    const { repository, service } = createService();
+    const { task } = await createAssignedTask(service, "overdue-block-success");
+    const expiredDueAt = new Date(Date.now() - 60_000).toISOString();
+    await setTaskDueAt(repository, task.id, expiredDueAt);
+
+    const blocked = await service.transitionTask(
+      task.id,
+      { action: "BLOCK", note: "Termen depășit din cauza lipsei piesei." },
+      technical,
+    );
+
+    expect(blocked).toMatchObject({
+      blockReason: "Termen depășit din cauza lipsei piesei.",
+      dueAt: expiredDueAt,
+      status: "BLOCKED",
+    });
+    expect(await service.getManagerNotificationSummary(executive)).toMatchObject({ blocked: 1 });
+  });
+
+  it("rejects BLOCK without a reason for an overdue task", async () => {
+    const { repository, service } = createService();
+    const { task } = await createAssignedTask(service, "overdue-block-without-reason");
+    await setTaskDueAt(repository, task.id, new Date(Date.now() - 60_000).toISOString());
+
+    await expect(
+      service.transitionTask(task.id, { action: "BLOCK" }, technical),
+    ).rejects.toThrow("Bad Request");
+    expect(await repository.findTaskById(task.id)).toMatchObject({ status: "ASSIGNED" });
   });
 
   it("executes and closes a task after manager verification", async () => {

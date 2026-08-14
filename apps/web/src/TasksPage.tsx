@@ -24,6 +24,19 @@ const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
   String(index * 5).padStart(2, "0"),
 );
 
+function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()): boolean {
+  if (
+    !task.dueAt ||
+    task.status === "BLOCKED" ||
+    task.status === "RESOLVED" ||
+    task.status === "ADMIN_CLOSED"
+  ) {
+    return false;
+  }
+  const dueAt = Date.parse(task.dueAt);
+  return Number.isFinite(dueAt) && dueAt < now;
+}
+
 function localDateInputValue(date: Date): string {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -40,11 +53,12 @@ function toDueAtIso(dateValue: string, hourValue: string, minuteValue: string): 
 
 interface TaskActionsProps {
   onUpdated(task: TaskDto): void;
+  overdue?: boolean;
   task: TaskDto;
   token: string;
 }
 
-function TaskActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+function TaskActions({ onUpdated, overdue = false, task, token }: TaskActionsProps): React.JSX.Element {
   const [blockReason, setBlockReason] = useState("");
   const [resolutionNotes, setResolutionNotes] = useState("");
   const [error, setError] = useState("");
@@ -68,7 +82,7 @@ function TaskActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.El
 
   return (
     <div className="task-actions">
-      {task.status === "ASSIGNED" ? (
+      {task.status === "ASSIGNED" && !overdue ? (
         <button
           className="primary"
           disabled={pending}
@@ -79,7 +93,7 @@ function TaskActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.El
         </button>
       ) : null}
 
-      {task.status === "ACKNOWLEDGED" ? (
+      {task.status === "ACKNOWLEDGED" && !overdue ? (
         <button
           className="primary"
           disabled={pending}
@@ -90,10 +104,10 @@ function TaskActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.El
         </button>
       ) : null}
 
-      {task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS" ? (
-        <div className="task-action-section">
+      {overdue || task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS" ? (
+        <div className={`task-action-section ${overdue ? "overdue-block-section" : ""}`}>
           <label>
-            Motivul blocajului
+            {overdue ? "Motivul blocajului (obligatoriu)" : "Motivul blocajului"}
             <textarea
               onChange={(event) => setBlockReason(event.target.value)}
               placeholder="Exemplu: aștept o piesă sau accesul furnizorului"
@@ -125,7 +139,7 @@ function TaskActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.El
         </div>
       ) : null}
 
-      {task.status === "IN_PROGRESS" ? (
+      {task.status === "IN_PROGRESS" && !overdue ? (
         <div className="task-action-section resolution-section">
           <label>
             Cum ai rezolvat problema?
@@ -309,7 +323,13 @@ export function TasksPage(): React.JSX.Element {
   const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [currentTime, setCurrentTime] = useState(() => Date.now());
   const focusedTaskId = searchParams.get("taskId");
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => setCurrentTime(Date.now()), 15_000);
+    return () => window.clearInterval(intervalId);
+  }, []);
 
   useEffect(() => {
     if (!auth.token || !auth.principal) return;
@@ -365,6 +385,7 @@ export function TasksPage(): React.JSX.Element {
       <div className="request-list">
         {items.map((task) => {
           const isOwnTask = task.assigneeId === auth.principal?.userId;
+          const overdue = isTaskOverdue(task, currentTime);
           const canManageAssignment = Boolean(
             auth.principal?.locationIds.includes(task.locationId) &&
             auth.principal.roles.some(
@@ -376,7 +397,9 @@ export function TasksPage(): React.JSX.Element {
           const canAdminClose = canManageAssignment && task.status === "BLOCKED";
           return (
             <article
-              className={`request-card task-card ${task.id === focusedTaskId ? "focused-task" : ""}`}
+              className={`request-card task-card ${overdue ? "overdue-task" : ""} ${
+                task.id === focusedTaskId ? "focused-task" : ""
+              }`}
               id={`task-${task.id}`}
               key={task.id}
               tabIndex={-1}
@@ -394,6 +417,13 @@ export function TasksPage(): React.JSX.Element {
               <p className="decision-note">
                 Termen: {task.dueAt ? new Date(task.dueAt).toLocaleString("ro-RO") : "Termen nestabilit"}
               </p>
+              {overdue && task.dueAt ? (
+                <div className="overdue-alert" role="alert">
+                  <strong>Termen depășit</strong>
+                  <span>Termenul a fost {new Date(task.dueAt).toLocaleString("ro-RO")}.</span>
+                  {isOwnTask ? <span>Raportează obligatoriu motivul blocajului.</span> : null}
+                </div>
+              ) : null}
               {task.status === "BLOCKED" && task.blockReason ? (
                 <p className="block-note">Blocaj raportat: {task.blockReason}</p>
               ) : null}
@@ -421,7 +451,12 @@ export function TasksPage(): React.JSX.Element {
               auth.token &&
               task.status !== "RESOLVED" &&
               task.status !== "ADMIN_CLOSED" ? (
-                <TaskActions onUpdated={updateTask} task={task} token={auth.token} />
+                <TaskActions
+                  onUpdated={updateTask}
+                  overdue={overdue}
+                  task={task}
+                  token={auth.token}
+                />
               ) : null}
               {canReassign && auth.token ? (
                 <ReassignmentActions onUpdated={updateTask} task={task} token={auth.token} />

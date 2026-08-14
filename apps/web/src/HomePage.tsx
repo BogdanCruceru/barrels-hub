@@ -55,7 +55,9 @@ export function HomePage(): React.JSX.Element {
               Ai {taskSummary.active} {taskSummary.active === 1 ? "task activ" : "taskuri active"}
             </strong>
             <small>
-              {taskSummary.unread
+              {taskSummary.overdue
+                ? `${taskSummary.overdue} cu termen depășit · declară blocajul`
+                : taskSummary.unread
                 ? `${taskSummary.unread} ${taskSummary.unread === 1 ? "nou" : "noi"} · deschide lista și confirmă preluarea`
                 : `${taskSummary.inProgress} în lucru · ${taskSummary.blocked} blocate`}
             </small>

@@ -291,6 +291,7 @@ export interface TaskSummaryDto {
   assigned: number;
   blocked: number;
   inProgress: number;
+  overdue: number;
   unread: number;
 }
 

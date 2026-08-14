@@ -47,6 +47,19 @@ function initialStatus(kind: WorkRequestKind, hasRecommendation: boolean): WorkR
   return hasRecommendation ? "AWAITING_ASSIGNMENT_APPROVAL" : "AWAITING_TRIAGE";
 }
 
+function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()): boolean {
+  if (
+    !task.dueAt ||
+    task.status === "BLOCKED" ||
+    task.status === "RESOLVED" ||
+    task.status === "ADMIN_CLOSED"
+  ) {
+    return false;
+  }
+  const dueAt = Date.parse(task.dueAt);
+  return Number.isFinite(dueAt) && dueAt < now;
+}
+
 @Injectable()
 export class WorkRequestsService {
   constructor(
@@ -248,6 +261,7 @@ export class WorkRequestsService {
     const ownTasks = (await this.repository.listTasks()).filter(
       (task) => task.assigneeId === principal.userId,
     );
+    const now = Date.now();
     return {
       active: ownTasks.filter(
         (task) => task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED",
@@ -255,6 +269,7 @@ export class WorkRequestsService {
       assigned: ownTasks.filter((task) => task.status === "ASSIGNED").length,
       blocked: ownTasks.filter((task) => task.status === "BLOCKED").length,
       inProgress: ownTasks.filter((task) => task.status === "IN_PROGRESS").length,
+      overdue: ownTasks.filter((task) => isTaskOverdue(task, now)).length,
       unread: ownTasks.filter(
         (task) =>
           task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED" && !task.seenAt,
@@ -336,7 +351,14 @@ export class WorkRequestsService {
       return this.repository.updateTask({ ...task, seenAt: now, updatedAt: now });
     }
 
-    const updated = this.applyTaskTransition(task, transition, now);
+    const overdue = isTaskOverdue(task, Date.parse(now));
+    if (overdue && transition.action !== "BLOCK") {
+      throw new ConflictException(
+        "Termenul taskului este depășit. Raportează obligatoriu motivul blocajului.",
+      );
+    }
+
+    const updated = this.applyTaskTransition(task, transition, now, overdue);
     const saved = await this.repository.updateTask(updated);
     const request = await this.repository.findById(task.sourceRequestId);
     if (request) {
@@ -850,6 +872,7 @@ export class WorkRequestsService {
     task: TaskDto,
     transition: TaskTransitionInput,
     now: string,
+    overdue: boolean,
   ): TaskDto {
     const base = { ...task, seenAt: task.seenAt ?? now, updatedAt: now };
     switch (transition.action) {
@@ -862,7 +885,7 @@ export class WorkRequestsService {
       case "BLOCK":
         this.assertTaskStatus(
           task,
-          ["ACKNOWLEDGED", "IN_PROGRESS"],
+          overdue ? ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"] : ["ACKNOWLEDGED", "IN_PROGRESS"],
           "Taskul nu poate fi blocat în starea curentă.",
         );
         return {

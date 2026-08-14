@@ -293,10 +293,18 @@ textarea:focus {
   background: #c75b32;
   font-size: 0.68rem;
 }
+.task-badge.overdue {
+  background: #a52b20;
+  box-shadow: 0 0 0 2px #ffd7d2;
+}
 .bottom-nav a.active .task-badge,
 .bottom-nav a.active .notification-badge {
   color: #263b31;
   background: #efb367;
+}
+.bottom-nav a.active .task-badge.overdue {
+  color: white;
+  background: #c63d2f;
 }
 .task-alert {
   display: flex;
@@ -514,6 +522,10 @@ textarea:focus {
   padding: 14px;
   background: #f4f0e8;
 }
+.overdue-block-section {
+  border: 2px solid #c63d2f;
+  background: #fff0ed;
+}
 .resolution-section {
   border: 1px solid #b9d3c4;
   background: #f1f7f3;
@@ -534,6 +546,22 @@ textarea:focus {
   color: #51483f;
   background: #f0ece6;
   font-weight: 700;
+}
+.task-card.overdue-task {
+  border: 2px solid #c63d2f;
+  box-shadow: 0 12px 30px #8e241c26;
+}
+.overdue-alert {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+  border-radius: 12px;
+  padding: 14px;
+  color: #7d2018;
+  background: #ffe3de;
+}
+.overdue-alert strong {
+  font-size: 1.05rem;
 }
 .administrative-closure-note {
   display: grid;

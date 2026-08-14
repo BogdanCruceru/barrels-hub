@@ -58,7 +58,18 @@ export function AppShell(): React.JSX.Element {
         <NavLink to="/requests">Cereri</NavLink>
         <NavLink to="/tasks">
           Taskuri
-          {taskSummary?.active ? <span className="task-badge">{taskSummary.active}</span> : null}
+          {taskSummary?.active ? (
+            <span
+              className={`task-badge ${taskSummary.overdue ? "overdue" : ""}`}
+              title={
+                taskSummary.overdue
+                  ? `${taskSummary.overdue} taskuri cu termen depășit`
+                  : `${taskSummary.active} taskuri active`
+              }
+            >
+              {taskSummary.active}
+            </span>
+          ) : null}
         </NavLink>
         <NavLink to="/inbox">
           Inbox
