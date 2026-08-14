@@ -6,6 +6,7 @@ import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
 import {
+  type ManagerNotificationRecord,
   TaskAdminClosureConflictError,
   TaskReassignmentConflictError,
   WorkRequestsRepository,
@@ -140,6 +141,29 @@ async function createBlockedTask(service: WorkRequestsService, key: string) {
     technical,
   );
   return { request, task: blocked };
+}
+
+function managerNotification(
+  taskId: string,
+  type: ManagerNotificationRecord["type"],
+  createdAt: string,
+  overrides: Partial<ManagerNotificationRecord> = {},
+): ManagerNotificationRecord {
+  return {
+    assigneeName: "Tehnic Barrels Pub",
+    createdAt,
+    id: crypto.randomUUID(),
+    locationId: barrelsPub,
+    message: `Eveniment ${type}`,
+    readAtByUserId: {},
+    requestCode: `BH-${taskId}`,
+    requestId: crypto.randomUUID(),
+    taskCode: `BT-${taskId}`,
+    taskId,
+    title: `Task ${taskId}`,
+    type,
+    ...overrides,
+  };
 }
 
 describe("WorkRequestsService", () => {
@@ -779,6 +803,145 @@ describe("WorkRequestsService", () => {
         executive,
       ),
     ).rejects.toThrow();
+  });
+
+  it("returns only the latest repeated TASK_BLOCKED notification for one task", async () => {
+    const { repository, service } = createService();
+    const older = managerNotification("task-repeated-block", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z");
+    const latest = managerNotification("task-repeated-block", "TASK_BLOCKED", "2026-08-14T09:00:00.000Z");
+    await repository.saveManagerNotification(older);
+    await repository.saveManagerNotification(latest);
+
+    expect((await service.listManagerNotifications(executive)).map((item) => item.id)).toEqual([
+      latest.id,
+    ]);
+  });
+
+  it("returns only TASK_RESOLVED after an older TASK_BLOCKED for the same task", async () => {
+    const { repository, service } = createService();
+    await repository.saveManagerNotification(
+      managerNotification("task-resolved-latest", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z"),
+    );
+    const resolved = managerNotification(
+      "task-resolved-latest",
+      "TASK_RESOLVED",
+      "2026-08-14T09:00:00.000Z",
+    );
+    await repository.saveManagerNotification(resolved);
+
+    expect(await service.listManagerNotifications(executive)).toMatchObject([
+      { id: resolved.id, type: "TASK_RESOLVED" },
+    ]);
+  });
+
+  it("returns only TASK_ADMIN_CLOSED after older blocked and resolved events", async () => {
+    const { repository, service } = createService();
+    await repository.saveManagerNotification(
+      managerNotification("task-admin-closed-latest", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z"),
+    );
+    await repository.saveManagerNotification(
+      managerNotification("task-admin-closed-latest", "TASK_RESOLVED", "2026-08-14T09:00:00.000Z"),
+    );
+    const adminClosed = managerNotification(
+      "task-admin-closed-latest",
+      "TASK_ADMIN_CLOSED",
+      "2026-08-14T10:00:00.000Z",
+    );
+    await repository.saveManagerNotification(adminClosed);
+
+    expect(await service.listManagerNotifications(executive)).toMatchObject([
+      { id: adminClosed.id, type: "TASK_ADMIN_CLOSED" },
+    ]);
+  });
+
+  it("returns one latest notification for each different task", async () => {
+    const { repository, service } = createService();
+    const firstLatest = managerNotification(
+      "task-first",
+      "TASK_RESOLVED",
+      "2026-08-14T10:00:00.000Z",
+    );
+    const secondLatest = managerNotification(
+      "task-second",
+      "TASK_BLOCKED",
+      "2026-08-14T11:00:00.000Z",
+    );
+    await repository.saveManagerNotification(
+      managerNotification("task-first", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z"),
+    );
+    await repository.saveManagerNotification(firstLatest);
+    await repository.saveManagerNotification(secondLatest);
+
+    expect((await service.listManagerNotifications(executive)).map((item) => item.id)).toEqual([
+      secondLatest.id,
+      firstLatest.id,
+    ]);
+  });
+
+  it("sorts deduplicated manager notifications by createdAt descending", async () => {
+    const { repository, service } = createService();
+    const middle = managerNotification("task-middle", "TASK_BLOCKED", "2026-08-14T10:00:00.000Z");
+    const newest = managerNotification("task-newest", "TASK_RESOLVED", "2026-08-14T12:00:00.000Z");
+    const oldest = managerNotification("task-oldest", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z");
+    await repository.saveManagerNotification(middle);
+    await repository.saveManagerNotification(newest);
+    await repository.saveManagerNotification(oldest);
+
+    expect((await service.listManagerNotifications(executive)).map((item) => item.createdAt)).toEqual([
+      newest.createdAt,
+      middle.createdAt,
+      oldest.createdAt,
+    ]);
+  });
+
+  it("counts unread manager notifications only from the latest event per task", async () => {
+    const { repository, service } = createService();
+    await repository.saveManagerNotification(
+      managerNotification("task-read-latest", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z"),
+    );
+    await repository.saveManagerNotification(
+      managerNotification("task-read-latest", "TASK_RESOLVED", "2026-08-14T09:00:00.000Z", {
+        readAtByUserId: { [executive.userId]: "2026-08-14T09:30:00.000Z" },
+      }),
+    );
+    await repository.saveManagerNotification(
+      managerNotification("task-unread-latest", "TASK_BLOCKED", "2026-08-14T10:00:00.000Z"),
+    );
+
+    expect(await service.getManagerNotificationSummary(executive)).toEqual({
+      adminClosed: 0,
+      blocked: 1,
+      resolved: 0,
+      unread: 1,
+    });
+  });
+
+  it("keeps all historical manager notifications in the repository", async () => {
+    const { repository, service } = createService();
+    await repository.saveManagerNotification(
+      managerNotification("task-history", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z"),
+    );
+    await repository.saveManagerNotification(
+      managerNotification("task-history", "TASK_RESOLVED", "2026-08-14T09:00:00.000Z"),
+    );
+
+    expect(await service.listManagerNotifications(executive)).toHaveLength(1);
+    expect(await repository.listManagerNotifications()).toHaveLength(2);
+  });
+
+  it("does not affect pending assignment decisions in the management inbox", async () => {
+    const { repository, service } = createService();
+    const pending = await service.create(problemInput("Decizie de atribuire"), "pending-inbox", staff);
+    await repository.saveManagerNotification(
+      managerNotification("unrelated-task", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z"),
+    );
+    await repository.saveManagerNotification(
+      managerNotification("unrelated-task", "TASK_RESOLVED", "2026-08-14T09:00:00.000Z"),
+    );
+
+    expect(await service.listInbox(executive)).toMatchObject([
+      { id: pending.id, assignmentProposal: { status: "PENDING" } },
+    ]);
   });
 
   it("stores reassigned dueAt only in due_at", async () => {

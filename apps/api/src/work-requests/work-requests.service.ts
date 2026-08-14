@@ -263,11 +263,11 @@ export class WorkRequestsService {
   }
 
   async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
-    const records = (await this.repository.listManagerNotifications())
-      .filter((notification) =>
+    const records = this.latestManagerNotificationPerTask(
+      (await this.repository.listManagerNotifications()).filter((notification) =>
         this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
-      )
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+      ),
+    );
     return Promise.all(
       records.map((notification) => this.toManagerNotificationDto(notification, principal.userId)),
     );
@@ -817,6 +817,21 @@ export class WorkRequestsService {
       title: notification.title,
       type: notification.type,
     };
+  }
+
+  private latestManagerNotificationPerTask(
+    notifications: ManagerNotificationRecord[],
+  ): ManagerNotificationRecord[] {
+    const latestByTaskId = new Map<string, ManagerNotificationRecord>();
+    for (const notification of notifications) {
+      const current = latestByTaskId.get(notification.taskId);
+      if (!current || notification.createdAt > current.createdAt) {
+        latestByTaskId.set(notification.taskId, notification);
+      }
+    }
+    return [...latestByTaskId.values()].sort((left, right) =>
+      right.createdAt.localeCompare(left.createdAt),
+    );
   }
 
   private async markTaskResolutionNotificationsRead(
