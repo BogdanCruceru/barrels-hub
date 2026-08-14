@@ -237,16 +237,35 @@ interface AssignmentActionsProps {
   token: string;
 }
 
-function toDueAtIso(value: string): string | undefined {
-  if (!value) return undefined;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+function localDateInputValue(date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+const deadlineHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
+const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
+  String(index * 5).padStart(2, "0"),
+);
+
+function toDueAtIso(
+  dateValue: string,
+  hourValue: string,
+  minuteValue: string,
+): string | undefined {
+  if (!dateValue || !hourValue || !minuteValue) return undefined;
+  const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
+  if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) return undefined;
+  return date.toISOString();
 }
 
 function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): React.JSX.Element {
   const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
   const [selectedAssigneeId, setSelectedAssigneeId] = useState("");
-  const [dueAt, setDueAt] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [dueHour, setDueHour] = useState("");
+  const [dueMinute, setDueMinute] = useState("");
   const [rejectionReason, setRejectionReason] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -254,7 +273,7 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
   useEffect(() => {
     void listAssignableUsers(token, item.locationId).then((users) => {
       setAssignees(users);
-      setSelectedAssigneeId((current) => current || users[0]?.id || "");
+      setSelectedAssigneeId("");
     });
   }, [item.locationId, token]);
 
@@ -278,12 +297,15 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
   }
 
   function dueAtForRequest(): string | undefined {
-    const iso = toDueAtIso(dueAt);
-    if (!iso) setError("Termenul este obligatoriu și trebuie să fie valid.");
+    const iso = toDueAtIso(dueDate, dueHour, dueMinute);
+    if (!iso) setError("Data și ora termenului sunt obligatorii și trebuie să fie în viitor.");
     return iso;
   }
 
   const proposal = item.assignmentProposal;
+  const now = new Date();
+  const today = localDateInputValue(now);
+  const deadlineIsValid = Boolean(toDueAtIso(dueDate, dueHour, dueMinute));
   return (
     <div className="assignment-panel">
       {proposal?.status === "PENDING" ? (
@@ -296,7 +318,7 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
           <div className="action-row">
             <button
               className="primary compact"
-              disabled={pending || !dueAt}
+              disabled={pending || !deadlineIsValid}
               onClick={() => {
                 const iso = dueAtForRequest();
                 if (!iso) return;
@@ -311,14 +333,36 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
       ) : null}
 
       <label>
-        Termen obligatoriu
+        Data termenului
         <input
-          aria-label="Termen obligatoriu"
-          onChange={(event) => setDueAt(event.target.value)}
+          min={today}
+          onChange={(event) => setDueDate(event.target.value)}
           required
-          type="datetime-local"
-          value={dueAt}
+          type="date"
+          value={dueDate}
         />
+      </label>
+      <label>
+        Ora
+        <select onChange={(event) => setDueHour(event.target.value)} required value={dueHour}>
+          <option value="">Selectează ora</option>
+          {deadlineHours.map((hour) => (
+            <option key={hour} value={hour}>
+              {hour}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Minute
+        <select onChange={(event) => setDueMinute(event.target.value)} required value={dueMinute}>
+          <option value="">Selectează minutele</option>
+          {deadlineMinutes.map((minute) => (
+            <option key={minute} value={minute}>
+              {minute}
+            </option>
+          ))}
+        </select>
       </label>
 
       <label>
@@ -327,6 +371,11 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
           onChange={(event) => setSelectedAssigneeId(event.target.value)}
           value={selectedAssigneeId}
         >
+          <option value="">
+            {proposal?.status === "PENDING"
+              ? "Păstrează responsabilul recomandat"
+              : "Selectează responsabilul"}
+          </option>
           {assignees.map((assignee) => (
             <option key={assignee.id} value={assignee.id}>
               {assignee.displayName}
@@ -336,7 +385,7 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
       </label>
       <button
         className="secondary compact"
-        disabled={pending || !selectedAssigneeId || !dueAt}
+        disabled={pending || !selectedAssigneeId || !deadlineIsValid}
         onClick={() => {
           const iso = dueAtForRequest();
           if (!iso) return;
