@@ -10,6 +10,7 @@ export function LoginPage(): React.JSX.Element {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
+  if (!auth.ready) return <main className="login-shell">Se verifică sesiunea…</main>;
   if (auth.token) return <Navigate replace to="/" />;
 
   async function submit(event: FormEvent): Promise<void> {

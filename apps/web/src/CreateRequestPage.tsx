@@ -9,6 +9,17 @@ interface LocationOption {
   name: string;
 }
 
+export function locationLoadMessage(
+  loading: boolean,
+  error: string,
+  locationCount: number,
+): string | undefined {
+  if (loading) return "Se încarcă locațiile…";
+  if (error) return error;
+  if (locationCount === 0) return "Nu există locații disponibile.";
+  return undefined;
+}
+
 const labels: Record<WorkRequestKind, string> = {
   APPROVAL_REQUEST: "Solicită o aprobare",
   PROBLEM_REPORT: "Raportează o problemă",
@@ -45,6 +56,8 @@ export function CreateRequestPage(): React.JSX.Element {
   const initialKind = (searchParams.get("kind") as WorkRequestKind | null) ?? "PROBLEM_REPORT";
   const [kind, setKind] = useState<WorkRequestKind>(initialKind);
   const [locations, setLocations] = useState<LocationOption[]>([]);
+  const [locationsError, setLocationsError] = useState("");
+  const [locationsLoading, setLocationsLoading] = useState(true);
   const [locationId, setLocationId] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -72,13 +85,40 @@ export function CreateRequestPage(): React.JSX.Element {
     ? toDueAtIso(dueDate, dueHour, dueMinute)
     : undefined;
   const today = localDateInputValue();
+  const locationsMessage = locationLoadMessage(
+    locationsLoading,
+    locationsError,
+    locations.length,
+  );
 
   useEffect(() => {
-    if (!auth.token) return;
-    void listLocations(auth.token).then((items) => {
-      setLocations(items);
-      setLocationId((current) => current || items[0]?.id || "");
-    });
+    if (!auth.token) {
+      setLocationsLoading(false);
+      return;
+    }
+    let active = true;
+    setLocations([]);
+    setLocationId("");
+    setLocationsError("");
+    setLocationsLoading(true);
+    void listLocations(auth.token)
+      .then((items) => {
+        if (!active) return;
+        setLocations(items);
+        setLocationId(items[0]?.id ?? "");
+      })
+      .catch((caught: unknown) => {
+        if (!active) return;
+        setLocationsError(
+          caught instanceof Error ? caught.message : "Locațiile nu au putut fi încărcate.",
+        );
+      })
+      .finally(() => {
+        if (active) setLocationsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, [auth.token]);
 
   useEffect(() => {
@@ -149,13 +189,17 @@ export function CreateRequestPage(): React.JSX.Element {
         </label>
         <label>
           Locația
-          <select onChange={(event) => setLocationId(event.target.value)} value={locationId}>
-            {locations.map((location) => (
-              <option key={location.id} value={location.id}>
-                {location.name}
-              </option>
-            ))}
-          </select>
+          {locationsMessage ? (
+            <span className={locationsError ? "error" : "muted"}>{locationsMessage}</span>
+          ) : (
+            <select onChange={(event) => setLocationId(event.target.value)} value={locationId}>
+              {locations.map((location) => (
+                <option key={location.id} value={location.id}>
+                  {location.name}
+                </option>
+              ))}
+            </select>
+          )}
         </label>
         {kind === "PROBLEM_REPORT" ? (
           <>

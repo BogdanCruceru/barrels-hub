@@ -10,6 +10,7 @@ import { TasksPage } from "./TasksPage";
 
 function ProtectedShell(): React.JSX.Element {
   const auth = useAuth();
+  if (!auth.ready) return <main className="content">Se verifică sesiunea…</main>;
   return auth.token ? <AppShell /> : <Navigate replace to="/login" />;
 }
 

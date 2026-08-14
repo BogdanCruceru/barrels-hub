@@ -14,7 +14,9 @@ export class JwtAuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<AuthenticatedRequest>();
     const [scheme, token] = request.headers.authorization?.split(" ") ?? [];
-    if (scheme !== "Bearer" || !token) throw new UnauthorizedException();
+    if (scheme !== "Bearer" || !token) {
+      throw new UnauthorizedException("Sesiunea nu este validă.");
+    }
 
     try {
       const principal = await this.auth.verify(token);
@@ -22,7 +24,7 @@ export class JwtAuthGuard implements CanActivate {
       request.principal = principal;
       return true;
     } catch {
-      throw new UnauthorizedException("Sesiunea a expirat sau contul nu mai este activ.");
+      throw new UnauthorizedException("Sesiunea nu este validă.");
     }
   }
 }

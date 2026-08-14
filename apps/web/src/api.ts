@@ -22,6 +22,17 @@ import type {
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
 
+let unauthorizedHandler: (() => void) | undefined;
+let lastRejectedAuthorization: string | undefined;
+
+export function setUnauthorizedHandler(handler: (() => void) | undefined): () => void {
+  unauthorizedHandler = handler;
+  lastRejectedAuthorization = undefined;
+  return () => {
+    if (unauthorizedHandler === handler) unauthorizedHandler = undefined;
+  };
+}
+
 export interface LocationDto {
   id: string;
   code: string;
@@ -31,6 +42,15 @@ export interface LocationDto {
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${apiUrl}${path}`, options);
   if (!response.ok) {
+    const authorization = new Headers(options.headers).get("Authorization") ?? undefined;
+    if (
+      response.status === 401 &&
+      authorization &&
+      authorization !== lastRejectedAuthorization
+    ) {
+      lastRejectedAuthorization = authorization;
+      unauthorizedHandler?.();
+    }
     const error = await response.json().catch(() => ({ message: "Cererea a eșuat." }));
     const fieldMessages = error.fields
       ? Object.values(error.fields as Record<string, string[]>)

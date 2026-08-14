@@ -14,8 +14,8 @@ export function HomePage(): React.JSX.Element {
     if (!auth.token) return;
     const token = auth.token;
     const load = (): void => {
-      void getTaskSummary(token).then(setTaskSummary);
-      void getManagerNotificationSummary(token).then(setNotificationSummary);
+      void getTaskSummary(token).then(setTaskSummary, () => undefined);
+      void getManagerNotificationSummary(token).then(setNotificationSummary, () => undefined);
     };
     load();
     const intervalId = window.setInterval(load, 15_000);

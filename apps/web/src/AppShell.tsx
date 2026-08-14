@@ -14,8 +14,11 @@ export function AppShell(): React.JSX.Element {
   useEffect(() => {
     if (!auth.token) return;
     const load = (): void => {
-      void getTaskSummary(auth.token ?? "").then(setTaskSummary);
-      void getManagerNotificationSummary(auth.token ?? "").then(setNotificationSummary);
+      void getTaskSummary(auth.token ?? "").then(setTaskSummary, () => undefined);
+      void getManagerNotificationSummary(auth.token ?? "").then(
+        setNotificationSummary,
+        () => undefined,
+      );
     };
     load();
     const intervalId = window.setInterval(load, 15_000);
