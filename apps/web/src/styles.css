@@ -792,6 +792,14 @@ textarea:focus {
 .admin-user-card.inactive {
   background: #eeeae3;
 }
+.admin-user-card.editing {
+  border-color: #c98a47;
+  box-shadow: 0 10px 28px #7d321f14;
+}
+.admin-user-card .admin-user-form {
+  margin-top: 2px;
+  box-shadow: none;
+}
 .user-card-heading h2 {
   margin: 8px 0 4px;
   font-size: 1.14rem;
