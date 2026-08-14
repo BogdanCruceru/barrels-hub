@@ -184,13 +184,30 @@ function ManagerNotifications({ token }: { token: string }): React.JSX.Element {
             className={`notification-card ${notification.read ? "read" : "unread"}`}
             key={notification.id}
           >
-            <div className="notification-icon" aria-hidden="true">
-              {notification.type === "TASK_BLOCKED" ? "!" : "✓"}
+            <div
+              className={`notification-icon ${
+                notification.type === "TASK_BLOCKED"
+                  ? "blocked"
+                  : notification.type === "TASK_RESOLVED"
+                    ? "resolved"
+                    : "admin-closed"
+              }`}
+              aria-hidden="true"
+            >
+              {notification.type === "TASK_BLOCKED"
+                ? "!"
+                : notification.type === "TASK_RESOLVED"
+                  ? "✓"
+                  : "×"}
             </div>
             <div className="notification-body">
               <div className="request-meta">
                 <span>
-                  {notification.type === "TASK_BLOCKED" ? "Task blocat" : "Task rezolvat"}
+                  {notification.type === "TASK_BLOCKED"
+                    ? "Task blocat"
+                    : notification.type === "TASK_RESOLVED"
+                      ? "Task rezolvat"
+                      : "Task închis"}
                 </span>
                 <span>
                   {notification.taskCode} · {notification.requestCode}
@@ -483,8 +500,18 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   : `atribuit lui ${item.assignmentProposal.finalAssigneeName}`}
               </p>
             ) : null}
+            {item.administrativeClosureReason ? (
+              <div className="administrative-closure-note">
+                <strong>Închis administrativ</strong>
+                <p>Motiv: {item.administrativeClosureReason}</p>
+              </div>
+            ) : null}
             <div className="request-footer">
-              <strong>{statusLabels[item.status]}</strong>
+              <strong>
+                {item.administrativeClosureReason
+                  ? "Închis administrativ"
+                  : statusLabels[item.status]}
+              </strong>
               <time>{new Date(item.createdAt).toLocaleString("ro-RO")}</time>
             </div>
             {inbox && auth.token ? (

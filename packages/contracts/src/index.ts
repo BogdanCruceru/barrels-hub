@@ -120,6 +120,7 @@ export const taskStatuses = [
   "IN_PROGRESS",
   "BLOCKED",
   "RESOLVED",
+  "ADMIN_CLOSED",
 ] as const;
 export type TaskStatus = (typeof taskStatuses)[number];
 
@@ -147,6 +148,11 @@ export const taskReassignmentSchema = z.object({
   dueAt: z.string().datetime({ offset: true }),
 });
 export type TaskReassignmentInput = z.infer<typeof taskReassignmentSchema>;
+
+export const taskAdminClosureSchema = z.object({
+  closureReason: z.string().trim().min(1).max(2000),
+});
+export type TaskAdminClosureInput = z.infer<typeof taskAdminClosureSchema>;
 
 export const taskVerificationSchema = z
   .object({
@@ -254,6 +260,9 @@ export interface TaskDto {
   assigneeName: string;
   blockReason?: string;
   blockedAt?: string;
+  closedAt?: string;
+  closedById?: string;
+  closureReason?: string;
   code: string;
   createdAt: string;
   description: string;
@@ -285,7 +294,11 @@ export interface TaskSummaryDto {
   unread: number;
 }
 
-export const managerNotificationTypes = ["TASK_BLOCKED", "TASK_RESOLVED"] as const;
+export const managerNotificationTypes = [
+  "TASK_BLOCKED",
+  "TASK_RESOLVED",
+  "TASK_ADMIN_CLOSED",
+] as const;
 export type ManagerNotificationType = (typeof managerNotificationTypes)[number];
 
 export interface ManagerNotificationDto {
@@ -307,12 +320,15 @@ export interface ManagerNotificationDto {
 }
 
 export interface ManagerNotificationSummaryDto {
+  adminClosed: number;
   blocked: number;
   resolved: number;
   unread: number;
 }
 
 export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt"> {
+  administrativeClosureReason?: string;
+  administrativelyClosedById?: string;
   assignedTaskId?: string;
   assignmentProposal?: AssignmentProposalDto;
   closedAt?: string;

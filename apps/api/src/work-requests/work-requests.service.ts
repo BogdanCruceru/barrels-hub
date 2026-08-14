@@ -10,11 +10,13 @@ import {
   type ManagerNotificationDto,
   type ManagerNotificationSummaryDto,
   type TaskDto,
+  type TaskAdminClosureInput,
   type TaskReassignmentInput,
   type TaskSummaryDto,
   type TaskTransitionInput,
   type TaskVerificationInput,
   taskTransitionSchema,
+  taskAdminClosureSchema,
   taskReassignmentSchema,
   taskVerificationSchema,
   type WorkRequestDto,
@@ -34,6 +36,7 @@ import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
 import type { ManagerNotificationRecord } from "./work-requests.repository";
 import {
+  TaskAdminClosureConflictError,
   TaskReassignmentConflictError,
   TaskVerificationConflictError,
   WorkRequestsRepository,
@@ -246,11 +249,16 @@ export class WorkRequestsService {
       (task) => task.assigneeId === principal.userId,
     );
     return {
-      active: ownTasks.filter((task) => task.status !== "RESOLVED").length,
+      active: ownTasks.filter(
+        (task) => task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED",
+      ).length,
       assigned: ownTasks.filter((task) => task.status === "ASSIGNED").length,
       blocked: ownTasks.filter((task) => task.status === "BLOCKED").length,
       inProgress: ownTasks.filter((task) => task.status === "IN_PROGRESS").length,
-      unread: ownTasks.filter((task) => task.status !== "RESOLVED" && !task.seenAt).length,
+      unread: ownTasks.filter(
+        (task) =>
+          task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED" && !task.seenAt,
+      ).length,
     };
   }
 
@@ -272,6 +280,9 @@ export class WorkRequestsService {
       (notification) => !notification.read,
     );
     return {
+      adminClosed: unread.filter(
+        (notification) => notification.type === "TASK_ADMIN_CLOSED",
+      ).length,
       blocked: unread.filter((notification) => notification.type === "TASK_BLOCKED").length,
       resolved: unread.filter((notification) => notification.type === "TASK_RESOLVED").length,
       unread: unread.length,
@@ -443,6 +454,106 @@ export class WorkRequestsService {
         taskCode: task.code,
       },
       type: "task.reassigned",
+    });
+    return saved;
+  }
+
+  async adminCloseTask(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const parsed = taskAdminClosureSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const task = await this.repository.findTaskById(taskId);
+    if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
+    this.authorization.assertCanApproveAssignment(principal, task.locationId);
+    if (task.status !== "BLOCKED") {
+      throw new ConflictException("Numai un task blocat poate fi închis administrativ.");
+    }
+    const request = await this.repository.findById(task.sourceRequestId);
+    if (!request) throw new NotFoundException("Problema sursă nu a fost găsită.");
+
+    const input: TaskAdminClosureInput = parsed.data;
+    const now = new Date().toISOString();
+    let saved: TaskDto;
+    try {
+      saved = await this.repository.adminCloseTask(
+        {
+          ...task,
+          closedAt: now,
+          closedById: principal.userId,
+          closureReason: input.closureReason,
+          status: "ADMIN_CLOSED",
+          updatedAt: now,
+        },
+        task.updatedAt,
+      );
+    } catch (error) {
+      if (error instanceof TaskAdminClosureConflictError) {
+        throw new ConflictException(
+          "Taskul a fost modificat între timp. Reîncarcă și încearcă din nou.",
+        );
+      }
+      throw error;
+    }
+
+    await this.repository.update({
+      ...request,
+      administrativeClosureReason: input.closureReason,
+      administrativelyClosedById: principal.userId,
+      closedAt: now,
+      status: "CLOSED",
+      updatedAt: now,
+      verifiedById: principal.userId,
+    });
+    await this.audit.record({
+      action: "task.admin_closed",
+      actorId: principal.userId,
+      metadata: {
+        assigneeId: task.assigneeId,
+        assigneeName: task.assigneeName,
+        blockReason: task.blockReason,
+        closedAt: now,
+        closedById: principal.userId,
+        closureReason: input.closureReason,
+        dueAt: task.dueAt,
+        previousStatus: task.status,
+        sourceRequestId: task.sourceRequestId,
+        taskId: task.id,
+      },
+      resourceId: task.id,
+      resourceType: "task",
+    });
+    await this.repository.saveManagerNotification({
+      assigneeName: task.assigneeName,
+      createdAt: now,
+      id: randomUUID(),
+      locationId: task.locationId,
+      message: `Task închis administrativ: ${input.closureReason}`,
+      readAtByUserId: {},
+      requestCode: request.code,
+      requestId: request.id,
+      taskCode: task.code,
+      taskId: task.id,
+      title: task.title,
+      type: "TASK_ADMIN_CLOSED",
+    });
+    await this.outbox.append({
+      aggregateId: task.id,
+      payload: {
+        closedById: principal.userId,
+        closureReason: input.closureReason,
+        requestId: request.id,
+        taskCode: task.code,
+      },
+      type: "task.admin_closed",
     });
     return saved;
   }

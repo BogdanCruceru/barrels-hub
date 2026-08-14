@@ -39,7 +39,9 @@ export function HomePage(): React.JSX.Element {
               {notificationSummary.blocked}{" "}
               {notificationSummary.blocked === 1 ? "blocaj" : "blocaje"} ·{" "}
               {notificationSummary.resolved}{" "}
-              {notificationSummary.resolved === 1 ? "rezolvare" : "rezolvări"}
+              {notificationSummary.resolved === 1 ? "rezolvare" : "rezolvări"} ·{" "}
+              {notificationSummary.adminClosed}{" "}
+              {notificationSummary.adminClosed === 1 ? "închidere" : "închideri"}
             </small>
           </div>
           <span className="task-alert-arrow">Deschide inboxul →</span>

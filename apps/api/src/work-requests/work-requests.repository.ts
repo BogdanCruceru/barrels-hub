@@ -8,6 +8,7 @@ export interface ManagerNotificationRecord extends Omit<ManagerNotificationDto, 
 
 export class TaskVerificationConflictError extends Error {}
 export class TaskReassignmentConflictError extends Error {}
+export class TaskAdminClosureConflictError extends Error {}
 
 interface PayloadRow<T> {
   payload: T;
@@ -203,6 +204,39 @@ export class WorkRequestsRepository {
     const current = this.tasks.get(task.id);
     if (!current || current.updatedAt !== expectedUpdatedAt) {
       throw new TaskReassignmentConflictError();
+    }
+    this.tasks.set(task.id, structuredClone(task));
+    return structuredClone(task);
+  }
+
+  async adminCloseTask(task: TaskDto, expectedUpdatedAt: string): Promise<TaskDto> {
+    if (this.database?.enabled) {
+      const result = await this.database.query<TaskRow>(
+        `UPDATE tasks
+         SET payload = $2::jsonb, due_at = $3, updated_at = $4
+         WHERE id = $1
+           AND updated_at = $5
+           AND payload->>'status' = 'BLOCKED'
+         RETURNING payload, due_at`,
+        [
+          task.id,
+          JSON.stringify(taskPayload(task)),
+          task.dueAt ?? null,
+          task.updatedAt,
+          expectedUpdatedAt,
+        ],
+      );
+      const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
+      if (!saved) throw new TaskAdminClosureConflictError();
+      return saved;
+    }
+    const current = this.tasks.get(task.id);
+    if (
+      !current ||
+      current.updatedAt !== expectedUpdatedAt ||
+      current.status !== "BLOCKED"
+    ) {
+      throw new TaskAdminClosureConflictError();
     }
     this.tasks.set(task.id, structuredClone(task));
     return structuredClone(task);

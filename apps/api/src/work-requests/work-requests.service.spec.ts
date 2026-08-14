@@ -6,6 +6,7 @@ import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
 import {
+  TaskAdminClosureConflictError,
   TaskReassignmentConflictError,
   WorkRequestsRepository,
 } from "./work-requests.repository";
@@ -127,6 +128,18 @@ async function createAssignedTask(service: WorkRequestsService, key: string) {
   const task = (await service.listTasks(executive))[0];
   if (!task) throw new Error("Taskul de test lipsește.");
   return { request, task };
+}
+
+async function createBlockedTask(service: WorkRequestsService, key: string) {
+  const { request, task } = await createAssignedTask(service, key);
+  await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+  await service.transitionTask(task.id, { action: "START" }, technical);
+  const blocked = await service.transitionTask(
+    task.id,
+    { action: "BLOCK", note: "Aștept piesa de schimb." },
+    technical,
+  );
+  return { request, task: blocked };
 }
 
 describe("WorkRequestsService", () => {
@@ -588,6 +601,184 @@ describe("WorkRequestsService", () => {
     expect((await audit.list()).filter((event) => event.action === "task.reassigned")).toHaveLength(
       0,
     );
+  });
+
+  it("lets an Executive Manager administratively close a BLOCKED task", async () => {
+    const { audit, outbox, service } = createService();
+    const { request, task } = await createBlockedTask(service, "admin-close-executive");
+    const closureReason = "Intervenția nu mai este necesară.";
+
+    const closed = await service.adminCloseTask(task.id, { closureReason }, executive);
+    const source = await service.get(request.id, executive);
+    const event = (await audit.list()).find((candidate) => candidate.action === "task.admin_closed");
+    const notification = (await service.listManagerNotifications(executive)).find(
+      (candidate) => candidate.type === "TASK_ADMIN_CLOSED",
+    );
+    const outboxEvent = (await outbox.list()).find(
+      (candidate) => candidate.type === "task.admin_closed",
+    );
+
+    expect(closed).toMatchObject({
+      blockReason: "Aștept piesa de schimb.",
+      closedById: executive.userId,
+      closureReason,
+      dueAt: task.dueAt,
+      id: task.id,
+      sourceRequestId: task.sourceRequestId,
+      status: "ADMIN_CLOSED",
+    });
+    expect(closed.closedAt).toBeTruthy();
+    expect(closed.resolutionNotes).toBeUndefined();
+    expect(closed.managerDecision).toBeUndefined();
+    expect(source).toMatchObject({
+      administrativeClosureReason: closureReason,
+      administrativelyClosedById: executive.userId,
+      status: "CLOSED",
+    });
+    expect(source.status).not.toBe("RESOLVED");
+    expect(event?.metadata).toMatchObject({
+      assigneeId: task.assigneeId,
+      blockReason: task.blockReason,
+      closedById: executive.userId,
+      closureReason,
+      dueAt: task.dueAt,
+      previousStatus: "BLOCKED",
+      sourceRequestId: task.sourceRequestId,
+      taskId: task.id,
+    });
+    expect(event?.metadata?.closedAt).toBeTruthy();
+    expect(notification).toMatchObject({
+      message: `Task închis administrativ: ${closureReason}`,
+      taskId: task.id,
+      taskStatus: "ADMIN_CLOSED",
+      type: "TASK_ADMIN_CLOSED",
+    });
+    expect(outboxEvent?.payload).toMatchObject({ closureReason, requestId: request.id });
+  });
+
+  it("lets a Division Manager administratively close a BLOCKED task", async () => {
+    const { service } = createService();
+    const { task } = await createBlockedTask(service, "admin-close-division");
+
+    const closed = await service.adminCloseTask(
+      task.id,
+      { closureReason: "Lucrarea a fost anulată." },
+      divisionManager,
+    );
+
+    expect(closed).toMatchObject({
+      closedById: divisionManager.userId,
+      status: "ADMIN_CLOSED",
+    });
+  });
+
+  it("rejects administrative closure by unauthorized roles", async () => {
+    const { service } = createService();
+    const { task } = await createBlockedTask(service, "admin-close-permissions");
+    const input = { closureReason: "Închidere nepermisă." };
+
+    await expect(service.adminCloseTask(task.id, input, staff)).rejects.toThrow();
+    await expect(service.adminCloseTask(task.id, input, locationManager)).rejects.toThrow();
+    await expect(service.adminCloseTask(task.id, input, departmentManager)).rejects.toThrow();
+  });
+
+  it("requires a BLOCKED task and a non-empty closure reason", async () => {
+    const { service } = createService();
+    const { task: assigned } = await createAssignedTask(service, "admin-close-state");
+
+    await expect(
+      service.adminCloseTask(assigned.id, { closureReason: "Nu este blocat." }, executive),
+    ).rejects.toThrow();
+
+    const { service: blockedService } = createService();
+    const { task: blocked } = await createBlockedTask(blockedService, "admin-close-reason");
+    await expect(blockedService.adminCloseTask(blocked.id, {}, executive)).rejects.toThrow();
+    await expect(
+      blockedService.adminCloseTask(blocked.id, { closureReason: "   " }, executive),
+    ).rejects.toThrow();
+  });
+
+  it("keeps ADMIN_CLOSED terminal and prevents reassignment or reopening", async () => {
+    const { identity, service } = createService();
+    const { task } = await createBlockedTask(service, "admin-close-terminal");
+    const closed = await service.adminCloseTask(
+      task.id,
+      { closureReason: "Problema ține de un terț." },
+      executive,
+    );
+    const assignee = await createAlternateAssignee(identity);
+
+    for (const transition of [
+      { action: "ACKNOWLEDGE" as const },
+      { action: "START" as const },
+      { action: "RESUME" as const },
+      { action: "RESOLVE" as const, note: "Nu trebuie permis." },
+    ]) {
+      await expect(service.transitionTask(closed.id, transition, technical)).rejects.toThrow();
+    }
+    await expect(
+      service.reassignTask(closed.id, { assigneeId: assignee.id, dueAt }, executive),
+    ).rejects.toThrow();
+    await expect(
+      service.verifyTaskResolution(
+        closed.id,
+        { action: "REOPEN", reason: "Nu trebuie redeschis." },
+        executive,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("does not create an administrative closure audit when the guarded update conflicts", async () => {
+    const { audit, repository, service } = createService();
+    const { task } = await createBlockedTask(service, "admin-close-conflict");
+    vi.spyOn(repository, "adminCloseTask").mockRejectedValueOnce(
+      new TaskAdminClosureConflictError(),
+    );
+
+    await expect(
+      service.adminCloseTask(task.id, { closureReason: "Închidere concurentă." }, executive),
+    ).rejects.toThrow("Taskul a fost modificat");
+
+    expect(await repository.findTaskById(task.id)).toMatchObject({
+      blockReason: task.blockReason,
+      status: "BLOCKED",
+    });
+    expect(
+      (await audit.list()).filter((event) => event.action === "task.admin_closed"),
+    ).toHaveLength(0);
+    expect(
+      (await service.listManagerNotifications(executive)).filter(
+        (notification) => notification.type === "TASK_ADMIN_CLOSED",
+      ),
+    ).toHaveLength(0);
+  });
+
+  it("keeps TASK_RESOLVED semantically distinct from ADMIN_CLOSED", async () => {
+    const { service } = createService();
+    const { request, task } = await createAssignedTask(service, "resolved-versus-admin-closed");
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    await service.transitionTask(task.id, { action: "START" }, technical);
+    const resolved = await service.transitionTask(
+      task.id,
+      { action: "RESOLVE", note: "Problema a fost rezolvată." },
+      technical,
+    );
+
+    expect(resolved).toMatchObject({
+      resolutionNotes: "Problema a fost rezolvată.",
+      status: "RESOLVED",
+    });
+    expect(resolved.closureReason).toBeUndefined();
+    const source = await service.get(request.id, executive);
+    expect(source.status).toBe("RESOLVED");
+    expect(source.administrativeClosureReason).toBeUndefined();
+    await expect(
+      service.adminCloseTask(
+        resolved.id,
+        { closureReason: "Nu trebuie convertit în închidere administrativă." },
+        executive,
+      ),
+    ).rejects.toThrow();
   });
 
   it("stores reassigned dueAt only in due_at", async () => {

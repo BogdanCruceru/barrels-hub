@@ -528,6 +528,25 @@ textarea:focus {
   color: #175e2c;
   background: #def1e2;
 }
+.task-card .closure-note {
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: #51483f;
+  background: #f0ece6;
+  font-weight: 700;
+}
+.administrative-closure-note {
+  display: grid;
+  gap: 4px;
+  margin-top: 14px;
+  border-radius: 12px;
+  padding: 12px 14px;
+  color: #51483f;
+  background: #f0ece6;
+}
+.administrative-closure-note p {
+  margin: 0;
+}
 .task-card.focused-task {
   scroll-margin-top: 90px;
   border-color: #c98a47;
@@ -590,6 +609,14 @@ textarea:focus {
   color: white;
   background: #c75b32;
   font-weight: 900;
+}
+.notification-icon.resolved {
+  background: #2f7d4b;
+}
+.notification-icon.admin-closed {
+  border: 1px solid #b8afa4;
+  color: #51483f;
+  background: #fff;
 }
 .notification-body {
   min-width: 0;

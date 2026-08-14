@@ -1,7 +1,13 @@
 import type { DirectoryUserDto, TaskDto, TaskStatus, TaskTransitionInput } from "@barrels/contracts";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { listAssignableUsers, listTasks, reassignTask, transitionTask } from "./api";
+import {
+  adminCloseTask,
+  listAssignableUsers,
+  listTasks,
+  reassignTask,
+  transitionTask,
+} from "./api";
 import { useAuth } from "./auth";
 
 const statusLabels: Record<TaskStatus, string> = {
@@ -10,6 +16,7 @@ const statusLabels: Record<TaskStatus, string> = {
   BLOCKED: "Blocat",
   IN_PROGRESS: "În lucru",
   RESOLVED: "Rezolvat",
+  ADMIN_CLOSED: "Închis",
 };
 
 const deadlineHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
@@ -247,6 +254,54 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   );
 }
 
+function AdminCloseActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+  const [closureReason, setClosureReason] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function submit(): Promise<void> {
+    if (!closureReason.trim()) return;
+    setError("");
+    setPending(true);
+    try {
+      const updated = await adminCloseTask(token, task.id, {
+        closureReason: closureReason.trim(),
+      });
+      onUpdated(updated);
+      window.dispatchEvent(new Event("barrels:tasks-changed"));
+      window.dispatchEvent(new Event("barrels:notifications-changed"));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Taskul nu a putut fi închis.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="task-actions">
+      <h3>Închide task blocat</h3>
+      <label>
+        Motivul închiderii
+        <textarea
+          maxLength={2000}
+          onChange={(event) => setClosureReason(event.target.value)}
+          rows={3}
+          value={closureReason}
+        />
+      </label>
+      <button
+        className="danger compact"
+        disabled={pending || !closureReason.trim()}
+        onClick={() => void submit()}
+        type="button"
+      >
+        Închide task blocat
+      </button>
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
 export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
   const [searchParams] = useSearchParams();
@@ -310,13 +365,15 @@ export function TasksPage(): React.JSX.Element {
       <div className="request-list">
         {items.map((task) => {
           const isOwnTask = task.assigneeId === auth.principal?.userId;
-          const canReassign = Boolean(
-            task.status !== "RESOLVED" &&
-              auth.principal?.locationIds.includes(task.locationId) &&
-              auth.principal.roles.some(
-                (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
-              ),
+          const canManageAssignment = Boolean(
+            auth.principal?.locationIds.includes(task.locationId) &&
+            auth.principal.roles.some(
+              (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
+            ),
           );
+          const canReassign =
+            canManageAssignment && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED";
+          const canAdminClose = canManageAssignment && task.status === "BLOCKED";
           return (
             <article
               className={`request-card task-card ${task.id === focusedTaskId ? "focused-task" : ""}`}
@@ -343,6 +400,9 @@ export function TasksPage(): React.JSX.Element {
               {task.status === "RESOLVED" && task.resolutionNotes ? (
                 <p className="resolution-note">Rezolvare raportată: {task.resolutionNotes}</p>
               ) : null}
+              {task.status === "ADMIN_CLOSED" && task.closureReason ? (
+                <p className="closure-note">Motivul închiderii: {task.closureReason}</p>
+              ) : null}
               {task.managerDecision === "REOPENED" && task.reopenReason ? (
                 <p className="manager-feedback reopened">
                   Managerul a redeschis taskul: {task.reopenReason}
@@ -357,11 +417,17 @@ export function TasksPage(): React.JSX.Element {
                 <strong>{statusLabels[task.status]}</strong>
                 <time>{new Date(task.updatedAt).toLocaleString("ro-RO")}</time>
               </div>
-              {isOwnTask && auth.token && task.status !== "RESOLVED" ? (
+              {isOwnTask &&
+              auth.token &&
+              task.status !== "RESOLVED" &&
+              task.status !== "ADMIN_CLOSED" ? (
                 <TaskActions onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
               {canReassign && auth.token ? (
                 <ReassignmentActions onUpdated={updateTask} task={task} token={auth.token} />
+              ) : null}
+              {canAdminClose && auth.token ? (
+                <AdminCloseActions onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
             </article>
           );
