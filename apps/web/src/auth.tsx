@@ -15,10 +15,11 @@ import {
   restoreStoredAuthSession,
   saveStoredAuthSession,
 } from "./auth-session";
+import { unsubscribePushOnExplicitLogout } from "./push-notifications";
 
 interface AuthContextValue {
   login(input: LoginInput): Promise<void>;
-  logout(): void;
+  logout(): Promise<void>;
   principal: AuthPrincipal | null;
   ready: boolean;
   token: string | null;
@@ -67,7 +68,13 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
         setToken(result.accessToken);
         setReady(true);
       },
-      logout: clearSession,
+      async logout() {
+        try {
+          if (token) await unsubscribePushOnExplicitLogout(token);
+        } finally {
+          clearSession();
+        }
+      },
       principal,
       ready,
       token,

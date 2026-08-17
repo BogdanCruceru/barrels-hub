@@ -369,6 +369,54 @@ export interface LoginResult {
   principal: AuthPrincipal;
 }
 
+const pushKeySchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .regex(/^[A-Za-z0-9_-]+$/, "Cheia Web Push trebuie să fie base64url validă.");
+
+export const pushSubscriptionSchema = z
+  .object({
+    endpoint: z.string().trim().url().max(2048),
+    expirationTime: z
+      .number()
+      .int()
+      .nonnegative()
+      .max(8_640_000_000_000_000)
+      .nullable()
+      .optional(),
+    keys: z
+      .object({
+        auth: pushKeySchema,
+        p256dh: pushKeySchema,
+      })
+      .strict(),
+  })
+  .strict();
+export type PushSubscriptionInput = z.infer<typeof pushSubscriptionSchema>;
+
+export const pushSubscriptionEndpointSchema = z
+  .object({
+    endpoint: z.string().trim().url().max(2048),
+  })
+  .strict();
+export type PushSubscriptionEndpointInput = z.infer<
+  typeof pushSubscriptionEndpointSchema
+>;
+
+export interface PushConfigurationDto {
+  enabled: boolean;
+  vapidPublicKey: string | null;
+}
+
+export interface PushSubscriptionResultDto {
+  active: boolean;
+}
+
+export interface PushSubscriptionStatusDto {
+  active: boolean;
+}
+
 export const pilotLocations = [
   { id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01", code: "BP", name: "Barrels Pub" },
   { id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02", code: "RN", name: "Restaurant Nava" },

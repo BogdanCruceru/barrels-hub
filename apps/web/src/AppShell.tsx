@@ -47,7 +47,7 @@ export function AppShell(): React.JSX.Element {
               Administrare
             </NavLink>
           ) : null}
-          <button className="ghost" onClick={auth.logout} type="button">
+          <button className="ghost" onClick={() => void auth.logout()} type="button">
             Ieșire
           </button>
         </div>

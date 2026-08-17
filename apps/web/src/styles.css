@@ -211,6 +211,19 @@ textarea:focus {
 .install-app-button {
   margin-top: 14px;
 }
+.push-notifications-card {
+  margin-top: 18px;
+  padding: 18px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+}
+.push-notifications-card p {
+  margin: 0 0 12px;
+}
+.push-notifications-card button {
+  width: auto;
+}
 .pwa-update-notice {
   position: fixed;
   z-index: 1000;

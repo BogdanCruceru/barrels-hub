@@ -11,6 +11,11 @@ import type {
   LoginResult,
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
+  PushConfigurationDto,
+  PushSubscriptionEndpointInput,
+  PushSubscriptionInput,
+  PushSubscriptionResultDto,
+  PushSubscriptionStatusDto,
   TaskDto,
   TaskAdminClosureInput,
   TaskReassignmentInput,
@@ -237,5 +242,39 @@ export function decideAssignment(
   return request<WorkRequestDto>(
     `/requests/${requestId}/assignment-decision`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function getPushConfiguration(token: string): Promise<PushConfigurationDto> {
+  return request<PushConfigurationDto>("/push/configuration", authorized(token));
+}
+
+export function registerPushSubscription(
+  token: string,
+  input: PushSubscriptionInput,
+): Promise<PushSubscriptionResultDto> {
+  return request<PushSubscriptionResultDto>(
+    "/push/subscriptions",
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function getPushSubscriptionStatus(
+  token: string,
+  input: PushSubscriptionEndpointInput,
+): Promise<PushSubscriptionStatusDto> {
+  return request<PushSubscriptionStatusDto>(
+    "/push/subscriptions/status",
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function removePushSubscription(
+  token: string,
+  input: PushSubscriptionEndpointInput,
+): Promise<PushSubscriptionResultDto> {
+  return request<PushSubscriptionResultDto>(
+    "/push/subscriptions",
+    authorized(token, { body: JSON.stringify(input), method: "DELETE" }),
   );
 }

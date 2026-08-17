@@ -7,6 +7,7 @@ import { AuthorizationModule } from "./authorization/authorization.module";
 import { DatabaseModule } from "./database/database.module";
 import { HealthController } from "./health.controller";
 import { OrganizationModule } from "./organization/organization.module";
+import { PushModule } from "./push/push.module";
 import { WorkRequestsModule } from "./work-requests/work-requests.module";
 
 @Module({
@@ -19,6 +20,7 @@ import { WorkRequestsModule } from "./work-requests/work-requests.module";
     AuthModule,
     AuthorizationModule,
     OrganizationModule,
+    PushModule,
     WorkRequestsModule,
   ],
 })

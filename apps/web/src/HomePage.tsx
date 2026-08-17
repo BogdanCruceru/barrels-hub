@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { getManagerNotificationSummary, getTaskSummary } from "./api";
 import { useAuth } from "./auth";
 import { InstallAppButton } from "./pwa";
+import { PushNotificationsCard } from "./PushNotificationsCard";
 
 export function HomePage(): React.JSX.Element {
   const auth = useAuth();
@@ -29,6 +30,7 @@ export function HomePage(): React.JSX.Element {
       <h1>Ce ai nevoie să faci?</h1>
       <p className="muted">Locațiile tale: {auth.principal?.locationIds.length ?? 0}</p>
       <InstallAppButton />
+      {auth.token ? <PushNotificationsCard token={auth.token} /> : null}
       {notificationSummary?.unread ? (
         <Link className="manager-alert" to="/inbox">
           <div>

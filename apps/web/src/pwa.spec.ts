@@ -53,3 +53,26 @@ describe("PWA install visibility", () => {
     expect(isStandaloneMode(false, false)).toBe(false);
   });
 });
+
+describe("PWA service worker safety", () => {
+  it("uses injectManifest with prompt-based updates and no API runtime cache", () => {
+    const configPath = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
+    const workerPath = fileURLToPath(new URL("./sw.ts", import.meta.url));
+    const mainPath = fileURLToPath(new URL("./main.tsx", import.meta.url));
+    const config = readFileSync(configPath, "utf8");
+    const worker = readFileSync(workerPath, "utf8");
+    const main = readFileSync(mainPath, "utf8");
+
+    expect(config).toContain('strategies: "injectManifest"');
+    expect(config).toContain('registerType: "prompt"');
+    expect(config).not.toContain("injectionPoint");
+    expect(config).not.toContain("runtimeCaching");
+    expect(worker).toContain("self.__WB_MANIFEST");
+    expect(worker).not.toContain("worker.__WB_MANIFEST");
+    expect(worker).toContain("...new Set(");
+    expect(worker).toContain('url.pathname.startsWith("/api/")');
+    expect(worker).toContain('event.data?.type === "SKIP_WAITING"');
+    expect(main).toContain("onNeedRefresh");
+    expect(main).toContain("updateServiceWorker(true)");
+  });
+});
