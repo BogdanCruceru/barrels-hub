@@ -147,9 +147,11 @@ export function ResolutionVerification({
 }
 
 function ManagerNotifications({
+  focusedTaskId,
   principal,
   token,
 }: {
+  focusedTaskId: string | null;
   principal: AuthPrincipal;
   token: string;
 }): React.JSX.Element {
@@ -168,6 +170,14 @@ function ManagerNotifications({
       )
       .finally(() => setLoading(false));
   }, [token]);
+
+  useEffect(() => {
+    if (loading || !focusedTaskId) return;
+    const notificationCard = document.getElementById(`notification-task-${focusedTaskId}`);
+    if (!notificationCard) return;
+    notificationCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    notificationCard.focus({ preventScroll: true });
+  }, [focusedTaskId, loading, notifications]);
 
   async function openTask(notification: ManagerNotificationDto): Promise<void> {
     setError("");
@@ -222,8 +232,12 @@ function ManagerNotifications({
       <div className="notification-list">
         {notifications.map((notification) => (
           <article
-            className={`notification-card ${notification.read ? "read" : "unread"}`}
+            className={`notification-card ${notification.read ? "read" : "unread"} ${
+              notification.taskId === focusedTaskId ? "focused-task" : ""
+            }`}
+            id={`notification-task-${notification.taskId}`}
             key={notification.id}
+            tabIndex={-1}
           >
             <div
               className={`notification-icon ${
@@ -519,7 +533,11 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       {loading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
       {inbox && auth.token && auth.principal ? (
-        <ManagerNotifications principal={auth.principal} token={auth.token} />
+        <ManagerNotifications
+          focusedTaskId={searchParams.get("taskId")}
+          principal={auth.principal}
+          token={auth.token}
+        />
       ) : null}
       {inbox ? <h2 className="section-title">Atribuiri de decis</h2> : null}
       {!loading && !error && items.length === 0 ? (

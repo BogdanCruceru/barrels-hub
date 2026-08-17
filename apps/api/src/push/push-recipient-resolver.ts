@@ -1,0 +1,71 @@
+import { Injectable } from "@nestjs/common";
+import { AuthorizationService } from "../authorization/authorization.service";
+import { PushDeliveryRepository } from "./push-delivery.repository";
+import type {
+  LifecycleOutboxEvent,
+  PushRecipient,
+  StoredTaskSnapshot,
+} from "./push-delivery.types";
+
+const assignmentManagerRoles = new Set(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"]);
+
+function stringValue(value: unknown): string | undefined {
+  return typeof value === "string" && value.length > 0 ? value : undefined;
+}
+
+@Injectable()
+export class PushRecipientResolver {
+  constructor(
+    private readonly authorization: AuthorizationService,
+    private readonly repository: PushDeliveryRepository,
+  ) {}
+
+  async resolve(source: LifecycleOutboxEvent, snapshot: StoredTaskSnapshot): Promise<string[]> {
+    if (
+      source.type === "task.assigned" ||
+      source.type === "task.reassigned" ||
+      source.type === "task.deadline_overdue" ||
+      source.type === "task.reopened" ||
+      source.type === "task.closed" ||
+      source.type === "task.admin_closed"
+    ) {
+      const assigneeId = stringValue(
+        source.type === "task.reassigned"
+          ? source.payload.newAssigneeId
+          : source.payload.assigneeId,
+      );
+      return assigneeId ? [assigneeId] : [];
+    }
+
+    const managers = await this.repository.listActiveUsersForLocation(snapshot.task.locationId);
+    if (source.type === "task.block") {
+      return managers
+        .filter(
+          (manager) =>
+            manager.active &&
+            manager.locationIds.includes(snapshot.task.locationId) &&
+            manager.roles.some((role) => assignmentManagerRoles.has(role)),
+        )
+        .map((manager) => manager.id);
+    }
+
+    return managers
+      .filter((manager) => this.canVerifyResolution(manager, snapshot))
+      .map((manager) => manager.id);
+  }
+
+  private canVerifyResolution(manager: PushRecipient, snapshot: StoredTaskSnapshot): boolean {
+    if (!manager.active) return false;
+    const principal = {
+      displayName: "Push recipient",
+      locationIds: manager.locationIds,
+      roles: manager.roles,
+      userId: manager.id,
+    };
+    if (!this.authorization.canReceiveTaskNotifications(principal, snapshot.task.locationId)) {
+      return false;
+    }
+    if (manager.id !== snapshot.task.assigneeId) return true;
+    return manager.roles.includes("EXECUTIVE_MANAGER");
+  }
+}

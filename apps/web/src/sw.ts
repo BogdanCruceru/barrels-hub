@@ -1,8 +1,8 @@
 import {
   allowedTaskNotificationTarget,
-  deadlineNotificationOptions,
-  deadlinePushNotificationTitle,
-  parseDeadlinePushPayload,
+  parseTaskPushPayload,
+  taskNotificationOptions,
+  taskPushNotificationTitle,
 } from "./push-payload";
 
 interface PrecacheEntry {
@@ -126,15 +126,15 @@ worker.addEventListener("message", ((event: WorkerMessageEvent) => {
 worker.addEventListener("push", ((event: WorkerPushEvent) => {
   let payload = null;
   try {
-    payload = parseDeadlinePushPayload(event.data?.json());
+    payload = parseTaskPushPayload(event.data?.json());
   } catch {
     return;
   }
   if (!payload) return;
   event.waitUntil(
     worker.registration.showNotification(
-      deadlinePushNotificationTitle,
-      deadlineNotificationOptions(payload),
+      taskPushNotificationTitle,
+      taskNotificationOptions(payload),
     ),
   );
 }) as never);

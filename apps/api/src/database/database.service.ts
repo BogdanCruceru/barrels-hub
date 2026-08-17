@@ -248,6 +248,13 @@ interface CountRow extends QueryResultRow {
   count: string | number;
 }
 
+export interface DatabaseTransaction {
+  query<Row extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: readonly unknown[],
+  ): Promise<QueryResult<Row>>;
+}
+
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(DatabaseService.name);
@@ -307,6 +314,52 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       const result = await this.pglite.query<Row>(text, [...values] as never[]);
       return result as unknown as QueryResult<Row>;
     }
+    throw new Error("PostgreSQL nu este activ.");
+  }
+
+  async transaction<Result>(
+    work: (transaction: DatabaseTransaction) => Promise<Result>,
+  ): Promise<Result> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        const result = await work({
+          query: <Row extends QueryResultRow = QueryResultRow>(
+            text: string,
+            values: readonly unknown[] = [],
+          ) => client.query<Row>(text, [...values]),
+        });
+        await client.query("COMMIT");
+        return result;
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+
+    if (this.pglite) {
+      await this.pglite.exec("BEGIN");
+      try {
+        const result = await work({
+          query: async <Row extends QueryResultRow = QueryResultRow>(
+            text: string,
+            values: readonly unknown[] = [],
+          ) => {
+            const queryResult = await this.pglite?.query<Row>(text, [...values] as never[]);
+            return queryResult as unknown as QueryResult<Row>;
+          },
+        });
+        await this.pglite.exec("COMMIT");
+        return result;
+      } catch (error) {
+        await this.pglite.exec("ROLLBACK");
+        throw error;
+      }
+    }
+
     throw new Error("PostgreSQL nu este activ.");
   }
 

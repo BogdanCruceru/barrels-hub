@@ -385,7 +385,14 @@ export class WorkRequestsService {
     });
     await this.outbox.append({
       aggregateId: saved.id,
-      payload: { status: saved.status, taskCode: saved.code },
+      payload: {
+        assigneeId: saved.assigneeId,
+        blockedAt: transition.action === "BLOCK" ? saved.blockedAt : undefined,
+        resolvedAt: transition.action === "RESOLVE" ? saved.resolvedAt : undefined,
+        status: saved.status,
+        taskCode: saved.code,
+        taskUpdatedAt: saved.updatedAt,
+      },
       type: `task.${transition.action.toLowerCase()}`,
     });
     return saved;
@@ -474,6 +481,7 @@ export class WorkRequestsService {
         previousAssigneeId: task.assigneeId,
         requestId: task.sourceRequestId,
         taskCode: task.code,
+        taskUpdatedAt: saved.updatedAt,
       },
       type: "task.reassigned",
     });
@@ -571,9 +579,12 @@ export class WorkRequestsService {
       aggregateId: task.id,
       payload: {
         closedById: principal.userId,
+        closedAt: saved.closedAt,
         closureReason: input.closureReason,
+        assigneeId: saved.assigneeId,
         requestId: request.id,
         taskCode: task.code,
+        taskUpdatedAt: saved.updatedAt,
       },
       type: "task.admin_closed",
     });
@@ -684,7 +695,15 @@ export class WorkRequestsService {
     });
     await this.outbox.append({
       aggregateId: task.id,
-      payload: { reason: decision.reason, requestId: request.id, taskCode: task.code },
+      payload: {
+        assigneeId: savedTask.assigneeId,
+        reason: decision.reason,
+        reopenedAt: reopened ? savedTask.reopenedAt : undefined,
+        requestId: request.id,
+        taskCode: task.code,
+        taskUpdatedAt: savedTask.updatedAt,
+        verifiedAt: reopened ? undefined : savedTask.verifiedAt,
+      },
       type: eventType,
     });
     return savedTask;
@@ -980,7 +999,12 @@ export class WorkRequestsService {
     });
     await this.outbox.append({
       aggregateId: task.id,
-      payload: { assigneeId: assignee.id, requestId: request.id, taskCode: task.code },
+      payload: {
+        assigneeId: assignee.id,
+        requestId: request.id,
+        taskCode: task.code,
+        taskUpdatedAt: task.updatedAt,
+      },
       type: "task.assigned",
     });
     return saved;

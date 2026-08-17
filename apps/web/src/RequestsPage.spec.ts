@@ -1,11 +1,10 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import type { AuthPrincipal, ManagerNotificationDto } from "@barrels/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import {
-  ResolutionVerification,
-  resolutionVerificationPolicy,
-} from "./RequestsPage";
+import { ResolutionVerification, resolutionVerificationPolicy } from "./RequestsPage";
 
 const executive: AuthPrincipal = {
   displayName: "Executive Manager",
@@ -76,5 +75,19 @@ describe("RequestsPage resolution verification", () => {
       canReopen: true,
       selfVerificationBlocked: false,
     });
+  });
+});
+
+describe("RequestsPage push navigation", () => {
+  it("focuses the exact manager notification selected through inbox taskId", () => {
+    const page = readFileSync(
+      fileURLToPath(new URL("./RequestsPage.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(page).toContain('focusedTaskId={searchParams.get("taskId")}');
+    expect(page).toContain("notification-task-${focusedTaskId}");
+    expect(page).toContain('notification.taskId === focusedTaskId ? "focused-task" : ""');
+    expect(page).toContain('scrollIntoView({ behavior: "smooth", block: "center" })');
   });
 });

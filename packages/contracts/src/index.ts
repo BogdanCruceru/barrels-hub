@@ -409,6 +409,26 @@ export interface PushConfigurationDto {
   vapidPublicKey: string | null;
 }
 
+export const taskPushNotificationTypes = [
+  "TASK_ASSIGNED",
+  "TASK_REASSIGNED",
+  "TASK_DEADLINE_OVERDUE",
+  "TASK_BLOCKED",
+  "TASK_RESOLVED",
+  "TASK_REOPENED",
+  "TASK_CLOSED",
+  "TASK_ADMIN_CLOSED",
+] as const;
+export type TaskPushNotificationType = (typeof taskPushNotificationTypes)[number];
+
+export interface TaskPushPayload {
+  eventId: string;
+  taskId: string;
+  type: TaskPushNotificationType;
+  url: string;
+  v: 1;
+}
+
 export interface PushSubscriptionResultDto {
   active: boolean;
 }

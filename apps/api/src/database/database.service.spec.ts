@@ -345,6 +345,39 @@ describe("DatabaseService schema v6 on a fresh PGlite database", () => {
     expect(Number(result.rows[0]?.count)).toBe(1);
   });
 
+  it("commits and rolls back generic database transactions", async () => {
+    const committedId = randomUUID();
+    await database.transaction(async (transaction) => {
+      await transaction.query(
+        `INSERT INTO outbox_events (id, aggregate_id, event_type, occurred_at, payload)
+         VALUES ($1, $1, 'test.transaction.committed', now(), '{}'::jsonb)`,
+        [committedId],
+      );
+    });
+    const committed = await database.query<CountRow>(
+      "SELECT count(*) AS count FROM outbox_events WHERE id = $1",
+      [committedId],
+    );
+    expect(Number(committed.rows[0]?.count)).toBe(1);
+
+    const rolledBackId = randomUUID();
+    await expect(
+      database.transaction(async (transaction) => {
+        await transaction.query(
+          `INSERT INTO outbox_events (id, aggregate_id, event_type, occurred_at, payload)
+           VALUES ($1, $1, 'test.transaction.rolled_back', now(), '{}'::jsonb)`,
+          [rolledBackId],
+        );
+        throw new Error("rollback-test");
+      }),
+    ).rejects.toThrow("rollback-test");
+    const rolledBack = await database.query<CountRow>(
+      "SELECT count(*) AS count FROM outbox_events WHERE id = $1",
+      [rolledBackId],
+    );
+    expect(Number(rolledBack.rows[0]?.count)).toBe(0);
+  });
+
   it("can start again without duplicating or corrupting schema v6", async () => {
     await database.onApplicationShutdown();
     database = createDatabase(dataDir);

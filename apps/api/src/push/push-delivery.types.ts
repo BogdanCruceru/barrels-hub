@@ -1,0 +1,121 @@
+import type {
+  RoleCode,
+  TaskDto,
+  TaskPushNotificationType,
+  TaskPushPayload,
+} from "@barrels/contracts";
+
+export const lifecyclePushEventTypes = [
+  "task.assigned",
+  "task.reassigned",
+  "task.deadline_overdue",
+  "task.block",
+  "task.resolve",
+  "task.reopened",
+  "task.closed",
+  "task.admin_closed",
+] as const;
+export type LifecyclePushEventType = (typeof lifecyclePushEventTypes)[number];
+
+export const derivedPushEventTypes = [
+  "push.task.assigned",
+  "push.task.reassigned",
+  "push.task.deadline_overdue",
+  "push.task.blocked",
+  "push.task.resolved",
+  "push.task.reopened",
+  "push.task.closed",
+  "push.task.admin_closed",
+] as const;
+export type DerivedPushEventType = (typeof derivedPushEventTypes)[number];
+
+export interface LifecycleOutboxEvent {
+  aggregateId: string;
+  id: string;
+  occurredAt: string;
+  payload: Record<string, unknown>;
+  type: LifecyclePushEventType;
+}
+
+export interface PushCutoverMarker {
+  id: string;
+  occurredAt: string;
+}
+
+export interface StoredTaskSnapshot {
+  dueAt?: string;
+  task: TaskDto;
+  updatedAt: string;
+}
+
+export interface PushRecipient {
+  active: boolean;
+  id: string;
+  locationIds: string[];
+  roles: RoleCode[];
+}
+
+export type PushExpectedState =
+  | { assigneeId: string; kind: "ASSIGNMENT"; taskUpdatedAt: string }
+  | { assigneeId: string; dueAt: string; kind: "DEADLINE" }
+  | { blockedAt: string; kind: "BLOCKED" }
+  | { kind: "RESOLVED"; resolvedAt: string }
+  | { kind: "REOPENED"; reopenedAt: string }
+  | { kind: "CLOSED"; verifiedAt: string }
+  | { closedAt: string; kind: "ADMIN_CLOSED" };
+
+export interface DerivedPushEventPayload {
+  expected: PushExpectedState;
+  recipientUserId: string;
+  sourceEventId: string;
+  taskId: string;
+  type: TaskPushNotificationType;
+  url: string;
+  v: 1;
+}
+
+export interface StoredPushSubscription {
+  active: boolean;
+  auth: string;
+  endpoint: string;
+  expirationTime: string | null;
+  id: string;
+  p256dh: string;
+  userId: string;
+}
+
+export interface ClaimedPushDelivery {
+  attemptCount: number;
+  deliveryId: string;
+  event: DerivedPushEventPayload;
+  outboxEventId: string;
+  subscriptionId: string;
+}
+
+export interface PushDeliveryContext extends ClaimedPushDelivery {
+  databaseNow: string;
+  recipient: PushRecipient | null;
+  subscription: StoredPushSubscription | null;
+  task: StoredTaskSnapshot | null;
+}
+
+export interface PushProviderResult {
+  statusCode: number;
+}
+
+export interface PushProviderError extends Error {
+  headers?: Record<string, string | string[] | undefined>;
+  statusCode?: number;
+}
+
+export interface PushSender {
+  assertConfigured(): void;
+  send(
+    subscription: StoredPushSubscription,
+    payload: TaskPushPayload,
+    ttlSeconds: number,
+  ): Promise<PushProviderResult>;
+}
+
+export const PUSH_SENDER = Symbol("PUSH_SENDER");
+export const PUSH_RANDOM = Symbol("PUSH_RANDOM");

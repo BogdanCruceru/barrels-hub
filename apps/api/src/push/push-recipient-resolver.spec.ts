@@ -1,0 +1,140 @@
+import type { RoleCode, TaskDto } from "@barrels/contracts";
+import { describe, expect, it, vi } from "vitest";
+import { AuthorizationService } from "../authorization/authorization.service";
+import type { PushDeliveryRepository } from "./push-delivery.repository";
+import type {
+  LifecycleOutboxEvent,
+  PushRecipient,
+  StoredTaskSnapshot,
+} from "./push-delivery.types";
+import { PushRecipientResolver } from "./push-recipient-resolver";
+
+const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
+const otherLocationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02";
+const assigneeId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106";
+const replacementId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4107";
+
+function snapshot(): StoredTaskSnapshot {
+  const task: TaskDto = {
+    assigneeId,
+    assigneeName: "Executant",
+    code: "BT-001",
+    createdAt: "2026-08-17T08:00:00.000Z",
+    description: "Test",
+    dueAt: "2026-08-18T08:00:00.000Z",
+    id: "67838862-429b-4c0c-a4c2-f6767fc57b82",
+    locationId,
+    sourceRequestCode: "BH-001",
+    sourceRequestId: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+    status: "RESOLVED",
+    title: "Task",
+    updatedAt: "2026-08-17T09:00:00.000Z",
+  };
+  return { dueAt: task.dueAt, task, updatedAt: task.updatedAt };
+}
+
+function source(
+  type: LifecycleOutboxEvent["type"],
+  payload: Record<string, unknown>,
+): LifecycleOutboxEvent {
+  return {
+    aggregateId: "67838862-429b-4c0c-a4c2-f6767fc57b82",
+    id: "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec",
+    occurredAt: "2026-08-17T09:00:00.000Z",
+    payload,
+    type,
+  };
+}
+
+function recipient(id: string, roles: RoleCode[], locations = [locationId]): PushRecipient {
+  return { active: true, id, locationIds: locations, roles };
+}
+
+function createResolver(managers: PushRecipient[] = []) {
+  const repository = {
+    listActiveUsersForLocation: vi.fn(async () => managers),
+  } as unknown as PushDeliveryRepository;
+  return {
+    repository,
+    resolver: new PushRecipientResolver(new AuthorizationService(), repository),
+  };
+}
+
+describe("PushRecipientResolver", () => {
+  it.each([
+    ["task.assigned", { assigneeId }, assigneeId],
+    ["task.deadline_overdue", { assigneeId }, assigneeId],
+    ["task.reopened", { assigneeId }, assigneeId],
+    ["task.closed", { assigneeId }, assigneeId],
+    ["task.admin_closed", { assigneeId }, assigneeId],
+  ] as const)("routes %s only to the source assignee", async (type, payload, expected) => {
+    const { repository, resolver } = createResolver();
+
+    await expect(resolver.resolve(source(type, payload), snapshot())).resolves.toEqual([expected]);
+    expect(repository.listActiveUsersForLocation).not.toHaveBeenCalled();
+  });
+
+  it("routes reassignment only to the new assignee, including a same-user reassignment", async () => {
+    const { resolver } = createResolver();
+
+    await expect(
+      resolver.resolve(source("task.reassigned", { newAssigneeId: replacementId }), snapshot()),
+    ).resolves.toEqual([replacementId]);
+    await expect(
+      resolver.resolve(source("task.reassigned", { newAssigneeId: assigneeId }), snapshot()),
+    ).resolves.toEqual([assigneeId]);
+  });
+
+  it("routes blocked tasks only to Executive and Division managers with location access", async () => {
+    const executiveId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101";
+    const divisionId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104";
+    const { resolver } = createResolver([
+      recipient(executiveId, ["EXECUTIVE_MANAGER"]),
+      recipient(divisionId, ["DIVISION_MANAGER"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4103", ["LOCATION_MANAGER"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4102", ["STAFF"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4112", ["EXECUTIVE_MANAGER"], [otherLocationId]),
+      { ...recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4113", ["DIVISION_MANAGER"]), active: false },
+    ]);
+
+    await expect(resolver.resolve(source("task.block", {}), snapshot())).resolves.toEqual([
+      executiveId,
+      divisionId,
+    ]);
+  });
+
+  it("uses the real resolution-verification roles, location access and Executive exception", async () => {
+    const executiveId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101";
+    const divisionId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104";
+    const locationManagerId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103";
+    const departmentManagerId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4105";
+    const task = snapshot();
+    task.task.assigneeId = executiveId;
+    const { resolver } = createResolver([
+      recipient(executiveId, ["EXECUTIVE_MANAGER"]),
+      recipient(divisionId, ["DIVISION_MANAGER"]),
+      recipient(locationManagerId, ["LOCATION_MANAGER"]),
+      recipient(departmentManagerId, ["DEPARTMENT_MANAGER"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4110", ["EXECUTIVE_MANAGER"], [otherLocationId]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4111", ["STAFF"]),
+    ]);
+
+    await expect(resolver.resolve(source("task.resolve", {}), task)).resolves.toEqual([
+      executiveId,
+      divisionId,
+      locationManagerId,
+      departmentManagerId,
+    ]);
+  });
+
+  it("excludes a non-Executive manager from verifying their own resolution", async () => {
+    const task = snapshot();
+    task.task.assigneeId = replacementId;
+    const { resolver } = createResolver([
+      recipient(replacementId, ["DIVISION_MANAGER"]),
+      recipient(assigneeId, ["LOCATION_MANAGER"]),
+    ]);
+
+    await expect(resolver.resolve(source("task.resolve", {}), task)).resolves.toEqual([assigneeId]);
+  });
+});

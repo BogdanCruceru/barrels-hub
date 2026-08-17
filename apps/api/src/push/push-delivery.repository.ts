@@ -1,0 +1,513 @@
+import { randomUUID } from "node:crypto";
+import type { RoleCode, TaskDto } from "@barrels/contracts";
+import { Injectable } from "@nestjs/common";
+import type { QueryResultRow } from "pg";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import {
+  type ClaimedPushDelivery,
+  type DerivedPushEventPayload,
+  type DerivedPushEventType,
+  derivedPushEventTypes,
+  type LifecycleOutboxEvent,
+  lifecyclePushEventTypes,
+  type PushCutoverMarker,
+  type PushDeliveryContext,
+  type PushRecipient,
+  type StoredPushSubscription,
+  type StoredTaskSnapshot,
+} from "./push-delivery.types";
+
+interface CutoverRow extends QueryResultRow {
+  id: string;
+  occurred_at: Date | string;
+}
+
+export interface OutboxRow extends QueryResultRow {
+  aggregate_id: string;
+  event_type: string;
+  id: string;
+  occurred_at: Date | string;
+  payload: Record<string, unknown>;
+}
+
+interface TaskRow extends QueryResultRow {
+  due_at: Date | string | null;
+  payload: TaskDto;
+  updated_at: Date | string;
+}
+
+interface DeadlineTaskRow extends TaskRow {
+  assignee_id: string;
+  id: string;
+}
+
+interface UserRow extends QueryResultRow {
+  active: boolean;
+  id: string;
+  location_ids: string[];
+  roles: RoleCode[];
+}
+
+interface SubscriptionRow extends QueryResultRow {
+  active: boolean;
+  endpoint: string;
+  expiration_time: Date | string | null;
+  id: string;
+  payload: { keys?: { auth?: string; p256dh?: string } };
+  user_id: string;
+}
+
+interface ClaimedRow extends QueryResultRow {
+  attempt_count: number;
+  delivery_id: string;
+  outbox_event_id: string;
+  payload: DerivedPushEventPayload;
+  subscription_id: string;
+}
+
+interface BooleanRow extends QueryResultRow {
+  value: boolean;
+}
+
+interface TimestampRow extends QueryResultRow {
+  value: Date | string;
+}
+
+function iso(value: Date | string): string {
+  return new Date(value).toISOString();
+}
+
+function taskFromRow(row: TaskRow): StoredTaskSnapshot {
+  const { dueAt: _ignoredPayloadDueAt, ...payload } = row.payload;
+  const dueAt = row.due_at ? iso(row.due_at) : undefined;
+  const task: TaskDto = dueAt ? { ...payload, dueAt } : payload;
+  return { dueAt, task, updatedAt: iso(row.updated_at) };
+}
+
+function subscriptionFromRow(row: SubscriptionRow): StoredPushSubscription {
+  return {
+    active: row.active,
+    auth: row.payload.keys?.auth ?? "",
+    endpoint: row.endpoint,
+    expirationTime: row.expiration_time ? iso(row.expiration_time) : null,
+    id: row.id,
+    p256dh: row.payload.keys?.p256dh ?? "",
+    userId: row.user_id,
+  };
+}
+
+@Injectable()
+export class PushDeliveryRepository {
+  constructor(private readonly database: DatabaseService) {}
+
+  get available(): boolean {
+    return this.database.enabled;
+  }
+
+  async ensureCutoverMarker(): Promise<PushCutoverMarker> {
+    const id = randomUUID();
+    const inserted = await this.database.query<CutoverRow>(
+      `INSERT INTO outbox_events
+         (id, aggregate_id, event_type, occurred_at, payload, deduplication_key)
+       VALUES ($1, $1, 'push.cutover', now(), '{"v":1}'::jsonb, 'push.cutover.v1')
+       ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL DO NOTHING
+       RETURNING id, occurred_at`,
+      [id],
+    );
+    const row =
+      inserted.rows[0] ??
+      (
+        await this.database.query<CutoverRow>(
+          `SELECT id, occurred_at
+           FROM outbox_events
+           WHERE deduplication_key = 'push.cutover.v1'`,
+        )
+      ).rows[0];
+    if (!row) throw new Error("Markerul Web Push cutover nu a putut fi creat.");
+    return { id: row.id, occurredAt: iso(row.occurred_at) };
+  }
+
+  async listLifecycleEventsAfterCutover(
+    cutover: PushCutoverMarker,
+    limit: number,
+  ): Promise<LifecycleOutboxEvent[]> {
+    const result = await this.database.query<OutboxRow>(
+      `SELECT id, aggregate_id, event_type, occurred_at, payload
+       FROM outbox_events
+       WHERE published_at IS NULL
+         AND occurred_at > $1
+         AND event_type = ANY($2::text[])
+       ORDER BY occurred_at, id
+       LIMIT $3`,
+      [cutover.occurredAt, lifecyclePushEventTypes, limit],
+    );
+    return result.rows.map((row) => ({
+      aggregateId: row.aggregate_id,
+      id: row.id,
+      occurredAt: iso(row.occurred_at),
+      payload: row.payload,
+      type: row.event_type as LifecycleOutboxEvent["type"],
+    }));
+  }
+
+  async findTask(taskId: string): Promise<StoredTaskSnapshot | null> {
+    const result = await this.database.query<TaskRow>(
+      `SELECT payload, due_at, updated_at
+       FROM tasks
+       WHERE id = $1`,
+      [taskId],
+    );
+    return result.rows[0] ? taskFromRow(result.rows[0]) : null;
+  }
+
+  async listActiveUsersForLocation(locationId: string): Promise<PushRecipient[]> {
+    const result = await this.database.query<UserRow>(
+      `SELECT id, active, roles, location_ids
+       FROM users
+       WHERE active = true
+         AND location_ids @> $1::jsonb`,
+      [JSON.stringify([locationId])],
+    );
+    return result.rows.map((row) => ({
+      active: row.active,
+      id: row.id,
+      locationIds: [...row.location_ids] as unknown as string[],
+      roles: [...row.roles],
+    }));
+  }
+
+  async insertDerivedEvent(
+    source: LifecycleOutboxEvent,
+    recipientUserId: string,
+    type: DerivedPushEventType,
+    payload: DerivedPushEventPayload,
+  ): Promise<void> {
+    const deduplicationKey = `push:${source.type}:${source.id}:${recipientUserId}`;
+    await this.database.query(
+      `INSERT INTO outbox_events
+         (id, aggregate_id, event_type, occurred_at, payload, deduplication_key)
+       VALUES ($1, $2, $3, now(), $4::jsonb, $5)
+       ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL DO NOTHING`,
+      [randomUUID(), source.aggregateId, type, JSON.stringify(payload), deduplicationKey],
+    );
+  }
+
+  async markLifecycleEventProcessed(eventId: string, cutover: PushCutoverMarker): Promise<void> {
+    await this.database.query(
+      `UPDATE outbox_events
+       SET published_at = COALESCE(published_at, now())
+       WHERE id = $1
+         AND occurred_at > $2
+         AND event_type = ANY($3::text[])`,
+      [eventId, cutover.occurredAt, lifecyclePushEventTypes],
+    );
+  }
+
+  async scanDeadlineSources(cutover: PushCutoverMarker): Promise<number> {
+    const result = await this.database.query<DeadlineTaskRow>(
+      `SELECT id, assignee_id, payload, due_at, updated_at
+       FROM tasks
+       WHERE due_at IS NOT NULL
+         AND due_at >= $1
+         AND due_at < now()
+         AND (payload->>'status') IN ('ASSIGNED', 'ACKNOWLEDGED', 'IN_PROGRESS')
+       ORDER BY due_at, id`,
+      [cutover.occurredAt],
+    );
+    let created = 0;
+    for (const row of result.rows) {
+      if (!row.due_at) continue;
+      const dueAt = iso(row.due_at);
+      const inserted = await this.database.query(
+        `INSERT INTO outbox_events
+           (id, aggregate_id, event_type, occurred_at, payload, deduplication_key)
+         VALUES ($1, $2, 'task.deadline_overdue', now(), $3::jsonb, $4)
+         ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL DO NOTHING
+         RETURNING id`,
+        [
+          randomUUID(),
+          row.id,
+          JSON.stringify({ assigneeId: row.assignee_id, dueAt }),
+          `task.deadline_overdue:${row.id}:${dueAt}`,
+        ],
+      );
+      created += inserted.rowCount ?? 0;
+    }
+    return created;
+  }
+
+  async listPushEventsToMaterialize(limit: number): Promise<OutboxRow[]> {
+    const result = await this.database.query<OutboxRow>(
+      `SELECT id, aggregate_id, event_type, occurred_at, payload
+       FROM outbox_events
+       WHERE published_at IS NULL
+         AND event_type = ANY($1::text[])
+       ORDER BY occurred_at, id
+       LIMIT $2`,
+      [derivedPushEventTypes, limit],
+    );
+    return result.rows;
+  }
+
+  async materializeDeliveries(outboxEventId: string, recipientUserId: string): Promise<number> {
+    const result = await this.database.query(
+      `INSERT INTO push_deliveries (outbox_event_id, subscription_id)
+       SELECT $1, subscription.id
+       FROM push_subscriptions subscription
+       JOIN users app_user ON app_user.id = subscription.user_id
+       WHERE subscription.user_id = $2
+         AND app_user.active = true
+         AND subscription.active = true
+         AND (subscription.expiration_time IS NULL OR subscription.expiration_time > now())
+       ON CONFLICT (outbox_event_id, subscription_id) DO NOTHING
+       RETURNING id`,
+      [outboxEventId, recipientUserId],
+    );
+    return result.rowCount ?? 0;
+  }
+
+  async markPushEventPublishedIfTerminal(outboxEventId: string): Promise<boolean> {
+    const result = await this.database.query<BooleanRow>(
+      `WITH updated AS (
+         UPDATE outbox_events event
+         SET published_at = COALESCE(event.published_at, now())
+         WHERE event.id = $1
+           AND event.event_type = ANY($2::text[])
+           AND NOT EXISTS (
+             SELECT 1
+             FROM push_deliveries delivery
+             WHERE delivery.outbox_event_id = event.id
+               AND delivery.status NOT IN ('SENT', 'CANCELLED', 'PERMANENT_FAILURE')
+           )
+         RETURNING true AS value
+       )
+       SELECT value FROM updated`,
+      [outboxEventId, derivedPushEventTypes],
+    );
+    return result.rows[0]?.value === true;
+  }
+
+  async claimDeliveries(
+    workerId: string,
+    batchSize: number,
+    leaseSeconds: number,
+  ): Promise<ClaimedPushDelivery[]> {
+    return this.database.transaction(async (transaction) => {
+      const result = await transaction.query<ClaimedRow>(
+        `WITH claimable AS (
+           SELECT delivery.id
+           FROM push_deliveries delivery
+           WHERE delivery.available_at <= now()
+             AND (
+               delivery.status = 'PENDING'
+               OR (
+                 delivery.status = 'PROCESSING'
+                 AND delivery.lease_expires_at IS NOT NULL
+                 AND delivery.lease_expires_at <= now()
+               )
+             )
+           ORDER BY delivery.available_at, delivery.created_at, delivery.id
+           LIMIT $1
+           FOR UPDATE SKIP LOCKED
+         ), claimed AS (
+           UPDATE push_deliveries delivery
+           SET status = 'PROCESSING',
+               lease_owner = $2,
+               lease_expires_at = now() + ($3 * interval '1 second'),
+               last_attempt_at = now(),
+               attempt_count = delivery.attempt_count + 1,
+               updated_at = now()
+           FROM claimable
+           WHERE delivery.id = claimable.id
+           RETURNING delivery.id, delivery.outbox_event_id, delivery.subscription_id,
+                     delivery.attempt_count
+         )
+         SELECT claimed.id AS delivery_id,
+                claimed.outbox_event_id,
+                claimed.subscription_id,
+                claimed.attempt_count,
+                event.payload
+         FROM claimed
+         JOIN outbox_events event ON event.id = claimed.outbox_event_id
+         ORDER BY claimed.id`,
+        [batchSize, workerId, leaseSeconds],
+      );
+      return result.rows.map((row) => ({
+        attemptCount: row.attempt_count,
+        deliveryId: row.delivery_id,
+        event: row.payload,
+        outboxEventId: row.outbox_event_id,
+        subscriptionId: row.subscription_id,
+      }));
+    });
+  }
+
+  async loadDeliveryContext(
+    claim: ClaimedPushDelivery,
+    workerId: string,
+  ): Promise<PushDeliveryContext | null> {
+    const ownership = await this.database.query<BooleanRow>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM push_deliveries
+         WHERE id = $1
+           AND status = 'PROCESSING'
+           AND lease_owner = $2
+           AND lease_expires_at > now()
+       ) AS value`,
+      [claim.deliveryId, workerId],
+    );
+    if (ownership.rows[0]?.value !== true) return null;
+
+    const [task, userResult, subscriptionResult, databaseTimeResult] = await Promise.all([
+      this.findTask(claim.event.taskId),
+      this.database.query<UserRow>(
+        "SELECT id, active, roles, location_ids FROM users WHERE id = $1",
+        [claim.event.recipientUserId],
+      ),
+      this.database.query<SubscriptionRow>(
+        `SELECT id, endpoint, user_id, payload, expiration_time, active
+         FROM push_subscriptions
+         WHERE id = $1`,
+        [claim.subscriptionId],
+      ),
+      this.database.query<TimestampRow>("SELECT now() AS value"),
+    ]);
+    const user = userResult.rows[0];
+    const subscription = subscriptionResult.rows[0];
+    const databaseNow = databaseTimeResult.rows[0]?.value;
+    if (!databaseNow) throw new Error("Timestamp-ul bazei de date nu a putut fi citit.");
+    return {
+      ...claim,
+      databaseNow: iso(databaseNow),
+      recipient: user
+        ? {
+            active: user.active,
+            id: user.id,
+            locationIds: [...user.location_ids] as unknown as string[],
+            roles: [...user.roles],
+          }
+        : null,
+      subscription: subscription ? subscriptionFromRow(subscription) : null,
+      task,
+    };
+  }
+
+  async cancelDelivery(deliveryId: string, workerId: string, reasonCode: string): Promise<void> {
+    await this.database.query(
+      `UPDATE push_deliveries
+       SET status = 'CANCELLED', cancelled_at = now(), cancellation_reason_code = $3,
+           lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+       WHERE id = $1 AND status = 'PROCESSING' AND lease_owner = $2`,
+      [deliveryId, workerId, reasonCode],
+    );
+  }
+
+  async markDeliverySent(
+    deliveryId: string,
+    subscriptionId: string,
+    workerId: string,
+    statusCode: number,
+  ): Promise<void> {
+    await this.database.transaction(async (transaction) => {
+      await transaction.query(
+        `UPDATE push_deliveries
+         SET status = 'SENT', sent_at = now(), last_status_code = $3,
+             last_error_code = NULL, lease_owner = NULL, lease_expires_at = NULL,
+             updated_at = now()
+         WHERE id = $1 AND status = 'PROCESSING' AND lease_owner = $2`,
+        [deliveryId, workerId, statusCode],
+      );
+      await transaction.query(
+        `UPDATE push_subscriptions
+         SET failure_count = 0, last_success_at = now(), last_status_code = $2,
+             last_error_code = NULL, updated_at = now()
+         WHERE id = $1`,
+        [subscriptionId, statusCode],
+      );
+    });
+  }
+
+  async markProviderGone(
+    deliveryId: string,
+    subscriptionId: string,
+    workerId: string,
+    statusCode: number,
+  ): Promise<void> {
+    await this.database.transaction(async (transaction) => {
+      await transaction.query(
+        `UPDATE push_subscriptions
+         SET active = false, disabled_at = COALESCE(disabled_at, now()),
+             disabled_reason = 'PROVIDER_GONE', failure_count = failure_count + 1,
+             last_failure_at = now(), last_status_code = $2,
+             last_error_code = 'PROVIDER_GONE', updated_at = now()
+         WHERE id = $1`,
+        [subscriptionId, statusCode],
+      );
+      await transaction.query(
+        `UPDATE push_deliveries
+         SET status = 'PERMANENT_FAILURE', last_status_code = $3,
+             last_error_code = 'PROVIDER_GONE', lease_owner = NULL,
+             lease_expires_at = NULL, updated_at = now()
+         WHERE id = $1 AND status = 'PROCESSING' AND lease_owner = $2`,
+        [deliveryId, workerId, statusCode],
+      );
+    });
+  }
+
+  async retryDelivery(
+    deliveryId: string,
+    subscriptionId: string,
+    workerId: string,
+    delaySeconds: number,
+    statusCode: number | null,
+    errorCode: string,
+  ): Promise<void> {
+    await this.database.transaction(async (transaction) => {
+      await transaction.query(
+        `UPDATE push_deliveries
+         SET status = 'PENDING', available_at = now() + ($3 * interval '1 second'),
+             last_status_code = $4, last_error_code = $5, lease_owner = NULL,
+             lease_expires_at = NULL, updated_at = now()
+         WHERE id = $1 AND status = 'PROCESSING' AND lease_owner = $2`,
+        [deliveryId, workerId, delaySeconds, statusCode, errorCode],
+      );
+      await this.recordSubscriptionFailure(transaction, subscriptionId, statusCode, errorCode);
+    });
+  }
+
+  async markPermanentFailure(
+    deliveryId: string,
+    subscriptionId: string,
+    workerId: string,
+    statusCode: number | null,
+    errorCode: string,
+  ): Promise<void> {
+    await this.database.transaction(async (transaction) => {
+      await transaction.query(
+        `UPDATE push_deliveries
+         SET status = 'PERMANENT_FAILURE', last_status_code = $3,
+             last_error_code = $4, lease_owner = NULL, lease_expires_at = NULL,
+             updated_at = now()
+         WHERE id = $1 AND status = 'PROCESSING' AND lease_owner = $2`,
+        [deliveryId, workerId, statusCode, errorCode],
+      );
+      await this.recordSubscriptionFailure(transaction, subscriptionId, statusCode, errorCode);
+    });
+  }
+
+  private async recordSubscriptionFailure(
+    transaction: DatabaseTransaction,
+    subscriptionId: string,
+    statusCode: number | null,
+    errorCode: string,
+  ): Promise<void> {
+    await transaction.query(
+      `UPDATE push_subscriptions
+       SET failure_count = failure_count + 1, last_failure_at = now(),
+           last_status_code = $2, last_error_code = $3, updated_at = now()
+       WHERE id = $1`,
+      [subscriptionId, statusCode, errorCode],
+    );
+  }
+}

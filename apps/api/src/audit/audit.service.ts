@@ -38,6 +38,10 @@ interface OutboxRow {
   event_type: string;
 }
 
+interface OccurredAtRow {
+  occurred_at: Date | string;
+}
+
 @Injectable()
 export class AuditService {
   private readonly events: AuditEvent[] = [];
@@ -93,14 +97,19 @@ export class OutboxService {
   constructor(@Optional() private readonly database?: DatabaseService) {}
 
   async append(event: Omit<OutboxEvent, "id" | "occurredAt">): Promise<OutboxEvent> {
-    const saved = { ...event, id: randomUUID(), occurredAt: new Date().toISOString() };
+    let saved = { ...event, id: randomUUID(), occurredAt: new Date().toISOString() };
     if (this.database?.enabled) {
-      await this.database.query(
+      const result = await this.database.query<OccurredAtRow>(
         `INSERT INTO outbox_events
            (id, aggregate_id, event_type, occurred_at, payload)
-         VALUES ($1, $2, $3, $4, $5::jsonb)`,
-        [saved.id, saved.aggregateId, saved.type, saved.occurredAt, JSON.stringify(saved.payload)],
+         VALUES ($1, $2, $3, now(), $4::jsonb)
+         RETURNING occurred_at`,
+        [saved.id, saved.aggregateId, saved.type, JSON.stringify(saved.payload)],
       );
+      const occurredAt = result.rows[0]?.occurred_at;
+      if (occurredAt) {
+        saved = { ...saved, occurredAt: new Date(occurredAt).toISOString() };
+      }
     } else {
       this.events.push(saved);
     }

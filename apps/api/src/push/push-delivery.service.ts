@@ -1,0 +1,550 @@
+import { randomUUID } from "node:crypto";
+import {
+  type TaskPushNotificationType,
+  type TaskPushPayload,
+  taskPushNotificationTypes,
+} from "@barrels/contracts";
+import {
+  Inject,
+  Injectable,
+  Logger,
+  type OnApplicationBootstrap,
+  type OnApplicationShutdown,
+} from "@nestjs/common";
+import { AuthorizationService } from "../authorization/authorization.service";
+import { PushDeliveryConfig } from "./push-delivery.config";
+import { PushDeliveryRepository } from "./push-delivery.repository";
+import {
+  type ClaimedPushDelivery,
+  type DerivedPushEventPayload,
+  type DerivedPushEventType,
+  type LifecycleOutboxEvent,
+  PUSH_RANDOM,
+  PUSH_SENDER,
+  type PushDeliveryContext,
+  type PushExpectedState,
+  type PushProviderError,
+  type PushSender,
+} from "./push-delivery.types";
+import { PushRecipientResolver } from "./push-recipient-resolver";
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const sourceMapping: Record<
+  LifecycleOutboxEvent["type"],
+  { derivedType: DerivedPushEventType; notificationType: TaskPushNotificationType }
+> = {
+  "task.admin_closed": {
+    derivedType: "push.task.admin_closed",
+    notificationType: "TASK_ADMIN_CLOSED",
+  },
+  "task.assigned": {
+    derivedType: "push.task.assigned",
+    notificationType: "TASK_ASSIGNED",
+  },
+  "task.block": {
+    derivedType: "push.task.blocked",
+    notificationType: "TASK_BLOCKED",
+  },
+  "task.closed": {
+    derivedType: "push.task.closed",
+    notificationType: "TASK_CLOSED",
+  },
+  "task.deadline_overdue": {
+    derivedType: "push.task.deadline_overdue",
+    notificationType: "TASK_DEADLINE_OVERDUE",
+  },
+  "task.reassigned": {
+    derivedType: "push.task.reassigned",
+    notificationType: "TASK_REASSIGNED",
+  },
+  "task.reopened": {
+    derivedType: "push.task.reopened",
+    notificationType: "TASK_REOPENED",
+  },
+  "task.resolve": {
+    derivedType: "push.task.resolved",
+    notificationType: "TASK_RESOLVED",
+  },
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === "object" && !Array.isArray(value));
+}
+
+function requiredString(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function canonicalIso(value: unknown): string | null {
+  const string = requiredString(value);
+  if (!string) return null;
+  const timestamp = Date.parse(string);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
+}
+
+function notificationUrl(type: TaskPushNotificationType, taskId: string): string {
+  const path = type === "TASK_RESOLVED" ? "/inbox" : "/tasks";
+  return `${path}?taskId=${taskId}`;
+}
+
+function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
+  switch (source.type) {
+    case "task.assigned":
+      return assignmentExpected(source.payload.assigneeId, source.payload.taskUpdatedAt);
+    case "task.reassigned":
+      return assignmentExpected(source.payload.newAssigneeId, source.payload.taskUpdatedAt);
+    case "task.deadline_overdue": {
+      const assigneeId = requiredString(source.payload.assigneeId);
+      const dueAt = canonicalIso(source.payload.dueAt);
+      return assigneeId && dueAt ? { assigneeId, dueAt, kind: "DEADLINE" } : null;
+    }
+    case "task.block": {
+      const blockedAt = canonicalIso(source.payload.blockedAt);
+      return blockedAt ? { blockedAt, kind: "BLOCKED" } : null;
+    }
+    case "task.resolve": {
+      const resolvedAt = canonicalIso(source.payload.resolvedAt);
+      return resolvedAt ? { kind: "RESOLVED", resolvedAt } : null;
+    }
+    case "task.reopened": {
+      const reopenedAt = canonicalIso(source.payload.reopenedAt);
+      return reopenedAt ? { kind: "REOPENED", reopenedAt } : null;
+    }
+    case "task.closed": {
+      const verifiedAt = canonicalIso(source.payload.verifiedAt);
+      return verifiedAt ? { kind: "CLOSED", verifiedAt } : null;
+    }
+    case "task.admin_closed": {
+      const closedAt = canonicalIso(source.payload.closedAt);
+      return closedAt ? { closedAt, kind: "ADMIN_CLOSED" } : null;
+    }
+  }
+}
+
+function assignmentExpected(
+  assigneeValue: unknown,
+  updatedAtValue: unknown,
+): PushExpectedState | null {
+  const assigneeId = requiredString(assigneeValue);
+  const taskUpdatedAt = canonicalIso(updatedAtValue);
+  return assigneeId && taskUpdatedAt ? { assigneeId, kind: "ASSIGNMENT", taskUpdatedAt } : null;
+}
+
+export function derivePushPayload(
+  source: LifecycleOutboxEvent,
+  recipientUserId: string,
+): { eventType: DerivedPushEventType; payload: DerivedPushEventPayload } | null {
+  const mapping = sourceMapping[source.type];
+  const expected = expectedState(source);
+  if (
+    !mapping ||
+    !uuidPattern.test(source.id) ||
+    !uuidPattern.test(source.aggregateId) ||
+    !uuidPattern.test(recipientUserId) ||
+    !expected
+  ) {
+    return null;
+  }
+  return {
+    eventType: mapping.derivedType,
+    payload: {
+      expected,
+      recipientUserId,
+      sourceEventId: source.id,
+      taskId: source.aggregateId,
+      type: mapping.notificationType,
+      url: notificationUrl(mapping.notificationType, source.aggregateId),
+      v: 1,
+    },
+  };
+}
+
+function validExpected(value: unknown): value is PushExpectedState {
+  if (!isRecord(value) || typeof value.kind !== "string") return false;
+  switch (value.kind) {
+    case "ASSIGNMENT":
+      return Boolean(requiredString(value.assigneeId) && canonicalIso(value.taskUpdatedAt));
+    case "DEADLINE":
+      return Boolean(requiredString(value.assigneeId) && canonicalIso(value.dueAt));
+    case "BLOCKED":
+      return Boolean(canonicalIso(value.blockedAt));
+    case "RESOLVED":
+      return Boolean(canonicalIso(value.resolvedAt));
+    case "REOPENED":
+      return Boolean(canonicalIso(value.reopenedAt));
+    case "CLOSED":
+      return Boolean(canonicalIso(value.verifiedAt));
+    case "ADMIN_CLOSED":
+      return Boolean(canonicalIso(value.closedAt));
+    default:
+      return false;
+  }
+}
+
+export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload | null {
+  if (!isRecord(value)) return null;
+  const keys = Object.keys(value).sort().join(",");
+  if (keys !== "expected,recipientUserId,sourceEventId,taskId,type,url,v") return null;
+  if (
+    value.v !== 1 ||
+    typeof value.type !== "string" ||
+    !taskPushNotificationTypes.includes(value.type as TaskPushNotificationType) ||
+    !uuidPattern.test(requiredString(value.sourceEventId) ?? "") ||
+    !uuidPattern.test(requiredString(value.taskId) ?? "") ||
+    !uuidPattern.test(requiredString(value.recipientUserId) ?? "") ||
+    !validExpected(value.expected)
+  ) {
+    return null;
+  }
+  const taskId = value.taskId as string;
+  if (value.url !== notificationUrl(value.type as TaskPushNotificationType, taskId)) return null;
+  return value as unknown as DerivedPushEventPayload;
+}
+
+function sameInstant(left: string | undefined, right: string): boolean {
+  return Boolean(left && Date.parse(left) === Date.parse(right));
+}
+
+function managerPrincipal(context: PushDeliveryContext) {
+  const recipient = context.recipient;
+  if (!recipient) return null;
+  return {
+    displayName: "Push recipient",
+    locationIds: recipient.locationIds,
+    roles: recipient.roles,
+    userId: recipient.id,
+  };
+}
+
+export function revalidationFailure(
+  context: PushDeliveryContext,
+  authorization: AuthorizationService,
+  now = Date.parse(context.databaseNow),
+): string | null {
+  const parsed = parseDerivedPushPayload(context.event);
+  if (!parsed) return "INVALID_PUSH_EVENT";
+  if (!context.task) return "TASK_NOT_FOUND";
+  if (!context.recipient?.active) return "RECIPIENT_INACTIVE";
+  if (!context.subscription?.active) return "SUBSCRIPTION_INACTIVE";
+  if (
+    context.subscription.userId !== parsed.recipientUserId ||
+    context.recipient.id !== parsed.recipientUserId
+  ) {
+    return "SUBSCRIPTION_OWNER_MISMATCH";
+  }
+  if (
+    context.subscription.expirationTime &&
+    Date.parse(context.subscription.expirationTime) <= now
+  ) {
+    return "SUBSCRIPTION_EXPIRED";
+  }
+
+  const { expected } = parsed;
+  const { task, updatedAt } = context.task;
+  switch (parsed.type) {
+    case "TASK_ASSIGNED":
+    case "TASK_REASSIGNED":
+      return expected.kind === "ASSIGNMENT" &&
+        task.assigneeId === parsed.recipientUserId &&
+        task.assigneeId === expected.assigneeId &&
+        task.status === "ASSIGNED" &&
+        sameInstant(updatedAt, expected.taskUpdatedAt)
+        ? null
+        : "ASSIGNMENT_CHANGED";
+    case "TASK_DEADLINE_OVERDUE":
+      return expected.kind === "DEADLINE" &&
+        task.assigneeId === parsed.recipientUserId &&
+        task.assigneeId === expected.assigneeId &&
+        sameInstant(task.dueAt, expected.dueAt) &&
+        Date.parse(expected.dueAt) < now &&
+        ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"].includes(task.status)
+        ? null
+        : "DEADLINE_STATE_CHANGED";
+    case "TASK_BLOCKED": {
+      const principal = managerPrincipal(context);
+      return expected.kind === "BLOCKED" &&
+        task.status === "BLOCKED" &&
+        sameInstant(task.blockedAt, expected.blockedAt) &&
+        principal &&
+        principal.roles.some((role) => ["EXECUTIVE_MANAGER", "DIVISION_MANAGER"].includes(role)) &&
+        principal.locationIds.includes(task.locationId)
+        ? null
+        : "BLOCKED_STATE_CHANGED";
+    }
+    case "TASK_RESOLVED": {
+      const principal = managerPrincipal(context);
+      const selfAllowed =
+        task.assigneeId !== parsed.recipientUserId ||
+        Boolean(principal?.roles.includes("EXECUTIVE_MANAGER"));
+      return expected.kind === "RESOLVED" &&
+        task.status === "RESOLVED" &&
+        !task.managerDecision &&
+        sameInstant(task.resolvedAt, expected.resolvedAt) &&
+        principal &&
+        authorization.canReceiveTaskNotifications(principal, task.locationId) &&
+        selfAllowed
+        ? null
+        : "RESOLUTION_STATE_CHANGED";
+    }
+    case "TASK_REOPENED":
+      return expected.kind === "REOPENED" &&
+        task.status === "IN_PROGRESS" &&
+        task.managerDecision === "REOPENED" &&
+        task.assigneeId === parsed.recipientUserId &&
+        sameInstant(task.reopenedAt, expected.reopenedAt)
+        ? null
+        : "REOPEN_STATE_CHANGED";
+    case "TASK_CLOSED":
+      return expected.kind === "CLOSED" &&
+        task.status === "RESOLVED" &&
+        task.managerDecision === "CLOSED" &&
+        task.assigneeId === parsed.recipientUserId &&
+        sameInstant(task.verifiedAt, expected.verifiedAt)
+        ? null
+        : "CLOSED_STATE_CHANGED";
+    case "TASK_ADMIN_CLOSED":
+      return expected.kind === "ADMIN_CLOSED" &&
+        task.status === "ADMIN_CLOSED" &&
+        task.assigneeId === parsed.recipientUserId &&
+        sameInstant(task.closedAt, expected.closedAt)
+        ? null
+        : "ADMIN_CLOSED_STATE_CHANGED";
+  }
+}
+
+export function retryDelaySeconds(
+  attemptCount: number,
+  baseSeconds: number,
+  maxSeconds: number,
+  random: () => number,
+  retryAfterSeconds?: number,
+): number {
+  const exponential = Math.min(maxSeconds, baseSeconds * 2 ** Math.max(0, attemptCount - 1));
+  const jittered = Math.max(1, Math.floor(exponential * (0.5 + random())));
+  return Math.min(maxSeconds, Math.max(jittered, retryAfterSeconds ?? 0));
+}
+
+function retryAfterSeconds(error: PushProviderError, now = Date.now()): number | undefined {
+  const header = error.headers?.["retry-after"] ?? error.headers?.["Retry-After"];
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) return Number(value);
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? Math.max(0, Math.ceil((timestamp - now) / 1_000)) : undefined;
+}
+
+@Injectable()
+export class PushDeliveryService implements OnApplicationBootstrap, OnApplicationShutdown {
+  private readonly logger = new Logger(PushDeliveryService.name);
+  private readonly workerId = randomUUID();
+  private interval?: ReturnType<typeof setInterval>;
+  private running = false;
+
+  constructor(
+    private readonly authorization: AuthorizationService,
+    private readonly config: PushDeliveryConfig,
+    private readonly recipients: PushRecipientResolver,
+    private readonly repository: PushDeliveryRepository,
+    @Inject(PUSH_SENDER) private readonly sender: PushSender,
+    @Inject(PUSH_RANDOM) private readonly random: () => number,
+  ) {}
+
+  async onApplicationBootstrap(): Promise<void> {
+    if (!this.config.enabled) return;
+    if (!this.repository.available) {
+      this.logger.warn("Web Push delivery necesită un DATA_STORE PostgreSQL/PGlite persistent.");
+      return;
+    }
+    this.sender.assertConfigured();
+    await this.runOnce();
+    this.interval = setInterval(
+      () => void this.runSafely(),
+      this.config.scanIntervalSeconds * 1_000,
+    );
+  }
+
+  onApplicationShutdown(): void {
+    if (this.interval) clearInterval(this.interval);
+  }
+
+  async runOnce(): Promise<void> {
+    if (!this.config.enabled || !this.repository.available || this.running) return;
+    this.running = true;
+    try {
+      const cutover = await this.repository.ensureCutoverMarker();
+      await this.repository.scanDeadlineSources(cutover);
+      await this.produceLifecycleEvents(cutover);
+      await this.materializeDeliveries();
+      const claims = await this.repository.claimDeliveries(
+        this.workerId,
+        this.config.batchSize,
+        this.config.leaseSeconds,
+      );
+      for (const claim of claims) await this.processClaim(claim);
+    } finally {
+      this.running = false;
+    }
+  }
+
+  private async runSafely(): Promise<void> {
+    try {
+      await this.runOnce();
+    } catch (error) {
+      const code = error instanceof Error ? error.name : "UNKNOWN_ERROR";
+      this.logger.error(`Ciclul Web Push delivery a eșuat (${code}).`);
+    }
+  }
+
+  private async produceLifecycleEvents(cutover: { id: string; occurredAt: string }): Promise<void> {
+    const sources = await this.repository.listLifecycleEventsAfterCutover(
+      cutover,
+      this.config.batchSize,
+    );
+    for (const source of sources) {
+      const task = await this.repository.findTask(source.aggregateId);
+      if (task) {
+        const recipients = await this.recipients.resolve(source, task);
+        for (const recipientUserId of [...new Set(recipients)]) {
+          const derived = derivePushPayload(source, recipientUserId);
+          if (!derived) continue;
+          await this.repository.insertDerivedEvent(
+            source,
+            recipientUserId,
+            derived.eventType,
+            derived.payload,
+          );
+        }
+      }
+      await this.repository.markLifecycleEventProcessed(source.id, cutover);
+    }
+  }
+
+  private async materializeDeliveries(): Promise<void> {
+    const events = await this.repository.listPushEventsToMaterialize(this.config.batchSize);
+    for (const event of events) {
+      const payload = parseDerivedPushPayload(event.payload);
+      if (payload) {
+        await this.repository.materializeDeliveries(event.id, payload.recipientUserId);
+      }
+      await this.repository.markPushEventPublishedIfTerminal(event.id);
+    }
+  }
+
+  private async processClaim(claim: ClaimedPushDelivery): Promise<void> {
+    if (claim.attemptCount > this.config.maxAttempts) {
+      await this.repository.markPermanentFailure(
+        claim.deliveryId,
+        claim.subscriptionId,
+        this.workerId,
+        null,
+        "MAX_ATTEMPTS",
+      );
+      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      return;
+    }
+
+    if (!parseDerivedPushPayload(claim.event)) {
+      await this.repository.cancelDelivery(claim.deliveryId, this.workerId, "INVALID_PUSH_EVENT");
+      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      return;
+    }
+
+    const context = await this.repository.loadDeliveryContext(claim, this.workerId);
+    if (!context) return;
+    const cancellation = revalidationFailure(context, this.authorization);
+    if (cancellation || !context.subscription) {
+      await this.repository.cancelDelivery(
+        claim.deliveryId,
+        this.workerId,
+        cancellation ?? "SUBSCRIPTION_NOT_FOUND",
+      );
+      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      return;
+    }
+
+    const payload: TaskPushPayload = {
+      eventId: claim.outboxEventId,
+      taskId: context.event.taskId,
+      type: context.event.type,
+      url: context.event.url,
+      v: 1,
+    };
+
+    try {
+      const result = await this.sender.send(context.subscription, payload, this.config.ttlSeconds);
+      if (result.statusCode >= 200 && result.statusCode < 300) {
+        await this.repository.markDeliverySent(
+          claim.deliveryId,
+          claim.subscriptionId,
+          this.workerId,
+          result.statusCode,
+        );
+      } else {
+        await this.handleProviderFailure(claim, {
+          message: "",
+          name: "PushProviderError",
+          statusCode: result.statusCode,
+        });
+      }
+    } catch (error) {
+      await this.handleProviderFailure(claim, error as PushProviderError);
+    }
+    await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+  }
+
+  private async handleProviderFailure(
+    claim: ClaimedPushDelivery,
+    error: PushProviderError,
+  ): Promise<void> {
+    const statusCode = typeof error.statusCode === "number" ? error.statusCode : null;
+    if (statusCode === 404 || statusCode === 410) {
+      await this.repository.markProviderGone(
+        claim.deliveryId,
+        claim.subscriptionId,
+        this.workerId,
+        statusCode,
+      );
+      return;
+    }
+
+    const retryable =
+      statusCode === null || statusCode === 408 || statusCode === 429 || statusCode >= 500;
+    if (!retryable) {
+      await this.repository.markPermanentFailure(
+        claim.deliveryId,
+        claim.subscriptionId,
+        this.workerId,
+        statusCode,
+        `HTTP_${statusCode}`,
+      );
+      return;
+    }
+    if (claim.attemptCount >= this.config.maxAttempts) {
+      await this.repository.markPermanentFailure(
+        claim.deliveryId,
+        claim.subscriptionId,
+        this.workerId,
+        statusCode,
+        "MAX_ATTEMPTS",
+      );
+      return;
+    }
+
+    const delay = retryDelaySeconds(
+      claim.attemptCount,
+      this.config.retryBaseSeconds,
+      this.config.retryMaxSeconds,
+      this.random,
+      statusCode === 429 ? retryAfterSeconds(error) : undefined,
+    );
+    await this.repository.retryDelivery(
+      claim.deliveryId,
+      claim.subscriptionId,
+      this.workerId,
+      delay,
+      statusCode,
+      statusCode === null ? "NETWORK_ERROR" : `HTTP_${statusCode}`,
+    );
+  }
+}

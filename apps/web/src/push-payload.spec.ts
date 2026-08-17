@@ -2,66 +2,107 @@ import { describe, expect, it } from "vitest";
 import {
   allowedTaskNotificationTarget,
   deadlineNotificationOptions,
-  deadlinePushNotificationBody,
-  deadlinePushNotificationTitle,
   parseDeadlinePushPayload,
+  parseTaskPushPayload,
+  taskNotificationOptions,
+  taskPushNotificationBodies,
+  taskPushNotificationTitle,
 } from "./push-payload";
 
 const eventId = "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec";
 const taskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
-const payload = {
-  eventId,
-  taskId,
-  type: "TASK_DEADLINE_OVERDUE",
-  url: `/tasks?taskId=${taskId}`,
-  v: 1,
-} as const;
+const cases = [
+  ["TASK_ASSIGNED", "Ai primit un task nou.", "/tasks"],
+  ["TASK_REASSIGNED", "Ți-a fost reatribuit un task.", "/tasks"],
+  ["TASK_DEADLINE_OVERDUE", "Un task atribuit ție are termenul depășit.", "/tasks"],
+  ["TASK_BLOCKED", "Un task blocat necesită atenția ta.", "/tasks"],
+  ["TASK_RESOLVED", "Un task raportat ca rezolvat așteaptă verificarea.", "/inbox"],
+  ["TASK_REOPENED", "Un task a fost redeschis și necesită atenție.", "/tasks"],
+  ["TASK_CLOSED", "Rezolvarea unui task a fost confirmată.", "/tasks"],
+  ["TASK_ADMIN_CLOSED", "Un task a fost închis administrativ.", "/tasks"],
+] as const;
 
-describe("deadline push payload", () => {
-  it("accepts only the strict versioned deadline payload", () => {
-    expect(parseDeadlinePushPayload(payload)).toEqual(payload);
-    expect(parseDeadlinePushPayload({ ...payload, secret: "unexpected" })).toBeNull();
-  });
+function payload(type: (typeof cases)[number][0], path: string) {
+  return {
+    eventId,
+    taskId,
+    type,
+    url: `${path}?taskId=${taskId}`,
+    v: 1,
+  } as const;
+}
 
-  it("ignores malformed payloads safely", () => {
-    expect(parseDeadlinePushPayload(undefined)).toBeNull();
-    expect(parseDeadlinePushPayload({ ...payload, eventId: "not-a-uuid" })).toBeNull();
-    expect(parseDeadlinePushPayload({ ...payload, v: 2 })).toBeNull();
-    expect(parseDeadlinePushPayload({ ...payload, url: "/tasks" })).toBeNull();
-  });
+describe("generic task push payload", () => {
+  it.each(cases)("accepts %s with its generic text and strict route", (type, body, path) => {
+    const candidate = payload(type, path);
+    const parsed = parseTaskPushPayload(candidate);
 
-  it("builds a generic privacy-safe notification with a stable event tag", () => {
-    const parsed = parseDeadlinePushPayload(payload);
-    expect(parsed).not.toBeNull();
-    const options = deadlineNotificationOptions(parsed!);
-    expect(deadlinePushNotificationTitle).toBe("Barrels Hub");
-    expect(deadlinePushNotificationBody).toBe(
-      "Un task atribuit ție are termenul depășit.",
-    );
-    expect(options).toMatchObject({
-      body: deadlinePushNotificationBody,
-      data: { url: payload.url },
-      tag: `barrels-deadline-${eventId}`,
+    expect(parsed).toEqual(candidate);
+    if (!parsed) throw new Error(`Payload ${type} was not parsed.`);
+    expect(taskPushNotificationBodies[type]).toBe(body);
+    expect(taskNotificationOptions(parsed)).toMatchObject({
+      body,
+      data: { url: candidate.url },
+      tag: `barrels-push-${eventId}`,
     });
-    expect(JSON.stringify(options)).not.toMatch(/username|pin|jwt|location|description/i);
+  });
+
+  it("keeps the deadline compatibility helper strict", () => {
+    const deadline = payload("TASK_DEADLINE_OVERDUE", "/tasks");
+    const parsed = parseDeadlinePushPayload(deadline);
+    expect(parsed).toEqual(deadline);
+    if (!parsed) throw new Error("Deadline payload was not parsed.");
+    expect(deadlineNotificationOptions(parsed)).toEqual(taskNotificationOptions(parsed));
+    expect(parseDeadlinePushPayload(payload("TASK_ASSIGNED", "/tasks"))).toBeNull();
+  });
+
+  it("ignores malformed, external-route and extended payloads safely", () => {
+    const assigned = payload("TASK_ASSIGNED", "/tasks");
+    expect(parseTaskPushPayload(undefined)).toBeNull();
+    expect(parseTaskPushPayload({ ...assigned, eventId: "not-a-uuid" })).toBeNull();
+    expect(parseTaskPushPayload({ ...assigned, v: 2 })).toBeNull();
+    expect(parseTaskPushPayload({ ...assigned, type: "TASK_UNKNOWN" })).toBeNull();
+    expect(parseTaskPushPayload({ ...assigned, secret: "unexpected" })).toBeNull();
+    expect(parseTaskPushPayload({ ...assigned, url: `/inbox?taskId=${taskId}` })).toBeNull();
+    expect(
+      parseTaskPushPayload({
+        ...payload("TASK_RESOLVED", "/inbox"),
+        url: `/tasks?taskId=${taskId}`,
+      }),
+    ).toBeNull();
+  });
+
+  it("builds privacy-safe notifications with a stable event tag", () => {
+    const options = taskNotificationOptions(payload("TASK_ASSIGNED", "/tasks"));
+    expect(taskPushNotificationTitle).toBe("Barrels Hub");
+    expect(JSON.stringify(options)).not.toMatch(
+      /username|pin|jwt|location|description|recipientUserId|expected/i,
+    );
   });
 });
 
 describe("notification click target", () => {
   const origin = "https://hub.barrels.example";
 
-  it("accepts the same-origin task route with one UUID taskId", () => {
-    expect(allowedTaskNotificationTarget(payload.url, origin)).toBe(payload.url);
+  it("accepts only the same-origin task and inbox routes with one UUID taskId", () => {
+    expect(allowedTaskNotificationTarget(`/tasks?taskId=${taskId}`, origin)).toBe(
+      `/tasks?taskId=${taskId}`,
+    );
+    expect(allowedTaskNotificationTarget(`/inbox?taskId=${taskId}`, origin)).toBe(
+      `/inbox?taskId=${taskId}`,
+    );
   });
 
-  it("refuses external and protocol-relative URLs", () => {
-    expect(allowedTaskNotificationTarget(`https://evil.example/tasks?taskId=${taskId}`, origin)).toBeNull();
-    expect(allowedTaskNotificationTarget(`//evil.example/tasks?taskId=${taskId}`, origin)).toBeNull();
-  });
-
-  it("refuses malformed, extra-parameter and non-task routes", () => {
+  it("refuses external, protocol-relative, malformed and extra-parameter URLs", () => {
+    expect(
+      allowedTaskNotificationTarget(`https://evil.example/tasks?taskId=${taskId}`, origin),
+    ).toBeNull();
+    expect(
+      allowedTaskNotificationTarget(`//evil.example/tasks?taskId=${taskId}`, origin),
+    ).toBeNull();
     expect(allowedTaskNotificationTarget("not a url", origin)).toBeNull();
     expect(allowedTaskNotificationTarget(`/tasks?taskId=${taskId}&next=/admin`, origin)).toBeNull();
     expect(allowedTaskNotificationTarget(`/admin?taskId=${taskId}`, origin)).toBeNull();
+    expect(allowedTaskNotificationTarget(`/tasks?taskId=${taskId}#secret`, origin)).toBeNull();
   });
 });

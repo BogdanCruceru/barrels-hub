@@ -122,6 +122,10 @@ describe("PWA service worker safety", () => {
     expect(worker).toContain("...new Set(");
     expect(worker).toContain('url.pathname.startsWith("/api/")');
     expect(worker).toContain('event.data?.type === "SKIP_WAITING"');
+    expect(worker).toContain('worker.addEventListener("push"');
+    expect(worker).toContain('worker.addEventListener("notificationclick"');
+    expect(worker).toContain("parseTaskPushPayload");
+    expect(worker).toContain("allowedTaskNotificationTarget");
     expect(main).toContain("onNeedRefresh");
     expect(main).toContain("updateServiceWorker(true)");
   });
