@@ -23,6 +23,7 @@
     "typescript": "^6.0.0",
     "vite": "latest",
     "vite-plugin-pwa": "latest",
-    "vitest": "latest"
+    "vitest": "latest",
+    "workbox-window": "7.4.1"
   }
 }

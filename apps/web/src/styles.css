@@ -208,6 +208,27 @@ textarea:focus {
   background: #def1e2;
   color: #175e2c;
 }
+.install-app-button {
+  margin-top: 14px;
+}
+.pwa-update-notice {
+  position: fixed;
+  z-index: 1000;
+  top: max(12px, env(safe-area-inset-top));
+  left: 50%;
+  width: min(92vw, 520px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  transform: translateX(-50%);
+  border: 1px solid #c98a47;
+  border-radius: 14px;
+  padding: 12px 14px;
+  color: #17231d;
+  background: #fffdf8;
+  box-shadow: 0 14px 36px #17231d33;
+}
 .app-shell {
   min-height: 100vh;
   padding-bottom: 84px;
