@@ -18,24 +18,28 @@ export const roleCodes = [
 ] as const;
 export type RoleCode = (typeof roleCodes)[number];
 
+export const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(50)
+  .regex(
+    /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/,
+    "Numele de utilizator poate conține doar litere mici, cifre și separatorii . _ -.",
+  );
+
+export const pinSchema = z.string().regex(/^\d{4}$/, "PIN-ul trebuie să conțină exact 4 cifre.");
+
 export const adminCreateUserSchema = z
   .object({
     active: z.boolean().default(true),
     displayName: z.string().trim().min(3).max(120),
     email: z.string().trim().email().max(200).optional(),
-    employeeCode: z.string().trim().min(3).max(80).optional(),
+    employeeCode: usernameSchema,
     locationIds: z.array(z.string().uuid()).min(1),
     roles: z.array(z.enum(roleCodes)).min(1),
-    secret: z.string().min(4).max(100),
-  })
-  .superRefine((value, context) => {
-    if (!value.email && !value.employeeCode) {
-      context.addIssue({
-        code: "custom",
-        message: "E-mailul sau codul de angajat este obligatoriu.",
-        path: ["email"],
-      });
-    }
+    secret: pinSchema,
   });
 export type AdminCreateUserInput = z.infer<typeof adminCreateUserSchema>;
 
@@ -44,10 +48,10 @@ export const adminUpdateUserSchema = z
     active: z.boolean(),
     displayName: z.string().trim().min(3).max(120),
     email: z.string().trim().email().max(200).nullable().optional(),
-    employeeCode: z.string().trim().min(3).max(80).nullable().optional(),
+    employeeCode: usernameSchema.nullable().optional(),
     locationIds: z.array(z.string().uuid()).min(1),
     roles: z.array(z.enum(roleCodes)).min(1),
-    secret: z.string().min(4).max(100).optional(),
+    secret: pinSchema.optional(),
   })
   .superRefine((value, context) => {
     if (!value.email && !value.employeeCode) {

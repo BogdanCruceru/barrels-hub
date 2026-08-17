@@ -1,11 +1,12 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
-import type {
-  AdminCreateUserInput,
-  AdminUpdateUserInput,
-  AdminUserDto,
-  AuthPrincipal,
-  DirectoryUserDto,
-  RoleCode,
+import {
+  pinSchema,
+  type AdminCreateUserInput,
+  type AdminUpdateUserInput,
+  type AdminUserDto,
+  type AuthPrincipal,
+  type DirectoryUserDto,
+  type RoleCode,
 } from "@barrels/contracts";
 import { ConflictException, Injectable, OnModuleInit, Optional } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
@@ -17,8 +18,10 @@ interface UserRecord {
   displayName: string;
   email?: string;
   employeeCode?: string;
+  failedLoginAttempts: number;
   id: string;
   locationIds: string[];
+  lockedUntil?: string;
   roles: RoleCode[];
   secretHash: string;
   updatedAt: string;
@@ -30,8 +33,10 @@ interface UserRow extends QueryResultRow {
   display_name: string;
   email: string | null;
   employee_code: string | null;
+  failed_login_attempts: number;
   id: string;
   location_ids: string[];
+  locked_until: Date | string | null;
   roles: RoleCode[];
   secret_hash: string;
   updated_at: Date | string;
@@ -49,6 +54,8 @@ function verifySecret(secret: string, stored: string): boolean {
   const expected = Buffer.from(expectedHex, "hex");
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
+
+const dummySecretHash = hashSecret(randomBytes(32).toString("hex"));
 
 function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : value;
@@ -100,6 +107,10 @@ export class IdentityService implements OnModuleInit {
     secret: string,
   ): Promise<AuthPrincipal | null> {
     const normalized = identifier.trim().toLowerCase();
+    if (method === "PIN" && !pinSchema.safeParse(secret).success) {
+      verifySecret(secret, dummySecretHash);
+      return null;
+    }
     const user = this.database?.enabled
       ? await this.findDatabaseUserByIdentifier(normalized, method)
       : this.users.find((candidate) =>
@@ -108,7 +119,22 @@ export class IdentityService implements OnModuleInit {
             : candidate.employeeCode === normalized,
         );
 
-    if (!user?.active || !verifySecret(secret, user.secretHash)) return null;
+    if (!user) {
+      verifySecret(secret, dummySecretHash);
+      return null;
+    }
+
+    const now = new Date();
+    if (user.lockedUntil && new Date(user.lockedUntil).getTime() > now.getTime()) return null;
+
+    const secretMatches = verifySecret(secret, user.secretHash);
+    if (!user.active) return null;
+    if (!secretMatches) {
+      await this.recordFailedLogin(user, now);
+      return null;
+    }
+
+    await this.clearLoginLock(user.id);
 
     return {
       displayName: user.displayName,
@@ -165,6 +191,7 @@ export class IdentityService implements OnModuleInit {
       displayName: input.displayName.trim(),
       email: normalizeOptional(input.email),
       employeeCode: normalizeOptional(input.employeeCode),
+      failedLoginAttempts: 0,
       id: randomUUID(),
       locationIds: [...new Set(input.locationIds)],
       roles: [...new Set(input.roles)],
@@ -198,7 +225,7 @@ export class IdentityService implements OnModuleInit {
         return this.toAdminUser(this.fromRow(saved));
       } catch (error) {
         if (isUniqueViolation(error)) {
-          throw new ConflictException("E-mailul sau codul de angajat este deja folosit.");
+          throw new ConflictException("E-mailul sau numele de utilizator este deja folosit.");
         }
         throw error;
       }
@@ -221,7 +248,9 @@ export class IdentityService implements OnModuleInit {
       displayName: input.displayName.trim(),
       email: normalizeOptional(input.email),
       employeeCode: normalizeOptional(input.employeeCode),
+      failedLoginAttempts: input.secret ? 0 : current.failedLoginAttempts,
       locationIds: [...new Set(input.locationIds)],
+      lockedUntil: input.secret ? undefined : current.lockedUntil,
       roles: [...new Set(input.roles)],
       secretHash: input.secret ? hashSecret(input.secret) : current.secretHash,
       updatedAt: new Date().toISOString(),
@@ -232,7 +261,8 @@ export class IdentityService implements OnModuleInit {
         const result = await this.database.query<UserRow>(
           `UPDATE users
            SET display_name = $2, email = $3, employee_code = $4, secret_hash = $5,
-               active = $6, roles = $7::jsonb, location_ids = $8::jsonb, updated_at = $9
+               active = $6, roles = $7::jsonb, location_ids = $8::jsonb, updated_at = $9,
+               failed_login_attempts = $10, locked_until = $11
            WHERE id = $1
            RETURNING *`,
           [
@@ -245,13 +275,15 @@ export class IdentityService implements OnModuleInit {
             JSON.stringify(updated.roles),
             JSON.stringify(updated.locationIds),
             updated.updatedAt,
+            updated.failedLoginAttempts,
+            updated.lockedUntil ?? null,
           ],
         );
         const saved = result.rows[0];
         return saved ? this.toAdminUser(this.fromRow(saved)) : undefined;
       } catch (error) {
         if (isUniqueViolation(error)) {
-          throw new ConflictException("E-mailul sau codul de angajat este deja folosit.");
+          throw new ConflictException("E-mailul sau numele de utilizator este deja folosit.");
         }
         throw error;
       }
@@ -283,6 +315,56 @@ export class IdentityService implements OnModuleInit {
     return row ? this.fromRow(row) : undefined;
   }
 
+  private async recordFailedLogin(user: UserRecord, now: Date): Promise<void> {
+    const lockUntil = new Date(now.getTime() + 10 * 60 * 1000).toISOString();
+    if (this.database?.enabled) {
+      await this.database.query(
+        `UPDATE users
+         SET failed_login_attempts =
+               CASE
+                 WHEN locked_until IS NOT NULL AND locked_until <= $2 THEN 1
+                 ELSE failed_login_attempts + 1
+               END,
+             locked_until =
+               CASE
+                 WHEN (
+                   CASE
+                     WHEN locked_until IS NOT NULL AND locked_until <= $2 THEN 1
+                     ELSE failed_login_attempts + 1
+                   END
+                 ) >= 5 THEN $3
+                 WHEN locked_until IS NOT NULL AND locked_until <= $2 THEN NULL
+                 ELSE locked_until
+               END
+         WHERE id = $1`,
+        [user.id, now.toISOString(), lockUntil],
+      );
+      return;
+    }
+
+    const expired = Boolean(user.lockedUntil && new Date(user.lockedUntil).getTime() <= now.getTime());
+    user.failedLoginAttempts = expired ? 1 : user.failedLoginAttempts + 1;
+    user.lockedUntil = user.failedLoginAttempts >= 5 ? lockUntil : undefined;
+  }
+
+  private async clearLoginLock(userId: string): Promise<void> {
+    if (this.database?.enabled) {
+      await this.database.query(
+        `UPDATE users
+         SET failed_login_attempts = 0, locked_until = NULL
+         WHERE id = $1 AND (failed_login_attempts <> 0 OR locked_until IS NOT NULL)`,
+        [userId],
+      );
+      return;
+    }
+
+    const user = this.users.find((candidate) => candidate.id === userId);
+    if (user) {
+      user.failedLoginAttempts = 0;
+      user.lockedUntil = undefined;
+    }
+  }
+
   private async findDatabaseUserById(userId: string): Promise<UserRecord | undefined> {
     const result = await this.database?.query<UserRow>("SELECT * FROM users WHERE id = $1", [
       userId,
@@ -303,8 +385,10 @@ export class IdentityService implements OnModuleInit {
       displayName: row.display_name,
       email: row.email ?? undefined,
       employeeCode: row.employee_code ?? undefined,
+      failedLoginAttempts: row.failed_login_attempts,
       id: row.id,
       locationIds: [...row.location_ids],
+      lockedUntil: row.locked_until ? iso(row.locked_until) : undefined,
       roles: [...row.roles],
       secretHash: row.secret_hash,
       updatedAt: iso(row.updated_at),
@@ -342,7 +426,7 @@ export class IdentityService implements OnModuleInit {
           (user.employeeCode && candidate.employeeCode === user.employeeCode)),
     );
     if (duplicate) {
-      throw new ConflictException("E-mailul sau codul de angajat este deja folosit.");
+      throw new ConflictException("E-mailul sau numele de utilizator este deja folosit.");
     }
   }
 
@@ -354,6 +438,7 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Bogdan Cruceru",
         email: "bogdan@barrels.local",
+        failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
         locationIds: [
           "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
@@ -369,6 +454,7 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Staff Barrels Pub",
         employeeCode: "staff.pub",
+        failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
         locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
         roles: ["STAFF"],
@@ -380,6 +466,7 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Manager Barrels Pub",
         email: "manager.pub@barrels.local",
+        failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
         locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
         roles: ["LOCATION_MANAGER"],
@@ -391,6 +478,7 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Manager Restaurant Nava",
         email: "manager.nava@barrels.local",
+        failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104",
         locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a02"],
         roles: ["LOCATION_MANAGER"],
@@ -402,6 +490,7 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Division Manager Pilot",
         email: "division@barrels.local",
+        failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4105",
         locationIds: [
           "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
@@ -418,6 +507,7 @@ export class IdentityService implements OnModuleInit {
         displayName: "Tehnic Barrels Pub",
         email: "tehnic.pub@barrels.local",
         employeeCode: "tehnic.pub",
+        failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106",
         locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
         roles: ["TECHNICAL"],

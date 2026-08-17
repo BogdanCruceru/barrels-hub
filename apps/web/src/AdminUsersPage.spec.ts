@@ -1,8 +1,11 @@
 import type { AdminUserDto } from "@barrels/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  adminUserFieldCopy,
+  adminUserPinInputType,
   buildAdminUserCardPresentation,
   buildAdminUserRows,
+  formFromUser,
   replaceAdminUserInPlace,
 } from "./AdminUsersPage";
 
@@ -118,5 +121,28 @@ describe("AdminUsersPage card presentation", () => {
         roles: ["DIVISION_MANAGER", "ACCOUNTING"],
       }).roleText,
     ).toBe("Division Manager · Contabilitate");
+  });
+});
+
+describe("AdminUsersPage username and PIN editor", () => {
+  it("uses Nume utilizator instead of Cod angajat", () => {
+    expect(adminUserFieldCopy.usernameLabel).toBe("Nume utilizator");
+    expect(Object.values(adminUserFieldCopy)).not.toContain("Cod angajat");
+  });
+
+  it("masks the new PIN by default and supports Show/Hide", () => {
+    expect(adminUserPinInputType(false)).toBe("password");
+    expect(adminUserPinInputType(true)).toBe("text");
+  });
+
+  it("does not load the current credential into the inline editor", () => {
+    expect(formFromUser(users[0]!).secret).toBe("");
+  });
+
+  it("explains PIN preservation and the future contact-only email", () => {
+    expect(adminUserFieldCopy.pinHelp).toBe("Lasă gol pentru a păstra PIN-ul actual.");
+    expect(adminUserFieldCopy.emailHelp).toBe(
+      "Nu este folosită pentru autentificare în noul sistem.",
+    );
   });
 });

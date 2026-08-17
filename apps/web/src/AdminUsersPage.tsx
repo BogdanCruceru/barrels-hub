@@ -1,4 +1,5 @@
 import {
+  usernameSchema,
   type AdminCreateUserInput,
   type AdminUpdateUserInput,
   type AdminUserDto,
@@ -42,7 +43,7 @@ const roleCodes: readonly RoleCode[] = [
   "EXTERNAL_PARTNER",
 ];
 
-interface UserFormState {
+export interface UserFormState {
   active: boolean;
   displayName: string;
   email: string;
@@ -62,7 +63,7 @@ const emptyForm: UserFormState = {
   secret: "",
 };
 
-function formFromUser(user: AdminUserDto): UserFormState {
+export function formFromUser(user: AdminUserDto): UserFormState {
   return {
     active: user.active,
     displayName: user.displayName,
@@ -87,6 +88,16 @@ export interface AdminUserCardPresentation {
   actions: readonly ["EDIT_ACCESS"];
   displayName: string;
   roleText: string;
+}
+
+export const adminUserFieldCopy = {
+  emailHelp: "Nu este folosită pentru autentificare în noul sistem.",
+  pinHelp: "Lasă gol pentru a păstra PIN-ul actual.",
+  usernameLabel: "Nume utilizator",
+} as const;
+
+export function adminUserPinInputType(visible: boolean): "password" | "text" {
+  return visible ? "text" : "password";
 }
 
 export function buildAdminUserCardPresentation(
@@ -121,6 +132,7 @@ export function AdminUsersPage(): React.JSX.Element {
   const [form, setForm] = useState<UserFormState>(emptyForm);
   const [formOpen, setFormOpen] = useState(false);
   const [pending, setPending] = useState(false);
+  const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -141,6 +153,7 @@ export function AdminUsersPage(): React.JSX.Element {
     setForm(emptyForm);
     setError("");
     setSuccess("");
+    setShowPin(false);
     setFormOpen(true);
   }
 
@@ -149,12 +162,14 @@ export function AdminUsersPage(): React.JSX.Element {
     setForm(formFromUser(user));
     setError("");
     setSuccess("");
+    setShowPin(false);
     setFormOpen(true);
   }
 
   function closeForm(): void {
     setEditing(null);
     setForm(emptyForm);
+    setShowPin(false);
     setFormOpen(false);
   }
 
@@ -196,11 +211,16 @@ export function AdminUsersPage(): React.JSX.Element {
         };
         saved = await updateAdminUser(auth.token, editing.id, input);
       } else {
+        const parsedUsername = usernameSchema.safeParse(form.employeeCode);
+        if (!parsedUsername.success) {
+          setError(parsedUsername.error.issues[0]?.message ?? "Numele de utilizator este invalid.");
+          return;
+        }
         const input: AdminCreateUserInput = {
           active: form.active,
           displayName: form.displayName,
           email: optional(form.email),
-          employeeCode: optional(form.employeeCode),
+          employeeCode: parsedUsername.data,
           locationIds: form.locationIds,
           roles: form.roles,
           secret: form.secret,
@@ -252,7 +272,49 @@ export function AdminUsersPage(): React.JSX.Element {
           />
         </label>
         <label>
-          Adresă de e-mail
+          {adminUserFieldCopy.usernameLabel}
+          <input
+            autoComplete="off"
+            maxLength={50}
+            name="admin-user-employee-code"
+            pattern="[a-z0-9]+(?:[._-][a-z0-9]+)*"
+            required={!editing}
+            value={form.employeeCode}
+            onBlur={() => setForm((current) => ({
+              ...current,
+              employeeCode: current.employeeCode.trim(),
+            }))}
+            onChange={(event) =>
+              setForm({ ...form, employeeCode: event.target.value.toLowerCase() })
+            }
+          />
+        </label>
+        <label>
+          PIN nou
+          <span className="input-with-action">
+            <input
+              autoComplete="new-password"
+              inputMode="numeric"
+              maxLength={4}
+              name="admin-user-new-secret"
+              pattern="[0-9]{4}"
+              required={!editing}
+              type={adminUserPinInputType(showPin)}
+              value={form.secret}
+              onChange={(event) => setForm({ ...form, secret: event.target.value })}
+            />
+            <button
+              className="secondary compact"
+              onClick={() => setShowPin((current) => !current)}
+              type="button"
+            >
+              {showPin ? "Ascunde" : "Afișează"}
+            </button>
+          </span>
+          {editing ? <small>{adminUserFieldCopy.pinHelp}</small> : null}
+        </label>
+        <label>
+          Adresă email
           <input
             autoComplete="off"
             name="admin-user-email"
@@ -260,27 +322,7 @@ export function AdminUsersPage(): React.JSX.Element {
             value={form.email}
             onChange={(event) => setForm({ ...form, email: event.target.value })}
           />
-        </label>
-        <label>
-          Cod angajat
-          <input
-            autoComplete="off"
-            name="admin-user-employee-code"
-            value={form.employeeCode}
-            onChange={(event) => setForm({ ...form, employeeCode: event.target.value })}
-          />
-        </label>
-        <label>
-          {editing ? "Parolă/PIN nou (opțional)" : "Parolă sau PIN inițial"}
-          <input
-            autoComplete="new-password"
-            minLength={4}
-            name="admin-user-new-secret"
-            required={!editing}
-            type="password"
-            value={form.secret}
-            onChange={(event) => setForm({ ...form, secret: event.target.value })}
-          />
+          <small>{adminUserFieldCopy.emailHelp}</small>
         </label>
       </div>
 

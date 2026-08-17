@@ -119,4 +119,222 @@ describe("AdminUsersService", () => {
 
     expect(await identity.authenticate("tehnic.temporar", "PIN", "9517")).toBeNull();
   });
+
+  it("normalizes a valid username with trim and lowercase", async () => {
+    const { service } = createService();
+
+    const created = await service.create(
+      {
+        active: true,
+        displayName: "Staff Username",
+        employeeCode: "  Staff.Valid-1  ",
+        locationIds: [barrelsPub],
+        roles: ["STAFF"],
+        secret: "4826",
+      },
+      executive,
+    );
+
+    expect(created.employeeCode).toBe("staff.valid-1");
+  });
+
+  it("rejects a duplicate username with different capitalization", async () => {
+    const { service } = createService();
+    const input = {
+      active: true,
+      displayName: "Primul utilizator",
+      employeeCode: "unique.user",
+      locationIds: [barrelsPub],
+      roles: ["STAFF"],
+      secret: "4826",
+    };
+    await service.create(input, executive);
+
+    await expect(
+      service.create(
+        { ...input, displayName: "Al doilea utilizator", employeeCode: "UNIQUE.USER" },
+        executive,
+      ),
+    ).rejects.toThrow("numele de utilizator este deja folosit");
+  });
+
+  it("rejects a username containing spaces", async () => {
+    const { service } = createService();
+
+    await expect(
+      service.create(
+        {
+          active: true,
+          displayName: "Username invalid",
+          employeeCode: "staff invalid",
+          locationIds: [barrelsPub],
+          roles: ["STAFF"],
+          secret: "4826",
+        },
+        executive,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it.each(["123", "12345", "12a4"])("rejects invalid new-account PIN %s", async (secret) => {
+    const { service } = createService();
+
+    await expect(
+      service.create(
+        {
+          active: true,
+          displayName: "PIN invalid",
+          employeeCode: `pin.invalid.${secret}`,
+          locationIds: [barrelsPub],
+          roles: ["STAFF"],
+          secret,
+        },
+        executive,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("requires a four-digit PIN when creating a user", async () => {
+    const { service } = createService();
+
+    await expect(
+      service.create(
+        {
+          active: true,
+          displayName: "Fără PIN",
+          employeeCode: "fara.pin",
+          locationIds: [barrelsPub],
+          roles: ["STAFF"],
+        },
+        executive,
+      ),
+    ).rejects.toThrow();
+  });
+
+  it("preserves the current hash when PIN is omitted and replaces it on reset", async () => {
+    const { identity, service } = createService();
+    const created = await service.create(
+      {
+        active: true,
+        displayName: "Reset PIN",
+        employeeCode: "reset.pin",
+        locationIds: [barrelsPub],
+        roles: ["STAFF"],
+        secret: "4826",
+      },
+      executive,
+    );
+
+    const unchanged = await service.update(
+      created.id,
+      {
+        active: true,
+        displayName: "Reset PIN actualizat",
+        employeeCode: created.employeeCode,
+        locationIds: created.locationIds,
+        roles: created.roles,
+      },
+      executive,
+    );
+    expect(await identity.authenticate("reset.pin", "PIN", "4826")).not.toBeNull();
+
+    const reset = await service.update(
+      created.id,
+      {
+        active: true,
+        displayName: unchanged.displayName,
+        employeeCode: unchanged.employeeCode,
+        locationIds: unchanged.locationIds,
+        roles: unchanged.roles,
+        secret: "5937",
+      },
+      executive,
+    );
+
+    expect(await identity.authenticate("reset.pin", "PIN", "4826")).toBeNull();
+    expect(await identity.authenticate("reset.pin", "PIN", "5937")).not.toBeNull();
+    expect(reset).not.toHaveProperty("secret");
+    expect(reset).not.toHaveProperty("secretHash");
+  });
+
+  it("unlocks an account when the administrator resets its PIN", async () => {
+    const { identity, service } = createService();
+    const created = await service.create(
+      {
+        active: true,
+        displayName: "Cont blocat",
+        employeeCode: "cont.blocat",
+        locationIds: [barrelsPub],
+        roles: ["STAFF"],
+        secret: "4826",
+      },
+      executive,
+    );
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      expect(await identity.authenticate("cont.blocat", "PIN", "0000")).toBeNull();
+    }
+    expect(await identity.authenticate("cont.blocat", "PIN", "4826")).toBeNull();
+
+    await service.update(
+      created.id,
+      {
+        active: true,
+        displayName: created.displayName,
+        employeeCode: created.employeeCode,
+        locationIds: created.locationIds,
+        roles: created.roles,
+        secret: "5937",
+      },
+      executive,
+    );
+
+    expect(await identity.authenticate("cont.blocat", "PIN", "5937")).not.toBeNull();
+  });
+
+  it("replaces a legacy email password with one shared PIN credential", async () => {
+    const { identity, service } = createService();
+    const created = await identity.createUser({
+      active: true,
+      displayName: "Manager în tranziție",
+      email: "manager.transition@example.test",
+      employeeCode: "manager.transition",
+      locationIds: [barrelsPub],
+      roles: ["DIVISION_MANAGER"],
+      secret: "legacy-test-password",
+    });
+
+    expect(
+      await identity.authenticate(
+        "manager.transition@example.test",
+        "EMAIL",
+        "legacy-test-password",
+      ),
+    ).not.toBeNull();
+
+    await service.update(
+      created.id,
+      {
+        active: true,
+        displayName: created.displayName,
+        email: created.email,
+        employeeCode: created.employeeCode,
+        locationIds: created.locationIds,
+        roles: created.roles,
+        secret: "5937",
+      },
+      executive,
+    );
+
+    expect(
+      await identity.authenticate(
+        "manager.transition@example.test",
+        "EMAIL",
+        "legacy-test-password",
+      ),
+    ).toBeNull();
+    expect(await identity.authenticate("manager.transition", "PIN", "5937")).not.toBeNull();
+    expect(
+      await identity.authenticate("manager.transition@example.test", "EMAIL", "5937"),
+    ).not.toBeNull();
+  });
 });

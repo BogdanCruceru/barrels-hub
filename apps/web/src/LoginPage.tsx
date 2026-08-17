@@ -2,11 +2,13 @@ import { type FormEvent, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "./auth";
 
+export const emptyLoginCredentials = { identifier: "", secret: "" } as const;
+
 export function LoginPage(): React.JSX.Element {
   const auth = useAuth();
   const [method, setMethod] = useState<"EMAIL" | "PIN">("PIN");
-  const [identifier, setIdentifier] = useState("staff.pub");
-  const [secret, setSecret] = useState("2468");
+  const [identifier, setIdentifier] = useState<string>(emptyLoginCredentials.identifier);
+  const [secret, setSecret] = useState<string>(emptyLoginCredentials.secret);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -28,8 +30,8 @@ export function LoginPage(): React.JSX.Element {
 
   function selectMethod(next: "EMAIL" | "PIN"): void {
     setMethod(next);
-    setIdentifier(next === "PIN" ? "staff.pub" : "bogdan@barrels.local");
-    setSecret(next === "PIN" ? "2468" : "BarrelsDemo2026!");
+    setIdentifier("");
+    setSecret("");
   }
 
   return (
@@ -51,7 +53,7 @@ export function LoginPage(): React.JSX.Element {
               onClick={() => selectMethod("PIN")}
               type="button"
             >
-              Cod angajat + PIN
+              Nume utilizator + PIN
             </button>
             <button
               className={method === "EMAIL" ? "active" : ""}
@@ -64,7 +66,7 @@ export function LoginPage(): React.JSX.Element {
 
           <form onSubmit={(event) => void submit(event)}>
             <label>
-              {method === "PIN" ? "Cod angajat" : "Adresă de e-mail"}
+              {method === "PIN" ? "Nume utilizator" : "Adresă de e-mail"}
               <input onChange={(event) => setIdentifier(event.target.value)} value={identifier} />
             </label>
             <label>
@@ -80,7 +82,6 @@ export function LoginPage(): React.JSX.Element {
               {pending ? "Se verifică…" : "Intră în aplicație"}
             </button>
           </form>
-          <p className="demo-note">Conturile și parolele sunt exclusiv date demo locale.</p>
         </div>
       </section>
     </main>

@@ -111,6 +111,15 @@ const schemaMigration = `
 
   INSERT INTO schema_migrations (version) VALUES (4)
   ON CONFLICT (version) DO NOTHING;
+
+  ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS failed_login_attempts integer NOT NULL DEFAULT 0;
+
+  ALTER TABLE users
+    ADD COLUMN IF NOT EXISTS locked_until timestamptz NULL;
+
+  INSERT INTO schema_migrations (version) VALUES (5)
+  ON CONFLICT (version) DO NOTHING;
 `;
 
 @Injectable()
@@ -153,7 +162,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     if (this.pglite) await this.pglite.exec(schemaMigration);
     else await this.pool?.query(schemaMigration);
-    this.logger.log(`${this.storage} conectat; schema v2 este pregatita.`);
+    this.logger.log(`${this.storage} conectat; schema v5 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
