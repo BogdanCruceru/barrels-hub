@@ -4,11 +4,7 @@ import { BrowserRouter } from "react-router-dom";
 import { registerSW } from "virtual:pwa-register";
 import { App } from "./App";
 import { AuthProvider } from "./auth";
-import {
-  PwaUpdateNotice,
-  pwaUpdateAvailableEvent,
-  type PwaUpdateAvailableDetail,
-} from "./pwa";
+import { PwaUpdateNotice, setPwaUpdateAvailable } from "./pwa";
 import "./styles.css";
 
 const root = document.getElementById("root");
@@ -16,9 +12,9 @@ if (!root) throw new Error("Elementul root nu există.");
 
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
+    <PwaUpdateNotice />
     <BrowserRouter>
       <AuthProvider>
-        <PwaUpdateNotice />
         <App />
       </AuthProvider>
     </BrowserRouter>
@@ -28,10 +24,6 @@ ReactDOM.createRoot(root).render(
 const updateServiceWorker = registerSW({
   immediate: true,
   onNeedRefresh() {
-    window.dispatchEvent(
-      new CustomEvent<PwaUpdateAvailableDetail>(pwaUpdateAvailableEvent, {
-        detail: { applyUpdate: () => updateServiceWorker(true) },
-      }),
-    );
+    setPwaUpdateAvailable(() => updateServiceWorker(true));
   },
 });

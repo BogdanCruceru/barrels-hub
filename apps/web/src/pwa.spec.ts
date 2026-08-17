@@ -1,8 +1,22 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { pwaManifest } from "./pwa-manifest";
-import { isStandaloneMode, shouldShowInstallButton } from "./pwa";
+import {
+  clearPwaUpdateAvailable,
+  getPwaUpdateAvailable,
+  isStandaloneMode,
+  PwaUpdateNotice,
+  setPwaUpdateAvailable,
+  shouldShowInstallButton,
+} from "./pwa";
+
+const mainPath = fileURLToPath(new URL("./main.tsx", import.meta.url));
+const pwaPath = fileURLToPath(new URL("./pwa.tsx", import.meta.url));
+
+afterEach(() => clearPwaUpdateAvailable());
 
 function pngDimensions(relativePath: string): { height: number; width: number } {
   const path = fileURLToPath(new URL(`../public/${relativePath}`, import.meta.url));
@@ -54,11 +68,47 @@ describe("PWA install visibility", () => {
   });
 });
 
+describe("global PWA update prompt", () => {
+  it.each(["authenticated routes", "the login page", "an invalid or expired session"])(
+    "is mounted independently of auth for %s",
+    () => {
+      const main = readFileSync(mainPath, "utf8");
+      const noticePosition = main.indexOf("<PwaUpdateNotice />");
+      const authPosition = main.indexOf("<AuthProvider>");
+
+      expect(noticePosition).toBeGreaterThan(-1);
+      expect(authPosition).toBeGreaterThan(-1);
+      expect(noticePosition).toBeLessThan(authPosition);
+    },
+  );
+
+  it("retains an available update until the global notice can render", () => {
+    const applyUpdate = vi.fn(async () => undefined);
+    setPwaUpdateAvailable(applyUpdate);
+
+    const html = renderToStaticMarkup(createElement(PwaUpdateNotice));
+
+    expect(getPwaUpdateAvailable()).toBe(applyUpdate);
+    expect(html).toContain("Este disponibilă o versiune nouă a aplicației.");
+    expect(html).toContain("Actualizează");
+    expect(applyUpdate).not.toHaveBeenCalled();
+  });
+
+  it("registers the service worker once and applies updates only through confirmation", () => {
+    const main = readFileSync(mainPath, "utf8");
+    const pwa = readFileSync(pwaPath, "utf8");
+
+    expect(main.match(/registerSW\(/g)).toHaveLength(1);
+    expect(main).toContain("setPwaUpdateAvailable(() => updateServiceWorker(true))");
+    expect(main).not.toContain("location.reload");
+    expect(pwa).toContain('onClick={() => void update()}');
+  });
+});
+
 describe("PWA service worker safety", () => {
   it("uses injectManifest with prompt-based updates and no API runtime cache", () => {
     const configPath = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
     const workerPath = fileURLToPath(new URL("./sw.ts", import.meta.url));
-    const mainPath = fileURLToPath(new URL("./main.tsx", import.meta.url));
     const config = readFileSync(configPath, "utf8");
     const worker = readFileSync(workerPath, "utf8");
     const main = readFileSync(mainPath, "utf8");

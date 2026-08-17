@@ -1,14 +1,32 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 }
 
-export const pwaUpdateAvailableEvent = "barrels:pwa-update-available";
+type PwaUpdateAction = () => Promise<void>;
 
-export interface PwaUpdateAvailableDetail {
-  applyUpdate(): Promise<void>;
+let availablePwaUpdate: PwaUpdateAction | null = null;
+const pwaUpdateListeners = new Set<() => void>();
+
+export function getPwaUpdateAvailable(): PwaUpdateAction | null {
+  return availablePwaUpdate;
+}
+
+export function setPwaUpdateAvailable(applyUpdate: PwaUpdateAction): void {
+  availablePwaUpdate = applyUpdate;
+  for (const listener of pwaUpdateListeners) listener();
+}
+
+export function clearPwaUpdateAvailable(): void {
+  availablePwaUpdate = null;
+  for (const listener of pwaUpdateListeners) listener();
+}
+
+function subscribeToPwaUpdate(listener: () => void): () => void {
+  pwaUpdateListeners.add(listener);
+  return () => pwaUpdateListeners.delete(listener);
 }
 
 export function isStandaloneMode(
@@ -71,17 +89,12 @@ export function InstallAppButton(): React.JSX.Element | null {
 }
 
 export function PwaUpdateNotice(): React.JSX.Element | null {
-  const [applyUpdate, setApplyUpdate] = useState<(() => Promise<void>) | null>(null);
+  const applyUpdate = useSyncExternalStore(
+    subscribeToPwaUpdate,
+    getPwaUpdateAvailable,
+    getPwaUpdateAvailable,
+  );
   const [pending, setPending] = useState(false);
-
-  useEffect(() => {
-    const showUpdate = (event: Event): void => {
-      const detail = (event as CustomEvent<PwaUpdateAvailableDetail>).detail;
-      setApplyUpdate(() => detail.applyUpdate);
-    };
-    window.addEventListener(pwaUpdateAvailableEvent, showUpdate);
-    return () => window.removeEventListener(pwaUpdateAvailableEvent, showUpdate);
-  }, []);
 
   if (!applyUpdate) return null;
 
@@ -93,12 +106,12 @@ export function PwaUpdateNotice(): React.JSX.Element | null {
 
   return (
     <aside className="pwa-update-notice" aria-live="polite">
-      <span>Este disponibilă o versiune nouă.</span>
+      <span>Este disponibilă o versiune nouă a aplicației.</span>
       <div className="action-row">
         <button className="primary compact" disabled={pending} onClick={() => void update()} type="button">
           Actualizează
         </button>
-        <button className="secondary compact" disabled={pending} onClick={() => setApplyUpdate(null)} type="button">
+        <button className="secondary compact" disabled={pending} onClick={clearPwaUpdateAvailable} type="button">
           Mai târziu
         </button>
       </div>
