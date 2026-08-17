@@ -1,5 +1,10 @@
+import { createElement } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { pushNotificationCopy } from "./PushNotificationsCard";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  PushNotificationEnrollmentView,
+  pushNotificationCopy,
+} from "./PushNotificationsCard";
 import {
   activatePushNotifications,
   deactivatePushNotifications,
@@ -70,7 +75,41 @@ beforeEach(() => {
   vi.restoreAllMocks();
 });
 
+function renderEnrollment(
+  state: "active" | "available" | "denied" | "disabled" | "loading" | "unsupported",
+) {
+  return renderToStaticMarkup(
+    createElement(PushNotificationEnrollmentView, {
+      error: "",
+      onActivate: () => undefined,
+      pending: false,
+      state,
+    }),
+  );
+}
+
 describe("push enrollment UX", () => {
+  it("renders only the activation action while enrollment is available", () => {
+    const markup = renderEnrollment("available");
+    expect(markup).toContain(pushNotificationCopy.activate);
+    expect(markup).toContain("<button");
+    expect(markup).not.toContain("<p");
+    expect(markup).not.toContain("Notificări pentru termene");
+    expect(markup).not.toContain("Notificări active pe acest dispozitiv");
+    expect(markup).not.toContain("Dezactivează notificările");
+  });
+
+  it("renders nothing after enrollment becomes active", () => {
+    expect(renderEnrollment("active")).toBe("");
+  });
+
+  it.each(["loading", "denied", "disabled", "unsupported"] as const)(
+    "renders no status card for %s state",
+    (state) => {
+      expect(renderEnrollment(state)).toBe("");
+    },
+  );
+
   it("does not request permission when the server feature is disabled", async () => {
     const context = setup();
     vi.mocked(context.api.configuration).mockResolvedValue({
