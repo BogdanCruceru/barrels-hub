@@ -307,6 +307,7 @@ export const managerNotificationTypes = [
 export type ManagerNotificationType = (typeof managerNotificationTypes)[number];
 
 export interface ManagerNotificationDto {
+  assigneeId?: string;
   assigneeName: string;
   createdAt: string;
   id: string;

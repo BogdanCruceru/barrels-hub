@@ -1,4 +1,5 @@
 import type {
+  AuthPrincipal,
   DirectoryUserDto,
   ManagerNotificationDto,
   WorkRequestDto,
@@ -49,17 +50,42 @@ const statusLabels: Record<WorkRequestStatus, string> = {
 interface ResolutionVerificationProps {
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
+  principal: AuthPrincipal;
   token: string;
 }
 
-function ResolutionVerification({
+export interface ResolutionVerificationPolicy {
+  canConfirmClose: boolean;
+  canReopen: boolean;
+  selfVerificationBlocked: boolean;
+}
+
+export function resolutionVerificationPolicy(
+  notification: ManagerNotificationDto,
+  principal: AuthPrincipal,
+): ResolutionVerificationPolicy {
+  const selfVerification = notification.assigneeId === principal.userId;
+  const executiveSelfClose =
+    selfVerification &&
+    principal.roles.includes("EXECUTIVE_MANAGER") &&
+    notification.taskStatus === "RESOLVED";
+  return {
+    canConfirmClose: !selfVerification || executiveSelfClose,
+    canReopen: !selfVerification,
+    selfVerificationBlocked: selfVerification && !executiveSelfClose,
+  };
+}
+
+export function ResolutionVerification({
   notification,
   onDecision,
+  principal,
   token,
 }: ResolutionVerificationProps): React.JSX.Element {
   const [reason, setReason] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const policy = resolutionVerificationPolicy(notification, principal);
 
   async function decide(action: "CONFIRM_CLOSE" | "REOPEN"): Promise<void> {
     setError("");
@@ -81,37 +107,52 @@ function ResolutionVerification({
 
   return (
     <div className="verification-panel">
-      <button
-        className="primary compact"
-        disabled={pending}
-        onClick={() => void decide("CONFIRM_CLOSE")}
-        type="button"
-      >
-        Confirmă și închide
-      </button>
-      <label>
-        Motivul redeschiderii
-        <textarea
-          onChange={(event) => setReason(event.target.value)}
-          placeholder="Explică ce nu a fost rezolvat"
-          rows={2}
-          value={reason}
-        />
-      </label>
-      <button
-        className="danger compact"
-        disabled={pending || !reason.trim()}
-        onClick={() => void decide("REOPEN")}
-        type="button"
-      >
-        Respinge și redeschide
-      </button>
+      {policy.canConfirmClose ? (
+        <button
+          className="primary compact"
+          disabled={pending}
+          onClick={() => void decide("CONFIRM_CLOSE")}
+          type="button"
+        >
+          Confirmă și închide
+        </button>
+      ) : null}
+      {policy.canReopen ? (
+        <>
+          <label>
+            Motivul redeschiderii
+            <textarea
+              onChange={(event) => setReason(event.target.value)}
+              placeholder="Explică ce nu a fost rezolvat"
+              rows={2}
+              value={reason}
+            />
+          </label>
+          <button
+            className="danger compact"
+            disabled={pending || !reason.trim()}
+            onClick={() => void decide("REOPEN")}
+            type="button"
+          >
+            Respinge și redeschide
+          </button>
+        </>
+      ) : null}
+      {policy.selfVerificationBlocked ? (
+        <p className="muted">Responsabilul nu își poate verifica propria rezolvare.</p>
+      ) : null}
       {error ? <p className="error">{error}</p> : null}
     </div>
   );
 }
 
-function ManagerNotifications({ token }: { token: string }): React.JSX.Element {
+function ManagerNotifications({
+  principal,
+  token,
+}: {
+  principal: AuthPrincipal;
+  token: string;
+}): React.JSX.Element {
   const navigate = useNavigate();
   const [notifications, setNotifications] = useState<ManagerNotificationDto[]>([]);
   const [error, setError] = useState("");
@@ -221,6 +262,7 @@ function ManagerNotifications({ token }: { token: string }): React.JSX.Element {
                 <ResolutionVerification
                   notification={notification}
                   onDecision={recordDecision}
+                  principal={principal}
                   token={token}
                 />
               ) : null}
@@ -476,7 +518,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       ) : null}
       {loading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
-      {inbox && auth.token ? <ManagerNotifications token={auth.token} /> : null}
+      {inbox && auth.token && auth.principal ? (
+        <ManagerNotifications principal={auth.principal} token={auth.token} />
+      ) : null}
       {inbox ? <h2 className="section-title">Atribuiri de decis</h2> : null}
       {!loading && !error && items.length === 0 ? (
         <div className="empty">

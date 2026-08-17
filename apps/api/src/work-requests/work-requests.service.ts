@@ -598,7 +598,14 @@ export class WorkRequestsService {
     if (!this.authorization.canReceiveTaskNotifications(principal, task.locationId)) {
       throw new ForbiddenException("Nu poți verifica acest task.");
     }
-    if (task.assigneeId === principal.userId) {
+    const decision: TaskVerificationInput = parsed.data;
+    const selfVerification = task.assigneeId === principal.userId;
+    const executiveSelfClose =
+      selfVerification &&
+      principal.roles.includes("EXECUTIVE_MANAGER") &&
+      task.status === "RESOLVED" &&
+      decision.action === "CONFIRM_CLOSE";
+    if (selfVerification && !executiveSelfClose) {
       throw new ForbiddenException("Responsabilul nu își poate verifica propria rezolvare.");
     }
     if (task.status !== "RESOLVED" || task.managerDecision === "CLOSED") {
@@ -607,7 +614,6 @@ export class WorkRequestsService {
 
     const request = await this.repository.findById(task.sourceRequestId);
     if (!request) throw new NotFoundException("Problema sursă nu a fost găsită.");
-    const decision: TaskVerificationInput = parsed.data;
     const now = new Date().toISOString();
     const reopened = decision.action === "REOPEN";
     let savedTask: TaskDto;
@@ -665,7 +671,14 @@ export class WorkRequestsService {
     await this.audit.record({
       action: eventType,
       actorId: principal.userId,
-      metadata: { reason: decision.reason },
+      metadata: {
+        assigneeId: task.assigneeId,
+        reason: decision.reason,
+        result: reopened ? "REOPENED" : "CLOSED",
+        selfVerified: selfVerification,
+        taskId: task.id,
+        verifierId: principal.userId,
+      },
       resourceId: task.id,
       resourceType: "task",
     });
@@ -823,6 +836,7 @@ export class WorkRequestsService {
     const readAt = notification.readAtByUserId[userId];
     const task = await this.repository.findTaskById(notification.taskId);
     return {
+      assigneeId: task?.assigneeId,
       assigneeName: notification.assigneeName,
       createdAt: notification.createdAt,
       id: notification.id,

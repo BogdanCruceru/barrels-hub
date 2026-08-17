@@ -143,6 +143,30 @@ async function createBlockedTask(service: WorkRequestsService, key: string) {
   return { request, task: blocked };
 }
 
+async function createResolvedTaskForAssignee(
+  service: WorkRequestsService,
+  assignee: AuthPrincipal,
+  key: string,
+) {
+  const request = await service.create(
+    directProblemInput(`Rezolvare proprie ${key}`, assignee.userId),
+    key,
+    executive,
+  );
+  const task = (await service.listTasks(assignee)).find(
+    (candidate) => candidate.sourceRequestId === request.id,
+  );
+  if (!task) throw new Error("Taskul de test lipsește.");
+  await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, assignee);
+  await service.transitionTask(task.id, { action: "START" }, assignee);
+  const resolved = await service.transitionTask(
+    task.id,
+    { action: "RESOLVE", note: "Intervenția a fost finalizată." },
+    assignee,
+  );
+  return { request, task: resolved };
+}
+
 async function setTaskDueAt(
   repository: WorkRequestsRepository,
   taskId: string,
@@ -1152,6 +1176,149 @@ describe("WorkRequestsService", () => {
       service.transitionTask(task.id, { action: "BLOCK" }, technical),
     ).rejects.toThrow("Bad Request");
     expect(await repository.findTaskById(task.id)).toMatchObject({ status: "ASSIGNED" });
+  });
+
+  it("allows an Executive Manager to confirm and close their own resolved task with audit", async () => {
+    const { audit, service } = createService();
+    const { request, task } = await createResolvedTaskForAssignee(
+      service,
+      executive,
+      "executive-self-close",
+    );
+    const notification = (await service.listManagerNotifications(executive)).find(
+      (candidate) => candidate.taskId === task.id,
+    );
+    expect(notification).toMatchObject({
+      assigneeId: executive.userId,
+      taskStatus: "RESOLVED",
+      type: "TASK_RESOLVED",
+    });
+
+    const closed = await service.verifyTaskResolution(
+      task.id,
+      { action: "CONFIRM_CLOSE", reason: "Rezolvarea proprie a fost verificată." },
+      executive,
+    );
+
+    expect(closed).toMatchObject({
+      assigneeId: executive.userId,
+      managerDecision: "CLOSED",
+      status: "RESOLVED",
+      verifiedById: executive.userId,
+    });
+    expect((await service.get(request.id, executive)).status).toBe("CLOSED");
+    const event = (await audit.list()).find(
+      (candidate) => candidate.action === "task.closed" && candidate.resourceId === task.id,
+    );
+    expect(event).toMatchObject({
+      actorId: executive.userId,
+      metadata: {
+        assigneeId: executive.userId,
+        result: "CLOSED",
+        selfVerified: true,
+        taskId: task.id,
+        verifierId: executive.userId,
+      },
+      resourceId: task.id,
+    });
+    expect(event?.occurredAt).toBeTruthy();
+  });
+
+  it("does not allow Staff to confirm their own resolved task", async () => {
+    const { service } = createService();
+    const { task } = await createResolvedTaskForAssignee(service, staff, "staff-self-close");
+
+    await expect(
+      service.verifyTaskResolution(task.id, { action: "CONFIRM_CLOSE" }, staff),
+    ).rejects.toThrow();
+  });
+
+  it("does not allow a Location Manager to confirm their own resolved task", async () => {
+    const { service } = createService();
+    const { task } = await createResolvedTaskForAssignee(
+      service,
+      locationManager,
+      "location-self-close",
+    );
+
+    await expect(
+      service.verifyTaskResolution(task.id, { action: "CONFIRM_CLOSE" }, locationManager),
+    ).rejects.toThrow("Responsabilul nu își poate verifica propria rezolvare.");
+  });
+
+  it("does not allow a Division Manager to confirm their own resolved task", async () => {
+    const { identity, service } = createService();
+    const user = await createAlternateAssignee(identity, { roles: ["DIVISION_MANAGER"] });
+    const selfVerifier: AuthPrincipal = {
+      displayName: user.displayName,
+      locationIds: user.locationIds,
+      roles: user.roles,
+      userId: user.id,
+    };
+    const { task } = await createResolvedTaskForAssignee(
+      service,
+      selfVerifier,
+      "division-self-close",
+    );
+
+    await expect(
+      service.verifyTaskResolution(task.id, { action: "CONFIRM_CLOSE" }, selfVerifier),
+    ).rejects.toThrow("Responsabilul nu își poate verifica propria rezolvare.");
+  });
+
+  it("does not allow Executive Manager self-confirmation before RESOLVED", async () => {
+    const { service } = createService();
+    const request = await service.create(
+      directProblemInput("Executiv încă activ", executive.userId),
+      "executive-not-resolved",
+      executive,
+    );
+    const task = (await service.listTasks(executive)).find(
+      (candidate) => candidate.sourceRequestId === request.id,
+    );
+    if (!task) throw new Error("Taskul de test lipsește.");
+
+    await expect(
+      service.verifyTaskResolution(task.id, { action: "CONFIRM_CLOSE" }, executive),
+    ).rejects.toThrow();
+  });
+
+  it("does not allow Executive Manager self-confirmation outside their locations", async () => {
+    const { service } = createService();
+    const { task } = await createResolvedTaskForAssignee(
+      service,
+      executive,
+      "executive-location-denied",
+    );
+    const restrictedExecutive: AuthPrincipal = {
+      ...executive,
+      locationIds: [restaurantNava],
+    };
+
+    await expect(
+      service.verifyTaskResolution(
+        task.id,
+        { action: "CONFIRM_CLOSE" },
+        restrictedExecutive,
+      ),
+    ).rejects.toThrow("Nu poți verifica acest task.");
+  });
+
+  it("does not allow an Executive Manager to reopen their own resolution", async () => {
+    const { service } = createService();
+    const { task } = await createResolvedTaskForAssignee(
+      service,
+      executive,
+      "executive-self-reopen",
+    );
+
+    await expect(
+      service.verifyTaskResolution(
+        task.id,
+        { action: "REOPEN", reason: "Încercare de redeschidere proprie." },
+        executive,
+      ),
+    ).rejects.toThrow("Responsabilul nu își poate verifica propria rezolvare.");
   });
 
   it("executes and closes a task after manager verification", async () => {
