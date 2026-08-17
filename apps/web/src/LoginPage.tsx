@@ -1,14 +1,79 @@
+import type { LoginInput } from "@barrels/contracts";
 import { type FormEvent, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "./auth";
 
-export const emptyLoginCredentials = { identifier: "", secret: "" } as const;
+export const emptyLoginCredentials: LoginInput = { pin: "", username: "" };
+
+export const loginFieldCopy = {
+  pinLabel: "PIN",
+  submitLabel: "Intră în aplicație",
+  usernameLabel: "Nume utilizator",
+} as const;
+
+export const loginPinConstraints = {
+  inputMode: "numeric",
+  maxLength: 4,
+  minLength: 4,
+  pattern: "[0-9]{4}",
+} as const;
+
+interface LoginFormProps {
+  error: string;
+  onPinChange(value: string): void;
+  onSubmit(event: FormEvent): void;
+  onUsernameChange(value: string): void;
+  pending: boolean;
+  pin: string;
+  username: string;
+}
+
+export function LoginForm({
+  error,
+  onPinChange,
+  onSubmit,
+  onUsernameChange,
+  pending,
+  pin,
+  username,
+}: LoginFormProps): React.JSX.Element {
+  return (
+    <form onSubmit={onSubmit}>
+      <label>
+        {loginFieldCopy.usernameLabel}
+        <input
+          autoComplete="username"
+          onChange={(event) => onUsernameChange(event.target.value)}
+          required
+          value={username}
+        />
+      </label>
+      <label>
+        {loginFieldCopy.pinLabel}
+        <input
+          autoComplete="current-password"
+          inputMode={loginPinConstraints.inputMode}
+          maxLength={loginPinConstraints.maxLength}
+          minLength={loginPinConstraints.minLength}
+          onChange={(event) => onPinChange(event.target.value)}
+          pattern={loginPinConstraints.pattern}
+          required
+          type="password"
+          value={pin}
+        />
+      </label>
+      {error ? <p className="error">{error}</p> : null}
+      <button className="primary" disabled={pending} type="submit">
+        {pending ? "Se verifică…" : loginFieldCopy.submitLabel}
+      </button>
+    </form>
+  );
+}
 
 export function LoginPage(): React.JSX.Element {
   const auth = useAuth();
-  const [method, setMethod] = useState<"EMAIL" | "PIN">("PIN");
-  const [identifier, setIdentifier] = useState<string>(emptyLoginCredentials.identifier);
-  const [secret, setSecret] = useState<string>(emptyLoginCredentials.secret);
+  const [username, setUsername] = useState(emptyLoginCredentials.username);
+  const [pin, setPin] = useState(emptyLoginCredentials.pin);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -20,18 +85,12 @@ export function LoginPage(): React.JSX.Element {
     setError("");
     setPending(true);
     try {
-      await auth.login({ identifier, method, secret });
+      await auth.login({ pin, username: username.trim().toLowerCase() });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Autentificarea a eșuat.");
     } finally {
       setPending(false);
     }
-  }
-
-  function selectMethod(next: "EMAIL" | "PIN"): void {
-    setMethod(next);
-    setIdentifier("");
-    setSecret("");
   }
 
   return (
@@ -46,42 +105,15 @@ export function LoginPage(): React.JSX.Element {
           <h1>Barrels Hub</h1>
           <p className="muted">Taskuri, cereri și decizii într-un singur loc.</p>
 
-          <fieldset className="segmented">
-            <legend className="sr-only">Metoda de autentificare</legend>
-            <button
-              className={method === "PIN" ? "active" : ""}
-              onClick={() => selectMethod("PIN")}
-              type="button"
-            >
-              Nume utilizator + PIN
-            </button>
-            <button
-              className={method === "EMAIL" ? "active" : ""}
-              onClick={() => selectMethod("EMAIL")}
-              type="button"
-            >
-              E-mail
-            </button>
-          </fieldset>
-
-          <form onSubmit={(event) => void submit(event)}>
-            <label>
-              {method === "PIN" ? "Nume utilizator" : "Adresă de e-mail"}
-              <input onChange={(event) => setIdentifier(event.target.value)} value={identifier} />
-            </label>
-            <label>
-              {method === "PIN" ? "PIN" : "Parolă demo"}
-              <input
-                onChange={(event) => setSecret(event.target.value)}
-                type="password"
-                value={secret}
-              />
-            </label>
-            {error ? <p className="error">{error}</p> : null}
-            <button className="primary" disabled={pending} type="submit">
-              {pending ? "Se verifică…" : "Intră în aplicație"}
-            </button>
-          </form>
+          <LoginForm
+            error={error}
+            onPinChange={setPin}
+            onSubmit={(event) => void submit(event)}
+            onUsernameChange={setUsername}
+            pending={pending}
+            pin={pin}
+            username={username}
+          />
         </div>
       </section>
     </main>

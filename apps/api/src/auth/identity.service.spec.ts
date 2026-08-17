@@ -63,7 +63,7 @@ describe("IdentityService persistent lockout", () => {
     });
 
     for (let attempt = 0; attempt < 4; attempt += 1) {
-      expect(await firstIdentity.authenticate("persistent.lockout", "PIN", "0000")).toBeNull();
+      expect(await firstIdentity.authenticate("persistent.lockout", "0000")).toBeNull();
     }
     const beforeRestart = await database.query<LockoutRow>(
       "SELECT failed_login_attempts, locked_until FROM users WHERE id = $1",
@@ -73,14 +73,14 @@ describe("IdentityService persistent lockout", () => {
 
     const secondIdentity = new IdentityService(database);
 
-    expect(await secondIdentity.authenticate("persistent.lockout", "PIN", "0000")).toBeNull();
+    expect(await secondIdentity.authenticate("persistent.lockout", "0000")).toBeNull();
     const afterRestart = await database.query<LockoutRow>(
       "SELECT failed_login_attempts, locked_until FROM users WHERE id = $1",
       [created.id],
     );
     expect(afterRestart.rows[0]?.failed_login_attempts).toBe(5);
     expect(afterRestart.rows[0]?.locked_until).not.toBeNull();
-    expect(await secondIdentity.authenticate("persistent.lockout", "PIN", "4826")).toBeNull();
+    expect(await secondIdentity.authenticate("persistent.lockout", "4826")).toBeNull();
   });
 
   it("atomically reaches the lock threshold under concurrent failed requests", async () => {
@@ -96,7 +96,7 @@ describe("IdentityService persistent lockout", () => {
 
     await Promise.all(
       Array.from({ length: 5 }, () =>
-        identity.authenticate("concurrent.lockout", "PIN", "0000"),
+        identity.authenticate("concurrent.lockout", "0000"),
       ),
     );
     const result = await database.query<LockoutRow>(
@@ -106,7 +106,7 @@ describe("IdentityService persistent lockout", () => {
 
     expect(result.rows[0]?.failed_login_attempts).toBe(5);
     expect(result.rows[0]?.locked_until).not.toBeNull();
-    expect(await identity.authenticate("concurrent.lockout", "PIN", "4826")).toBeNull();
+    expect(await identity.authenticate("concurrent.lockout", "4826")).toBeNull();
   });
 
   it("clears the persisted lockout fields when the administrator resets the PIN", async () => {
@@ -122,7 +122,7 @@ describe("IdentityService persistent lockout", () => {
 
     for (let attempt = 0; attempt < 5; attempt += 1) {
       expect(
-        await identity.authenticate("reset.persistent.lockout", "PIN", "0000"),
+        await identity.authenticate("reset.persistent.lockout", "0000"),
       ).toBeNull();
     }
 
@@ -148,7 +148,7 @@ describe("IdentityService persistent lockout", () => {
     );
     expect(unlocked.rows[0]).toMatchObject({ failed_login_attempts: 0, locked_until: null });
     expect(
-      await identity.authenticate("reset.persistent.lockout", "PIN", "5937"),
+      await identity.authenticate("reset.persistent.lockout", "5937"),
     ).not.toBeNull();
   });
 });

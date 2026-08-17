@@ -4,11 +4,11 @@ Platformă operațională modulară pentru locațiile Barrels.
 
 ## Stadiul curent
 
-Primul increment funcțional pentru modulul **Taskuri & sesizări** este implementat. Include autentificare demo prin e-mail sau PIN, acces limitat pe locație, cele trei tipuri de cerere confirmate, recomandarea unui responsabil, inboxul de aprobare, atribuirea directă pentru Executive/Division Manager, generarea taskului, alerte pentru executant, confirmarea preluării, lucru, blocare, reluare și rezolvare, notificări manageriale, confirmarea și închiderea sau redeschiderea rezolvării, audit și idempotency la creare.
+Primul increment funcțional pentru modulul **Taskuri & sesizări** este implementat. Include autentificare prin nume de utilizator și PIN, acces limitat pe locație, cele trei tipuri de cerere confirmate, recomandarea unui responsabil, inboxul de aprobare, atribuirea directă pentru Executive/Division Manager, generarea taskului, alerte pentru executant, confirmarea preluării, lucru, blocare, reluare și rezolvare, notificări manageriale, confirmarea și închiderea sau redeschiderea rezolvării, audit și idempotency la creare.
 
 Interfața este o aplicație React mobile-first instalabilă ca PWA, iar API-ul este un monolit modular NestJS. Sesizările, taskurile, notificările, auditul, evenimentele outbox și utilizatorii sunt persistate într-o schemă PostgreSQL creată automat. Dezvoltarea locală folosește PGlite, iar deploymentul poate folosi un server PostgreSQL prin `DATABASE_URL`.
 
-Zona comună **Administrare → Utilizatori și acces** este disponibilă exclusiv pentru Executive Manager. Aceasta permite crearea conturilor, activarea/dezactivarea, stabilirea rolurilor și locațiilor accesibile, precum și resetarea parolei sau PIN-ului. Dezactivarea și orice modificare de acces sunt auditate; un Executive Manager nu își poate dezactiva propriul cont și nu își poate elimina propriul rol administrativ.
+Zona comună **Administrare → Utilizatori și acces** este disponibilă exclusiv pentru Executive Manager. Aceasta permite crearea conturilor, activarea/dezactivarea, stabilirea rolurilor și locațiilor accesibile, precum și resetarea PIN-ului. Dezactivarea și orice modificare de acces sunt auditate; un Executive Manager nu își poate dezactiva propriul cont și nu își poate elimina propriul rol administrativ.
 
 ## Rulare locală
 
@@ -30,12 +30,16 @@ DATABASE_URL=postgresql://barrels:barrels_dev@localhost:5432/barrels_hub
 
 Aplicația web pornește implicit la `http://localhost:5173`, iar API-ul la `http://localhost:3000/api/v1`.
 
-Conturi demo:
+Conturi demo exclusiv locale:
 
-- PIN: cod angajat `staff.pub`, PIN `2468`;
-- Executive Manager: `bogdan@barrels.local`, parola `BarrelsDemo2026!`;
-- Division Manager: `division@barrels.local`, parola `BarrelsDemo2026!`;
-- responsabil tehnic: cod angajat `tehnic.pub`, PIN `3579`.
+- Executive Manager: nume utilizator `executive.manager`, PIN `1357`;
+- Division Manager: nume utilizator `division.manager`, PIN `1470`;
+- Location Manager Barrels Pub: nume utilizator `manager.pub`, PIN `2580`;
+- Location Manager Restaurant Nava: nume utilizator `manager.nava`, PIN `3690`;
+- Staff: nume utilizator `staff.pub`, PIN `2468`;
+- responsabil tehnic: nume utilizator `tehnic.pub`, PIN `3579`.
+
+Aceste valori sunt date demo locale și nu sunt precompletate în interfața de autentificare.
 
 Verificări disponibile:
 

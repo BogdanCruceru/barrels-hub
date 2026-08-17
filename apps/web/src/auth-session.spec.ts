@@ -1,6 +1,7 @@
 import type { AuthPrincipal } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
+  clearStoredAuthSession,
   principalKey,
   restoreStoredAuthSession,
   saveStoredAuthSession,
@@ -32,6 +33,25 @@ const principal: AuthPrincipal = {
 };
 
 describe("stored auth session", () => {
+  it("stores a successful login session", () => {
+    const storage = new MemoryStorage();
+
+    saveStoredAuthSession(storage, { principal, token: "valid-token" });
+
+    expect(storage.getItem(tokenKey)).toBe("valid-token");
+    expect(JSON.parse(storage.getItem(principalKey) ?? "null")).toEqual(principal);
+  });
+
+  it("clears the session on logout", () => {
+    const storage = new MemoryStorage();
+    saveStoredAuthSession(storage, { principal, token: "valid-token" });
+
+    clearStoredAuthSession(storage);
+
+    expect(storage.getItem(tokenKey)).toBeNull();
+    expect(storage.getItem(principalKey)).toBeNull();
+  });
+
   it("clears an invalid saved token when /me rejects it at startup", async () => {
     const storage = new MemoryStorage();
     saveStoredAuthSession(storage, { principal, token: "expired-token" });

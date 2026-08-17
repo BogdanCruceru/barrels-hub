@@ -103,7 +103,7 @@ describe("AdminUsersService", () => {
       executive,
     );
 
-    expect(await identity.authenticate("tehnic.temporar", "PIN", "9517")).not.toBeNull();
+    expect(await identity.authenticate("tehnic.temporar", "9517")).not.toBeNull();
     await service.update(
       created.id,
       {
@@ -117,7 +117,7 @@ describe("AdminUsersService", () => {
       executive,
     );
 
-    expect(await identity.authenticate("tehnic.temporar", "PIN", "9517")).toBeNull();
+    expect(await identity.authenticate("tehnic.temporar", "9517")).toBeNull();
   });
 
   it("normalizes a valid username with trim and lowercase", async () => {
@@ -211,6 +211,37 @@ describe("AdminUsersService", () => {
     ).rejects.toThrow();
   });
 
+  it("requires a username when an existing account remains active", async () => {
+    const { service } = createService();
+    const created = await service.create(
+      {
+        active: true,
+        displayName: "Cont activ",
+        email: "active.account@example.test",
+        employeeCode: "active.account",
+        locationIds: [barrelsPub],
+        roles: ["STAFF"],
+        secret: "4826",
+      },
+      executive,
+    );
+
+    await expect(
+      service.update(
+        created.id,
+        {
+          active: true,
+          displayName: created.displayName,
+          email: created.email,
+          employeeCode: null,
+          locationIds: created.locationIds,
+          roles: created.roles,
+        },
+        executive,
+      ),
+    ).rejects.toThrow();
+  });
+
   it("preserves the current hash when PIN is omitted and replaces it on reset", async () => {
     const { identity, service } = createService();
     const created = await service.create(
@@ -236,7 +267,7 @@ describe("AdminUsersService", () => {
       },
       executive,
     );
-    expect(await identity.authenticate("reset.pin", "PIN", "4826")).not.toBeNull();
+    expect(await identity.authenticate("reset.pin", "4826")).not.toBeNull();
 
     const reset = await service.update(
       created.id,
@@ -251,8 +282,8 @@ describe("AdminUsersService", () => {
       executive,
     );
 
-    expect(await identity.authenticate("reset.pin", "PIN", "4826")).toBeNull();
-    expect(await identity.authenticate("reset.pin", "PIN", "5937")).not.toBeNull();
+    expect(await identity.authenticate("reset.pin", "4826")).toBeNull();
+    expect(await identity.authenticate("reset.pin", "5937")).not.toBeNull();
     expect(reset).not.toHaveProperty("secret");
     expect(reset).not.toHaveProperty("secretHash");
   });
@@ -271,9 +302,9 @@ describe("AdminUsersService", () => {
       executive,
     );
     for (let attempt = 0; attempt < 5; attempt += 1) {
-      expect(await identity.authenticate("cont.blocat", "PIN", "0000")).toBeNull();
+      expect(await identity.authenticate("cont.blocat", "0000")).toBeNull();
     }
-    expect(await identity.authenticate("cont.blocat", "PIN", "4826")).toBeNull();
+    expect(await identity.authenticate("cont.blocat", "4826")).toBeNull();
 
     await service.update(
       created.id,
@@ -288,10 +319,10 @@ describe("AdminUsersService", () => {
       executive,
     );
 
-    expect(await identity.authenticate("cont.blocat", "PIN", "5937")).not.toBeNull();
+    expect(await identity.authenticate("cont.blocat", "5937")).not.toBeNull();
   });
 
-  it("replaces a legacy email password with one shared PIN credential", async () => {
+  it("replaces an existing PIN while keeping email as contact information", async () => {
     const { identity, service } = createService();
     const created = await identity.createUser({
       active: true,
@@ -300,16 +331,10 @@ describe("AdminUsersService", () => {
       employeeCode: "manager.transition",
       locationIds: [barrelsPub],
       roles: ["DIVISION_MANAGER"],
-      secret: "legacy-test-password",
+      secret: "4826",
     });
 
-    expect(
-      await identity.authenticate(
-        "manager.transition@example.test",
-        "EMAIL",
-        "legacy-test-password",
-      ),
-    ).not.toBeNull();
+    expect(await identity.authenticate("manager.transition", "4826")).not.toBeNull();
 
     await service.update(
       created.id,
@@ -325,16 +350,10 @@ describe("AdminUsersService", () => {
       executive,
     );
 
-    expect(
-      await identity.authenticate(
-        "manager.transition@example.test",
-        "EMAIL",
-        "legacy-test-password",
-      ),
-    ).toBeNull();
-    expect(await identity.authenticate("manager.transition", "PIN", "5937")).not.toBeNull();
-    expect(
-      await identity.authenticate("manager.transition@example.test", "EMAIL", "5937"),
-    ).not.toBeNull();
+    expect(await identity.authenticate("manager.transition", "4826")).toBeNull();
+    expect(await identity.authenticate("manager.transition", "5937")).not.toBeNull();
+    await expect(identity.findAdminUser(created.id)).resolves.toMatchObject({
+      email: "manager.transition@example.test",
+    });
   });
 });

@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID, scryptSync, timingSafeEqual } from "node:crypto";
 import {
   pinSchema,
+  usernameSchema,
   type AdminCreateUserInput,
   type AdminUpdateUserInput,
   type AdminUserDto,
@@ -101,33 +102,26 @@ export class IdentityService implements OnModuleInit {
     }
   }
 
-  async authenticate(
-    identifier: string,
-    method: "EMAIL" | "PIN",
-    secret: string,
-  ): Promise<AuthPrincipal | null> {
-    const normalized = identifier.trim().toLowerCase();
-    if (method === "PIN" && !pinSchema.safeParse(secret).success) {
-      verifySecret(secret, dummySecretHash);
+  async authenticate(username: string, pin: string): Promise<AuthPrincipal | null> {
+    const parsedUsername = usernameSchema.safeParse(username);
+    const parsedPin = pinSchema.safeParse(pin);
+    if (!parsedUsername.success || !parsedPin.success) {
+      verifySecret(pin, dummySecretHash);
       return null;
     }
     const user = this.database?.enabled
-      ? await this.findDatabaseUserByIdentifier(normalized, method)
-      : this.users.find((candidate) =>
-          method === "EMAIL"
-            ? candidate.email === normalized
-            : candidate.employeeCode === normalized,
-        );
+      ? await this.findDatabaseUserByUsername(parsedUsername.data)
+      : this.users.find((candidate) => candidate.employeeCode === parsedUsername.data);
 
     if (!user) {
-      verifySecret(secret, dummySecretHash);
+      verifySecret(pin, dummySecretHash);
       return null;
     }
 
     const now = new Date();
     if (user.lockedUntil && new Date(user.lockedUntil).getTime() > now.getTime()) return null;
 
-    const secretMatches = verifySecret(secret, user.secretHash);
+    const secretMatches = verifySecret(pin, user.secretHash);
     if (!user.active) return null;
     if (!secretMatches) {
       await this.recordFailedLogin(user, now);
@@ -302,14 +296,10 @@ export class IdentityService implements OnModuleInit {
     return user?.active ? user : undefined;
   }
 
-  private async findDatabaseUserByIdentifier(
-    identifier: string,
-    method: "EMAIL" | "PIN",
-  ): Promise<UserRecord | undefined> {
-    const column = method === "EMAIL" ? "email" : "employee_code";
+  private async findDatabaseUserByUsername(username: string): Promise<UserRecord | undefined> {
     const result = await this.database?.query<UserRow>(
-      `SELECT * FROM users WHERE lower(${column}) = $1 LIMIT 1`,
-      [identifier],
+      "SELECT * FROM users WHERE lower(employee_code) = $1 LIMIT 1",
+      [username],
     );
     const row = result?.rows[0];
     return row ? this.fromRow(row) : undefined;
@@ -438,6 +428,7 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Bogdan Cruceru",
         email: "bogdan@barrels.local",
+        employeeCode: "executive.manager",
         failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
         locationIds: [
@@ -446,7 +437,7 @@ export class IdentityService implements OnModuleInit {
           "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03",
         ],
         roles: ["EXECUTIVE_MANAGER"],
-        secretHash: hashSecret("BarrelsDemo2026!"),
+        secretHash: hashSecret("1357"),
         updatedAt: now,
       },
       {
@@ -466,11 +457,12 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Manager Barrels Pub",
         email: "manager.pub@barrels.local",
+        employeeCode: "manager.pub",
         failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
         locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
         roles: ["LOCATION_MANAGER"],
-        secretHash: hashSecret("BarrelsDemo2026!"),
+        secretHash: hashSecret("2580"),
         updatedAt: now,
       },
       {
@@ -478,11 +470,12 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Manager Restaurant Nava",
         email: "manager.nava@barrels.local",
+        employeeCode: "manager.nava",
         failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104",
         locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a02"],
         roles: ["LOCATION_MANAGER"],
-        secretHash: hashSecret("BarrelsDemo2026!"),
+        secretHash: hashSecret("3690"),
         updatedAt: now,
       },
       {
@@ -490,6 +483,7 @@ export class IdentityService implements OnModuleInit {
         createdAt: now,
         displayName: "Division Manager Pilot",
         email: "division@barrels.local",
+        employeeCode: "division.manager",
         failedLoginAttempts: 0,
         id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4105",
         locationIds: [
@@ -498,7 +492,7 @@ export class IdentityService implements OnModuleInit {
           "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03",
         ],
         roles: ["DIVISION_MANAGER"],
-        secretHash: hashSecret("BarrelsDemo2026!"),
+        secretHash: hashSecret("1470"),
         updatedAt: now,
       },
       {

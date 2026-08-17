@@ -142,7 +142,7 @@ describe("AdminUsersPage username and PIN editor", () => {
   it("explains PIN preservation and the future contact-only email", () => {
     expect(adminUserFieldCopy.pinHelp).toBe("Lasă gol pentru a păstra PIN-ul actual.");
     expect(adminUserFieldCopy.emailHelp).toBe(
-      "Nu este folosită pentru autentificare în noul sistem.",
+      "Nu este folosită pentru autentificare.",
     );
   });
 });

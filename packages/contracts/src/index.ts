@@ -54,11 +54,11 @@ export const adminUpdateUserSchema = z
     secret: pinSchema.optional(),
   })
   .superRefine((value, context) => {
-    if (!value.email && !value.employeeCode) {
+    if (value.active && !value.employeeCode) {
       context.addIssue({
         code: "custom",
-        message: "E-mailul sau codul de angajat este obligatoriu.",
-        path: ["email"],
+        message: "Numele de utilizator este obligatoriu pentru un cont activ.",
+        path: ["employeeCode"],
       });
     }
   });
@@ -355,11 +355,13 @@ export interface AuthPrincipal {
   locationIds: string[];
 }
 
-export interface LoginInput {
-  identifier: string;
-  method: "EMAIL" | "PIN";
-  secret: string;
-}
+export const loginSchema = z
+  .object({
+    pin: pinSchema,
+    username: usernameSchema,
+  })
+  .strict();
+export type LoginInput = z.infer<typeof loginSchema>;
 
 export interface LoginResult {
   accessToken: string;

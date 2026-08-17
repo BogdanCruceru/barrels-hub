@@ -3,6 +3,7 @@ import {
   getManagerNotificationSummary,
   getTaskSummary,
   listLocations,
+  login,
   setUnauthorizedHandler,
 } from "./api";
 import {
@@ -77,5 +78,30 @@ describe("global API 401 handling", () => {
     expect(results.every((result) => result.status === "rejected")).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("login API contract", () => {
+  it("sends only username and PIN", async () => {
+    const result = {
+      accessToken: "test-token",
+      principal: {
+        displayName: "Staff Barrels Pub",
+        locationIds: [],
+        roles: ["STAFF"],
+        userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(result), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(login({ pin: "2468", username: "staff.pub" })).resolves.toEqual(result);
+    const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(JSON.parse(String(request.body))).toEqual({ pin: "2468", username: "staff.pub" });
   });
 });

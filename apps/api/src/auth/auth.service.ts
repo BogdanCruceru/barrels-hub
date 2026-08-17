@@ -1,5 +1,5 @@
-import type { AuthPrincipal, LoginInput, LoginResult } from "@barrels/contracts";
-import { Injectable, UnauthorizedException } from "@nestjs/common";
+import { loginSchema, type AuthPrincipal, type LoginResult } from "@barrels/contracts";
+import { BadRequestException, Injectable, UnauthorizedException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { AuditService } from "../audit/audit.service";
 import { IdentityService } from "./identity.service";
@@ -12,12 +12,16 @@ export class AuthService {
     private readonly jwt: JwtService,
   ) {}
 
-  async login(input: LoginInput): Promise<LoginResult> {
-    const principal = await this.identity.authenticate(
-      input.identifier,
-      input.method,
-      input.secret,
-    );
+  async login(rawInput: unknown): Promise<LoginResult> {
+    const parsed = loginSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+
+    const principal = await this.identity.authenticate(parsed.data.username, parsed.data.pin);
     if (!principal) throw new UnauthorizedException("Date de autentificare invalide.");
 
     await this.audit.record({

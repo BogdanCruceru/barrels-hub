@@ -91,7 +91,7 @@ export interface AdminUserCardPresentation {
 }
 
 export const adminUserFieldCopy = {
-  emailHelp: "Nu este folosită pentru autentificare în noul sistem.",
+  emailHelp: "Nu este folosită pentru autentificare.",
   pinHelp: "Lasă gol pentru a păstra PIN-ul actual.",
   usernameLabel: "Nume utilizator",
 } as const;
@@ -198,29 +198,41 @@ export function AdminUsersPage(): React.JSX.Element {
     setError("");
     setSuccess("");
     try {
+      let normalizedUsername: string | undefined;
+      if (form.employeeCode.trim()) {
+        const parsedUsername = usernameSchema.safeParse(form.employeeCode);
+        if (!parsedUsername.success) {
+          setError(parsedUsername.error.issues[0]?.message ?? "Numele de utilizator este invalid.");
+          return;
+        }
+        normalizedUsername = parsedUsername.data;
+      } else if (!editing || form.active) {
+        setError("Numele de utilizator este obligatoriu pentru un cont activ.");
+        return;
+      }
+
       let saved: AdminUserDto;
       if (editing) {
         const input: AdminUpdateUserInput = {
           active: form.active,
           displayName: form.displayName,
           email: optional(form.email),
-          employeeCode: optional(form.employeeCode),
+          employeeCode: normalizedUsername,
           locationIds: form.locationIds,
           roles: form.roles,
           secret: optional(form.secret),
         };
         saved = await updateAdminUser(auth.token, editing.id, input);
       } else {
-        const parsedUsername = usernameSchema.safeParse(form.employeeCode);
-        if (!parsedUsername.success) {
-          setError(parsedUsername.error.issues[0]?.message ?? "Numele de utilizator este invalid.");
+        if (!normalizedUsername) {
+          setError("Numele de utilizator este obligatoriu pentru un cont activ.");
           return;
         }
         const input: AdminCreateUserInput = {
           active: form.active,
           displayName: form.displayName,
           email: optional(form.email),
-          employeeCode: parsedUsername.data,
+          employeeCode: normalizedUsername,
           locationIds: form.locationIds,
           roles: form.roles,
           secret: form.secret,
@@ -278,7 +290,7 @@ export function AdminUsersPage(): React.JSX.Element {
             maxLength={50}
             name="admin-user-employee-code"
             pattern="[a-z0-9]+(?:[._-][a-z0-9]+)*"
-            required={!editing}
+            required={!editing || form.active}
             value={form.employeeCode}
             onBlur={() => setForm((current) => ({
               ...current,

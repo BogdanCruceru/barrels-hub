@@ -1,5 +1,5 @@
-import type { AuthPrincipal, LoginInput } from "@barrels/contracts";
-import { UnauthorizedException, type ExecutionContext } from "@nestjs/common";
+import type { AuthPrincipal } from "@barrels/contracts";
+import { BadRequestException, UnauthorizedException, type ExecutionContext } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { describe, expect, it, vi } from "vitest";
 import { AuditService } from "../audit/audit.service";
@@ -29,7 +29,7 @@ async function createGuard(): Promise<{
 }> {
   const identity = new IdentityService();
   const jwt = new JwtService({ secret: jwtSecret });
-  const principal = await identity.authenticate("staff.pub", "PIN", "2468");
+  const principal = await identity.authenticate("staff.pub", "2468");
   if (!principal) throw new Error("Utilizatorul demo pentru test lipsește.");
   return {
     guard: new JwtAuthGuard(new AuthService(new AuditService(), identity, jwt)),
@@ -46,15 +46,6 @@ async function expectUnauthorized(action: Promise<unknown>): Promise<void> {
     expect(error).toBeInstanceOf(UnauthorizedException);
     expect((error as UnauthorizedException).getStatus()).toBe(401);
     expect((error as UnauthorizedException).message).toBe("Sesiunea nu este validă.");
-  }
-}
-
-async function loginAllowed(service: AuthService, input: LoginInput): Promise<boolean> {
-  try {
-    await service.login(input);
-    return true;
-  } catch {
-    return false;
   }
 }
 
@@ -89,30 +80,12 @@ describe("JwtAuthGuard", () => {
 });
 
 describe("AuthService login regression", () => {
-  it("keeps both PIN and email login methods functional", async () => {
-    const service = new AuthService(
-      new AuditService(),
-      new IdentityService(),
-      new JwtService({ secret: jwtSecret }),
-    );
-
-    await expect(
-      service.login({ identifier: "staff.pub", method: "PIN", secret: "2468" }),
-    ).resolves.toMatchObject({ principal: { roles: ["STAFF"] } });
-    await expect(
-      service.login({
-        identifier: "bogdan@barrels.local",
-        method: "EMAIL",
-        secret: "BarrelsDemo2026!",
-      }),
-    ).resolves.toMatchObject({ principal: { roles: ["EXECUTIVE_MANAGER"] } });
-  });
-
   it.each([
     ["STAFF", "phase.staff"],
     ["TECHNICAL", "phase.technical"],
     ["EXECUTIVE_MANAGER", "phase.executive"],
     ["DIVISION_MANAGER", "phase.division"],
+    ["LOCATION_MANAGER", "phase.location"],
   ] as const)("allows %s to use employeeCode and PIN", async (role, employeeCode) => {
     const identity = new IdentityService();
     await identity.createUser({
@@ -130,11 +103,14 @@ describe("AuthService login regression", () => {
     );
 
     await expect(
-      service.login({ identifier: employeeCode, method: "PIN", secret: "4826" }),
+      service.login({ pin: "4826", username: employeeCode }),
     ).resolves.toMatchObject({ principal: { roles: [role] } });
   });
 
-  it("keeps PIN login case-insensitive", async () => {
+  it.each([
+    ["STAFF.PUB", "uppercase"],
+    ["  staff.pub  ", "surrounding whitespace"],
+  ])("normalizes a username with %s", async (username) => {
     const service = new AuthService(
       new AuditService(),
       new IdentityService(),
@@ -142,22 +118,34 @@ describe("AuthService login regression", () => {
     );
 
     await expect(
-      service.login({ identifier: "STAFF.PUB", method: "PIN", secret: "2468" }),
+      service.login({ pin: "2468", username }),
     ).resolves.toMatchObject({ principal: { roles: ["STAFF"] } });
   });
 
   it.each([
-    { identifier: "staff.pub", label: "wrong PIN", secret: "0000" },
-    { identifier: "missing.user", label: "missing username", secret: "4826" },
-  ])("returns the same generic error for $label", async ({ identifier, secret }) => {
+    { label: "wrong PIN", pin: "0000", username: "staff.pub" },
+    { label: "missing username", pin: "4826", username: "missing.user" },
+  ])("returns the same generic error for $label", async ({ pin, username }) => {
     const service = new AuthService(
       new AuditService(),
       new IdentityService(),
       new JwtService({ secret: jwtSecret }),
     );
 
-    await expect(service.login({ identifier, method: "PIN", secret })).rejects.toThrow(
+    await expect(service.login({ pin, username })).rejects.toThrow(
       "Date de autentificare invalide.",
+    );
+  });
+
+  it.each(["123", "12345", "12a4"])("rejects invalid PIN format %s", async (pin) => {
+    const service = new AuthService(
+      new AuditService(),
+      new IdentityService(),
+      new JwtService({ secret: jwtSecret }),
+    );
+
+    await expect(service.login({ pin, username: "staff.pub" })).rejects.toBeInstanceOf(
+      BadRequestException,
     );
   });
 
@@ -178,8 +166,46 @@ describe("AuthService login regression", () => {
     );
 
     await expect(
-      service.login({ identifier: "cont.inactiv", method: "PIN", secret: "4826" }),
+      service.login({ pin: "4826", username: "cont.inactiv" }),
     ).rejects.toThrow("Date de autentificare invalide.");
+  });
+
+  it("does not accept email as a login identifier", async () => {
+    const identity = new IdentityService();
+    await identity.createUser({
+      active: true,
+      displayName: "Contact email only",
+      email: "contact-only@example.test",
+      employeeCode: "contact.only",
+      locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
+      roles: ["STAFF"],
+      secret: "4826",
+    });
+    const service = new AuthService(
+      new AuditService(),
+      identity,
+      new JwtService({ secret: jwtSecret }),
+    );
+
+    await expect(
+      service.login({ pin: "4826", username: "contact-only@example.test" }),
+    ).rejects.toBeInstanceOf(BadRequestException);
+  });
+
+  it("rejects the legacy EMAIL login request structure", async () => {
+    const service = new AuthService(
+      new AuditService(),
+      new IdentityService(),
+      new JwtService({ secret: jwtSecret }),
+    );
+
+    await expect(
+      service.login({
+        identifier: "contact-only@example.test",
+        method: "EMAIL",
+        secret: "4826",
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it("allows four failures, locks on the fifth, and succeeds after ten minutes", async () => {
@@ -197,17 +223,17 @@ describe("AuthService login regression", () => {
       });
 
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        expect(await identity.authenticate("lockout.test", "PIN", "0000")).toBeNull();
+        expect(await identity.authenticate("lockout.test", "0000")).toBeNull();
       }
-      expect(await identity.authenticate("lockout.test", "PIN", "4826")).not.toBeNull();
+      expect(await identity.authenticate("lockout.test", "4826")).not.toBeNull();
 
       for (let attempt = 0; attempt < 5; attempt += 1) {
-        expect(await identity.authenticate("lockout.test", "PIN", "0000")).toBeNull();
+        expect(await identity.authenticate("lockout.test", "0000")).toBeNull();
       }
-      expect(await identity.authenticate("lockout.test", "PIN", "4826")).toBeNull();
+      expect(await identity.authenticate("lockout.test", "4826")).toBeNull();
 
       vi.advanceTimersByTime(10 * 60 * 1000 + 1);
-      expect(await identity.authenticate("lockout.test", "PIN", "4826")).not.toBeNull();
+      expect(await identity.authenticate("lockout.test", "4826")).not.toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -226,81 +252,9 @@ describe("AuthService login regression", () => {
 
     for (let series = 0; series < 2; series += 1) {
       for (let attempt = 0; attempt < 4; attempt += 1) {
-        expect(await identity.authenticate("counter.reset", "PIN", "0000")).toBeNull();
+        expect(await identity.authenticate("counter.reset", "0000")).toBeNull();
       }
-      expect(await identity.authenticate("counter.reset", "PIN", "4826")).not.toBeNull();
+      expect(await identity.authenticate("counter.reset", "4826")).not.toBeNull();
     }
-  });
-
-  it("does not let email login bypass a lockout created by PIN failures", async () => {
-    const identity = new IdentityService();
-    await identity.createUser({
-      active: true,
-      displayName: "Tranziție PIN spre email",
-      email: "pin-to-email@example.test",
-      employeeCode: "pin.to.email",
-      locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
-      roles: ["STAFF"],
-      secret: "4826",
-    });
-    const service = new AuthService(
-      new AuditService(),
-      identity,
-      new JwtService({ secret: jwtSecret }),
-    );
-
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      expect(
-        await loginAllowed(service, {
-          identifier: "pin.to.email",
-          method: "PIN",
-          secret: "0000",
-        }),
-      ).toBe(false);
-    }
-
-    expect(
-      await loginAllowed(service, {
-        identifier: "pin-to-email@example.test",
-        method: "EMAIL",
-        secret: "4826",
-      }),
-    ).toBe(false);
-  });
-
-  it("does not let PIN login bypass a lockout created by email failures", async () => {
-    const identity = new IdentityService();
-    await identity.createUser({
-      active: true,
-      displayName: "Tranziție email spre PIN",
-      email: "email-to-pin@example.test",
-      employeeCode: "email.to.pin",
-      locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
-      roles: ["STAFF"],
-      secret: "4826",
-    });
-    const service = new AuthService(
-      new AuditService(),
-      identity,
-      new JwtService({ secret: jwtSecret }),
-    );
-
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      expect(
-        await loginAllowed(service, {
-          identifier: "email-to-pin@example.test",
-          method: "EMAIL",
-          secret: "wrong-credential",
-        }),
-      ).toBe(false);
-    }
-
-    expect(
-      await loginAllowed(service, {
-        identifier: "email.to.pin",
-        method: "PIN",
-        secret: "4826",
-      }),
-    ).toBe(false);
   });
 });
