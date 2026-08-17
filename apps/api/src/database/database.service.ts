@@ -2,7 +2,7 @@ import { mkdirSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { Pool, type QueryResult, type QueryResultRow } from "pg";
+import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
 const schemaMigration = `
   CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -122,6 +122,132 @@ const schemaMigration = `
   ON CONFLICT (version) DO NOTHING;
 `;
 
+const schemaMigrationV6Preparation = `
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint text PRIMARY KEY,
+    user_id uuid NOT NULL,
+    payload jsonb NOT NULL,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL
+  );
+
+  ALTER TABLE push_subscriptions ADD COLUMN IF NOT EXISTS id uuid NULL;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS active boolean NOT NULL DEFAULT true;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS expiration_time timestamptz NULL;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS failure_count integer NOT NULL DEFAULT 0;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS last_success_at timestamptz NULL;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS last_failure_at timestamptz NULL;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS last_status_code integer NULL;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS last_error_code text NULL;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS disabled_at timestamptz NULL;
+  ALTER TABLE push_subscriptions
+    ADD COLUMN IF NOT EXISTS disabled_reason text NULL;
+
+  UPDATE push_subscriptions
+  SET id = gen_random_uuid()
+  WHERE id IS NULL;
+`;
+
+const schemaMigrationV6Completion = `
+  ALTER TABLE push_subscriptions ALTER COLUMN id SET DEFAULT gen_random_uuid();
+  ALTER TABLE push_subscriptions ALTER COLUMN id SET NOT NULL;
+
+  CREATE UNIQUE INDEX IF NOT EXISTS push_subscriptions_id_unique
+    ON push_subscriptions (id);
+  CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx
+    ON push_subscriptions (user_id);
+  CREATE INDEX IF NOT EXISTS push_subscriptions_active_user_idx
+    ON push_subscriptions (user_id) WHERE active = true;
+
+  ALTER TABLE outbox_events
+    ADD COLUMN IF NOT EXISTS deduplication_key text NULL;
+
+  CREATE UNIQUE INDEX IF NOT EXISTS outbox_events_deduplication_key_unique
+    ON outbox_events (deduplication_key)
+    WHERE deduplication_key IS NOT NULL;
+
+  CREATE TABLE IF NOT EXISTS push_deliveries (
+    id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+    outbox_event_id uuid NOT NULL REFERENCES outbox_events(id) ON DELETE RESTRICT,
+    subscription_id uuid NOT NULL REFERENCES push_subscriptions(id) ON DELETE RESTRICT,
+    status text NOT NULL DEFAULT 'PENDING',
+    attempt_count integer NOT NULL DEFAULT 0,
+    available_at timestamptz NOT NULL DEFAULT now(),
+    lease_owner text NULL,
+    lease_expires_at timestamptz NULL,
+    last_attempt_at timestamptz NULL,
+    sent_at timestamptz NULL,
+    cancelled_at timestamptz NULL,
+    last_status_code integer NULL,
+    last_error_code text NULL,
+    cancellation_reason_code text NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT push_deliveries_event_subscription_unique
+      UNIQUE (outbox_event_id, subscription_id),
+    CONSTRAINT push_deliveries_attempt_count_nonnegative
+      CHECK (attempt_count >= 0),
+    CONSTRAINT push_deliveries_status_valid
+      CHECK (
+        status IN ('PENDING', 'PROCESSING', 'SENT', 'CANCELLED', 'PERMANENT_FAILURE')
+      )
+  );
+
+  CREATE INDEX IF NOT EXISTS push_deliveries_pending_idx
+    ON push_deliveries (status, available_at, lease_expires_at)
+    WHERE status IN ('PENDING', 'PROCESSING');
+
+  CREATE INDEX IF NOT EXISTS tasks_due_at_active_idx
+    ON tasks (due_at)
+    WHERE due_at IS NOT NULL
+      AND (payload->>'status') IN ('ASSIGNED', 'ACKNOWLEDGED', 'IN_PROGRESS');
+`;
+
+export const POSTGRES_SCHEMA_V6_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v6'))";
+
+export const POSTGRES_SCHEMA_V6_SECURITY_SQL = `
+  ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE push_deliveries ENABLE ROW LEVEL SECURITY;
+
+  DO $$
+  BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE push_subscriptions FROM anon';
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE push_deliveries FROM anon';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE push_subscriptions FROM authenticated';
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE push_deliveries FROM authenticated';
+    END IF;
+  END
+  $$;
+`;
+
+interface MigrationExecutor {
+  exec(sql: string): Promise<void>;
+  query<Row extends QueryResultRow = QueryResultRow>(
+    text: string,
+    values?: readonly unknown[],
+  ): Promise<{ rows: Row[] }>;
+}
+
+interface ExistsRow extends QueryResultRow {
+  exists: boolean;
+}
+
+interface CountRow extends QueryResultRow {
+  count: string | number;
+}
+
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(DatabaseService.name);
@@ -162,7 +288,9 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     if (this.pglite) await this.pglite.exec(schemaMigration);
     else await this.pool?.query(schemaMigration);
-    this.logger.log(`${this.storage} conectat; schema v5 este pregatita.`);
+
+    await this.runSchemaMigrationV6();
+    this.logger.log(`${this.storage} conectat; schema v6 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -187,5 +315,148 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     const value = result.rows[0]?.value;
     if (!value) throw new Error(`Secventa ${name} nu a returnat o valoare.`);
     return Number(value);
+  }
+
+  private async runSchemaMigrationV6(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V6_LOCK_SQL);
+        await this.applySchemaMigrationV6(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV6(executor, false);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private postgresMigrationExecutor(client: PoolClient): MigrationExecutor {
+    return {
+      exec: async (sql) => {
+        await client.query(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await client.query<Row>(text, [...values]);
+        return { rows: result.rows };
+      },
+    };
+  }
+
+  private async applySchemaMigrationV6(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+  ): Promise<void> {
+    const applied = await executor.query<ExistsRow>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 6) AS exists",
+    );
+    if (applied.rows[0]?.exists) return;
+
+    await executor.exec(schemaMigrationV6Preparation);
+
+    const nullIds = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM push_subscriptions WHERE id IS NULL",
+    );
+    if (Number(nullIds.rows[0]?.count ?? 0) !== 0) {
+      throw new Error("Migrarea v6 nu a putut genera id pentru toate subscripțiile Web Push.");
+    }
+
+    await executor.exec(schemaMigrationV6Completion);
+
+    const orphanUsers = await executor.query<CountRow>(
+      `SELECT count(*) AS count
+       FROM push_subscriptions subscription
+       LEFT JOIN users app_user ON app_user.id = subscription.user_id
+       WHERE app_user.id IS NULL`,
+    );
+    if (Number(orphanUsers.rows[0]?.count ?? 0) !== 0) {
+      throw new Error(
+        "Migrarea v6 a fost oprită: push_subscriptions conține user_id fără corespondent în users.",
+      );
+    }
+
+    if (
+      !(await this.constraintExists(
+        executor,
+        "push_subscriptions",
+        "push_subscriptions_failure_count_nonnegative",
+      ))
+    ) {
+      await executor.exec(`
+        ALTER TABLE push_subscriptions
+        ADD CONSTRAINT push_subscriptions_failure_count_nonnegative
+        CHECK (failure_count >= 0)
+      `);
+    }
+
+    if (
+      !(await this.constraintExists(
+        executor,
+        "push_subscriptions",
+        "push_subscriptions_user_id_fkey",
+      ))
+    ) {
+      await executor.exec(`
+        ALTER TABLE push_subscriptions
+        ADD CONSTRAINT push_subscriptions_user_id_fkey
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT
+      `);
+    }
+
+    if (includePostgresSecurity) {
+      await executor.exec(POSTGRES_SCHEMA_V6_SECURITY_SQL);
+    }
+
+    await executor.exec(`
+      INSERT INTO schema_migrations (version) VALUES (6)
+      ON CONFLICT (version) DO NOTHING
+    `);
+  }
+
+  private async constraintExists(
+    executor: MigrationExecutor,
+    tableName: string,
+    constraintName: string,
+  ): Promise<boolean> {
+    const result = await executor.query<ExistsRow>(
+      `SELECT EXISTS (
+         SELECT 1
+         FROM pg_constraint
+         WHERE conrelid = $1::regclass AND conname = $2
+       ) AS exists`,
+      [tableName, constraintName],
+    );
+    return result.rows[0]?.exists ?? false;
   }
 }
