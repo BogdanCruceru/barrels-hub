@@ -21,6 +21,11 @@ interface IndexRow extends QueryResultRow {
   indexname: string;
 }
 
+interface MigrationRow extends QueryResultRow {
+  applied_at: Date | string;
+  version: number;
+}
+
 interface TestEntities {
   requestId: string;
   taskId: string;
@@ -219,23 +224,28 @@ describe("DatabaseService schema v7 attachments", () => {
 describe("DatabaseService v6 to v7 upgrade and rollback", () => {
   it("upgrades a database marked at v6", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v7-upgrade-"));
-    const pglite = new PGlite(dataDir);
-    await pglite.waitReady;
-    await pglite.exec(`
-      CREATE TABLE schema_migrations (
-        version integer PRIMARY KEY,
-        applied_at timestamptz NOT NULL DEFAULT now()
-      );
-      INSERT INTO schema_migrations (version) VALUES (6);
-    `);
-    await pglite.close();
+    const initialDatabase = createDatabase(dataDir);
+    await initialDatabase.onModuleInit();
+    const v3Before = await initialDatabase.query<MigrationRow>(
+      "SELECT version, applied_at FROM schema_migrations WHERE version = 3",
+    );
+    await initialDatabase.query("DROP TABLE attachments");
+    await initialDatabase.query("DELETE FROM schema_migrations WHERE version = 7");
+    const before = await initialDatabase.query<MigrationRow>(
+      "SELECT version, applied_at FROM schema_migrations ORDER BY version",
+    );
+    expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6]);
+    await initialDatabase.onApplicationShutdown();
 
     const database = createDatabase(dataDir);
     await database.onModuleInit();
-    const version = await database.query<CountRow>(
-      "SELECT count(*) AS count FROM schema_migrations WHERE version = 7",
+    const after = await database.query<MigrationRow>(
+      "SELECT version, applied_at FROM schema_migrations ORDER BY version",
     );
-    expect(Number(version.rows[0]?.count)).toBe(1);
+    expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(new Date(after.rows[2]?.applied_at ?? "").toISOString()).toBe(
+      new Date(v3Before.rows[0]?.applied_at ?? "").toISOString(),
+    );
     await database.onApplicationShutdown();
     rmSync(dataDir, { force: true, recursive: true });
   }, 60_000);

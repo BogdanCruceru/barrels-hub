@@ -4,7 +4,7 @@ import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from "@nestjs
 import { ConfigService } from "@nestjs/config";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
 
-const schemaMigration = `
+const schemaMigrationV1V2 = `
   CREATE TABLE IF NOT EXISTS schema_migrations (
     version integer PRIMARY KEY,
     applied_at timestamptz NOT NULL DEFAULT now()
@@ -38,8 +38,6 @@ const schemaMigration = `
     created_at timestamptz NOT NULL,
     updated_at timestamptz NOT NULL
   );
-
-  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_at timestamptz NULL;
 
   CREATE INDEX IF NOT EXISTS tasks_assignee_idx ON tasks (assignee_id);
   CREATE INDEX IF NOT EXISTS tasks_location_idx ON tasks (location_id);
@@ -108,6 +106,23 @@ const schemaMigration = `
 
   INSERT INTO schema_migrations (version) VALUES (2)
   ON CONFLICT (version) DO NOTHING;
+`;
+
+export const SCHEMA_MIGRATION_V3_DDL_SQL = `
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint text PRIMARY KEY,
+    user_id uuid NOT NULL,
+    payload jsonb NOT NULL,
+    created_at timestamptz NOT NULL,
+    updated_at timestamptz NOT NULL
+  );
+
+  CREATE INDEX IF NOT EXISTS push_subscriptions_user_idx
+    ON push_subscriptions (user_id);
+`;
+
+const schemaMigrationV4V5 = `
+  ALTER TABLE tasks ADD COLUMN IF NOT EXISTS due_at timestamptz NULL;
 
   INSERT INTO schema_migrations (version) VALUES (4)
   ON CONFLICT (version) DO NOTHING;
@@ -121,6 +136,20 @@ const schemaMigration = `
   INSERT INTO schema_migrations (version) VALUES (5)
   ON CONFLICT (version) DO NOTHING;
 `;
+
+export const POSTGRES_SCHEMA_V3_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v3'))";
+
+export const INCONSISTENT_SCHEMA_MIGRATION_LEDGER = "INCONSISTENT_SCHEMA_MIGRATION_LEDGER";
+
+export class InconsistentSchemaMigrationLedgerError extends Error {
+  readonly code = INCONSISTENT_SCHEMA_MIGRATION_LEDGER;
+
+  constructor() {
+    super("Schema migration v3 is missing while later migrations are present.");
+    this.name = "InconsistentSchemaMigrationLedgerError";
+  }
+}
 
 const schemaMigrationV6Preparation = `
   CREATE TABLE IF NOT EXISTS push_subscriptions (
@@ -352,6 +381,12 @@ interface CountRow extends QueryResultRow {
   count: string | number;
 }
 
+interface SchemaV3InvariantsRow extends QueryResultRow {
+  column_count: string | number;
+  endpoint_primary_key: boolean;
+  user_index: boolean;
+}
+
 export interface DatabaseTransaction {
   query<Row extends QueryResultRow = QueryResultRow>(
     text: string,
@@ -397,8 +432,13 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       await this.pglite.waitReady;
     }
 
-    if (this.pglite) await this.pglite.exec(schemaMigration);
-    else await this.pool?.query(schemaMigration);
+    if (this.pglite) await this.pglite.exec(schemaMigrationV1V2);
+    else await this.pool?.query(schemaMigrationV1V2);
+
+    await this.runSchemaMigrationV3();
+
+    if (this.pglite) await this.pglite.exec(schemaMigrationV4V5);
+    else await this.pool?.query(schemaMigrationV4V5);
 
     await this.runSchemaMigrationV6();
     await this.runSchemaMigrationV7();
@@ -473,6 +513,108 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     const value = result.rows[0]?.value;
     if (!value) throw new Error(`Secventa ${name} nu a returnat o valoare.`);
     return Number(value);
+  }
+
+  private async runSchemaMigrationV3(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V3_LOCK_SQL);
+        await this.applySchemaMigrationV3(this.postgresMigrationExecutor(client));
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV3(executor);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private async applySchemaMigrationV3(executor: MigrationExecutor): Promise<void> {
+    const applied = await executor.query<ExistsRow>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 3) AS exists",
+    );
+    if (applied.rows[0]?.exists) return;
+
+    const laterMigrations = await executor.query<ExistsRow>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version > 3) AS exists",
+    );
+    if (laterMigrations.rows[0]?.exists) {
+      throw new InconsistentSchemaMigrationLedgerError();
+    }
+
+    await executor.exec(SCHEMA_MIGRATION_V3_DDL_SQL);
+    await this.assertSchemaMigrationV3Invariants(executor);
+    await executor.exec(`
+      INSERT INTO schema_migrations (version) VALUES (3)
+      ON CONFLICT (version) DO NOTHING
+    `);
+  }
+
+  private async assertSchemaMigrationV3Invariants(executor: MigrationExecutor): Promise<void> {
+    const result = await executor.query<SchemaV3InvariantsRow>(`
+      SELECT
+        (
+          SELECT count(*)
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+            AND table_name = 'push_subscriptions'
+            AND column_name IN ('endpoint', 'user_id', 'payload', 'created_at', 'updated_at')
+        ) AS column_count,
+        EXISTS (
+          SELECT 1
+          FROM information_schema.table_constraints constraint_record
+          JOIN information_schema.key_column_usage key_column
+            ON key_column.constraint_schema = constraint_record.constraint_schema
+           AND key_column.constraint_name = constraint_record.constraint_name
+          WHERE constraint_record.table_schema = 'public'
+            AND constraint_record.table_name = 'push_subscriptions'
+            AND constraint_record.constraint_type = 'PRIMARY KEY'
+            AND key_column.column_name = 'endpoint'
+        ) AS endpoint_primary_key,
+        EXISTS (
+          SELECT 1
+          FROM pg_indexes
+          WHERE schemaname = 'public'
+            AND tablename = 'push_subscriptions'
+            AND indexname = 'push_subscriptions_user_idx'
+        ) AS user_index
+    `);
+    const invariants = result.rows[0];
+    if (
+      Number(invariants?.column_count ?? 0) !== 5 ||
+      !invariants?.endpoint_primary_key ||
+      !invariants.user_index
+    ) {
+      throw new Error("Schema migration v3 invariant verification failed.");
+    }
   }
 
   private async runSchemaMigrationV6(): Promise<void> {
