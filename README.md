@@ -71,6 +71,7 @@ pnpm build
 8. [Primul increment de cod](docs/08-first-code-increment.md)
 9. [Decizii de business confirmate](docs/09-business-decisions.md)
 10. [Publicare pentru testare externă](docs/10-external-test-deployment.md)
+11. [Generic Web Push](docs/11-generic-web-push.md)
 
 ## Principii acceptate
 
