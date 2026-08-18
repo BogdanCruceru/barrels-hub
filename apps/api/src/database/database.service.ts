@@ -232,6 +232,110 @@ export const POSTGRES_SCHEMA_V6_SECURITY_SQL = `
   $$;
 `;
 
+export const SCHEMA_MIGRATION_V7_SQL = `
+  CREATE TABLE attachments (
+    id uuid PRIMARY KEY,
+    work_request_id uuid NULL REFERENCES work_requests(id) ON DELETE RESTRICT,
+    task_id uuid NULL REFERENCES tasks(id) ON DELETE RESTRICT,
+    uploaded_by_user_id uuid NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    idempotency_key text NOT NULL,
+    staging_object_key text NOT NULL UNIQUE,
+    object_key text NULL UNIQUE,
+    declared_mime_type text NOT NULL,
+    declared_size_bytes bigint NOT NULL,
+    detected_mime_type text NULL,
+    normalized_mime_type text NULL,
+    size_bytes bigint NULL,
+    normalized_size_bytes bigint NULL,
+    width integer NULL,
+    height integer NULL,
+    sha256 text NULL,
+    attachment_role text NOT NULL,
+    caption text NULL,
+    status text NOT NULL,
+    failure_code text NULL,
+    processing_attempt_count integer NOT NULL DEFAULT 0,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    uploaded_at timestamptz NULL,
+    processing_started_at timestamptz NULL,
+    available_at timestamptz NULL,
+    rejected_at timestamptz NULL,
+    cancelled_at timestamptz NULL,
+    CONSTRAINT attachments_exactly_one_target_check CHECK (
+      (work_request_id IS NOT NULL AND task_id IS NULL)
+      OR (work_request_id IS NULL AND task_id IS NOT NULL)
+    ),
+    CONSTRAINT attachments_role_check CHECK (
+      attachment_role IN ('REPORT', 'PROGRESS', 'RESOLUTION')
+    ),
+    CONSTRAINT attachments_status_check CHECK (
+      status IN (
+        'INITIATED', 'UPLOADED', 'PROCESSING', 'AVAILABLE',
+        'REJECTED', 'FAILED', 'CANCELLED'
+      )
+    ),
+    CONSTRAINT attachments_declared_size_check CHECK (
+      declared_size_bytes > 0 AND declared_size_bytes <= 10485760
+    ),
+    CONSTRAINT attachments_size_check CHECK (
+      size_bytes IS NULL OR (size_bytes > 0 AND size_bytes <= 10485760)
+    ),
+    CONSTRAINT attachments_normalized_size_check CHECK (
+      normalized_size_bytes IS NULL OR normalized_size_bytes > 0
+    ),
+    CONSTRAINT attachments_width_check CHECK (width IS NULL OR width > 0),
+    CONSTRAINT attachments_height_check CHECK (height IS NULL OR height > 0),
+    CONSTRAINT attachments_pixel_count_check CHECK (
+      width IS NULL OR height IS NULL OR width::bigint * height::bigint <= 20000000
+    ),
+    CONSTRAINT attachments_processing_attempt_count_check CHECK (
+      processing_attempt_count >= 0
+    ),
+    CONSTRAINT attachments_available_check CHECK (
+      status <> 'AVAILABLE'
+      OR (
+        object_key IS NOT NULL
+        AND detected_mime_type IS NOT NULL
+        AND normalized_mime_type IS NOT NULL
+        AND normalized_size_bytes IS NOT NULL
+        AND width IS NOT NULL
+        AND height IS NOT NULL
+        AND sha256 IS NOT NULL
+        AND available_at IS NOT NULL
+      )
+    ),
+    CONSTRAINT attachments_uploader_idempotency_unique UNIQUE (
+      uploaded_by_user_id, idempotency_key
+    )
+  );
+
+  CREATE INDEX attachments_work_request_created_idx
+    ON attachments (work_request_id, created_at);
+  CREATE INDEX attachments_task_created_idx
+    ON attachments (task_id, created_at);
+  CREATE INDEX attachments_status_updated_idx
+    ON attachments (status, updated_at);
+`;
+
+export const POSTGRES_SCHEMA_V7_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v7'))";
+
+export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
+  ALTER TABLE attachments ENABLE ROW LEVEL SECURITY;
+
+  DO $$
+  BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE attachments FROM anon';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE attachments FROM authenticated';
+    END IF;
+  END
+  $$;
+`;
+
 interface MigrationExecutor {
   exec(sql: string): Promise<void>;
   query<Row extends QueryResultRow = QueryResultRow>(
@@ -297,7 +401,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     else await this.pool?.query(schemaMigration);
 
     await this.runSchemaMigrationV6();
-    this.logger.log(`${this.storage} conectat; schema v6 este pregatita.`);
+    await this.runSchemaMigrationV7();
+    this.logger.log(`${this.storage} conectat; schema v7 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -412,6 +517,48 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  private async runSchemaMigrationV7(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V7_LOCK_SQL);
+        await this.applySchemaMigrationV7(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV7(executor, false);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   private postgresMigrationExecutor(client: PoolClient): MigrationExecutor {
     return {
       exec: async (sql) => {
@@ -494,6 +641,26 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await executor.exec(`
       INSERT INTO schema_migrations (version) VALUES (6)
       ON CONFLICT (version) DO NOTHING
+    `);
+  }
+
+  private async applySchemaMigrationV7(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+  ): Promise<void> {
+    const applied = await executor.query<ExistsRow>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 7) AS exists",
+    );
+    if (applied.rows[0]?.exists) return;
+
+    await executor.exec(SCHEMA_MIGRATION_V7_SQL);
+
+    if (includePostgresSecurity) {
+      await executor.exec(POSTGRES_SCHEMA_V7_SECURITY_SQL);
+    }
+
+    await executor.exec(`
+      INSERT INTO schema_migrations (version) VALUES (7)
     `);
   }
 
