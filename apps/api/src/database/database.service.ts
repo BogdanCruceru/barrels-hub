@@ -243,6 +243,9 @@ const schemaMigrationV6Completion = `
 export const POSTGRES_SCHEMA_V6_LOCK_SQL =
   "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v6'))";
 
+export const POSTGRES_SCHEMA_V7_SECURITY_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v7-security'))";
+
 export const POSTGRES_SCHEMA_V6_SECURITY_SQL = `
   ALTER TABLE push_subscriptions ENABLE ROW LEVEL SECURITY;
   ALTER TABLE push_deliveries ENABLE ROW LEVEL SECURITY;
@@ -259,6 +262,33 @@ export const POSTGRES_SCHEMA_V6_SECURITY_SQL = `
     END IF;
   END
   $$;
+`;
+
+export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
+  ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.work_requests ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.manager_notifications ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.audit_events ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.outbox_events ENABLE ROW LEVEL SECURITY;
+
+  REVOKE ALL PRIVILEGES ON TABLE public.users FROM anon, authenticated;
+  REVOKE ALL PRIVILEGES ON TABLE public.schema_migrations FROM anon, authenticated;
+  REVOKE ALL PRIVILEGES ON TABLE public.tasks FROM anon, authenticated;
+  REVOKE ALL PRIVILEGES ON TABLE public.work_requests FROM anon, authenticated;
+  REVOKE ALL PRIVILEGES ON TABLE public.manager_notifications FROM anon, authenticated;
+  REVOKE ALL PRIVILEGES ON TABLE public.audit_events FROM anon, authenticated;
+  REVOKE ALL PRIVILEGES ON TABLE public.outbox_events FROM anon, authenticated;
+
+  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+    REVOKE ALL PRIVILEGES ON TABLES FROM anon, authenticated;
+  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+    REVOKE ALL PRIVILEGES ON SEQUENCES FROM anon, authenticated;
+  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
+    REVOKE ALL PRIVILEGES ON FUNCTIONS FROM anon, authenticated;
+  ALTER DEFAULT PRIVILEGES FOR ROLE postgres
+    REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 `;
 
 interface MigrationExecutor {
@@ -337,7 +367,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     else await this.pool?.query(schemaMigrationV4V5);
 
     await this.runSchemaMigrationV6();
-    this.logger.log(`${this.storage} conectat; schema v6 este pregatita.`);
+    await this.runSchemaMigrationV7Security();
+    this.logger.log(`${this.storage} conectat; schema v7 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -554,6 +585,48 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  private async runSchemaMigrationV7Security(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V7_SECURITY_LOCK_SQL);
+        await this.applySchemaMigrationV7Security(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV7Security(executor, false);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   private postgresMigrationExecutor(client: PoolClient): MigrationExecutor {
     return {
       exec: async (sql) => {
@@ -635,6 +708,23 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     await executor.exec(`
       INSERT INTO schema_migrations (version) VALUES (6)
+      ON CONFLICT (version) DO NOTHING
+    `);
+  }
+
+  private async applySchemaMigrationV7Security(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+  ): Promise<void> {
+    const applied = await executor.query<ExistsRow>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 7) AS exists",
+    );
+    if (applied.rows[0]?.exists) return;
+
+    if (includePostgresSecurity) await executor.exec(POSTGRES_SCHEMA_V7_SECURITY_SQL);
+
+    await executor.exec(`
+      INSERT INTO schema_migrations (version) VALUES (7)
       ON CONFLICT (version) DO NOTHING
     `);
   }

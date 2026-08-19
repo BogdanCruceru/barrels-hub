@@ -70,7 +70,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
       const migrations = await database.query<MigrationRow>(
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
-      expect(migrations.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(migrations.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
 
       const columns = await database.query<{ column_name: string }>(
         `SELECT column_name
@@ -131,7 +131,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
       const after = await database.query<MigrationRow>(
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
-      expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6]);
+      expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
       expect(after.rows.map((migration) => iso(migration.applied_at))).toEqual(
         before.rows.map((migration) => iso(migration.applied_at)),
       );
@@ -162,10 +162,11 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
          VALUES ($1, $1, 'v3.ledger.sentinel', now(), '{"preserve":true}'::jsonb)`,
         [sentinelId],
       );
-      await database.query("DELETE FROM schema_migrations WHERE version = 3");
+      await database.query("DELETE FROM schema_migrations WHERE version IN (3, 7)");
       const before = await database.query<MigrationRow>(
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
+      expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 4, 5, 6]);
       const beforeColumns = await database.query<CountRow>(
         `SELECT count(*) AS count FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'push_subscriptions'`,
@@ -202,6 +203,10 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
         "SELECT count(*) AS count FROM schema_migrations WHERE version = 3",
       );
       expect(Number(marker.rows[0]?.count)).toBe(0);
+      const securityMarker = await inspection.query<CountRow>(
+        "SELECT count(*) AS count FROM schema_migrations WHERE version = 7",
+      );
+      expect(Number(securityMarker.rows[0]?.count)).toBe(0);
       const afterColumns = await inspection.query<CountRow>(
         `SELECT count(*) AS count FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'push_subscriptions'`,
