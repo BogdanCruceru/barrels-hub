@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import sharp from "sharp";
 import { describe, expect, it } from "vitest";
+import { MAX_RAW_BYTES } from "./attachment-processing.policy";
 import { ImageProcessingError } from "./image-processor.port";
 import {
   MAX_EDGE,
-  MAX_RAW_BYTES,
   SharpImageProcessorAdapter,
   validateChannelCount,
 } from "./sharp-image-processor.adapter";

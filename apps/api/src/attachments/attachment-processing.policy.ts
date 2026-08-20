@@ -1,0 +1,3 @@
+export const MAX_RAW_BYTES = 10_485_760;
+export const MAX_NORMALIZED_BYTES = 10_485_760;
+export const MAX_PROCESSING_ATTEMPTS = 3;

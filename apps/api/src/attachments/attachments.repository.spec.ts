@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { ConfigService } from "@nestjs/config";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DatabaseService } from "../database/database.service";
+import { MAX_PROCESSING_ATTEMPTS, MAX_RAW_BYTES } from "./attachment-processing.policy";
 import { AttachmentsConfig } from "./attachments.config";
 import {
   AttachmentIdempotencyConflictError,
@@ -14,6 +15,7 @@ import {
   toAttachmentDto,
 } from "./attachments.repository";
 import { FakeObjectStorageAdapter } from "./fake-object-storage.adapter";
+import { ObjectReadLimitExceededError } from "./object-storage.port";
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 
@@ -24,9 +26,7 @@ interface Entities {
 }
 
 function createDatabase(dataDir: string): DatabaseService {
-  return new DatabaseService(
-    new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }),
-  );
+  return new DatabaseService(new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }));
 }
 
 async function seed(database: DatabaseService): Promise<Entities> {
@@ -161,8 +161,16 @@ describe("AttachmentsRepository", () => {
     );
     expect(duplicateFinalize?.uploadedAt).toBe("2026-08-18T10:01:00.000Z");
 
-    const firstClaim = await repository.claimForProcessing(1, "2026-08-18T10:03:00.000Z");
-    const secondClaim = await repository.claimForProcessing(1, "2026-08-18T10:03:01.000Z");
+    const firstClaim = await repository.claimForProcessing(
+      1,
+      "2026-08-18T10:03:00.000Z",
+      MAX_PROCESSING_ATTEMPTS,
+    );
+    const secondClaim = await repository.claimForProcessing(
+      1,
+      "2026-08-18T10:03:01.000Z",
+      MAX_PROCESSING_ATTEMPTS,
+    );
     expect(firstClaim).toEqual([
       expect.objectContaining({
         id: input.id,
@@ -182,13 +190,8 @@ describe("AttachmentsRepository", () => {
 
     const staleInput = attachmentInput(entities);
     await repository.createInitiated(staleInput);
-    await repository.markUploaded(
-      staleInput.id,
-      "2026-08-18T11:00:00.000Z",
-      88_000,
-      "image/jpeg",
-    );
-    await repository.claimForProcessing(1, "2026-08-18T11:01:00.000Z");
+    await repository.markUploaded(staleInput.id, "2026-08-18T11:00:00.000Z", 88_000, "image/jpeg");
+    await repository.claimForProcessing(1, "2026-08-18T11:01:00.000Z", MAX_PROCESSING_ATTEMPTS);
 
     const currentInput = attachmentInput(entities);
     await repository.createInitiated(currentInput);
@@ -198,20 +201,139 @@ describe("AttachmentsRepository", () => {
       87_000,
       "image/jpeg",
     );
-    await repository.claimForProcessing(1, "2026-08-18T11:04:00.000Z");
+    await repository.claimForProcessing(1, "2026-08-18T11:04:00.000Z", MAX_PROCESSING_ATTEMPTS);
 
     await expect(
       repository.recoverStaleProcessing(
         "2026-08-18T11:03:00.000Z",
         "2026-08-18T11:05:00.000Z",
+        MAX_PROCESSING_ATTEMPTS,
       ),
-    ).resolves.toBe(1);
+    ).resolves.toEqual({ failed: 0, released: 1 });
     const current = await repository.findById(currentInput.id);
     expect(current?.status).toBe("PROCESSING");
 
-    const reclaimed = await repository.claimForProcessing(1, "2026-08-18T11:06:00.000Z");
+    const reclaimed = await repository.claimForProcessing(
+      1,
+      "2026-08-18T11:06:00.000Z",
+      MAX_PROCESSING_ATTEMPTS,
+    );
     expect(reclaimed).toEqual([
       expect.objectContaining({ id: staleInput.id, processingAttemptCount: 2 }),
+    ]);
+    await expect(
+      repository.markRejected(staleInput.id, 1, "INVALID_IMAGE", "2026-08-18T11:07:00.000Z"),
+    ).resolves.toBeUndefined();
+    await expect(repository.findById(staleInput.id)).resolves.toMatchObject({
+      processingAttemptCount: 2,
+      status: "PROCESSING",
+    });
+    await database.query(
+      `UPDATE attachments
+       SET status = 'CANCELLED', cancelled_at = now(), updated_at = now()
+       WHERE id = $1`,
+      [currentInput.id],
+    );
+
+    await expect(
+      repository.recoverStaleProcessing(
+        "2026-08-18T11:07:00.000Z",
+        "2026-08-18T11:08:00.000Z",
+        MAX_PROCESSING_ATTEMPTS,
+      ),
+    ).resolves.toEqual({ failed: 0, released: 1 });
+  });
+
+  it("fails stale attempt three and prevents attempt four", async () => {
+    await database.query(
+      "UPDATE attachments SET status = 'CANCELLED', cancelled_at = now() WHERE status = 'PROCESSING'",
+    );
+    const input = attachmentInput(entities);
+    await repository.createInitiated(input);
+    await repository.markUploaded(input.id, "2026-08-18T11:10:00.000Z", 80_000, "image/jpeg");
+    await database.query(
+      `UPDATE attachments
+       SET status = 'PROCESSING', processing_attempt_count = 3,
+           processing_started_at = '2026-08-18T11:11:00.000Z'
+       WHERE id = $1`,
+      [input.id],
+    );
+
+    await expect(
+      repository.recoverStaleProcessing(
+        "2026-08-18T11:12:00.000Z",
+        "2026-08-18T11:13:00.000Z",
+        MAX_PROCESSING_ATTEMPTS,
+      ),
+    ).resolves.toEqual({ failed: 1, released: 0 });
+    await database.query(
+      "UPDATE attachments SET status = 'CANCELLED', cancelled_at = now() WHERE status = 'UPLOADED'",
+    );
+    await expect(
+      repository.claimForProcessing(1, "2026-08-18T11:14:00.000Z", MAX_PROCESSING_ATTEMPTS),
+    ).resolves.toEqual([]);
+    await expect(repository.findById(input.id)).resolves.toMatchObject({
+      failureCode: "MAX_PROCESSING_ATTEMPTS",
+      processingAttemptCount: 3,
+      status: "FAILED",
+    });
+  });
+
+  it("fences finalization by expected attempt and persists cleanup atomically", async () => {
+    const input = attachmentInput(entities);
+    await repository.createInitiated(input);
+    await repository.markUploaded(input.id, "2026-08-18T11:20:00.000Z", 70_000, "image/jpeg");
+    const [claim] = await repository.claimForProcessing(
+      1,
+      "2026-08-18T11:21:00.000Z",
+      MAX_PROCESSING_ATTEMPTS,
+    );
+    expect(claim).toBeDefined();
+    if (!claim) return;
+    const result = {
+      availableAt: "2026-08-18T11:22:00.000Z",
+      detectedMimeType: "image/jpeg",
+      height: 20,
+      normalizedMimeType: "image/jpeg",
+      normalizedSizeBytes: 3,
+      objectKey: `objects/${input.id}/image.jpg`,
+      sha256: "a".repeat(64),
+      width: 30,
+    };
+
+    await expect(repository.markAvailable(input.id, 0, result)).resolves.toBeUndefined();
+    await expect(repository.markAvailable(input.id, 1, result)).resolves.toMatchObject({
+      status: "AVAILABLE",
+    });
+    await expect(repository.markAvailable(input.id, 1, result)).resolves.toMatchObject({
+      status: "AVAILABLE",
+    });
+    await expect(repository.findPendingStagingCleanup(input.id)).resolves.toMatchObject({
+      attachmentId: input.id,
+      stagingObjectKey: input.stagingObjectKey,
+    });
+    const cleanupCount = await database.query<{ count: string }>(
+      "SELECT count(*) AS count FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'attachment.staging_cleanup_requested'",
+      [input.id],
+    );
+    expect(Number(cleanupCount.rows[0]?.count)).toBe(1);
+  });
+
+  it("allows only one claim across two repository instances", async () => {
+    await database.query(
+      "UPDATE attachments SET status = 'CANCELLED', cancelled_at = now() WHERE status IN ('UPLOADED', 'PROCESSING')",
+    );
+    const input = attachmentInput(entities);
+    await repository.createInitiated(input);
+    await repository.markUploaded(input.id, "2026-08-18T11:30:00.000Z", 60_000, "image/jpeg");
+    const secondRepository = new AttachmentsRepository(database);
+
+    const claims = await Promise.all([
+      repository.claimForProcessing(1, "2026-08-18T11:31:00.000Z", MAX_PROCESSING_ATTEMPTS),
+      secondRepository.claimForProcessing(1, "2026-08-18T11:31:00.000Z", MAX_PROCESSING_ATTEMPTS),
+    ]);
+    expect(claims.flat()).toEqual([
+      expect.objectContaining({ id: input.id, processingAttemptCount: 1 }),
     ]);
   });
 
@@ -227,9 +349,9 @@ describe("AttachmentsRepository", () => {
 describe("Attachments feature flag and fake storage", () => {
   it("keeps attachments disabled by default", () => {
     expect(new AttachmentsConfig(new ConfigService({})).enabled).toBe(false);
-    expect(
-      new AttachmentsConfig(new ConfigService({ ATTACHMENTS_ENABLED: "true" })).enabled,
-    ).toBe(true);
+    expect(new AttachmentsConfig(new ConfigService({ ATTACHMENTS_ENABLED: "true" })).enabled).toBe(
+      true,
+    );
   });
 
   it("deletes only a known quarantine key in the fake adapter", async () => {
@@ -241,5 +363,20 @@ describe("Attachments feature flag and fake storage", () => {
     await expect(
       storage.deleteKnownStagingObject(`objects/${randomUUID()}/image.jpg`),
     ).rejects.toThrow(/staging object/);
+  });
+
+  it("bounds reads before cloning and overwrites deterministic normalized keys", async () => {
+    const storage = new FakeObjectStorageAdapter();
+    const stagingKey = `quarantine/${randomUUID()}/raw`;
+    storage.seed(stagingKey, new Uint8Array(MAX_RAW_BYTES + 1), "image/jpeg");
+    await expect(storage.read(stagingKey, { maxBytes: MAX_RAW_BYTES })).rejects.toBeInstanceOf(
+      ObjectReadLimitExceededError,
+    );
+
+    const objectKey = `objects/${randomUUID()}/image.jpg`;
+    await storage.writeNormalized(objectKey, new Uint8Array([1]), "image/jpeg");
+    await storage.writeNormalized(objectKey, new Uint8Array([2]), "image/jpeg");
+    expect(storage.normalizedWriteCount(objectKey)).toBe(2);
+    await expect(storage.read(objectKey, { maxBytes: 1 })).resolves.toEqual(new Uint8Array([2]));
   });
 });

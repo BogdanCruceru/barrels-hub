@@ -1,4 +1,10 @@
-import { ObjectStoragePort, type ObjectHead, type SignedStorageUrl } from "./object-storage.port";
+import {
+  type ObjectHead,
+  ObjectReadLimitExceededError,
+  type ObjectReadOptions,
+  ObjectStoragePort,
+  type SignedStorageUrl,
+} from "./object-storage.port";
 
 interface FakeObject {
   content: Uint8Array;
@@ -7,6 +13,7 @@ interface FakeObject {
 
 export class FakeObjectStorageAdapter extends ObjectStoragePort {
   private readonly deletedStagingKeys: string[] = [];
+  private readonly normalizedWriteCounts = new Map<string, number>();
   private readonly objects = new Map<string, FakeObject>();
 
   async createSignedUpload(objectKey: string): Promise<SignedStorageUrl> {
@@ -20,9 +27,12 @@ export class FakeObjectStorageAdapter extends ObjectStoragePort {
       : null;
   }
 
-  async read(objectKey: string): Promise<Uint8Array> {
+  async read(objectKey: string, options: ObjectReadOptions): Promise<Uint8Array> {
     const object = this.objects.get(objectKey);
     if (!object) throw new Error("Obiectul fake nu există.");
+    if (object.content.byteLength > options.maxBytes) {
+      throw new ObjectReadLimitExceededError();
+    }
     return object.content.slice();
   }
 
@@ -31,8 +41,8 @@ export class FakeObjectStorageAdapter extends ObjectStoragePort {
     content: Uint8Array,
     contentType: string,
   ): Promise<void> {
-    if (this.objects.has(objectKey)) throw new Error("Obiectul fake există deja.");
     this.objects.set(objectKey, { content: content.slice(), contentType });
+    this.normalizedWriteCounts.set(objectKey, (this.normalizedWriteCounts.get(objectKey) ?? 0) + 1);
   }
 
   async createSignedDownload(
@@ -59,5 +69,9 @@ export class FakeObjectStorageAdapter extends ObjectStoragePort {
 
   wasStagingObjectDeleted(objectKey: string): boolean {
     return this.deletedStagingKeys.includes(objectKey);
+  }
+
+  normalizedWriteCount(objectKey: string): number {
+    return this.normalizedWriteCounts.get(objectKey) ?? 0;
   }
 }

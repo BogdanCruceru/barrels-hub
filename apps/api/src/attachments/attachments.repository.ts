@@ -1,11 +1,8 @@
-import type {
-  AttachmentDto,
-  AttachmentRole,
-  AttachmentStatus,
-} from "@barrels/contracts";
+import { randomUUID } from "node:crypto";
+import type { AttachmentDto, AttachmentRole, AttachmentStatus } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 
 const activeStatuses: AttachmentStatus[] = [
   "INITIATED",
@@ -18,6 +15,9 @@ const activeStatuses: AttachmentStatus[] = [
 export class AttachmentLimitExceededError extends Error {}
 export class AttachmentTargetNotFoundError extends Error {}
 export class AttachmentIdempotencyConflictError extends Error {}
+export class AttachmentTransitionConflictError extends Error {}
+
+export const ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE = "attachment.staging_cleanup_requested";
 
 export interface CreateInitiatedAttachmentInput {
   caption?: string;
@@ -50,6 +50,17 @@ export interface AttachmentRecord extends AttachmentDto {
   processingAttemptCount: number;
   sha256?: string;
   stagingObjectKey: string;
+}
+
+export interface PendingStagingCleanup {
+  attachmentId: string;
+  eventId: string;
+  stagingObjectKey: string;
+}
+
+export interface StaleProcessingRecoveryResult {
+  failed: number;
+  released: number;
 }
 
 interface AttachmentRow extends QueryResultRow {
@@ -85,6 +96,16 @@ interface AttachmentRow extends QueryResultRow {
 
 interface CountRow extends QueryResultRow {
   count: string | number;
+}
+
+interface CleanupRow extends QueryResultRow {
+  aggregate_id: string;
+  event_id: string;
+  staging_object_key: string;
+}
+
+interface StatusRow extends QueryResultRow {
+  status: AttachmentStatus;
 }
 
 function iso(value: Date | string | null): string | undefined {
@@ -141,6 +162,23 @@ function matchesInitiation(
     existing.declaredMimeType === input.declaredMimeType &&
     existing.declaredSizeBytes === input.declaredSizeBytes &&
     existing.stagingObjectKey === input.stagingObjectKey
+  );
+}
+
+export function matchesAvailable(
+  existing: AttachmentRecord,
+  input: AvailableAttachmentInput,
+): boolean {
+  return (
+    existing.status === "AVAILABLE" &&
+    existing.objectKey === input.objectKey &&
+    existing.detectedMimeType === input.detectedMimeType &&
+    existing.normalizedMimeType === input.normalizedMimeType &&
+    existing.normalizedSizeBytes === input.normalizedSizeBytes &&
+    existing.width === input.width &&
+    existing.height === input.height &&
+    existing.sha256 === input.sha256 &&
+    existing.availableAt === input.availableAt
   );
 }
 
@@ -268,13 +306,18 @@ export class AttachmentsRepository {
     return result.rows[0] ? fromRow(result.rows[0]) : this.findById(id);
   }
 
-  async claimForProcessing(limit: number, now: string): Promise<AttachmentRecord[]> {
+  async claimForProcessing(
+    limit: number,
+    now: string,
+    maxAttempts: number,
+  ): Promise<AttachmentRecord[]> {
     return this.database.transaction(async (transaction) => {
       const result = await transaction.query<AttachmentRow>(
         `WITH claimable AS (
            SELECT id
            FROM attachments
            WHERE status = 'UPLOADED'
+             AND processing_attempt_count < $3
            ORDER BY uploaded_at, created_at, id
            LIMIT $1
            FOR UPDATE SKIP LOCKED
@@ -286,49 +329,195 @@ export class AttachmentsRepository {
          FROM claimable
          WHERE attachment.id = claimable.id
          RETURNING attachment.*`,
-        [limit, now],
+        [limit, now, maxAttempts],
       );
       return result.rows.map(fromRow);
     });
   }
 
-  async recoverStaleProcessing(staleBefore: string, now: string): Promise<number> {
-    const result = await this.database.query<{ id: string }>(
+  async recoverStaleProcessing(
+    staleBefore: string,
+    now: string,
+    maxAttempts: number,
+  ): Promise<StaleProcessingRecoveryResult> {
+    const result = await this.database.query<StatusRow>(
       `UPDATE attachments
-       SET status = 'UPLOADED', processing_started_at = NULL,
-           failure_code = 'PROCESSING_LEASE_EXPIRED', updated_at = $2
+       SET status = CASE
+             WHEN processing_attempt_count < $3 THEN 'UPLOADED'
+             ELSE 'FAILED'
+           END,
+           processing_started_at = NULL,
+           failure_code = CASE
+             WHEN processing_attempt_count < $3 THEN 'PROCESSING_LEASE_EXPIRED'
+             ELSE 'MAX_PROCESSING_ATTEMPTS'
+           END,
+           updated_at = $2
        WHERE status = 'PROCESSING' AND processing_started_at <= $1
-       RETURNING id`,
-      [staleBefore, now],
+       RETURNING status`,
+      [staleBefore, now, maxAttempts],
     );
-    return result.rows.length;
+    return result.rows.reduce<StaleProcessingRecoveryResult>(
+      (counts, row) => {
+        if (row.status === "FAILED") counts.failed += 1;
+        if (row.status === "UPLOADED") counts.released += 1;
+        return counts;
+      },
+      { failed: 0, released: 0 },
+    );
   }
 
   async markAvailable(
     id: string,
+    expectedAttempt: number,
     input: AvailableAttachmentInput,
+  ): Promise<AttachmentRecord | undefined> {
+    return this.database.transaction(async (transaction) => {
+      const result = await transaction.query<AttachmentRow>(
+        `UPDATE attachments
+         SET status = 'AVAILABLE', object_key = $3, detected_mime_type = $4,
+             normalized_mime_type = $5, normalized_size_bytes = $6,
+             width = $7, height = $8, sha256 = $9, available_at = $10,
+             processing_started_at = NULL, failure_code = NULL, updated_at = $10
+         WHERE id = $1 AND status = 'PROCESSING' AND processing_attempt_count = $2
+         RETURNING *`,
+        [
+          id,
+          expectedAttempt,
+          input.objectKey,
+          input.detectedMimeType,
+          input.normalizedMimeType,
+          input.normalizedSizeBytes,
+          input.width,
+          input.height,
+          input.sha256,
+          input.availableAt,
+        ],
+      );
+      let record = result.rows[0] ? fromRow(result.rows[0]) : undefined;
+      if (!record) {
+        record = await this.findByIdInTransaction(transaction, id);
+        if (record?.status === "AVAILABLE" && !matchesAvailable(record, input)) {
+          throw new AttachmentTransitionConflictError(
+            "Atașamentul AVAILABLE are alte valori finale.",
+          );
+        }
+        if (!record || !matchesAvailable(record, input)) return undefined;
+      }
+      await this.ensureStagingCleanupEvent(transaction, record.id);
+      return record;
+    });
+  }
+
+  async markRejected(
+    id: string,
+    expectedAttempt: number,
+    failureCode: string,
+    rejectedAt: string,
+  ): Promise<AttachmentRecord | undefined> {
+    return this.database.transaction(async (transaction) => {
+      const result = await transaction.query<AttachmentRow>(
+        `UPDATE attachments
+         SET status = 'REJECTED', rejected_at = $4, processing_started_at = NULL,
+             failure_code = $3, updated_at = $4
+         WHERE id = $1 AND status = 'PROCESSING' AND processing_attempt_count = $2
+         RETURNING *`,
+        [id, expectedAttempt, failureCode, rejectedAt],
+      );
+      let record = result.rows[0] ? fromRow(result.rows[0]) : undefined;
+      if (!record) {
+        record = await this.findByIdInTransaction(transaction, id);
+        if (record?.status !== "REJECTED" || record.failureCode !== failureCode) {
+          return undefined;
+        }
+      }
+      await this.ensureStagingCleanupEvent(transaction, record.id);
+      return record;
+    });
+  }
+
+  async releaseForRetry(
+    id: string,
+    expectedAttempt: number,
+    failureCode: string,
+    now: string,
+    maxAttempts: number,
   ): Promise<AttachmentRecord | undefined> {
     const result = await this.database.query<AttachmentRow>(
       `UPDATE attachments
-       SET status = 'AVAILABLE', object_key = $2, detected_mime_type = $3,
-           normalized_mime_type = $4, normalized_size_bytes = $5,
-           width = $6, height = $7, sha256 = $8, available_at = $9,
-           failure_code = NULL, updated_at = $9
+       SET status = 'UPLOADED', processing_started_at = NULL,
+           failure_code = $3, updated_at = $4
        WHERE id = $1 AND status = 'PROCESSING'
+         AND processing_attempt_count = $2
+         AND processing_attempt_count < $5
        RETURNING *`,
-      [
-        id,
-        input.objectKey,
-        input.detectedMimeType,
-        input.normalizedMimeType,
-        input.normalizedSizeBytes,
-        input.width,
-        input.height,
-        input.sha256,
-        input.availableAt,
-      ],
+      [id, expectedAttempt, failureCode, now, maxAttempts],
     );
-    return result.rows[0] ? fromRow(result.rows[0]) : undefined;
+    if (result.rows[0]) return fromRow(result.rows[0]);
+    const existing = await this.findById(id);
+    return existing?.status === "UPLOADED" &&
+      existing.processingAttemptCount === expectedAttempt &&
+      existing.failureCode === failureCode
+      ? existing
+      : undefined;
+  }
+
+  async markFailed(
+    id: string,
+    expectedAttempt: number,
+    failureCode: string,
+    now: string,
+  ): Promise<AttachmentRecord | undefined> {
+    const result = await this.database.query<AttachmentRow>(
+      `UPDATE attachments
+       SET status = 'FAILED', processing_started_at = NULL,
+           failure_code = $3, updated_at = $4
+       WHERE id = $1 AND status = 'PROCESSING' AND processing_attempt_count = $2
+       RETURNING *`,
+      [id, expectedAttempt, failureCode, now],
+    );
+    if (result.rows[0]) return fromRow(result.rows[0]);
+    const existing = await this.findById(id);
+    return existing?.status === "FAILED" &&
+      existing.processingAttemptCount === expectedAttempt &&
+      existing.failureCode === failureCode
+      ? existing
+      : undefined;
+  }
+
+  async findPendingStagingCleanup(
+    attachmentId?: string,
+  ): Promise<PendingStagingCleanup | undefined> {
+    const result = await this.database.query<CleanupRow>(
+      `SELECT event.id AS event_id, event.aggregate_id, attachment.staging_object_key
+       FROM outbox_events event
+       JOIN attachments attachment ON attachment.id = event.aggregate_id
+       WHERE event.event_type = $1
+         AND event.published_at IS NULL
+         AND attachment.status IN ('AVAILABLE', 'REJECTED')
+         AND ($2::uuid IS NULL OR attachment.id = $2)
+       ORDER BY event.occurred_at, event.id
+       LIMIT 1`,
+      [ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE, attachmentId ?? null],
+    );
+    const row = result.rows[0];
+    return row
+      ? {
+          attachmentId: row.aggregate_id,
+          eventId: row.event_id,
+          stagingObjectKey: row.staging_object_key,
+        }
+      : undefined;
+  }
+
+  async markStagingCleanupComplete(eventId: string, completedAt: string): Promise<boolean> {
+    const result = await this.database.query<{ id: string }>(
+      `UPDATE outbox_events
+       SET published_at = COALESCE(published_at, $2)
+       WHERE id = $1 AND event_type = $3
+       RETURNING id`,
+      [eventId, completedAt, ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE],
+    );
+    return result.rows.length === 1;
   }
 
   async cancel(id: string, cancelledAt: string): Promise<AttachmentRecord | undefined> {
@@ -360,6 +549,35 @@ export class AttachmentsRepository {
       [id],
     );
     return result.rows.map(fromRow);
+  }
+
+  private async findByIdInTransaction(
+    transaction: DatabaseTransaction,
+    id: string,
+  ): Promise<AttachmentRecord | undefined> {
+    const result = await transaction.query<AttachmentRow>(
+      "SELECT * FROM attachments WHERE id = $1",
+      [id],
+    );
+    return result.rows[0] ? fromRow(result.rows[0]) : undefined;
+  }
+
+  private async ensureStagingCleanupEvent(
+    transaction: DatabaseTransaction,
+    attachmentId: string,
+  ): Promise<void> {
+    await transaction.query(
+      `INSERT INTO outbox_events
+         (id, aggregate_id, event_type, occurred_at, payload, deduplication_key)
+       VALUES ($1, $2, $3, now(), '{"v":1}'::jsonb, $4)
+       ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL DO NOTHING`,
+      [
+        randomUUID(),
+        attachmentId,
+        ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE,
+        `attachment.staging_cleanup:${attachmentId}`,
+      ],
+    );
   }
 }
 

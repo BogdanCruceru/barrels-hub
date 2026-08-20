@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import sharp, { type Metadata, type Sharp } from "sharp";
+import { MAX_RAW_BYTES } from "./attachment-processing.policy";
 import {
   type CanonicalImageMediaType,
   type DetectedImageMediaType,
@@ -9,7 +10,6 @@ import {
   type ProcessImageInput,
 } from "./image-processor.port";
 
-export const MAX_RAW_BYTES = 10_485_760;
 export const MAX_PIXELS = 20_000_000;
 export const METADATA_PROBE_MAX_PIXELS = 25_000_000;
 export const MAX_EDGE = 2560;
