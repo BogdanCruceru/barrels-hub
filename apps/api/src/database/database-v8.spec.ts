@@ -8,9 +8,9 @@ import type { QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   DatabaseService,
-  POSTGRES_SCHEMA_V7_LOCK_SQL,
-  POSTGRES_SCHEMA_V7_SECURITY_SQL,
-  SCHEMA_MIGRATION_V7_SQL,
+  POSTGRES_SCHEMA_V8_LOCK_SQL,
+  POSTGRES_SCHEMA_V8_SECURITY_SQL,
+  SCHEMA_MIGRATION_V8_SQL,
 } from "./database.service";
 
 interface CountRow extends QueryResultRow {
@@ -124,8 +124,8 @@ async function insertAttachment(
   );
 }
 
-describe("DatabaseService schema v7 attachments", () => {
-  const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v7-"));
+describe("DatabaseService schema v8 attachments", () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v8-"));
   let database = createDatabase(dataDir);
   let entities: TestEntities;
 
@@ -139,9 +139,9 @@ describe("DatabaseService schema v7 attachments", () => {
     rmSync(dataDir, { force: true, recursive: true });
   });
 
-  it("creates v7 once with the required indexes", async () => {
+  it("creates v8 once with the required indexes", async () => {
     const versions = await database.query<CountRow>(
-      "SELECT count(*) AS count FROM schema_migrations WHERE version = 7",
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 8",
     );
     const indexes = await database.query<IndexRow>(
       `SELECT indexname FROM pg_indexes
@@ -158,12 +158,12 @@ describe("DatabaseService schema v7 attachments", () => {
     );
   });
 
-  it("can restart without rerunning v7", async () => {
+  it("can restart without rerunning v8", async () => {
     await database.onApplicationShutdown();
     database = createDatabase(dataDir);
     await database.onModuleInit();
     const versions = await database.query<CountRow>(
-      "SELECT count(*) AS count FROM schema_migrations WHERE version = 7",
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 8",
     );
     expect(Number(versions.rows[0]?.count)).toBe(1);
   }, 60_000);
@@ -221,20 +221,23 @@ describe("DatabaseService schema v7 attachments", () => {
   });
 });
 
-describe("DatabaseService v6 to v7 upgrade and rollback", () => {
-  it("upgrades a database marked at v6", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v7-upgrade-"));
+describe("DatabaseService v7 to v8 upgrade and rollback", () => {
+  it("upgrades a production-like database marked through security v7", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v8-upgrade-"));
     const initialDatabase = createDatabase(dataDir);
     await initialDatabase.onModuleInit();
     const v3Before = await initialDatabase.query<MigrationRow>(
       "SELECT version, applied_at FROM schema_migrations WHERE version = 3",
     );
+    const v7Before = await initialDatabase.query<MigrationRow>(
+      "SELECT version, applied_at FROM schema_migrations WHERE version = 7",
+    );
     await initialDatabase.query("DROP TABLE attachments");
-    await initialDatabase.query("DELETE FROM schema_migrations WHERE version = 7");
+    await initialDatabase.query("DELETE FROM schema_migrations WHERE version = 8");
     const before = await initialDatabase.query<MigrationRow>(
       "SELECT version, applied_at FROM schema_migrations ORDER BY version",
     );
-    expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     await initialDatabase.onApplicationShutdown();
 
     const database = createDatabase(dataDir);
@@ -242,16 +245,21 @@ describe("DatabaseService v6 to v7 upgrade and rollback", () => {
     const after = await database.query<MigrationRow>(
       "SELECT version, applied_at FROM schema_migrations ORDER BY version",
     );
-    expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+    expect(after.rows.map((migration) => migration.version)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8,
+    ]);
     expect(new Date(after.rows[2]?.applied_at ?? "").toISOString()).toBe(
       new Date(v3Before.rows[0]?.applied_at ?? "").toISOString(),
+    );
+    expect(new Date(after.rows[6]?.applied_at ?? "").toISOString()).toBe(
+      new Date(v7Before.rows[0]?.applied_at ?? "").toISOString(),
     );
     await database.onApplicationShutdown();
     rmSync(dataDir, { force: true, recursive: true });
   }, 60_000);
 
-  it("rolls back v7 DDL when its transaction fails", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v7-rollback-"));
+  it("rolls back v8 DDL when its transaction fails", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v8-rollback-"));
     const pglite = new PGlite(dataDir);
     await pglite.waitReady;
     await pglite.exec(`
@@ -261,7 +269,7 @@ describe("DatabaseService v6 to v7 upgrade and rollback", () => {
       CREATE TABLE users (id uuid PRIMARY KEY);
       BEGIN;
     `);
-    await pglite.exec(SCHEMA_MIGRATION_V7_SQL);
+    await pglite.exec(SCHEMA_MIGRATION_V8_SQL);
     await expect(pglite.exec("SELECT * FROM table_that_does_not_exist")).rejects.toThrow();
     await pglite.exec("ROLLBACK");
     const tables = await pglite.query<CountRow>(
@@ -274,22 +282,22 @@ describe("DatabaseService v6 to v7 upgrade and rollback", () => {
   }, 30_000);
 });
 
-describe("PostgreSQL-only v7 protections", () => {
+describe("PostgreSQL-only v8 protections", () => {
   it("uses a distinct advisory transaction lock", () => {
-    expect(POSTGRES_SCHEMA_V7_LOCK_SQL).toContain("pg_advisory_xact_lock");
-    expect(POSTGRES_SCHEMA_V7_LOCK_SQL).toContain("barrels-hub-schema-v7");
+    expect(POSTGRES_SCHEMA_V8_LOCK_SQL).toContain("pg_advisory_xact_lock");
+    expect(POSTGRES_SCHEMA_V8_LOCK_SQL).toContain("barrels-hub-schema-v8");
   });
 
   it("enables RLS, revokes direct roles and does not force RLS", () => {
-    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain(
+    expect(POSTGRES_SCHEMA_V8_SECURITY_SQL).toContain(
       "ALTER TABLE attachments ENABLE ROW LEVEL SECURITY",
     );
-    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain(
+    expect(POSTGRES_SCHEMA_V8_SECURITY_SQL).toContain(
       "REVOKE ALL PRIVILEGES ON TABLE attachments FROM anon",
     );
-    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain(
+    expect(POSTGRES_SCHEMA_V8_SECURITY_SQL).toContain(
       "REVOKE ALL PRIVILEGES ON TABLE attachments FROM authenticated",
     );
-    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toContain("FORCE ROW LEVEL SECURITY");
+    expect(POSTGRES_SCHEMA_V8_SECURITY_SQL).not.toContain("FORCE ROW LEVEL SECURITY");
   });
 });

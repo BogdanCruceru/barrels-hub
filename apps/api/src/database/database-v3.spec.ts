@@ -60,7 +60,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
     expect(POSTGRES_SCHEMA_V3_LOCK_SQL).toContain("barrels-hub-schema-v3");
   });
 
-  it("creates exact ledger 1 through 7 and continues from legacy v3 through v7", async () => {
+  it("creates exact ledger 1 through 8 and continues from legacy v3 through v8", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v3-fresh-"));
     let database: DatabaseService | undefined;
     try {
@@ -70,7 +70,9 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
       const migrations = await database.query<MigrationRow>(
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
-      expect(migrations.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect(migrations.rows.map((migration) => migration.version)).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8,
+      ]);
 
       const columns = await database.query<{ column_name: string }>(
         `SELECT column_name
@@ -122,7 +124,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
         [endpoint, userId, JSON.stringify(payload), createdAt, updatedAt],
       );
       await database.query("DROP TABLE attachments");
-      await database.query("DELETE FROM schema_migrations WHERE version = 7");
+      await database.query("DELETE FROM schema_migrations WHERE version = 8");
       const before = await database.query<MigrationRow>(
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
@@ -133,10 +135,12 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
       const after = await database.query<MigrationRow>(
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
-      expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6]);
-      expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
-      expect(iso(after.rows.find((migration) => migration.version === 3)?.applied_at ?? "")).toBe(
-        iso(before.rows.find((migration) => migration.version === 3)?.applied_at ?? ""),
+      expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+      expect(after.rows.map((migration) => migration.version)).toEqual([
+        1, 2, 3, 4, 5, 6, 7, 8,
+      ]);
+      expect(after.rows.slice(0, 7).map((migration) => iso(migration.applied_at))).toEqual(
+        before.rows.map((migration) => iso(migration.applied_at)),
       );
 
       const subscription = await database.query<SubscriptionRow>(
@@ -166,10 +170,11 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
         [sentinelId],
       );
       await database.query("DROP TABLE attachments");
-      await database.query("DELETE FROM schema_migrations WHERE version IN (3, 7)");
+      await database.query("DELETE FROM schema_migrations WHERE version IN (3, 8)");
       const before = await database.query<MigrationRow>(
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
+      expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 4, 5, 6, 7]);
       const beforeColumns = await database.query<CountRow>(
         `SELECT count(*) AS count FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'push_subscriptions'`,
@@ -198,7 +203,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
       const after = await inspection.query<MigrationRow>(
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
-      expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 4, 5, 6]);
+      expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 4, 5, 6, 7]);
       expect(after.rows.map((migration) => iso(migration.applied_at))).toEqual(
         before.rows.map((migration) => iso(migration.applied_at)),
       );
@@ -206,6 +211,14 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
         "SELECT count(*) AS count FROM schema_migrations WHERE version = 3",
       );
       expect(Number(marker.rows[0]?.count)).toBe(0);
+      const securityMarker = await inspection.query<CountRow>(
+        "SELECT count(*) AS count FROM schema_migrations WHERE version = 7",
+      );
+      expect(Number(securityMarker.rows[0]?.count)).toBe(1);
+      const attachmentMarker = await inspection.query<CountRow>(
+        "SELECT count(*) AS count FROM schema_migrations WHERE version = 8",
+      );
+      expect(Number(attachmentMarker.rows[0]?.count)).toBe(0);
       const afterColumns = await inspection.query<CountRow>(
         `SELECT count(*) AS count FROM information_schema.columns
          WHERE table_schema = 'public' AND table_name = 'push_subscriptions'`,

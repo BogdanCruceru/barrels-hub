@@ -15,9 +15,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "zod": "latest"
+    "zod": "4.4.3"
   },
   "devDependencies": {
-    "typescript": "^6.0.0"
+    "typescript": "6.0.3"
   }
 }
