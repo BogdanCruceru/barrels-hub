@@ -15,7 +15,7 @@ import {
   toAttachmentDto,
 } from "./attachments.repository";
 import { FakeObjectStorageAdapter } from "./fake-object-storage.adapter";
-import { ObjectReadLimitExceededError } from "./object-storage.port";
+import { InvalidObjectKeyError, ObjectReadLimitExceededError } from "./object-storage.port";
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 
@@ -362,7 +362,7 @@ describe("Attachments feature flag and fake storage", () => {
     expect(storage.wasStagingObjectDeleted(stagingKey)).toBe(true);
     await expect(
       storage.deleteKnownStagingObject(`objects/${randomUUID()}/image.jpg`),
-    ).rejects.toThrow(/staging object/);
+    ).rejects.toBeInstanceOf(InvalidObjectKeyError);
   });
 
   it("bounds reads before cloning and overwrites deterministic normalized keys", async () => {
