@@ -128,46 +128,6 @@ export const taskStatuses = [
 ] as const;
 export type TaskStatus = (typeof taskStatuses)[number];
 
-export const attachmentRoles = ["REPORT", "PROGRESS", "RESOLUTION"] as const;
-export type AttachmentRole = (typeof attachmentRoles)[number];
-
-export const attachmentStatuses = [
-  "INITIATED",
-  "UPLOADED",
-  "PROCESSING",
-  "AVAILABLE",
-  "REJECTED",
-  "FAILED",
-  "CANCELLED",
-] as const;
-export type AttachmentStatus = (typeof attachmentStatuses)[number];
-
-export interface AttachmentDto {
-  availableAt?: string;
-  cancelledAt?: string;
-  caption?: string;
-  createdAt: string;
-  declaredMimeType: string;
-  declaredSizeBytes: number;
-  detectedMimeType?: string;
-  failureCode?: string;
-  height?: number;
-  id: string;
-  normalizedMimeType?: string;
-  normalizedSizeBytes?: number;
-  processingStartedAt?: string;
-  rejectedAt?: string;
-  role: AttachmentRole;
-  sizeBytes?: number;
-  status: AttachmentStatus;
-  taskId?: string;
-  updatedAt: string;
-  uploadedAt?: string;
-  uploadedByUserId: string;
-  width?: number;
-  workRequestId?: string;
-}
-
 export const taskTransitionSchema = z
   .object({
     action: z.enum(["MARK_SEEN", "ACKNOWLEDGE", "START", "BLOCK", "RESUME", "RESOLVE"]),

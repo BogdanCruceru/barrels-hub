@@ -10,8 +10,6 @@
     "typecheck": "pnpm --filter @barrels/contracts build && tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@aws-sdk/client-s3": "3.1112.0",
-    "@aws-sdk/s3-request-presigner": "3.1112.0",
     "@barrels/contracts": "workspace:*",
     "@electric-sql/pglite": "0.5.4",
     "@nestjs/common": "11.1.29",
@@ -24,7 +22,6 @@
     "pg": "8.23.0",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
-    "sharp": "0.34.5",
     "web-push": "3.6.7"
   },
   "devDependencies": {
@@ -33,8 +30,6 @@
     "@types/node": "26.2.0",
     "@types/pg": "8.21.0",
     "@types/web-push": "3.6.4",
-    "node-addon-api": "8.5.0",
-    "node-gyp": "11.5.0",
     "typescript": "6.0.3",
     "vitest": "4.1.10"
   }

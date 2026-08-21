@@ -123,54 +123,6 @@ describe("PushDeliveryRepository", () => {
     }
   }, 30_000);
 
-  it("does not claim or publish attachment cleanup events", async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), "barrels-push-ignore-attachment-cleanup-"));
-    const pglite = new PGlite(dataDir);
-    const eventId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-    try {
-      await pglite.waitReady;
-      await pglite.exec(`
-        CREATE TABLE outbox_events (
-          id uuid PRIMARY KEY,
-          aggregate_id uuid NOT NULL,
-          event_type text NOT NULL,
-          occurred_at timestamptz NOT NULL,
-          payload jsonb NOT NULL,
-          published_at timestamptz NULL,
-          deduplication_key text NULL
-        );
-        CREATE TABLE push_deliveries (
-          outbox_event_id uuid NOT NULL,
-          status text NOT NULL
-        );
-        INSERT INTO outbox_events
-          (id, aggregate_id, event_type, occurred_at, payload, deduplication_key)
-        VALUES
-          ('${eventId}', '${taskIdForQuery}', 'attachment.staging_cleanup_requested',
-           '2026-08-17T10:00:01Z', '{"v":1}', 'attachment.staging_cleanup:test');
-      `);
-      const database = {
-        enabled: true,
-        query: (text: string, values: readonly unknown[] = []) =>
-          pglite.query(text, [...values] as never[]) as never,
-      } as unknown as DatabaseService;
-      const repository = new PushDeliveryRepository(database);
-
-      await expect(repository.listLifecycleEventsAfterCutover(cutover, 10)).resolves.toEqual([]);
-      await expect(repository.listPushEventsToMaterialize(10)).resolves.toEqual([]);
-      await repository.markLifecycleEventProcessed(eventId, cutover);
-      await expect(repository.markPushEventPublishedIfTerminal(eventId)).resolves.toBe(false);
-      const state = await pglite.query<{ published_at: string | null }>(
-        "SELECT published_at FROM outbox_events WHERE id = $1",
-        [eventId],
-      );
-      expect(state.rows[0]?.published_at).toBeNull();
-    } finally {
-      await pglite.close();
-      rmSync(dataDir, { force: true, recursive: true });
-    }
-  }, 30_000);
-
   it("uses a stable per-source/per-recipient lifecycle deduplication key", async () => {
     const { database, query } = databaseWith(vi.fn().mockResolvedValue(queryResult([])));
     const repository = new PushDeliveryRepository(database);
