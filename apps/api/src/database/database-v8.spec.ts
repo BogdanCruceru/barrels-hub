@@ -54,9 +54,7 @@ interface TestAttachment {
 }
 
 function createDatabase(dataDir: string): DatabaseService {
-  return new DatabaseService(
-    new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }),
-  );
+  return new DatabaseService(new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }));
 }
 
 async function insertEntities(database: DatabaseService): Promise<TestEntities> {
@@ -172,9 +170,7 @@ describe("DatabaseService schema v8 attachments", () => {
     await expect(
       insertAttachment(database, entities, { taskId: entities.taskId }),
     ).rejects.toThrow();
-    await expect(
-      insertAttachment(database, entities, { workRequestId: null }),
-    ).rejects.toThrow();
+    await expect(insertAttachment(database, entities, { workRequestId: null })).rejects.toThrow();
     await expect(
       insertAttachment(database, entities, { workRequestId: randomUUID() }),
     ).rejects.toThrow();
@@ -245,9 +241,7 @@ describe("DatabaseService v7 to v8 upgrade and rollback", () => {
     const after = await database.query<MigrationRow>(
       "SELECT version, applied_at FROM schema_migrations ORDER BY version",
     );
-    expect(after.rows.map((migration) => migration.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8,
-    ]);
+    expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(new Date(after.rows[2]?.applied_at ?? "").toISOString()).toBe(
       new Date(v3Before.rows[0]?.applied_at ?? "").toISOString(),
     );
