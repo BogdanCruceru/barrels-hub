@@ -6,6 +6,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
 import {
   InvalidObjectKeyError,
   type ObjectHead,
@@ -60,10 +61,6 @@ type AttachmentObjectKind = "normalized" | "staging";
 interface NodeReadableBody extends AsyncIterable<Uint8Array> {
   destroy(error?: Error): void;
 }
-
-const canonicalUuid = "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
-const stagingKeyPattern = new RegExp(`^quarantine/${canonicalUuid}/raw$`);
-const normalizedKeyPattern = new RegExp(`^objects/${canonicalUuid}/image\\.(?:jpg|png)$`);
 
 function hasControlCharacters(value: string): boolean {
   for (const character of value) {
@@ -158,8 +155,8 @@ export function createSupabaseS3Client(config: SupabaseS3Config): S3Client {
 }
 
 function attachmentObjectKind(objectKey: string): AttachmentObjectKind {
-  if (stagingKeyPattern.test(objectKey)) return "staging";
-  if (normalizedKeyPattern.test(objectKey)) return "normalized";
+  if (isStagingObjectKey(objectKey)) return "staging";
+  if (isNormalizedObjectKey(objectKey)) return "normalized";
   throw new InvalidObjectKeyError();
 }
 

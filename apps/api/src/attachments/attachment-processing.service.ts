@@ -1,9 +1,14 @@
 import { createHash } from "node:crypto";
+import { normalizedObjectKey } from "./attachment-object-keys";
 import {
   MAX_NORMALIZED_BYTES,
   MAX_PROCESSING_ATTEMPTS,
   MAX_RAW_BYTES,
+  PROCESSING_STALE_AFTER_SECONDS,
 } from "./attachment-processing.policy";
+
+export { normalizedObjectKey } from "./attachment-object-keys";
+
 import {
   type AttachmentRecord,
   type AttachmentsRepository,
@@ -42,13 +47,6 @@ export interface AttachmentProcessingResult {
   outcome: AttachmentProcessingOutcome;
 }
 
-export function normalizedObjectKey(
-  attachmentId: string,
-  mediaType: ProcessedImage["canonicalMediaType"],
-): string {
-  return `objects/${attachmentId}/image.${mediaType === "image/png" ? "png" : "jpg"}`;
-}
-
 function sameAttempt(record: AttachmentRecord | undefined, claim: AttachmentRecord): boolean {
   return (
     record?.status === "PROCESSING" &&
@@ -66,27 +64,28 @@ export class AttachmentProcessingService {
     private readonly clock: () => string = () => new Date().toISOString(),
   ) {}
 
+  async assertRuntimeReady(): Promise<void> {
+    await this.repository.assertSchemaVersion8();
+  }
+
+  async recoverStaleProcessing(): Promise<{ failed: number; released: number }> {
+    return this.repository.recoverStaleProcessing(
+      PROCESSING_STALE_AFTER_SECONDS,
+      MAX_PROCESSING_ATTEMPTS,
+    );
+  }
+
   async processNext(): Promise<AttachmentProcessingResult> {
     if (this.running) return { outcome: "ALREADY_RUNNING" };
     this.running = true;
     try {
-      const claimed = await this.repository.claimForProcessing(
-        1,
-        this.clock(),
-        MAX_PROCESSING_ATTEMPTS,
-      );
+      const claimed = await this.repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
       const attachment = claimed[0];
       if (!attachment) return { outcome: "IDLE" };
       return await this.processClaim(attachment);
     } finally {
       this.running = false;
     }
-  }
-
-  async cleanupNextPending(): Promise<boolean> {
-    const cleanup = await this.repository.findPendingStagingCleanup();
-    if (!cleanup) return false;
-    return this.completeCleanup(cleanup.attachmentId);
   }
 
   private async processClaim(claim: AttachmentRecord): Promise<AttachmentProcessingResult> {
@@ -123,7 +122,11 @@ export class AttachmentProcessingService {
       return this.handleTransient(claim, "IMAGE_PROCESSING_FAILED");
     }
 
-    const objectKey = normalizedObjectKey(claim.id, processed.canonicalMediaType);
+    const objectKey = normalizedObjectKey(
+      claim.id,
+      claim.processingAttemptCount,
+      processed.canonicalMediaType,
+    );
     const sha256 = createHash("sha256").update(processed.normalizedBytes).digest("hex");
     try {
       await this.storage.writeNormalized(
@@ -156,10 +159,9 @@ export class AttachmentProcessingService {
       return this.reconcileAvailableTransition(claim, available);
     }
 
-    const cleanupComplete = await this.completeCleanup(claim.id);
     return {
       attachmentId: claim.id,
-      cleanupPending: !cleanupComplete,
+      cleanupPending: true,
       outcome: "AVAILABLE",
     };
   }
@@ -173,10 +175,9 @@ export class AttachmentProcessingService {
       return { attachmentId: claim.id, outcome: "TRANSITION_UNRESOLVED" };
     }
     if (current && matchesAvailable(current, input)) {
-      const cleanupComplete = await this.completeCleanup(claim.id);
       return {
         attachmentId: claim.id,
-        cleanupPending: !cleanupComplete,
+        cleanupPending: true,
         outcome: "AVAILABLE",
       };
     }
@@ -205,10 +206,9 @@ export class AttachmentProcessingService {
       return this.reconcileRejectedTransition(claim, failureCode);
     }
 
-    const cleanupComplete = await this.completeCleanup(claim.id);
     return {
       attachmentId: claim.id,
-      cleanupPending: !cleanupComplete,
+      cleanupPending: true,
       outcome: "REJECTED",
     };
   }
@@ -222,10 +222,9 @@ export class AttachmentProcessingService {
       return { attachmentId: claim.id, outcome: "TRANSITION_UNRESOLVED" };
     }
     if (current?.status === "REJECTED" && current.failureCode === failureCode) {
-      const cleanupComplete = await this.completeCleanup(claim.id);
       return {
         attachmentId: claim.id,
-        cleanupPending: !cleanupComplete,
+        cleanupPending: true,
         outcome: "REJECTED",
       };
     }
@@ -250,15 +249,9 @@ export class AttachmentProcessingService {
                 claim.id,
                 claim.processingAttemptCount,
                 failureCode,
-                this.clock(),
                 MAX_PROCESSING_ATTEMPTS,
               )
-            : await this.repository.markFailed(
-                claim.id,
-                claim.processingAttemptCount,
-                failureCode,
-                this.clock(),
-              );
+            : await this.repository.markFailed(claim.id, claim.processingAttemptCount, failureCode);
         if (saved) {
           return {
             attachmentId: claim.id,
@@ -289,17 +282,6 @@ export class AttachmentProcessingService {
     }
 
     return { attachmentId: claim.id, outcome: "TRANSITION_UNRESOLVED" };
-  }
-
-  private async completeCleanup(attachmentId: string): Promise<boolean> {
-    try {
-      const cleanup = await this.repository.findPendingStagingCleanup(attachmentId);
-      if (!cleanup) return true;
-      await this.storage.deleteKnownStagingObject(cleanup.stagingObjectKey);
-      return await this.repository.markStagingCleanupComplete(cleanup.eventId, this.clock());
-    } catch {
-      return false;
-    }
   }
 
   private async safeFind(id: string): Promise<AttachmentRecord | null | undefined> {

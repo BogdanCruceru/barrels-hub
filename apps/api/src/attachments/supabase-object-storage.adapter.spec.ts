@@ -33,8 +33,8 @@ import {
 
 const attachmentId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const stagingKey = `quarantine/${attachmentId}/raw`;
-const jpegKey = `objects/${attachmentId}/image.jpg`;
-const pngKey = `objects/${attachmentId}/image.png`;
+const jpegKey = `objects/${attachmentId}/attempt-1/image.jpg`;
+const pngKey = `objects/${attachmentId}/attempt-3/image.png`;
 const environment: Required<SupabaseObjectStorageEnvironment> = {
   SUPABASE_STORAGE_S3_ACCESS_KEY_ID: "storage-access-key",
   SUPABASE_STORAGE_S3_ENDPOINT: "https://project-ref.storage.supabase.co/storage/v1/s3",
@@ -159,8 +159,13 @@ describe("SupabaseObjectStorageAdapter key validation", () => {
     `${stagingKey}?download=1`,
     `${stagingKey}#fragment`,
     `quarantine/${attachmentId}/extra/raw`,
-    `objects/${attachmentId}/image.webp`,
-    `objects/${attachmentId.toUpperCase()}/image.jpg`,
+    `objects/${attachmentId}/attempt-1/image.webp`,
+    `objects/${attachmentId.toUpperCase()}/attempt-1/image.jpg`,
+    `objects/${attachmentId}/attempt-0/image.jpg`,
+    `objects/${attachmentId}/attempt-01/image.jpg`,
+    `objects/${attachmentId}/attempt-4/image.jpg`,
+    `objects/${attachmentId}/attempt--1/image.jpg`,
+    `objects/${attachmentId}/attempt-1/extra/image.jpg`,
     `quarantine/${attachmentId}/raw\u0000`,
   ];
 

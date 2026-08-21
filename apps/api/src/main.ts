@@ -6,6 +6,7 @@ import { AppModule } from "./app.module";
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
+  app.enableShutdownHooks();
   const config = app.get(ConfigService);
   const originValue = config.get<string>("WEB_ORIGIN", "http://localhost:5173");
   const origins = originValue

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
 import { Pool } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DatabaseService } from "../database/database.service";
 import { MAX_PROCESSING_ATTEMPTS } from "./attachment-processing.policy";
 import { AttachmentsRepository } from "./attachments.repository";
@@ -80,8 +80,8 @@ describe.skipIf(!databaseUrl)("Attachment processing PostgreSQL concurrency", ()
 
   it("claims one attachment exactly once across two database connections", async () => {
     const claims = await Promise.all([
-      firstRepository.claimForProcessing(1, "2026-08-20T12:01:00.000Z", MAX_PROCESSING_ATTEMPTS),
-      secondRepository.claimForProcessing(1, "2026-08-20T12:01:00.000Z", MAX_PROCESSING_ATTEMPTS),
+      firstRepository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS),
+      secondRepository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS),
     ]);
 
     expect(claims.flat()).toEqual([
@@ -91,5 +91,79 @@ describe.skipIf(!databaseUrl)("Attachment processing PostgreSQL concurrency", ()
         status: "PROCESSING",
       }),
     ]);
+  });
+
+  it("locks one cleanup event across two instances and publishes it exactly once", async () => {
+    const userId = randomUUID();
+    const requestId = randomUUID();
+    const cleanupAttachmentId = randomUUID();
+    const now = "2026-08-20T12:10:00.000Z";
+    await firstDatabase.query(
+      `INSERT INTO users
+         (id, display_name, employee_code, secret_hash, roles, location_ids, created_at, updated_at)
+       VALUES ($1, 'Postgres Cleanup User', $2, 'test-hash', '["STAFF"]'::jsonb,
+               $3::jsonb, $4, $4)`,
+      [userId, `postgres.cleanup.${userId}`, JSON.stringify([locationId]), now],
+    );
+    await firstDatabase.query(
+      `INSERT INTO work_requests
+         (id, reporter_id, idempotency_key, payload, created_at, updated_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $5)`,
+      [requestId, userId, randomUUID(), JSON.stringify({ locationId }), now],
+    );
+    await firstRepository.createInitiated({
+      createdAt: now,
+      declaredMimeType: "image/jpeg",
+      declaredSizeBytes: 3,
+      id: cleanupAttachmentId,
+      idempotencyKey: randomUUID(),
+      role: "REPORT",
+      stagingObjectKey: `quarantine/${cleanupAttachmentId}/raw`,
+      uploadedByUserId: userId,
+      workRequestId: requestId,
+    });
+    await firstRepository.markUploaded(cleanupAttachmentId, now, 3, "image/jpeg");
+    const [claim] = await firstRepository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
+    expect(claim?.id).toBe(cleanupAttachmentId);
+    await firstRepository.markAvailable(cleanupAttachmentId, 1, {
+      availableAt: now,
+      detectedMimeType: "image/jpeg",
+      height: 1,
+      normalizedMimeType: "image/jpeg",
+      normalizedSizeBytes: 3,
+      objectKey: `objects/${cleanupAttachmentId}/attempt-1/image.jpg`,
+      sha256: "a".repeat(64),
+      width: 1,
+    });
+
+    let releaseDelete: (() => void) | undefined;
+    let signalDelete: (() => void) | undefined;
+    const deleteEntered = new Promise<void>((resolve) => {
+      signalDelete = resolve;
+    });
+    const deleteGate = new Promise<void>((resolve) => {
+      releaseDelete = resolve;
+    });
+    const firstDelete = vi.fn(async () => {
+      signalDelete?.();
+      await deleteGate;
+    });
+    const secondDelete = vi.fn(async () => undefined);
+
+    const firstCleanup = firstRepository.processNextStagingCleanup(firstDelete);
+    await deleteEntered;
+    await expect(secondRepository.processNextStagingCleanup(secondDelete)).resolves.toBe(false);
+    expect(secondDelete).not.toHaveBeenCalled();
+    releaseDelete?.();
+    await expect(firstCleanup).resolves.toBe(true);
+    expect(firstDelete).toHaveBeenCalledTimes(1);
+
+    const events = await firstDatabase.query<{ count: string; published: string }>(
+      `SELECT count(*) AS count, count(published_at) AS published
+       FROM outbox_events
+       WHERE aggregate_id = $1 AND event_type = 'attachment.staging_cleanup_requested'`,
+      [cleanupAttachmentId],
+    );
+    expect(events.rows[0]).toMatchObject({ count: "1", published: "1" });
   });
 });

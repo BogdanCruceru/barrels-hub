@@ -49,12 +49,30 @@ class WriteFailureStorage extends FakeObjectStorageAdapter {
   }
 }
 
-class DeleteFailureStorage extends FakeObjectStorageAdapter {
-  failDelete = true;
+class DelayedAttemptOneStorage extends FakeObjectStorageAdapter {
+  private releaseAttemptOne: (() => void) | undefined;
+  private signalAttemptOneWrite: (() => void) | undefined;
+  readonly attemptOneWriteStarted = new Promise<void>((resolve) => {
+    this.signalAttemptOneWrite = resolve;
+  });
 
-  override async deleteKnownStagingObject(objectKey: string): Promise<void> {
-    if (this.failDelete) throw new Error("sanitized delete failure");
-    await super.deleteKnownStagingObject(objectKey);
+  continueAttemptOneWrite(): void {
+    this.releaseAttemptOne?.();
+  }
+
+  override async writeNormalized(
+    objectKey: string,
+    content: Uint8Array,
+    contentType: string,
+  ): Promise<void> {
+    if (objectKey.includes("/attempt-1/")) {
+      const gate = new Promise<void>((resolve) => {
+        this.releaseAttemptOne = resolve;
+      });
+      this.signalAttemptOneWrite?.();
+      await gate;
+    }
+    await super.writeNormalized(objectKey, content, contentType);
   }
 }
 
@@ -144,7 +162,7 @@ describe("AttachmentProcessingService", () => {
     return input;
   }
 
-  it("normalizes, hashes, finalizes, and cleans up the happy path with deterministic keys", async () => {
+  it("normalizes, hashes, finalizes, and cleans up the happy path with attempt keys", async () => {
     const storage = new FakeObjectStorageAdapter();
     const input = await prepare(storage);
     const output = jpegResult();
@@ -157,10 +175,10 @@ describe("AttachmentProcessingService", () => {
 
     await expect(service.processNext()).resolves.toEqual({
       attachmentId: input.id,
-      cleanupPending: false,
+      cleanupPending: true,
       outcome: "AVAILABLE",
     });
-    const key = `objects/${input.id}/image.jpg`;
+    const key = `objects/${input.id}/attempt-1/image.jpg`;
     const saved = await repository.findById(input.id);
     expect(saved).toMatchObject({
       detectedMimeType: "image/jpeg",
@@ -174,9 +192,11 @@ describe("AttachmentProcessingService", () => {
     });
     expect(saved?.sha256).toMatch(/^[a-f0-9]{64}$/);
     await expect(storage.head(key)).resolves.toEqual({ contentType: "image/jpeg", sizeBytes: 3 });
-    expect(storage.wasStagingObjectDeleted(input.stagingObjectKey)).toBe(true);
-    await expect(repository.findPendingStagingCleanup(input.id)).resolves.toBeUndefined();
-    expect(normalizedObjectKey(input.id, "image/png")).toBe(`objects/${input.id}/image.png`);
+    expect(storage.wasStagingObjectDeleted(input.stagingObjectKey)).toBe(false);
+    await expect(repository.findPendingStagingCleanup(input.id)).resolves.toBeDefined();
+    expect(normalizedObjectKey(input.id, 3, "image/png")).toBe(
+      `objects/${input.id}/attempt-3/image.png`,
+    );
   });
 
   it.each([
@@ -199,8 +219,8 @@ describe("AttachmentProcessingService", () => {
       failureCode: code,
       status: "REJECTED",
     });
-    expect(storage.normalizedWriteCount(`objects/${input.id}/image.jpg`)).toBe(0);
-    expect(storage.wasStagingObjectDeleted(input.stagingObjectKey)).toBe(true);
+    expect(storage.normalizedWriteCount(`objects/${input.id}/attempt-1/image.jpg`)).toBe(0);
+    expect(storage.wasStagingObjectDeleted(input.stagingObjectKey)).toBe(false);
   });
 
   it("rejects a bounded staging read over 10 MB before invoking the processor", async () => {
@@ -233,7 +253,7 @@ describe("AttachmentProcessingService", () => {
     );
 
     await expect(service.processNext()).resolves.toMatchObject({ outcome: "REJECTED" });
-    expect(storage.normalizedWriteCount(`objects/${input.id}/image.jpg`)).toBe(0);
+    expect(storage.normalizedWriteCount(`objects/${input.id}/attempt-1/image.jpg`)).toBe(0);
     await expect(repository.findById(input.id)).resolves.toMatchObject({
       failureCode: "FILE_TOO_LARGE",
       status: "REJECTED",
@@ -251,7 +271,15 @@ describe("AttachmentProcessingService", () => {
     );
 
     await expect(service.processNext()).resolves.toMatchObject({ outcome: "RETRY_SCHEDULED" });
+    await database.query(
+      "UPDATE attachments SET updated_at = now() - interval '31 seconds' WHERE id = $1",
+      [input.id],
+    );
     await expect(service.processNext()).resolves.toMatchObject({ outcome: "RETRY_SCHEDULED" });
+    await database.query(
+      "UPDATE attachments SET updated_at = now() - interval '121 seconds' WHERE id = $1",
+      [input.id],
+    );
     await expect(service.processNext()).resolves.toMatchObject({ outcome: "FAILED" });
     await expect(service.processNext()).resolves.toEqual({ outcome: "IDLE" });
     await expect(repository.findById(input.id)).resolves.toMatchObject({
@@ -329,7 +357,7 @@ describe("AttachmentProcessingService", () => {
       await original(id, attempt, {
         ...result,
         normalizedMimeType: "image/png",
-        objectKey: `objects/${id}/image.png`,
+        objectKey: `objects/${id}/attempt-${attempt}/image.png`,
       });
       throw new Error("ambiguous incompatible commit");
     });
@@ -346,7 +374,7 @@ describe("AttachmentProcessingService", () => {
     });
     await expect(repository.findById(input.id)).resolves.toMatchObject({
       normalizedMimeType: "image/png",
-      objectKey: `objects/${input.id}/image.png`,
+      objectKey: `objects/${input.id}/attempt-1/image.png`,
       status: "AVAILABLE",
     });
   });
@@ -371,8 +399,8 @@ describe("AttachmentProcessingService", () => {
     expect(storage.wasStagingObjectDeleted(input.stagingObjectKey)).toBe(false);
   });
 
-  it("keeps terminal state and a durable cleanup request when delete fails, then retries safely", async () => {
-    const storage = new DeleteFailureStorage();
+  it("leaves cleanup publication exclusively to the cleanup worker", async () => {
+    const storage = new FakeObjectStorageAdapter();
     const input = await prepare(storage);
     const service = new AttachmentProcessingService(
       repository,
@@ -388,10 +416,7 @@ describe("AttachmentProcessingService", () => {
     });
     await expect(repository.findById(input.id)).resolves.toMatchObject({ status: "AVAILABLE" });
     await expect(repository.findPendingStagingCleanup(input.id)).resolves.toBeDefined();
-    storage.failDelete = false;
-    await expect(service.cleanupNextPending()).resolves.toBe(true);
-    await expect(service.cleanupNextPending()).resolves.toBe(false);
-    await expect(repository.findPendingStagingCleanup(input.id)).resolves.toBeUndefined();
+    expect(storage.wasStagingObjectDeleted(input.stagingObjectKey)).toBe(false);
   });
 
   it("preserves staging when the REJECTED transition fails before commit", async () => {
@@ -440,8 +465,8 @@ describe("AttachmentProcessingService", () => {
     const retryInput = await prepare(retryStorage);
     const originalRetry = repository.releaseForRetry.bind(repository);
     vi.spyOn(repository, "releaseForRetry").mockImplementationOnce(
-      async (id, attempt, code, transitionAt, maxAttempts) => {
-        await originalRetry(id, attempt, code, transitionAt, maxAttempts);
+      async (id, attempt, code, maxAttempts) => {
+        await originalRetry(id, attempt, code, maxAttempts);
         throw new Error("retry response lost after commit");
       },
     );
@@ -469,12 +494,10 @@ describe("AttachmentProcessingService", () => {
       MAX_PROCESSING_ATTEMPTS - 1,
     ]);
     const originalFailed = repository.markFailed.bind(repository);
-    vi.spyOn(repository, "markFailed").mockImplementationOnce(
-      async (id, attempt, code, transitionAt) => {
-        await originalFailed(id, attempt, code, transitionAt);
-        throw new Error("failed response lost after commit");
-      },
-    );
+    vi.spyOn(repository, "markFailed").mockImplementationOnce(async (id, attempt, code) => {
+      await originalFailed(id, attempt, code);
+      throw new Error("failed response lost after commit");
+    });
     const failedService = new AttachmentProcessingService(
       repository,
       failedStorage,
@@ -518,26 +541,51 @@ describe("AttachmentProcessingService", () => {
     await expect(first).resolves.toMatchObject({ outcome: "AVAILABLE" });
   });
 
-  it("uses one claim across two orchestrators and overwrites the same key on retry", async () => {
-    const storage = new FakeObjectStorageAdapter();
+  it("prevents a delayed stale writer from changing the winning attempt bytes", async () => {
+    const storage = new DelayedAttemptOneStorage();
     const input = await prepare(storage);
-    vi.spyOn(repository, "markAvailable").mockRejectedValueOnce(new Error("before commit"));
-    const processor = new StubImageProcessor(async () => jpegResult());
-    const firstService = new AttachmentProcessingService(repository, storage, processor, () => now);
+    const attemptOneBytes = new Uint8Array([1, 1, 1]);
+    const attemptTwoBytes = new Uint8Array([2, 2, 2]);
+    const firstService = new AttachmentProcessingService(
+      repository,
+      storage,
+      new StubImageProcessor(async () => jpegResult(attemptOneBytes)),
+      () => now,
+    );
     const secondService = new AttachmentProcessingService(
       repository,
       storage,
-      processor,
+      new StubImageProcessor(async () => jpegResult(attemptTwoBytes)),
       () => now,
     );
 
-    await expect(firstService.processNext()).resolves.toMatchObject({
-      outcome: "RETRY_SCHEDULED",
-    });
+    const delayedAttemptOne = firstService.processNext();
+    await storage.attemptOneWriteStarted;
+    await database.query(
+      `UPDATE attachments
+       SET processing_started_at = now() - interval '16 minutes'
+       WHERE id = $1`,
+      [input.id],
+    );
+    await expect(
+      repository.recoverStaleProcessing(15 * 60, MAX_PROCESSING_ATTEMPTS),
+    ).resolves.toEqual({ failed: 0, released: 1 });
+    await database.query(
+      `UPDATE attachments SET updated_at = now() - interval '31 seconds' WHERE id = $1`,
+      [input.id],
+    );
     await expect(secondService.processNext()).resolves.toMatchObject({ outcome: "AVAILABLE" });
-    const key = `objects/${input.id}/image.jpg`;
-    expect(storage.normalizedWriteCount(key)).toBe(2);
+    const attemptTwoKey = `objects/${input.id}/attempt-2/image.jpg`;
+    expect(storage.objectBytes(attemptTwoKey)).toEqual(attemptTwoBytes);
+
+    storage.continueAttemptOneWrite();
+    await expect(delayedAttemptOne).resolves.toMatchObject({ outcome: "INVARIANT_CONFLICT" });
+
+    const attemptOneKey = `objects/${input.id}/attempt-1/image.jpg`;
+    expect(storage.objectBytes(attemptOneKey)).toEqual(attemptOneBytes);
+    expect(storage.objectBytes(attemptTwoKey)).toEqual(attemptTwoBytes);
     await expect(repository.findById(input.id)).resolves.toMatchObject({
+      objectKey: attemptTwoKey,
       processingAttemptCount: 2,
       status: "AVAILABLE",
     });

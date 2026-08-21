@@ -1,15 +1,22 @@
 import { Module } from "@nestjs/common";
+import { AttachmentProcessingWorker } from "./attachment-processing.worker";
+import {
+  attachmentRuntimeLoadersProvider,
+  attachmentRuntimeProvider,
+} from "./attachment-runtime.provider";
+import { AttachmentStagingCleanupWorker } from "./attachment-staging-cleanup.worker";
 import { AttachmentsConfig } from "./attachments.config";
 import { AttachmentsRepository } from "./attachments.repository";
-import { ImageProcessorPort } from "./image-processor.port";
-import { SharpImageProcessorAdapter } from "./sharp-image-processor.adapter";
 
 @Module({
-  exports: [AttachmentsConfig, AttachmentsRepository, ImageProcessorPort],
+  exports: [AttachmentsConfig, AttachmentsRepository],
   providers: [
     AttachmentsConfig,
     AttachmentsRepository,
-    { provide: ImageProcessorPort, useClass: SharpImageProcessorAdapter },
+    attachmentRuntimeLoadersProvider,
+    attachmentRuntimeProvider,
+    AttachmentProcessingWorker,
+    AttachmentStagingCleanupWorker,
   ],
 })
 export class AttachmentsModule {}
