@@ -1,0 +1,147 @@
+// @vitest-environment jsdom
+
+import type { AuthPrincipal, DirectoryUserDto, WorkRequestDto } from "@barrels/contracts";
+import { createElement } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
+import { resetAttachmentFeatureAvailabilityForTests } from "./attachments/attachment-feature-state";
+import { AuthProvider } from "./auth";
+import { saveStoredAuthSession } from "./auth-session";
+import { RequestsPage } from "./RequestsPage";
+import {
+  dispatchClick,
+  enableReactActEnvironment,
+  flushReact,
+  type MountedReact,
+  mountReact,
+} from "./test/mounted-react";
+
+const apiMocks = vi.hoisted(() => ({
+  getMe: vi.fn(),
+  listAssignableUsers: vi.fn(),
+  listInbox: vi.fn(),
+  listManagerNotifications: vi.fn(),
+  listRequestAttachments: vi.fn(),
+  listRequests: vi.fn(),
+}));
+
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
+  getMe: apiMocks.getMe,
+  listAssignableUsers: apiMocks.listAssignableUsers,
+  listInbox: apiMocks.listInbox,
+  listManagerNotifications: apiMocks.listManagerNotifications,
+  listRequestAttachments: apiMocks.listRequestAttachments,
+  listRequests: apiMocks.listRequests,
+}));
+
+const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
+const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
+const principal: AuthPrincipal = {
+  displayName: "Synthetic Manager",
+  locationIds: [locationId],
+  roles: ["EXECUTIVE_MANAGER"],
+  userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+};
+const request: WorkRequestDto = {
+  code: "BR-TEST-001",
+  createdAt: "2026-08-23T00:00:00.000Z",
+  description: "Synthetic request for mounted UI verification.",
+  expectedBenefit: "Mounted UI verification",
+  id: requestId,
+  kind: "SUGGESTION",
+  locationId,
+  reporterId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+  status: "SUBMITTED",
+  title: "Synthetic mounted request",
+  updatedAt: "2026-08-23T00:00:00.000Z",
+};
+const assignee: DirectoryUserDto = {
+  displayName: "Synthetic Operator",
+  id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
+  locationIds: [locationId],
+  roles: ["STAFF"],
+};
+
+function photoButton(container: HTMLElement): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll("button")).find((candidate) =>
+    candidate.textContent?.startsWith("Fotografii"),
+  );
+  if (!(button instanceof HTMLButtonElement)) throw new Error("Photo button is missing.");
+  return button;
+}
+
+describe("RequestsPage mounted attachment integration", () => {
+  const mountedRoots: MountedReact[] = [];
+  let restoreActEnvironment: (() => void) | undefined;
+  let errorSpy: ReturnType<typeof vi.spyOn>;
+  let warnSpy: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    restoreActEnvironment = enableReactActEnvironment();
+    localStorage.clear();
+    saveStoredAuthSession(localStorage, { principal, token: "test-token" });
+    for (const mock of Object.values(apiMocks)) mock.mockReset();
+    apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.listInbox.mockResolvedValue([request]);
+    apiMocks.listRequests.mockResolvedValue([request]);
+    apiMocks.listManagerNotifications.mockResolvedValue([]);
+    apiMocks.listAssignableUsers.mockResolvedValue([assignee]);
+    apiMocks.listRequestAttachments.mockRejectedValue(
+      new ApiError("Unavailable", 503, "attachments_unavailable"),
+    );
+    resetAttachmentFeatureAvailabilityForTests();
+    errorSpy = vi.spyOn(console, "error");
+    warnSpy = vi.spyOn(console, "warn");
+  });
+
+  afterEach(async () => {
+    for (const mounted of mountedRoots.splice(0).reverse()) await mounted.unmount();
+    const unexpectedErrors = [...errorSpy.mock.calls];
+    const unexpectedWarnings = [...warnSpy.mock.calls];
+    errorSpy.mockRestore();
+    warnSpy.mockRestore();
+    localStorage.clear();
+    resetAttachmentFeatureAvailabilityForTests();
+    restoreActEnvironment?.();
+    vi.restoreAllMocks();
+    expect(unexpectedErrors).toEqual([]);
+    expect(unexpectedWarnings).toEqual([]);
+  });
+
+  it("keeps the real Inbox request card and assignment UI usable when photos disable", async () => {
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+    await flushReact();
+
+    expect(mounted.container.textContent).toContain("Inbox management");
+    expect(mounted.container.textContent).toContain(request.title);
+    expect(mounted.container.textContent).toContain("Atribuie direct");
+    expect(mounted.container.textContent).toContain(assignee.displayName);
+    expect(apiMocks.listRequestAttachments).not.toHaveBeenCalled();
+
+    await dispatchClick(photoButton(mounted.container));
+    await flushReact();
+    expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(1);
+    expect(apiMocks.listRequestAttachments).toHaveBeenCalledWith("test-token", requestId);
+
+    expect(mounted.container.textContent).toContain("Inbox management");
+    expect(mounted.container.textContent).toContain(request.title);
+    expect(mounted.container.textContent).toContain("Atribuie direct");
+    expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
+    const buttonLabels = Array.from(mounted.container.querySelectorAll("button"), (button) =>
+      button.textContent?.trim(),
+    );
+    expect(buttonLabels).not.toContain("Încarcă fotografie");
+    expect(buttonLabels).not.toContain("Șterge fotografia");
+    expect(buttonLabels).not.toContain("Anulează fotografia");
+  });
+});
