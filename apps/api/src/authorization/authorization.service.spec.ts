@@ -1,0 +1,128 @@
+import type { AuthPrincipal, TaskDto, WorkRequestDto } from "@barrels/contracts";
+import { describe, expect, it } from "vitest";
+import { AuthorizationService } from "./authorization.service";
+
+const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
+const otherLocationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02";
+
+function principal(overrides: Partial<AuthPrincipal> = {}): AuthPrincipal {
+  return {
+    displayName: "Test User",
+    locationIds: [locationId],
+    roles: ["STAFF"],
+    userId: "10000000-0000-4000-8000-000000000001",
+    ...overrides,
+  };
+}
+
+function request(overrides: Partial<WorkRequestDto> = {}): WorkRequestDto {
+  return {
+    code: "REQ-1",
+    createdAt: "2026-08-22T10:00:00.000Z",
+    description: "Test request",
+    id: "20000000-0000-4000-8000-000000000001",
+    kind: "PROBLEM_REPORT",
+    locationId,
+    reporterId: "10000000-0000-4000-8000-000000000001",
+    status: "IN_PROGRESS",
+    title: "Test request",
+    updatedAt: "2026-08-22T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function task(overrides: Partial<TaskDto> = {}): TaskDto {
+  return {
+    assigneeId: "10000000-0000-4000-8000-000000000001",
+    assigneeName: "Test User",
+    code: "TASK-1",
+    createdAt: "2026-08-22T10:00:00.000Z",
+    description: "Test task",
+    id: "30000000-0000-4000-8000-000000000001",
+    locationId,
+    sourceRequestCode: "REQ-1",
+    sourceRequestId: "20000000-0000-4000-8000-000000000001",
+    status: "IN_PROGRESS",
+    title: "Test task",
+    updatedAt: "2026-08-22T10:00:00.000Z",
+    ...overrides,
+  };
+}
+
+describe("AuthorizationService attachment policy", () => {
+  const authorization = new AuthorizationService();
+
+  it("allows only the in-scope reporter to upload request photos", () => {
+    expect(authorization.canUploadRequestAttachment(principal(), request())).toBe(true);
+    expect(
+      authorization.canUploadRequestAttachment(
+        principal({ roles: ["LOCATION_MANAGER"], userId: crypto.randomUUID() }),
+        request(),
+      ),
+    ).toBe(false);
+    expect(
+      authorization.canUploadRequestAttachment(
+        principal({ locationIds: [otherLocationId] }),
+        request(),
+      ),
+    ).toBe(false);
+    expect(
+      authorization.canUploadRequestAttachment(principal(), request({ status: "CLOSED" })),
+    ).toBe(false);
+  });
+
+  it("allows task uploads only for the current assignee and approved role/state pairs", () => {
+    expect(authorization.canUploadTaskAttachment(principal(), task(), "PROGRESS")).toBe(true);
+    expect(authorization.canUploadTaskAttachment(principal(), task(), "RESOLUTION")).toBe(true);
+    expect(
+      authorization.canUploadTaskAttachment(
+        principal({ roles: ["LOCATION_MANAGER"], userId: crypto.randomUUID() }),
+        task(),
+        "PROGRESS",
+      ),
+    ).toBe(false);
+    expect(
+      authorization.canUploadTaskAttachment(
+        principal(),
+        task({ managerDecision: "CLOSED", status: "RESOLVED" }),
+        "RESOLUTION",
+      ),
+    ).toBe(false);
+    expect(
+      authorization.canUploadTaskAttachment(
+        principal(),
+        task({ status: "ASSIGNED" }),
+        "RESOLUTION",
+      ),
+    ).toBe(false);
+  });
+
+  it("allows task-photo reads for assignee, source reporter, and scoped management only", () => {
+    expect(authorization.canReadTaskAttachment(principal(), task(), request())).toBe(true);
+    expect(
+      authorization.canReadTaskAttachment(
+        principal({ userId: request().reporterId }),
+        task({ assigneeId: crypto.randomUUID() }),
+        request(),
+      ),
+    ).toBe(true);
+    expect(
+      authorization.canReadTaskAttachment(
+        principal({ roles: ["LOCATION_MANAGER"], userId: crypto.randomUUID() }),
+        task({ assigneeId: crypto.randomUUID() }),
+        request(),
+      ),
+    ).toBe(true);
+    expect(
+      authorization.canReadTaskAttachment(
+        principal({
+          locationIds: [otherLocationId],
+          roles: ["EXECUTIVE_MANAGER"],
+          userId: crypto.randomUUID(),
+        }),
+        task({ assigneeId: crypto.randomUUID() }),
+        request(),
+      ),
+    ).toBe(false);
+  });
+});

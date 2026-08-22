@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { AttachmentDto, AttachmentRole, AttachmentStatus } from "@barrels/contracts";
+import type {
+  AttachmentDto,
+  AttachmentRole,
+  AttachmentStatus,
+  TaskDto,
+  WorkRequestDto,
+} from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import { CANCELLED_STAGING_CLEANUP_DELAY_SECONDS } from "./attachment-api.policy";
 import { stagingObjectKey } from "./attachment-object-keys";
 import {
   PROCESSING_RETRY_AFTER_ATTEMPT_1_SECONDS,
@@ -27,6 +34,7 @@ export class AttachmentCleanupInvariantError extends Error {}
 export const ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE = "attachment.staging_cleanup_requested";
 
 export interface CreateInitiatedAttachmentInput {
+  authorizeTarget?: AttachmentTargetAuthorizer;
   caption?: string;
   createdAt: string;
   declaredMimeType: string;
@@ -38,6 +46,17 @@ export interface CreateInitiatedAttachmentInput {
   taskId?: string;
   uploadedByUserId: string;
   workRequestId?: string;
+}
+
+export type AttachmentTarget =
+  | { request: WorkRequestDto; type: "request" }
+  | { task: TaskDto; type: "task" };
+
+export type AttachmentTargetAuthorizer = (target: AttachmentTarget) => void;
+
+export interface MarkUploadedAttachmentOptions {
+  authorizeTarget?: AttachmentTargetAuthorizer;
+  expectedUploaderId?: string;
 }
 
 export interface AvailableAttachmentInput {
@@ -162,13 +181,13 @@ function matchesInitiation(
   input: CreateInitiatedAttachmentInput,
 ): boolean {
   return (
-    existing.id === input.id &&
+    existing.uploadedByUserId === input.uploadedByUserId &&
     existing.workRequestId === input.workRequestId &&
     existing.taskId === input.taskId &&
     existing.role === input.role &&
     existing.declaredMimeType === input.declaredMimeType &&
     existing.declaredSizeBytes === input.declaredSizeBytes &&
-    existing.stagingObjectKey === input.stagingObjectKey
+    existing.caption === input.caption
   );
 }
 
@@ -199,13 +218,13 @@ export class AttachmentsRepository {
     }
 
     return this.database.transaction(async (transaction) => {
-      const targetTable = input.workRequestId ? "work_requests" : "tasks";
       const targetId = input.workRequestId ?? input.taskId;
-      const target = await transaction.query<{ id: string }>(
-        `SELECT id FROM ${targetTable} WHERE id = $1 FOR UPDATE`,
-        [targetId],
+      const target = await this.lockTarget(
+        transaction,
+        input.workRequestId ? "request" : "task",
+        targetId ?? "",
       );
-      if (!target.rows[0]) throw new AttachmentTargetNotFoundError("Targetul nu există.");
+      input.authorizeTarget?.(target);
 
       const existing = await transaction.query<AttachmentRow>(
         `SELECT * FROM attachments
@@ -239,6 +258,7 @@ export class AttachmentsRepository {
             staging_object_key, declared_mime_type, declared_size_bytes, attachment_role,
             caption, status, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'INITIATED', $11, $11)
+         ON CONFLICT (uploaded_by_user_id, idempotency_key) DO NOTHING
          RETURNING *`,
         [
           input.id,
@@ -255,8 +275,25 @@ export class AttachmentsRepository {
         ],
       );
       const row = saved.rows[0];
-      if (!row) throw new Error("Atașamentul nu a putut fi creat.");
-      return fromRow(row);
+      if (!row) {
+        const raced = await transaction.query<AttachmentRow>(
+          `SELECT * FROM attachments
+           WHERE uploaded_by_user_id = $1 AND idempotency_key = $2`,
+          [input.uploadedByUserId, input.idempotencyKey],
+        );
+        const record = raced.rows[0] ? fromRow(raced.rows[0]) : undefined;
+        if (!record || !matchesInitiation(record, input)) {
+          throw new AttachmentIdempotencyConflictError(
+            "Cheia de idempotency a fost folosită pentru alt upload.",
+          );
+        }
+        return record;
+      }
+      const record = fromRow(row);
+      await this.insertAttachmentAuditEvent(transaction, "attachment.initiated", record, {
+        declaredSizeBytes: record.declaredSizeBytes,
+      });
+      return record;
     });
   }
 
@@ -311,17 +348,37 @@ export class AttachmentsRepository {
     id: string,
     uploadedAt: string,
     sizeBytes: number,
-    detectedMimeType: string,
+    options: MarkUploadedAttachmentOptions = {},
   ): Promise<AttachmentRecord | undefined> {
-    const result = await this.database.query<AttachmentRow>(
-      `UPDATE attachments
-       SET status = 'UPLOADED', uploaded_at = $2, size_bytes = $3,
-           detected_mime_type = $4, updated_at = $2
-       WHERE id = $1 AND status = 'INITIATED'
-       RETURNING *`,
-      [id, uploadedAt, sizeBytes, detectedMimeType],
-    );
-    return result.rows[0] ? fromRow(result.rows[0]) : this.findById(id);
+    return this.database.transaction(async (transaction) => {
+      const current = await this.findByIdInTransaction(transaction, id, true);
+      if (!current) return undefined;
+      if (options.expectedUploaderId && current.uploadedByUserId !== options.expectedUploaderId) {
+        throw new AttachmentTargetNotFoundError("Atașamentul nu există.");
+      }
+      const target = await this.lockAttachmentTarget(transaction, current);
+      options.authorizeTarget?.(target);
+      if (current.status === "CANCELLED") {
+        throw new AttachmentTransitionConflictError("Atașamentul este anulat.");
+      }
+      if (current.status !== "INITIATED") return current;
+
+      const result = await transaction.query<AttachmentRow>(
+        `UPDATE attachments
+         SET status = 'UPLOADED', uploaded_at = $2, size_bytes = $3,
+             detected_mime_type = NULL, updated_at = $2
+         WHERE id = $1 AND status = 'INITIATED'
+         RETURNING *`,
+        [id, uploadedAt, sizeBytes],
+      );
+      const row = result.rows[0];
+      if (!row) throw new AttachmentTransitionConflictError("Finalizarea uploadului a eșuat.");
+      const record = fromRow(row);
+      await this.insertAttachmentAuditEvent(transaction, "attachment.upload_finalized", record, {
+        sizeBytes,
+      });
+      return record;
+    });
   }
 
   async claimForProcessing(limit: number, maxAttempts: number): Promise<AttachmentRecord[]> {
@@ -521,7 +578,8 @@ export class AttachmentsRepository {
        JOIN attachments attachment ON attachment.id = event.aggregate_id
        WHERE event.event_type = $1
          AND event.published_at IS NULL
-         AND attachment.status IN ('AVAILABLE', 'REJECTED')
+         AND event.occurred_at <= now()
+         AND attachment.status IN ('AVAILABLE', 'REJECTED', 'CANCELLED')
          AND ($2::uuid IS NULL OR attachment.id = $2)
        ORDER BY event.occurred_at, event.id
        LIMIT 1`,
@@ -558,7 +616,8 @@ export class AttachmentsRepository {
          JOIN attachments attachment ON attachment.id = event.aggregate_id
          WHERE event.event_type = $1
            AND event.published_at IS NULL
-           AND attachment.status IN ('AVAILABLE', 'REJECTED')
+           AND event.occurred_at <= now()
+           AND attachment.status IN ('AVAILABLE', 'REJECTED', 'CANCELLED')
          ORDER BY event.occurred_at, event.id
          LIMIT 1
          FOR UPDATE OF event SKIP LOCKED`,
@@ -594,15 +653,39 @@ export class AttachmentsRepository {
     });
   }
 
-  async cancel(id: string, cancelledAt: string): Promise<AttachmentRecord | undefined> {
-    const result = await this.database.query<AttachmentRow>(
-      `UPDATE attachments
-       SET status = 'CANCELLED', cancelled_at = $2, updated_at = $2
-       WHERE id = $1 AND status IN ('INITIATED', 'UPLOADED', 'FAILED')
-       RETURNING *`,
-      [id, cancelledAt],
-    );
-    return result.rows[0] ? fromRow(result.rows[0]) : undefined;
+  async cancel(
+    id: string,
+    cancelledAt: string,
+    expectedUploaderId?: string,
+  ): Promise<AttachmentRecord | undefined> {
+    return this.database.transaction(async (transaction) => {
+      const current = await this.findByIdInTransaction(transaction, id, true);
+      if (!current) return undefined;
+      if (expectedUploaderId && current.uploadedByUserId !== expectedUploaderId) {
+        throw new AttachmentTargetNotFoundError("Atașamentul nu există.");
+      }
+      if (current.status === "CANCELLED") return current;
+      if (!(["INITIATED", "UPLOADED", "FAILED"] as AttachmentStatus[]).includes(current.status)) {
+        throw new AttachmentTransitionConflictError("Atașamentul nu mai poate fi anulat.");
+      }
+      const result = await transaction.query<AttachmentRow>(
+        `UPDATE attachments
+         SET status = 'CANCELLED', cancelled_at = $2, updated_at = $2
+         WHERE id = $1 AND status IN ('INITIATED', 'UPLOADED', 'FAILED')
+         RETURNING *`,
+        [id, cancelledAt],
+      );
+      const row = result.rows[0];
+      if (!row) throw new AttachmentTransitionConflictError("Anularea atașamentului a eșuat.");
+      const record = fromRow(row);
+      await this.ensureStagingCleanupEvent(
+        transaction,
+        record.id,
+        CANCELLED_STAGING_CLEANUP_DELAY_SECONDS,
+      );
+      await this.insertAttachmentAuditEvent(transaction, "attachment.cancelled", record);
+      return record;
+    });
   }
 
   private async countForTarget(column: "task_id" | "work_request_id", id: string): Promise<number> {
@@ -628,28 +711,97 @@ export class AttachmentsRepository {
   private async findByIdInTransaction(
     transaction: DatabaseTransaction,
     id: string,
+    forUpdate = false,
   ): Promise<AttachmentRecord | undefined> {
     const result = await transaction.query<AttachmentRow>(
-      "SELECT * FROM attachments WHERE id = $1",
+      `SELECT * FROM attachments WHERE id = $1${forUpdate ? " FOR UPDATE" : ""}`,
       [id],
     );
     return result.rows[0] ? fromRow(result.rows[0]) : undefined;
   }
 
+  private async lockAttachmentTarget(
+    transaction: DatabaseTransaction,
+    attachment: AttachmentRecord,
+  ): Promise<AttachmentTarget> {
+    return this.lockTarget(
+      transaction,
+      attachment.workRequestId ? "request" : "task",
+      attachment.workRequestId ?? attachment.taskId ?? "",
+    );
+  }
+
+  private async lockTarget(
+    transaction: DatabaseTransaction,
+    type: "request" | "task",
+    id: string,
+  ): Promise<AttachmentTarget> {
+    if (type === "request") {
+      const result = await transaction.query<{ payload: WorkRequestDto }>(
+        "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
+        [id],
+      );
+      const request = result.rows[0]?.payload;
+      if (!request) throw new AttachmentTargetNotFoundError("Targetul nu există.");
+      return { request, type };
+    }
+    const result = await transaction.query<{
+      due_at: Date | string | null;
+      payload: Omit<TaskDto, "dueAt">;
+    }>("SELECT payload, due_at FROM tasks WHERE id = $1 FOR UPDATE", [id]);
+    const row = result.rows[0];
+    if (!row) throw new AttachmentTargetNotFoundError("Targetul nu există.");
+    return {
+      task: row.due_at
+        ? { ...row.payload, dueAt: new Date(row.due_at).toISOString() }
+        : row.payload,
+      type,
+    };
+  }
+
   private async ensureStagingCleanupEvent(
     transaction: DatabaseTransaction,
     attachmentId: string,
+    delaySeconds = 0,
   ): Promise<void> {
     await transaction.query(
       `INSERT INTO outbox_events
          (id, aggregate_id, event_type, occurred_at, payload, deduplication_key)
-       VALUES ($1, $2, $3, now(), '{"v":1}'::jsonb, $4)
+       VALUES ($1, $2, $3, now() + ($5 * interval '1 second'), '{"v":1}'::jsonb, $4)
        ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL DO NOTHING`,
       [
         randomUUID(),
         attachmentId,
         ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE,
         `attachment.staging_cleanup:${attachmentId}`,
+        delaySeconds,
+      ],
+    );
+  }
+
+  private async insertAttachmentAuditEvent(
+    transaction: DatabaseTransaction,
+    action: string,
+    attachment: AttachmentRecord,
+    metadata: Record<string, unknown> = {},
+  ): Promise<void> {
+    await transaction.query(
+      `INSERT INTO audit_events
+         (id, actor_id, action, resource_id, resource_type, occurred_at, metadata)
+       VALUES ($1, $2, $3, $4, 'attachment', now(), $5::jsonb)`,
+      [
+        randomUUID(),
+        attachment.uploadedByUserId,
+        action,
+        attachment.id,
+        JSON.stringify({
+          attachmentId: attachment.id,
+          role: attachment.role,
+          status: attachment.status,
+          targetId: attachment.workRequestId ?? attachment.taskId,
+          targetType: attachment.workRequestId ? "request" : "task",
+          ...metadata,
+        }),
       ],
     );
   }

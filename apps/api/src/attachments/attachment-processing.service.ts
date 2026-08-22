@@ -99,6 +99,14 @@ export class AttachmentProcessingService {
       return this.handleTransient(claim, "STAGING_READ_FAILED");
     }
 
+    // A signed PUT may overwrite staging after finalize. Size fencing detects any
+    // mutation that changes the finalized byte count before full image decoding.
+    // A same-size overwrite remains possible until expiry; all resulting bytes still
+    // pass through the complete image validation and normalization pipeline.
+    if (claim.sizeBytes === undefined || rawBytes.byteLength !== claim.sizeBytes) {
+      return this.reject(claim, "INVALID_IMAGE");
+    }
+
     let processed: ProcessedImage;
     try {
       processed = await this.imageProcessor.process({

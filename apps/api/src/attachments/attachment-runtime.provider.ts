@@ -21,6 +21,7 @@ export type AttachmentRuntime =
       cleanupService: AttachmentStagingCleanupService;
       enabled: true;
       processingService: AttachmentProcessingService;
+      storage: ObjectStoragePort;
     };
 
 export const defaultAttachmentRuntimeLoaders: AttachmentRuntimeLoaders = {
@@ -47,6 +48,7 @@ export async function createAttachmentRuntime(
     cleanupService: new AttachmentStagingCleanupService(repository, storage),
     enabled: true,
     processingService: new AttachmentProcessingService(repository, storage, imageProcessor),
+    storage,
   };
 }
 

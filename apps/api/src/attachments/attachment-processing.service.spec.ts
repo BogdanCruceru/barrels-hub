@@ -152,12 +152,7 @@ describe("AttachmentProcessingService", () => {
       workRequestId: requestId,
     };
     await repository.createInitiated(input);
-    await repository.markUploaded(
-      id,
-      now,
-      Math.min(raw.byteLength || 1, MAX_RAW_BYTES),
-      "image/jpeg",
-    );
+    await repository.markUploaded(id, now, Math.min(raw.byteLength || 1, MAX_RAW_BYTES));
     storage.seed(input.stagingObjectKey, raw, "image/jpeg");
     return input;
   }
@@ -238,6 +233,26 @@ describe("AttachmentProcessingService", () => {
     expect(process).not.toHaveBeenCalled();
     await expect(repository.findById(input.id)).resolves.toMatchObject({
       failureCode: "FILE_TOO_LARGE",
+      status: "REJECTED",
+    });
+  });
+
+  it("rejects a post-finalize staging overwrite when its byte count changed", async () => {
+    const storage = new FakeObjectStorageAdapter();
+    const input = await prepare(storage, new Uint8Array([1, 2, 3]));
+    storage.seed(input.stagingObjectKey, new Uint8Array([1, 2, 3, 4]), "image/jpeg");
+    const process = vi.fn(async () => jpegResult());
+    const service = new AttachmentProcessingService(
+      repository,
+      storage,
+      new StubImageProcessor(process),
+      () => now,
+    );
+
+    await expect(service.processNext()).resolves.toMatchObject({ outcome: "REJECTED" });
+    expect(process).not.toHaveBeenCalled();
+    await expect(repository.findById(input.id)).resolves.toMatchObject({
+      failureCode: "INVALID_IMAGE",
       status: "REJECTED",
     });
   });

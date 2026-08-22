@@ -93,12 +93,22 @@ describe("AttachmentsRepository", () => {
   it("creates INITIATED and returns the same row for an identical idempotent retry", async () => {
     const input = attachmentInput(entities);
     const first = await repository.createInitiated(input);
-    const retry = await repository.createInitiated(input);
+    const retryId = randomUUID();
+    const retry = await repository.createInitiated({
+      ...input,
+      id: retryId,
+      stagingObjectKey: `quarantine/${retryId}/raw`,
+    });
     expect(first).toMatchObject({ id: input.id, status: "INITIATED" });
     expect(retry).toEqual(first);
     await expect(
       repository.createInitiated({ ...input, declaredSizeBytes: 100_001 }),
     ).rejects.toBeInstanceOf(AttachmentIdempotencyConflictError);
+    const audits = await database.query<{ count: string }>(
+      "SELECT count(*) AS count FROM audit_events WHERE resource_id = $1 AND action = 'attachment.initiated'",
+      [input.id],
+    );
+    expect(Number(audits.rows[0]?.count)).toBe(1);
   });
 
   it("does not expose storage keys or checksums in the public DTO", async () => {
@@ -146,20 +156,19 @@ describe("AttachmentsRepository", () => {
   it("applies conditional lifecycle transitions and claims processing atomically", async () => {
     const input = attachmentInput(entities, { role: "RESOLUTION" });
     await repository.createInitiated(input);
-    const uploaded = await repository.markUploaded(
-      input.id,
-      "2026-08-18T10:01:00.000Z",
-      90_000,
-      "image/jpeg",
-    );
-    expect(uploaded?.status).toBe("UPLOADED");
+    const uploaded = await repository.markUploaded(input.id, "2026-08-18T10:01:00.000Z", 90_000);
+    expect(uploaded).toMatchObject({ detectedMimeType: undefined, status: "UPLOADED" });
     const duplicateFinalize = await repository.markUploaded(
       input.id,
       "2026-08-18T10:02:00.000Z",
       90_000,
-      "image/jpeg",
     );
     expect(duplicateFinalize?.uploadedAt).toBe("2026-08-18T10:01:00.000Z");
+    const finalizeAudits = await database.query<{ count: string }>(
+      "SELECT count(*) AS count FROM audit_events WHERE resource_id = $1 AND action = 'attachment.upload_finalized'",
+      [input.id],
+    );
+    expect(Number(finalizeAudits.rows[0]?.count)).toBe(1);
 
     const firstClaim = await repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
     const secondClaim = await repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
@@ -182,7 +191,7 @@ describe("AttachmentsRepository", () => {
 
     const staleInput = attachmentInput(entities);
     await repository.createInitiated(staleInput);
-    await repository.markUploaded(staleInput.id, "2026-08-18T11:00:00.000Z", 88_000, "image/jpeg");
+    await repository.markUploaded(staleInput.id, "2026-08-18T11:00:00.000Z", 88_000);
     await repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
     await database.query(
       `UPDATE attachments
@@ -193,12 +202,7 @@ describe("AttachmentsRepository", () => {
 
     const currentInput = attachmentInput(entities);
     await repository.createInitiated(currentInput);
-    await repository.markUploaded(
-      currentInput.id,
-      "2026-08-18T11:02:00.000Z",
-      87_000,
-      "image/jpeg",
-    );
+    await repository.markUploaded(currentInput.id, "2026-08-18T11:02:00.000Z", 87_000);
     await repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
 
     await expect(
@@ -246,7 +250,7 @@ describe("AttachmentsRepository", () => {
     );
     const input = attachmentInput(entities);
     await repository.createInitiated(input);
-    await repository.markUploaded(input.id, "2026-08-18T11:08:00.000Z", 80_000, "image/jpeg");
+    await repository.markUploaded(input.id, "2026-08-18T11:08:00.000Z", 80_000);
 
     const [first] = await repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
     expect(first?.processingAttemptCount).toBe(1);
@@ -286,7 +290,7 @@ describe("AttachmentsRepository", () => {
     );
     const input = attachmentInput(entities);
     await repository.createInitiated(input);
-    await repository.markUploaded(input.id, "2026-08-18T11:10:00.000Z", 80_000, "image/jpeg");
+    await repository.markUploaded(input.id, "2026-08-18T11:10:00.000Z", 80_000);
     await database.query(
       `UPDATE attachments
        SET status = 'PROCESSING', processing_attempt_count = 3,
@@ -327,7 +331,7 @@ describe("AttachmentsRepository", () => {
   it("fences finalization by expected attempt and persists cleanup atomically", async () => {
     const input = attachmentInput(entities);
     await repository.createInitiated(input);
-    await repository.markUploaded(input.id, "2026-08-18T11:20:00.000Z", 70_000, "image/jpeg");
+    await repository.markUploaded(input.id, "2026-08-18T11:20:00.000Z", 70_000);
     const [claim] = await repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
     expect(claim).toBeDefined();
     if (!claim) return;
@@ -366,7 +370,7 @@ describe("AttachmentsRepository", () => {
     );
     const input = attachmentInput(entities);
     await repository.createInitiated(input);
-    await repository.markUploaded(input.id, "2026-08-18T11:30:00.000Z", 60_000, "image/jpeg");
+    await repository.markUploaded(input.id, "2026-08-18T11:30:00.000Z", 60_000);
     const secondRepository = new AttachmentsRepository(database);
 
     const claims = await Promise.all([
@@ -383,6 +387,33 @@ describe("AttachmentsRepository", () => {
     await repository.createInitiated(input);
     const cancelled = await repository.cancel(input.id, "2026-08-18T12:00:00.000Z");
     expect(cancelled?.status).toBe("CANCELLED");
+    await expect(repository.cancel(input.id, "2026-08-18T12:01:00.000Z")).resolves.toEqual(
+      cancelled,
+    );
+    await expect(repository.findPendingStagingCleanup(input.id)).resolves.toBeUndefined();
+    const delayed = await database.query<{
+      future: boolean;
+      occurred_at: Date | string;
+    }>(
+      `SELECT occurred_at, occurred_at > now() AS future
+       FROM outbox_events
+       WHERE aggregate_id = $1 AND event_type = 'attachment.staging_cleanup_requested'`,
+      [input.id],
+    );
+    expect(delayed.rows).toHaveLength(1);
+    expect(delayed.rows[0]?.future).toBe(true);
+    await database.query(
+      "UPDATE outbox_events SET occurred_at = now() - interval '1 second' WHERE aggregate_id = $1",
+      [input.id],
+    );
+    await expect(repository.findPendingStagingCleanup(input.id)).resolves.toMatchObject({
+      attachmentId: input.id,
+    });
+    const cancelledAudits = await database.query<{ count: string }>(
+      "SELECT count(*) AS count FROM audit_events WHERE resource_id = $1 AND action = 'attachment.cancelled'",
+      [input.id],
+    );
+    expect(Number(cancelledAudits.rows[0]?.count)).toBe(1);
     await expect(repository.countForRequest(entities.requestId)).resolves.toBeGreaterThanOrEqual(0);
   });
 });

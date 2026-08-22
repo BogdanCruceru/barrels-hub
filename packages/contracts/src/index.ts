@@ -168,6 +168,40 @@ export interface AttachmentDto {
   workRequestId?: string;
 }
 
+const attachmentInitiationFields = {
+  caption: z.string().trim().max(2000).optional(),
+  declaredMimeType: z.string().trim().max(255).optional(),
+  declaredSizeBytes: z.number().int().min(1).max(10_485_760),
+  idempotencyKey: z.string().trim().min(1).max(200),
+} as const;
+
+export const requestAttachmentInitiationSchema = z.object(attachmentInitiationFields).strict();
+export type RequestAttachmentInitiationInput = z.infer<typeof requestAttachmentInitiationSchema>;
+
+export const taskAttachmentInitiationSchema = z
+  .object({
+    ...attachmentInitiationFields,
+    role: z.enum(["PROGRESS", "RESOLUTION"]),
+  })
+  .strict();
+export type TaskAttachmentInitiationInput = z.infer<typeof taskAttachmentInitiationSchema>;
+
+export interface SignedUploadInstructionDto {
+  expiresInSeconds: 600;
+  method: "PUT";
+  url: string;
+}
+
+export interface InitiateAttachmentResponseDto {
+  attachment: AttachmentDto;
+  upload?: SignedUploadInstructionDto;
+}
+
+export interface SignedDownloadResponseDto {
+  expiresInSeconds: 60;
+  url: string;
+}
+
 export const taskTransitionSchema = z
   .object({
     action: z.enum(["MARK_SEEN", "ACKNOWLEDGE", "START", "BLOCK", "RESUME", "RESOLVE"]),

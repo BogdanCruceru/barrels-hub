@@ -1,5 +1,9 @@
-import type { AuthPrincipal, WorkRequestDto } from "@barrels/contracts";
+import type { AttachmentRole, AuthPrincipal, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { ForbiddenException, Injectable } from "@nestjs/common";
+import {
+  requestAllowsAttachmentUpload,
+  taskAllowsAttachmentUpload,
+} from "../attachments/attachment-api.policy";
 
 const managementRoles = new Set([
   "EXECUTIVE_MANAGER",
@@ -37,6 +41,30 @@ export class AuthorizationService {
     if (request.assignmentProposal?.finalAssigneeId === principal.userId) return true;
     if (!principal.locationIds.includes(request.locationId)) return false;
     return principal.roles.some((role) => managementRoles.has(role));
+  }
+
+  canUploadRequestAttachment(principal: AuthPrincipal, request: WorkRequestDto): boolean {
+    return (
+      request.reporterId === principal.userId &&
+      principal.locationIds.includes(request.locationId) &&
+      requestAllowsAttachmentUpload(request)
+    );
+  }
+
+  canUploadTaskAttachment(principal: AuthPrincipal, task: TaskDto, role: AttachmentRole): boolean {
+    return (
+      task.assigneeId === principal.userId &&
+      principal.locationIds.includes(task.locationId) &&
+      taskAllowsAttachmentUpload(task, role)
+    );
+  }
+
+  canReadTaskAttachment(
+    principal: AuthPrincipal,
+    task: TaskDto,
+    sourceRequest: WorkRequestDto,
+  ): boolean {
+    return task.assigneeId === principal.userId || this.canReadRequest(principal, sourceRequest);
   }
 
   assertCanApproveAssignment(principal: AuthPrincipal, locationId: string): void {

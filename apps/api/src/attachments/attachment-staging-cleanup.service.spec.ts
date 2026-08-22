@@ -77,7 +77,7 @@ describe("AttachmentStagingCleanupService", () => {
       uploadedByUserId: userId,
       workRequestId: requestId,
     });
-    await repository.markUploaded(attachmentId, new Date().toISOString(), 3, "image/jpeg");
+    await repository.markUploaded(attachmentId, new Date().toISOString(), 3);
     const [claim] = await repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
     expect(claim?.id).toBe(attachmentId);
     await repository.markAvailable(attachmentId, 1, {
@@ -153,6 +153,49 @@ describe("AttachmentStagingCleanupService", () => {
 
     const service = new AttachmentStagingCleanupService(repository, storage);
     await expect(service.processNext()).resolves.toBe("COMPLETED");
+    expect(await publishedAt(attachmentId)).not.toBeNull();
+  });
+
+  it("persists cancelled cleanup delay across service restart and deletes idempotently after expiry", async () => {
+    const storage = new FakeObjectStorageAdapter();
+    const requestId = randomUUID();
+    const attachmentId = randomUUID();
+    const stagingKey = `quarantine/${attachmentId}/raw`;
+    await database.query(
+      `INSERT INTO work_requests
+         (id, reporter_id, idempotency_key, payload, created_at, updated_at)
+       VALUES ($1, $2, $3, $4::jsonb, now(), now())`,
+      [requestId, userId, randomUUID(), JSON.stringify({ locationId })],
+    );
+    await repository.createInitiated({
+      createdAt: new Date().toISOString(),
+      declaredMimeType: "image/jpeg",
+      declaredSizeBytes: 3,
+      id: attachmentId,
+      idempotencyKey: randomUUID(),
+      role: "REPORT",
+      stagingObjectKey: stagingKey,
+      uploadedByUserId: userId,
+      workRequestId: requestId,
+    });
+    storage.seed(stagingKey, new Uint8Array([1, 2, 3]), "image/jpeg");
+    await repository.cancel(attachmentId, new Date().toISOString(), userId);
+
+    await expect(
+      new AttachmentStagingCleanupService(repository, storage).processNext(),
+    ).resolves.toBe("IDLE");
+    expect(storage.wasStagingObjectDeleted(stagingKey)).toBe(false);
+
+    await database.query(
+      `UPDATE outbox_events SET occurred_at = now() - interval '1 second'
+       WHERE aggregate_id = $1 AND event_type = $2`,
+      [attachmentId, ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE],
+    );
+    const restartedRepository = new AttachmentsRepository(database);
+    const restartedService = new AttachmentStagingCleanupService(restartedRepository, storage);
+    await expect(restartedService.processNext()).resolves.toBe("COMPLETED");
+    expect(storage.wasStagingObjectDeleted(stagingKey)).toBe(true);
+    await expect(restartedService.processNext()).resolves.toBe("IDLE");
     expect(await publishedAt(attachmentId)).not.toBeNull();
   });
 });

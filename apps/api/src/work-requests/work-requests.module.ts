@@ -7,6 +7,7 @@ import { WorkRequestsService } from "./work-requests.service";
 
 @Module({
   controllers: [WorkRequestsController],
+  exports: [WorkRequestsRepository],
   imports: [AuthModule, OrganizationModule],
   providers: [WorkRequestsRepository, WorkRequestsService],
 })

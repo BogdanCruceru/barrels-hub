@@ -1,0 +1,448 @@
+import { randomUUID } from "node:crypto";
+import {
+  type AttachmentDto,
+  type AttachmentRole,
+  type AuthPrincipal,
+  type InitiateAttachmentResponseDto,
+  requestAttachmentInitiationSchema,
+  type SignedDownloadResponseDto,
+  taskAttachmentInitiationSchema,
+} from "@barrels/contracts";
+import {
+  BadRequestException,
+  ConflictException,
+  HttpException,
+  HttpStatus,
+  Inject,
+  Injectable,
+  NotFoundException,
+  PayloadTooLargeException,
+  ServiceUnavailableException,
+} from "@nestjs/common";
+import { AuditService } from "../audit/audit.service";
+import { AuthorizationService } from "../authorization/authorization.service";
+import { WorkRequestsRepository } from "../work-requests/work-requests.repository";
+import {
+  ATTACHMENT_DOWNLOAD_TTL_SECONDS,
+  ATTACHMENT_UPLOAD_TTL_SECONDS,
+  normalizeAttachmentCaption,
+  normalizeDeclaredMimeType,
+} from "./attachment-api.policy";
+import {
+  isCanonicalAttachmentId,
+  normalizedObjectKey,
+  stagingObjectKey,
+} from "./attachment-object-keys";
+import { MAX_RAW_BYTES } from "./attachment-processing.policy";
+import { ATTACHMENT_RUNTIME, type AttachmentRuntime } from "./attachment-runtime.provider";
+import {
+  AttachmentIdempotencyConflictError,
+  AttachmentLimitExceededError,
+  type AttachmentRecord,
+  AttachmentsRepository,
+  type AttachmentTarget,
+  AttachmentTargetNotFoundError,
+  AttachmentTransitionConflictError,
+  toAttachmentDto,
+} from "./attachments.repository";
+import { ObjectStorageError } from "./object-storage.port";
+
+type EnabledAttachmentRuntime = Extract<AttachmentRuntime, { enabled: true }>;
+
+function stableException(status: HttpStatus, error: string): HttpException {
+  return new HttpException({ error }, status);
+}
+
+@Injectable()
+export class AttachmentsService {
+  constructor(
+    private readonly audit: AuditService,
+    private readonly authorization: AuthorizationService,
+    @Inject(ATTACHMENT_RUNTIME) private readonly runtime: AttachmentRuntime,
+    private readonly attachments: AttachmentsRepository,
+    private readonly workRequests: WorkRequestsRepository,
+  ) {}
+
+  async initiateForRequest(
+    requestId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<InitiateAttachmentResponseDto> {
+    const runtime = this.enabledRuntime();
+    this.assertCanonicalId(requestId, "target_not_found");
+    const parsed = requestAttachmentInitiationSchema.safeParse(rawInput);
+    if (!parsed.success) throw this.validationError(parsed.error.flatten().fieldErrors);
+    return this.initiate(
+      {
+        ...parsed.data,
+        role: "REPORT",
+        workRequestId: requestId,
+      },
+      principal,
+      runtime,
+    );
+  }
+
+  async initiateForTask(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<InitiateAttachmentResponseDto> {
+    const runtime = this.enabledRuntime();
+    this.assertCanonicalId(taskId, "target_not_found");
+    const parsed = taskAttachmentInitiationSchema.safeParse(rawInput);
+    if (!parsed.success) throw this.validationError(parsed.error.flatten().fieldErrors);
+    return this.initiate(
+      {
+        ...parsed.data,
+        taskId,
+      },
+      principal,
+      runtime,
+    );
+  }
+
+  async finalize(attachmentId: string, principal: AuthPrincipal): Promise<AttachmentDto> {
+    const runtime = this.enabledRuntime();
+    this.assertCanonicalId(attachmentId, "attachment_not_found");
+    const attachment = await this.findOwnedAttachment(attachmentId, principal.userId);
+    await this.assertCurrentUploadAuthorization(attachment, principal);
+
+    const expectedStagingKey = this.expectedStagingKey(attachment);
+    if (attachment.status === "CANCELLED") {
+      throw stableException(HttpStatus.CONFLICT, "attachment_transition_conflict");
+    }
+
+    let sizeBytes = attachment.sizeBytes;
+    if (attachment.status === "INITIATED") {
+      let head: Awaited<ReturnType<EnabledAttachmentRuntime["storage"]["head"]>>;
+      try {
+        head = await runtime.storage.head(expectedStagingKey);
+      } catch {
+        throw new ServiceUnavailableException({ error: "attachment_storage_unavailable" });
+      }
+      if (!head) throw stableException(HttpStatus.CONFLICT, "staging_object_missing");
+      if (!Number.isSafeInteger(head.sizeBytes) || head.sizeBytes < 1) {
+        throw new BadRequestException({ error: "invalid_staging_object" });
+      }
+      if (head.sizeBytes > MAX_RAW_BYTES) {
+        throw new PayloadTooLargeException({ error: "attachment_too_large" });
+      }
+      sizeBytes = head.sizeBytes;
+    }
+
+    if (sizeBytes === undefined) {
+      throw new BadRequestException({ error: "invalid_staging_object" });
+    }
+
+    try {
+      const saved = await this.attachments.markUploaded(
+        attachment.id,
+        new Date().toISOString(),
+        sizeBytes,
+        {
+          authorizeTarget: (target) =>
+            this.assertTargetAllowsUpload(target, attachment.role, principal, false),
+          expectedUploaderId: principal.userId,
+        },
+      );
+      if (!saved) throw this.notFound("attachment_not_found");
+      return toAttachmentDto(saved);
+    } catch (error) {
+      this.rethrowRepositoryError(error, "attachment_not_found");
+    }
+  }
+
+  async cancel(attachmentId: string, principal: AuthPrincipal): Promise<AttachmentDto> {
+    this.enabledRuntime();
+    this.assertCanonicalId(attachmentId, "attachment_not_found");
+    try {
+      const cancelled = await this.attachments.cancel(
+        attachmentId,
+        new Date().toISOString(),
+        principal.userId,
+      );
+      if (!cancelled) throw this.notFound("attachment_not_found");
+      return toAttachmentDto(cancelled);
+    } catch (error) {
+      this.rethrowRepositoryError(error, "attachment_not_found");
+    }
+  }
+
+  async listForRequest(requestId: string, principal: AuthPrincipal): Promise<AttachmentDto[]> {
+    this.enabledRuntime();
+    this.assertCanonicalId(requestId, "target_not_found");
+    const request = await this.workRequests.findById(requestId);
+    if (!request || !this.authorization.canReadRequest(principal, request)) {
+      throw this.notFound("target_not_found");
+    }
+    return (await this.attachments.listForRequest(requestId))
+      .filter((attachment) => attachment.status !== "CANCELLED")
+      .map(toAttachmentDto);
+  }
+
+  async listForTask(taskId: string, principal: AuthPrincipal): Promise<AttachmentDto[]> {
+    this.enabledRuntime();
+    this.assertCanonicalId(taskId, "target_not_found");
+    const task = await this.workRequests.findTaskById(taskId);
+    if (!task) throw this.notFound("target_not_found");
+    const sourceRequest = await this.workRequests.findById(task.sourceRequestId);
+    if (
+      !sourceRequest ||
+      !this.authorization.canReadTaskAttachment(principal, task, sourceRequest)
+    ) {
+      throw this.notFound("target_not_found");
+    }
+    return (await this.attachments.listForTask(taskId))
+      .filter((attachment) => attachment.status !== "CANCELLED")
+      .map(toAttachmentDto);
+  }
+
+  async createDownload(
+    attachmentId: string,
+    principal: AuthPrincipal,
+  ): Promise<SignedDownloadResponseDto> {
+    const runtime = this.enabledRuntime();
+    this.assertCanonicalId(attachmentId, "attachment_not_found");
+    const attachment = await this.attachments.findById(attachmentId);
+    if (!attachment) throw this.notFound("attachment_not_found");
+    await this.assertCanReadAttachment(attachment, principal);
+    if (
+      attachment.status !== "AVAILABLE" ||
+      !attachment.objectKey ||
+      !attachment.normalizedMimeType
+    ) {
+      throw stableException(HttpStatus.CONFLICT, "attachment_not_available");
+    }
+
+    const mediaType = attachment.normalizedMimeType;
+    if (mediaType !== "image/jpeg" && mediaType !== "image/png") {
+      throw stableException(HttpStatus.CONFLICT, "attachment_not_available");
+    }
+    let expectedObjectKey: string;
+    try {
+      expectedObjectKey = normalizedObjectKey(
+        attachment.id,
+        attachment.processingAttemptCount,
+        mediaType,
+      );
+    } catch {
+      throw stableException(HttpStatus.CONFLICT, "attachment_not_available");
+    }
+    if (attachment.objectKey !== expectedObjectKey) {
+      throw stableException(HttpStatus.CONFLICT, "attachment_not_available");
+    }
+
+    let url: string;
+    try {
+      ({ url } = await runtime.storage.createSignedDownload(
+        expectedObjectKey,
+        ATTACHMENT_DOWNLOAD_TTL_SECONDS,
+      ));
+    } catch {
+      throw new ServiceUnavailableException({ error: "attachment_storage_unavailable" });
+    }
+    await this.audit.record({
+      action: "attachment.download_url_issued",
+      actorId: principal.userId,
+      metadata: {
+        attachmentId: attachment.id,
+        role: attachment.role,
+        status: attachment.status,
+        targetId: attachment.workRequestId ?? attachment.taskId,
+        targetType: attachment.workRequestId ? "request" : "task",
+      },
+      resourceId: attachment.id,
+      resourceType: "attachment",
+    });
+    return { expiresInSeconds: ATTACHMENT_DOWNLOAD_TTL_SECONDS, url };
+  }
+
+  private async initiate(
+    input: {
+      caption?: string;
+      declaredMimeType?: string;
+      declaredSizeBytes: number;
+      idempotencyKey: string;
+      role: AttachmentRole;
+      taskId?: string;
+      workRequestId?: string;
+    },
+    principal: AuthPrincipal,
+    runtime: EnabledAttachmentRuntime,
+  ): Promise<InitiateAttachmentResponseDto> {
+    const id = randomUUID();
+    try {
+      const attachment = await this.attachments.createInitiated({
+        authorizeTarget: (target) =>
+          this.assertTargetAllowsUpload(target, input.role, principal, true),
+        caption: normalizeAttachmentCaption(input.caption),
+        createdAt: new Date().toISOString(),
+        declaredMimeType: normalizeDeclaredMimeType(input.declaredMimeType),
+        declaredSizeBytes: input.declaredSizeBytes,
+        id,
+        idempotencyKey: input.idempotencyKey,
+        role: input.role,
+        stagingObjectKey: stagingObjectKey(id),
+        taskId: input.taskId,
+        uploadedByUserId: principal.userId,
+        workRequestId: input.workRequestId,
+      });
+      const response: InitiateAttachmentResponseDto = {
+        attachment: toAttachmentDto(attachment),
+      };
+      if (attachment.status !== "INITIATED") return response;
+      const expectedKey = this.expectedStagingKey(attachment);
+      try {
+        const signed = await runtime.storage.createSignedUpload(expectedKey);
+        response.upload = {
+          expiresInSeconds: ATTACHMENT_UPLOAD_TTL_SECONDS,
+          method: "PUT",
+          url: signed.url,
+        };
+        return response;
+      } catch {
+        throw new ServiceUnavailableException({ error: "attachment_storage_unavailable" });
+      }
+    } catch (error) {
+      this.rethrowRepositoryError(error, "target_not_found");
+    }
+  }
+
+  private enabledRuntime(): EnabledAttachmentRuntime {
+    if (!this.runtime.enabled) {
+      throw new ServiceUnavailableException({ error: "attachments_unavailable" });
+    }
+    return this.runtime;
+  }
+
+  private expectedStagingKey(attachment: AttachmentRecord): string {
+    let expected: string;
+    try {
+      expected = stagingObjectKey(attachment.id);
+    } catch {
+      throw new BadRequestException({ error: "invalid_staging_object" });
+    }
+    if (attachment.stagingObjectKey !== expected) {
+      throw new BadRequestException({ error: "invalid_staging_object" });
+    }
+    return expected;
+  }
+
+  private assertTargetAllowsUpload(
+    target: AttachmentTarget,
+    role: AttachmentRole,
+    principal: AuthPrincipal,
+    initiating: boolean,
+  ): void {
+    const allowed =
+      target.type === "request"
+        ? role === "REPORT" &&
+          this.authorization.canUploadRequestAttachment(principal, target.request)
+        : role !== "REPORT" &&
+          this.authorization.canUploadTaskAttachment(principal, target.task, role);
+    if (!allowed) {
+      throw new AttachmentTargetNotFoundError(
+        initiating ? "Targetul nu există." : "Atașamentul nu există.",
+      );
+    }
+  }
+
+  private async assertCurrentUploadAuthorization(
+    attachment: AttachmentRecord,
+    principal: AuthPrincipal,
+  ): Promise<void> {
+    if (attachment.workRequestId) {
+      const request = await this.workRequests.findById(attachment.workRequestId);
+      if (
+        !request ||
+        attachment.role !== "REPORT" ||
+        !this.authorization.canUploadRequestAttachment(principal, request)
+      ) {
+        throw this.notFound("attachment_not_found");
+      }
+      return;
+    }
+    const task = attachment.taskId
+      ? await this.workRequests.findTaskById(attachment.taskId)
+      : undefined;
+    if (
+      !task ||
+      attachment.role === "REPORT" ||
+      !this.authorization.canUploadTaskAttachment(principal, task, attachment.role)
+    ) {
+      throw this.notFound("attachment_not_found");
+    }
+  }
+
+  private async assertCanReadAttachment(
+    attachment: AttachmentRecord,
+    principal: AuthPrincipal,
+  ): Promise<void> {
+    if (attachment.workRequestId) {
+      const request = await this.workRequests.findById(attachment.workRequestId);
+      if (!request || !this.authorization.canReadRequest(principal, request)) {
+        throw this.notFound("attachment_not_found");
+      }
+      return;
+    }
+    const task = attachment.taskId
+      ? await this.workRequests.findTaskById(attachment.taskId)
+      : undefined;
+    const sourceRequest = task ? await this.workRequests.findById(task.sourceRequestId) : undefined;
+    if (
+      !task ||
+      !sourceRequest ||
+      !this.authorization.canReadTaskAttachment(principal, task, sourceRequest)
+    ) {
+      throw this.notFound("attachment_not_found");
+    }
+  }
+
+  private async findOwnedAttachment(
+    attachmentId: string,
+    userId: string,
+  ): Promise<AttachmentRecord> {
+    const attachment = await this.attachments.findById(attachmentId);
+    if (!attachment || attachment.uploadedByUserId !== userId) {
+      throw this.notFound("attachment_not_found");
+    }
+    return attachment;
+  }
+
+  private validationError(fields: Record<string, string[] | undefined>): BadRequestException {
+    return new BadRequestException({ error: "validation_failed", fields });
+  }
+
+  private notFound(error: "attachment_not_found" | "target_not_found"): NotFoundException {
+    return new NotFoundException({ error });
+  }
+
+  private assertCanonicalId(
+    value: string,
+    error: "attachment_not_found" | "target_not_found",
+  ): void {
+    if (!isCanonicalAttachmentId(value)) throw this.notFound(error);
+  }
+
+  private rethrowRepositoryError(
+    error: unknown,
+    notFoundCode: "attachment_not_found" | "target_not_found",
+  ): never {
+    if (error instanceof HttpException) throw error;
+    if (error instanceof AttachmentTargetNotFoundError) throw this.notFound(notFoundCode);
+    if (error instanceof AttachmentLimitExceededError) {
+      throw new ConflictException({ error: "attachment_limit_reached" });
+    }
+    if (error instanceof AttachmentIdempotencyConflictError) {
+      throw new ConflictException({ error: "attachment_idempotency_conflict" });
+    }
+    if (error instanceof AttachmentTransitionConflictError) {
+      throw new ConflictException({ error: "attachment_transition_conflict" });
+    }
+    if (error instanceof ObjectStorageError) {
+      throw new ServiceUnavailableException({ error: "attachment_storage_unavailable" });
+    }
+    throw error;
+  }
+}

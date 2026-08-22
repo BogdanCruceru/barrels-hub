@@ -27,6 +27,7 @@ function enabledRuntime(overrides: Record<string, unknown> = {}): {
         recoverStaleProcessing,
         ...overrides,
       } as never,
+      storage: {} as never,
     },
   };
 }

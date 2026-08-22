@@ -16,6 +16,7 @@ function enabledRuntime(processNext = vi.fn().mockResolvedValue("IDLE")): Attach
     } as never,
     enabled: true,
     processingService: {} as never,
+    storage: {} as never,
   };
 }
 

@@ -100,6 +100,7 @@ describe("attachment runtime provider", () => {
     if (runtime.enabled) {
       expect(runtime.processingService).toBeDefined();
       expect(runtime.cleanupService).toBeDefined();
+      expect(runtime.storage).toBe(storage);
     }
   });
 
