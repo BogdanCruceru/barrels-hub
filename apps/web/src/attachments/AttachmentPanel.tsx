@@ -3,16 +3,18 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listRequestAttachments, listTaskAttachments } from "../api";
 import { AttachmentGallery } from "./AttachmentGallery";
 import {
-  isAttachmentsUnavailable,
-  setAttachmentFeatureAvailability,
+  disableAttachmentFeatureIfUnavailable,
+  getAttachmentFeatureAvailability,
+  markAttachmentFeatureAvailable,
   useAttachmentFeatureAvailability,
 } from "./attachment-feature-state";
 import {
-  ATTACHMENT_MAX_POLLING_MS,
-  ATTACHMENT_POLL_INTERVAL_MS,
-  hasPendingAttachments,
-  shouldPollAttachments,
-} from "./attachment-ui-policy";
+  AttachmentAutoRefreshController,
+  type AttachmentAutoRefreshSnapshot,
+  AttachmentRequestFence,
+  runFencedAttachmentRequest,
+} from "./attachment-panel-lifecycle";
+import { hasPendingAttachments } from "./attachment-ui-policy";
 
 interface AttachmentPanelProps {
   groupByRole?: boolean;
@@ -40,105 +42,139 @@ export function AttachmentPanel({
   const [visible, setVisible] = useState(() =>
     typeof document === "undefined" ? true : document.visibilityState !== "hidden",
   );
-  const loadingRef = useRef(false);
   const pollingStartedAt = useRef<number | undefined>(undefined);
+  const targetIdentityRef = useRef({ targetId, targetType });
+  const loadRef = useRef<() => Promise<void>>(async () => undefined);
+  const requestFenceRef = useRef<AttachmentRequestFence | undefined>(undefined);
+  requestFenceRef.current ??= new AttachmentRequestFence();
+  const requestFence = requestFenceRef.current;
+  const lifecycleSnapshotRef = useRef<AttachmentAutoRefreshSnapshot>({
+    expanded,
+    online,
+    pending: false,
+    pollingExpired,
+    pollingStartedAt: pollingStartedAt.current,
+    visible,
+  });
+
+  const pending = hasPendingAttachments(attachments);
+  lifecycleSnapshotRef.current = {
+    expanded,
+    online,
+    pending,
+    pollingExpired,
+    pollingStartedAt: pollingStartedAt.current,
+    visible,
+  };
+
+  const autoRefreshControllerRef = useRef<AttachmentAutoRefreshController | undefined>(undefined);
+  autoRefreshControllerRef.current ??= new AttachmentAutoRefreshController({
+    expirePolling() {
+      lifecycleSnapshotRef.current.pollingExpired = true;
+      setPollingExpired(true);
+    },
+    now: () => Date.now(),
+    readOnline: () => navigator.onLine !== false,
+    readSnapshot: () => lifecycleSnapshotRef.current,
+    readVisible: () => document.visibilityState !== "hidden",
+    refresh: () => void loadRef.current(),
+    setOnline(nextOnline) {
+      lifecycleSnapshotRef.current.online = nextOnline;
+      setOnline(nextOnline);
+    },
+    setVisible(nextVisible) {
+      lifecycleSnapshotRef.current.visible = nextVisible;
+      setVisible(nextVisible);
+    },
+  });
+  const autoRefreshController = autoRefreshControllerRef.current;
 
   const load = useCallback(async (): Promise<void> => {
-    if (loadingRef.current) return;
-    loadingRef.current = true;
-    setLoading(true);
-    setError(false);
-    try {
-      const next =
-        targetType === "request"
-          ? await listRequestAttachments(token, targetId)
-          : await listTaskAttachments(token, targetId);
-      setAttachments(next);
-      setAttachmentFeatureAvailability("enabled");
-    } catch (caught) {
-      if (isAttachmentsUnavailable(caught)) {
-        setAttachmentFeatureAvailability("disabled");
-      } else {
-        setError(true);
-      }
-    } finally {
-      loadingRef.current = false;
-      setLoaded(true);
-      setLoading(false);
+    if (
+      getAttachmentFeatureAvailability() === "disabled" ||
+      !lifecycleSnapshotRef.current.expanded
+    ) {
+      return;
     }
-  }, [targetId, targetType, token]);
+    await runFencedAttachmentRequest({
+      fence: requestFence,
+      isApplicable: () =>
+        getAttachmentFeatureAvailability() !== "disabled" && lifecycleSnapshotRef.current.expanded,
+      onComplete() {
+        setLoaded(true);
+        setLoading(false);
+      },
+      onError(caught) {
+        if (!disableAttachmentFeatureIfUnavailable(caught)) {
+          setError(true);
+        }
+      },
+      onStart() {
+        setLoading(true);
+        setError(false);
+      },
+      onSuccess(next) {
+        setAttachments(next);
+        markAttachmentFeatureAvailable();
+      },
+      request: () =>
+        targetType === "request"
+          ? listRequestAttachments(token, targetId)
+          : listTaskAttachments(token, targetId),
+    });
+  }, [requestFence, targetId, targetType, token]);
+  loadRef.current = load;
 
   useEffect(() => {
+    requestFence.mount();
+    autoRefreshController.mount(document, window);
+    return () => {
+      autoRefreshController.unmount();
+      requestFence.unmount();
+    };
+  }, [autoRefreshController, requestFence]);
+
+  useEffect(() => {
+    const previousTarget = targetIdentityRef.current;
+    targetIdentityRef.current = { targetId, targetType };
+    if (previousTarget.targetId === targetId && previousTarget.targetType === targetType) return;
+    requestFence.invalidate();
+    lifecycleSnapshotRef.current.expanded = false;
     setAttachments([]);
     setError(false);
     setExpanded(false);
     setLoaded(false);
     setPollingExpired(false);
     pollingStartedAt.current = undefined;
-  }, [targetId, targetType]);
+    lifecycleSnapshotRef.current.pollingStartedAt = undefined;
+  }, [requestFence, targetId, targetType]);
+
+  useEffect(() => {
+    if (availability !== "disabled") return;
+    requestFence.invalidate();
+    setLoading(false);
+  }, [availability, requestFence]);
 
   useEffect(() => {
     if (expanded && !loaded && availability !== "disabled") void load();
   }, [availability, expanded, load, loaded]);
 
-  const pending = hasPendingAttachments(attachments);
-
   useEffect(() => {
     if (!pending) {
       pollingStartedAt.current = undefined;
+      lifecycleSnapshotRef.current.pollingStartedAt = undefined;
       setPollingExpired(false);
       return;
     }
     pollingStartedAt.current ??= Date.now();
+    lifecycleSnapshotRef.current.pollingStartedAt = pollingStartedAt.current;
   }, [pending]);
 
+  const pollingLifecycleKey = `${availability}:${expanded}:${online}:${pending}:${pollingExpired}:${visible}`;
   useEffect(() => {
-    const updateVisibility = (): void => {
-      const nextVisible = document.visibilityState !== "hidden";
-      setVisible(nextVisible);
-      if (nextVisible && navigator.onLine !== false && pending) void load();
-    };
-    const updateOnline = (): void => {
-      const nextOnline = navigator.onLine !== false;
-      setOnline(nextOnline);
-      if (nextOnline && document.visibilityState !== "hidden" && pending) void load();
-    };
-    document.addEventListener("visibilitychange", updateVisibility);
-    window.addEventListener("online", updateOnline);
-    window.addEventListener("offline", updateOnline);
-    return () => {
-      document.removeEventListener("visibilitychange", updateVisibility);
-      window.removeEventListener("online", updateOnline);
-      window.removeEventListener("offline", updateOnline);
-    };
-  }, [load, pending]);
-
-  useEffect(() => {
-    if (
-      !shouldPollAttachments({
-        attachments,
-        availability,
-        expanded,
-        online,
-        pollingExpired,
-        visible,
-      })
-    ) {
-      return;
-    }
-
-    const intervalId = window.setInterval(() => {
-      const startedAt = pollingStartedAt.current ?? Date.now();
-      pollingStartedAt.current = startedAt;
-      if (Date.now() - startedAt >= ATTACHMENT_MAX_POLLING_MS) {
-        setPollingExpired(true);
-        window.clearInterval(intervalId);
-        return;
-      }
-      void load();
-    }, ATTACHMENT_POLL_INTERVAL_MS);
-    return () => window.clearInterval(intervalId);
-  }, [attachments, availability, expanded, load, online, pollingExpired, visible]);
+    if (!pollingLifecycleKey) return;
+    autoRefreshController.syncPolling();
+  }, [autoRefreshController, pollingLifecycleKey]);
 
   if (availability === "disabled") return null;
 
@@ -147,7 +183,15 @@ export function AttachmentPanel({
       <button
         aria-expanded={expanded}
         className="secondary compact attachment-toggle"
-        onClick={() => setExpanded((current) => !current)}
+        onClick={() => {
+          const nextExpanded = !lifecycleSnapshotRef.current.expanded;
+          lifecycleSnapshotRef.current.expanded = nextExpanded;
+          if (!nextExpanded) {
+            requestFence.invalidate();
+            setLoading(false);
+          }
+          setExpanded(nextExpanded);
+        }}
         type="button"
       >
         Fotografii{loaded ? ` (${attachments.length})` : ""}

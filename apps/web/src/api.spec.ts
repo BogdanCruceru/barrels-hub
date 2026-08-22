@@ -10,6 +10,12 @@ import {
   setUnauthorizedHandler,
 } from "./api";
 import {
+  disableAttachmentFeatureIfUnavailable,
+  getAttachmentFeatureAvailability,
+  isAttachmentsUnavailable,
+  resetAttachmentFeatureAvailabilityForTests,
+} from "./attachments/attachment-feature-state";
+import {
   clearStoredAuthSession,
   principalKey,
   saveStoredAuthSession,
@@ -42,6 +48,7 @@ function unauthorizedResponse(): Response {
 
 afterEach(() => {
   setUnauthorizedHandler(undefined);
+  resetAttachmentFeatureAvailabilityForTests();
   vi.unstubAllGlobals();
 });
 
@@ -147,6 +154,37 @@ describe("typed API errors", () => {
     await expect(listLocations("test-token")).rejects.toThrow(
       "Serviciul nu este disponibil.",
     );
+  });
+
+  it("turns a malformed non-JSON HTTP body into a safe typed error", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response("provider-internal-response-must-not-leak", {
+          headers: { "Content-Type": "text/plain" },
+          status: 502,
+        }),
+      ),
+    );
+
+    const result = listRequestAttachments("test-token", "84f652d3-12c0-4e31-8373-1a4785fb58ef");
+    await expect(result).rejects.toMatchObject({
+      message: "Cererea a eșuat.",
+      stableCode: undefined,
+      status: 502,
+    });
+    await expect(result).rejects.not.toThrow("provider-internal-response-must-not-leak");
+  });
+
+  it("keeps a network failure distinguishable and does not disable attachments", async () => {
+    const networkError = new TypeError("Failed to fetch");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(networkError));
+
+    const result = listRequestAttachments("test-token", "84f652d3-12c0-4e31-8373-1a4785fb58ef");
+    await expect(result).rejects.toBe(networkError);
+    expect(isAttachmentsUnavailable(networkError)).toBe(false);
+    expect(disableAttachmentFeatureIfUnavailable(networkError)).toBe(false);
+    expect(getAttachmentFeatureAvailability()).toBe("unknown");
   });
 });
 

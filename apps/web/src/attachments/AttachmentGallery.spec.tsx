@@ -3,14 +3,23 @@ import { fileURLToPath } from "node:url";
 import type { AttachmentDto, AttachmentStatus } from "@barrels/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api";
-import { AttachmentGallery, SignedAttachmentImageView } from "./AttachmentGallery";
+import {
+  AttachmentGallery,
+  getAttachmentDownloadForDisplay,
+  resetInFlightSignedDownloadsForTests,
+  SignedAttachmentImageController,
+  SignedAttachmentImageView,
+} from "./AttachmentGallery";
 import { AttachmentPanel } from "./AttachmentPanel";
 import {
+  disableAttachmentFeatureIfUnavailable,
   getAttachmentFeatureAvailability,
   isAttachmentsUnavailable,
-  setAttachmentFeatureAvailability,
+  markAttachmentFeatureAvailable,
+  markAttachmentFeatureDisabled,
+  resetAttachmentFeatureAvailabilityForTests,
 } from "./attachment-feature-state";
 import {
   attachmentNeedsDownload,
@@ -34,7 +43,18 @@ function attachment(status: AttachmentStatus, overrides: Partial<AttachmentDto> 
   };
 }
 
-afterEach(() => setAttachmentFeatureAvailability("unknown"));
+const getAttachmentDownloadMock = vi.hoisted(() => vi.fn());
+
+vi.mock("../api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../api")>()),
+  getAttachmentDownload: getAttachmentDownloadMock,
+}));
+
+afterEach(() => {
+  resetAttachmentFeatureAvailabilityForTests();
+  resetInFlightSignedDownloadsForTests();
+  getAttachmentDownloadMock.mockReset();
+});
 
 describe("AttachmentGallery read-only rendering", () => {
   it("renders an accessible empty state", () => {
@@ -100,6 +120,101 @@ describe("AttachmentGallery read-only rendering", () => {
     expect(canRefreshSignedDownload(2)).toBe(false);
   });
 
+  it("coalesces only an unresolved signed-download request for a display attempt", async () => {
+    let resolveDownload: ((value: { expiresInSeconds: 60; url: string }) => void) | undefined;
+    const pending = new Promise<{ expiresInSeconds: 60; url: string }>((resolve) => {
+      resolveDownload = resolve;
+    });
+    getAttachmentDownloadMock.mockReturnValue(pending);
+
+    const first = getAttachmentDownloadForDisplay("test-token", "attachment-id");
+    const strictModeReplay = getAttachmentDownloadForDisplay("test-token", "attachment-id");
+    expect(first).toBe(strictModeReplay);
+    expect(getAttachmentDownloadMock).toHaveBeenCalledTimes(1);
+
+    resolveDownload?.({
+      expiresInSeconds: 60,
+      url: "https://storage.example/synthetic-signed-download",
+    });
+    await pending;
+    await Promise.resolve();
+
+    getAttachmentDownloadMock.mockResolvedValue({
+      expiresInSeconds: 60,
+      url: "https://storage.example/refreshed-signed-download",
+    });
+    await getAttachmentDownloadForDisplay("test-token", "attachment-id");
+    expect(getAttachmentDownloadMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("bounds the mounted image lifecycle across StrictMode replay and image errors", async () => {
+    let resolveInitial: ((value: { expiresInSeconds: 60; url: string }) => void) | undefined;
+    const initial = new Promise<{ expiresInSeconds: 60; url: string }>((resolve) => {
+      resolveInitial = resolve;
+    });
+    getAttachmentDownloadMock.mockReturnValueOnce(initial).mockResolvedValueOnce({
+      expiresInSeconds: 60,
+      url: "https://storage.example/refreshed-signed-download",
+    });
+    const setError = vi.fn();
+    const setUrl = vi.fn();
+    const controller = new SignedAttachmentImageController({
+      attachmentId: "attachment-id",
+      setError,
+      setUrl,
+      token: "test-token",
+    });
+
+    controller.mount();
+    controller.unmount();
+    controller.mount();
+    controller.mount();
+    expect(getAttachmentDownloadMock).toHaveBeenCalledTimes(1);
+
+    resolveInitial?.({
+      expiresInSeconds: 60,
+      url: "https://storage.example/initial-signed-download",
+    });
+    await initial;
+    await Promise.resolve();
+    expect(setUrl).toHaveBeenCalledWith("https://storage.example/initial-signed-download");
+
+    controller.imageError();
+    await Promise.resolve();
+    expect(getAttachmentDownloadMock).toHaveBeenCalledTimes(2);
+    expect(setUrl).toHaveBeenCalledWith("https://storage.example/refreshed-signed-download");
+
+    controller.imageError();
+    expect(getAttachmentDownloadMock).toHaveBeenCalledTimes(2);
+    expect(setError).toHaveBeenLastCalledWith(true);
+  });
+
+  it("does not apply a delayed signed-download result after unmount", async () => {
+    let resolveDownload: ((value: { expiresInSeconds: 60; url: string }) => void) | undefined;
+    const pending = new Promise<{ expiresInSeconds: 60; url: string }>((resolve) => {
+      resolveDownload = resolve;
+    });
+    getAttachmentDownloadMock.mockReturnValue(pending);
+    const setUrl = vi.fn();
+    const controller = new SignedAttachmentImageController({
+      attachmentId: "attachment-id",
+      setError: vi.fn(),
+      setUrl,
+      token: "test-token",
+    });
+    controller.mount();
+    controller.unmount();
+    setUrl.mockClear();
+
+    resolveDownload?.({
+      expiresInSeconds: 60,
+      url: "https://storage.example/delayed-signed-download",
+    });
+    await pending;
+    await Promise.resolve();
+    expect(setUrl).not.toHaveBeenCalled();
+  });
+
   it("does not expect or render internal attachment fields", () => {
     const source = readFileSync(
       fileURLToPath(new URL("./AttachmentGallery.tsx", import.meta.url)),
@@ -119,13 +234,36 @@ describe("AttachmentGallery read-only rendering", () => {
 
 describe("attachment feature availability", () => {
   it("disables only on the exact stable 503", () => {
-    expect(isAttachmentsUnavailable(new ApiError("Unavailable", 503, "attachments_unavailable"))).toBe(true);
-    expect(isAttachmentsUnavailable(new ApiError("Unavailable", 503, "other_service_unavailable"))).toBe(false);
-    expect(isAttachmentsUnavailable(new ApiError("Unavailable", 500, "attachments_unavailable"))).toBe(false);
+    const exact = new ApiError("Unavailable", 503, "attachments_unavailable");
+    expect(isAttachmentsUnavailable(exact)).toBe(true);
+    for (const error of [
+      new ApiError("Unavailable", 503),
+      new ApiError("Unavailable", 503, "attachment_storage_unavailable"),
+      new ApiError("Unauthorized", 401, "attachments_unavailable"),
+      new ApiError("Forbidden", 403, "attachments_unavailable"),
+      new ApiError("Not found", 404, "attachments_unavailable"),
+      new ApiError("Failure", 500, "attachments_unavailable"),
+      new TypeError("Failed to fetch"),
+      new Error("Malformed response"),
+    ]) {
+      expect(isAttachmentsUnavailable(error)).toBe(false);
+      expect(disableAttachmentFeatureIfUnavailable(error)).toBe(false);
+      expect(getAttachmentFeatureAvailability()).toBe("unknown");
+    }
+    expect(disableAttachmentFeatureIfUnavailable(exact)).toBe(true);
+    expect(getAttachmentFeatureAvailability()).toBe("disabled");
+  });
+
+  it("keeps disabled sticky after a later availability signal", () => {
+    markAttachmentFeatureAvailable();
+    expect(getAttachmentFeatureAvailability()).toBe("enabled");
+    markAttachmentFeatureDisabled();
+    markAttachmentFeatureAvailable();
+    expect(getAttachmentFeatureAvailability()).toBe("disabled");
   });
 
   it("hides a read-only panel when the feature is disabled", () => {
-    setAttachmentFeatureAvailability("disabled");
+    markAttachmentFeatureDisabled();
     expect(getAttachmentFeatureAvailability()).toBe("disabled");
     const html = renderToStaticMarkup(
       createElement(AttachmentPanel, {
