@@ -91,3 +91,17 @@ describe("RequestsPage push navigation", () => {
     expect(page).toContain('scrollIntoView({ behavior: "smooth", block: "center" })');
   });
 });
+
+describe("RequestsPage read-only photo integration", () => {
+  it("adds the request attachment panel without upload controls", () => {
+    const page = readFileSync(
+      fileURLToPath(new URL("./RequestsPage.tsx", import.meta.url)),
+      "utf8",
+    );
+
+    expect(page).toContain("<AttachmentPanel");
+    expect(page).toContain('targetType="request"');
+    expect(page).not.toContain("initiateAttachment");
+    expect(page).not.toContain('type="file"');
+  });
+});

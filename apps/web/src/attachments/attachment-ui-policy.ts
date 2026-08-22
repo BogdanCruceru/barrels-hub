@@ -1,0 +1,65 @@
+import type { AttachmentDto, AttachmentRole, AttachmentStatus } from "@barrels/contracts";
+import type { AttachmentFeatureAvailability } from "./attachment-feature-state";
+
+export const ATTACHMENT_POLL_INTERVAL_MS = 3_000;
+export const ATTACHMENT_MAX_POLLING_MS = 20 * 60 * 1_000;
+
+const pendingStatuses = new Set<AttachmentStatus>(["UPLOADED", "PROCESSING"]);
+
+export const attachmentStatusLabels: Record<AttachmentStatus, string> = {
+  AVAILABLE: "Disponibilă",
+  CANCELLED: "Anulată",
+  FAILED: "Procesarea nu a reușit",
+  INITIATED: "Încărcare începută",
+  PROCESSING: "Se procesează",
+  REJECTED: "Fotografie respinsă",
+  UPLOADED: "Încărcată, așteaptă procesarea",
+};
+
+export const attachmentRoleLabels: Record<AttachmentRole, string> = {
+  PROGRESS: "Fotografii din intervenție",
+  REPORT: "Fotografii raportate",
+  RESOLUTION: "Dovezi de rezolvare",
+};
+
+export function hasPendingAttachments(attachments: readonly AttachmentDto[]): boolean {
+  return attachments.some((attachment) => pendingStatuses.has(attachment.status));
+}
+
+export function shouldPollAttachments(input: {
+  attachments: readonly AttachmentDto[];
+  availability: AttachmentFeatureAvailability;
+  expanded: boolean;
+  online: boolean;
+  pollingExpired: boolean;
+  visible: boolean;
+}): boolean {
+  return (
+    input.expanded &&
+    input.availability !== "disabled" &&
+    input.online &&
+    input.visible &&
+    !input.pollingExpired &&
+    hasPendingAttachments(input.attachments)
+  );
+}
+
+export function canRefreshSignedDownload(refreshCount: number): boolean {
+  return refreshCount < 1;
+}
+
+export function attachmentNeedsDownload(attachment: AttachmentDto): boolean {
+  return attachment.status === "AVAILABLE";
+}
+
+export function groupAttachmentsByRole(
+  attachments: readonly AttachmentDto[],
+): Array<{ attachments: AttachmentDto[]; role: AttachmentRole }> {
+  const roles: AttachmentRole[] = ["REPORT", "PROGRESS", "RESOLUTION"];
+  return roles
+    .map((role) => ({
+      attachments: attachments.filter((attachment) => attachment.role === role),
+      role,
+    }))
+    .filter((group) => group.attachments.length > 0);
+}

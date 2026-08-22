@@ -501,6 +501,126 @@ textarea:focus {
   color: #244536;
   background: #e2eee8;
 }
+.attachment-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  border-top: 1px solid #e4ddd2;
+  padding-top: 16px;
+}
+.attachment-toggle {
+  min-height: 44px;
+}
+.attachment-panel-content,
+.attachment-gallery,
+.attachment-role-group {
+  display: grid;
+  gap: 12px;
+}
+.attachment-role-group h4 {
+  margin: 4px 0 0;
+  color: #51483f;
+  font-size: 0.86rem;
+}
+.attachment-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.attachment-item {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #ddd5c9;
+  border-radius: 14px;
+  background: #f8f5ef;
+}
+.attachment-thumbnail,
+.attachment-thumbnail-loading,
+.attachment-status-placeholder {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  display: grid;
+  place-items: center;
+  object-fit: cover;
+  color: #59655f;
+  background: #e8e2d8;
+}
+.attachment-thumbnail {
+  height: auto;
+}
+.attachment-thumbnail-loading {
+  animation: attachment-pulse 1.4s ease-in-out infinite alternate;
+}
+.attachment-status-placeholder {
+  font-size: 1.5rem;
+  font-weight: 900;
+}
+.attachment-status-processing .attachment-status-placeholder,
+.attachment-status-uploaded .attachment-status-placeholder {
+  color: #7a4d26;
+  background: #f5e7d5;
+}
+.attachment-status-rejected .attachment-status-placeholder,
+.attachment-status-failed .attachment-status-placeholder {
+  color: #8a2419;
+  background: #fde7e3;
+}
+.attachment-item-copy {
+  display: grid;
+  gap: 4px;
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.attachment-item-copy strong {
+  font-size: 0.8rem;
+}
+.attachment-item-copy span,
+.attachment-item-copy small,
+.attachment-empty,
+.attachment-image-error {
+  color: #657069;
+  font-size: 0.76rem;
+}
+.attachment-empty,
+.attachment-image-error {
+  margin: 0;
+}
+.attachment-image-error {
+  min-height: 132px;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+  text-align: center;
+}
+.attachment-load-error,
+.attachment-polling-stopped {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 12px;
+  padding: 12px;
+  background: #f3eee4;
+}
+.attachment-load-error p {
+  margin: 0;
+  color: #8a2419;
+}
+.attachment-polling-stopped span {
+  color: #657069;
+  font-size: 0.82rem;
+}
+@keyframes attachment-pulse {
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
+}
 .assignment-panel {
   display: grid;
   gap: 14px;

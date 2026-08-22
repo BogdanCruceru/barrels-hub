@@ -2,6 +2,7 @@ import type {
   AdminCreateUserInput,
   AdminUpdateUserInput,
   AdminUserDto,
+  AttachmentDto,
   AssignmentDecisionInput,
   AuthPrincipal,
   CreateWorkRequestInput,
@@ -16,6 +17,7 @@ import type {
   PushSubscriptionInput,
   PushSubscriptionResultDto,
   PushSubscriptionStatusDto,
+  SignedDownloadResponseDto,
   TaskDto,
   TaskAdminClosureInput,
   TaskReassignmentInput,
@@ -29,6 +31,17 @@ const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
 
 let unauthorizedHandler: (() => void) | undefined;
 let lastRejectedAuthorization: string | undefined;
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly stableCode?: string,
+  ) {
+    super(message);
+    this.name = "ApiError";
+  }
+}
 
 export function setUnauthorizedHandler(handler: (() => void) | undefined): () => void {
   unauthorizedHandler = handler;
@@ -56,15 +69,34 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       lastRejectedAuthorization = authorization;
       unauthorizedHandler?.();
     }
-    const error = await response.json().catch(() => ({ message: "Cererea a eșuat." }));
-    const fieldMessages = error.fields
-      ? Object.values(error.fields as Record<string, string[]>)
+    const error: unknown = await response
+      .json()
+      .catch(() => ({ message: "Cererea a eșuat." }));
+    const payload =
+      typeof error === "object" && error !== null
+        ? (error as Record<string, unknown>)
+        : undefined;
+    const fields = payload?.fields;
+    const fieldMessages =
+      typeof fields === "object" && fields !== null
+        ? Object.values(fields as Record<string, string[]>)
           .flat()
           .join(" ")
-      : undefined;
+        : undefined;
+    const rawMessage = payload?.message;
     const message =
-      fieldMessages || (Array.isArray(error.message) ? error.message.join(" ") : error.message);
-    throw new Error(message ?? "Cererea a eșuat.");
+      fieldMessages ||
+      (Array.isArray(rawMessage)
+        ? rawMessage.filter((item): item is string => typeof item === "string").join(" ")
+        : typeof rawMessage === "string"
+          ? rawMessage
+          : undefined);
+    const rawStableCode = payload?.error;
+    const stableCode =
+      typeof rawStableCode === "string" && /^[a-z][a-z0-9_]{0,79}$/.test(rawStableCode)
+        ? rawStableCode
+        : undefined;
+    throw new ApiError(message || "Cererea a eșuat.", response.status, stableCode);
   }
   return response.json() as Promise<T>;
 }
@@ -136,6 +168,27 @@ export function listAssignableUsers(
 
 export function listTasks(token: string): Promise<TaskDto[]> {
   return request<TaskDto[]>("/requests/tasks", authorized(token));
+}
+
+export function listRequestAttachments(
+  token: string,
+  requestId: string,
+): Promise<AttachmentDto[]> {
+  return request<AttachmentDto[]>(`/attachments/requests/${requestId}`, authorized(token));
+}
+
+export function listTaskAttachments(token: string, taskId: string): Promise<AttachmentDto[]> {
+  return request<AttachmentDto[]>(`/attachments/tasks/${taskId}`, authorized(token));
+}
+
+export function getAttachmentDownload(
+  token: string,
+  attachmentId: string,
+): Promise<SignedDownloadResponseDto> {
+  return request<SignedDownloadResponseDto>(
+    `/attachments/${attachmentId}/download`,
+    authorized(token),
+  );
 }
 
 export function getTaskSummary(token: string): Promise<TaskSummaryDto> {

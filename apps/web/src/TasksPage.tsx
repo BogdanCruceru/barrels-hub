@@ -1,6 +1,7 @@
 import type { DirectoryUserDto, TaskDto, TaskStatus, TaskTransitionInput } from "@barrels/contracts";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import {
   adminCloseTask,
   listAssignableUsers,
@@ -447,6 +448,14 @@ export function TasksPage(): React.JSX.Element {
                 <strong>{statusLabels[task.status]}</strong>
                 <time>{new Date(task.updatedAt).toLocaleString("ro-RO")}</time>
               </div>
+              {auth.token ? (
+                <AttachmentPanel
+                  groupByRole
+                  targetId={task.id}
+                  targetType="task"
+                  token={auth.token}
+                />
+              ) : null}
               {isOwnTask &&
               auth.token &&
               task.status !== "RESOLVED" &&

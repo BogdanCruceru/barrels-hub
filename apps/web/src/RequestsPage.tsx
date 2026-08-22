@@ -8,6 +8,7 @@ import type {
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
+import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import {
   assignRequest,
   decideAssignment,
@@ -576,6 +577,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
               </strong>
               <time>{new Date(item.createdAt).toLocaleString("ro-RO")}</time>
             </div>
+            {auth.token ? (
+              <AttachmentPanel targetId={item.id} targetType="request" token={auth.token} />
+            ) : null}
             {inbox && auth.token ? (
               <AssignmentActions
                 item={item}

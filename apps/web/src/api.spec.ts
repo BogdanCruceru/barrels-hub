@@ -1,7 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ApiError,
+  getAttachmentDownload,
   getManagerNotificationSummary,
   getTaskSummary,
+  listRequestAttachments,
   listLocations,
   login,
   setUnauthorizedHandler,
@@ -103,5 +106,74 @@ describe("login API contract", () => {
     await expect(login({ pin: "2468", username: "staff.pub" })).resolves.toEqual(result);
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(JSON.parse(String(request.body))).toEqual({ pin: "2468", username: "staff.pub" });
+  });
+});
+
+describe("typed API errors", () => {
+  it("preserves HTTP status and a safe stable backend error code", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ error: "attachments_unavailable" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 503,
+        }),
+      ),
+    );
+
+    const result = listRequestAttachments(
+      "test-token",
+      "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+    );
+    await expect(result).rejects.toMatchObject({
+      message: "Cererea a eșuat.",
+      stableCode: "attachments_unavailable",
+      status: 503,
+    });
+    await result.catch((error: unknown) => expect(error).toBeInstanceOf(ApiError));
+  });
+
+  it("keeps existing message-based error behavior", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ message: "Serviciul nu este disponibil." }), {
+          headers: { "Content-Type": "application/json" },
+          status: 503,
+        }),
+      ),
+    );
+
+    await expect(listLocations("test-token")).rejects.toThrow(
+      "Serviciul nu este disponibil.",
+    );
+  });
+});
+
+describe("read-only attachment API", () => {
+  it("obtains a signed download instruction only from the authenticated Barrel Hub API", async () => {
+    const response = {
+      expiresInSeconds: 60 as const,
+      url: "https://storage.example/synthetic-signed-download",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(response), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      getAttachmentDownload("test-token", "c87592a5-89d1-4dc4-bdf2-015fa46c249a"),
+    ).resolves.toEqual(response);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "http://localhost:3000/api/v1/attachments/c87592a5-89d1-4dc4-bdf2-015fa46c249a/download",
+    );
+    const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
+    expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("storage.example");
   });
 });
