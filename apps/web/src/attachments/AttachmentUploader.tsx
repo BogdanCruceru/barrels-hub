@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, cancelAttachment, finalizeAttachment, initiateRequestAttachment } from "../api";
 import {
   disableAttachmentFeatureIfUnavailable,
+  getAttachmentFeatureAvailability,
   useAttachmentFeatureAvailability,
 } from "./attachment-feature-state";
 import { uploadFileToSignedUrl } from "./attachment-upload";
@@ -38,6 +39,11 @@ interface AttachmentUploaderProps {
   requestId: string;
   token: string;
   visible: boolean;
+}
+
+interface UploadLifecycleIdentity {
+  generation: number;
+  requestId: string;
 }
 
 function formatBytes(size: number): string {
@@ -89,7 +95,30 @@ export function AttachmentUploader({
   const itemsRef = useRef(items);
   const mountedRef = useRef(false);
   const previousRequestIdRef = useRef(requestId);
-  itemsRef.current = items;
+  const lifecycleRef = useRef<UploadLifecycleIdentity>({ generation: 0, requestId });
+
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  const isPipelineCurrent = useCallback(
+    (item: LocalUploadItem, lifecycle: UploadLifecycleIdentity): boolean => {
+      const current = lifecycleRef.current;
+      return (
+        mountedRef.current &&
+        getAttachmentFeatureAvailability() === "enabled" &&
+        current.generation === lifecycle.generation &&
+        current.requestId === lifecycle.requestId &&
+        item.targetRequestId === lifecycle.requestId &&
+        itemsRef.current.some(
+          (currentItem) =>
+            currentItem.clientItemId === item.clientItemId &&
+            currentItem.targetRequestId === lifecycle.requestId,
+        )
+      );
+    },
+    [],
+  );
 
   const updateItem = useCallback((clientItemId: string, update: Partial<LocalUploadItem>): void => {
     if (!mountedRef.current) return;
@@ -133,12 +162,12 @@ export function AttachmentUploader({
 
   const initiate = useCallback(
     (item: LocalUploadItem): Promise<InitiateAttachmentResponseDto> =>
-      initiateRequestAttachment(token, requestId, {
+      initiateRequestAttachment(token, item.targetRequestId, {
         declaredMimeType: item.declaredMimeType,
         declaredSizeBytes: item.file.size,
         idempotencyKey: item.idempotencyKey,
       }),
-    [requestId, token],
+    [token],
   );
 
   const finalize = useCallback(
@@ -154,17 +183,21 @@ export function AttachmentUploader({
     async (
       item: LocalUploadItem,
       response: InitiateAttachmentResponseDto,
+      lifecycle: UploadLifecycleIdentity,
       signal: AbortSignal,
     ): Promise<void> => {
+      if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
       const nextItem = { ...item, attachmentId: response.attachment.id };
       applyServerResult(item.clientItemId, response.attachment);
       if (response.attachment.status !== "INITIATED") {
+        if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
         await refreshAttachments();
         return;
       }
       if (response.upload?.method !== "PUT") {
         throw new Error("Signed upload instruction is missing.");
       }
+      if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
       updateItem(item.clientItemId, { progress: undefined, state: "UPLOADING" });
       await uploadFileToSignedUrl({
         file: item.file,
@@ -172,45 +205,56 @@ export function AttachmentUploader({
         signal,
         url: response.upload.url,
       });
-      if (signal.aborted) return;
+      if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
       const finalized = await finalize(nextItem);
-      if (signal.aborted) return;
+      if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
       applyServerResult(item.clientItemId, finalized);
+      if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
       await refreshAttachments();
     },
-    [applyServerResult, finalize, refreshAttachments, updateItem],
+    [applyServerResult, finalize, isPipelineCurrent, refreshAttachments, updateItem],
   );
 
   const runPipeline = useCallback(
-    async (initialItem: LocalUploadItem, signal: AbortSignal): Promise<void> => {
+    async (
+      initialItem: LocalUploadItem,
+      lifecycle: UploadLifecycleIdentity,
+      signal: AbortSignal,
+    ): Promise<void> => {
       let item = initialItem;
       try {
+        if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
         if (item.resumeMode === "FINALIZE_FIRST" && item.attachmentId) {
+          if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
           try {
             const finalized = await finalize(item);
-            if (signal.aborted) return;
+            if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
             applyServerResult(item.clientItemId, finalized);
+            if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
             await refreshAttachments();
             return;
           } catch (error) {
             if (!(error instanceof ApiError && error.stableCode === "staging_object_missing")) {
               throw error;
             }
+            if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
           }
         }
 
+        if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
         updateItem(item.clientItemId, { error: undefined, state: "INITIATING" });
         const initiated = await initiate(item);
-        if (signal.aborted) return;
+        if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
         item = { ...item, attachmentId: initiated.attachment.id };
         updateItem(item.clientItemId, {
           attachmentId: initiated.attachment.id,
           resumeMode: "FINALIZE_FIRST",
           state: "INITIATED",
         });
-        await uploadAndFinalize(item, initiated, signal);
+        if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
+        await uploadAndFinalize(item, initiated, lifecycle, signal);
       } catch (error) {
-        if (signal.aborted) return;
+        if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
         if (disableAttachmentFeatureIfUnavailable(error)) {
           updateItem(item.clientItemId, {
             error: "Fotografiile nu sunt disponibile momentan.",
@@ -220,6 +264,7 @@ export function AttachmentUploader({
         }
         if (error instanceof ApiError && error.stableCode === "attachment_limit_reached") {
           await refreshAttachments().catch(() => undefined);
+          if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
         }
         updateItem(item.clientItemId, {
           error: safeAttachmentError(error),
@@ -228,21 +273,33 @@ export function AttachmentUploader({
         });
       }
     },
-    [applyServerResult, finalize, initiate, refreshAttachments, updateItem, uploadAndFinalize],
+    [
+      applyServerResult,
+      finalize,
+      initiate,
+      isPipelineCurrent,
+      refreshAttachments,
+      updateItem,
+      uploadAndFinalize,
+    ],
   );
 
   const startWaitingUploads = useCallback((): void => {
     if (!mountedRef.current || availability !== "enabled") return;
-    const waiting = itemsRef.current.filter((item) => item.state === "SELECTED");
+    const lifecycle = lifecycleRef.current;
+    const waiting = itemsRef.current.filter(
+      (item) => item.state === "SELECTED" && item.targetRequestId === lifecycle.requestId,
+    );
     for (const item of waiting) {
       if (activeItemsRef.current.size >= MAX_CONCURRENT_UPLOADS) break;
-      if (activeItemsRef.current.has(item.clientItemId)) continue;
-      activeItemsRef.current.add(item.clientItemId);
+      const pipelineKey = `${lifecycle.generation}:${item.clientItemId}`;
+      if (activeItemsRef.current.has(pipelineKey)) continue;
+      activeItemsRef.current.add(pipelineKey);
       const controller = new AbortController();
-      abortControllersRef.current.set(item.clientItemId, controller);
-      void runPipeline(item, controller.signal).finally(() => {
-        activeItemsRef.current.delete(item.clientItemId);
-        abortControllersRef.current.delete(item.clientItemId);
+      abortControllersRef.current.set(pipelineKey, controller);
+      void runPipeline(item, lifecycle, controller.signal).finally(() => {
+        activeItemsRef.current.delete(pipelineKey);
+        abortControllersRef.current.delete(pipelineKey);
         if (mountedRef.current) setItems((current) => [...current]);
       });
     }
@@ -252,6 +309,10 @@ export function AttachmentUploader({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      lifecycleRef.current = {
+        generation: lifecycleRef.current.generation + 1,
+        requestId: lifecycleRef.current.requestId,
+      };
       for (const controller of abortControllersRef.current.values()) controller.abort();
       abortControllersRef.current.clear();
       activeItemsRef.current.clear();
@@ -261,14 +322,26 @@ export function AttachmentUploader({
 
   useEffect(() => {
     if (previousRequestIdRef.current === requestId) return;
+    lifecycleRef.current = {
+      generation: lifecycleRef.current.generation + 1,
+      requestId,
+    };
     for (const controller of abortControllersRef.current.values()) controller.abort();
     for (const item of itemsRef.current) revokePreview(item);
-    abortControllersRef.current.clear();
-    activeItemsRef.current.clear();
+    itemsRef.current = [];
     previousRequestIdRef.current = requestId;
     setItems([]);
     setSelectionError("");
   }, [requestId, revokePreview]);
+
+  useEffect(() => {
+    if (availability !== "disabled") return;
+    lifecycleRef.current = {
+      generation: lifecycleRef.current.generation + 1,
+      requestId: lifecycleRef.current.requestId,
+    };
+    for (const controller of abortControllersRef.current.values()) controller.abort();
+  }, [availability]);
 
   useEffect(() => {
     if (items.some((item) => item.state === "SELECTED")) startWaitingUploads();
@@ -326,12 +399,19 @@ export function AttachmentUploader({
         previewObjectUrl: isHeicOrHeif(file) ? undefined : URL.createObjectURL(file),
         resumeMode: "INITIATE",
         state: "SELECTED",
+        targetRequestId: requestId,
       });
     }
     if (next.length > 0) setItems((current) => [...current, ...next]);
   };
 
   const retry = (item: LocalUploadItem): void => {
+    if (
+      getAttachmentFeatureAvailability() !== "enabled" ||
+      item.targetRequestId !== lifecycleRef.current.requestId
+    ) {
+      return;
+    }
     updateItem(item.clientItemId, {
       error: undefined,
       resumeMode: item.attachmentId ? "FINALIZE_FIRST" : "INITIATE",
@@ -344,9 +424,13 @@ export function AttachmentUploader({
       removeItem(item.clientItemId);
       return;
     }
+    const lifecycle = lifecycleRef.current;
+    if (!isPipelineCurrent(item, lifecycle)) return;
     try {
       const cancelled = await cancelAttachment(token, item.attachmentId);
+      if (!isPipelineCurrent(item, lifecycle)) return;
       applyServerResult(item.clientItemId, cancelled);
+      if (!isPipelineCurrent(item, lifecycle)) return;
       await refreshAttachments();
     } catch (error) {
       if (disableAttachmentFeatureIfUnavailable(error)) return;

@@ -17,6 +17,7 @@ import { AttachmentUploader } from "./AttachmentUploader";
 import {
   getAttachmentFeatureAvailability,
   markAttachmentFeatureAvailable,
+  markAttachmentFeatureDisabled,
   resetAttachmentFeatureAvailabilityForTests,
 } from "./attachment-feature-state";
 
@@ -88,11 +89,12 @@ function uploader(
   attachments: readonly AttachmentDto[] = [],
   refreshAttachments = vi.fn().mockResolvedValue(undefined),
   visible = true,
+  targetRequestId = requestId,
 ): React.JSX.Element {
   return createElement(AttachmentUploader, {
     attachments,
     refreshAttachments,
-    requestId,
+    requestId: targetRequestId,
     token: "test-token",
     visible,
   });
@@ -308,6 +310,136 @@ describe("AttachmentUploader mounted request REPORT flow", () => {
     expect(uploadMocks.uploadFileToSignedUrl).not.toHaveBeenCalled();
   });
 
+  it("does not start Storage when an initiate resolves after global disable", async () => {
+    const pending = deferred<InitiateAttachmentResponseDto>();
+    apiMocks.initiateRequestAttachment.mockReturnValue(pending.promise);
+    const mounted = await mount();
+    await selectFiles(mounted.container, [new File(["a"], "one.jpg", { type: "image/jpeg" })]);
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(1);
+
+    await runInAct(() => markAttachmentFeatureDisabled());
+    await runInAct(() => pending.resolve(initiated("00000000-0000-4000-8000-000000000010")));
+    await flushReact();
+
+    expect(uploadMocks.uploadFileToSignedUrl).not.toHaveBeenCalled();
+    expect(apiMocks.finalizeAttachment).not.toHaveBeenCalled();
+  });
+
+  it("aborts active uploads and leaves queued work stopped on global disable", async () => {
+    let abortCount = 0;
+    const uploads: Array<ReturnType<typeof deferred<void>>> = [];
+    apiMocks.initiateRequestAttachment.mockImplementation(async () => initiated());
+    uploadMocks.uploadFileToSignedUrl.mockImplementation(({ signal }) => {
+      const pending = deferred<void>();
+      uploads.push(pending);
+      signal?.addEventListener(
+        "abort",
+        () => {
+          abortCount += 1;
+          pending.reject(new DOMException("Aborted", "AbortError"));
+        },
+        { once: true },
+      );
+      return pending.promise;
+    });
+    const mounted = await mount();
+    await selectFiles(mounted.container, [
+      new File(["a"], "one.jpg", { type: "image/jpeg" }),
+      new File(["b"], "two.jpg", { type: "image/jpeg" }),
+      new File(["c"], "three.jpg", { type: "image/jpeg" }),
+    ]);
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(2);
+    expect(uploadMocks.uploadFileToSignedUrl).toHaveBeenCalledTimes(2);
+
+    await runInAct(() => markAttachmentFeatureDisabled());
+    await flushReact();
+
+    expect(abortCount).toBe(2);
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(2);
+    expect(apiMocks.finalizeAttachment).not.toHaveBeenCalled();
+    expect(uploads).toHaveLength(2);
+  });
+
+  it("does not finalize when disabled after PUT completion", async () => {
+    const upload = deferred<void>();
+    apiMocks.initiateRequestAttachment.mockResolvedValue(
+      initiated("00000000-0000-4000-8000-000000000011"),
+    );
+    uploadMocks.uploadFileToSignedUrl.mockReturnValue(upload.promise);
+    const mounted = await mount();
+    await selectFiles(mounted.container, [new File(["a"], "one.jpg", { type: "image/jpeg" })]);
+
+    await runInAct(() => {
+      upload.resolve();
+      markAttachmentFeatureDisabled();
+    });
+    await flushReact();
+
+    expect(apiMocks.finalizeAttachment).not.toHaveBeenCalled();
+  });
+
+  it("invalidates active and queued files before changing request target", async () => {
+    const requestB = "84f652d3-12c0-4e31-8373-1a4785fb58f0";
+    let active = 0;
+    let maximumActive = 0;
+    let abortCount = 0;
+    apiMocks.initiateRequestAttachment.mockImplementation(async () => initiated());
+    uploadMocks.uploadFileToSignedUrl.mockImplementation(({ signal }) => {
+      const pending = deferred<void>();
+      active += 1;
+      maximumActive = Math.max(maximumActive, active);
+      signal?.addEventListener(
+        "abort",
+        () => {
+          abortCount += 1;
+          active -= 1;
+          pending.reject(new DOMException("Aborted", "AbortError"));
+        },
+        { once: true },
+      );
+      return pending.promise;
+    });
+    const mounted = await mount();
+    await selectFiles(mounted.container, [
+      new File(["a"], "one.jpg", { type: "image/jpeg" }),
+      new File(["b"], "two.jpg", { type: "image/jpeg" }),
+      new File(["c"], "three.jpg", { type: "image/jpeg" }),
+    ]);
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(2);
+
+    await mounted.rerender(uploader([], undefined, true, requestB));
+    await flushReact();
+    expect(abortCount).toBe(2);
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(2);
+    expect(
+      apiMocks.initiateRequestAttachment.mock.calls.every((call) => call[1] === requestId),
+    ).toBe(true);
+
+    await selectFiles(mounted.container, [
+      new File(["d"], "request-b.jpg", { type: "image/jpeg" }),
+    ]);
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(3);
+    expect(apiMocks.initiateRequestAttachment.mock.calls[2]?.[1]).toBe(requestB);
+    expect(maximumActive).toBe(2);
+  });
+
+  it("ignores a pending initiate response after request target changes", async () => {
+    const requestB = "84f652d3-12c0-4e31-8373-1a4785fb58f1";
+    const pending = deferred<InitiateAttachmentResponseDto>();
+    apiMocks.initiateRequestAttachment.mockReturnValue(pending.promise);
+    const mounted = await mount();
+    await selectFiles(mounted.container, [new File(["a"], "one.jpg", { type: "image/jpeg" })]);
+
+    await mounted.rerender(uploader([], undefined, true, requestB));
+    await runInAct(() => pending.resolve(initiated("00000000-0000-4000-8000-000000000012")));
+    await flushReact();
+
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(1);
+    expect(apiMocks.initiateRequestAttachment.mock.calls[0]?.[1]).toBe(requestId);
+    expect(uploadMocks.uploadFileToSignedUrl).not.toHaveBeenCalled();
+    expect(apiMocks.finalizeAttachment).not.toHaveBeenCalled();
+  });
+
   it("keeps one stable idempotency identity across rerender and controlled PUT recovery", async () => {
     const response = initiated();
     apiMocks.initiateRequestAttachment.mockResolvedValue(response);
@@ -429,14 +561,24 @@ describe("AttachmentUploader mounted request REPORT flow", () => {
     expect(mounted.container.textContent).toContain("Limita de 10 fotografii a fost atinsă.");
   });
 
-  it("does not duplicate initiate under StrictMode", async () => {
-    const response = initiated();
+  it("runs one complete happy path under StrictMode and stays stable on rerender", async () => {
+    const randomUuid = vi
+      .spyOn(crypto, "randomUUID")
+      .mockReturnValue("00000000-0000-4000-8000-000000000013");
+    const response = initiated("00000000-0000-4000-8000-000000000014");
     apiMocks.initiateRequestAttachment.mockResolvedValue(response);
-    uploadMocks.uploadFileToSignedUrl.mockReturnValue(new Promise(() => undefined));
+    uploadMocks.uploadFileToSignedUrl.mockResolvedValue(undefined);
+    apiMocks.finalizeAttachment.mockResolvedValue(attachment(response.attachment.id, "UPLOADED"));
     const mounted = await mount(createElement(StrictMode, null, uploader()));
     await selectFiles(mounted.container, [new File(["a"], "one.jpg", { type: "image/jpeg" })]);
     await flushReact();
+    await flushReact();
+    await mounted.rerender(createElement(StrictMode, null, uploader()));
+
+    expect(randomUuid).toHaveBeenCalledTimes(1);
     expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(1);
+    expect(uploadMocks.uploadFileToSignedUrl).toHaveBeenCalledTimes(1);
+    expect(apiMocks.finalizeAttachment).toHaveBeenCalledTimes(1);
   });
 
   it("ignores an active initiate result after unmount without starting Storage", async () => {
@@ -448,6 +590,62 @@ describe("AttachmentUploader mounted request REPORT flow", () => {
     mountedRoots.splice(mountedRoots.indexOf(mounted), 1);
     await runInAct(() => pending.resolve(initiated()));
     expect(uploadMocks.uploadFileToSignedUrl).not.toHaveBeenCalled();
+  });
+
+  it("stops staging recovery when the request target changes", async () => {
+    const requestB = "84f652d3-12c0-4e31-8373-1a4785fb58f2";
+    const response = initiated("00000000-0000-4000-8000-000000000015");
+    const recoveryFinalize = deferred<AttachmentDto>();
+    apiMocks.initiateRequestAttachment.mockResolvedValue(response);
+    uploadMocks.uploadFileToSignedUrl.mockResolvedValue(undefined);
+    apiMocks.finalizeAttachment
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockReturnValueOnce(recoveryFinalize.promise);
+    const mounted = await mount();
+    await selectFiles(mounted.container, [new File(["a"], "one.jpg", { type: "image/jpeg" })]);
+    await flushReact();
+    await dispatchClick(button(mounted.container, "Încearcă din nou"));
+
+    await mounted.rerender(uploader([], undefined, true, requestB));
+    await runInAct(() =>
+      recoveryFinalize.reject(new ApiError("Missing", 409, "staging_object_missing")),
+    );
+    await flushReact();
+
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(1);
+    expect(uploadMocks.uploadFileToSignedUrl).toHaveBeenCalledTimes(1);
+  });
+
+  it("aborts active uploads and leaves queued work stopped on unmount", async () => {
+    let abortCount = 0;
+    apiMocks.initiateRequestAttachment.mockImplementation(async () => initiated());
+    uploadMocks.uploadFileToSignedUrl.mockImplementation(({ signal }) => {
+      const pending = deferred<void>();
+      signal?.addEventListener(
+        "abort",
+        () => {
+          abortCount += 1;
+          pending.reject(new DOMException("Aborted", "AbortError"));
+        },
+        { once: true },
+      );
+      return pending.promise;
+    });
+    const mounted = await mount();
+    await selectFiles(mounted.container, [
+      new File(["a"], "one.jpg", { type: "image/jpeg" }),
+      new File(["b"], "two.jpg", { type: "image/jpeg" }),
+      new File(["c"], "three.jpg", { type: "image/jpeg" }),
+    ]);
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(2);
+
+    await mounted.unmount();
+    mountedRoots.splice(mountedRoots.indexOf(mounted), 1);
+    await flushReact();
+
+    expect(abortCount).toBe(2);
+    expect(apiMocks.initiateRequestAttachment).toHaveBeenCalledTimes(2);
+    expect(apiMocks.finalizeAttachment).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -469,7 +667,27 @@ describe("AttachmentUploader mounted request REPORT flow", () => {
     expect(mounted.container.textContent).toContain(expected);
   });
 
-  it("offers controlled API cancel for FAILED but not PROCESSING or AVAILABLE", async () => {
+  it.each(["PROCESSING", "AVAILABLE", "REJECTED"] as const)(
+    "does not offer server cancel for %s",
+    async (status) => {
+      const response = initiated();
+      apiMocks.initiateRequestAttachment.mockResolvedValue(response);
+      uploadMocks.uploadFileToSignedUrl.mockResolvedValue(undefined);
+      apiMocks.finalizeAttachment.mockResolvedValue(attachment(response.attachment.id, "UPLOADED"));
+      const mounted = await mount();
+      await selectFiles(mounted.container, [new File(["a"], "one.jpg", { type: "image/jpeg" })]);
+      await flushReact();
+      await mounted.rerender(uploader([attachment(response.attachment.id, status)]));
+
+      expect(
+        Array.from(mounted.container.querySelectorAll("button")).some(
+          (candidate) => candidate.textContent?.trim() === "Anulează încărcarea",
+        ),
+      ).toBe(false);
+    },
+  );
+
+  it("offers controlled API cancel for FAILED", async () => {
     const response = initiated();
     apiMocks.initiateRequestAttachment.mockResolvedValue(response);
     uploadMocks.uploadFileToSignedUrl.mockResolvedValue(undefined);
@@ -478,12 +696,6 @@ describe("AttachmentUploader mounted request REPORT flow", () => {
     const mounted = await mount();
     await selectFiles(mounted.container, [new File(["a"], "one.jpg", { type: "image/jpeg" })]);
     await flushReact();
-    await mounted.rerender(uploader([attachment(response.attachment.id, "PROCESSING")]));
-    expect(
-      Array.from(mounted.container.querySelectorAll("button")).some(
-        (candidate) => candidate.textContent?.trim() === "Anulează încărcarea",
-      ),
-    ).toBe(false);
     await mounted.rerender(uploader([attachment(response.attachment.id, "FAILED")]));
     await dispatchClick(button(mounted.container, "Anulează încărcarea"));
     await flushReact();

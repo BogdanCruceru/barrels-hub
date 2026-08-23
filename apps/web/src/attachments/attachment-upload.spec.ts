@@ -14,6 +14,7 @@ class MockXMLHttpRequest extends EventTarget {
   timeout = 0;
   url?: string;
   withCredentials = true;
+  abortCalls = 0;
 
   constructor() {
     super();
@@ -21,6 +22,7 @@ class MockXMLHttpRequest extends EventTarget {
   }
 
   abort(): void {
+    this.abortCalls += 1;
     this.dispatchEvent(new Event("abort"));
   }
 
@@ -140,6 +142,7 @@ describe("direct signed Storage upload", () => {
       url: "https://storage.invalid/signed",
     });
     controller.abort();
+    expect(currentXhr().abortCalls).toBe(1);
     await expect(upload).rejects.toSatisfy(
       (error: unknown) => errorCode(error) === "UPLOAD_ABORTED",
     );

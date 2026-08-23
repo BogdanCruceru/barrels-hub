@@ -37,6 +37,7 @@ export interface LocalUploadItem {
   progress?: number;
   resumeMode: UploadResumeMode;
   state: LocalUploadState;
+  targetRequestId: string;
 }
 
 export interface FileValidationError {

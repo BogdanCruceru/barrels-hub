@@ -95,6 +95,7 @@ describe("request REPORT upload policy", () => {
       idempotencyKey: crypto.randomUUID(),
       resumeMode: "FINALIZE_FIRST",
       state: "INITIATED",
+      targetRequestId: request.id,
     } as const;
     expect(requestAttachmentCapacity([server], [local])).toBe(9);
     expect(requestAttachmentCapacity([], [local])).toBe(9);
