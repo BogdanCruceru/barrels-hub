@@ -1,4 +1,4 @@
-import type { AttachmentDto } from "@barrels/contracts";
+import type { AttachmentDto, SignedDownloadResponseDto } from "@barrels/contracts";
 import { useEffect, useMemo, useState } from "react";
 import { getAttachmentDownload } from "../api";
 import {
@@ -7,9 +7,15 @@ import {
   attachmentNeedsDownload,
   canRefreshSignedDownload,
   groupAttachmentsByRole,
+  groupTaskAttachmentsByCategory,
+  taskAttachmentCategoryLabels,
 } from "./attachment-ui-policy";
 
 type SignedDownload = Awaited<ReturnType<typeof getAttachmentDownload>>;
+export type AttachmentDownloadResolver = (
+  token: string,
+  attachmentId: string,
+) => Promise<SignedDownloadResponseDto>;
 
 const inFlightSignedDownloads = new Map<
   string,
@@ -20,12 +26,14 @@ export function getAttachmentDownloadForDisplay(
   token: string,
   attachmentId: string,
   displayAttempt = 0,
+  downloadResolver: AttachmentDownloadResolver = getAttachmentDownload,
+  downloadScope = "attachment",
 ): Promise<SignedDownload> {
-  const requestKey = `${attachmentId}:${displayAttempt}`;
+  const requestKey = `${downloadScope}:${attachmentId}:${displayAttempt}`;
   const existing = inFlightSignedDownloads.get(requestKey);
   if (existing?.token === token) return existing.promise;
 
-  const promise = getAttachmentDownload(token, attachmentId);
+  const promise = downloadResolver(token, attachmentId);
   const entry = { promise, token };
   inFlightSignedDownloads.set(requestKey, entry);
   void promise.then(
@@ -56,6 +64,8 @@ export class SignedAttachmentImageController {
   constructor(
     private readonly input: {
       attachmentId: string;
+      downloadResolver?: AttachmentDownloadResolver;
+      downloadScope?: string;
       setError(error: boolean): void;
       setUrl(url: string | undefined): void;
       token: string;
@@ -95,6 +105,8 @@ export class SignedAttachmentImageController {
       this.input.token,
       this.input.attachmentId,
       this.displayAttempt,
+      this.input.downloadResolver,
+      this.input.downloadScope,
     ).then(
       (download) => {
         if (this.mounted && this.generation === generation) this.input.setUrl(download.url);
@@ -138,9 +150,13 @@ export function SignedAttachmentImageView({
 
 function SignedAttachmentImage({
   attachment,
+  downloadResolver,
+  downloadScope,
   token,
 }: {
   attachment: AttachmentDto;
+  downloadResolver?: AttachmentDownloadResolver;
+  downloadScope?: string;
   token: string;
 }): React.JSX.Element {
   const [url, setUrl] = useState<string>();
@@ -149,11 +165,13 @@ function SignedAttachmentImage({
     () =>
       new SignedAttachmentImageController({
         attachmentId: attachment.id,
+        downloadResolver,
+        downloadScope,
         setError,
         setUrl,
         token,
       }),
-    [attachment.id, token],
+    [attachment.id, downloadResolver, downloadScope, token],
   );
 
   useEffect(() => {
@@ -193,15 +211,24 @@ function SignedAttachmentImage({
 
 function AttachmentItem({
   attachment,
+  downloadResolver,
+  downloadScope,
   token,
 }: {
   attachment: AttachmentDto;
+  downloadResolver?: AttachmentDownloadResolver;
+  downloadScope?: string;
   token: string;
 }): React.JSX.Element {
   return (
     <li className={`attachment-item attachment-status-${attachment.status.toLowerCase()}`}>
       {attachmentNeedsDownload(attachment) ? (
-        <SignedAttachmentImage attachment={attachment} token={token} />
+        <SignedAttachmentImage
+          attachment={attachment}
+          downloadResolver={downloadResolver}
+          downloadScope={downloadScope}
+          token={token}
+        />
       ) : (
         <div aria-hidden="true" className="attachment-status-placeholder">
           {attachment.status === "PROCESSING" || attachment.status === "UPLOADED" ? "…" : "!"}
@@ -222,29 +249,57 @@ function AttachmentItem({
 
 export function AttachmentGallery({
   attachments,
+  downloadResolver,
+  downloadScope,
   groupByRole = false,
+  groupByTaskCategory = false,
   token,
 }: {
   attachments: AttachmentDto[];
+  downloadResolver?: AttachmentDownloadResolver;
+  downloadScope?: string;
   groupByRole?: boolean;
+  groupByTaskCategory?: boolean;
   token: string;
 }): React.JSX.Element {
   if (attachments.length === 0) {
     return <p className="attachment-empty">Nu există fotografii.</p>;
   }
 
-  const groups = groupByRole
-    ? groupAttachmentsByRole(attachments)
-    : [{ attachments, role: attachments[0]?.role ?? "REPORT" }];
+  const groups = groupByTaskCategory
+    ? groupTaskAttachmentsByCategory(attachments).map((group) => ({
+        attachments: group.attachments,
+        key: group.category,
+        label: taskAttachmentCategoryLabels[group.category],
+      }))
+    : groupByRole
+      ? groupAttachmentsByRole(attachments).map((group) => ({
+          attachments: group.attachments,
+          key: group.role,
+          label: attachmentRoleLabels[group.role],
+        }))
+      : [
+          {
+            attachments,
+            key: attachments[0]?.role ?? "REPORT",
+            label: attachmentRoleLabels[attachments[0]?.role ?? "REPORT"],
+          },
+        ];
 
   return (
     <div aria-live="polite" className="attachment-gallery">
       {groups.map((group) => (
-        <section className="attachment-role-group" key={group.role}>
-          {groupByRole ? <h4>{attachmentRoleLabels[group.role]}</h4> : null}
-          <ul aria-label={attachmentRoleLabels[group.role]} className="attachment-list">
+        <section className="attachment-role-group" key={group.key}>
+          {groupByRole || groupByTaskCategory ? <h4>{group.label}</h4> : null}
+          <ul aria-label={group.label} className="attachment-list">
             {group.attachments.map((attachment) => (
-              <AttachmentItem attachment={attachment} key={attachment.id} token={token} />
+              <AttachmentItem
+                attachment={attachment}
+                downloadResolver={downloadResolver}
+                downloadScope={downloadScope}
+                key={attachment.id}
+                token={token}
+              />
             ))}
           </ul>
         </section>

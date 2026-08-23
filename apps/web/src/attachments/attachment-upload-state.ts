@@ -1,5 +1,6 @@
 import type {
   AttachmentDto,
+  AttachmentPurpose,
   AttachmentStatus,
   AuthPrincipal,
   TaskDto,
@@ -66,6 +67,7 @@ export interface LocalUploadItem {
   lifecycleGeneration: number;
   previewObjectUrl?: string;
   progress?: number;
+  purpose?: AttachmentPurpose;
   retryAllowed?: boolean;
   role: TaskUploadRole | "REPORT";
   resumeMode: UploadResumeMode;
@@ -177,6 +179,23 @@ export function canUploadResolutionForTask(principal: AuthPrincipal, task: TaskD
     principal.locationIds.includes(task.locationId) &&
     (task.status === "IN_PROGRESS" ||
       (task.status === "RESOLVED" && task.managerDecision !== "CLOSED"))
+  );
+}
+
+export function canUploadBlockageEvidenceForTask(
+  principal: AuthPrincipal,
+  task: TaskDto,
+): boolean {
+  return (
+    principal.userId === task.assigneeId &&
+    principal.locationIds.includes(task.locationId) &&
+    task.status === "BLOCKED"
+  );
+}
+
+export function canViewSourceReportForTask(principal: AuthPrincipal, task: TaskDto): boolean {
+  return (
+    principal.userId === task.assigneeId && principal.locationIds.includes(task.locationId)
   );
 }
 

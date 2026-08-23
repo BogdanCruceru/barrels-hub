@@ -4,12 +4,14 @@ import {
   cancelAttachment,
   finalizeAttachment,
   getAttachmentDownload,
+  getTaskSourceReportAttachmentDownload,
   getManagerNotificationSummary,
   getTaskSummary,
   initiateRequestAttachment,
   initiateTaskAttachment,
   listLocations,
   listRequestAttachments,
+  listTaskSourceReportAttachments,
   login,
   setUnauthorizedHandler,
 } from "./api";
@@ -212,6 +214,43 @@ describe("read-only attachment API", () => {
     const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
     expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("storage.example");
+  });
+
+  it("uses only the authenticated task-scoped source-report list and download routes", async () => {
+    const taskId = "0fe92e90-19c9-4117-a386-eaaae80ecad8";
+    const attachmentId = "c87592a5-89d1-4dc4-bdf2-015fa46c249a";
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([]), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            expiresInSeconds: 60,
+            url: "https://storage.example/source-report-signed-download",
+          }),
+          { headers: { "Content-Type": "application/json" }, status: 200 },
+        ),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listTaskSourceReportAttachments("test-token", taskId);
+    await getTaskSourceReportAttachmentDownload("test-token", taskId, attachmentId);
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      `http://localhost:3000/api/v1/attachments/tasks/${taskId}/source-report`,
+      `http://localhost:3000/api/v1/attachments/tasks/${taskId}/source-report/${attachmentId}/download`,
+    ]);
+    for (const call of fetchMock.mock.calls) {
+      expect(new Headers((call[1] as RequestInit).headers).get("Authorization")).toBe(
+        "Bearer test-token",
+      );
+      expect(String(call[0])).not.toContain("storage.example");
+    }
   });
 });
 

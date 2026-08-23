@@ -1,7 +1,12 @@
 import type { AttachmentDto } from "@barrels/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { listRequestAttachments, listTaskAttachments } from "../api";
-import { AttachmentGallery } from "./AttachmentGallery";
+import {
+  getTaskSourceReportAttachmentDownload,
+  listRequestAttachments,
+  listTaskAttachments,
+  listTaskSourceReportAttachments,
+} from "../api";
+import { AttachmentGallery, type AttachmentDownloadResolver } from "./AttachmentGallery";
 import { AttachmentUploader } from "./AttachmentUploader";
 import {
   disableAttachmentFeatureIfUnavailable,
@@ -24,8 +29,11 @@ import {
 
 interface AttachmentPanelProps {
   allowRequestUpload?: boolean;
+  allowTaskBlockageUpload?: boolean;
   allowTaskProgressUpload?: boolean;
   allowTaskResolutionUpload?: boolean;
+  allowTaskSourceReportRead?: boolean;
+  allowTaskUploadLifecycleContinuation?: boolean;
   groupByRole?: boolean;
   onTaskUploadPolicyError?: () => Promise<void>;
   targetId: string;
@@ -35,8 +43,11 @@ interface AttachmentPanelProps {
 
 export function AttachmentPanel({
   allowRequestUpload = false,
+  allowTaskBlockageUpload = false,
   allowTaskProgressUpload = false,
   allowTaskResolutionUpload = false,
+  allowTaskSourceReportRead = false,
+  allowTaskUploadLifecycleContinuation = false,
   groupByRole = false,
   onTaskUploadPolicyError,
   targetId,
@@ -52,9 +63,16 @@ export function AttachmentPanel({
   const [taskProgressLocalItems, setTaskProgressLocalItems] = useState<readonly LocalUploadItem[]>(
     [],
   );
+  const [taskBlockageLocalItems, setTaskBlockageLocalItems] = useState<readonly LocalUploadItem[]>(
+    [],
+  );
   const [taskResolutionLocalItems, setTaskResolutionLocalItems] = useState<
     readonly LocalUploadItem[]
   >([]);
+  const [sourceReportAttachments, setSourceReportAttachments] = useState<AttachmentDto[]>([]);
+  const [sourceReportError, setSourceReportError] = useState(false);
+  const [sourceReportLoaded, setSourceReportLoaded] = useState(false);
+  const [sourceReportLoading, setSourceReportLoading] = useState(false);
   const [online, setOnline] = useState(() =>
     typeof navigator === "undefined" ? true : navigator.onLine !== false,
   );
@@ -73,6 +91,9 @@ export function AttachmentPanel({
   const requestFenceRef = useRef<AttachmentRequestFence | undefined>(undefined);
   requestFenceRef.current ??= new AttachmentRequestFence();
   const requestFence = requestFenceRef.current;
+  const sourceReportFenceRef = useRef<AttachmentRequestFence | undefined>(undefined);
+  sourceReportFenceRef.current ??= new AttachmentRequestFence();
+  const sourceReportFence = sourceReportFenceRef.current;
   const lifecycleSnapshotRef = useRef<AttachmentAutoRefreshSnapshot>({
     expanded,
     online,
@@ -150,39 +171,117 @@ export function AttachmentPanel({
   }, [requestFence, targetId, targetType, token]);
   loadRef.current = load;
 
+  const loadSourceReport = useCallback(async (): Promise<void> => {
+    if (
+      targetType !== "task" ||
+      !allowTaskSourceReportRead ||
+      getAttachmentFeatureAvailability() === "disabled" ||
+      !lifecycleSnapshotRef.current.expanded
+    ) {
+      return;
+    }
+    await runFencedAttachmentRequest({
+      fence: sourceReportFence,
+      isApplicable: () =>
+        targetType === "task" &&
+        allowTaskSourceReportRead &&
+        getAttachmentFeatureAvailability() !== "disabled" &&
+        lifecycleSnapshotRef.current.expanded,
+      onComplete() {
+        setSourceReportLoaded(true);
+        setSourceReportLoading(false);
+      },
+      onError(caught) {
+        if (!disableAttachmentFeatureIfUnavailable(caught)) setSourceReportError(true);
+      },
+      onStart() {
+        setSourceReportLoading(true);
+        setSourceReportError(false);
+      },
+      onSuccess(next) {
+        setSourceReportAttachments(next);
+        markAttachmentFeatureAvailable();
+      },
+      request: () => listTaskSourceReportAttachments(token, targetId),
+    });
+  }, [allowTaskSourceReportRead, sourceReportFence, targetId, targetType, token]);
+
+  const sourceReportDownloadResolver = useCallback<AttachmentDownloadResolver>(
+    (requestToken, attachmentId) =>
+      getTaskSourceReportAttachmentDownload(requestToken, targetId, attachmentId),
+    [targetId],
+  );
+
   useEffect(() => {
     requestFence.mount();
+    sourceReportFence.mount();
     autoRefreshController.mount(document, window);
     return () => {
       autoRefreshController.unmount();
       requestFence.unmount();
+      sourceReportFence.unmount();
     };
-  }, [autoRefreshController, requestFence]);
+  }, [autoRefreshController, requestFence, sourceReportFence]);
 
   useEffect(() => {
     const previousTarget = targetIdentityRef.current;
     targetIdentityRef.current = { targetId, targetType };
     if (previousTarget.targetId === targetId && previousTarget.targetType === targetType) return;
     requestFence.invalidate();
+    sourceReportFence.invalidate();
     lifecycleSnapshotRef.current.expanded = false;
     setAttachments([]);
     setError(false);
     setExpanded(false);
     setLoaded(false);
+    setSourceReportAttachments([]);
+    setSourceReportError(false);
+    setSourceReportLoaded(false);
+    setSourceReportLoading(false);
     setPollingExpired(false);
     pollingStartedAt.current = undefined;
     lifecycleSnapshotRef.current.pollingStartedAt = undefined;
-  }, [requestFence, targetId, targetType]);
+  }, [requestFence, sourceReportFence, targetId, targetType]);
+
+  useEffect(() => {
+    if (allowTaskSourceReportRead && targetType === "task") return;
+    sourceReportFence.invalidate();
+    setSourceReportAttachments([]);
+    setSourceReportError(false);
+    setSourceReportLoaded(false);
+    setSourceReportLoading(false);
+  }, [allowTaskSourceReportRead, sourceReportFence, targetType]);
 
   useEffect(() => {
     if (availability !== "disabled") return;
     requestFence.invalidate();
+    sourceReportFence.invalidate();
     setLoading(false);
-  }, [availability, requestFence]);
+    setSourceReportLoading(false);
+  }, [availability, requestFence, sourceReportFence]);
 
   useEffect(() => {
     if (expanded && !loaded && availability !== "disabled") void load();
   }, [availability, expanded, load, loaded]);
+
+  useEffect(() => {
+    if (
+      expanded &&
+      targetType === "task" &&
+      allowTaskSourceReportRead &&
+      !sourceReportLoaded &&
+      availability !== "disabled"
+    ) {
+      void loadSourceReport();
+    }
+  }, [
+    allowTaskSourceReportRead,
+    availability,
+    expanded,
+    loadSourceReport,
+    sourceReportLoaded,
+    targetType,
+  ]);
 
   useEffect(() => {
     if (!pending) {
@@ -203,7 +302,8 @@ export function AttachmentPanel({
 
   const hasUploadSurface =
     (allowRequestUpload && targetType === "request") ||
-    ((allowTaskProgressUpload || allowTaskResolutionUpload) && targetType === "task");
+    ((allowTaskBlockageUpload || allowTaskProgressUpload || allowTaskResolutionUpload) &&
+      targetType === "task");
   if (availability === "disabled" && !hasUploadSurface) return null;
 
   return (
@@ -221,9 +321,14 @@ export function AttachmentPanel({
             lifecycleSnapshotRef.current.expanded = nextExpanded;
             if (!nextExpanded) {
               requestFence.invalidate();
+              sourceReportFence.invalidate();
               setLoading(false);
+              setSourceReportLoading(false);
             } else if (loaded) {
               void load();
+              if (sourceReportLoaded && allowTaskSourceReportRead && targetType === "task") {
+                void loadSourceReport();
+              }
             }
             setExpanded(nextExpanded);
           }}
@@ -249,8 +354,28 @@ export function AttachmentPanel({
           key="task-progress"
           onLocalItemsChange={setTaskProgressLocalItems}
           onTaskPolicyError={onTaskUploadPolicyError}
-          peerLocalItems={taskResolutionLocalItems}
+          peerLocalItems={[...taskBlockageLocalItems, ...taskResolutionLocalItems]}
           refreshAttachments={load}
+          taskId={targetId}
+          token={token}
+          visible={availability === "enabled" && expanded && loaded}
+        />
+      ) : null}
+      {(allowTaskBlockageUpload ||
+        (allowTaskUploadLifecycleContinuation && taskBlockageLocalItems.length > 0)) &&
+      targetType === "task" ? (
+        <AttachmentUploader
+          allowNewSelection={allowTaskBlockageUpload}
+          attachmentPurpose="BLOCKAGE_EVIDENCE"
+          attachmentRole="PROGRESS"
+          attachments={attachments}
+          concurrencyCoordinator={taskUploadCoordinator}
+          key="task-blockage"
+          onLocalItemsChange={setTaskBlockageLocalItems}
+          onTaskPolicyError={onTaskUploadPolicyError}
+          peerLocalItems={[...taskProgressLocalItems, ...taskResolutionLocalItems]}
+          refreshAttachments={load}
+          showCapacity={!allowTaskProgressUpload}
           taskId={targetId}
           token={token}
           visible={availability === "enabled" && expanded && loaded}
@@ -264,7 +389,7 @@ export function AttachmentPanel({
           key="task-resolution"
           onLocalItemsChange={setTaskResolutionLocalItems}
           onTaskPolicyError={onTaskUploadPolicyError}
-          peerLocalItems={taskProgressLocalItems}
+          peerLocalItems={[...taskProgressLocalItems, ...taskBlockageLocalItems]}
           refreshAttachments={load}
           showCapacity={!allowTaskProgressUpload}
           taskId={targetId}
@@ -283,8 +408,34 @@ export function AttachmentPanel({
               </button>
             </div>
           ) : null}
+          {targetType === "task" && allowTaskSourceReportRead ? (
+            <section className="attachment-role-group task-source-report-attachments">
+              <h4>Fotografii sesizare</h4>
+              {sourceReportLoading && !sourceReportLoaded ? (
+                <p aria-live="polite">Se încarcă fotografiile sesizării…</p>
+              ) : null}
+              {sourceReportError ? (
+                <p className="muted" role="status">
+                  Fotografiile sesizării nu sunt disponibile momentan.
+                </p>
+              ) : null}
+              {sourceReportLoaded && !sourceReportError ? (
+                <AttachmentGallery
+                  attachments={sourceReportAttachments}
+                  downloadResolver={sourceReportDownloadResolver}
+                  downloadScope={`task-source-report:${targetId}`}
+                  token={token}
+                />
+              ) : null}
+            </section>
+          ) : null}
           {loaded ? (
-            <AttachmentGallery attachments={attachments} groupByRole={groupByRole} token={token} />
+            <AttachmentGallery
+              attachments={attachments}
+              groupByRole={groupByRole && targetType !== "task"}
+              groupByTaskCategory={groupByRole && targetType === "task"}
+              token={token}
+            />
           ) : null}
           {pollingExpired ? (
             <div className="attachment-polling-stopped" role="status">

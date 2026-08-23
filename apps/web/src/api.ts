@@ -209,6 +209,27 @@ export function listTaskAttachments(token: string, taskId: string): Promise<Atta
   return request<AttachmentDto[]>(`/attachments/tasks/${taskId}`, authorized(token));
 }
 
+export function listTaskSourceReportAttachments(
+  token: string,
+  taskId: string,
+): Promise<AttachmentDto[]> {
+  return request<AttachmentDto[]>(
+    `/attachments/tasks/${taskId}/source-report`,
+    authorized(token),
+  );
+}
+
+export function getTaskSourceReportAttachmentDownload(
+  token: string,
+  taskId: string,
+  attachmentId: string,
+): Promise<SignedDownloadResponseDto> {
+  return request<SignedDownloadResponseDto>(
+    `/attachments/tasks/${taskId}/source-report/${attachmentId}/download`,
+    authorized(token),
+  );
+}
+
 export function getAttachmentDownload(
   token: string,
   attachmentId: string,

@@ -4,9 +4,11 @@ import type { AttachmentDto, AuthPrincipal, TaskDto, WorkRequestDto } from "@bar
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import {
+  canUploadBlockageEvidenceForTask,
   canUploadProgressForTask,
   canUploadReportForRequest,
   canUploadResolutionForTask,
+  canViewSourceReportForTask,
   declaredMimeTypeForFile,
   requestAttachmentCapacity,
   safeAttachmentError,
@@ -187,6 +189,48 @@ describe("task RESOLUTION upload policy", () => {
       false,
     );
     expect(canUploadResolutionForTask({ ...principal, locationIds: [] }, task)).toBe(false);
+  });
+});
+
+describe("task blockage evidence and source-report visibility policy", () => {
+  const task: TaskDto = {
+    assigneeId: reporterId,
+    assigneeName: principal.displayName,
+    code: "BT-TEST-001",
+    createdAt: request.createdAt,
+    description: "Synthetic task",
+    id: crypto.randomUUID(),
+    locationId,
+    sourceRequestCode: request.code,
+    sourceRequestId: request.id,
+    status: "BLOCKED",
+    title: request.title,
+    updatedAt: request.updatedAt,
+  };
+
+  it("shows new blockage evidence only to the current in-scope assignee while BLOCKED", () => {
+    expect(canUploadBlockageEvidenceForTask(principal, task)).toBe(true);
+    for (const status of ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "RESOLVED", "ADMIN_CLOSED"] as const) {
+      expect(canUploadBlockageEvidenceForTask(principal, { ...task, status })).toBe(false);
+    }
+    expect(
+      canUploadBlockageEvidenceForTask({ ...principal, userId: crypto.randomUUID() }, task),
+    ).toBe(false);
+    expect(canUploadBlockageEvidenceForTask({ ...principal, locationIds: [] }, task)).toBe(false);
+  });
+
+  it("invokes source-report UX only for the current in-scope assignee", () => {
+    expect(canViewSourceReportForTask(principal, task)).toBe(true);
+    expect(
+      canViewSourceReportForTask(
+        { ...principal, roles: ["EXECUTIVE_MANAGER"], userId: crypto.randomUUID() },
+        task,
+      ),
+    ).toBe(false);
+    expect(canViewSourceReportForTask({ ...principal, userId: crypto.randomUUID() }, task)).toBe(
+      false,
+    );
+    expect(canViewSourceReportForTask({ ...principal, locationIds: [] }, task)).toBe(false);
   });
 });
 

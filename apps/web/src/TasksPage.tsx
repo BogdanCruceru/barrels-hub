@@ -15,8 +15,10 @@ import {
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import {
+  canUploadBlockageEvidenceForTask,
   canUploadProgressForTask,
   canUploadResolutionForTask,
+  canViewSourceReportForTask,
 } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 
@@ -474,11 +476,20 @@ export function TasksPage(): React.JSX.Element {
               </div>
               {auth.token ? (
                 <AttachmentPanel
+                  allowTaskBlockageUpload={Boolean(
+                    auth.principal && canUploadBlockageEvidenceForTask(auth.principal, task),
+                  )}
                   allowTaskProgressUpload={Boolean(
                     auth.principal && canUploadProgressForTask(auth.principal, task),
                   )}
                   allowTaskResolutionUpload={Boolean(
                     auth.principal && canUploadResolutionForTask(auth.principal, task),
+                  )}
+                  allowTaskSourceReportRead={Boolean(
+                    auth.principal && canViewSourceReportForTask(auth.principal, task),
+                  )}
+                  allowTaskUploadLifecycleContinuation={Boolean(
+                    auth.principal && canViewSourceReportForTask(auth.principal, task),
                   )}
                   groupByRole
                   onTaskUploadPolicyError={refreshTasksAfterUploadPolicyError}

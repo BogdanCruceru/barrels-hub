@@ -17,8 +17,16 @@ export const attachmentStatusLabels: Record<AttachmentStatus, string> = {
 };
 
 export const attachmentRoleLabels: Record<AttachmentRole, string> = {
-  PROGRESS: "Fotografii din intervenție",
-  REPORT: "Fotografii raportate",
+  PROGRESS: "Progres",
+  REPORT: "Fotografii sesizare",
+  RESOLUTION: "Dovezi de rezolvare",
+};
+
+export type TaskAttachmentCategory = "PROGRESS" | "BLOCKAGE_EVIDENCE" | "RESOLUTION";
+
+export const taskAttachmentCategoryLabels: Record<TaskAttachmentCategory, string> = {
+  BLOCKAGE_EVIDENCE: "Justificare blocaj",
+  PROGRESS: "Progres",
   RESOLUTION: "Dovezi de rezolvare",
 };
 
@@ -60,6 +68,29 @@ export function groupAttachmentsByRole(
     .map((role) => ({
       attachments: attachments.filter((attachment) => attachment.role === role),
       role,
+    }))
+    .filter((group) => group.attachments.length > 0);
+}
+
+export function groupTaskAttachmentsByCategory(
+  attachments: readonly AttachmentDto[],
+): Array<{ attachments: AttachmentDto[]; category: TaskAttachmentCategory }> {
+  const categories: TaskAttachmentCategory[] = ["PROGRESS", "BLOCKAGE_EVIDENCE", "RESOLUTION"];
+  return categories
+    .map((category) => ({
+      attachments: attachments.filter((attachment) => {
+        if (category === "BLOCKAGE_EVIDENCE") {
+          return attachment.role === "PROGRESS" && attachment.purpose === "BLOCKAGE_EVIDENCE";
+        }
+        if (category === "PROGRESS") {
+          return (
+            attachment.role === "PROGRESS" &&
+            (attachment.purpose === undefined || attachment.purpose === null)
+          );
+        }
+        return attachment.role === "RESOLUTION";
+      }),
+      category,
     }))
     .filter((group) => group.attachments.length > 0);
 }

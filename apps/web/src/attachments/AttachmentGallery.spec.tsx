@@ -25,6 +25,7 @@ import {
   attachmentNeedsDownload,
   canRefreshSignedDownload,
   groupAttachmentsByRole,
+  groupTaskAttachmentsByCategory,
   shouldPollAttachments,
 } from "./attachment-ui-policy";
 
@@ -84,6 +85,39 @@ describe("AttachmentGallery read-only rendering", () => {
       attachment("AVAILABLE", { role: "RESOLUTION", taskId: crypto.randomUUID(), workRequestId: undefined }),
     ]);
     expect(groups.map((group) => group.role)).toEqual(["PROGRESS", "RESOLUTION"]);
+  });
+
+  it("classifies blockage evidence once and keeps legacy PROGRESS separate", () => {
+    const ordinary = attachment("AVAILABLE", {
+      role: "PROGRESS",
+      taskId: crypto.randomUUID(),
+      workRequestId: undefined,
+    });
+    const blockage = attachment("AVAILABLE", {
+      id: crypto.randomUUID(),
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+      taskId: ordinary.taskId,
+      workRequestId: undefined,
+    });
+    const resolution = attachment("AVAILABLE", {
+      id: crypto.randomUUID(),
+      role: "RESOLUTION",
+      taskId: ordinary.taskId,
+      workRequestId: undefined,
+    });
+    const groups = groupTaskAttachmentsByCategory([ordinary, blockage, resolution]);
+
+    expect(groups.map((group) => group.category)).toEqual([
+      "PROGRESS",
+      "BLOCKAGE_EVIDENCE",
+      "RESOLUTION",
+    ]);
+    expect(groups.flatMap((group) => group.attachments.map((item) => item.id))).toEqual([
+      ordinary.id,
+      blockage.id,
+      resolution.id,
+    ]);
   });
 
   it("requests a signed download only for AVAILABLE", () => {

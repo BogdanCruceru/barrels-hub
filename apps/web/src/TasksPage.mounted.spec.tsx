@@ -11,6 +11,7 @@ import { saveStoredAuthSession } from "./auth-session";
 import { TasksPage } from "./TasksPage";
 import {
   dispatchClick,
+  dispatchEventInAct,
   enableReactActEnvironment,
   flushReact,
   type MountedReact,
@@ -19,9 +20,12 @@ import {
 
 const apiMocks = vi.hoisted(() => ({
   getAttachmentDownload: vi.fn(),
+  getTaskSourceReportAttachmentDownload: vi.fn(),
   getMe: vi.fn(),
+  initiateTaskAttachment: vi.fn(),
   listAssignableUsers: vi.fn(),
   listTaskAttachments: vi.fn(),
+  listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
   transitionTask: vi.fn(),
 }));
@@ -29,9 +33,12 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   getAttachmentDownload: apiMocks.getAttachmentDownload,
+  getTaskSourceReportAttachmentDownload: apiMocks.getTaskSourceReportAttachmentDownload,
   getMe: apiMocks.getMe,
+  initiateTaskAttachment: apiMocks.initiateTaskAttachment,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listTaskAttachments: apiMocks.listTaskAttachments,
+  listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
   transitionTask: apiMocks.transitionTask,
 }));
@@ -103,6 +110,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.getMe.mockResolvedValue(principal);
     apiMocks.listAssignableUsers.mockResolvedValue([]);
     apiMocks.listTasks.mockResolvedValue([task]);
+    apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
     apiMocks.transitionTask.mockResolvedValue(task);
     apiMocks.getAttachmentDownload.mockImplementation((_token: string, attachmentId: string) =>
       Promise.resolve({
@@ -163,12 +171,13 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
 
     expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
-    expect(mounted.container.textContent).toContain("Fotografii din intervenție");
+    expect(mounted.container.textContent).toContain("Progres");
     expect(mounted.container.textContent).toContain("Dovezi de rezolvare");
     expect(mounted.container.textContent).toContain("Fotografie progres");
     expect(mounted.container.textContent).toContain("Fotografie rezolvare");
     expect(mounted.container.textContent).toContain("Marchează rezolvat");
     expect(mounted.container.querySelectorAll('input[type="file"]')).toHaveLength(4);
+    expect(apiMocks.listTaskSourceReportAttachments).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -190,21 +199,22 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
 
     expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
+    expect(apiMocks.listTaskSourceReportAttachments).not.toHaveBeenCalled();
     expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain("Fotografie progres");
     expect(mounted.container.textContent).not.toContain("Fotografie rezolvare");
   });
 
   it.each([
-    ["ASSIGNED", true, false],
-    ["ACKNOWLEDGED", true, false],
-    ["IN_PROGRESS", true, true],
-    ["BLOCKED", true, false],
-    ["RESOLVED", false, true],
-    ["ADMIN_CLOSED", false, false],
+    ["ASSIGNED", true, false, false],
+    ["ACKNOWLEDGED", true, false, false],
+    ["IN_PROGRESS", true, true, false],
+    ["BLOCKED", true, false, true],
+    ["RESOLVED", false, true, false],
+    ["ADMIN_CLOSED", false, false, false],
   ] as const)(
     "applies mounted task upload policies for %s",
-    async (status, progress, resolution) => {
+    async (status, progress, resolution, blockage) => {
       apiMocks.listTaskAttachments.mockResolvedValue([]);
       const mounted = await mountTasks(principal, [{ ...task, status }]);
       await dispatchClick(photoButton(mounted.container));
@@ -212,6 +222,9 @@ describe("TasksPage mounted attachment integration", () => {
 
       expect(mounted.container.textContent.includes("Fotografie progres")).toBe(progress);
       expect(mounted.container.textContent.includes("Fotografie rezolvare")).toBe(resolution);
+      expect(
+        mounted.container.textContent.includes("Fotografie pentru justificarea blocajului"),
+      ).toBe(blockage);
       await mounted.unmount();
       mountedRoots.splice(mountedRoots.indexOf(mounted), 1);
     },
@@ -250,5 +263,55 @@ describe("TasksPage mounted attachment integration", () => {
     expect(buttonLabels).not.toContain("Încarcă fotografie");
     expect(buttonLabels).not.toContain("Șterge fotografia");
     expect(buttonLabels).not.toContain("Anulează fotografia");
+  });
+
+  it("keeps a successful BLOCK independent when optional blockage photo initiation fails", async () => {
+    const blockedTask: TaskDto = {
+      ...task,
+      blockReason: "Synthetic blockage",
+      blockedAt: "2026-08-23T01:00:00.000Z",
+      status: "BLOCKED",
+    };
+    apiMocks.transitionTask.mockResolvedValue(blockedTask);
+    apiMocks.listTaskAttachments.mockResolvedValue([]);
+    apiMocks.initiateTaskAttachment.mockRejectedValue(new TypeError("synthetic network failure"));
+    const mounted = await mountTasks();
+    const textarea = Array.from(mounted.container.querySelectorAll("textarea")).find((candidate) =>
+      candidate.previousSibling?.textContent?.includes("Motivul blocajului"),
+    );
+    if (!(textarea instanceof HTMLTextAreaElement)) throw new Error("Block reason is missing.");
+    const valueSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    valueSetter?.call(textarea, "Synthetic blockage");
+    await dispatchEventInAct(textarea, new Event("input", { bubbles: true }));
+    const blockButton = Array.from(mounted.container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent?.trim() === "Raportează blocaj",
+    );
+    if (!(blockButton instanceof HTMLButtonElement)) throw new Error("Block action is missing.");
+    expect(blockButton.disabled).toBe(false);
+    await dispatchClick(blockButton);
+    await flushReact();
+
+    expect(apiMocks.transitionTask).toHaveBeenCalledTimes(1);
+    expect(mounted.container.textContent).toContain("Reia lucrul");
+    await dispatchClick(photoButton(mounted.container));
+    await flushReact();
+    const blockageSection = mounted.container.querySelector(
+      'section[aria-label="Adaugă fotografie pentru justificarea blocajului"]',
+    );
+    const input = blockageSection?.querySelector('input[aria-label="Alege fotografii din galerie"]');
+    if (!(input instanceof HTMLInputElement)) throw new Error("Blockage picker is missing.");
+    Object.defineProperty(input, "files", {
+      configurable: true,
+      value: [new File(["x"], "blockage.jpg", { type: "image/jpeg" })],
+    });
+    await dispatchEventInAct(input, new Event("change", { bubbles: true }));
+    await flushReact();
+
+    expect(apiMocks.initiateTaskAttachment).toHaveBeenCalledTimes(1);
+    expect(apiMocks.transitionTask).toHaveBeenCalledTimes(1);
+    expect(mounted.container.textContent).toContain("Reia lucrul");
+    expect(mounted.container.textContent).toContain(
+      "Taskul a fost blocat, dar fotografia nu a fost încărcată.",
+    );
   });
 });
