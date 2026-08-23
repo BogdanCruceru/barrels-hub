@@ -16,6 +16,7 @@ import type { ObjectStoragePort } from "./object-storage.port";
 const userId = "10000000-0000-4000-8000-000000000001";
 const otherUserId = "10000000-0000-4000-8000-000000000002";
 const requestId = "20000000-0000-4000-8000-000000000001";
+const otherRequestId = "20000000-0000-4000-8000-000000000002";
 const taskId = "30000000-0000-4000-8000-000000000001";
 const attachmentId = "40000000-0000-4000-8000-000000000001";
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
@@ -164,6 +165,29 @@ describe("AttachmentsService", () => {
     );
     expect(repository.createInitiated).not.toHaveBeenCalled();
     expect(storage.createSignedUpload).not.toHaveBeenCalled();
+    expect(audit.record).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 before blockage initiation can read, mutate, audit, or sign", async () => {
+    const attachments = service({ enabled: false });
+
+    await expect(
+      attachments.initiateForTask(
+        taskId,
+        {
+          declaredSizeBytes: 123,
+          idempotencyKey: "disabled-blockage",
+          purpose: "BLOCKAGE_EVIDENCE",
+          role: "PROGRESS",
+        },
+        principal,
+      ),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 503);
+
+    expect(workRequests.findTaskById).not.toHaveBeenCalled();
+    expect(repository.createInitiated).not.toHaveBeenCalled();
+    expect(storage.createSignedUpload).not.toHaveBeenCalled();
+    expect(storage.head).not.toHaveBeenCalled();
     expect(audit.record).not.toHaveBeenCalled();
   });
 
@@ -653,6 +677,74 @@ describe("AttachmentsService", () => {
     await expect(
       attachments.createSourceReportDownload(taskId, attachmentId, principal),
     ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+  });
+
+  it("denies wrong-source, nonexistent, former-assignee, and unassigned-manager downloads before signing", async () => {
+    const otherAttachmentId = "40000000-0000-4000-8000-000000000002";
+    const availableReport = attachment({
+      availableAt: now,
+      detectedMimeType: "image/jpeg",
+      normalizedMimeType: "image/jpeg",
+      normalizedSizeBytes: 100,
+      objectKey: `objects/${attachmentId}/attempt-1/image.jpg`,
+      processingAttemptCount: 1,
+      sizeBytes: 123,
+      status: "AVAILABLE",
+    });
+    const wrongSourceReport = attachment({
+      ...availableReport,
+      id: otherAttachmentId,
+      objectKey: `objects/${otherAttachmentId}/attempt-1/image.jpg`,
+      workRequestId: otherRequestId,
+    });
+    workRequests.findTaskById.mockResolvedValue(task());
+    workRequests.findById.mockResolvedValue(request());
+    const attachments = service(enabledRuntime());
+
+    repository.findById.mockResolvedValueOnce(wrongSourceReport);
+    await expect(
+      attachments.createSourceReportDownload(taskId, otherAttachmentId, principal),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+    expect(storage.createSignedDownload).not.toHaveBeenCalled();
+
+    repository.findById.mockResolvedValueOnce(undefined);
+    await expect(
+      attachments.createSourceReportDownload(
+        taskId,
+        "40000000-0000-4000-8000-000000000099",
+        principal,
+      ),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+    expect(storage.createSignedDownload).not.toHaveBeenCalled();
+
+    workRequests.findTaskById.mockResolvedValueOnce(task({ assigneeId: otherUserId }));
+    await expect(
+      attachments.createSourceReportDownload(taskId, attachmentId, principal),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+    expect(repository.findById).toHaveBeenCalledTimes(2);
+    expect(storage.createSignedDownload).not.toHaveBeenCalled();
+
+    workRequests.findTaskById.mockResolvedValueOnce(task());
+    await expect(
+      attachments.createSourceReportDownload(taskId, attachmentId, {
+        ...principal,
+        roles: ["LOCATION_MANAGER"],
+        userId: otherUserId,
+      }),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+    expect(repository.findById).toHaveBeenCalledTimes(2);
+    expect(storage.createSignedDownload).not.toHaveBeenCalled();
+
+    workRequests.findTaskById.mockResolvedValueOnce(task({ assigneeId: otherUserId }));
+    repository.findById.mockResolvedValueOnce(availableReport);
+    storage.createSignedDownload.mockResolvedValueOnce({ url: "https://storage.invalid/current" });
+    await expect(
+      attachments.createSourceReportDownload(taskId, attachmentId, {
+        ...principal,
+        userId: otherUserId,
+      }),
+    ).resolves.toEqual({ expiresInSeconds: 60, url: "https://storage.invalid/current" });
+    expect(storage.createSignedDownload).toHaveBeenCalledTimes(1);
   });
 
   it("keeps task-scoped source-report reads disabled without DB or Storage access", async () => {
