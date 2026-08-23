@@ -7,6 +7,7 @@ import {
   getManagerNotificationSummary,
   getTaskSummary,
   initiateRequestAttachment,
+  initiateTaskAttachment,
   listLocations,
   listRequestAttachments,
   login,
@@ -131,10 +132,7 @@ describe("typed API errors", () => {
       ),
     );
 
-    const result = listRequestAttachments(
-      "test-token",
-      "84f652d3-12c0-4e31-8373-1a4785fb58ef",
-    );
+    const result = listRequestAttachments("test-token", "84f652d3-12c0-4e31-8373-1a4785fb58ef");
     await expect(result).rejects.toMatchObject({
       message: "Cererea a eșuat.",
       stableCode: "attachments_unavailable",
@@ -154,9 +152,7 @@ describe("typed API errors", () => {
       ),
     );
 
-    await expect(listLocations("test-token")).rejects.toThrow(
-      "Serviciul nu este disponibil.",
-    );
+    await expect(listLocations("test-token")).rejects.toThrow("Serviciul nu este disponibil.");
   });
 
   it("turns a malformed non-JSON HTTP body into a safe typed error", async () => {
@@ -280,5 +276,52 @@ describe("request attachment write API", () => {
     expect(JSON.parse(String(initiateOptions.body))).toEqual(input);
     expect(new Headers(initiateOptions.headers).get("Authorization")).toBe("Bearer test-token");
     expect(new Headers(initiateOptions.headers).has("Idempotency-Key")).toBe(false);
+  });
+});
+
+describe("task attachment write API", () => {
+  it("sends the authenticated task initiate contract with role PROGRESS", async () => {
+    const taskId = "0fe92e90-19c9-4117-a386-eaaae80ecad8";
+    const response = {
+      attachment: {
+        createdAt: "2026-08-23T00:00:00.000Z",
+        declaredMimeType: "image/jpeg",
+        declaredSizeBytes: 4,
+        id: "c87592a5-89d1-4dc4-bdf2-015fa46c249a",
+        role: "PROGRESS",
+        status: "INITIATED",
+        taskId,
+        updatedAt: "2026-08-23T00:00:00.000Z",
+        uploadedByUserId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      },
+      upload: {
+        expiresInSeconds: 600,
+        method: "PUT",
+        url: "https://storage.invalid/signed",
+      },
+    } as const;
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(response), {
+        headers: { "Content-Type": "application/json" },
+        status: 201,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const input = {
+      declaredMimeType: "image/jpeg",
+      declaredSizeBytes: 4,
+      idempotencyKey: "stable-task-client-key",
+      role: "PROGRESS" as const,
+    };
+
+    await expect(initiateTaskAttachment("test-token", taskId, input)).resolves.toEqual(response);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `http://localhost:3000/api/v1/attachments/tasks/${taskId}/initiate`,
+    );
+    const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(options.method).toBe("POST");
+    expect(JSON.parse(String(options.body))).toEqual(input);
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
   });
 });

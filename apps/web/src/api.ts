@@ -21,6 +21,7 @@ import type {
   RequestAttachmentInitiationInput,
   SignedDownloadResponseDto,
   TaskAdminClosureInput,
+  TaskAttachmentInitiationInput,
   TaskDto,
   TaskReassignmentInput,
   TaskSummaryDto,
@@ -63,27 +64,19 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const response = await fetch(`${apiUrl}${path}`, options);
   if (!response.ok) {
     const authorization = new Headers(options.headers).get("Authorization") ?? undefined;
-    if (
-      response.status === 401 &&
-      authorization &&
-      authorization !== lastRejectedAuthorization
-    ) {
+    if (response.status === 401 && authorization && authorization !== lastRejectedAuthorization) {
       lastRejectedAuthorization = authorization;
       unauthorizedHandler?.();
     }
-    const error: unknown = await response
-      .json()
-      .catch(() => ({ message: "Cererea a eșuat." }));
+    const error: unknown = await response.json().catch(() => ({ message: "Cererea a eșuat." }));
     const payload =
-      typeof error === "object" && error !== null
-        ? (error as Record<string, unknown>)
-        : undefined;
+      typeof error === "object" && error !== null ? (error as Record<string, unknown>) : undefined;
     const fields = payload?.fields;
     const fieldMessages =
       typeof fields === "object" && fields !== null
         ? Object.values(fields as Record<string, string[]>)
-          .flat()
-          .join(" ")
+            .flat()
+            .join(" ")
         : undefined;
     const rawMessage = payload?.message;
     const message =
@@ -172,10 +165,7 @@ export function listTasks(token: string): Promise<TaskDto[]> {
   return request<TaskDto[]>("/requests/tasks", authorized(token));
 }
 
-export function listRequestAttachments(
-  token: string,
-  requestId: string,
-): Promise<AttachmentDto[]> {
+export function listRequestAttachments(token: string, requestId: string): Promise<AttachmentDto[]> {
   return request<AttachmentDto[]>(`/attachments/requests/${requestId}`, authorized(token));
 }
 
@@ -186,6 +176,17 @@ export function initiateRequestAttachment(
 ): Promise<InitiateAttachmentResponseDto> {
   return request<InitiateAttachmentResponseDto>(
     `/attachments/requests/${requestId}/initiate`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function initiateTaskAttachment(
+  token: string,
+  taskId: string,
+  input: TaskAttachmentInitiationInput,
+): Promise<InitiateAttachmentResponseDto> {
+  return request<InitiateAttachmentResponseDto>(
+    `/attachments/tasks/${taskId}/initiate`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }

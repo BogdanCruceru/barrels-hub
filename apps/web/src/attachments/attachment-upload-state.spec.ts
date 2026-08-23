@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 
-import type { AttachmentDto, AuthPrincipal, WorkRequestDto } from "@barrels/contracts";
+import type { AttachmentDto, AuthPrincipal, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../api";
 import {
+  canUploadProgressForTask,
   canUploadReportForRequest,
   declaredMimeTypeForFile,
   requestAttachmentCapacity,
@@ -93,12 +94,52 @@ describe("request REPORT upload policy", () => {
       declaredMimeType: "image/jpeg",
       file,
       idempotencyKey: crypto.randomUUID(),
+      lifecycleGeneration: 0,
+      role: "REPORT",
       resumeMode: "FINALIZE_FIRST",
       state: "INITIATED",
-      targetRequestId: request.id,
+      targetId: request.id,
+      targetType: "request",
     } as const;
     expect(requestAttachmentCapacity([server], [local])).toBe(9);
     expect(requestAttachmentCapacity([], [local])).toBe(9);
+  });
+});
+
+describe("task PROGRESS upload policy", () => {
+  const task = {
+    assigneeId: principal.userId,
+    assigneeName: principal.displayName,
+    code: "BT-TEST-001",
+    createdAt: request.createdAt,
+    description: "Synthetic task",
+    id: crypto.randomUUID(),
+    locationId,
+    sourceRequestCode: request.code,
+    sourceRequestId: request.id,
+    status: "IN_PROGRESS",
+    title: request.title,
+    updatedAt: request.updatedAt,
+  } satisfies TaskDto;
+
+  it.each(["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)(
+    "allows the current in-scope assignee for %s",
+    (status) => expect(canUploadProgressForTask(principal, { ...task, status })).toBe(true),
+  );
+
+  it("rejects managers, former assignees, cross-location users, and terminal states", () => {
+    expect(
+      canUploadProgressForTask(
+        { ...principal, roles: ["EXECUTIVE_MANAGER"], userId: crypto.randomUUID() },
+        task,
+      ),
+    ).toBe(false);
+    expect(canUploadProgressForTask({ ...principal, userId: crypto.randomUUID() }, task)).toBe(
+      false,
+    );
+    expect(canUploadProgressForTask({ ...principal, locationIds: [] }, task)).toBe(false);
+    expect(canUploadProgressForTask(principal, { ...task, status: "RESOLVED" })).toBe(false);
+    expect(canUploadProgressForTask(principal, { ...task, status: "ADMIN_CLOSED" })).toBe(false);
   });
 });
 

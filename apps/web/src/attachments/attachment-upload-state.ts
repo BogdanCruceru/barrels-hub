@@ -2,6 +2,7 @@ import type {
   AttachmentDto,
   AttachmentStatus,
   AuthPrincipal,
+  TaskDto,
   WorkRequestDto,
 } from "@barrels/contracts";
 import { ApiError } from "../api";
@@ -33,11 +34,15 @@ export interface LocalUploadItem {
   error?: string;
   file: File;
   idempotencyKey: string;
+  lifecycleGeneration: number;
   previewObjectUrl?: string;
   progress?: number;
+  retryAllowed?: boolean;
+  role: "PROGRESS" | "REPORT";
   resumeMode: UploadResumeMode;
   state: LocalUploadState;
-  targetRequestId: string;
+  targetId: string;
+  targetType: "request" | "task";
 }
 
 export interface FileValidationError {
@@ -119,6 +124,31 @@ export function canUploadReportForRequest(
     principal.locationIds.includes(request.locationId) &&
     request.status !== "CANCELLED" &&
     request.status !== "CLOSED"
+  );
+}
+
+const progressUploadStatuses = new Set<TaskDto["status"]>([
+  "ACKNOWLEDGED",
+  "ASSIGNED",
+  "BLOCKED",
+  "IN_PROGRESS",
+]);
+
+export function canUploadProgressForTask(principal: AuthPrincipal, task: TaskDto): boolean {
+  return (
+    principal.userId === task.assigneeId &&
+    principal.locationIds.includes(task.locationId) &&
+    progressUploadStatuses.has(task.status)
+  );
+}
+
+export function isTaskUploadPolicyError(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    (error.status === 403 ||
+      error.stableCode === "attachment_not_found" ||
+      error.stableCode === "attachment_transition_conflict" ||
+      error.stableCode === "target_not_found")
   );
 }
 

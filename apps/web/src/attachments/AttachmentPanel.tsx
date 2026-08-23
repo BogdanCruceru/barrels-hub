@@ -19,7 +19,9 @@ import { hasPendingAttachments } from "./attachment-ui-policy";
 
 interface AttachmentPanelProps {
   allowRequestUpload?: boolean;
+  allowTaskProgressUpload?: boolean;
   groupByRole?: boolean;
+  onTaskUploadPolicyError?: () => Promise<void>;
   targetId: string;
   targetType: "request" | "task";
   token: string;
@@ -27,7 +29,9 @@ interface AttachmentPanelProps {
 
 export function AttachmentPanel({
   allowRequestUpload = false,
+  allowTaskProgressUpload = false,
   groupByRole = false,
+  onTaskUploadPolicyError,
   targetId,
   targetType,
   token,
@@ -179,7 +183,10 @@ export function AttachmentPanel({
     autoRefreshController.syncPolling();
   }, [autoRefreshController, pollingLifecycleKey]);
 
-  if (availability === "disabled" && (!allowRequestUpload || targetType !== "request")) return null;
+  const hasUploadSurface =
+    (allowRequestUpload && targetType === "request") ||
+    (allowTaskProgressUpload && targetType === "task");
+  if (availability === "disabled" && !hasUploadSurface) return null;
 
   return (
     <section className="attachment-panel">
@@ -216,6 +223,17 @@ export function AttachmentPanel({
           visible={availability === "enabled" && expanded && loaded}
         />
       ) : null}
+      {allowTaskProgressUpload && targetType === "task" ? (
+        <AttachmentUploader
+          attachmentRole="PROGRESS"
+          attachments={attachments}
+          onTaskPolicyError={onTaskUploadPolicyError}
+          refreshAttachments={load}
+          taskId={targetId}
+          token={token}
+          visible={availability === "enabled" && expanded && loaded}
+        />
+      ) : null}
       {availability !== "disabled" && expanded ? (
         <div className="attachment-panel-content">
           {loading && !loaded ? <p aria-live="polite">Se încarcă fotografiile…</p> : null}
@@ -228,11 +246,7 @@ export function AttachmentPanel({
             </div>
           ) : null}
           {loaded ? (
-            <AttachmentGallery
-              attachments={attachments}
-              groupByRole={groupByRole}
-              token={token}
-            />
+            <AttachmentGallery attachments={attachments} groupByRole={groupByRole} token={token} />
           ) : null}
           {pollingExpired ? (
             <div className="attachment-polling-stopped" role="status">

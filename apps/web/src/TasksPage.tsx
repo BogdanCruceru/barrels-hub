@@ -1,7 +1,11 @@
-import type { DirectoryUserDto, TaskDto, TaskStatus, TaskTransitionInput } from "@barrels/contracts";
-import { useEffect, useState } from "react";
+import type {
+  DirectoryUserDto,
+  TaskDto,
+  TaskStatus,
+  TaskTransitionInput,
+} from "@barrels/contracts";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import {
   adminCloseTask,
   listAssignableUsers,
@@ -9,6 +13,8 @@ import {
   reassignTask,
   transitionTask,
 } from "./api";
+import { AttachmentPanel } from "./attachments/AttachmentPanel";
+import { canUploadProgressForTask } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 
 const statusLabels: Record<TaskStatus, string> = {
@@ -59,7 +65,12 @@ interface TaskActionsProps {
   token: string;
 }
 
-function TaskActions({ onUpdated, overdue = false, task, token }: TaskActionsProps): React.JSX.Element {
+function TaskActions({
+  onUpdated,
+  overdue = false,
+  task,
+  token,
+}: TaskActionsProps): React.JSX.Element {
   const [blockReason, setBlockReason] = useState("");
   const [resolutionNotes, setResolutionNotes] = useState("");
   const [error, setError] = useState("");
@@ -242,7 +253,9 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
         <select onChange={(event) => setDueHour(event.target.value)} value={dueHour}>
           <option value="">Selectează ora</option>
           {deadlineHours.map((hour) => (
-            <option key={hour} value={hour}>{hour}</option>
+            <option key={hour} value={hour}>
+              {hour}
+            </option>
           ))}
         </select>
       </label>
@@ -251,7 +264,9 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
         <select onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
           <option value="">Selectează minutele</option>
           {deadlineMinutes.map((minute) => (
-            <option key={minute} value={minute}>{minute}</option>
+            <option key={minute} value={minute}>
+              {minute}
+            </option>
           ))}
         </select>
       </label>
@@ -374,6 +389,11 @@ export function TasksPage(): React.JSX.Element {
     });
   }
 
+  const refreshTasksAfterUploadPolicyError = useCallback(async (): Promise<void> => {
+    if (!auth.token) return;
+    setItems(await listTasks(auth.token));
+  }, [auth.token]);
+
   return (
     <section>
       <p className="eyebrow">EXECUȚIE</p>
@@ -389,9 +409,9 @@ export function TasksPage(): React.JSX.Element {
           const overdue = isTaskOverdue(task, currentTime);
           const canManageAssignment = Boolean(
             auth.principal?.locationIds.includes(task.locationId) &&
-            auth.principal.roles.some(
-              (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
-            ),
+              auth.principal.roles.some(
+                (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
+              ),
           );
           const canReassign =
             canManageAssignment && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED";
@@ -416,7 +436,8 @@ export function TasksPage(): React.JSX.Element {
               <p>{task.description}</p>
               <p className="decision-note">Responsabil: {task.assigneeName}</p>
               <p className="decision-note">
-                Termen: {task.dueAt ? new Date(task.dueAt).toLocaleString("ro-RO") : "Termen nestabilit"}
+                Termen:{" "}
+                {task.dueAt ? new Date(task.dueAt).toLocaleString("ro-RO") : "Termen nestabilit"}
               </p>
               {overdue && task.dueAt ? (
                 <div className="overdue-alert" role="alert">
@@ -450,7 +471,11 @@ export function TasksPage(): React.JSX.Element {
               </div>
               {auth.token ? (
                 <AttachmentPanel
+                  allowTaskProgressUpload={Boolean(
+                    auth.principal && canUploadProgressForTask(auth.principal, task),
+                  )}
                   groupByRole
+                  onTaskUploadPolicyError={refreshTasksAfterUploadPolicyError}
                   targetId={task.id}
                   targetType="task"
                   token={auth.token}

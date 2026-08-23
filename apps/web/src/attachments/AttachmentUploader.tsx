@@ -1,6 +1,12 @@
 import type { AttachmentDto, InitiateAttachmentResponseDto } from "@barrels/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ApiError, cancelAttachment, finalizeAttachment, initiateRequestAttachment } from "../api";
+import {
+  ApiError,
+  cancelAttachment,
+  finalizeAttachment,
+  initiateRequestAttachment,
+  initiateTaskAttachment,
+} from "../api";
 import {
   disableAttachmentFeatureIfUnavailable,
   getAttachmentFeatureAvailability,
@@ -10,6 +16,7 @@ import { uploadFileToSignedUrl } from "./attachment-upload";
 import {
   declaredMimeTypeForFile,
   isHeicOrHeif,
+  isTaskUploadPolicyError,
   type LocalUploadItem,
   localStateForAttachment,
   MAX_CONCURRENT_UPLOADS,
@@ -33,17 +40,25 @@ const galleryAccept = [
   "image/heif",
 ].join(",");
 
-interface AttachmentUploaderProps {
+interface AttachmentUploaderBaseProps {
   attachments: readonly AttachmentDto[];
+  onTaskPolicyError?: () => Promise<void>;
   refreshAttachments: () => Promise<void>;
-  requestId: string;
   token: string;
   visible: boolean;
 }
 
+type AttachmentUploaderProps = AttachmentUploaderBaseProps &
+  (
+    | { attachmentRole?: never; requestId: string; taskId?: never }
+    | { attachmentRole: "PROGRESS"; requestId?: never; taskId: string }
+  );
+
 interface UploadLifecycleIdentity {
   generation: number;
-  requestId: string;
+  role: "PROGRESS" | "REPORT";
+  targetId: string;
+  targetType: "request" | "task";
 }
 
 function formatBytes(size: number): string {
@@ -80,13 +95,12 @@ function visibleState(item: LocalUploadItem): string {
   }
 }
 
-export function AttachmentUploader({
-  attachments,
-  refreshAttachments,
-  requestId,
-  token,
-  visible,
-}: AttachmentUploaderProps): React.JSX.Element | null {
+export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.Element | null {
+  const { attachments, onTaskPolicyError, refreshAttachments, token, visible } = props;
+  const targetType = props.taskId ? "task" : "request";
+  const targetId = props.taskId ?? props.requestId;
+  const role = props.taskId ? props.attachmentRole : "REPORT";
+  const targetIdentity = `${targetType}:${targetId}:${role}`;
   const availability = useAttachmentFeatureAvailability();
   const [items, setItems] = useState<LocalUploadItem[]>([]);
   const [selectionError, setSelectionError] = useState("");
@@ -94,8 +108,13 @@ export function AttachmentUploader({
   const abortControllersRef = useRef(new Map<string, AbortController>());
   const itemsRef = useRef(items);
   const mountedRef = useRef(false);
-  const previousRequestIdRef = useRef(requestId);
-  const lifecycleRef = useRef<UploadLifecycleIdentity>({ generation: 0, requestId });
+  const previousTargetIdentityRef = useRef(targetIdentity);
+  const lifecycleRef = useRef<UploadLifecycleIdentity>({
+    generation: 0,
+    role,
+    targetId,
+    targetType,
+  });
 
   useEffect(() => {
     itemsRef.current = items;
@@ -108,12 +127,20 @@ export function AttachmentUploader({
         mountedRef.current &&
         getAttachmentFeatureAvailability() === "enabled" &&
         current.generation === lifecycle.generation &&
-        current.requestId === lifecycle.requestId &&
-        item.targetRequestId === lifecycle.requestId &&
+        current.role === lifecycle.role &&
+        current.targetId === lifecycle.targetId &&
+        current.targetType === lifecycle.targetType &&
+        item.lifecycleGeneration === lifecycle.generation &&
+        item.role === lifecycle.role &&
+        item.targetId === lifecycle.targetId &&
+        item.targetType === lifecycle.targetType &&
         itemsRef.current.some(
           (currentItem) =>
             currentItem.clientItemId === item.clientItemId &&
-            currentItem.targetRequestId === lifecycle.requestId,
+            currentItem.lifecycleGeneration === lifecycle.generation &&
+            currentItem.role === lifecycle.role &&
+            currentItem.targetId === lifecycle.targetId &&
+            currentItem.targetType === lifecycle.targetType,
         )
       );
     },
@@ -161,12 +188,16 @@ export function AttachmentUploader({
   );
 
   const initiate = useCallback(
-    (item: LocalUploadItem): Promise<InitiateAttachmentResponseDto> =>
-      initiateRequestAttachment(token, item.targetRequestId, {
+    (item: LocalUploadItem): Promise<InitiateAttachmentResponseDto> => {
+      const input = {
         declaredMimeType: item.declaredMimeType,
         declaredSizeBytes: item.file.size,
         idempotencyKey: item.idempotencyKey,
-      }),
+      };
+      return item.targetType === "task"
+        ? initiateTaskAttachment(token, item.targetId, { ...input, role: "PROGRESS" })
+        : initiateRequestAttachment(token, item.targetId, input);
+    },
     [token],
   );
 
@@ -266,8 +297,19 @@ export function AttachmentUploader({
           await refreshAttachments().catch(() => undefined);
           if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
         }
+        if (item.targetType === "task" && isTaskUploadPolicyError(error)) {
+          await Promise.allSettled([refreshAttachments(), onTaskPolicyError?.()]);
+          if (!isPipelineCurrent(item, lifecycle) || signal.aborted) return;
+          updateItem(item.clientItemId, {
+            error: "Taskul s-a modificat. Actualizează și încearcă din nou.",
+            retryAllowed: false,
+            state: "LOCAL_ERROR",
+          });
+          return;
+        }
         updateItem(item.clientItemId, {
           error: safeAttachmentError(error),
+          retryAllowed: true,
           resumeMode: item.attachmentId ? "FINALIZE_FIRST" : "INITIATE",
           state: "LOCAL_ERROR",
         });
@@ -278,6 +320,7 @@ export function AttachmentUploader({
       finalize,
       initiate,
       isPipelineCurrent,
+      onTaskPolicyError,
       refreshAttachments,
       updateItem,
       uploadAndFinalize,
@@ -288,7 +331,12 @@ export function AttachmentUploader({
     if (!mountedRef.current || availability !== "enabled") return;
     const lifecycle = lifecycleRef.current;
     const waiting = itemsRef.current.filter(
-      (item) => item.state === "SELECTED" && item.targetRequestId === lifecycle.requestId,
+      (item) =>
+        item.state === "SELECTED" &&
+        item.lifecycleGeneration === lifecycle.generation &&
+        item.role === lifecycle.role &&
+        item.targetId === lifecycle.targetId &&
+        item.targetType === lifecycle.targetType,
     );
     for (const item of waiting) {
       if (activeItemsRef.current.size >= MAX_CONCURRENT_UPLOADS) break;
@@ -311,7 +359,9 @@ export function AttachmentUploader({
       mountedRef.current = false;
       lifecycleRef.current = {
         generation: lifecycleRef.current.generation + 1,
-        requestId: lifecycleRef.current.requestId,
+        role: lifecycleRef.current.role,
+        targetId: lifecycleRef.current.targetId,
+        targetType: lifecycleRef.current.targetType,
       };
       for (const controller of abortControllersRef.current.values()) controller.abort();
       abortControllersRef.current.clear();
@@ -321,24 +371,28 @@ export function AttachmentUploader({
   }, [revokePreview]);
 
   useEffect(() => {
-    if (previousRequestIdRef.current === requestId) return;
+    if (previousTargetIdentityRef.current === targetIdentity) return;
     lifecycleRef.current = {
       generation: lifecycleRef.current.generation + 1,
-      requestId,
+      role,
+      targetId,
+      targetType,
     };
     for (const controller of abortControllersRef.current.values()) controller.abort();
     for (const item of itemsRef.current) revokePreview(item);
     itemsRef.current = [];
-    previousRequestIdRef.current = requestId;
+    previousTargetIdentityRef.current = targetIdentity;
     setItems([]);
     setSelectionError("");
-  }, [requestId, revokePreview]);
+  }, [revokePreview, role, targetId, targetIdentity, targetType]);
 
   useEffect(() => {
     if (availability !== "disabled") return;
     lifecycleRef.current = {
       generation: lifecycleRef.current.generation + 1,
-      requestId: lifecycleRef.current.requestId,
+      role: lifecycleRef.current.role,
+      targetId: lifecycleRef.current.targetId,
+      targetType: lifecycleRef.current.targetType,
     };
     for (const controller of abortControllersRef.current.values()) controller.abort();
   }, [availability]);
@@ -396,10 +450,13 @@ export function AttachmentUploader({
         declaredMimeType: declaredMimeTypeForFile(file),
         file,
         idempotencyKey: uploadIdentity,
+        lifecycleGeneration: lifecycleRef.current.generation,
         previewObjectUrl: isHeicOrHeif(file) ? undefined : URL.createObjectURL(file),
+        role,
         resumeMode: "INITIATE",
         state: "SELECTED",
-        targetRequestId: requestId,
+        targetId,
+        targetType,
       });
     }
     if (next.length > 0) setItems((current) => [...current, ...next]);
@@ -408,7 +465,11 @@ export function AttachmentUploader({
   const retry = (item: LocalUploadItem): void => {
     if (
       getAttachmentFeatureAvailability() !== "enabled" ||
-      item.targetRequestId !== lifecycleRef.current.requestId
+      item.lifecycleGeneration !== lifecycleRef.current.generation ||
+      item.role !== lifecycleRef.current.role ||
+      item.targetId !== lifecycleRef.current.targetId ||
+      item.targetType !== lifecycleRef.current.targetType ||
+      item.retryAllowed === false
     ) {
       return;
     }
@@ -442,7 +503,15 @@ export function AttachmentUploader({
   const capacity = requestAttachmentCapacity(attachments, items);
 
   return (
-    <section className="attachment-uploader" aria-label="Adaugă fotografii la sesizare">
+    <section
+      className="attachment-uploader"
+      aria-label={
+        targetType === "task" ? "Adaugă fotografie progres" : "Adaugă fotografii la sesizare"
+      }
+    >
+      {targetType === "task" ? (
+        <strong className="attachment-upload-role">Fotografie progres</strong>
+      ) : null}
       <div className="attachment-picker-actions">
         <label
           className={`secondary compact attachment-file-action${capacity === 0 ? " disabled" : ""}`}
@@ -504,7 +573,9 @@ export function AttachmentUploader({
                 ) : null}
                 {item.error ? <small className="error">{item.error}</small> : null}
                 <div className="attachment-upload-actions">
-                  {item.state === "LOCAL_ERROR" && availability === "enabled" ? (
+                  {item.state === "LOCAL_ERROR" &&
+                  item.retryAllowed !== false &&
+                  availability === "enabled" ? (
                     <button className="secondary compact" onClick={() => retry(item)} type="button">
                       Încearcă din nou
                     </button>
@@ -520,6 +591,7 @@ export function AttachmentUploader({
                     </button>
                   ) : null}
                   {item.attachmentId &&
+                  item.retryAllowed !== false &&
                   (item.state === "INITIATED" ||
                     item.state === "UPLOADED" ||
                     item.state === "FAILED" ||

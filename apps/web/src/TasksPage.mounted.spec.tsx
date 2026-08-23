@@ -20,6 +20,7 @@ import {
 const apiMocks = vi.hoisted(() => ({
   getAttachmentDownload: vi.fn(),
   getMe: vi.fn(),
+  listAssignableUsers: vi.fn(),
   listTaskAttachments: vi.fn(),
   listTasks: vi.fn(),
   transitionTask: vi.fn(),
@@ -29,6 +30,7 @@ vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   getAttachmentDownload: apiMocks.getAttachmentDownload,
   getMe: apiMocks.getMe,
+  listAssignableUsers: apiMocks.listAssignableUsers,
   listTaskAttachments: apiMocks.listTaskAttachments,
   listTasks: apiMocks.listTasks,
   transitionTask: apiMocks.transitionTask,
@@ -99,6 +101,7 @@ describe("TasksPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.listAssignableUsers.mockResolvedValue([]);
     apiMocks.listTasks.mockResolvedValue([task]);
     apiMocks.transitionTask.mockResolvedValue(task);
     apiMocks.getAttachmentDownload.mockImplementation((_token: string, attachmentId: string) =>
@@ -126,7 +129,13 @@ describe("TasksPage mounted attachment integration", () => {
     expect(unexpectedWarnings).toEqual([]);
   });
 
-  async function mountTasks(): Promise<MountedReact> {
+  async function mountTasks(
+    currentPrincipal: AuthPrincipal = principal,
+    currentTasks: TaskDto[] = [task],
+  ): Promise<MountedReact> {
+    saveStoredAuthSession(localStorage, { principal: currentPrincipal, token: "test-token" });
+    apiMocks.getMe.mockResolvedValue(currentPrincipal);
+    apiMocks.listTasks.mockResolvedValue(currentTasks);
     const mounted = await mountReact(
       createElement(
         MemoryRouter,
@@ -140,7 +149,7 @@ describe("TasksPage mounted attachment integration", () => {
     return mounted;
   }
 
-  it("renders existing actions and public PROGRESS/RESOLUTION photo groups", async () => {
+  it("renders existing actions, grouped galleries, and current-assignee PROGRESS controls", async () => {
     apiMocks.listTaskAttachments.mockResolvedValue([
       availableAttachment("PROGRESS", "f019ac4d-9de6-4af1-942d-f651c4aa2108"),
       availableAttachment("RESOLUTION", "b7a88bcb-8296-4a79-85ef-6152f68f5379"),
@@ -156,8 +165,51 @@ describe("TasksPage mounted attachment integration", () => {
     expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
     expect(mounted.container.textContent).toContain("Fotografii din intervenție");
     expect(mounted.container.textContent).toContain("Dovezi de rezolvare");
+    expect(mounted.container.textContent).toContain("Fotografie progres");
     expect(mounted.container.textContent).toContain("Marchează rezolvat");
+    expect(mounted.container.querySelectorAll('input[type="file"]')).toHaveLength(2);
+    expect(mounted.container.textContent).not.toContain("Fotografie rezolvare");
+  });
+
+  it.each([
+    [
+      "manager",
+      {
+        ...principal,
+        roles: ["EXECUTIVE_MANAGER"] as AuthPrincipal["roles"],
+        userId: crypto.randomUUID(),
+      },
+      task,
+    ],
+    ["former assignee", { ...principal, userId: crypto.randomUUID() }, task],
+    ["cross-location", { ...principal, locationIds: [] }, task],
+  ])("keeps %s task access view-only", async (_label, currentPrincipal, currentTask) => {
+    apiMocks.listTaskAttachments.mockResolvedValue([]);
+    const mounted = await mountTasks(currentPrincipal, [currentTask]);
+    await dispatchClick(photoButton(mounted.container));
+    await flushReact();
+
+    expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
     expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain("Fotografie progres");
+  });
+
+  it.each([
+    ["ASSIGNED", true],
+    ["ACKNOWLEDGED", true],
+    ["IN_PROGRESS", true],
+    ["BLOCKED", true],
+    ["RESOLVED", false],
+    ["ADMIN_CLOSED", false],
+  ] as const)("applies the mounted PROGRESS status policy for %s", async (status, expected) => {
+    apiMocks.listTaskAttachments.mockResolvedValue([]);
+    const mounted = await mountTasks(principal, [{ ...task, status }]);
+    await dispatchClick(photoButton(mounted.container));
+    await flushReact();
+
+    expect(Boolean(mounted.container.querySelector('input[type="file"]'))).toBe(expected);
+    await mounted.unmount();
+    mountedRoots.splice(mountedRoots.indexOf(mounted), 1);
   });
 
   it("keeps task actions mounted after the exact attachment-disabled failure", async () => {
