@@ -14,7 +14,10 @@ import {
   transitionTask,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
-import { canUploadProgressForTask } from "./attachments/attachment-upload-state";
+import {
+  canUploadProgressForTask,
+  canUploadResolutionForTask,
+} from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 
 const statusLabels: Record<TaskStatus, string> = {
@@ -473,6 +476,9 @@ export function TasksPage(): React.JSX.Element {
                 <AttachmentPanel
                   allowTaskProgressUpload={Boolean(
                     auth.principal && canUploadProgressForTask(auth.principal, task),
+                  )}
+                  allowTaskResolutionUpload={Boolean(
+                    auth.principal && canUploadResolutionForTask(auth.principal, task),
                   )}
                   groupByRole
                   onTaskUploadPolicyError={refreshTasksAfterUploadPolicyError}

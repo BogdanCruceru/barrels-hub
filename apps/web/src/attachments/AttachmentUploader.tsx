@@ -14,15 +14,17 @@ import {
 } from "./attachment-feature-state";
 import { uploadFileToSignedUrl } from "./attachment-upload";
 import {
+  type AttachmentUploadConcurrencyCoordinator,
+  createAttachmentUploadConcurrencyCoordinator,
   declaredMimeTypeForFile,
   isHeicOrHeif,
   isTaskUploadPolicyError,
   type LocalUploadItem,
   localStateForAttachment,
-  MAX_CONCURRENT_UPLOADS,
   requestAttachmentCapacity,
   safeAttachmentError,
   safeRejectedReason,
+  type TaskUploadRole,
   validateSelectedFile,
 } from "./attachment-upload-state";
 
@@ -42,8 +44,12 @@ const galleryAccept = [
 
 interface AttachmentUploaderBaseProps {
   attachments: readonly AttachmentDto[];
+  concurrencyCoordinator?: AttachmentUploadConcurrencyCoordinator;
   onTaskPolicyError?: () => Promise<void>;
+  onLocalItemsChange?: (items: readonly LocalUploadItem[]) => void;
+  peerLocalItems?: readonly LocalUploadItem[];
   refreshAttachments: () => Promise<void>;
+  showCapacity?: boolean;
   token: string;
   visible: boolean;
 }
@@ -51,12 +57,12 @@ interface AttachmentUploaderBaseProps {
 type AttachmentUploaderProps = AttachmentUploaderBaseProps &
   (
     | { attachmentRole?: never; requestId: string; taskId?: never }
-    | { attachmentRole: "PROGRESS"; requestId?: never; taskId: string }
+    | { attachmentRole: TaskUploadRole; requestId?: never; taskId: string }
   );
 
 interface UploadLifecycleIdentity {
   generation: number;
-  role: "PROGRESS" | "REPORT";
+  role: TaskUploadRole | "REPORT";
   targetId: string;
   targetType: "request" | "task";
 }
@@ -96,7 +102,17 @@ function visibleState(item: LocalUploadItem): string {
 }
 
 export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.Element | null {
-  const { attachments, onTaskPolicyError, refreshAttachments, token, visible } = props;
+  const {
+    attachments,
+    concurrencyCoordinator: sharedConcurrencyCoordinator,
+    onLocalItemsChange,
+    onTaskPolicyError,
+    peerLocalItems = [],
+    refreshAttachments,
+    showCapacity = true,
+    token,
+    visible,
+  } = props;
   const targetType = props.taskId ? "task" : "request";
   const targetId = props.taskId ?? props.requestId;
   const role = props.taskId ? props.attachmentRole : "REPORT";
@@ -105,6 +121,12 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   const [items, setItems] = useState<LocalUploadItem[]>([]);
   const [selectionError, setSelectionError] = useState("");
   const activeItemsRef = useRef(new Set<string>());
+  const localConcurrencyCoordinatorRef = useRef<AttachmentUploadConcurrencyCoordinator | undefined>(
+    undefined,
+  );
+  localConcurrencyCoordinatorRef.current ??= createAttachmentUploadConcurrencyCoordinator();
+  const concurrencyCoordinator =
+    sharedConcurrencyCoordinator ?? localConcurrencyCoordinatorRef.current;
   const abortControllersRef = useRef(new Map<string, AbortController>());
   const itemsRef = useRef(items);
   const mountedRef = useRef(false);
@@ -118,7 +140,15 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
 
   useEffect(() => {
     itemsRef.current = items;
-  }, [items]);
+    onLocalItemsChange?.(items);
+  }, [items, onLocalItemsChange]);
+
+  useEffect(
+    () => () => {
+      onLocalItemsChange?.([]);
+    },
+    [onLocalItemsChange],
+  );
 
   const isPipelineCurrent = useCallback(
     (item: LocalUploadItem, lifecycle: UploadLifecycleIdentity): boolean => {
@@ -194,9 +224,12 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         declaredSizeBytes: item.file.size,
         idempotencyKey: item.idempotencyKey,
       };
-      return item.targetType === "task"
-        ? initiateTaskAttachment(token, item.targetId, { ...input, role: "PROGRESS" })
-        : initiateRequestAttachment(token, item.targetId, input);
+      if (item.targetType === "task") {
+        if (item.role === "REPORT") throw new Error("Invalid task attachment role.");
+        return initiateTaskAttachment(token, item.targetId, { ...input, role: item.role });
+      }
+      if (item.role !== "REPORT") throw new Error("Invalid request attachment role.");
+      return initiateRequestAttachment(token, item.targetId, input);
     },
     [token],
   );
@@ -339,19 +372,28 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         item.targetType === lifecycle.targetType,
     );
     for (const item of waiting) {
-      if (activeItemsRef.current.size >= MAX_CONCURRENT_UPLOADS) break;
-      const pipelineKey = `${lifecycle.generation}:${item.clientItemId}`;
+      const pipelineKey = `${lifecycle.targetType}:${lifecycle.targetId}:${lifecycle.role}:${lifecycle.generation}:${item.clientItemId}`;
       if (activeItemsRef.current.has(pipelineKey)) continue;
+      if (!concurrencyCoordinator.tryAcquire(pipelineKey)) break;
       activeItemsRef.current.add(pipelineKey);
       const controller = new AbortController();
       abortControllersRef.current.set(pipelineKey, controller);
       void runPipeline(item, lifecycle, controller.signal).finally(() => {
         activeItemsRef.current.delete(pipelineKey);
         abortControllersRef.current.delete(pipelineKey);
+        concurrencyCoordinator.release(pipelineKey);
         if (mountedRef.current) setItems((current) => [...current]);
       });
     }
-  }, [availability, runPipeline]);
+  }, [availability, concurrencyCoordinator, runPipeline]);
+
+  useEffect(
+    () =>
+      concurrencyCoordinator.subscribe(() => {
+        if (mountedRef.current) setItems((current) => [...current]);
+      }),
+    [concurrencyCoordinator],
+  );
 
   useEffect(() => {
     mountedRef.current = true;
@@ -431,7 +473,10 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   const selectFiles = (files: FileList | null): void => {
     if (!files || availability !== "enabled") return;
     setSelectionError("");
-    const capacity = requestAttachmentCapacity(attachments, itemsRef.current);
+    const capacity = requestAttachmentCapacity(attachments, [
+      ...itemsRef.current,
+      ...peerLocalItems,
+    ]);
     const selected = Array.from(files);
     const accepted = selected.slice(0, capacity);
     if (selected.length > capacity) {
@@ -500,17 +545,23 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   };
 
   if (!visible || availability !== "enabled") return null;
-  const capacity = requestAttachmentCapacity(attachments, items);
+  const capacity = requestAttachmentCapacity(attachments, [...items, ...peerLocalItems]);
 
   return (
     <section
       className="attachment-uploader"
       aria-label={
-        targetType === "task" ? "Adaugă fotografie progres" : "Adaugă fotografii la sesizare"
+        targetType === "request"
+          ? "Adaugă fotografii la sesizare"
+          : role === "RESOLUTION"
+            ? "Adaugă fotografie rezolvare"
+            : "Adaugă fotografie progres"
       }
     >
       {targetType === "task" ? (
-        <strong className="attachment-upload-role">Fotografie progres</strong>
+        <strong className="attachment-upload-role">
+          {role === "RESOLUTION" ? "Fotografie rezolvare" : "Fotografie progres"}
+        </strong>
       ) : null}
       <div className="attachment-picker-actions">
         <label
@@ -545,7 +596,9 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
             type="file"
           />
         </label>
-        <span className="attachment-capacity">{capacity} din 10 locuri disponibile</span>
+        {showCapacity ? (
+          <span className="attachment-capacity">{capacity} din 10 locuri disponibile</span>
+        ) : null}
       </div>
       {selectionError ? (
         <p className="error" role="alert">

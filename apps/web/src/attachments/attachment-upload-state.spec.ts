@@ -6,6 +6,7 @@ import { ApiError } from "../api";
 import {
   canUploadProgressForTask,
   canUploadReportForRequest,
+  canUploadResolutionForTask,
   declaredMimeTypeForFile,
   requestAttachmentCapacity,
   safeAttachmentError,
@@ -140,6 +141,52 @@ describe("task PROGRESS upload policy", () => {
     expect(canUploadProgressForTask({ ...principal, locationIds: [] }, task)).toBe(false);
     expect(canUploadProgressForTask(principal, { ...task, status: "RESOLVED" })).toBe(false);
     expect(canUploadProgressForTask(principal, { ...task, status: "ADMIN_CLOSED" })).toBe(false);
+  });
+});
+
+describe("task RESOLUTION upload policy", () => {
+  const task: TaskDto = {
+    assigneeId: reporterId,
+    assigneeName: principal.displayName,
+    code: "BT-TEST-001",
+    createdAt: request.createdAt,
+    description: "Synthetic task",
+    id: crypto.randomUUID(),
+    locationId,
+    sourceRequestCode: "BR-TEST-001",
+    sourceRequestId: request.id,
+    status: "IN_PROGRESS",
+    title: "Synthetic task",
+    updatedAt: request.updatedAt,
+  };
+
+  it.each([
+    ["IN_PROGRESS", undefined, true],
+    ["RESOLVED", undefined, true],
+    ["RESOLVED", "REOPENED", true],
+    ["RESOLVED", "CLOSED", false],
+    ["ASSIGNED", undefined, false],
+    ["ACKNOWLEDGED", undefined, false],
+    ["BLOCKED", undefined, false],
+    ["ADMIN_CLOSED", undefined, false],
+  ] as const)("applies %s / %s policy", (status, managerDecision, expected) => {
+    expect(canUploadResolutionForTask(principal, { ...task, managerDecision, status })).toBe(
+      expected,
+    );
+  });
+
+  it("requires the current assignee and location scope without manager widening", () => {
+    expect(canUploadResolutionForTask(principal, task)).toBe(true);
+    expect(
+      canUploadResolutionForTask(
+        { ...principal, roles: ["EXECUTIVE_MANAGER"], userId: crypto.randomUUID() },
+        task,
+      ),
+    ).toBe(false);
+    expect(canUploadResolutionForTask({ ...principal, userId: crypto.randomUUID() }, task)).toBe(
+      false,
+    );
+    expect(canUploadResolutionForTask({ ...principal, locationIds: [] }, task)).toBe(false);
   });
 });
 

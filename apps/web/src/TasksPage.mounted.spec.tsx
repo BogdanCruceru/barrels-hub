@@ -149,7 +149,7 @@ describe("TasksPage mounted attachment integration", () => {
     return mounted;
   }
 
-  it("renders existing actions, grouped galleries, and current-assignee PROGRESS controls", async () => {
+  it("renders existing actions, grouped galleries, and distinct current-assignee task upload controls", async () => {
     apiMocks.listTaskAttachments.mockResolvedValue([
       availableAttachment("PROGRESS", "f019ac4d-9de6-4af1-942d-f651c4aa2108"),
       availableAttachment("RESOLUTION", "b7a88bcb-8296-4a79-85ef-6152f68f5379"),
@@ -166,9 +166,9 @@ describe("TasksPage mounted attachment integration", () => {
     expect(mounted.container.textContent).toContain("Fotografii din intervenție");
     expect(mounted.container.textContent).toContain("Dovezi de rezolvare");
     expect(mounted.container.textContent).toContain("Fotografie progres");
+    expect(mounted.container.textContent).toContain("Fotografie rezolvare");
     expect(mounted.container.textContent).toContain("Marchează rezolvat");
-    expect(mounted.container.querySelectorAll('input[type="file"]')).toHaveLength(2);
-    expect(mounted.container.textContent).not.toContain("Fotografie rezolvare");
+    expect(mounted.container.querySelectorAll('input[type="file"]')).toHaveLength(4);
   });
 
   it.each([
@@ -192,24 +192,44 @@ describe("TasksPage mounted attachment integration", () => {
     expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
     expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain("Fotografie progres");
+    expect(mounted.container.textContent).not.toContain("Fotografie rezolvare");
   });
 
   it.each([
-    ["ASSIGNED", true],
-    ["ACKNOWLEDGED", true],
-    ["IN_PROGRESS", true],
-    ["BLOCKED", true],
-    ["RESOLVED", false],
-    ["ADMIN_CLOSED", false],
-  ] as const)("applies the mounted PROGRESS status policy for %s", async (status, expected) => {
-    apiMocks.listTaskAttachments.mockResolvedValue([]);
-    const mounted = await mountTasks(principal, [{ ...task, status }]);
+    ["ASSIGNED", true, false],
+    ["ACKNOWLEDGED", true, false],
+    ["IN_PROGRESS", true, true],
+    ["BLOCKED", true, false],
+    ["RESOLVED", false, true],
+    ["ADMIN_CLOSED", false, false],
+  ] as const)(
+    "applies mounted task upload policies for %s",
+    async (status, progress, resolution) => {
+      apiMocks.listTaskAttachments.mockResolvedValue([]);
+      const mounted = await mountTasks(principal, [{ ...task, status }]);
+      await dispatchClick(photoButton(mounted.container));
+      await flushReact();
+
+      expect(mounted.container.textContent.includes("Fotografie progres")).toBe(progress);
+      expect(mounted.container.textContent.includes("Fotografie rezolvare")).toBe(resolution);
+      await mounted.unmount();
+      mountedRoots.splice(mountedRoots.indexOf(mounted), 1);
+    },
+  );
+
+  it("hides RESOLUTION after manager close while preserving AVAILABLE evidence", async () => {
+    apiMocks.listTaskAttachments.mockResolvedValue([
+      availableAttachment("RESOLUTION", "b7a88bcb-8296-4a79-85ef-6152f68f5379"),
+    ]);
+    const mounted = await mountTasks(principal, [
+      { ...task, managerDecision: "CLOSED", status: "RESOLVED" },
+    ]);
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
 
-    expect(Boolean(mounted.container.querySelector('input[type="file"]'))).toBe(expected);
-    await mounted.unmount();
-    mountedRoots.splice(mountedRoots.indexOf(mounted), 1);
+    expect(mounted.container.textContent).toContain("Dovezi de rezolvare");
+    expect(mounted.container.textContent).not.toContain("Fotografie rezolvare");
+    expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
   });
 
   it("keeps task actions mounted after the exact attachment-disabled failure", async () => {

@@ -11,6 +11,35 @@ export const MAX_ATTACHMENT_BYTES = 10_485_760;
 export const MAX_REQUEST_ATTACHMENTS = 10;
 export const MAX_CONCURRENT_UPLOADS = 2;
 
+export type TaskUploadRole = "PROGRESS" | "RESOLUTION";
+
+export interface AttachmentUploadConcurrencyCoordinator {
+  release(key: string): void;
+  subscribe(listener: () => void): () => void;
+  tryAcquire(key: string): boolean;
+}
+
+export function createAttachmentUploadConcurrencyCoordinator(): AttachmentUploadConcurrencyCoordinator {
+  const active = new Set<string>();
+  const listeners = new Set<() => void>();
+  return {
+    release(key) {
+      if (!active.delete(key)) return;
+      for (const listener of listeners) listener();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    tryAcquire(key) {
+      if (active.has(key)) return true;
+      if (active.size >= MAX_CONCURRENT_UPLOADS) return false;
+      active.add(key);
+      return true;
+    },
+  };
+}
+
 export type LocalUploadState =
   | "SELECTED"
   | "INITIATING"
@@ -38,7 +67,7 @@ export interface LocalUploadItem {
   previewObjectUrl?: string;
   progress?: number;
   retryAllowed?: boolean;
-  role: "PROGRESS" | "REPORT";
+  role: TaskUploadRole | "REPORT";
   resumeMode: UploadResumeMode;
   state: LocalUploadState;
   targetId: string;
@@ -139,6 +168,15 @@ export function canUploadProgressForTask(principal: AuthPrincipal, task: TaskDto
     principal.userId === task.assigneeId &&
     principal.locationIds.includes(task.locationId) &&
     progressUploadStatuses.has(task.status)
+  );
+}
+
+export function canUploadResolutionForTask(principal: AuthPrincipal, task: TaskDto): boolean {
+  return (
+    principal.userId === task.assigneeId &&
+    principal.locationIds.includes(task.locationId) &&
+    (task.status === "IN_PROGRESS" ||
+      (task.status === "RESOLVED" && task.managerDecision !== "CLOSED"))
   );
 }
 

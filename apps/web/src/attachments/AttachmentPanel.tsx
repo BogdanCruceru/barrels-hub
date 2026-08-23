@@ -16,10 +16,16 @@ import {
   runFencedAttachmentRequest,
 } from "./attachment-panel-lifecycle";
 import { hasPendingAttachments } from "./attachment-ui-policy";
+import {
+  type AttachmentUploadConcurrencyCoordinator,
+  createAttachmentUploadConcurrencyCoordinator,
+  type LocalUploadItem,
+} from "./attachment-upload-state";
 
 interface AttachmentPanelProps {
   allowRequestUpload?: boolean;
   allowTaskProgressUpload?: boolean;
+  allowTaskResolutionUpload?: boolean;
   groupByRole?: boolean;
   onTaskUploadPolicyError?: () => Promise<void>;
   targetId: string;
@@ -30,6 +36,7 @@ interface AttachmentPanelProps {
 export function AttachmentPanel({
   allowRequestUpload = false,
   allowTaskProgressUpload = false,
+  allowTaskResolutionUpload = false,
   groupByRole = false,
   onTaskUploadPolicyError,
   targetId,
@@ -42,6 +49,12 @@ export function AttachmentPanel({
   const [expanded, setExpanded] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [taskProgressLocalItems, setTaskProgressLocalItems] = useState<readonly LocalUploadItem[]>(
+    [],
+  );
+  const [taskResolutionLocalItems, setTaskResolutionLocalItems] = useState<
+    readonly LocalUploadItem[]
+  >([]);
   const [online, setOnline] = useState(() =>
     typeof navigator === "undefined" ? true : navigator.onLine !== false,
   );
@@ -50,6 +63,11 @@ export function AttachmentPanel({
     typeof document === "undefined" ? true : document.visibilityState !== "hidden",
   );
   const pollingStartedAt = useRef<number | undefined>(undefined);
+  const taskUploadCoordinatorRef = useRef<AttachmentUploadConcurrencyCoordinator | undefined>(
+    undefined,
+  );
+  taskUploadCoordinatorRef.current ??= createAttachmentUploadConcurrencyCoordinator();
+  const taskUploadCoordinator = taskUploadCoordinatorRef.current;
   const targetIdentityRef = useRef({ targetId, targetType });
   const loadRef = useRef<() => Promise<void>>(async () => undefined);
   const requestFenceRef = useRef<AttachmentRequestFence | undefined>(undefined);
@@ -185,7 +203,7 @@ export function AttachmentPanel({
 
   const hasUploadSurface =
     (allowRequestUpload && targetType === "request") ||
-    (allowTaskProgressUpload && targetType === "task");
+    ((allowTaskProgressUpload || allowTaskResolutionUpload) && targetType === "task");
   if (availability === "disabled" && !hasUploadSurface) return null;
 
   return (
@@ -227,8 +245,28 @@ export function AttachmentPanel({
         <AttachmentUploader
           attachmentRole="PROGRESS"
           attachments={attachments}
+          concurrencyCoordinator={taskUploadCoordinator}
+          key="task-progress"
+          onLocalItemsChange={setTaskProgressLocalItems}
           onTaskPolicyError={onTaskUploadPolicyError}
+          peerLocalItems={taskResolutionLocalItems}
           refreshAttachments={load}
+          taskId={targetId}
+          token={token}
+          visible={availability === "enabled" && expanded && loaded}
+        />
+      ) : null}
+      {allowTaskResolutionUpload && targetType === "task" ? (
+        <AttachmentUploader
+          attachmentRole="RESOLUTION"
+          attachments={attachments}
+          concurrencyCoordinator={taskUploadCoordinator}
+          key="task-resolution"
+          onLocalItemsChange={setTaskResolutionLocalItems}
+          onTaskPolicyError={onTaskUploadPolicyError}
+          peerLocalItems={taskProgressLocalItems}
+          refreshAttachments={load}
+          showCapacity={!allowTaskProgressUpload}
           taskId={targetId}
           token={token}
           visible={availability === "enabled" && expanded && loaded}
