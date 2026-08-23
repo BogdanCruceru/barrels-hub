@@ -57,6 +57,14 @@ function createDatabase(dataDir: string): DatabaseService {
   return new DatabaseService(new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }));
 }
 
+function suppressV9(database: DatabaseService): void {
+  (
+    database as unknown as {
+      runSchemaMigrationV9(): Promise<void>;
+    }
+  ).runSchemaMigrationV9 = async () => undefined;
+}
+
 async function insertEntities(database: DatabaseService): Promise<TestEntities> {
   const userId = randomUUID();
   const requestId = randomUUID();
@@ -221,6 +229,7 @@ describe("DatabaseService v7 to v8 upgrade and rollback", () => {
   it("upgrades a production-like database marked through security v7", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v8-upgrade-"));
     const initialDatabase = createDatabase(dataDir);
+    suppressV9(initialDatabase);
     await initialDatabase.onModuleInit();
     const v3Before = await initialDatabase.query<MigrationRow>(
       "SELECT version, applied_at FROM schema_migrations WHERE version = 3",
@@ -241,7 +250,9 @@ describe("DatabaseService v7 to v8 upgrade and rollback", () => {
     const after = await database.query<MigrationRow>(
       "SELECT version, applied_at FROM schema_migrations ORDER BY version",
     );
-    expect(after.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(after.rows.map((migration) => migration.version)).toEqual([
+      1, 2, 3, 4, 5, 6, 7, 8, 9,
+    ]);
     expect(new Date(after.rows[2]?.applied_at ?? "").toISOString()).toBe(
       new Date(v3Before.rows[0]?.applied_at ?? "").toISOString(),
     );

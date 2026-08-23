@@ -35,6 +35,14 @@ function createDatabase(dataDir: string): DatabaseService {
   return new DatabaseService(new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }));
 }
 
+function suppressV9(database: DatabaseService): void {
+  (
+    database as unknown as {
+      runSchemaMigrationV9(): Promise<void>;
+    }
+  ).runSchemaMigrationV9 = async () => undefined;
+}
+
 function iso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
@@ -60,7 +68,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
     expect(POSTGRES_SCHEMA_V3_LOCK_SQL).toContain("barrels-hub-schema-v3");
   });
 
-  it("creates exact ledger 1 through 8 and continues from legacy v3 through v8", async () => {
+  it("creates exact ledger 1 through 9 and continues from legacy v3 through v9", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v3-fresh-"));
     let database: DatabaseService | undefined;
     try {
@@ -71,7 +79,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
       expect(migrations.rows.map((migration) => migration.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8,
+        1, 2, 3, 4, 5, 6, 7, 8, 9,
       ]);
 
       const columns = await database.query<{ column_name: string }>(
@@ -107,6 +115,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
     let database: DatabaseService | undefined;
     try {
       database = createDatabase(dataDir);
+      suppressV9(database);
       await database.onModuleInit();
       const now = new Date().toISOString();
       await database.query(
@@ -137,7 +146,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
       );
       expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
       expect(after.rows.map((migration) => migration.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8,
+        1, 2, 3, 4, 5, 6, 7, 8, 9,
       ]);
       expect(after.rows.slice(0, 7).map((migration) => iso(migration.applied_at))).toEqual(
         before.rows.map((migration) => iso(migration.applied_at)),
@@ -163,6 +172,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
     let database: DatabaseService | undefined;
     try {
       database = createDatabase(dataDir);
+      suppressV9(database);
       await database.onModuleInit();
       await database.query(
         `INSERT INTO outbox_events (id, aggregate_id, event_type, occurred_at, payload)

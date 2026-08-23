@@ -368,6 +368,26 @@ export const POSTGRES_SCHEMA_V8_SECURITY_SQL = `
   $$;
 `;
 
+export const SCHEMA_MIGRATION_V9_SQL = `
+  ALTER TABLE attachments
+    ADD COLUMN attachment_purpose text NULL,
+    ADD COLUMN blockage_started_at timestamptz NULL,
+    ADD CONSTRAINT attachments_blockage_evidence_check CHECK (
+      CASE
+        WHEN attachment_purpose IS NULL THEN blockage_started_at IS NULL
+        WHEN attachment_purpose = 'BLOCKAGE_EVIDENCE' THEN
+          attachment_role = 'PROGRESS'
+          AND task_id IS NOT NULL
+          AND work_request_id IS NULL
+          AND blockage_started_at IS NOT NULL
+        ELSE FALSE
+      END
+    );
+`;
+
+export const POSTGRES_SCHEMA_V9_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v9'))";
+
 export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
   ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
@@ -473,7 +493,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV6();
     await this.runSchemaMigrationV7Security();
     await this.runSchemaMigrationV8();
-    this.logger.log(`${this.storage} conectat; schema v8 este pregatita.`);
+    await this.runSchemaMigrationV9();
+    this.logger.log(`${this.storage} conectat; schema v9 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -774,6 +795,48 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  private async runSchemaMigrationV9(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V9_LOCK_SQL);
+        await this.applySchemaMigrationV9(this.postgresMigrationExecutor(client));
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV9(executor);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   private postgresMigrationExecutor(client: PoolClient): MigrationExecutor {
     return {
       exec: async (sql) => {
@@ -893,6 +956,19 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     await executor.exec(`
       INSERT INTO schema_migrations (version) VALUES (8)
+    `);
+  }
+
+  private async applySchemaMigrationV9(executor: MigrationExecutor): Promise<void> {
+    const applied = await executor.query<ExistsRow>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 9) AS exists",
+    );
+    if (applied.rows[0]?.exists) return;
+
+    await executor.exec(SCHEMA_MIGRATION_V9_SQL);
+
+    await executor.exec(`
+      INSERT INTO schema_migrations (version) VALUES (9)
     `);
   }
 
