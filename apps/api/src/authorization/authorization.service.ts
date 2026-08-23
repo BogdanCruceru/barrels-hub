@@ -67,6 +67,12 @@ export class AuthorizationService {
     return task.assigneeId === principal.userId || this.canReadRequest(principal, sourceRequest);
   }
 
+  canReadTaskSourceReport(principal: AuthPrincipal, task: TaskDto): boolean {
+    return (
+      task.assigneeId === principal.userId && principal.locationIds.includes(task.locationId)
+    );
+  }
+
   assertCanApproveAssignment(principal: AuthPrincipal, locationId: string): void {
     if (
       !principal.locationIds.includes(locationId) ||

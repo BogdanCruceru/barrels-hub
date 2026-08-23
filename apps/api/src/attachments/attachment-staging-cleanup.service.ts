@@ -8,7 +8,7 @@ export class AttachmentStagingCleanupService {
   ) {}
 
   async assertRuntimeReady(): Promise<void> {
-    await this.repository.assertSchemaVersion8();
+    await this.repository.assertSchemaVersion9();
   }
 
   async processNext(): Promise<"COMPLETED" | "IDLE"> {

@@ -157,6 +157,47 @@ describe("AttachmentProcessingService", () => {
     return input;
   }
 
+  async function prepareBlockageEvidence(storage: FakeObjectStorageAdapter) {
+    const requestId = randomUUID();
+    const taskId = randomUUID();
+    const id = randomUUID();
+    await database.query(
+      `INSERT INTO work_requests
+         (id, reporter_id, idempotency_key, payload, created_at, updated_at)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $5)`,
+      [requestId, userId, randomUUID(), JSON.stringify({ locationId }), now],
+    );
+    await database.query(
+      `INSERT INTO tasks
+         (id, source_request_id, assignee_id, location_id, payload, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6)`,
+      [
+        taskId,
+        requestId,
+        userId,
+        locationId,
+        JSON.stringify({ blockedAt: now, status: "BLOCKED" }),
+        now,
+      ],
+    );
+    const input: CreateInitiatedAttachmentInput = {
+      createdAt: now,
+      declaredMimeType: "image/jpeg",
+      declaredSizeBytes: 3,
+      id,
+      idempotencyKey: randomUUID(),
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+      stagingObjectKey: `quarantine/${id}/raw`,
+      taskId,
+      uploadedByUserId: userId,
+    };
+    await repository.createInitiated(input);
+    await repository.markUploaded(id, now, 3);
+    storage.seed(input.stagingObjectKey, new Uint8Array([1, 2, 3]), "image/jpeg");
+    return input;
+  }
+
   it("normalizes, hashes, finalizes, and cleans up the happy path with attempt keys", async () => {
     const storage = new FakeObjectStorageAdapter();
     const input = await prepare(storage);
@@ -192,6 +233,27 @@ describe("AttachmentProcessingService", () => {
     expect(normalizedObjectKey(input.id, 3, "image/png")).toBe(
       `objects/${input.id}/attempt-3/image.png`,
     );
+  });
+
+  it("processes BLOCKAGE_EVIDENCE as an ordinary image without purpose branching", async () => {
+    const storage = new FakeObjectStorageAdapter();
+    const input = await prepareBlockageEvidence(storage);
+    const service = new AttachmentProcessingService(
+      repository,
+      storage,
+      new StubImageProcessor(async () => jpegResult()),
+      () => now,
+    );
+
+    await expect(service.processNext()).resolves.toMatchObject({
+      attachmentId: input.id,
+      outcome: "AVAILABLE",
+    });
+    await expect(repository.findById(input.id)).resolves.toMatchObject({
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+      status: "AVAILABLE",
+    });
   });
 
   it.each([

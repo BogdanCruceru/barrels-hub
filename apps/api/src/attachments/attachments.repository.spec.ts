@@ -120,6 +120,88 @@ describe("AttachmentsRepository", () => {
     expect(serialized).not.toContain("sha256");
   });
 
+  it("persists blockage evidence from the locked task and distinguishes blockage episodes", async () => {
+    const blockageTaskId = randomUUID();
+    const firstBlockedAt = "2026-08-18T13:00:00.000Z";
+    const secondBlockedAt = "2026-08-18T14:00:00.000Z";
+    await database.query(
+      `INSERT INTO tasks
+         (id, source_request_id, assignee_id, location_id, payload, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, '{}'::jsonb, now(), now())`,
+      [blockageTaskId, entities.requestId, entities.userId, locationId],
+    );
+    const setTaskState = async (status: "BLOCKED" | "IN_PROGRESS", blockedAt: string) => {
+      await database.query(
+        `UPDATE tasks
+         SET payload = jsonb_build_object(
+           'id', id,
+           'assigneeId', assignee_id,
+           'locationId', location_id,
+           'sourceRequestId', source_request_id,
+           'status', $2::text,
+           'blockedAt', $3::text
+         ), updated_at = now()
+         WHERE id = $1`,
+        [blockageTaskId, status, blockedAt],
+      );
+    };
+
+    await setTaskState("BLOCKED", firstBlockedAt);
+    const firstInput = attachmentInput(entities, {
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+      taskId: blockageTaskId,
+      workRequestId: undefined,
+    });
+    const first = await repository.createInitiated(firstInput);
+    expect(first).toMatchObject({
+      blockageStartedAt: firstBlockedAt,
+      purpose: "BLOCKAGE_EVIDENCE",
+    });
+    expect(toAttachmentDto(first)).toMatchObject({ purpose: "BLOCKAGE_EVIDENCE" });
+    expect(JSON.stringify(toAttachmentDto(first))).not.toContain("blockageStartedAt");
+
+    const retryId = randomUUID();
+    await expect(
+      repository.createInitiated({
+        ...firstInput,
+        id: retryId,
+        stagingObjectKey: `quarantine/${retryId}/raw`,
+      }),
+    ).resolves.toEqual(first);
+
+    await setTaskState("IN_PROGRESS", firstBlockedAt);
+    await expect(repository.createInitiated(firstInput)).resolves.toEqual(first);
+
+    await setTaskState("BLOCKED", secondBlockedAt);
+    await expect(repository.createInitiated(firstInput)).rejects.toBeInstanceOf(
+      AttachmentIdempotencyConflictError,
+    );
+
+    const second = await repository.createInitiated(
+      attachmentInput(entities, {
+        purpose: "BLOCKAGE_EVIDENCE",
+        role: "PROGRESS",
+        taskId: blockageTaskId,
+        workRequestId: undefined,
+      }),
+    );
+    expect(second.blockageStartedAt).toBe(secondBlockedAt);
+    expect(second.id).not.toBe(first.id);
+    const audit = await database.query<{ metadata: Record<string, unknown> }>(
+      `SELECT metadata FROM audit_events
+       WHERE resource_id = $1 AND action = 'attachment.initiated'`,
+      [first.id],
+    );
+    expect(audit.rows[0]?.metadata).toMatchObject({
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+    });
+    expect(JSON.stringify(audit.rows[0]?.metadata)).not.toMatch(
+      /blockageStartedAt|blockage_started_at|quarantine\/|objects\//u,
+    );
+  });
+
   it("enforces the maximum of 10 active attachments while holding the target lock", async () => {
     const isolatedRequestId = randomUUID();
     const now = new Date().toISOString();
@@ -151,6 +233,13 @@ describe("AttachmentsRepository", () => {
     expect(await repository.listForTask(entities.taskId)).toEqual([
       expect.objectContaining({ id: taskInput.id, role: "PROGRESS" }),
     ]);
+    expect(await repository.listReportForRequest(entities.requestId)).toEqual(
+      expect.arrayContaining([expect.objectContaining({ role: "REPORT" })]),
+    );
+    expect((await repository.listReportForRequest(entities.requestId)).every(
+      (attachment) => attachment.role === "REPORT",
+    )).toBe(true);
+    expect(await repository.countForTask(entities.taskId)).toBe(1);
   });
 
   it("applies conditional lifecycle transitions and claims processing atomically", async () => {
@@ -314,16 +403,16 @@ describe("AttachmentsRepository", () => {
     });
   });
 
-  it("fails safe when the migration v8 marker is absent", async () => {
-    await expect(repository.assertSchemaVersion8()).resolves.toBeUndefined();
-    await database.query("DELETE FROM schema_migrations WHERE version = 8");
+  it("fails safe when the migration v9 marker is absent", async () => {
+    await expect(repository.assertSchemaVersion9()).resolves.toBeUndefined();
+    await database.query("DELETE FROM schema_migrations WHERE version = 9");
     try {
-      await expect(repository.assertSchemaVersion8()).rejects.toThrow(
-        "Attachment schema v8 is not ready.",
+      await expect(repository.assertSchemaVersion9()).rejects.toThrow(
+        "Attachment schema v9 is not ready.",
       );
     } finally {
       await database.query(
-        "INSERT INTO schema_migrations (version) VALUES (8) ON CONFLICT (version) DO NOTHING",
+        "INSERT INTO schema_migrations (version) VALUES (9) ON CONFLICT (version) DO NOTHING",
       );
     }
   });

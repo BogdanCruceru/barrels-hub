@@ -75,6 +75,23 @@ export class AttachmentsController {
     return this.attachments.listForTask(taskId, principal);
   }
 
+  @Get("tasks/:taskId/source-report")
+  listSourceReportForTask(
+    @Param("taskId") taskId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<AttachmentDto[]> {
+    return this.attachments.listSourceReportForTask(taskId, principal);
+  }
+
+  @Get("tasks/:taskId/source-report/:attachmentId/download")
+  downloadSourceReportForTask(
+    @Param("taskId") taskId: string,
+    @Param("attachmentId") attachmentId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<SignedDownloadResponseDto> {
+    return this.attachments.createSourceReportDownload(taskId, attachmentId, principal);
+  }
+
   @Get(":attachmentId/download")
   download(
     @Param("attachmentId") attachmentId: string,

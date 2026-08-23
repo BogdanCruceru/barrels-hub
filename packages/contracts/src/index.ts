@@ -131,6 +131,9 @@ export type TaskStatus = (typeof taskStatuses)[number];
 export const attachmentRoles = ["REPORT", "PROGRESS", "RESOLUTION"] as const;
 export type AttachmentRole = (typeof attachmentRoles)[number];
 
+export const attachmentPurposes = ["BLOCKAGE_EVIDENCE"] as const;
+export type AttachmentPurpose = (typeof attachmentPurposes)[number];
+
 export const attachmentStatuses = [
   "INITIATED",
   "UPLOADED",
@@ -156,6 +159,7 @@ export interface AttachmentDto {
   normalizedMimeType?: string;
   normalizedSizeBytes?: number;
   processingStartedAt?: string;
+  purpose?: AttachmentPurpose;
   rejectedAt?: string;
   role: AttachmentRole;
   sizeBytes?: number;
@@ -181,7 +185,17 @@ export type RequestAttachmentInitiationInput = z.infer<typeof requestAttachmentI
 export const taskAttachmentInitiationSchema = z
   .object({
     ...attachmentInitiationFields,
+    purpose: z.enum(attachmentPurposes).optional(),
     role: z.enum(["PROGRESS", "RESOLUTION"]),
+  })
+  .superRefine((value, context) => {
+    if (value.purpose && value.role !== "PROGRESS") {
+      context.addIssue({
+        code: "custom",
+        message: "Scopul fotografiei nu este valid pentru acest rol.",
+        path: ["purpose"],
+      });
+    }
   })
   .strict();
 export type TaskAttachmentInitiationInput = z.infer<typeof taskAttachmentInitiationSchema>;

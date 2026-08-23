@@ -1,12 +1,15 @@
 import { randomUUID } from "node:crypto";
 import {
   type AttachmentDto,
+  type AttachmentPurpose,
   type AttachmentRole,
   type AuthPrincipal,
   type InitiateAttachmentResponseDto,
   requestAttachmentInitiationSchema,
   type SignedDownloadResponseDto,
+  type TaskDto,
   taskAttachmentInitiationSchema,
+  type WorkRequestDto,
 } from "@barrels/contracts";
 import {
   BadRequestException,
@@ -142,7 +145,14 @@ export class AttachmentsService {
         sizeBytes,
         {
           authorizeTarget: (target) =>
-            this.assertTargetAllowsUpload(target, attachment.role, principal, false),
+            this.assertTargetAllowsUpload(
+              target,
+              attachment.role,
+              principal,
+              false,
+              attachment.purpose,
+              attachment,
+            ),
           expectedUploaderId: principal.userId,
         },
       );
@@ -198,6 +208,40 @@ export class AttachmentsService {
       .map(toAttachmentDto);
   }
 
+  async listSourceReportForTask(
+    taskId: string,
+    principal: AuthPrincipal,
+  ): Promise<AttachmentDto[]> {
+    this.enabledRuntime();
+    this.assertCanonicalId(taskId, "target_not_found");
+    const { sourceRequest } = await this.sourceReportContext(taskId, principal);
+    return (await this.attachments.listReportForRequest(sourceRequest.id))
+      .filter(
+        (attachment) => attachment.role === "REPORT" && attachment.status !== "CANCELLED",
+      )
+      .map(toAttachmentDto);
+  }
+
+  async createSourceReportDownload(
+    taskId: string,
+    attachmentId: string,
+    principal: AuthPrincipal,
+  ): Promise<SignedDownloadResponseDto> {
+    const runtime = this.enabledRuntime();
+    this.assertCanonicalId(taskId, "target_not_found");
+    this.assertCanonicalId(attachmentId, "attachment_not_found");
+    const { sourceRequest } = await this.sourceReportContext(taskId, principal);
+    const attachment = await this.attachments.findById(attachmentId);
+    if (
+      !attachment ||
+      attachment.workRequestId !== sourceRequest.id ||
+      attachment.role !== "REPORT"
+    ) {
+      throw this.notFound("attachment_not_found");
+    }
+    return this.issueDownload(attachment, principal, runtime);
+  }
+
   async createDownload(
     attachmentId: string,
     principal: AuthPrincipal,
@@ -207,6 +251,14 @@ export class AttachmentsService {
     const attachment = await this.attachments.findById(attachmentId);
     if (!attachment) throw this.notFound("attachment_not_found");
     await this.assertCanReadAttachment(attachment, principal);
+    return this.issueDownload(attachment, principal, runtime);
+  }
+
+  private async issueDownload(
+    attachment: AttachmentRecord,
+    principal: AuthPrincipal,
+    runtime: EnabledAttachmentRuntime,
+  ): Promise<SignedDownloadResponseDto> {
     if (
       attachment.status !== "AVAILABLE" ||
       !attachment.objectKey ||
@@ -247,6 +299,7 @@ export class AttachmentsService {
       actorId: principal.userId,
       metadata: {
         attachmentId: attachment.id,
+        purpose: attachment.purpose,
         role: attachment.role,
         status: attachment.status,
         targetId: attachment.workRequestId ?? attachment.taskId,
@@ -264,6 +317,7 @@ export class AttachmentsService {
       declaredMimeType?: string;
       declaredSizeBytes: number;
       idempotencyKey: string;
+      purpose?: AttachmentPurpose;
       role: AttachmentRole;
       taskId?: string;
       workRequestId?: string;
@@ -274,14 +328,22 @@ export class AttachmentsService {
     const id = randomUUID();
     try {
       const attachment = await this.attachments.createInitiated({
-        authorizeTarget: (target) =>
-          this.assertTargetAllowsUpload(target, input.role, principal, true),
+        authorizeTarget: (target, existing) =>
+          this.assertTargetAllowsUpload(
+            target,
+            input.role,
+            principal,
+            true,
+            input.purpose,
+            existing,
+          ),
         caption: normalizeAttachmentCaption(input.caption),
         createdAt: new Date().toISOString(),
         declaredMimeType: normalizeDeclaredMimeType(input.declaredMimeType),
         declaredSizeBytes: input.declaredSizeBytes,
         id,
         idempotencyKey: input.idempotencyKey,
+        purpose: input.purpose,
         role: input.role,
         stagingObjectKey: stagingObjectKey(id),
         taskId: input.taskId,
@@ -334,18 +396,60 @@ export class AttachmentsService {
     role: AttachmentRole,
     principal: AuthPrincipal,
     initiating: boolean,
+    purpose?: AttachmentPurpose,
+    existing?: AttachmentRecord,
   ): void {
     const allowed =
       target.type === "request"
-        ? role === "REPORT" &&
+        ? !purpose &&
+          role === "REPORT" &&
           this.authorization.canUploadRequestAttachment(principal, target.request)
-        : role !== "REPORT" &&
-          this.authorization.canUploadTaskAttachment(principal, target.task, role);
+        : this.taskTargetAllowsUpload(
+            target.task,
+            role,
+            purpose,
+            existing,
+            principal,
+            initiating,
+          );
     if (!allowed) {
       throw new AttachmentTargetNotFoundError(
         initiating ? "Targetul nu există." : "Atașamentul nu există.",
       );
     }
+  }
+
+  private taskTargetAllowsUpload(
+    task: TaskDto,
+    role: AttachmentRole,
+    purpose: AttachmentPurpose | undefined,
+    existing: AttachmentRecord | undefined,
+    principal: AuthPrincipal,
+    initiating: boolean,
+  ): boolean {
+    const baseAllowed =
+      role !== "REPORT" &&
+      this.authorization.canUploadTaskAttachment(principal, task, role);
+    if (!baseAllowed || !purpose) return baseAllowed;
+    if (purpose !== "BLOCKAGE_EVIDENCE" || role !== "PROGRESS") return false;
+
+    const blockageStartedAt = this.canonicalTimestamp(task.blockedAt);
+    if (!existing) return task.status === "BLOCKED" && Boolean(blockageStartedAt);
+    if (existing.purpose !== purpose || existing.role !== role) return true;
+    if (
+      (task.status !== "BLOCKED" && task.status !== "IN_PROGRESS") ||
+      !blockageStartedAt ||
+      !existing.blockageStartedAt
+    ) {
+      return false;
+    }
+    if (existing.blockageStartedAt !== blockageStartedAt) {
+      if (!initiating) return false;
+      throw new AttachmentIdempotencyConflictError(
+        "Cheia de idempotency aparține altui episod de blocaj.",
+      );
+    }
+    return true;
   }
 
   private async assertCurrentUploadAuthorization(
@@ -369,10 +473,44 @@ export class AttachmentsService {
     if (
       !task ||
       attachment.role === "REPORT" ||
-      !this.authorization.canUploadTaskAttachment(principal, task, attachment.role)
+      !this.taskTargetAllowsUpload(
+        task,
+        attachment.role,
+        attachment.purpose,
+        attachment,
+        principal,
+        false,
+      )
     ) {
       throw this.notFound("attachment_not_found");
     }
+  }
+
+  private async sourceReportContext(
+    taskId: string,
+    principal: AuthPrincipal,
+  ): Promise<{ sourceRequest: WorkRequestDto; task: TaskDto }> {
+    const task = await this.workRequests.findTaskById(taskId);
+    if (!task || !this.authorization.canReadTaskSourceReport(principal, task)) {
+      throw this.notFound("target_not_found");
+    }
+    const sourceRequest = task.sourceRequestId
+      ? await this.workRequests.findById(task.sourceRequestId)
+      : undefined;
+    if (
+      !sourceRequest ||
+      sourceRequest.id !== task.sourceRequestId ||
+      sourceRequest.locationId !== task.locationId
+    ) {
+      throw this.notFound("target_not_found");
+    }
+    return { sourceRequest, task };
+  }
+
+  private canonicalTimestamp(value: string | undefined): string | undefined {
+    if (!value) return undefined;
+    const timestamp = new Date(value);
+    return Number.isFinite(timestamp.getTime()) ? timestamp.toISOString() : undefined;
   }
 
   private async assertCanReadAttachment(

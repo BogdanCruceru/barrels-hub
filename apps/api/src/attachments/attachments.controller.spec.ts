@@ -13,10 +13,12 @@ describe("AttachmentsController", () => {
     const attachments = {
       cancel: vi.fn(),
       createDownload: vi.fn(),
+      createSourceReportDownload: vi.fn(),
       finalize: vi.fn(),
       initiateForRequest: vi.fn(),
       initiateForTask: vi.fn(),
       listForRequest: vi.fn(),
+      listSourceReportForTask: vi.fn(),
       listForTask: vi.fn(),
     };
     const controller = new AttachmentsController(attachments as unknown as AttachmentsService);
@@ -34,6 +36,8 @@ describe("AttachmentsController", () => {
     await controller.cancel("attachment-id", principal);
     await controller.listForRequest("request-id", principal);
     await controller.listForTask("task-id", principal);
+    await controller.listSourceReportForTask("task-id", principal);
+    await controller.downloadSourceReportForTask("task-id", "attachment-id", principal);
     await controller.download("attachment-id", principal);
 
     expect(attachments.initiateForRequest).toHaveBeenCalledWith("request-id", input, principal);
@@ -43,5 +47,11 @@ describe("AttachmentsController", () => {
       principal,
     );
     expect(attachments.createDownload).toHaveBeenCalledWith("attachment-id", principal);
+    expect(attachments.listSourceReportForTask).toHaveBeenCalledWith("task-id", principal);
+    expect(attachments.createSourceReportDownload).toHaveBeenCalledWith(
+      "task-id",
+      "attachment-id",
+      principal,
+    );
   });
 });

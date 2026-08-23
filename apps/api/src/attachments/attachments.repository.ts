@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   AttachmentDto,
+  AttachmentPurpose,
   AttachmentRole,
   AttachmentStatus,
   TaskDto,
@@ -41,6 +42,7 @@ export interface CreateInitiatedAttachmentInput {
   declaredSizeBytes: number;
   id: string;
   idempotencyKey: string;
+  purpose?: AttachmentPurpose;
   role: AttachmentRole;
   stagingObjectKey: string;
   taskId?: string;
@@ -52,7 +54,10 @@ export type AttachmentTarget =
   | { request: WorkRequestDto; type: "request" }
   | { task: TaskDto; type: "task" };
 
-export type AttachmentTargetAuthorizer = (target: AttachmentTarget) => void;
+export type AttachmentTargetAuthorizer = (
+  target: AttachmentTarget,
+  existing?: AttachmentRecord,
+) => void;
 
 export interface MarkUploadedAttachmentOptions {
   authorizeTarget?: AttachmentTargetAuthorizer;
@@ -71,6 +76,7 @@ export interface AvailableAttachmentInput {
 }
 
 export interface AttachmentRecord extends AttachmentDto {
+  blockageStartedAt?: string;
   idempotencyKey: string;
   objectKey?: string;
   processingAttemptCount: number;
@@ -90,8 +96,10 @@ export interface StaleProcessingRecoveryResult {
 }
 
 interface AttachmentRow extends QueryResultRow {
+  attachment_purpose: AttachmentPurpose | null;
   attachment_role: AttachmentRole;
   available_at: Date | string | null;
+  blockage_started_at: Date | string | null;
   cancelled_at: Date | string | null;
   caption: string | null;
   created_at: Date | string;
@@ -146,6 +154,7 @@ function optionalNumber(value: string | number | null): number | undefined {
 function fromRow(row: AttachmentRow): AttachmentRecord {
   return {
     availableAt: iso(row.available_at),
+    blockageStartedAt: iso(row.blockage_started_at),
     cancelledAt: iso(row.cancelled_at),
     caption: row.caption ?? undefined,
     createdAt: iso(row.created_at) ?? "",
@@ -161,6 +170,7 @@ function fromRow(row: AttachmentRow): AttachmentRecord {
     objectKey: row.object_key ?? undefined,
     processingAttemptCount: row.processing_attempt_count,
     processingStartedAt: iso(row.processing_started_at),
+    purpose: row.attachment_purpose ?? undefined,
     rejectedAt: iso(row.rejected_at),
     role: row.attachment_role,
     sha256: row.sha256 ?? undefined,
@@ -179,12 +189,15 @@ function fromRow(row: AttachmentRow): AttachmentRecord {
 function matchesInitiation(
   existing: AttachmentRecord,
   input: CreateInitiatedAttachmentInput,
+  blockageStartedAt: string | undefined,
 ): boolean {
   return (
     existing.uploadedByUserId === input.uploadedByUserId &&
     existing.workRequestId === input.workRequestId &&
     existing.taskId === input.taskId &&
     existing.role === input.role &&
+    existing.purpose === input.purpose &&
+    existing.blockageStartedAt === blockageStartedAt &&
     existing.declaredMimeType === input.declaredMimeType &&
     existing.declaredSizeBytes === input.declaredSizeBytes &&
     existing.caption === input.caption
@@ -224,16 +237,18 @@ export class AttachmentsRepository {
         input.workRequestId ? "request" : "task",
         targetId ?? "",
       );
-      input.authorizeTarget?.(target);
 
       const existing = await transaction.query<AttachmentRow>(
         `SELECT * FROM attachments
          WHERE uploaded_by_user_id = $1 AND idempotency_key = $2`,
         [input.uploadedByUserId, input.idempotencyKey],
       );
+      const existingRecord = existing.rows[0] ? fromRow(existing.rows[0]) : undefined;
+      input.authorizeTarget?.(target, existingRecord);
+      const blockageStartedAt = this.blockageStartedAtForInitiation(target, input);
       if (existing.rows[0]) {
-        const record = fromRow(existing.rows[0]);
-        if (!matchesInitiation(record, input)) {
+        const record = existingRecord;
+        if (!record || !matchesInitiation(record, input, blockageStartedAt)) {
           throw new AttachmentIdempotencyConflictError(
             "Cheia de idempotency a fost folosită pentru alt upload.",
           );
@@ -256,8 +271,9 @@ export class AttachmentsRepository {
         `INSERT INTO attachments
            (id, work_request_id, task_id, uploaded_by_user_id, idempotency_key,
             staging_object_key, declared_mime_type, declared_size_bytes, attachment_role,
-            caption, status, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'INITIATED', $11, $11)
+            attachment_purpose, blockage_started_at, caption, status, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
+                 'INITIATED', $13, $13)
          ON CONFLICT (uploaded_by_user_id, idempotency_key) DO NOTHING
          RETURNING *`,
         [
@@ -270,6 +286,8 @@ export class AttachmentsRepository {
           input.declaredMimeType,
           input.declaredSizeBytes,
           input.role,
+          input.purpose ?? null,
+          blockageStartedAt ?? null,
           input.caption ?? null,
           input.createdAt,
         ],
@@ -282,7 +300,7 @@ export class AttachmentsRepository {
           [input.uploadedByUserId, input.idempotencyKey],
         );
         const record = raced.rows[0] ? fromRow(raced.rows[0]) : undefined;
-        if (!record || !matchesInitiation(record, input)) {
+        if (!record || !matchesInitiation(record, input, blockageStartedAt)) {
           throw new AttachmentIdempotencyConflictError(
             "Cheia de idempotency a fost folosită pentru alt upload.",
           );
@@ -292,6 +310,7 @@ export class AttachmentsRepository {
       const record = fromRow(row);
       await this.insertAttachmentAuditEvent(transaction, "attachment.initiated", record, {
         declaredSizeBytes: record.declaredSizeBytes,
+        purpose: record.purpose,
       });
       return record;
     });
@@ -305,14 +324,26 @@ export class AttachmentsRepository {
     return result.rows[0] ? fromRow(result.rows[0]) : undefined;
   }
 
-  async assertSchemaVersion8(): Promise<void> {
+  async assertSchemaVersion9(): Promise<void> {
     const result = await this.database.query<{ ready: boolean }>(
       `SELECT EXISTS (
-         SELECT 1 FROM schema_migrations WHERE version = 8
-       ) AND to_regclass('attachments') IS NOT NULL AS ready`,
+         SELECT 1 FROM schema_migrations WHERE version = 9
+       ) AND to_regclass('attachments') IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'attachments'
+             AND column_name = 'attachment_purpose'
+         )
+         AND EXISTS (
+           SELECT 1 FROM information_schema.columns
+           WHERE table_schema = current_schema()
+             AND table_name = 'attachments'
+             AND column_name = 'blockage_started_at'
+         ) AS ready`,
     );
     if (result.rows[0]?.ready !== true) {
-      throw new AttachmentSchemaNotReadyError("Attachment schema v8 is not ready.");
+      throw new AttachmentSchemaNotReadyError("Attachment schema v9 is not ready.");
     }
   }
 
@@ -338,6 +369,16 @@ export class AttachmentsRepository {
 
   async listForRequest(workRequestId: string): Promise<AttachmentRecord[]> {
     return this.listForTarget("work_request_id", workRequestId);
+  }
+
+  async listReportForRequest(workRequestId: string): Promise<AttachmentRecord[]> {
+    const result = await this.database.query<AttachmentRow>(
+      `SELECT * FROM attachments
+       WHERE work_request_id = $1 AND attachment_role = 'REPORT'
+       ORDER BY created_at, id`,
+      [workRequestId],
+    );
+    return result.rows.map(fromRow);
   }
 
   async listForTask(taskId: string): Promise<AttachmentRecord[]> {
@@ -746,17 +787,48 @@ export class AttachmentsRepository {
       return { request, type };
     }
     const result = await transaction.query<{
+      assignee_id: string;
       due_at: Date | string | null;
+      location_id: string;
       payload: Omit<TaskDto, "dueAt">;
-    }>("SELECT payload, due_at FROM tasks WHERE id = $1 FOR UPDATE", [id]);
+      source_request_id: string;
+    }>(
+      `SELECT payload, due_at, assignee_id, location_id, source_request_id
+       FROM tasks WHERE id = $1 FOR UPDATE`,
+      [id],
+    );
     const row = result.rows[0];
     if (!row) throw new AttachmentTargetNotFoundError("Targetul nu există.");
     return {
-      task: row.due_at
-        ? { ...row.payload, dueAt: new Date(row.due_at).toISOString() }
-        : row.payload,
+      task: {
+        ...row.payload,
+        assigneeId: row.assignee_id,
+        dueAt: row.due_at ? new Date(row.due_at).toISOString() : undefined,
+        locationId: row.location_id,
+        sourceRequestId: row.source_request_id,
+      },
       type,
     };
+  }
+
+  private blockageStartedAtForInitiation(
+    target: AttachmentTarget,
+    input: CreateInitiatedAttachmentInput,
+  ): string | undefined {
+    if (!input.purpose) return undefined;
+    if (
+      input.purpose !== "BLOCKAGE_EVIDENCE" ||
+      input.role !== "PROGRESS" ||
+      target.type !== "task" ||
+      !target.task.blockedAt
+    ) {
+      throw new AttachmentTargetNotFoundError("Targetul nu există.");
+    }
+    const timestamp = new Date(target.task.blockedAt);
+    if (!Number.isFinite(timestamp.getTime())) {
+      throw new AttachmentTargetNotFoundError("Targetul nu există.");
+    }
+    return timestamp.toISOString();
   }
 
   private async ensureStagingCleanupEvent(
@@ -809,6 +881,7 @@ export class AttachmentsRepository {
 
 export function toAttachmentDto(record: AttachmentRecord): AttachmentDto {
   const {
+    blockageStartedAt: _blockageStartedAt,
     idempotencyKey: _idempotencyKey,
     objectKey: _objectKey,
     processingAttemptCount: _processingAttemptCount,

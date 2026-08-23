@@ -15,12 +15,21 @@ interface PayloadRow<T> {
 }
 
 interface TaskRow {
+  assignee_id: string;
   due_at: string | null;
+  location_id: string;
   payload: Omit<TaskDto, "dueAt">;
+  source_request_id: string;
 }
 
 function taskFromRow(row: TaskRow): TaskDto {
-  return row.due_at ? { ...row.payload, dueAt: new Date(row.due_at).toISOString() } : row.payload;
+  const task = {
+    ...row.payload,
+    assigneeId: row.assignee_id ?? row.payload.assigneeId,
+    locationId: row.location_id ?? row.payload.locationId,
+    sourceRequestId: row.source_request_id ?? row.payload.sourceRequestId,
+  };
+  return row.due_at ? { ...task, dueAt: new Date(row.due_at).toISOString() } : task;
 }
 
 function taskPayload(task: TaskDto): Omit<TaskDto, "dueAt"> {
@@ -121,7 +130,8 @@ export class WorkRequestsRepository {
   async findTaskById(id: string): Promise<TaskDto | undefined> {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
-        "SELECT payload, due_at FROM tasks WHERE id = $1",
+        `SELECT payload, due_at, assignee_id, location_id, source_request_id
+         FROM tasks WHERE id = $1`,
         [id],
       );
       return result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
@@ -133,7 +143,8 @@ export class WorkRequestsRepository {
   async listTasks(): Promise<TaskDto[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
-        "SELECT payload, due_at FROM tasks ORDER BY created_at DESC",
+        `SELECT payload, due_at, assignee_id, location_id, source_request_id
+         FROM tasks ORDER BY created_at DESC`,
       );
       return result.rows.map(taskFromRow);
     }
@@ -146,7 +157,7 @@ export class WorkRequestsRepository {
         `INSERT INTO tasks
            (id, source_request_id, assignee_id, location_id, due_at, payload, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
-         RETURNING payload, due_at`,
+         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
         [
           task.id,
           task.sourceRequestId,
@@ -170,7 +181,7 @@ export class WorkRequestsRepository {
         `UPDATE tasks
          SET payload = $2::jsonb, due_at = $3, updated_at = $4
          WHERE id = $1
-         RETURNING payload, due_at`,
+         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
         [task.id, JSON.stringify(taskPayload(task)), task.dueAt ?? null, task.updatedAt],
       );
       const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
@@ -187,7 +198,7 @@ export class WorkRequestsRepository {
         `UPDATE tasks
          SET assignee_id = $2, payload = $3::jsonb, due_at = $4, updated_at = $5
          WHERE id = $1 AND updated_at = $6
-         RETURNING payload, due_at`,
+         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
         [
           task.id,
           task.assigneeId,
@@ -217,7 +228,7 @@ export class WorkRequestsRepository {
          WHERE id = $1
            AND updated_at = $5
            AND payload->>'status' = 'BLOCKED'
-         RETURNING payload, due_at`,
+         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
         [
           task.id,
           JSON.stringify(taskPayload(task)),
@@ -250,7 +261,7 @@ export class WorkRequestsRepository {
          WHERE id = $1
            AND payload->>'status' = 'RESOLVED'
            AND payload->>'managerDecision' IS NULL
-         RETURNING payload, due_at`,
+         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
         [task.id, JSON.stringify(taskPayload(task)), task.dueAt ?? null, task.updatedAt],
       );
       const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;

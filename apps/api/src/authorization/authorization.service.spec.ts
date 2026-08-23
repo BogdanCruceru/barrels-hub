@@ -125,4 +125,26 @@ describe("AuthorizationService attachment policy", () => {
       ),
     ).toBe(false);
   });
+
+  it("allows task-scoped source REPORT reads only for the current in-scope assignee", () => {
+    expect(authorization.canReadTaskSourceReport(principal(), task())).toBe(true);
+    expect(
+      authorization.canReadTaskSourceReport(
+        principal({ roles: ["LOCATION_MANAGER"], userId: crypto.randomUUID() }),
+        task(),
+      ),
+    ).toBe(false);
+    expect(
+      authorization.canReadTaskSourceReport(
+        principal({ userId: task().assigneeId }),
+        task({ assigneeId: crypto.randomUUID() }),
+      ),
+    ).toBe(false);
+    expect(
+      authorization.canReadTaskSourceReport(
+        principal({ locationIds: [otherLocationId] }),
+        task(),
+      ),
+    ).toBe(false);
+  });
 });

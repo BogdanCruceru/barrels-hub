@@ -65,7 +65,7 @@ export class AttachmentProcessingService {
   ) {}
 
   async assertRuntimeReady(): Promise<void> {
-    await this.repository.assertSchemaVersion8();
+    await this.repository.assertSchemaVersion9();
   }
 
   async recoverStaleProcessing(): Promise<{ failed: number; released: number }> {

@@ -91,6 +91,7 @@ describe("AttachmentsService", () => {
     createInitiated: MockFunction;
     findById: MockFunction;
     listForRequest: MockFunction;
+    listReportForRequest: MockFunction;
     listForTask: MockFunction;
     markUploaded: MockFunction;
   }
@@ -119,6 +120,7 @@ describe("AttachmentsService", () => {
       createInitiated: vi.fn(),
       findById: vi.fn(),
       listForRequest: vi.fn(),
+      listReportForRequest: vi.fn(),
       listForTask: vi.fn(),
       markUploaded: vi.fn(),
     };
@@ -252,6 +254,235 @@ describe("AttachmentsService", () => {
     expect(storage.createSignedUpload).not.toHaveBeenCalled();
   });
 
+  it("accepts blockage evidence only for the current assignee in the current BLOCKED episode", async () => {
+    const blockedAt = "2026-08-22T10:05:00.000Z";
+    const persisted = attachment({
+      blockageStartedAt: blockedAt,
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+      taskId,
+      workRequestId: undefined,
+    });
+    repository.createInitiated.mockImplementation(async (input: CreateInitiatedAttachmentInput) => {
+      input.authorizeTarget?.({ task: task({ blockedAt, status: "BLOCKED" }), type: "task" });
+      return persisted;
+    });
+    storage.createSignedUpload.mockResolvedValue({ url: "https://storage.invalid/blockage" });
+
+    const result = await service(enabledRuntime()).initiateForTask(
+      taskId,
+      {
+        declaredSizeBytes: 123,
+        idempotencyKey: "blockage-1",
+        purpose: "BLOCKAGE_EVIDENCE",
+        role: "PROGRESS",
+      },
+      principal,
+    );
+
+    expect(result.attachment).toMatchObject({ purpose: "BLOCKAGE_EVIDENCE", role: "PROGRESS" });
+    expect(JSON.stringify(result.attachment)).not.toContain("blockageStartedAt");
+    expect(repository.createInitiated.mock.calls[0]?.[0]).toMatchObject({
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+    });
+  });
+
+  it("rejects invalid purpose combinations and a new blockage upload outside BLOCKED", async () => {
+    const attachments = service(enabledRuntime());
+    await expect(
+      attachments.initiateForTask(
+        taskId,
+        {
+          declaredSizeBytes: 123,
+          idempotencyKey: "resolution-blockage",
+          purpose: "BLOCKAGE_EVIDENCE",
+          role: "RESOLUTION",
+        },
+        principal,
+      ),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 400);
+    await expect(
+      attachments.initiateForRequest(
+        requestId,
+        {
+          declaredSizeBytes: 123,
+          idempotencyKey: "request-purpose",
+          purpose: "BLOCKAGE_EVIDENCE",
+        },
+        principal,
+      ),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 400);
+    await expect(
+      attachments.initiateForTask(
+        taskId,
+        {
+          blockage_started_at: now,
+          declaredSizeBytes: 123,
+          idempotencyKey: "client-timestamp",
+          purpose: "BLOCKAGE_EVIDENCE",
+          role: "PROGRESS",
+        },
+        principal,
+      ),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 400);
+    await expect(
+      attachments.initiateForTask(
+        taskId,
+        {
+          declaredSizeBytes: 123,
+          idempotencyKey: "unknown-purpose",
+          purpose: "UNKNOWN",
+          role: "PROGRESS",
+        },
+        principal,
+      ),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 400);
+
+    repository.createInitiated.mockImplementation(async (input: CreateInitiatedAttachmentInput) => {
+      input.authorizeTarget?.({ task: task({ blockedAt: now, status: "IN_PROGRESS" }), type: "task" });
+      return attachment();
+    });
+    await expect(
+      attachments.initiateForTask(
+        taskId,
+        {
+          declaredSizeBytes: 123,
+          idempotencyKey: "not-blocked",
+          purpose: "BLOCKAGE_EVIDENCE",
+          role: "PROGRESS",
+        },
+        principal,
+      ),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+  });
+
+  it("denies blockage evidence for missing blockedAt, managers, former assignees, and cross-location principals", async () => {
+    let currentTask = task({ blockedAt: undefined, status: "BLOCKED" });
+    repository.createInitiated.mockImplementation(async (input: CreateInitiatedAttachmentInput) => {
+      input.authorizeTarget?.({ task: currentTask, type: "task" });
+      return attachment();
+    });
+    const attachments = service(enabledRuntime());
+    const input = {
+      declaredSizeBytes: 123,
+      idempotencyKey: "blockage-denied",
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+    } as const;
+
+    await expect(attachments.initiateForTask(taskId, input, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 404,
+    );
+    currentTask = task({ blockedAt: now, status: "BLOCKED" });
+    await expect(
+      attachments.initiateForTask(taskId, input, {
+        ...principal,
+        roles: ["LOCATION_MANAGER"],
+        userId: otherUserId,
+      }),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+    currentTask = task({ assigneeId: otherUserId, blockedAt: now, status: "BLOCKED" });
+    await expect(attachments.initiateForTask(taskId, input, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 404,
+    );
+    currentTask = task({ blockedAt: now, status: "BLOCKED" });
+    await expect(
+      attachments.initiateForTask(taskId, input, { ...principal, locationIds: [] }),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+  });
+
+  it("renews the same blockage upload after resume but conflicts in a later episode", async () => {
+    const firstBlockedAt = "2026-08-22T10:05:00.000Z";
+    const existing = attachment({
+      blockageStartedAt: firstBlockedAt,
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+      taskId,
+      workRequestId: undefined,
+    });
+    repository.createInitiated
+      .mockImplementationOnce(async (input: CreateInitiatedAttachmentInput) => {
+        input.authorizeTarget?.(
+          { task: task({ blockedAt: firstBlockedAt, status: "IN_PROGRESS" }), type: "task" },
+          existing,
+        );
+        return existing;
+      })
+      .mockImplementationOnce(async (input: CreateInitiatedAttachmentInput) => {
+        input.authorizeTarget?.(
+          {
+            task: task({ blockedAt: "2026-08-22T11:00:00.000Z", status: "BLOCKED" }),
+            type: "task",
+          },
+          existing,
+        );
+        return existing;
+      })
+      .mockImplementationOnce(async (input: CreateInitiatedAttachmentInput) => {
+        input.authorizeTarget?.(
+          {
+            task: task({
+              assigneeId: otherUserId,
+              blockedAt: firstBlockedAt,
+              status: "IN_PROGRESS",
+            }),
+            type: "task",
+          },
+          existing,
+        );
+        return existing;
+      });
+    storage.createSignedUpload.mockResolvedValue({ url: "https://storage.invalid/renewed" });
+    const attachments = service(enabledRuntime());
+    const input = {
+      declaredSizeBytes: 123,
+      idempotencyKey: "same-blockage",
+      purpose: "BLOCKAGE_EVIDENCE",
+      role: "PROGRESS",
+    } as const;
+
+    await expect(attachments.initiateForTask(taskId, input, principal)).resolves.toMatchObject({
+      attachment: { id: attachmentId },
+      upload: { expiresInSeconds: 600 },
+    });
+    await expect(attachments.initiateForTask(taskId, input, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 409,
+    );
+    await expect(attachments.initiateForTask(taskId, input, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 404,
+    );
+  });
+
+  it("keeps ordinary PROGRESS allowed while BLOCKED and request REPORT upload reporter-only", async () => {
+    repository.createInitiated
+      .mockImplementationOnce(async (input: CreateInitiatedAttachmentInput) => {
+        input.authorizeTarget?.({ task: task({ blockedAt: now, status: "BLOCKED" }), type: "task" });
+        return attachment({ role: "PROGRESS", taskId, workRequestId: undefined });
+      })
+      .mockImplementationOnce(async (input: CreateInitiatedAttachmentInput) => {
+        input.authorizeTarget?.({ request: request(), type: "request" });
+        return attachment();
+      });
+    storage.createSignedUpload.mockResolvedValue({ url: "https://storage.invalid/upload" });
+    const attachments = service(enabledRuntime());
+
+    await expect(
+      attachments.initiateForTask(
+        taskId,
+        { declaredSizeBytes: 123, idempotencyKey: "ordinary", role: "PROGRESS" },
+        principal,
+      ),
+    ).resolves.toMatchObject({ attachment: { role: "PROGRESS" } });
+    await expect(
+      attachments.initiateForRequest(
+        requestId,
+        { declaredSizeBytes: 123, idempotencyKey: "assignee-not-reporter" },
+        { ...principal, userId: otherUserId },
+      ),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+  });
+
   it("finalizes from actual HEAD size while keeping detected MIME unset", async () => {
     const initiated = attachment();
     repository.findById.mockResolvedValue(initiated);
@@ -351,6 +582,90 @@ describe("AttachmentsService", () => {
     const rows = await service(enabledRuntime()).listForTask(taskId, principal);
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toMatch(/objectKey|stagingObjectKey|sha256/u);
+  });
+
+  it("lists source REPORT photos only for the current in-scope task assignee", async () => {
+    workRequests.findTaskById.mockResolvedValue(task());
+    workRequests.findById.mockResolvedValue(request());
+    repository.listReportForRequest.mockResolvedValue([
+      attachment({ status: "AVAILABLE" }),
+      attachment({ id: crypto.randomUUID(), status: "AVAILABLE" }),
+      attachment({ id: crypto.randomUUID(), role: "PROGRESS", taskId, workRequestId: undefined }),
+      attachment({ id: crypto.randomUUID(), status: "CANCELLED" }),
+    ]);
+    const attachments = service(enabledRuntime());
+
+    await expect(attachments.listSourceReportForTask(taskId, principal)).resolves.toEqual([
+      expect.objectContaining({ role: "REPORT", status: "AVAILABLE" }),
+      expect.objectContaining({ role: "REPORT", status: "AVAILABLE" }),
+    ]);
+    expect(repository.listReportForRequest).toHaveBeenCalledWith(requestId);
+
+    for (const denied of [
+      { ...principal, roles: ["LOCATION_MANAGER" as const], userId: otherUserId },
+      { ...principal, locationIds: [], userId: otherUserId },
+      { ...principal, userId: otherUserId },
+    ]) {
+      await expect(attachments.listSourceReportForTask(taskId, denied)).rejects.toSatisfy(
+        (error: unknown) => httpCode(error) === 404,
+      );
+    }
+  });
+
+  it("returns an empty source-report list and safely hides a missing source request", async () => {
+    workRequests.findTaskById.mockResolvedValue(task());
+    workRequests.findById.mockResolvedValue(request());
+    repository.listReportForRequest.mockResolvedValue([]);
+    const attachments = service(enabledRuntime());
+    await expect(attachments.listSourceReportForTask(taskId, principal)).resolves.toEqual([]);
+
+    workRequests.findTaskById.mockResolvedValue(task({ sourceRequestId: "" }));
+    await expect(attachments.listSourceReportForTask(taskId, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 404,
+    );
+  });
+
+  it("downloads only an AVAILABLE REPORT belonging to the task source request", async () => {
+    workRequests.findTaskById.mockResolvedValue(task());
+    workRequests.findById.mockResolvedValue(request());
+    repository.findById.mockResolvedValue(
+      attachment({
+        availableAt: now,
+        detectedMimeType: "image/jpeg",
+        normalizedMimeType: "image/jpeg",
+        normalizedSizeBytes: 100,
+        objectKey: `objects/${attachmentId}/attempt-1/image.jpg`,
+        processingAttemptCount: 1,
+        sizeBytes: 123,
+        status: "AVAILABLE",
+      }),
+    );
+    storage.createSignedDownload.mockResolvedValue({ url: "https://storage.invalid/source" });
+    const attachments = service(enabledRuntime());
+
+    await expect(
+      attachments.createSourceReportDownload(taskId, attachmentId, principal),
+    ).resolves.toEqual({ expiresInSeconds: 60, url: "https://storage.invalid/source" });
+
+    repository.findById.mockResolvedValue(
+      attachment({ role: "PROGRESS", taskId, workRequestId: undefined }),
+    );
+    await expect(
+      attachments.createSourceReportDownload(taskId, attachmentId, principal),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 404);
+  });
+
+  it("keeps task-scoped source-report reads disabled without DB or Storage access", async () => {
+    const attachments = service({ enabled: false });
+    await expect(attachments.listSourceReportForTask(taskId, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 503,
+    );
+    await expect(
+      attachments.createSourceReportDownload(taskId, attachmentId, principal),
+    ).rejects.toSatisfy((error: unknown) => httpCode(error) === 503);
+    expect(workRequests.findTaskById).not.toHaveBeenCalled();
+    expect(repository.findById).not.toHaveBeenCalled();
+    expect(storage.createSignedDownload).not.toHaveBeenCalled();
   });
 
   it("derives the attempt-specific download key from DB fields and audits no URL or key", async () => {
