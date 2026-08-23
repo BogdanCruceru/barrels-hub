@@ -63,6 +63,12 @@ const assignee: DirectoryUserDto = {
   locationIds: [locationId],
   roles: ["STAFF"],
 };
+const reporterPrincipal: AuthPrincipal = {
+  displayName: "Synthetic Reporter",
+  locationIds: [locationId],
+  roles: ["STAFF"],
+  userId: request.reporterId,
+};
 
 function photoButton(container: HTMLElement): HTMLButtonElement {
   const button = Array.from(container.querySelectorAll("button")).find((candidate) =>
@@ -143,5 +149,69 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(buttonLabels).not.toContain("Încarcă fotografie");
     expect(buttonLabels).not.toContain("Șterge fotografia");
     expect(buttonLabels).not.toContain("Anulează fotografia");
+  });
+
+  it("shows request REPORT upload controls only to the eligible reporter outside Inbox", async () => {
+    saveStoredAuthSession(localStorage, { principal: reporterPrincipal, token: "test-token" });
+    apiMocks.getMe.mockResolvedValue(reporterPrincipal);
+    apiMocks.listRequestAttachments.mockResolvedValue([]);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/requests"] },
+        createElement(AuthProvider, null, createElement(RequestsPage)),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+    await dispatchClick(photoButton(mounted.container));
+    await flushReact();
+
+    expect(mounted.container.querySelector('input[aria-label="Fă fotografie"]')).not.toBeNull();
+    expect(
+      mounted.container.querySelector('input[aria-label="Alege fotografii din galerie"]'),
+    ).not.toBeNull();
+  });
+
+  it.each(["CLOSED", "CANCELLED"] as const)(
+    "keeps upload controls absent for a reporter request in %s",
+    async (status) => {
+      saveStoredAuthSession(localStorage, { principal: reporterPrincipal, token: "test-token" });
+      apiMocks.getMe.mockResolvedValue(reporterPrincipal);
+      apiMocks.listRequests.mockResolvedValue([{ ...request, status }]);
+      apiMocks.listRequestAttachments.mockResolvedValue([]);
+      const mounted = await mountReact(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/requests"] },
+          createElement(AuthProvider, null, createElement(RequestsPage)),
+        ),
+      );
+      mountedRoots.push(mounted);
+      await flushReact();
+      await dispatchClick(photoButton(mounted.container));
+      await flushReact();
+
+      expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
+    },
+  );
+
+  it("shows neutral disabled feedback and removes upload controls for the reporter", async () => {
+    saveStoredAuthSession(localStorage, { principal: reporterPrincipal, token: "test-token" });
+    apiMocks.getMe.mockResolvedValue(reporterPrincipal);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/requests"] },
+        createElement(AuthProvider, null, createElement(RequestsPage)),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+    await dispatchClick(photoButton(mounted.container));
+    await flushReact();
+
+    expect(mounted.container.textContent).toContain("Fotografiile nu sunt disponibile momentan.");
+    expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
   });
 });

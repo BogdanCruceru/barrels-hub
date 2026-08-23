@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
+  cancelAttachment,
+  finalizeAttachment,
   getAttachmentDownload,
   getManagerNotificationSummary,
   getTaskSummary,
-  listRequestAttachments,
+  initiateRequestAttachment,
   listLocations,
+  listRequestAttachments,
   login,
   setUnauthorizedHandler,
 } from "./api";
@@ -16,11 +19,11 @@ import {
   resetAttachmentFeatureAvailabilityForTests,
 } from "./attachments/attachment-feature-state";
 import {
+  type AuthStorage,
   clearStoredAuthSession,
   principalKey,
   saveStoredAuthSession,
   tokenKey,
-  type AuthStorage,
 } from "./auth-session";
 
 class MemoryStorage implements AuthStorage {
@@ -213,5 +216,69 @@ describe("read-only attachment API", () => {
     const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
     expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("storage.example");
+  });
+});
+
+describe("request attachment write API", () => {
+  it("uses the exact authenticated initiate, finalize, and cancel contracts", async () => {
+    const attachment = {
+      createdAt: "2026-08-23T00:00:00.000Z",
+      declaredMimeType: "image/jpeg",
+      declaredSizeBytes: 4,
+      id: "c87592a5-89d1-4dc4-bdf2-015fa46c249a",
+      role: "REPORT",
+      status: "INITIATED",
+      updatedAt: "2026-08-23T00:00:00.000Z",
+      uploadedByUserId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      workRequestId: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+    } as const;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            attachment,
+            upload: {
+              expiresInSeconds: 600,
+              method: "PUT",
+              url: "https://storage.invalid/signed",
+            },
+          }),
+          { headers: { "Content-Type": "application/json" }, status: 201 },
+        ),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...attachment, status: "UPLOADED" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ...attachment, status: "CANCELLED" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    const input = {
+      declaredMimeType: "image/jpeg",
+      declaredSizeBytes: 4,
+      idempotencyKey: "stable-client-key",
+    };
+    await initiateRequestAttachment("test-token", attachment.workRequestId, input);
+    await finalizeAttachment("test-token", attachment.id);
+    await cancelAttachment("test-token", attachment.id);
+
+    expect(fetchMock.mock.calls.map((call) => call[0])).toEqual([
+      `http://localhost:3000/api/v1/attachments/requests/${attachment.workRequestId}/initiate`,
+      `http://localhost:3000/api/v1/attachments/${attachment.id}/finalize`,
+      `http://localhost:3000/api/v1/attachments/${attachment.id}/cancel`,
+    ]);
+    const initiateOptions = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(initiateOptions.method).toBe("POST");
+    expect(JSON.parse(String(initiateOptions.body))).toEqual(input);
+    expect(new Headers(initiateOptions.headers).get("Authorization")).toBe("Bearer test-token");
+    expect(new Headers(initiateOptions.headers).has("Idempotency-Key")).toBe(false);
   });
 });

@@ -1,0 +1,123 @@
+// @vitest-environment jsdom
+
+import type { AttachmentDto, AuthPrincipal, WorkRequestDto } from "@barrels/contracts";
+import { describe, expect, it } from "vitest";
+import { ApiError } from "../api";
+import {
+  canUploadReportForRequest,
+  declaredMimeTypeForFile,
+  requestAttachmentCapacity,
+  safeAttachmentError,
+  validateSelectedFile,
+} from "./attachment-upload-state";
+
+const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
+const reporterId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102";
+const principal: AuthPrincipal = {
+  displayName: "Synthetic Reporter",
+  locationIds: [locationId],
+  roles: ["STAFF"],
+  userId: reporterId,
+};
+const request: WorkRequestDto = {
+  code: "BR-TEST-001",
+  createdAt: "2026-08-23T00:00:00.000Z",
+  description: "Synthetic request",
+  expectedBenefit: "Synthetic benefit",
+  id: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+  kind: "SUGGESTION",
+  locationId,
+  reporterId,
+  status: "SUBMITTED",
+  title: "Synthetic",
+  updatedAt: "2026-08-23T00:00:00.000Z",
+};
+
+describe("request REPORT upload policy", () => {
+  it("requires reporter identity, location scope, writable status, and non-Inbox view", () => {
+    expect(canUploadReportForRequest(principal, request, false)).toBe(true);
+    expect(
+      canUploadReportForRequest({ ...principal, userId: crypto.randomUUID() }, request, false),
+    ).toBe(false);
+    expect(canUploadReportForRequest({ ...principal, locationIds: [] }, request, false)).toBe(
+      false,
+    );
+    expect(canUploadReportForRequest(principal, { ...request, status: "CLOSED" }, false)).toBe(
+      false,
+    );
+    expect(canUploadReportForRequest(principal, { ...request, status: "CANCELLED" }, false)).toBe(
+      false,
+    );
+    expect(canUploadReportForRequest(principal, request, true)).toBe(false);
+  });
+
+  it("accepts HEIC with empty or octet-stream MIME by extension", () => {
+    const emptyMime = new File(["heic"], "photo.HEIC");
+    const octetMime = new File(["heif"], "photo.heif", { type: "application/octet-stream" });
+    expect(validateSelectedFile(emptyMime)).toBeUndefined();
+    expect(validateSelectedFile(octetMime)).toBeUndefined();
+    expect(declaredMimeTypeForFile(emptyMime)).toBe("image/heic");
+    expect(declaredMimeTypeForFile(octetMime)).toBe("image/heif");
+  });
+
+  it("rejects empty, oversized, and unsupported apparent files locally", () => {
+    expect(validateSelectedFile(new File([], "empty.jpg", { type: "image/jpeg" }))?.code).toBe(
+      "EMPTY_FILE",
+    );
+    expect(
+      validateSelectedFile(
+        new File([new Uint8Array(10_485_761)], "large.jpg", { type: "image/jpeg" }),
+      )?.code,
+    ).toBe("FILE_TOO_LARGE");
+    expect(validateSelectedFile(new File(["x"], "note.txt", { type: "text/plain" }))?.code).toBe(
+      "UNSUPPORTED_FILE",
+    );
+  });
+
+  it("deduplicates active server rows from local items while preserving stale-list safety", () => {
+    const server = {
+      createdAt: request.createdAt,
+      declaredMimeType: "image/jpeg",
+      declaredSizeBytes: 1,
+      id: crypto.randomUUID(),
+      role: "REPORT",
+      status: "INITIATED",
+      updatedAt: request.updatedAt,
+      uploadedByUserId: reporterId,
+      workRequestId: request.id,
+    } satisfies AttachmentDto;
+    const file = new File(["x"], "one.jpg", { type: "image/jpeg" });
+    const local = {
+      attachmentId: server.id,
+      clientItemId: crypto.randomUUID(),
+      declaredMimeType: "image/jpeg",
+      file,
+      idempotencyKey: crypto.randomUUID(),
+      resumeMode: "FINALIZE_FIRST",
+      state: "INITIATED",
+    } as const;
+    expect(requestAttachmentCapacity([server], [local])).toBe(9);
+    expect(requestAttachmentCapacity([], [local])).toBe(9);
+  });
+});
+
+describe("safe attachment error UX", () => {
+  it.each([
+    "attachments_unavailable",
+    "attachment_limit_reached",
+    "attachment_idempotency_conflict",
+    "attachment_transition_conflict",
+    "staging_object_missing",
+    "invalid_staging_object",
+    "attachment_too_large",
+    "attachment_storage_unavailable",
+    "target_not_found",
+    "attachment_not_found",
+  ])("maps %s without raw provider details", (stableCode) => {
+    const message = safeAttachmentError(
+      new ApiError("provider-sensitive-message", 409, stableCode),
+    );
+    expect(message).not.toContain("provider-sensitive-message");
+    expect(message.length).toBeGreaterThan(0);
+  });
+});

@@ -2,12 +2,13 @@ import type {
   AdminCreateUserInput,
   AdminUpdateUserInput,
   AdminUserDto,
-  AttachmentDto,
   AssignmentDecisionInput,
+  AttachmentDto,
   AuthPrincipal,
   CreateWorkRequestInput,
   DirectAssignmentInput,
   DirectoryUserDto,
+  InitiateAttachmentResponseDto,
   LoginInput,
   LoginResult,
   ManagerNotificationDto,
@@ -17,9 +18,10 @@ import type {
   PushSubscriptionInput,
   PushSubscriptionResultDto,
   PushSubscriptionStatusDto,
+  RequestAttachmentInitiationInput,
   SignedDownloadResponseDto,
-  TaskDto,
   TaskAdminClosureInput,
+  TaskDto,
   TaskReassignmentInput,
   TaskSummaryDto,
   TaskTransitionInput,
@@ -175,6 +177,31 @@ export function listRequestAttachments(
   requestId: string,
 ): Promise<AttachmentDto[]> {
   return request<AttachmentDto[]>(`/attachments/requests/${requestId}`, authorized(token));
+}
+
+export function initiateRequestAttachment(
+  token: string,
+  requestId: string,
+  input: RequestAttachmentInitiationInput,
+): Promise<InitiateAttachmentResponseDto> {
+  return request<InitiateAttachmentResponseDto>(
+    `/attachments/requests/${requestId}/initiate`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function finalizeAttachment(token: string, attachmentId: string): Promise<AttachmentDto> {
+  return request<AttachmentDto>(
+    `/attachments/${attachmentId}/finalize`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
+export function cancelAttachment(token: string, attachmentId: string): Promise<AttachmentDto> {
+  return request<AttachmentDto>(
+    `/attachments/${attachmentId}/cancel`,
+    authorized(token, { method: "POST" }),
+  );
 }
 
 export function listTaskAttachments(token: string, taskId: string): Promise<AttachmentDto[]> {

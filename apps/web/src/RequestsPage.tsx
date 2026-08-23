@@ -8,7 +8,6 @@ import type {
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import {
   assignRequest,
   decideAssignment,
@@ -19,6 +18,8 @@ import {
   markManagerNotificationRead,
   verifyTaskResolution,
 } from "./api";
+import { AttachmentPanel } from "./attachments/AttachmentPanel";
+import { canUploadReportForRequest } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 
 const kindLabels: Record<WorkRequestKind, string> = {
@@ -578,7 +579,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
               <time>{new Date(item.createdAt).toLocaleString("ro-RO")}</time>
             </div>
             {auth.token ? (
-              <AttachmentPanel targetId={item.id} targetType="request" token={auth.token} />
+              <AttachmentPanel
+                allowRequestUpload={Boolean(
+                  auth.principal && canUploadReportForRequest(auth.principal, item, inbox),
+                )}
+                targetId={item.id}
+                targetType="request"
+                token={auth.token}
+              />
             ) : null}
             {inbox && auth.token ? (
               <AssignmentActions

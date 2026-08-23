@@ -2,6 +2,7 @@ import type { AttachmentDto } from "@barrels/contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listRequestAttachments, listTaskAttachments } from "../api";
 import { AttachmentGallery } from "./AttachmentGallery";
+import { AttachmentUploader } from "./AttachmentUploader";
 import {
   disableAttachmentFeatureIfUnavailable,
   getAttachmentFeatureAvailability,
@@ -17,6 +18,7 @@ import {
 import { hasPendingAttachments } from "./attachment-ui-policy";
 
 interface AttachmentPanelProps {
+  allowRequestUpload?: boolean;
   groupByRole?: boolean;
   targetId: string;
   targetType: "request" | "task";
@@ -24,6 +26,7 @@ interface AttachmentPanelProps {
 }
 
 export function AttachmentPanel({
+  allowRequestUpload = false,
   groupByRole = false,
   targetId,
   targetType,
@@ -176,27 +179,44 @@ export function AttachmentPanel({
     autoRefreshController.syncPolling();
   }, [autoRefreshController, pollingLifecycleKey]);
 
-  if (availability === "disabled") return null;
+  if (availability === "disabled" && (!allowRequestUpload || targetType !== "request")) return null;
 
   return (
     <section className="attachment-panel">
-      <button
-        aria-expanded={expanded}
-        className="secondary compact attachment-toggle"
-        onClick={() => {
-          const nextExpanded = !lifecycleSnapshotRef.current.expanded;
-          lifecycleSnapshotRef.current.expanded = nextExpanded;
-          if (!nextExpanded) {
-            requestFence.invalidate();
-            setLoading(false);
-          }
-          setExpanded(nextExpanded);
-        }}
-        type="button"
-      >
-        Fotografii{loaded ? ` (${attachments.length})` : ""}
-      </button>
-      {expanded ? (
+      {availability === "disabled" ? (
+        <p className="muted" role="status">
+          Fotografiile nu sunt disponibile momentan.
+        </p>
+      ) : (
+        <button
+          aria-expanded={expanded}
+          className="secondary compact attachment-toggle"
+          onClick={() => {
+            const nextExpanded = !lifecycleSnapshotRef.current.expanded;
+            lifecycleSnapshotRef.current.expanded = nextExpanded;
+            if (!nextExpanded) {
+              requestFence.invalidate();
+              setLoading(false);
+            } else if (loaded) {
+              void load();
+            }
+            setExpanded(nextExpanded);
+          }}
+          type="button"
+        >
+          Fotografii{loaded ? ` (${attachments.length})` : ""}
+        </button>
+      )}
+      {allowRequestUpload && targetType === "request" ? (
+        <AttachmentUploader
+          attachments={attachments}
+          refreshAttachments={load}
+          requestId={targetId}
+          token={token}
+          visible={availability === "enabled" && expanded && loaded}
+        />
+      ) : null}
+      {availability !== "disabled" && expanded ? (
         <div className="attachment-panel-content">
           {loading && !loaded ? <p aria-live="polite">Se încarcă fotografiile…</p> : null}
           {error ? (

@@ -609,6 +609,92 @@ textarea:focus {
   margin: 0;
   color: #8a2419;
 }
+.attachment-uploader,
+.attachment-upload-copy {
+  display: grid;
+  gap: 10px;
+}
+.attachment-uploader {
+  border-radius: 14px;
+  padding: 12px;
+  background: #f3eee4;
+}
+.attachment-picker-actions,
+.attachment-upload-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.attachment-file-action {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.attachment-file-action.disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.attachment-file-action input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  clip-path: inset(50%);
+}
+.attachment-capacity {
+  color: #657069;
+  font-size: 0.76rem;
+}
+.attachment-upload-list {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.attachment-upload-item {
+  display: grid;
+  grid-template-columns: 88px minmax(0, 1fr);
+  gap: 10px;
+  border: 1px solid #ddd5c9;
+  border-radius: 12px;
+  padding: 10px;
+  background: #fffdf8;
+}
+.attachment-upload-item img,
+.attachment-heic-placeholder {
+  width: 88px;
+  height: 88px;
+  border-radius: 9px;
+  object-fit: cover;
+  background: #e8e2d8;
+}
+.attachment-heic-placeholder {
+  display: grid;
+  place-items: center;
+  padding: 7px;
+  color: #59655f;
+  text-align: center;
+  font-size: 0.7rem;
+  font-weight: 700;
+}
+.attachment-upload-copy span,
+.attachment-upload-copy small {
+  color: #657069;
+  font-size: 0.76rem;
+}
+.attachment-upload-copy progress {
+  width: 100%;
+  accent-color: #2f7d4b;
+}
+.attachment-upload-actions .compact {
+  min-height: 44px;
+}
 .attachment-polling-stopped span {
   color: #657069;
   font-size: 0.82rem;
@@ -1078,5 +1164,16 @@ textarea:focus {
   .section-heading {
     align-items: flex-start;
     flex-direction: column;
+  }
+  .attachment-upload-item {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+  .attachment-upload-item img,
+  .attachment-heic-placeholder {
+    width: 72px;
+    height: 72px;
+  }
+  .attachment-picker-actions > .attachment-file-action {
+    width: 100%;
   }
 }
