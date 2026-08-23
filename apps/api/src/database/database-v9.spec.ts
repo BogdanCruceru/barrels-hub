@@ -36,7 +36,9 @@ interface AttachmentInput {
   id?: string;
   purpose?: string | null;
   role: "PROGRESS" | "REPORT" | "RESOLUTION";
+  taskId?: string | null;
   target: "request" | "task";
+  workRequestId?: string | null;
 }
 
 interface AttachmentSemanticRow extends QueryResultRow {
@@ -53,6 +55,11 @@ interface AttachmentSemanticRow extends QueryResultRow {
 interface MigrationRow extends QueryResultRow {
   applied_at: Date | string;
   version: number;
+}
+
+interface LegacyAttachmentSnapshotRow extends QueryResultRow {
+  attachment_role: "PROGRESS" | "REPORT" | "RESOLUTION";
+  id: string;
 }
 
 const postgresTestUrl = process.env.BH103_V9_POSTGRES_URL;
@@ -133,8 +140,16 @@ async function insertAttachment(
              'v9 synthetic', 'INITIATED', $10, $10)`,
     [
       id,
-      input.target === "request" ? entities.requestId : null,
-      input.target === "task" ? entities.taskId : null,
+      input.workRequestId === undefined
+        ? input.target === "request"
+          ? entities.requestId
+          : null
+        : input.workRequestId,
+      input.taskId === undefined
+        ? input.target === "task"
+          ? entities.taskId
+          : null
+        : input.taskId,
       entities.userId,
       randomUUID(),
       `quarantine/${id}/raw`,
@@ -174,6 +189,25 @@ async function insertLegacyAttachment(
     ],
   );
   return id;
+}
+
+async function legacyAttachmentSnapshots(
+  database: DatabaseService,
+  ids: readonly string[],
+): Promise<LegacyAttachmentSnapshotRow[]> {
+  const result = await database.query<LegacyAttachmentSnapshotRow>(
+    `SELECT id, work_request_id, task_id, uploaded_by_user_id, idempotency_key,
+            staging_object_key, object_key, declared_mime_type, declared_size_bytes,
+            detected_mime_type, normalized_mime_type, size_bytes, normalized_size_bytes,
+            width, height, sha256, attachment_role, caption, status, failure_code,
+            processing_attempt_count, created_at, updated_at, uploaded_at,
+            processing_started_at, available_at, rejected_at, cancelled_at
+     FROM attachments
+     WHERE id = ANY($1::uuid[])
+     ORDER BY id`,
+    [ids],
+  );
+  return result.rows;
 }
 
 async function ledger(database: DatabaseService): Promise<number[]> {
@@ -556,6 +590,33 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
         insertAttachment(database, entities, {
           blockageStartedAt: blockedAt,
           purpose: "BLOCKAGE_EVIDENCE",
+          role: "PROGRESS",
+          target: "request",
+        }),
+      ).rejects.toThrow();
+      await expect(
+        insertAttachment(database, entities, {
+          blockageStartedAt: blockedAt,
+          purpose: "BLOCKAGE_EVIDENCE",
+          role: "PROGRESS",
+          target: "task",
+          taskId: null,
+          workRequestId: null,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        insertAttachment(database, entities, {
+          blockageStartedAt: blockedAt,
+          purpose: "BLOCKAGE_EVIDENCE",
+          role: "PROGRESS",
+          target: "task",
+          workRequestId: entities.requestId,
+        }),
+      ).rejects.toThrow();
+      await expect(
+        insertAttachment(database, entities, {
+          blockageStartedAt: blockedAt,
+          purpose: "BLOCKAGE_EVIDENCE",
           role: "REPORT",
           target: "request",
         }),
@@ -606,6 +667,8 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
           insertLegacyAttachment(database, entities, role),
         ),
       );
+      const legacyBefore = await legacyAttachmentSnapshots(database, ids);
+      expect(legacyBefore).toHaveLength(3);
       const defaultsBefore = await database.query<{ definition: string }>(
         `SELECT pg_get_userbyid(defaclrole) || ':' || defaclobjtype::text || ':' || coalesce(defaclacl::text, '')
            AS definition
@@ -617,17 +680,25 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
       database = postgresDatabase(databaseUrl);
       await database.onModuleInit();
       expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
-      const rows = await database.query<AttachmentSemanticRow>(
+      const legacyAfter = await legacyAttachmentSnapshots(database, ids);
+      expect(legacyAfter).toHaveLength(3);
+      for (const role of ["REPORT", "PROGRESS", "RESOLUTION"] as const) {
+        expect(legacyAfter.find((row) => row.attachment_role === role)).toEqual(
+          legacyBefore.find((row) => row.attachment_role === role),
+        );
+      }
+      const v9Columns = await database.query<AttachmentSemanticRow>(
         `SELECT id, work_request_id, task_id, attachment_role, attachment_purpose,
                 blockage_started_at, caption, status
-         FROM attachments WHERE id = ANY($1::uuid[])`,
+         FROM attachments
+         WHERE id = ANY($1::uuid[])
+         ORDER BY id`,
         [ids],
       );
-      expect(rows.rows).toHaveLength(3);
-      for (const row of rows.rows) {
+      expect(v9Columns.rows).toHaveLength(3);
+      for (const row of v9Columns.rows) {
         expect(row.attachment_purpose).toBeNull();
         expect(row.blockage_started_at).toBeNull();
-        expect(row.caption).toBe("legacy synthetic");
       }
       const defaultsAfter = await database.query<{ definition: string }>(
         `SELECT pg_get_userbyid(defaclrole) || ':' || defaclobjtype::text || ':' || coalesce(defaclacl::text, '')
