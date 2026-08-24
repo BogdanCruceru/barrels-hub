@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   cancelAttachment,
+  decideRequestReview,
   finalizeAttachment,
   getAttachmentDownload,
   getTaskSourceReportAttachmentDownload,
@@ -154,6 +155,42 @@ describe("request review API", () => {
     const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(options).toMatchObject({ method: "POST" });
     expect(options.body).toBeUndefined();
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
+    expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("test-token");
+  });
+
+  it("posts a typed final review decision without exposing authorization in the URL", async () => {
+    const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
+    const response = {
+      code: "BH-2026-0001",
+      createdAt: "2026-08-24T00:00:00.000Z",
+      description: "Synthetic approval",
+      id: requestId,
+      kind: "APPROVAL_REQUEST",
+      locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+      reporterId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      requestedDecision: "Synthetic decision",
+      status: "APPROVED",
+      title: "Synthetic approval",
+      updatedAt: "2026-08-24T00:01:00.000Z",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(response), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      decideRequestReview("test-token", requestId, { action: "APPROVE" }),
+    ).resolves.toEqual(response);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `http://localhost:3000/api/v1/requests/${requestId}/review-decision`,
+    );
+    const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(options).toMatchObject({ method: "POST" });
+    expect(JSON.parse(String(options.body))).toEqual({ action: "APPROVE" });
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
     expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("test-token");
   });

@@ -2,6 +2,7 @@ import type {
   AuthPrincipal,
   DirectoryUserDto,
   ManagerNotificationDto,
+  ReviewDecisionInput,
   TaskSummaryDto,
   WorkRequestDto,
   WorkRequestKind,
@@ -12,6 +13,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   assignRequest,
   decideAssignment,
+  decideRequestReview,
   getTaskSummary,
   listAssignableUsers,
   listInbox,
@@ -51,6 +53,40 @@ const statusLabels: Record<WorkRequestStatus, string> = {
   VERIFIED: "Verificată",
   WAITING: "În așteptare",
 };
+
+type RequestStatusTone = "negative" | "neutral" | "positive" | "review";
+
+function requestStatusTone(status: WorkRequestStatus): RequestStatusTone {
+  if (status === "IN_REVIEW") return "review";
+  if (
+    status === "ACCEPTED" ||
+    status === "APPROVED" ||
+    status === "CLOSED" ||
+    status === "IMPLEMENTED" ||
+    status === "RESOLVED" ||
+    status === "VERIFIED"
+  ) {
+    return "positive";
+  }
+  if (status === "CANCELLED" || status === "REJECTED") return "negative";
+  return "neutral";
+}
+
+const reviewManagerRoles = new Set([
+  "EXECUTIVE_MANAGER",
+  "DIVISION_MANAGER",
+  "LOCATION_MANAGER",
+  "DEPARTMENT_MANAGER",
+]);
+
+function canDecideReview(principal: AuthPrincipal, item: WorkRequestDto): boolean {
+  return (
+    item.status === "IN_REVIEW" &&
+    (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION") &&
+    principal.locationIds.includes(item.locationId) &&
+    principal.roles.some((role) => reviewManagerRoles.has(role))
+  );
+}
 
 function awaitsInitialReview(item: WorkRequestDto): boolean {
   return (
@@ -596,9 +632,56 @@ function ReviewTakeoverAction({
   );
 }
 
+function ReviewDecisionActions({
+  item,
+  onUpdated,
+  token,
+}: {
+  item: WorkRequestDto;
+  onUpdated(item: WorkRequestDto): void;
+  token: string;
+}): React.JSX.Element {
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function decide(action: ReviewDecisionInput["action"]): Promise<void> {
+    setPending(true);
+    setError("");
+    try {
+      onUpdated(await decideRequestReview(token, item.id, { action }));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="assignment-panel review-decision-actions">
+      <button
+        className="primary compact"
+        disabled={pending}
+        onClick={() => void decide(item.kind === "APPROVAL_REQUEST" ? "APPROVE" : "ACCEPT")}
+        type="button"
+      >
+        {item.kind === "APPROVAL_REQUEST" ? "Aprobă" : "Acceptă"}
+      </button>
+      <button
+        className="danger compact"
+        disabled={pending}
+        onClick={() => void decide("REJECT")}
+        type="button"
+      >
+        Respinge
+      </button>
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
 export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.Element {
   const auth = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<WorkRequestDto[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -621,8 +704,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   }, [auth.token, inbox, refreshKey]);
 
   useEffect(() => {
-    if (!inbox && focusedRequestId) setExpandedRequestId(focusedRequestId);
-  }, [focusedRequestId, inbox]);
+    if (inbox || loading || !focusedRequestId) return;
+    const card = document.getElementById(`request-${focusedRequestId}`);
+    if (!card) return;
+    if (typeof card.scrollIntoView === "function") {
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    card.focus({ preventScroll: true });
+  }, [focusedRequestId, inbox, loading]);
 
   useEffect(() => {
     if (!auth.token || !inbox) return;
@@ -660,12 +749,18 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       <div className="request-list">
         {items.map((item) => {
           const canExpand = !inbox && hasReviewDetails(item);
-          const expanded = canExpand && expandedRequestId === item.id;
+          const expanded =
+            canExpand && (expandedRequestId === item.id || focusedRequestId === item.id);
           const showDetails = !canExpand || expanded;
           const detailsId = `request-details-${item.id}`;
 
           return (
-            <article className="request-card" id={`request-${item.id}`} key={item.id}>
+            <article
+              className="request-card"
+              id={`request-${item.id}`}
+              key={item.id}
+              tabIndex={-1}
+            >
               <div className="request-meta">
                 <span>{kindLabels[item.kind]}</span>
                 <span>{item.code}</span>
@@ -676,7 +771,18 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   aria-controls={detailsId}
                   aria-expanded={expanded}
                   className="secondary compact"
-                  onClick={() => setExpandedRequestId(expanded ? null : item.id)}
+                  onClick={() => {
+                    if (expanded) {
+                      setExpandedRequestId(null);
+                      if (focusedRequestId === item.id) {
+                        const next = new URLSearchParams(searchParams);
+                        next.delete("requestId");
+                        setSearchParams(next, { replace: true });
+                      }
+                    } else {
+                      setExpandedRequestId(item.id);
+                    }
+                  }}
                   type="button"
                 >
                   {expanded ? "Închide" : "Deschide"}
@@ -712,7 +818,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                 </div>
               ) : null}
               <div className="request-footer">
-                <strong>
+                <strong className={`request-status ${requestStatusTone(item.status)}`}>
                   {item.administrativeClosureReason
                     ? "Închis administrativ"
                     : statusLabels[item.status]}
@@ -739,6 +845,22 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                     token={auth.token}
                   />
                 )
+              ) : null}
+              {!inbox &&
+              auth.token &&
+              auth.principal &&
+              canDecideReview(auth.principal, item) ? (
+                <ReviewDecisionActions
+                  item={item}
+                  onUpdated={(updated) =>
+                    setItems((current) =>
+                      current.map((candidate) =>
+                        candidate.id === updated.id ? updated : candidate,
+                      ),
+                    )
+                  }
+                  token={auth.token}
+                />
               ) : null}
             </article>
           );

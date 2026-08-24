@@ -18,6 +18,7 @@ import type {
   PushSubscriptionInput,
   PushSubscriptionResultDto,
   PushSubscriptionStatusDto,
+  ReviewDecisionInput,
   RequestAttachmentInitiationInput,
   SignedDownloadResponseDto,
   TaskAdminClosureInput,
@@ -354,6 +355,17 @@ export function takeRequestForReview(
   return request<WorkRequestDto>(
     `/requests/${requestId}/take-for-review`,
     authorized(token, { method: "POST" }),
+  );
+}
+
+export function decideRequestReview(
+  token: string,
+  requestId: string,
+  input: ReviewDecisionInput,
+): Promise<WorkRequestDto> {
+  return request<WorkRequestDto>(
+    `/requests/${requestId}/review-decision`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }
 

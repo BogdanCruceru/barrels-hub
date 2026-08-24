@@ -501,6 +501,26 @@ textarea:focus {
   color: #244536;
   background: #e2eee8;
 }
+.request-footer .request-status.review {
+  color: #7a3f00;
+  background: #fff0d6;
+}
+.request-footer .request-status.positive {
+  color: #244536;
+  background: #e2eee8;
+}
+.request-footer .request-status.negative {
+  color: #8f2f2f;
+  background: #fbe4e4;
+}
+.review-decision-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.review-decision-actions .error {
+  flex-basis: 100%;
+}
 .attachment-panel {
   display: grid;
   gap: 12px;

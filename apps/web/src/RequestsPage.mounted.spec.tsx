@@ -24,6 +24,7 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  decideRequestReview: vi.fn(),
   getMe: vi.fn(),
   getTaskSummary: vi.fn(),
   listAssignableUsers: vi.fn(),
@@ -36,6 +37,7 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  decideRequestReview: apiMocks.decideRequestReview,
   getMe: apiMocks.getMe,
   getTaskSummary: apiMocks.getTaskSummary,
   listAssignableUsers: apiMocks.listAssignableUsers,
@@ -252,6 +254,7 @@ describe("RequestsPage mounted attachment integration", () => {
       expect(mounted.container.textContent).toContain(submitted.title);
       expect(mounted.container.textContent).toContain("În analiză");
       expect(mounted.container.querySelector('button[aria-expanded="true"]')).not.toBeNull();
+      expect(document.activeElement?.id).toBe(`request-${requestId}`);
       expect(mounted.container.textContent).toContain(
         kind === "APPROVAL_REQUEST" ? "Decizia solicitată:" : "Beneficiul așteptat:",
       );
@@ -281,6 +284,9 @@ describe("RequestsPage mounted attachment integration", () => {
     await flushReact();
 
     expect(mounted.container.textContent).toContain("În analiză");
+    expect(mounted.container.querySelector(".request-status.review")?.textContent).toContain(
+      "În analiză",
+    );
     expect(mounted.container.textContent).not.toContain(detailLabel);
     const openButton = Array.from(mounted.container.querySelectorAll("button")).find(
       (button) => button.textContent?.trim() === "Deschide",
@@ -292,6 +298,10 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(openButton.getAttribute("aria-expanded")).toBe("true");
     expect(mounted.container.textContent).toContain(detailLabel);
     expect(mounted.container.textContent).toContain(detailValue);
+    expect(mounted.container.textContent).toContain(
+      kind === "APPROVAL_REQUEST" ? "Aprobă" : "Acceptă",
+    );
+    expect(mounted.container.textContent).toContain("Respinge");
   });
 
   it("opens the requested review card after refreshing Cereri", async () => {
@@ -308,8 +318,58 @@ describe("RequestsPage mounted attachment integration", () => {
     await flushReact();
 
     expect(mounted.container.querySelector('button[aria-expanded="true"]')).not.toBeNull();
+    expect(document.activeElement?.id).toBe(`request-${requestId}`);
     expect(mounted.container.textContent).toContain("Beneficiul așteptat:");
   });
+
+  it.each([
+    ["APPROVAL_REQUEST", "Aprobă", "APPROVE", "APPROVED", "Aprobată", "positive"],
+    ["APPROVAL_REQUEST", "Respinge", "REJECT", "REJECTED", "Respinsă", "negative"],
+    ["SUGGESTION", "Acceptă", "ACCEPT", "ACCEPTED", "Acceptată", "positive"],
+    ["SUGGESTION", "Respinge", "REJECT", "REJECTED", "Respinsă", "negative"],
+  ] as const)(
+    "updates an in-review %s after the %s action and keeps its card in Cereri",
+    async (kind, buttonLabel, action, status, statusLabel, tone) => {
+      const reviewItem: WorkRequestDto = {
+        ...request,
+        expectedBenefit: kind === "SUGGESTION" ? request.expectedBenefit : undefined,
+        kind,
+        requestedDecision: kind === "APPROVAL_REQUEST" ? "Decizie sintetică" : undefined,
+        status: "IN_REVIEW",
+      };
+      apiMocks.listRequests.mockResolvedValue([reviewItem]);
+      apiMocks.decideRequestReview.mockResolvedValue({ ...reviewItem, status });
+      const mounted = await mountReact(
+        createElement(
+          MemoryRouter,
+          { initialEntries: [`/requests?requestId=${requestId}`] },
+          createElement(AuthProvider, null, createElement(RequestsPage)),
+        ),
+      );
+      mountedRoots.push(mounted);
+      await flushReact();
+      await flushReact();
+
+      const actionButton = Array.from(mounted.container.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === buttonLabel,
+      );
+      if (!(actionButton instanceof HTMLButtonElement)) {
+        throw new Error(`${buttonLabel} button is missing.`);
+      }
+      await dispatchClick(actionButton);
+      await flushReact();
+
+      expect(apiMocks.decideRequestReview).toHaveBeenCalledWith("test-token", requestId, {
+        action,
+      });
+      expect(mounted.container.textContent).toContain(reviewItem.title);
+      expect(mounted.container.querySelector(`.request-status.${tone}`)?.textContent).toContain(
+        statusLabel,
+      );
+      expect(mounted.container.querySelector('button[aria-expanded="true"]')).not.toBeNull();
+      expect(mounted.container.textContent).not.toContain("Marchează ca implementată");
+    },
+  );
 
   it("renders submitted approvals and suggestions before operational task history", async () => {
     const approval: WorkRequestDto = {

@@ -337,6 +337,91 @@ describe("WorkRequestsService", () => {
     );
   });
 
+  it.each([
+    ["APPROVAL_REQUEST", "APPROVE", "APPROVED"],
+    ["APPROVAL_REQUEST", "REJECT", "REJECTED"],
+    ["SUGGESTION", "ACCEPT", "ACCEPTED"],
+    ["SUGGESTION", "REJECT", "REJECTED"],
+  ] as const)(
+    "decides an in-review %s with %s and keeps it in Cereri",
+    async (kind, action, expectedStatus) => {
+      const { audit, outbox, service } = createService();
+      const created = await service.create(
+        reviewRequestInput(kind, `Decizie ${kind} ${action}`),
+        `decision-${kind}-${action}`,
+        staff,
+      );
+      await service.takeForReview(created.id, locationManager);
+
+      const decided = await service.decideReview(created.id, { action }, locationManager);
+
+      expect(decided.status).toBe(expectedStatus);
+      expect((await service.list(staff)).find((item) => item.id === created.id)?.status).toBe(
+        expectedStatus,
+      );
+      expect((await audit.list()).filter((event) => event.action === "request.review_decided"))
+        .toMatchObject([
+          {
+            actorId: locationManager.userId,
+            metadata: { decision: expectedStatus, kind },
+            resourceId: created.id,
+          },
+        ]);
+      expect((await outbox.list()).filter((event) => event.type === "request.review_decided"))
+        .toMatchObject([{ aggregateId: created.id, payload: { decision: expectedStatus, kind } }]);
+    },
+  );
+
+  it("enforces review state, action, manager role, and location before a final decision", async () => {
+    const { service } = createService();
+    const approval = await service.create(
+      reviewRequestInput("APPROVAL_REQUEST", "Decizie protejată"),
+      "protected-decision",
+      staff,
+    );
+
+    await expect(
+      service.decideReview(approval.id, { action: "APPROVE" }, locationManager),
+    ).rejects.toThrow("Cererea nu mai este în analiză.");
+    await service.takeForReview(approval.id, locationManager);
+    await expect(service.decideReview(approval.id, { action: "ACCEPT" }, locationManager))
+      .rejects.toThrow("Cererea de aprobare poate fi aprobată sau respinsă.");
+    await expect(service.decideReview(approval.id, { action: "APPROVE" }, staff)).rejects.toThrow();
+    await expect(
+      service.decideReview(
+        approval.id,
+        { action: "APPROVE" },
+        { ...executive, locationIds: [restaurantNava] },
+      ),
+    ).rejects.toThrow();
+    expect((await service.get(approval.id, staff)).status).toBe("IN_REVIEW");
+  });
+
+  it("allows exactly one concurrent final review decision and audits only the winner", async () => {
+    const { audit, outbox, service } = createService();
+    const created = await service.create(
+      reviewRequestInput("SUGGESTION", "Decizie concurentă"),
+      "concurrent-decision",
+      staff,
+    );
+    await service.takeForReview(created.id, locationManager);
+
+    const results = await Promise.allSettled([
+      service.decideReview(created.id, { action: "ACCEPT" }, locationManager),
+      service.decideReview(created.id, { action: "REJECT" }, departmentManager),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect(["ACCEPTED", "REJECTED"]).toContain(
+      (await service.get(created.id, staff)).status,
+    );
+    expect((await audit.list()).filter((event) => event.action === "request.review_decided"))
+      .toHaveLength(1);
+    expect((await outbox.list()).filter((event) => event.type === "request.review_decided"))
+      .toHaveLength(1);
+  });
+
   it("requires Executive or Division Manager for a staff recommendation", async () => {
     const { service } = createService();
     const request = await service.create(problemInput("Ușă defectă"), "proposal", staff);

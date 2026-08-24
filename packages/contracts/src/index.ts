@@ -324,6 +324,11 @@ export const assignmentDecisionSchema = z.discriminatedUnion("action", [
 ]);
 export type AssignmentDecisionInput = z.infer<typeof assignmentDecisionSchema>;
 
+export const reviewDecisionSchema = z.object({
+  action: z.enum(["ACCEPT", "APPROVE", "REJECT"]),
+});
+export type ReviewDecisionInput = z.infer<typeof reviewDecisionSchema>;
+
 export interface DirectoryUserDto {
   displayName: string;
   id: string;

@@ -9,6 +9,8 @@ import {
   directAssignmentSchema,
   type ManagerNotificationDto,
   type ManagerNotificationSummaryDto,
+  type ReviewDecisionInput,
+  reviewDecisionSchema,
   type TaskDto,
   type TaskAdminClosureInput,
   type TaskReassignmentInput,
@@ -40,6 +42,7 @@ import {
   TaskReassignmentConflictError,
   TaskVerificationConflictError,
   WorkRequestReviewConflictError,
+  WorkRequestReviewDecisionConflictError,
   WorkRequestsRepository,
 } from "./work-requests.repository";
 
@@ -281,6 +284,83 @@ export class WorkRequestsService {
       aggregateId: saved.id,
       payload: { code: saved.code, kind: saved.kind, locationId: saved.locationId },
       type: "request.review_started",
+    });
+    return saved;
+  }
+
+  async decideReview(
+    id: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    const parsed = reviewDecisionSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const input: ReviewDecisionInput = parsed.data;
+    const request = await this.repository.findById(id);
+    if (!request) throw new NotFoundException("Cererea nu a fost găsită.");
+
+    this.authorization.assertCanReviewRequest(principal, request.locationId);
+    if (request.kind !== "APPROVAL_REQUEST" && request.kind !== "SUGGESTION") {
+      throw new ConflictException("Numai aprobările și sugestiile pot primi o decizie.");
+    }
+    if (request.status !== "IN_REVIEW") {
+      throw new ConflictException("Cererea nu mai este în analiză.");
+    }
+
+    let status: WorkRequestStatus;
+    if (request.kind === "APPROVAL_REQUEST") {
+      if (input.action === "ACCEPT") {
+        throw new BadRequestException("Cererea de aprobare poate fi aprobată sau respinsă.");
+      }
+      status = input.action === "APPROVE" ? "APPROVED" : "REJECTED";
+    } else {
+      if (input.action === "APPROVE") {
+        throw new BadRequestException("Sugestia poate fi acceptată sau respinsă.");
+      }
+      status = input.action === "ACCEPT" ? "ACCEPTED" : "REJECTED";
+    }
+
+    const updated: WorkRequestDto = {
+      ...request,
+      status,
+      updatedAt: new Date().toISOString(),
+    };
+    let saved: WorkRequestDto;
+    try {
+      saved = await this.repository.decideReview(updated, request.updatedAt);
+    } catch (error) {
+      if (error instanceof WorkRequestReviewDecisionConflictError) {
+        throw new ConflictException("Cererea nu mai este în analiză.");
+      }
+      throw error;
+    }
+
+    await this.audit.record({
+      action: "request.review_decided",
+      actorId: principal.userId,
+      metadata: {
+        code: saved.code,
+        decision: saved.status,
+        kind: saved.kind,
+        locationId: saved.locationId,
+      },
+      resourceId: saved.id,
+      resourceType: "work_request",
+    });
+    await this.outbox.append({
+      aggregateId: saved.id,
+      payload: {
+        code: saved.code,
+        decision: saved.status,
+        kind: saved.kind,
+        locationId: saved.locationId,
+      },
+      type: "request.review_decided",
     });
     return saved;
   }

@@ -10,6 +10,7 @@ export class TaskVerificationConflictError extends Error {}
 export class TaskReassignmentConflictError extends Error {}
 export class TaskAdminClosureConflictError extends Error {}
 export class WorkRequestReviewConflictError extends Error {}
+export class WorkRequestReviewDecisionConflictError extends Error {}
 
 interface PayloadRow<T> {
   payload: T;
@@ -155,6 +156,38 @@ export class WorkRequestsRepository {
       (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
     ) {
       throw new WorkRequestReviewConflictError();
+    }
+    this.requests.set(request.id, structuredClone(request));
+    return structuredClone(request);
+  }
+
+  async decideReview(
+    request: WorkRequestDto,
+    expectedUpdatedAt: string,
+  ): Promise<WorkRequestDto> {
+    if (this.database?.enabled) {
+      const result = await this.database.query<PayloadRow<WorkRequestDto>>(
+        `UPDATE work_requests
+         SET payload = $2::jsonb, updated_at = $3
+         WHERE id = $1
+           AND updated_at = $4
+           AND payload->>'status' = 'IN_REVIEW'
+           AND payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')
+         RETURNING payload`,
+        [request.id, JSON.stringify(request), request.updatedAt, expectedUpdatedAt],
+      );
+      const saved = result.rows[0]?.payload;
+      if (!saved) throw new WorkRequestReviewDecisionConflictError();
+      return saved;
+    }
+    const current = this.requests.get(request.id);
+    if (
+      !current ||
+      current.updatedAt !== expectedUpdatedAt ||
+      current.status !== "IN_REVIEW" ||
+      (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
+    ) {
+      throw new WorkRequestReviewDecisionConflictError();
     }
     this.requests.set(request.id, structuredClone(request));
     return structuredClone(request);

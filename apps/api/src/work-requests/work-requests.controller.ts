@@ -136,6 +136,15 @@ export class WorkRequestsController {
     return this.requests.takeForReview(id, principal);
   }
 
+  @Post(":id/review-decision")
+  decideReview(
+    @Param("id") id: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    return this.requests.decideReview(id, input, principal);
+  }
+
   @Get(":id")
   get(
     @Param("id") id: string,
