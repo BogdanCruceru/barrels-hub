@@ -206,8 +206,8 @@ describe("TasksPage mounted attachment integration", () => {
   });
 
   it.each([
-    ["ASSIGNED", true, false, false],
-    ["ACKNOWLEDGED", true, false, false],
+    ["ASSIGNED", false, false, false],
+    ["ACKNOWLEDGED", false, false, false],
     ["IN_PROGRESS", true, true, false],
     ["BLOCKED", true, false, true],
     ["RESOLVED", false, true, false],

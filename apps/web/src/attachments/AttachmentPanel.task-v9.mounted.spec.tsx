@@ -298,6 +298,7 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
     expect(empty.container.querySelector(".task-source-report-attachments")?.textContent).toContain(
       "Nu există fotografii.",
     );
+    expect(empty.container.textContent?.match(/Nu există fotografii\./g)).toHaveLength(1);
     await empty.unmount();
     mountedRoots.splice(mountedRoots.indexOf(empty), 1);
 

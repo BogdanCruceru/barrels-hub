@@ -429,7 +429,12 @@ export function AttachmentPanel({
               ) : null}
             </section>
           ) : null}
-          {loaded ? (
+          {loaded &&
+          !(
+            targetType === "task" &&
+            allowTaskSourceReportRead &&
+            attachments.length === 0
+          ) ? (
             <AttachmentGallery
               attachments={attachments}
               groupByRole={groupByRole && targetType !== "task"}

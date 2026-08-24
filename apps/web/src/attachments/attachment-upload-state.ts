@@ -159,8 +159,6 @@ export function canUploadReportForRequest(
 }
 
 const progressUploadStatuses = new Set<TaskDto["status"]>([
-  "ACKNOWLEDGED",
-  "ASSIGNED",
   "BLOCKED",
   "IN_PROGRESS",
 ]);

@@ -125,12 +125,14 @@ describe("task PROGRESS upload policy", () => {
     updatedAt: request.updatedAt,
   } satisfies TaskDto;
 
-  it.each(["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)(
+  it.each(["IN_PROGRESS", "BLOCKED"] as const)(
     "allows the current in-scope assignee for %s",
     (status) => expect(canUploadProgressForTask(principal, { ...task, status })).toBe(true),
   );
 
-  it("rejects managers, former assignees, cross-location users, and terminal states", () => {
+  it("rejects pre-work, unauthorized, and terminal states", () => {
+    expect(canUploadProgressForTask(principal, { ...task, status: "ASSIGNED" })).toBe(false);
+    expect(canUploadProgressForTask(principal, { ...task, status: "ACKNOWLEDGED" })).toBe(false);
     expect(
       canUploadProgressForTask(
         { ...principal, roles: ["EXECUTIVE_MANAGER"], userId: crypto.randomUUID() },
