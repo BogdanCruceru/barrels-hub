@@ -1,7 +1,7 @@
 import type { ManagerNotificationSummaryDto, TaskSummaryDto } from "@barrels/contracts";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { getManagerNotificationSummary, getTaskSummary } from "./api";
+import { getManagerNotificationSummary, getTaskSummary, listInbox } from "./api";
 import { useAuth } from "./auth";
 
 export function AppShell(): React.JSX.Element {
@@ -10,7 +10,11 @@ export function AppShell(): React.JSX.Element {
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
-  const inboxSignalCount = (taskSummary?.assigned ?? 0) + (notificationSummary?.unread ?? 0);
+  const [requestAttentionCount, setRequestAttentionCount] = useState(0);
+  const inboxSignalCount =
+    (taskSummary?.assigned ?? 0) +
+    (notificationSummary?.unread ?? 0) +
+    requestAttentionCount;
 
   useEffect(() => {
     if (!auth.token) return;
@@ -18,6 +22,17 @@ export function AppShell(): React.JSX.Element {
       void getTaskSummary(auth.token ?? "").then(setTaskSummary, () => undefined);
       void getManagerNotificationSummary(auth.token ?? "").then(
         setNotificationSummary,
+        () => undefined,
+      );
+      void listInbox(auth.token ?? "").then(
+        (requests) =>
+          setRequestAttentionCount(
+            requests.filter(
+              (request) =>
+                request.status === "SUBMITTED" &&
+                (request.kind === "APPROVAL_REQUEST" || request.kind === "SUGGESTION"),
+            ).length,
+          ),
         () => undefined,
       );
     };

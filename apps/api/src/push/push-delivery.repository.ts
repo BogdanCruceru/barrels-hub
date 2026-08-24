@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { RoleCode, TaskDto } from "@barrels/contracts";
+import type { RoleCode, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
@@ -14,6 +14,7 @@ import {
   type PushDeliveryContext,
   type PushRecipient,
   type StoredPushSubscription,
+  type StoredRequestSnapshot,
   type StoredTaskSnapshot,
 } from "./push-delivery.types";
 
@@ -34,6 +35,10 @@ interface TaskRow extends QueryResultRow {
   due_at: Date | string | null;
   payload: TaskDto;
   updated_at: Date | string;
+}
+
+interface RequestRow extends QueryResultRow {
+  payload: WorkRequestDto;
 }
 
 interface DeadlineTaskRow extends TaskRow {
@@ -137,6 +142,10 @@ export class PushDeliveryRepository {
        WHERE published_at IS NULL
          AND occurred_at > $1
          AND event_type = ANY($2::text[])
+         AND (
+           event_type <> 'request.created'
+           OR payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')
+         )
        ORDER BY occurred_at, id
        LIMIT $3`,
       [cutover.occurredAt, lifecyclePushEventTypes, limit],
@@ -158,6 +167,16 @@ export class PushDeliveryRepository {
       [taskId],
     );
     return result.rows[0] ? taskFromRow(result.rows[0]) : null;
+  }
+
+  async findRequest(requestId: string): Promise<StoredRequestSnapshot | null> {
+    const result = await this.database.query<RequestRow>(
+      `SELECT payload
+       FROM work_requests
+       WHERE id = $1`,
+      [requestId],
+    );
+    return result.rows[0] ? { request: result.rows[0].payload } : null;
   }
 
   async listActiveUsersForLocation(locationId: string): Promise<PushRecipient[]> {
@@ -198,7 +217,11 @@ export class PushDeliveryRepository {
        SET published_at = COALESCE(published_at, now())
        WHERE id = $1
          AND occurred_at > $2
-         AND event_type = ANY($3::text[])`,
+         AND event_type = ANY($3::text[])
+         AND (
+           event_type <> 'request.created'
+           OR payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')
+         )`,
       [eventId, cutover.occurredAt, lifecyclePushEventTypes],
     );
   }
@@ -359,8 +382,13 @@ export class PushDeliveryRepository {
     );
     if (ownership.rows[0]?.value !== true) return null;
 
-    const [task, userResult, subscriptionResult, databaseTimeResult] = await Promise.all([
-      this.findTask(claim.event.taskId),
+    const taskPromise =
+      "taskId" in claim.event ? this.findTask(claim.event.taskId) : Promise.resolve(null);
+    const requestPromise =
+      "requestId" in claim.event ? this.findRequest(claim.event.requestId) : Promise.resolve(null);
+    const [task, request, userResult, subscriptionResult, databaseTimeResult] = await Promise.all([
+      taskPromise,
+      requestPromise,
       this.database.query<UserRow>(
         "SELECT id, active, roles, location_ids FROM users WHERE id = $1",
         [claim.event.recipientUserId],
@@ -388,6 +416,7 @@ export class PushDeliveryRepository {
             roles: [...user.roles],
           }
         : null,
+      request,
       subscription: subscription ? subscriptionFromRow(subscription) : null,
       task,
     };

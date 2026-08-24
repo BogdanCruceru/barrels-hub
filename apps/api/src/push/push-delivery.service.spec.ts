@@ -1,4 +1,9 @@
-import type { TaskDto, TaskPushNotificationType, TaskPushPayload } from "@barrels/contracts";
+import type {
+  PushPayload,
+  TaskDto,
+  TaskPushNotificationType,
+  WorkRequestDto,
+} from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { AuthorizationService } from "../authorization/authorization.service";
 import type { PushDeliveryConfig } from "./push-delivery.config";
@@ -18,12 +23,14 @@ import type {
   PushProviderError,
   PushProviderResult,
   PushSender,
+  StoredRequestSnapshot,
   StoredPushSubscription,
   StoredTaskSnapshot,
 } from "./push-delivery.types";
 import type { PushRecipientResolver } from "./push-recipient-resolver";
 
 const taskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
+const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
 const eventId = "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec";
 const recipientId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106";
 const otherUserId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4107";
@@ -145,6 +152,7 @@ function validContext(type: TaskPushNotificationType): PushDeliveryContext {
       locationIds: [locationId],
       roles: type === "TASK_BLOCKED" ? ["EXECUTIVE_MANAGER"] : ["DIVISION_MANAGER"],
     },
+    request: null,
     subscription: {
       active: true,
       auth: "auth-key",
@@ -156,6 +164,71 @@ function validContext(type: TaskPushNotificationType): PushDeliveryContext {
     },
     subscriptionId: "subscription-id",
     task: { dueAt: task.dueAt, task, updatedAt: stateTime },
+  };
+}
+
+function requestSnapshot(
+  kind: "APPROVAL_REQUEST" | "SUGGESTION",
+  status: WorkRequestDto["status"] = "SUBMITTED",
+): StoredRequestSnapshot {
+  return {
+    request: {
+      code: "BH-001",
+      createdAt: stateTime,
+      description: "Synthetic request",
+      id: requestId,
+      kind,
+      locationId,
+      reporterId: otherUserId,
+      status,
+      title: "Synthetic request",
+      updatedAt: stateTime,
+      ...(kind === "APPROVAL_REQUEST"
+        ? { requestedDecision: "Approve synthetic request" }
+        : { expectedBenefit: "Synthetic benefit" }),
+    },
+  };
+}
+
+function requestSource(kind: "APPROVAL_REQUEST" | "SUGGESTION"): LifecycleOutboxEvent {
+  return {
+    aggregateId: requestId,
+    id: eventId,
+    occurredAt: stateTime,
+    payload: { kind, locationId },
+    type: "request.created",
+  };
+}
+
+function validRequestContext(
+  kind: "APPROVAL_REQUEST" | "SUGGESTION",
+): PushDeliveryContext {
+  const derived = derivePushPayload(requestSource(kind), recipientId);
+  if (!derived) throw new Error(`Cannot derive request payload for ${kind}.`);
+  return {
+    attemptCount: 1,
+    databaseNow,
+    deliveryId: "delivery-id",
+    event: derived.payload,
+    outboxEventId: eventId,
+    recipient: {
+      active: true,
+      id: recipientId,
+      locationIds: [locationId],
+      roles: ["LOCATION_MANAGER"],
+    },
+    request: requestSnapshot(kind),
+    subscription: {
+      active: true,
+      auth: "auth-key",
+      endpoint: "https://push.example/device",
+      expirationTime: null,
+      id: "subscription-id",
+      p256dh: "public-key",
+      userId: recipientId,
+    },
+    subscriptionId: "subscription-id",
+    task: null,
   };
 }
 
@@ -193,6 +266,7 @@ function deliveryHarness(
     cancelDelivery: vi.fn(async () => undefined),
     claimDeliveries: vi.fn(async (): Promise<ClaimedPushDelivery[]> => [claim]),
     ensureCutoverMarker: vi.fn(async () => ({ id: eventId, occurredAt: stateTime })),
+    findRequest: vi.fn(async (_requestId: string): Promise<StoredRequestSnapshot | null> => null),
     findTask: vi.fn(async (_taskId: string): Promise<StoredTaskSnapshot | null> => null),
     insertDerivedEvent: vi.fn(async () => undefined),
     listLifecycleEventsAfterCutover: vi.fn(async (): Promise<LifecycleOutboxEvent[]> => []),
@@ -212,7 +286,7 @@ function deliveryHarness(
     send: vi.fn(
       async (
         _subscription: StoredPushSubscription,
-        _payload: TaskPushPayload,
+        _payload: PushPayload,
         _ttlSeconds: number,
       ): Promise<PushProviderResult> => {
         if (typeof options.provider === "object") throw options.provider;
@@ -224,6 +298,7 @@ function deliveryHarness(
     resolve: vi.fn(
       async (_source: LifecycleOutboxEvent, _snapshot: StoredTaskSnapshot): Promise<string[]> => [],
     ),
+    resolveRequest: vi.fn(async (_snapshot: StoredRequestSnapshot): Promise<string[]> => []),
   };
   const service = new PushDeliveryService(
     new AuthorizationService(),
@@ -253,6 +328,30 @@ describe("generic push event derivation", () => {
     expect(parseDerivedPushPayload(derived?.payload)).toEqual(derived?.payload);
   });
 
+  it.each([
+    [
+      "APPROVAL_REQUEST",
+      "APPROVAL_REQUEST_SUBMITTED",
+      "push.request.approval_submitted",
+    ],
+    ["SUGGESTION", "SUGGESTION_SUBMITTED", "push.request.suggestion_submitted"],
+  ] as const)("derives %s request review Push", (kind, pushType, eventType) => {
+    const derived = derivePushPayload(requestSource(kind), recipientId);
+
+    expect(derived).toMatchObject({
+      eventType,
+      payload: {
+        recipientUserId: recipientId,
+        requestId,
+        sourceEventId: eventId,
+        type: pushType,
+        url: `/inbox?requestId=${requestId}`,
+        v: 1,
+      },
+    });
+    expect(parseDerivedPushPayload(derived?.payload)).toEqual(derived?.payload);
+  });
+
   it("rejects internal payload drift and unexpected fields", () => {
     const firstCase = sourceCases[0];
     if (!firstCase) throw new Error("Missing assignment test case.");
@@ -276,6 +375,36 @@ describe("push delivery revalidation", () => {
       expect(revalidationFailure(validContext(type), authorization)).toBeNull();
     },
   );
+
+  it.each(["APPROVAL_REQUEST", "SUGGESTION"] as const)(
+    "accepts an authorized %s while it remains SUBMITTED",
+    (kind) => {
+      expect(revalidationFailure(validRequestContext(kind), authorization)).toBeNull();
+    },
+  );
+
+  it("cancels the initial request Push after takeover", () => {
+    const context = validRequestContext("SUGGESTION");
+    context.request = requestSnapshot("SUGGESTION", "IN_REVIEW");
+
+    expect(revalidationFailure(context, authorization)).toBe(
+      "REQUEST_REVIEW_STATE_CHANGED",
+    );
+  });
+
+  it("cancels request Push for an unauthorized or cross-location recipient", () => {
+    const unauthorized = validRequestContext("APPROVAL_REQUEST");
+    unauthorized.recipient!.roles = ["STAFF"];
+    expect(revalidationFailure(unauthorized, authorization)).toBe(
+      "REQUEST_REVIEW_STATE_CHANGED",
+    );
+
+    const crossLocation = validRequestContext("APPROVAL_REQUEST");
+    crossLocation.recipient!.locationIds = ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a02"];
+    expect(revalidationFailure(crossLocation, authorization)).toBe(
+      "REQUEST_REVIEW_STATE_CHANGED",
+    );
+  });
 
   const stateDriftCases: Array<[TaskPushNotificationType, (context: PushDeliveryContext) => void]> =
     [
@@ -439,6 +568,80 @@ describe("PushDeliveryService orchestration", () => {
       id: eventId,
       occurredAt: stateTime,
     });
+  });
+
+  it.each(["APPROVAL_REQUEST", "SUGGESTION"] as const)(
+    "produces one derived event per authorized manager for SUBMITTED %s",
+    async (kind) => {
+      const harness = deliveryHarness();
+      const lifecycle = requestSource(kind);
+      harness.repository.listLifecycleEventsAfterCutover.mockResolvedValueOnce([lifecycle]);
+      harness.repository.findRequest.mockResolvedValueOnce(requestSnapshot(kind));
+      harness.recipients.resolveRequest.mockResolvedValueOnce([recipientId, recipientId]);
+      harness.repository.claimDeliveries.mockResolvedValueOnce([]);
+
+      await harness.service.runOnce();
+
+      expect(harness.recipients.resolveRequest).toHaveBeenCalledTimes(1);
+      expect(harness.repository.insertDerivedEvent).toHaveBeenCalledTimes(1);
+      expect(harness.repository.insertDerivedEvent).toHaveBeenCalledWith(
+        lifecycle,
+        recipientId,
+        kind === "APPROVAL_REQUEST"
+          ? "push.request.approval_submitted"
+          : "push.request.suggestion_submitted",
+        expect.objectContaining({
+          requestId,
+          type:
+            kind === "APPROVAL_REQUEST"
+              ? "APPROVAL_REQUEST_SUBMITTED"
+              : "SUGGESTION_SUBMITTED",
+        }),
+      );
+      expect(harness.repository.markLifecycleEventProcessed).toHaveBeenCalledWith(
+        lifecycle.id,
+        expect.any(Object),
+      );
+      expect(harness.recipients.resolve).not.toHaveBeenCalled();
+    },
+  );
+
+  it("publishes without producing Push when request was taken before processing", async () => {
+    const harness = deliveryHarness();
+    const lifecycle = requestSource("APPROVAL_REQUEST");
+    harness.repository.listLifecycleEventsAfterCutover.mockResolvedValueOnce([lifecycle]);
+    harness.repository.findRequest.mockResolvedValueOnce(
+      requestSnapshot("APPROVAL_REQUEST", "IN_REVIEW"),
+    );
+    harness.repository.claimDeliveries.mockResolvedValueOnce([]);
+
+    await harness.service.runOnce();
+
+    expect(harness.recipients.resolveRequest).not.toHaveBeenCalled();
+    expect(harness.repository.insertDerivedEvent).not.toHaveBeenCalled();
+    expect(harness.repository.markLifecycleEventProcessed).toHaveBeenCalledWith(
+      lifecycle.id,
+      expect.any(Object),
+    );
+  });
+
+  it("sends the privacy-safe request payload without changing task delivery", async () => {
+    const context = validRequestContext("SUGGESTION");
+    const harness = deliveryHarness({ context, provider: 201 });
+
+    await harness.service.runOnce();
+
+    expect(harness.sender.send).toHaveBeenCalledWith(
+      context.subscription,
+      {
+        eventId,
+        requestId,
+        type: "SUGGESTION_SUBMITTED",
+        url: `/inbox?requestId=${requestId}`,
+        v: 1,
+      },
+      300,
+    );
   });
 
   it("cancels stale deliveries before any provider call", async () => {

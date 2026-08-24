@@ -1,8 +1,8 @@
 import {
-  allowedTaskNotificationTarget,
-  parseTaskPushPayload,
-  taskNotificationOptions,
-  taskPushNotificationTitle,
+  allowedPushNotificationTarget,
+  parsePushPayload,
+  pushNotificationOptions,
+  pushNotificationTitle,
 } from "./push-payload";
 
 interface PrecacheEntry {
@@ -126,22 +126,22 @@ worker.addEventListener("message", ((event: WorkerMessageEvent) => {
 worker.addEventListener("push", ((event: WorkerPushEvent) => {
   let payload = null;
   try {
-    payload = parseTaskPushPayload(event.data?.json());
+    payload = parsePushPayload(event.data?.json());
   } catch {
     return;
   }
   if (!payload) return;
   event.waitUntil(
     worker.registration.showNotification(
-      taskPushNotificationTitle,
-      taskNotificationOptions(payload),
+      pushNotificationTitle(payload),
+      pushNotificationOptions(payload),
     ),
   );
 }) as never);
 
 worker.addEventListener("notificationclick", ((event: WorkerNotificationClickEvent) => {
   event.notification.close();
-  const target = allowedTaskNotificationTarget(
+  const target = allowedPushNotificationTarget(
     event.notification.data?.url,
     worker.location.origin,
   );

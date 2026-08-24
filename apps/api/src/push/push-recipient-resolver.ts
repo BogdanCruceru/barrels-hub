@@ -4,6 +4,7 @@ import { PushDeliveryRepository } from "./push-delivery.repository";
 import type {
   LifecycleOutboxEvent,
   PushRecipient,
+  StoredRequestSnapshot,
   StoredTaskSnapshot,
 } from "./push-delivery.types";
 
@@ -51,6 +52,25 @@ export class PushRecipientResolver {
 
     return managers
       .filter((manager) => this.canVerifyResolution(manager, snapshot))
+      .map((manager) => manager.id);
+  }
+
+  async resolveRequest(snapshot: StoredRequestSnapshot): Promise<string[]> {
+    const { request } = snapshot;
+    const managers = await this.repository.listActiveUsersForLocation(request.locationId);
+    return managers
+      .filter((manager) => {
+        if (!manager.active) return false;
+        return this.authorization.canReviewRequest(
+          {
+            displayName: "Push recipient",
+            locationIds: manager.locationIds,
+            roles: manager.roles,
+            userId: manager.id,
+          },
+          request.locationId,
+        );
+      })
       .map((manager) => manager.id);
   }
 

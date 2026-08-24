@@ -1,4 +1,4 @@
-import type { TaskPushPayload } from "@barrels/contracts";
+import type { PushPayload } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import webPush from "web-push";
@@ -34,7 +34,7 @@ export class WebPushSender implements PushSender {
 
   async send(
     subscription: StoredPushSubscription,
-    payload: TaskPushPayload,
+    payload: PushPayload,
     ttlSeconds: number,
   ): Promise<PushProviderResult> {
     const details = this.vapidDetails();

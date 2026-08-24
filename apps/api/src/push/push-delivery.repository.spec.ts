@@ -72,7 +72,9 @@ describe("PushDeliveryRepository", () => {
     expect(sql).toContain("published_at IS NULL");
     expect(sql).toContain("occurred_at > $1");
     expect(sql).toContain("event_type = ANY($2::text[])");
+    expect(sql).toContain("payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')");
     expect(query.mock.calls[0]?.[1]?.[0]).toBe(cutover.occurredAt);
+    expect(query.mock.calls[0]?.[1]?.[1]).toContain("request.created");
   });
 
   it("ignores all 86 historical lifecycle rows before cutover in a real local query", async () => {
@@ -197,6 +199,64 @@ describe("PushDeliveryRepository", () => {
       "ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL DO NOTHING",
     );
   });
+
+  it("does not duplicate a request Push event when the producer retries", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "barrels-request-push-dedup-"));
+    const pglite = new PGlite(dataDir);
+    try {
+      await pglite.waitReady;
+      await pglite.exec(`
+        CREATE TABLE outbox_events (
+          id uuid PRIMARY KEY,
+          aggregate_id uuid NOT NULL,
+          event_type text NOT NULL,
+          occurred_at timestamptz NOT NULL,
+          payload jsonb NOT NULL,
+          published_at timestamptz NULL,
+          deduplication_key text NULL
+        );
+        CREATE UNIQUE INDEX outbox_events_deduplication_key_unique
+          ON outbox_events (deduplication_key)
+          WHERE deduplication_key IS NOT NULL;
+      `);
+      const database = {
+        enabled: true,
+        query: (text: string, values: readonly unknown[] = []) =>
+          pglite.query(text, [...values] as never[]) as never,
+      } as unknown as DatabaseService;
+      const repository = new PushDeliveryRepository(database);
+      const source = {
+        aggregateId: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+        id: "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec",
+        occurredAt: "2026-08-17T10:00:01.000Z",
+        payload: { kind: "SUGGESTION", locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01" },
+        type: "request.created" as const,
+      };
+      const recipientId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106";
+      const payload = { v: 1 } as unknown as DerivedPushEventPayload;
+
+      await repository.insertDerivedEvent(
+        source,
+        recipientId,
+        "push.request.suggestion_submitted",
+        payload,
+      );
+      await repository.insertDerivedEvent(
+        source,
+        recipientId,
+        "push.request.suggestion_submitted",
+        payload,
+      );
+
+      const result = await pglite.query<{ count: number }>(
+        "SELECT count(*)::int AS count FROM outbox_events",
+      );
+      expect(result.rows[0]?.count).toBe(1);
+    } finally {
+      await pglite.close();
+      rmSync(dataDir, { force: true, recursive: true });
+    }
+  }, 30_000);
 
   it("reconstructs dueAt only from tasks.due_at and never from payload", async () => {
     const taskPayload = {

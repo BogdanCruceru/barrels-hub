@@ -5,6 +5,7 @@ import type { PushDeliveryRepository } from "./push-delivery.repository";
 import type {
   LifecycleOutboxEvent,
   PushRecipient,
+  StoredRequestSnapshot,
   StoredTaskSnapshot,
 } from "./push-delivery.types";
 import { PushRecipientResolver } from "./push-recipient-resolver";
@@ -50,6 +51,24 @@ function recipient(id: string, roles: RoleCode[], locations = [locationId]): Pus
   return { active: true, id, locationIds: locations, roles };
 }
 
+function requestSnapshot(): StoredRequestSnapshot {
+  return {
+    request: {
+      code: "BH-001",
+      createdAt: "2026-08-17T09:00:00.000Z",
+      description: "Synthetic suggestion",
+      expectedBenefit: "Synthetic benefit",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+      kind: "SUGGESTION",
+      locationId,
+      reporterId: assigneeId,
+      status: "SUBMITTED",
+      title: "Synthetic suggestion",
+      updatedAt: "2026-08-17T09:00:00.000Z",
+    },
+  };
+}
+
 function createResolver(managers: PushRecipient[] = []) {
   const repository = {
     listActiveUsersForLocation: vi.fn(async () => managers),
@@ -61,6 +80,31 @@ function createResolver(managers: PushRecipient[] = []) {
 }
 
 describe("PushRecipientResolver", () => {
+  it("routes request review alerts only to active authorized managers in location scope", async () => {
+    const expectedIds = [
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104",
+    ];
+    const { resolver } = createResolver([
+      recipient(expectedIds[0]!, ["EXECUTIVE_MANAGER"]),
+      recipient(expectedIds[1]!, ["DIVISION_MANAGER"]),
+      recipient(expectedIds[2]!, ["LOCATION_MANAGER"]),
+      recipient(expectedIds[3]!, ["DEPARTMENT_MANAGER"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4110", ["STAFF"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4111", ["EXECUTIVE_MANAGER"], [
+        otherLocationId,
+      ]),
+      {
+        ...recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4112", ["DIVISION_MANAGER"]),
+        active: false,
+      },
+    ]);
+
+    await expect(resolver.resolveRequest(requestSnapshot())).resolves.toEqual(expectedIds);
+  });
+
   it.each([
     ["task.assigned", { assigneeId }, assigneeId],
     ["task.deadline_overdue", { assigneeId }, assigneeId],

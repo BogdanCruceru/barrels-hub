@@ -1,9 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  allowedPushNotificationTarget,
   allowedTaskNotificationTarget,
   deadlineNotificationOptions,
   parseDeadlinePushPayload,
+  parseRequestPushPayload,
   parseTaskPushPayload,
+  pushNotificationOptions,
+  pushNotificationTitle,
+  requestPushNotificationBodies,
+  requestPushNotificationTitles,
   taskNotificationOptions,
   taskPushNotificationBodies,
   taskPushNotificationTitle,
@@ -11,6 +17,7 @@ import {
 
 const eventId = "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec";
 const taskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
+const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
 const cases = [
   ["TASK_ASSIGNED", "Ai primit un task nou.", "/tasks"],
   ["TASK_REASSIGNED", "Ți-a fost reatribuit un task.", "/tasks"],
@@ -81,6 +88,50 @@ describe("generic task push payload", () => {
   });
 });
 
+describe("request review push payload", () => {
+  it.each([
+    [
+      "APPROVAL_REQUEST_SUBMITTED",
+      "Cerere nouă de aprobare",
+      "Ai o cerere nouă care necesită atenție.",
+    ],
+    ["SUGGESTION_SUBMITTED", "Sugestie nouă", "Ai o sugestie nouă care necesită atenție."],
+  ] as const)("accepts %s with exact safe copy", (type, title, body) => {
+    const candidate = {
+      eventId,
+      requestId,
+      type,
+      url: `/inbox?requestId=${requestId}`,
+      v: 1,
+    } as const;
+    const parsed = parseRequestPushPayload(candidate);
+
+    expect(parsed).toEqual(candidate);
+    if (!parsed) throw new Error(`Payload ${type} was not parsed.`);
+    expect(requestPushNotificationTitles[type]).toBe(title);
+    expect(requestPushNotificationBodies[type]).toBe(body);
+    expect(pushNotificationTitle(parsed)).toBe(title);
+    expect(pushNotificationOptions(parsed)).toMatchObject({
+      body,
+      data: { url: candidate.url },
+      tag: `barrels-push-${eventId}`,
+    });
+  });
+
+  it("rejects malformed request payloads and unsafe routes", () => {
+    const candidate = {
+      eventId,
+      requestId,
+      type: "SUGGESTION_SUBMITTED",
+      url: `/inbox?requestId=${requestId}`,
+      v: 1,
+    } as const;
+    expect(parseRequestPushPayload({ ...candidate, requestId: "invalid" })).toBeNull();
+    expect(parseRequestPushPayload({ ...candidate, url: `/requests?requestId=${requestId}` })).toBeNull();
+    expect(parseRequestPushPayload({ ...candidate, secret: "unexpected" })).toBeNull();
+  });
+});
+
 describe("notification click target", () => {
   const origin = "https://hub.barrels.example";
 
@@ -91,6 +142,21 @@ describe("notification click target", () => {
     expect(allowedTaskNotificationTarget(`/inbox?taskId=${taskId}`, origin)).toBe(
       `/inbox?taskId=${taskId}`,
     );
+  });
+
+  it("accepts the exact same-origin Inbox request target", () => {
+    expect(allowedPushNotificationTarget(`/inbox?requestId=${requestId}`, origin)).toBe(
+      `/inbox?requestId=${requestId}`,
+    );
+    expect(
+      allowedPushNotificationTarget(
+        `https://evil.example/inbox?requestId=${requestId}`,
+        origin,
+      ),
+    ).toBeNull();
+    expect(
+      allowedPushNotificationTarget(`/inbox?requestId=${requestId}&next=/admin`, origin),
+    ).toBeNull();
   });
 
   it("refuses external, protocol-relative, malformed and extra-parameter URLs", () => {

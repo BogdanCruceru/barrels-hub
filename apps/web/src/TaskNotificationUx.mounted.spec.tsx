@@ -4,6 +4,7 @@ import type {
   AuthPrincipal,
   ManagerNotificationSummaryDto,
   TaskSummaryDto,
+  WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -23,6 +24,7 @@ const apiMocks = vi.hoisted(() => ({
   getManagerNotificationSummary: vi.fn(),
   getMe: vi.fn(),
   getTaskSummary: vi.fn(),
+  listInbox: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => ({
@@ -30,6 +32,7 @@ vi.mock("./api", async (importOriginal) => ({
   getManagerNotificationSummary: apiMocks.getManagerNotificationSummary,
   getMe: apiMocks.getMe,
   getTaskSummary: apiMocks.getTaskSummary,
+  listInbox: apiMocks.listInbox,
 }));
 
 vi.mock("./pwa", () => ({ InstallAppButton: () => null }));
@@ -56,6 +59,24 @@ const activeInProgress: TaskSummaryDto = {
   unread: 0,
 };
 
+function reviewRequest(kind: "APPROVAL_REQUEST" | "SUGGESTION", id: string): WorkRequestDto {
+  return {
+    code: kind === "APPROVAL_REQUEST" ? "BA-001" : "BS-001",
+    createdAt: "2026-08-24T08:00:00.000Z",
+    description: "Synthetic request",
+    id,
+    kind,
+    locationId: principal.locationIds[0]!,
+    reporterId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
+    status: "SUBMITTED",
+    title: "Synthetic request",
+    updatedAt: "2026-08-24T08:00:00.000Z",
+    ...(kind === "APPROVAL_REQUEST"
+      ? { requestedDecision: "Synthetic decision" }
+      : { expectedBenefit: "Synthetic benefit" }),
+  };
+}
+
 describe("task notification UX", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -67,6 +88,7 @@ describe("task notification UX", () => {
     apiMocks.getMe.mockReset().mockResolvedValue(principal);
     apiMocks.getTaskSummary.mockReset().mockResolvedValue(activeInProgress);
     apiMocks.getManagerNotificationSummary.mockReset().mockResolvedValue(noManagerNotifications);
+    apiMocks.listInbox.mockReset().mockResolvedValue([]);
   });
 
   afterEach(async () => {
@@ -118,5 +140,42 @@ describe("task notification UX", () => {
     const inboxLink = mounted.container.querySelector('a[href="/inbox"]');
     expect(tasksLink?.querySelector(".task-badge")?.textContent).toBe("1");
     expect(inboxLink?.querySelector(".notification-badge")).toBeNull();
+  });
+
+  it("adds submitted approvals and suggestions to the Inbox badge without double-counting tasks", async () => {
+    apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
+    apiMocks.listInbox.mockResolvedValue([
+      reviewRequest("APPROVAL_REQUEST", "84f652d3-12c0-4e31-8373-1a4785fb58ef"),
+      reviewRequest("SUGGESTION", "84f652d3-12c0-4e31-8373-1a4785fb58f0"),
+    ]);
+    const mounted = await mountReact(
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(AppShell))),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    const inboxLink = mounted.container.querySelector('a[href="/inbox"]');
+    expect(inboxLink?.querySelector(".notification-badge")?.textContent).toBe("2");
+  });
+
+  it("removes the request Inbox badge signal after takeover to IN_REVIEW", async () => {
+    apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
+    apiMocks.listInbox
+      .mockResolvedValueOnce([
+        reviewRequest("SUGGESTION", "84f652d3-12c0-4e31-8373-1a4785fb58f0"),
+      ])
+      .mockResolvedValue([]);
+    const mounted = await mountReact(
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(AppShell))),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+    expect(
+      mounted.container.querySelector('a[href="/inbox"] .notification-badge')?.textContent,
+    ).toBe("1");
+
+    window.dispatchEvent(new Event("barrels:notifications-changed"));
+    await flushReact();
+    expect(mounted.container.querySelector('a[href="/inbox"] .notification-badge')).toBeNull();
   });
 });

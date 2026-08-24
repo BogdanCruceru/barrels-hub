@@ -522,6 +522,22 @@ export interface TaskPushPayload {
   v: 1;
 }
 
+export const requestPushNotificationTypes = [
+  "APPROVAL_REQUEST_SUBMITTED",
+  "SUGGESTION_SUBMITTED",
+] as const;
+export type RequestPushNotificationType = (typeof requestPushNotificationTypes)[number];
+
+export interface RequestPushPayload {
+  eventId: string;
+  requestId: string;
+  type: RequestPushNotificationType;
+  url: string;
+  v: 1;
+}
+
+export type PushPayload = RequestPushPayload | TaskPushPayload;
+
 export interface PushSubscriptionResultDto {
   active: boolean;
 }

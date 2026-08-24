@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  type PushPayload,
+  type RequestPushNotificationType,
+  requestPushNotificationTypes,
   type TaskPushNotificationType,
-  type TaskPushPayload,
   taskPushNotificationTypes,
 } from "@barrels/contracts";
 import {
@@ -30,9 +32,11 @@ import { PushRecipientResolver } from "./push-recipient-resolver";
 
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-const sourceMapping: Record<
-  LifecycleOutboxEvent["type"],
-  { derivedType: DerivedPushEventType; notificationType: TaskPushNotificationType }
+const taskSourceMapping: Partial<
+  Record<
+    LifecycleOutboxEvent["type"],
+    { derivedType: DerivedPushEventType; notificationType: TaskPushNotificationType }
+  >
 > = {
   "task.admin_closed": {
     derivedType: "push.task.admin_closed",
@@ -83,9 +87,13 @@ function canonicalIso(value: unknown): string | null {
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
 }
 
-function notificationUrl(type: TaskPushNotificationType, taskId: string): string {
+function taskNotificationUrl(type: TaskPushNotificationType, taskId: string): string {
   const path = type === "TASK_RESOLVED" ? "/inbox" : "/tasks";
   return `${path}?taskId=${taskId}`;
+}
+
+function requestNotificationUrl(requestId: string): string {
+  return `/inbox?requestId=${requestId}`;
 }
 
 function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
@@ -119,6 +127,15 @@ function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
       const closedAt = canonicalIso(source.payload.closedAt);
       return closedAt ? { closedAt, kind: "ADMIN_CLOSED" } : null;
     }
+    case "request.created": {
+      const locationId = requiredString(source.payload.locationId);
+      const requestKind = source.payload.kind;
+      return locationId &&
+        uuidPattern.test(locationId) &&
+        (requestKind === "APPROVAL_REQUEST" || requestKind === "SUGGESTION")
+        ? { kind: "REQUEST_REVIEW", locationId, requestKind }
+        : null;
+    }
   }
 }
 
@@ -135,10 +152,8 @@ export function derivePushPayload(
   source: LifecycleOutboxEvent,
   recipientUserId: string,
 ): { eventType: DerivedPushEventType; payload: DerivedPushEventPayload } | null {
-  const mapping = sourceMapping[source.type];
   const expected = expectedState(source);
   if (
-    !mapping ||
     !uuidPattern.test(source.id) ||
     !uuidPattern.test(source.aggregateId) ||
     !uuidPattern.test(recipientUserId) ||
@@ -146,6 +161,31 @@ export function derivePushPayload(
   ) {
     return null;
   }
+
+  if (expected.kind === "REQUEST_REVIEW") {
+    const notificationType: RequestPushNotificationType =
+      expected.requestKind === "APPROVAL_REQUEST"
+        ? "APPROVAL_REQUEST_SUBMITTED"
+        : "SUGGESTION_SUBMITTED";
+    return {
+      eventType:
+        expected.requestKind === "APPROVAL_REQUEST"
+          ? "push.request.approval_submitted"
+          : "push.request.suggestion_submitted",
+      payload: {
+        expected,
+        recipientUserId,
+        requestId: source.aggregateId,
+        sourceEventId: source.id,
+        type: notificationType,
+        url: requestNotificationUrl(source.aggregateId),
+        v: 1,
+      },
+    };
+  }
+
+  const mapping = taskSourceMapping[source.type];
+  if (!mapping) return null;
   return {
     eventType: mapping.derivedType,
     payload: {
@@ -154,7 +194,7 @@ export function derivePushPayload(
       sourceEventId: source.id,
       taskId: source.aggregateId,
       type: mapping.notificationType,
-      url: notificationUrl(mapping.notificationType, source.aggregateId),
+      url: taskNotificationUrl(mapping.notificationType, source.aggregateId),
       v: 1,
     },
   };
@@ -177,6 +217,11 @@ function validExpected(value: unknown): value is PushExpectedState {
       return Boolean(canonicalIso(value.verifiedAt));
     case "ADMIN_CLOSED":
       return Boolean(canonicalIso(value.closedAt));
+    case "REQUEST_REVIEW":
+      return Boolean(
+        uuidPattern.test(requiredString(value.locationId) ?? "") &&
+          (value.requestKind === "APPROVAL_REQUEST" || value.requestKind === "SUGGESTION"),
+      );
     default:
       return false;
   }
@@ -185,20 +230,43 @@ function validExpected(value: unknown): value is PushExpectedState {
 export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload | null {
   if (!isRecord(value)) return null;
   const keys = Object.keys(value).sort().join(",");
-  if (keys !== "expected,recipientUserId,sourceEventId,taskId,type,url,v") return null;
   if (
     value.v !== 1 ||
     typeof value.type !== "string" ||
-    !taskPushNotificationTypes.includes(value.type as TaskPushNotificationType) ||
     !uuidPattern.test(requiredString(value.sourceEventId) ?? "") ||
-    !uuidPattern.test(requiredString(value.taskId) ?? "") ||
     !uuidPattern.test(requiredString(value.recipientUserId) ?? "") ||
     !validExpected(value.expected)
   ) {
     return null;
   }
+
+  if (keys === "expected,recipientUserId,requestId,sourceEventId,type,url,v") {
+    if (
+      !requestPushNotificationTypes.includes(value.type as RequestPushNotificationType) ||
+      !uuidPattern.test(requiredString(value.requestId) ?? "") ||
+      value.expected.kind !== "REQUEST_REVIEW"
+    ) {
+      return null;
+    }
+    const expectedType =
+      value.expected.requestKind === "APPROVAL_REQUEST"
+        ? "APPROVAL_REQUEST_SUBMITTED"
+        : "SUGGESTION_SUBMITTED";
+    const requestId = value.requestId as string;
+    if (value.type !== expectedType || value.url !== requestNotificationUrl(requestId)) return null;
+    return value as unknown as DerivedPushEventPayload;
+  }
+
+  if (keys !== "expected,recipientUserId,sourceEventId,taskId,type,url,v") return null;
+  if (
+    !taskPushNotificationTypes.includes(value.type as TaskPushNotificationType) ||
+    !uuidPattern.test(requiredString(value.taskId) ?? "") ||
+    value.expected.kind === "REQUEST_REVIEW"
+  ) {
+    return null;
+  }
   const taskId = value.taskId as string;
-  if (value.url !== notificationUrl(value.type as TaskPushNotificationType, taskId)) return null;
+  if (value.url !== taskNotificationUrl(value.type as TaskPushNotificationType, taskId)) return null;
   return value as unknown as DerivedPushEventPayload;
 }
 
@@ -224,7 +292,6 @@ export function revalidationFailure(
 ): string | null {
   const parsed = parseDerivedPushPayload(context.event);
   if (!parsed) return "INVALID_PUSH_EVENT";
-  if (!context.task) return "TASK_NOT_FOUND";
   if (!context.recipient?.active) return "RECIPIENT_INACTIVE";
   if (!context.subscription?.active) return "SUBSCRIPTION_INACTIVE";
   if (
@@ -241,6 +308,21 @@ export function revalidationFailure(
   }
 
   const { expected } = parsed;
+  if ("requestId" in parsed) {
+    const principal = managerPrincipal(context);
+    const request = context.request?.request;
+    return expected.kind === "REQUEST_REVIEW" &&
+      request?.id === parsed.requestId &&
+      request.kind === expected.requestKind &&
+      request.locationId === expected.locationId &&
+      request.status === "SUBMITTED" &&
+      principal &&
+      authorization.canReviewRequest(principal, request.locationId)
+      ? null
+      : "REQUEST_REVIEW_STATE_CHANGED";
+  }
+
+  if (!context.task) return "TASK_NOT_FOUND";
   const { task, updatedAt } = context.task;
   switch (parsed.type) {
     case "TASK_ASSIGNED":
@@ -402,18 +484,42 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       this.config.batchSize,
     );
     for (const source of sources) {
-      const task = await this.repository.findTask(source.aggregateId);
-      if (task) {
-        const recipients = await this.recipients.resolve(source, task);
-        for (const recipientUserId of [...new Set(recipients)]) {
-          const derived = derivePushPayload(source, recipientUserId);
-          if (!derived) continue;
-          await this.repository.insertDerivedEvent(
-            source,
-            recipientUserId,
-            derived.eventType,
-            derived.payload,
-          );
+      if (source.type === "request.created") {
+        const request = await this.repository.findRequest(source.aggregateId);
+        const expected = expectedState(source);
+        if (
+          request &&
+          expected?.kind === "REQUEST_REVIEW" &&
+          request.request.status === "SUBMITTED" &&
+          request.request.kind === expected.requestKind &&
+          request.request.locationId === expected.locationId
+        ) {
+          const recipients = await this.recipients.resolveRequest(request);
+          for (const recipientUserId of [...new Set(recipients)]) {
+            const derived = derivePushPayload(source, recipientUserId);
+            if (!derived) continue;
+            await this.repository.insertDerivedEvent(
+              source,
+              recipientUserId,
+              derived.eventType,
+              derived.payload,
+            );
+          }
+        }
+      } else {
+        const task = await this.repository.findTask(source.aggregateId);
+        if (task) {
+          const recipients = await this.recipients.resolve(source, task);
+          for (const recipientUserId of [...new Set(recipients)]) {
+            const derived = derivePushPayload(source, recipientUserId);
+            if (!derived) continue;
+            await this.repository.insertDerivedEvent(
+              source,
+              recipientUserId,
+              derived.eventType,
+              derived.payload,
+            );
+          }
         }
       }
       await this.repository.markLifecycleEventProcessed(source.id, cutover);
@@ -463,13 +569,22 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       return;
     }
 
-    const payload: TaskPushPayload = {
-      eventId: claim.outboxEventId,
-      taskId: context.event.taskId,
-      type: context.event.type,
-      url: context.event.url,
-      v: 1,
-    };
+    const payload: PushPayload =
+      "requestId" in context.event
+        ? {
+            eventId: claim.outboxEventId,
+            requestId: context.event.requestId,
+            type: context.event.type,
+            url: context.event.url,
+            v: 1,
+          }
+        : {
+            eventId: claim.outboxEventId,
+            taskId: context.event.taskId,
+            type: context.event.type,
+            url: context.event.url,
+            v: 1,
+          };
 
     try {
       const result = await this.sender.send(context.subscription, payload, this.config.ttlSeconds);

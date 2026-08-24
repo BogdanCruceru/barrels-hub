@@ -1,8 +1,10 @@
 import type {
+  PushPayload,
+  RequestPushNotificationType,
   RoleCode,
   TaskDto,
   TaskPushNotificationType,
-  TaskPushPayload,
+  WorkRequestDto,
 } from "@barrels/contracts";
 
 export const lifecyclePushEventTypes = [
@@ -14,6 +16,7 @@ export const lifecyclePushEventTypes = [
   "task.reopened",
   "task.closed",
   "task.admin_closed",
+  "request.created",
 ] as const;
 export type LifecyclePushEventType = (typeof lifecyclePushEventTypes)[number];
 
@@ -26,6 +29,8 @@ export const derivedPushEventTypes = [
   "push.task.reopened",
   "push.task.closed",
   "push.task.admin_closed",
+  "push.request.approval_submitted",
+  "push.request.suggestion_submitted",
 ] as const;
 export type DerivedPushEventType = (typeof derivedPushEventTypes)[number];
 
@@ -48,6 +53,10 @@ export interface StoredTaskSnapshot {
   updatedAt: string;
 }
 
+export interface StoredRequestSnapshot {
+  request: WorkRequestDto;
+}
+
 export interface PushRecipient {
   active: boolean;
   id: string;
@@ -62,17 +71,34 @@ export type PushExpectedState =
   | { kind: "RESOLVED"; resolvedAt: string }
   | { kind: "REOPENED"; reopenedAt: string }
   | { kind: "CLOSED"; verifiedAt: string }
-  | { closedAt: string; kind: "ADMIN_CLOSED" };
+  | { closedAt: string; kind: "ADMIN_CLOSED" }
+  | {
+      kind: "REQUEST_REVIEW";
+      locationId: string;
+      requestKind: "APPROVAL_REQUEST" | "SUGGESTION";
+    };
 
-export interface DerivedPushEventPayload {
+interface DerivedPushEventPayloadBase {
   expected: PushExpectedState;
   recipientUserId: string;
   sourceEventId: string;
-  taskId: string;
-  type: TaskPushNotificationType;
   url: string;
   v: 1;
 }
+
+export interface DerivedTaskPushEventPayload extends DerivedPushEventPayloadBase {
+  taskId: string;
+  type: TaskPushNotificationType;
+}
+
+export interface DerivedRequestPushEventPayload extends DerivedPushEventPayloadBase {
+  requestId: string;
+  type: RequestPushNotificationType;
+}
+
+export type DerivedPushEventPayload =
+  | DerivedRequestPushEventPayload
+  | DerivedTaskPushEventPayload;
 
 export interface StoredPushSubscription {
   active: boolean;
@@ -95,6 +121,7 @@ export interface ClaimedPushDelivery {
 export interface PushDeliveryContext extends ClaimedPushDelivery {
   databaseNow: string;
   recipient: PushRecipient | null;
+  request: StoredRequestSnapshot | null;
   subscription: StoredPushSubscription | null;
   task: StoredTaskSnapshot | null;
 }
@@ -112,7 +139,7 @@ export interface PushSender {
   assertConfigured(): void;
   send(
     subscription: StoredPushSubscription,
-    payload: TaskPushPayload,
+    payload: PushPayload,
     ttlSeconds: number,
   ): Promise<PushProviderResult>;
 }
