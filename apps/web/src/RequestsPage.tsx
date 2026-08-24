@@ -2,15 +2,17 @@ import type {
   AuthPrincipal,
   DirectoryUserDto,
   ManagerNotificationDto,
+  TaskSummaryDto,
   WorkRequestDto,
   WorkRequestKind,
   WorkRequestStatus,
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   assignRequest,
   decideAssignment,
+  getTaskSummary,
   listAssignableUsers,
   listInbox,
   listManagerNotifications,
@@ -310,6 +312,43 @@ function ManagerNotifications({
   );
 }
 
+function AssignedTaskInboxSignal({
+  summary,
+}: {
+  summary: TaskSummaryDto | null;
+}): React.JSX.Element {
+  if (!summary) {
+    return <p className="muted">Se încarcă taskurile noi…</p>;
+  }
+
+  return (
+    <section className="notification-section" aria-labelledby="assigned-task-inbox-heading">
+      <div className="section-heading">
+        <div>
+          <p className="eyebrow">TASKURI NOI</p>
+          <h2 id="assigned-task-inbox-heading">De preluat</h2>
+        </div>
+        <span>
+          {summary.assigned} {summary.assigned === 1 ? "nou" : "noi"}
+        </span>
+      </div>
+      {summary.assigned ? (
+        <Link className="manager-alert" to="/tasks">
+          <div>
+            <strong>
+              Ai {summary.assigned} {summary.assigned === 1 ? "task atribuit" : "taskuri atribuite"}
+            </strong>
+            <small>Deschide lista și confirmă preluarea.</small>
+          </div>
+          <span className="task-alert-arrow">Vezi taskurile →</span>
+        </Link>
+      ) : (
+        <div className="empty">Nu există taskuri noi de preluat.</div>
+      )}
+    </section>
+  );
+}
+
 interface AssignmentActionsProps {
   item: WorkRequestDto;
   onUpdated(): void;
@@ -511,6 +550,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
 
   useEffect(() => {
     if (!auth.token) return;
@@ -525,6 +565,21 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       .finally(() => setLoading(false));
   }, [auth.token, inbox, refreshKey]);
 
+  useEffect(() => {
+    if (!auth.token || !inbox) return;
+    const token = auth.token;
+    const load = (): void => {
+      void getTaskSummary(token).then(setTaskSummary, () => undefined);
+    };
+    load();
+    const intervalId = window.setInterval(load, 15_000);
+    window.addEventListener("barrels:tasks-changed", load);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("barrels:tasks-changed", load);
+    };
+  }, [auth.token, inbox]);
+
   return (
     <section>
       <p className="eyebrow">{inbox ? "DECIZII DE MANAGEMENT" : "ACTIVITATE"}</p>
@@ -535,11 +590,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       {loading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
       {inbox && auth.token && auth.principal ? (
-        <ManagerNotifications
-          focusedTaskId={searchParams.get("taskId")}
-          principal={auth.principal}
-          token={auth.token}
-        />
+        <>
+          <AssignedTaskInboxSignal summary={taskSummary} />
+          <ManagerNotifications
+            focusedTaskId={searchParams.get("taskId")}
+            principal={auth.principal}
+            token={auth.token}
+          />
+        </>
       ) : null}
       {inbox ? <h2 className="section-title">Atribuiri de decis</h2> : null}
       {!loading && !error && items.length === 0 ? (

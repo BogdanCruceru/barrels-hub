@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 
-import type { AuthPrincipal, DirectoryUserDto, WorkRequestDto } from "@barrels/contracts";
+import type {
+  AuthPrincipal,
+  DirectoryUserDto,
+  TaskSummaryDto,
+  WorkRequestDto,
+} from "@barrels/contracts";
 import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -19,6 +24,7 @@ import {
 
 const apiMocks = vi.hoisted(() => ({
   getMe: vi.fn(),
+  getTaskSummary: vi.fn(),
   listAssignableUsers: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
@@ -29,6 +35,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   getMe: apiMocks.getMe,
+  getTaskSummary: apiMocks.getTaskSummary,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
@@ -69,6 +76,14 @@ const reporterPrincipal: AuthPrincipal = {
   roles: ["STAFF"],
   userId: request.reporterId,
 };
+const emptyTaskSummary: TaskSummaryDto = {
+  active: 0,
+  assigned: 0,
+  blocked: 0,
+  inProgress: 0,
+  overdue: 0,
+  unread: 0,
+};
 
 function photoButton(container: HTMLElement): HTMLButtonElement {
   const button = Array.from(container.querySelectorAll("button")).find((candidate) =>
@@ -90,6 +105,7 @@ describe("RequestsPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.getTaskSummary.mockResolvedValue(emptyTaskSummary);
     apiMocks.listInbox.mockResolvedValue([request]);
     apiMocks.listRequests.mockResolvedValue([request]);
     apiMocks.listManagerNotifications.mockResolvedValue([]);
@@ -149,6 +165,47 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(buttonLabels).not.toContain("Încarcă fotografie");
     expect(buttonLabels).not.toContain("Șterge fotografia");
     expect(buttonLabels).not.toContain("Anulează fotografia");
+  });
+
+  it("shows an Inbox signal while an assigned task awaits acknowledgement", async () => {
+    apiMocks.getTaskSummary.mockResolvedValue({
+      ...emptyTaskSummary,
+      active: 1,
+      assigned: 1,
+      unread: 1,
+    });
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(mounted.container.textContent).toContain("De preluat");
+    expect(mounted.container.textContent).toContain("Ai 1 task atribuit");
+    expect(mounted.container.textContent).not.toContain("Nu există taskuri noi de preluat.");
+  });
+
+  it.each([
+    ["ACKNOWLEDGED", { ...emptyTaskSummary, active: 1 }],
+    ["IN_PROGRESS", { ...emptyTaskSummary, active: 1, inProgress: 1 }],
+  ] as const)("removes the initial Inbox signal for a task in %s", async (_status, summary) => {
+    apiMocks.getTaskSummary.mockResolvedValue(summary);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(mounted.container.textContent).toContain("Nu există taskuri noi de preluat.");
+    expect(mounted.container.textContent).not.toContain("Ai 1 task atribuit");
   });
 
   it("shows request REPORT upload controls only to the eligible reporter outside Inbox", async () => {

@@ -10,6 +10,7 @@ export function AppShell(): React.JSX.Element {
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
+  const inboxSignalCount = (taskSummary?.assigned ?? 0) + (notificationSummary?.unread ?? 0);
 
   useEffect(() => {
     if (!auth.token) return;
@@ -76,9 +77,7 @@ export function AppShell(): React.JSX.Element {
         </NavLink>
         <NavLink to="/inbox">
           Inbox
-          {notificationSummary?.unread ? (
-            <span className="notification-badge">{notificationSummary.unread}</span>
-          ) : null}
+          {inboxSignalCount ? <span className="notification-badge">{inboxSignalCount}</span> : null}
         </NavLink>
       </nav>
     </div>

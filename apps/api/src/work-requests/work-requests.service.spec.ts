@@ -1321,6 +1321,35 @@ describe("WorkRequestsService", () => {
     ).rejects.toThrow("Responsabilul nu își poate verifica propria rezolvare.");
   });
 
+  it("keeps active task counts while the initial assigned signal ends on acknowledgement", async () => {
+    const { service } = createService();
+    const request = await service.create(problemInput("Semnal task nou"), "task-signal", staff);
+    await service.decideAssignment(request.id, { action: "APPROVE", dueAt }, executive);
+    const task = (await service.listTasks(technical))[0];
+    if (!task) throw new Error("Taskul de test lipsește.");
+
+    expect(await service.getTaskSummary(technical)).toMatchObject({
+      active: 1,
+      assigned: 1,
+      inProgress: 0,
+    });
+
+    await service.transitionTask(task.id, { action: "MARK_SEEN" }, technical);
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
+    expect(await service.getTaskSummary(technical)).toMatchObject({
+      active: 1,
+      assigned: 0,
+      inProgress: 0,
+    });
+
+    await service.transitionTask(task.id, { action: "START" }, technical);
+    expect(await service.getTaskSummary(technical)).toMatchObject({
+      active: 1,
+      assigned: 0,
+      inProgress: 1,
+    });
+  });
+
   it("executes and closes a task after manager verification", async () => {
     const { service } = createService();
     const request = await service.create(problemInput("Mecanism defect"), "execution", staff);
