@@ -11,6 +11,7 @@ import {
   initiateRequestAttachment,
   initiateTaskAttachment,
 } from "../api";
+import { AttachmentGallery } from "./AttachmentGallery";
 import {
   disableAttachmentFeatureIfUnavailable,
   getAttachmentFeatureAvailability,
@@ -50,6 +51,7 @@ interface AttachmentUploaderBaseProps {
   allowNewSelection?: boolean;
   attachments: readonly AttachmentDto[];
   concurrencyCoordinator?: AttachmentUploadConcurrencyCoordinator;
+  contextualAttachments?: readonly AttachmentDto[];
   onTaskPolicyError?: () => Promise<void>;
   onLocalItemsChange?: (items: readonly LocalUploadItem[]) => void;
   peerLocalItems?: readonly LocalUploadItem[];
@@ -117,6 +119,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     allowNewSelection = true,
     attachments,
     concurrencyCoordinator: sharedConcurrencyCoordinator,
+    contextualAttachments = [],
     onLocalItemsChange,
     onTaskPolicyError,
     peerLocalItems = [],
@@ -578,6 +581,12 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
 
   if (!visible || availability !== "enabled") return null;
   const capacity = requestAttachmentCapacity(attachments, [...items, ...peerLocalItems]);
+  const contextualGalleryLabel =
+    role === "RESOLUTION"
+      ? "Dovezi de rezolvare"
+      : purpose === "BLOCKAGE_EVIDENCE"
+        ? "Justificare blocaj"
+        : "Progres";
 
   return (
     <section
@@ -701,6 +710,13 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
             </li>
           ))}
         </ul>
+      ) : null}
+      {targetType === "task" && contextualAttachments.length > 0 ? (
+        <AttachmentGallery
+          ariaLabel={contextualGalleryLabel}
+          attachments={contextualAttachments}
+          token={token}
+        />
       ) : null}
     </section>
   );

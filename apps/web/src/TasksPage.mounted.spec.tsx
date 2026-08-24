@@ -157,7 +157,7 @@ describe("TasksPage mounted attachment integration", () => {
     return mounted;
   }
 
-  it("renders existing actions, grouped galleries, and distinct current-assignee task upload controls", async () => {
+  it("renders existing actions and task photos in distinct current-assignee contexts", async () => {
     apiMocks.listTaskAttachments.mockResolvedValue([
       availableAttachment("PROGRESS", "f019ac4d-9de6-4af1-942d-f651c4aa2108"),
       availableAttachment("RESOLUTION", "b7a88bcb-8296-4a79-85ef-6152f68f5379"),
@@ -171,10 +171,16 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
 
     expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
-    expect(mounted.container.textContent).toContain("Progres");
-    expect(mounted.container.textContent).toContain("Dovezi de rezolvare");
-    expect(mounted.container.textContent).toContain("Fotografie progres");
-    expect(mounted.container.textContent).toContain("Fotografie rezolvare");
+    const progressSection = mounted.container.querySelector(
+      'section[aria-label="Adaugă fotografie progres"]',
+    );
+    const resolutionSection = mounted.container.querySelector(
+      'section[aria-label="Adaugă fotografie rezolvare"]',
+    );
+    expect(progressSection?.querySelectorAll('ul[aria-label="Progres"] li')).toHaveLength(1);
+    expect(
+      resolutionSection?.querySelectorAll('ul[aria-label="Dovezi de rezolvare"] li'),
+    ).toHaveLength(1);
     expect(mounted.container.textContent).toContain("Marchează rezolvat");
     expect(mounted.container.querySelectorAll('input[type="file"]')).toHaveLength(4);
     expect(apiMocks.listTaskSourceReportAttachments).toHaveBeenCalledTimes(1);
@@ -230,7 +236,7 @@ describe("TasksPage mounted attachment integration", () => {
     },
   );
 
-  it("hides RESOLUTION after manager close while preserving AVAILABLE evidence", async () => {
+  it("keeps RESOLUTION evidence contextual after manager close without upload controls", async () => {
     apiMocks.listTaskAttachments.mockResolvedValue([
       availableAttachment("RESOLUTION", "b7a88bcb-8296-4a79-85ef-6152f68f5379"),
     ]);
@@ -240,9 +246,14 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
 
-    expect(mounted.container.textContent).toContain("Dovezi de rezolvare");
-    expect(mounted.container.textContent).not.toContain("Fotografie rezolvare");
-    expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
+    const resolutionSection = mounted.container.querySelector(
+      'section[aria-label="Adaugă fotografie rezolvare"]',
+    );
+    expect(resolutionSection).toBeInstanceOf(HTMLElement);
+    expect(
+      resolutionSection?.querySelectorAll('ul[aria-label="Dovezi de rezolvare"] li'),
+    ).toHaveLength(1);
+    expect(resolutionSection?.querySelector('input[type="file"]')).toBeNull();
   });
 
   it("keeps task actions mounted after the exact attachment-disabled failure", async () => {

@@ -20,7 +20,7 @@ import {
   AttachmentRequestFence,
   runFencedAttachmentRequest,
 } from "./attachment-panel-lifecycle";
-import { hasPendingAttachments } from "./attachment-ui-policy";
+import { groupTaskAttachmentsByCategory, hasPendingAttachments } from "./attachment-ui-policy";
 import {
   type AttachmentUploadConcurrencyCoordinator,
   createAttachmentUploadConcurrencyCoordinator,
@@ -300,6 +300,15 @@ export function AttachmentPanel({
     autoRefreshController.syncPolling();
   }, [autoRefreshController, pollingLifecycleKey]);
 
+  const taskAttachmentGroups =
+    targetType === "task" ? groupTaskAttachmentsByCategory(attachments) : [];
+  const taskProgressAttachments =
+    taskAttachmentGroups.find((group) => group.category === "PROGRESS")?.attachments ?? [];
+  const taskBlockageAttachments =
+    taskAttachmentGroups.find((group) => group.category === "BLOCKAGE_EVIDENCE")?.attachments ?? [];
+  const taskResolutionAttachments =
+    taskAttachmentGroups.find((group) => group.category === "RESOLUTION")?.attachments ?? [];
+
   const hasUploadSurface =
     (allowRequestUpload && targetType === "request") ||
     ((allowTaskBlockageUpload || allowTaskProgressUpload || allowTaskResolutionUpload) &&
@@ -346,11 +355,13 @@ export function AttachmentPanel({
           visible={availability === "enabled" && expanded && loaded}
         />
       ) : null}
-      {allowTaskProgressUpload && targetType === "task" ? (
+      {(allowTaskProgressUpload || taskProgressAttachments.length > 0) && targetType === "task" ? (
         <AttachmentUploader
+          allowNewSelection={allowTaskProgressUpload}
           attachmentRole="PROGRESS"
           attachments={attachments}
           concurrencyCoordinator={taskUploadCoordinator}
+          contextualAttachments={taskProgressAttachments}
           key="task-progress"
           onLocalItemsChange={setTaskProgressLocalItems}
           onTaskPolicyError={onTaskUploadPolicyError}
@@ -362,6 +373,7 @@ export function AttachmentPanel({
         />
       ) : null}
       {(allowTaskBlockageUpload ||
+        taskBlockageAttachments.length > 0 ||
         (allowTaskUploadLifecycleContinuation && taskBlockageLocalItems.length > 0)) &&
       targetType === "task" ? (
         <AttachmentUploader
@@ -370,6 +382,7 @@ export function AttachmentPanel({
           attachmentRole="PROGRESS"
           attachments={attachments}
           concurrencyCoordinator={taskUploadCoordinator}
+          contextualAttachments={taskBlockageAttachments}
           key="task-blockage"
           onLocalItemsChange={setTaskBlockageLocalItems}
           onTaskPolicyError={onTaskUploadPolicyError}
@@ -381,11 +394,14 @@ export function AttachmentPanel({
           visible={availability === "enabled" && expanded && loaded}
         />
       ) : null}
-      {allowTaskResolutionUpload && targetType === "task" ? (
+      {(allowTaskResolutionUpload || taskResolutionAttachments.length > 0) &&
+      targetType === "task" ? (
         <AttachmentUploader
+          allowNewSelection={allowTaskResolutionUpload}
           attachmentRole="RESOLUTION"
           attachments={attachments}
           concurrencyCoordinator={taskUploadCoordinator}
+          contextualAttachments={taskResolutionAttachments}
           key="task-resolution"
           onLocalItemsChange={setTaskResolutionLocalItems}
           onTaskPolicyError={onTaskUploadPolicyError}
@@ -429,18 +445,18 @@ export function AttachmentPanel({
               ) : null}
             </section>
           ) : null}
-          {loaded &&
-          !(
-            targetType === "task" &&
-            allowTaskSourceReportRead &&
-            attachments.length === 0
-          ) ? (
+          {loaded && targetType === "request" ? (
             <AttachmentGallery
               attachments={attachments}
-              groupByRole={groupByRole && targetType !== "task"}
-              groupByTaskCategory={groupByRole && targetType === "task"}
+              groupByRole={groupByRole}
               token={token}
             />
+          ) : null}
+          {loaded &&
+          targetType === "task" &&
+          !allowTaskSourceReportRead &&
+          attachments.length === 0 ? (
+            <p className="attachment-empty">Nu există fotografii.</p>
           ) : null}
           {pollingExpired ? (
             <div className="attachment-polling-stopped" role="status">

@@ -275,13 +275,29 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
     const mounted = await mountExpanded({ progress: true, source: true });
 
     expect(apiMocks.listTaskSourceReportAttachments).toHaveBeenCalledWith("test-token", taskId);
-    expect(mounted.container.querySelectorAll('ul[aria-label="Progres"] li')).toHaveLength(1);
+    const progressSection = uploaderSection(mounted.container, "Adaugă fotografie progres");
+    const blockageSection = uploaderSection(
+      mounted.container,
+      "Adaugă fotografie pentru justificarea blocajului",
+    );
+    const resolutionSection = uploaderSection(mounted.container, "Adaugă fotografie rezolvare");
+    expect(progressSection.querySelectorAll('ul[aria-label="Progres"] li')).toHaveLength(1);
     expect(
-      mounted.container.querySelectorAll('ul[aria-label="Justificare blocaj"] li'),
+      blockageSection.querySelectorAll('ul[aria-label="Justificare blocaj"] li'),
     ).toHaveLength(1);
     expect(
-      mounted.container.querySelectorAll('ul[aria-label="Dovezi de rezolvare"] li'),
+      resolutionSection.querySelectorAll('ul[aria-label="Dovezi de rezolvare"] li'),
     ).toHaveLength(1);
+    expect(progressSection.textContent).toContain("7 din 10 locuri disponibile");
+    expect(progressSection.querySelectorAll('input[type="file"]')).toHaveLength(2);
+    expect(
+      mounted.container.querySelector(".attachment-panel-content > .attachment-gallery"),
+    ).toBeNull();
+    expect(
+      Array.from(mounted.container.querySelectorAll("h4")).filter(
+        (heading) => heading.textContent === "Progres",
+      ),
+    ).toHaveLength(0);
     const sourceSection = mounted.container.querySelector(".task-source-report-attachments");
     expect(sourceSection?.querySelectorAll("li")).toHaveLength(2);
     expect(sourceSection?.querySelector('input[type="file"]')).toBeNull();

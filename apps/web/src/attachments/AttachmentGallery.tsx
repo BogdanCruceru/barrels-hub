@@ -248,6 +248,7 @@ function AttachmentItem({
 }
 
 export function AttachmentGallery({
+  ariaLabel,
   attachments,
   downloadResolver,
   downloadScope,
@@ -255,7 +256,8 @@ export function AttachmentGallery({
   groupByTaskCategory = false,
   token,
 }: {
-  attachments: AttachmentDto[];
+  ariaLabel?: string;
+  attachments: readonly AttachmentDto[];
   downloadResolver?: AttachmentDownloadResolver;
   downloadScope?: string;
   groupByRole?: boolean;
@@ -282,7 +284,7 @@ export function AttachmentGallery({
           {
             attachments,
             key: attachments[0]?.role ?? "REPORT",
-            label: attachmentRoleLabels[attachments[0]?.role ?? "REPORT"],
+            label: ariaLabel ?? attachmentRoleLabels[attachments[0]?.role ?? "REPORT"],
           },
         ];
 
