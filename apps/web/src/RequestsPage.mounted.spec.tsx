@@ -8,7 +8,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { resetAttachmentFeatureAvailabilityForTests } from "./attachments/attachment-feature-state";
@@ -195,7 +195,7 @@ describe("RequestsPage mounted attachment integration", () => {
     ["APPROVAL_REQUEST", "Aprobare"],
     ["SUGGESTION", "Sugestie"],
   ] as const)(
-    "takes a submitted %s for review and removes its initial Inbox signal",
+    "takes a submitted %s for review, navigates to Cereri, and opens the exact item",
     async (kind, label) => {
       const submitted: WorkRequestDto = {
         ...request,
@@ -203,16 +203,30 @@ describe("RequestsPage mounted attachment integration", () => {
         kind,
         requestedDecision: kind === "APPROVAL_REQUEST" ? "Decizie sintetică" : undefined,
       };
-      apiMocks.listInbox.mockResolvedValueOnce([submitted]).mockResolvedValueOnce([]);
-      apiMocks.takeRequestForReview.mockResolvedValue({
+      const reviewed: WorkRequestDto = {
         ...submitted,
         status: "IN_REVIEW",
-      });
+      };
+      apiMocks.listInbox.mockResolvedValue([submitted]);
+      apiMocks.listRequests.mockResolvedValue([reviewed]);
+      apiMocks.takeRequestForReview.mockResolvedValue(reviewed);
       const mounted = await mountReact(
         createElement(
           MemoryRouter,
           { initialEntries: ["/inbox"] },
-          createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+          createElement(
+            AuthProvider,
+            null,
+            createElement(
+              Routes,
+              null,
+              createElement(Route, {
+                element: createElement(RequestsPage, { inbox: true }),
+                path: "/inbox",
+              }),
+              createElement(Route, { element: createElement(RequestsPage), path: "/requests" }),
+            ),
+          ),
         ),
       );
       mountedRoots.push(mounted);
@@ -233,11 +247,69 @@ describe("RequestsPage mounted attachment integration", () => {
       await flushReact();
 
       expect(apiMocks.takeRequestForReview).toHaveBeenCalledWith("test-token", requestId);
-      expect(apiMocks.listInbox).toHaveBeenCalledTimes(2);
-      expect(mounted.container.textContent).not.toContain(submitted.title);
-      expect(mounted.container.textContent).toContain("Nu există elemente care necesită atenție.");
+      expect(apiMocks.listRequests).toHaveBeenCalledTimes(1);
+      expect(mounted.container.textContent).toContain("Cererile mele");
+      expect(mounted.container.textContent).toContain(submitted.title);
+      expect(mounted.container.textContent).toContain("În analiză");
+      expect(mounted.container.querySelector('button[aria-expanded="true"]')).not.toBeNull();
+      expect(mounted.container.textContent).toContain(
+        kind === "APPROVAL_REQUEST" ? "Decizia solicitată:" : "Beneficiul așteptat:",
+      );
     },
   );
+
+  it.each([
+    ["APPROVAL_REQUEST", "Decizia solicitată:", "Decizie sintetică"],
+    ["SUGGESTION", "Beneficiul așteptat:", "Mounted UI verification"],
+  ] as const)("opens a %s card manually in Cereri", async (kind, detailLabel, detailValue) => {
+    const reviewItem: WorkRequestDto = {
+      ...request,
+      expectedBenefit: kind === "SUGGESTION" ? detailValue : undefined,
+      kind,
+      requestedDecision: kind === "APPROVAL_REQUEST" ? detailValue : undefined,
+      status: "IN_REVIEW",
+    };
+    apiMocks.listRequests.mockResolvedValue([reviewItem]);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/requests"] },
+        createElement(AuthProvider, null, createElement(RequestsPage)),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(mounted.container.textContent).toContain("În analiză");
+    expect(mounted.container.textContent).not.toContain(detailLabel);
+    const openButton = Array.from(mounted.container.querySelectorAll("button")).find(
+      (button) => button.textContent?.trim() === "Deschide",
+    );
+    if (!(openButton instanceof HTMLButtonElement)) throw new Error("Open button is missing.");
+    await dispatchClick(openButton);
+    await flushReact();
+
+    expect(openButton.getAttribute("aria-expanded")).toBe("true");
+    expect(mounted.container.textContent).toContain(detailLabel);
+    expect(mounted.container.textContent).toContain(detailValue);
+  });
+
+  it("opens the requested review card after refreshing Cereri", async () => {
+    apiMocks.listRequests.mockResolvedValue([{ ...request, status: "IN_REVIEW" }]);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: [`/requests?requestId=${request.id}`] },
+        createElement(AuthProvider, null, createElement(RequestsPage)),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+    await flushReact();
+
+    expect(mounted.container.querySelector('button[aria-expanded="true"]')).not.toBeNull();
+    expect(mounted.container.textContent).toContain("Beneficiul așteptat:");
+  });
 
   it("renders submitted approvals and suggestions before operational task history", async () => {
     const approval: WorkRequestDto = {

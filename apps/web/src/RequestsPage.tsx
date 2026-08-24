@@ -59,6 +59,10 @@ function awaitsInitialReview(item: WorkRequestDto): boolean {
   );
 }
 
+function hasReviewDetails(item: WorkRequestDto): boolean {
+  return item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION";
+}
+
 interface ResolutionVerificationProps {
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
@@ -553,13 +557,12 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
 
 function ReviewTakeoverAction({
   item,
-  onUpdated,
   token,
 }: {
   item: WorkRequestDto;
-  onUpdated(): void;
   token: string;
 }): React.JSX.Element {
+  const navigate = useNavigate();
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
@@ -568,7 +571,7 @@ function ReviewTakeoverAction({
     setError("");
     try {
       await takeRequestForReview(token, item.id);
-      onUpdated();
+      navigate(`/requests?requestId=${encodeURIComponent(item.id)}`);
     } catch (caught) {
       setError(
         caught instanceof Error ? caught.message : "Cererea nu a putut fi preluată spre analiză.",
@@ -601,6 +604,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [loading, setLoading] = useState(true);
   const [refreshKey, setRefreshKey] = useState(0);
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
+  const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
+  const focusedRequestId = searchParams.get("requestId");
 
   useEffect(() => {
     if (!auth.token) return;
@@ -614,6 +619,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       )
       .finally(() => setLoading(false));
   }, [auth.token, inbox, refreshKey]);
+
+  useEffect(() => {
+    if (!inbox && focusedRequestId) setExpandedRequestId(focusedRequestId);
+  }, [focusedRequestId, inbox]);
 
   useEffect(() => {
     if (!auth.token || !inbox) return;
@@ -649,63 +658,91 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         </div>
       ) : null}
       <div className="request-list">
-        {items.map((item) => (
-          <article className="request-card" key={item.id}>
-            <div className="request-meta">
-              <span>{kindLabels[item.kind]}</span>
-              <span>{item.code}</span>
-            </div>
-            <h2>{item.title}</h2>
-            <p>{item.description}</p>
-            {item.assignmentProposal && item.assignmentProposal.status !== "PENDING" ? (
-              <p className="decision-note">
-                Recomandare: {item.assignmentProposal.proposedAssigneeName} · Decizie:{" "}
-                {item.assignmentProposal.status === "REJECTED"
-                  ? "respinsă"
-                  : `atribuit lui ${item.assignmentProposal.finalAssigneeName}`}
-              </p>
-            ) : null}
-            {item.administrativeClosureReason ? (
-              <div className="administrative-closure-note">
-                <strong>Închis administrativ</strong>
-                <p>Motiv: {item.administrativeClosureReason}</p>
+        {items.map((item) => {
+          const canExpand = !inbox && hasReviewDetails(item);
+          const expanded = canExpand && expandedRequestId === item.id;
+          const showDetails = !canExpand || expanded;
+          const detailsId = `request-details-${item.id}`;
+
+          return (
+            <article className="request-card" id={`request-${item.id}`} key={item.id}>
+              <div className="request-meta">
+                <span>{kindLabels[item.kind]}</span>
+                <span>{item.code}</span>
               </div>
-            ) : null}
-            <div className="request-footer">
-              <strong>
-                {item.administrativeClosureReason
-                  ? "Închis administrativ"
-                  : statusLabels[item.status]}
-              </strong>
-              <time>{new Date(item.createdAt).toLocaleString("ro-RO")}</time>
-            </div>
-            {auth.token ? (
-              <AttachmentPanel
-                allowRequestUpload={Boolean(
-                  auth.principal && canUploadReportForRequest(auth.principal, item, inbox),
-                )}
-                targetId={item.id}
-                targetType="request"
-                token={auth.token}
-              />
-            ) : null}
-            {inbox && auth.token ? (
-              awaitsInitialReview(item) ? (
-                <ReviewTakeoverAction
-                  item={item}
-                  onUpdated={() => setRefreshKey((current) => current + 1)}
+              <h2>{item.title}</h2>
+              {canExpand ? (
+                <button
+                  aria-controls={detailsId}
+                  aria-expanded={expanded}
+                  className="secondary compact"
+                  onClick={() => setExpandedRequestId(expanded ? null : item.id)}
+                  type="button"
+                >
+                  {expanded ? "Închide" : "Deschide"}
+                </button>
+              ) : null}
+              {showDetails ? (
+                <div id={canExpand ? detailsId : undefined}>
+                  <p>{item.description}</p>
+                  {item.kind === "APPROVAL_REQUEST" && item.requestedDecision ? (
+                    <p>
+                      <strong>Decizia solicitată:</strong> {item.requestedDecision}
+                    </p>
+                  ) : null}
+                  {item.kind === "SUGGESTION" && item.expectedBenefit ? (
+                    <p>
+                      <strong>Beneficiul așteptat:</strong> {item.expectedBenefit}
+                    </p>
+                  ) : null}
+                </div>
+              ) : null}
+              {item.assignmentProposal && item.assignmentProposal.status !== "PENDING" ? (
+                <p className="decision-note">
+                  Recomandare: {item.assignmentProposal.proposedAssigneeName} · Decizie:{" "}
+                  {item.assignmentProposal.status === "REJECTED"
+                    ? "respinsă"
+                    : `atribuit lui ${item.assignmentProposal.finalAssigneeName}`}
+                </p>
+              ) : null}
+              {item.administrativeClosureReason ? (
+                <div className="administrative-closure-note">
+                  <strong>Închis administrativ</strong>
+                  <p>Motiv: {item.administrativeClosureReason}</p>
+                </div>
+              ) : null}
+              <div className="request-footer">
+                <strong>
+                  {item.administrativeClosureReason
+                    ? "Închis administrativ"
+                    : statusLabels[item.status]}
+                </strong>
+                <time>{new Date(item.createdAt).toLocaleString("ro-RO")}</time>
+              </div>
+              {auth.token ? (
+                <AttachmentPanel
+                  allowRequestUpload={Boolean(
+                    auth.principal && canUploadReportForRequest(auth.principal, item, inbox),
+                  )}
+                  targetId={item.id}
+                  targetType="request"
                   token={auth.token}
                 />
-              ) : (
-                <AssignmentActions
-                  item={item}
-                  onUpdated={() => setRefreshKey((current) => current + 1)}
-                  token={auth.token}
-                />
-              )
-            ) : null}
-          </article>
-        ))}
+              ) : null}
+              {inbox && auth.token ? (
+                awaitsInitialReview(item) ? (
+                  <ReviewTakeoverAction item={item} token={auth.token} />
+                ) : (
+                  <AssignmentActions
+                    item={item}
+                    onUpdated={() => setRefreshKey((current) => current + 1)}
+                    token={auth.token}
+                  />
+                )
+              ) : null}
+            </article>
+          );
+        })}
       </div>
       {inbox && auth.token && auth.principal ? (
         <ManagerNotifications
