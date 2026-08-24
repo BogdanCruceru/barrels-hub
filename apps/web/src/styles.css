@@ -838,7 +838,9 @@ textarea:focus {
 .task-card.focused-task {
   scroll-margin-top: 90px;
   border-color: #c98a47;
-  box-shadow: 0 0 0 3px #efb36755, 0 12px 30px #7d321f18;
+  box-shadow:
+    0 0 0 3px #efb36755,
+    0 12px 30px #7d321f18;
 }
 .notification-section {
   display: grid;
@@ -871,6 +873,23 @@ textarea:focus {
 .notification-list {
   display: grid;
   gap: 10px;
+}
+.inbox-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 20px;
+}
+.inbox-item.attention {
+  border-color: #c98a47;
+  box-shadow: 0 8px 22px #7d321f12;
+}
+.inbox-item-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 12px;
+}
+.inbox-empty {
+  margin-top: 24px;
 }
 .notification-card {
   display: grid;

@@ -3,7 +3,7 @@ import type {
   DirectoryUserDto,
   ManagerNotificationDto,
   ReviewDecisionInput,
-  TaskSummaryDto,
+  TaskDto,
   WorkRequestDto,
   WorkRequestKind,
   WorkRequestStatus,
@@ -14,11 +14,11 @@ import {
   assignRequest,
   decideAssignment,
   decideRequestReview,
-  getTaskSummary,
   listAssignableUsers,
   listInbox,
   listManagerNotifications,
   listRequests,
+  listTasks,
   markManagerNotificationRead,
   takeRequestForReview,
   verifyTaskResolution,
@@ -53,6 +53,11 @@ const statusLabels: Record<WorkRequestStatus, string> = {
   VERIFIED: "Verificată",
   WAITING: "În așteptare",
 };
+
+type InboxFeedItem =
+  | { createdAt: string; item: ManagerNotificationDto; kind: "notification" }
+  | { createdAt: string; item: WorkRequestDto; kind: "request" }
+  | { createdAt: string; item: TaskDto; kind: "task" };
 
 type RequestStatusTone = "negative" | "neutral" | "positive" | "review";
 
@@ -90,8 +95,7 @@ function canDecideReview(principal: AuthPrincipal, item: WorkRequestDto): boolea
 
 function awaitsInitialReview(item: WorkRequestDto): boolean {
   return (
-    item.status === "SUBMITTED" &&
-    (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION")
+    item.status === "SUBMITTED" && (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION")
   );
 }
 
@@ -198,202 +202,117 @@ export function ResolutionVerification({
   );
 }
 
-function ManagerNotifications({
+function ManagerNotificationItem({
   focusedTaskId,
+  notification,
+  onDecision,
+  onOpen,
   principal,
   token,
 }: {
   focusedTaskId: string | null;
+  notification: ManagerNotificationDto;
+  onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
+  onOpen(notification: ManagerNotificationDto): void;
   principal: AuthPrincipal;
   token: string;
 }): React.JSX.Element {
-  const navigate = useNavigate();
-  const [notifications, setNotifications] = useState<ManagerNotificationDto[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    void listManagerNotifications(token)
-      .then(setNotifications)
-      .catch((caught: unknown) =>
-        setError(
-          caught instanceof Error ? caught.message : "Notificările nu au putut fi încărcate.",
-        ),
-      )
-      .finally(() => setLoading(false));
-  }, [token]);
-
-  useEffect(() => {
-    if (loading || !focusedTaskId) return;
-    const notificationCard = document.getElementById(`notification-task-${focusedTaskId}`);
-    if (!notificationCard) return;
-    notificationCard.scrollIntoView({ behavior: "smooth", block: "center" });
-    notificationCard.focus({ preventScroll: true });
-  }, [focusedTaskId, loading, notifications]);
-
-  async function openTask(notification: ManagerNotificationDto): Promise<void> {
-    setError("");
-    try {
-      if (!notification.read) {
-        const updated = await markManagerNotificationRead(token, notification.id);
-        setNotifications((current) =>
-          current.map((item) => (item.id === updated.id ? updated : item)),
-        );
-        window.dispatchEvent(new Event("barrels:notifications-changed"));
-      }
-      navigate(`/tasks?taskId=${encodeURIComponent(notification.taskId)}`);
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Notificarea nu a putut fi actualizată.");
-    }
-  }
-
-  function recordDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void {
-    setNotifications((current) =>
-      current.map((notification) =>
-        notification.taskId === taskId
-          ? {
-              ...notification,
-              read: true,
-              readAt: new Date().toISOString(),
-              taskManagerDecision: decision,
-              taskStatus: decision === "REOPENED" ? "IN_PROGRESS" : "RESOLVED",
-            }
-          : notification,
-      ),
-    );
-  }
-
-  const unreadCount = notifications.filter((notification) => !notification.read).length;
-
   return (
-    <section className="notification-section">
-      <div className="section-heading">
-        <div>
-          <p className="eyebrow">EVENIMENTE OPERAȚIONALE</p>
-          <h2>Blocaje și rezolvări</h2>
+    <article
+      className={`notification-card inbox-item ${notification.read ? "read" : "unread attention"} ${
+        notification.taskId === focusedTaskId ? "focused-task" : ""
+      }`}
+      id={`notification-task-${notification.taskId}`}
+      tabIndex={-1}
+    >
+      <div
+        className={`notification-icon ${
+          notification.type === "TASK_BLOCKED"
+            ? "blocked"
+            : notification.type === "TASK_RESOLVED"
+              ? "resolved"
+              : "admin-closed"
+        }`}
+        aria-hidden="true"
+      >
+        {notification.type === "TASK_BLOCKED"
+          ? "!"
+          : notification.type === "TASK_RESOLVED"
+            ? "✓"
+            : "×"}
+      </div>
+      <div className="notification-body">
+        <div className="request-meta">
+          <span>
+            {notification.type === "TASK_BLOCKED"
+              ? "Blocaj"
+              : notification.type === "TASK_RESOLVED"
+                ? "Rezolvare"
+                : "Task"}
+          </span>
+          <span>
+            {notification.taskCode} · Sursă: {notification.requestCode}
+          </span>
         </div>
-        <span>
-          {unreadCount} {unreadCount === 1 ? "necitită" : "necitite"}
-        </span>
-      </div>
-      {loading ? <p className="muted">Se încarcă notificările…</p> : null}
-      {error ? <p className="error">{error}</p> : null}
-      {!loading && !error && notifications.length === 0 ? (
-        <div className="empty">Nu există notificări operaționale.</div>
-      ) : null}
-      <div className="notification-list">
-        {notifications.map((notification) => (
-          <article
-            className={`notification-card ${notification.read ? "read" : "unread"} ${
-              notification.taskId === focusedTaskId ? "focused-task" : ""
-            }`}
-            id={`notification-task-${notification.taskId}`}
-            key={notification.id}
-            tabIndex={-1}
-          >
-            <div
-              className={`notification-icon ${
-                notification.type === "TASK_BLOCKED"
-                  ? "blocked"
-                  : notification.type === "TASK_RESOLVED"
-                    ? "resolved"
-                    : "admin-closed"
-              }`}
-              aria-hidden="true"
+        <h3>{notification.title}</h3>
+        <p>{notification.message}</p>
+        {notification.type === "TASK_RESOLVED" &&
+        notification.taskStatus === "RESOLVED" &&
+        !notification.taskManagerDecision ? (
+          <ResolutionVerification
+            notification={notification}
+            onDecision={onDecision}
+            principal={principal}
+            token={token}
+          />
+        ) : null}
+        {notification.taskManagerDecision ? (
+          <p className="manager-decision">
+            {notification.taskManagerDecision === "CLOSED"
+              ? "Rezolvare confirmată · problema este închisă"
+              : "Rezolvare respinsă · taskul a fost redeschis"}
+          </p>
+        ) : null}
+        <div className="notification-footer">
+          <time>{new Date(notification.createdAt).toLocaleString("ro-RO")}</time>
+          <div className="action-row">
+            {notification.read ? <span>Citită</span> : <strong>Necitită</strong>}
+            <button
+              className="secondary compact"
+              onClick={() => onOpen(notification)}
+              type="button"
             >
-              {notification.type === "TASK_BLOCKED"
-                ? "!"
-                : notification.type === "TASK_RESOLVED"
-                  ? "✓"
-                  : "×"}
-            </div>
-            <div className="notification-body">
-              <div className="request-meta">
-                <span>
-                  {notification.type === "TASK_BLOCKED"
-                    ? "Task blocat"
-                    : notification.type === "TASK_RESOLVED"
-                      ? "Task rezolvat"
-                      : "Task închis"}
-                </span>
-                <span>
-                  {notification.taskCode} · {notification.requestCode}
-                </span>
-              </div>
-              <h3>{notification.title}</h3>
-              <p>{notification.message}</p>
-              {notification.type === "TASK_RESOLVED" &&
-              notification.taskStatus === "RESOLVED" &&
-              !notification.taskManagerDecision ? (
-                <ResolutionVerification
-                  notification={notification}
-                  onDecision={recordDecision}
-                  principal={principal}
-                  token={token}
-                />
-              ) : null}
-              {notification.taskManagerDecision ? (
-                <p className="manager-decision">
-                  {notification.taskManagerDecision === "CLOSED"
-                    ? "Rezolvare confirmată · problema este închisă"
-                    : "Rezolvare respinsă · taskul a fost redeschis"}
-                </p>
-              ) : null}
-              <div className="notification-footer">
-                <time>{new Date(notification.createdAt).toLocaleString("ro-RO")}</time>
-                <div className="action-row">
-                  {notification.read ? <span>Citită</span> : null}
-                  <button
-                    className="secondary compact"
-                    onClick={() => void openTask(notification)}
-                    type="button"
-                  >
-                    Deschide taskul
-                  </button>
-                </div>
-              </div>
-            </div>
-          </article>
-        ))}
+              Deschide taskul
+            </button>
+          </div>
+        </div>
       </div>
-    </section>
+    </article>
   );
 }
 
-function AssignedTaskInboxSignal({
-  summary,
-}: {
-  summary: TaskSummaryDto | null;
-}): React.JSX.Element {
-  if (!summary) {
-    return <p className="muted">Se încarcă taskurile noi…</p>;
-  }
-
+function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
   return (
-    <section className="notification-section" aria-labelledby="assigned-task-inbox-heading">
-      <div className="section-heading">
-        <div>
-          <p className="eyebrow">TASKURI NOI</p>
-          <h2 id="assigned-task-inbox-heading">De preluat</h2>
-        </div>
+    <article className="request-card inbox-item attention task-inbox-item">
+      <div className="request-meta">
+        <span>Task</span>
         <span>
-          {summary.assigned} {summary.assigned === 1 ? "nou" : "noi"}
+          {task.code} · Sursă: {task.sourceRequestCode}
         </span>
       </div>
-      {summary.assigned ? (
-        <Link className="manager-alert" to="/tasks">
-          <div>
-            <strong>
-              Ai {summary.assigned} {summary.assigned === 1 ? "task atribuit" : "taskuri atribuite"}
-            </strong>
-            <small>Deschide lista și confirmă preluarea.</small>
-          </div>
-          <span className="task-alert-arrow">Vezi taskurile →</span>
+      <h2>{task.title}</h2>
+      <p>{task.description}</p>
+      <p className="decision-note">Responsabil: {task.assigneeName}</p>
+      <div className="request-footer">
+        <strong className="request-status neutral">Așteaptă preluarea</strong>
+        <time>{new Date(task.createdAt).toLocaleString("ro-RO")}</time>
+      </div>
+      <div className="inbox-item-actions">
+        <Link className="secondary compact" to={`/tasks?taskId=${encodeURIComponent(task.id)}`}>
+          Deschide taskul
         </Link>
-      ) : (
-        <div className="empty">Nu există taskuri noi de preluat.</div>
-      )}
-    </section>
+      </div>
+    </article>
   );
 }
 
@@ -415,11 +334,7 @@ const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
   String(index * 5).padStart(2, "0"),
 );
 
-function toDueAtIso(
-  dateValue: string,
-  hourValue: string,
-  minuteValue: string,
-): string | undefined {
+function toDueAtIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
   if (!dateValue || !hourValue || !minuteValue) return undefined;
   const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
   if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) return undefined;
@@ -681,14 +596,18 @@ function ReviewDecisionActions({
 
 export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.Element {
   const auth = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<WorkRequestDto[]>([]);
+  const [assignedTasks, setAssignedTasks] = useState<TaskDto[]>([]);
+  const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  const [inboxFeedLoading, setInboxFeedLoading] = useState(inbox);
   const [refreshKey, setRefreshKey] = useState(0);
-  const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
   const focusedRequestId = searchParams.get("requestId");
+  const focusedTaskId = searchParams.get("taskId");
 
   useEffect(() => {
     if (!auth.token) return;
@@ -714,40 +633,145 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   }, [focusedRequestId, inbox, loading]);
 
   useEffect(() => {
-    if (!auth.token || !inbox) return;
+    if (!auth.token || !auth.principal || !inbox) return;
     const token = auth.token;
-    const load = (): void => {
-      void getTaskSummary(token).then(setTaskSummary, () => undefined);
+    const userId = auth.principal.userId;
+    let active = true;
+    const loadAssignedTasks = (): void => {
+      void listTasks(token).then(
+        (tasks) => {
+          if (active) {
+            setAssignedTasks(
+              tasks.filter((task) => task.assigneeId === userId && task.status === "ASSIGNED"),
+            );
+          }
+        },
+        () => undefined,
+      );
     };
-    load();
-    const intervalId = window.setInterval(load, 15_000);
-    window.addEventListener("barrels:tasks-changed", load);
+
+    setInboxFeedLoading(true);
+    void Promise.all([listTasks(token), listManagerNotifications(token)])
+      .then(([tasks, notifications]) => {
+        if (!active) return;
+        setAssignedTasks(
+          tasks.filter((task) => task.assigneeId === userId && task.status === "ASSIGNED"),
+        );
+        setManagerNotifications(notifications);
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setError(caught instanceof Error ? caught.message : "Inboxul nu a putut fi încărcat.");
+        }
+      })
+      .finally(() => {
+        if (active) setInboxFeedLoading(false);
+      });
+
+    const intervalId = window.setInterval(loadAssignedTasks, 15_000);
+    window.addEventListener("barrels:tasks-changed", loadAssignedTasks);
     return () => {
+      active = false;
       window.clearInterval(intervalId);
-      window.removeEventListener("barrels:tasks-changed", load);
+      window.removeEventListener("barrels:tasks-changed", loadAssignedTasks);
     };
-  }, [auth.token, inbox]);
+  }, [auth.principal?.userId, auth.token, inbox]);
+
+  useEffect(() => {
+    if (!inbox || loading || inboxFeedLoading || !focusedTaskId) return;
+    const notificationCard = document.getElementById(`notification-task-${focusedTaskId}`);
+    if (!notificationCard) return;
+    if (typeof notificationCard.scrollIntoView === "function") {
+      notificationCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    notificationCard.focus({ preventScroll: true });
+  }, [focusedTaskId, inbox, inboxFeedLoading, loading, managerNotifications]);
+
+  async function openManagerTask(notification: ManagerNotificationDto): Promise<void> {
+    setError("");
+    try {
+      if (!notification.read && auth.token) {
+        const updated = await markManagerNotificationRead(auth.token, notification.id);
+        setManagerNotifications((current) =>
+          current.map((item) => (item.id === updated.id ? updated : item)),
+        );
+        window.dispatchEvent(new Event("barrels:notifications-changed"));
+      }
+      navigate(`/tasks?taskId=${encodeURIComponent(notification.taskId)}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Notificarea nu a putut fi actualizată.");
+    }
+  }
+
+  function recordDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void {
+    setManagerNotifications((current) =>
+      current.map((notification) =>
+        notification.taskId === taskId
+          ? {
+              ...notification,
+              read: true,
+              readAt: new Date().toISOString(),
+              taskManagerDecision: decision,
+              taskStatus: decision === "REOPENED" ? "IN_PROGRESS" : "RESOLVED",
+            }
+          : notification,
+      ),
+    );
+  }
+
+  const inboxFeedItems: InboxFeedItem[] = inbox
+    ? [
+        ...items.map((item) => ({ createdAt: item.createdAt, item, kind: "request" as const })),
+        ...assignedTasks.map((item) => ({
+          createdAt: item.createdAt,
+          item,
+          kind: "task" as const,
+        })),
+        ...managerNotifications.map((item) => ({
+          createdAt: item.createdAt,
+          item,
+          kind: "notification" as const,
+        })),
+      ].sort((left, right) => right.createdAt.localeCompare(left.createdAt))
+    : items.map((item) => ({ createdAt: item.createdAt, item, kind: "request" as const }));
+  const pageLoading = loading || (inbox && inboxFeedLoading);
 
   return (
     <section>
-      <p className="eyebrow">{inbox ? "DECIZII DE MANAGEMENT" : "ACTIVITATE"}</p>
+      {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
       <h1>{inbox ? "Inbox management" : "Cererile mele"}</h1>
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
       ) : null}
-      {loading ? <p className="muted">Se încarcă…</p> : null}
+      {pageLoading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
-      {inbox && auth.token && auth.principal ? (
-        <AssignedTaskInboxSignal summary={taskSummary} />
+      {!pageLoading && !error && inbox && inboxFeedItems.length === 0 ? (
+        <p className="muted inbox-empty">Nu ai elemente noi.</p>
       ) : null}
-      {inbox ? <h2 className="section-title">Necesită atenție</h2> : null}
-      {!loading && !error && items.length === 0 ? (
-        <div className="empty">
-          {inbox ? "Nu există elemente care necesită atenție." : "Nu există cereri vizibile."}
-        </div>
+      {!loading && !error && !inbox && items.length === 0 ? (
+        <div className="empty">Nu există cereri vizibile.</div>
       ) : null}
-      <div className="request-list">
-        {items.map((item) => {
+      <div className={inbox ? "inbox-list" : "request-list"}>
+        {inboxFeedItems.map((feedItem) => {
+          if (feedItem.kind === "task") {
+            return <AssignedTaskInboxItem key={`task-${feedItem.item.id}`} task={feedItem.item} />;
+          }
+          if (feedItem.kind === "notification") {
+            if (!auth.token || !auth.principal) return null;
+            return (
+              <ManagerNotificationItem
+                focusedTaskId={focusedTaskId}
+                key={`notification-${feedItem.item.id}`}
+                notification={feedItem.item}
+                onDecision={recordDecision}
+                onOpen={(notification) => void openManagerTask(notification)}
+                principal={auth.principal}
+                token={auth.token}
+              />
+            );
+          }
+
+          const item = feedItem.item;
           const canExpand = !inbox && hasReviewDetails(item);
           const expanded =
             canExpand && (expandedRequestId === item.id || focusedRequestId === item.id);
@@ -756,13 +780,15 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
 
           return (
             <article
-              className="request-card"
+              className={`request-card ${inbox ? "inbox-item attention" : ""}`}
               id={`request-${item.id}`}
-              key={item.id}
+              key={`request-${item.id}`}
               tabIndex={-1}
             >
               <div className="request-meta">
-                <span>{kindLabels[item.kind]}</span>
+                <span>
+                  {inbox && item.kind === "PROBLEM_REPORT" ? "Task" : kindLabels[item.kind]}
+                </span>
                 <span>{item.code}</span>
               </div>
               <h2>{item.title}</h2>
@@ -846,10 +872,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   />
                 )
               ) : null}
-              {!inbox &&
-              auth.token &&
-              auth.principal &&
-              canDecideReview(auth.principal, item) ? (
+              {!inbox && auth.token && auth.principal && canDecideReview(auth.principal, item) ? (
                 <ReviewDecisionActions
                   item={item}
                   onUpdated={(updated) =>
@@ -866,13 +889,6 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           );
         })}
       </div>
-      {inbox && auth.token && auth.principal ? (
-        <ManagerNotifications
-          focusedTaskId={searchParams.get("taskId")}
-          principal={auth.principal}
-          token={auth.token}
-        />
-      ) : null}
     </section>
   );
 }

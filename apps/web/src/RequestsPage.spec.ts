@@ -85,7 +85,7 @@ describe("RequestsPage push navigation", () => {
       "utf8",
     );
 
-    expect(page).toContain('focusedTaskId={searchParams.get("taskId")}');
+    expect(page).toContain("focusedTaskId={focusedTaskId}");
     expect(page).toContain("notification-task-${focusedTaskId}");
     expect(page).toContain('notification.taskId === focusedTaskId ? "focused-task" : ""');
     expect(page).toContain('scrollIntoView({ behavior: "smooth", block: "center" })');

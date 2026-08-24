@@ -4,7 +4,7 @@ import type {
   AuthPrincipal,
   DirectoryUserDto,
   ManagerNotificationDto,
-  TaskSummaryDto,
+  TaskDto,
   WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
@@ -26,12 +26,13 @@ import {
 const apiMocks = vi.hoisted(() => ({
   decideRequestReview: vi.fn(),
   getMe: vi.fn(),
-  getTaskSummary: vi.fn(),
   listAssignableUsers: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
   listRequestAttachments: vi.fn(),
   listRequests: vi.fn(),
+  listTasks: vi.fn(),
+  markManagerNotificationRead: vi.fn(),
   takeRequestForReview: vi.fn(),
 }));
 
@@ -39,12 +40,13 @@ vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   decideRequestReview: apiMocks.decideRequestReview,
   getMe: apiMocks.getMe,
-  getTaskSummary: apiMocks.getTaskSummary,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
   listRequestAttachments: apiMocks.listRequestAttachments,
   listRequests: apiMocks.listRequests,
+  listTasks: apiMocks.listTasks,
+  markManagerNotificationRead: apiMocks.markManagerNotificationRead,
   takeRequestForReview: apiMocks.takeRequestForReview,
 }));
 
@@ -87,14 +89,6 @@ const reporterPrincipal: AuthPrincipal = {
   roles: ["STAFF"],
   userId: request.reporterId,
 };
-const emptyTaskSummary: TaskSummaryDto = {
-  active: 0,
-  assigned: 0,
-  blocked: 0,
-  inProgress: 0,
-  overdue: 0,
-  unread: 0,
-};
 const operationalNotification: ManagerNotificationDto = {
   assigneeName: "Synthetic Operator",
   createdAt: "2026-08-23T01:00:00.000Z",
@@ -108,6 +102,20 @@ const operationalNotification: ManagerNotificationDto = {
   taskId: "84f652d3-12c0-4e31-8373-1a4785fb58f2",
   title: "Synthetic operational task",
   type: "TASK_BLOCKED",
+};
+const assignedTask: TaskDto = {
+  assigneeId: principal.userId,
+  assigneeName: principal.displayName,
+  code: "BT-TEST-002",
+  createdAt: "2026-08-23T02:00:00.000Z",
+  description: "Synthetic assigned task awaiting acknowledgement.",
+  id: "84f652d3-12c0-4e31-8373-1a4785fb58f4",
+  locationId,
+  sourceRequestCode: "BR-TEST-003",
+  sourceRequestId: "84f652d3-12c0-4e31-8373-1a4785fb58f5",
+  status: "ASSIGNED",
+  title: "Synthetic assigned task",
+  updatedAt: "2026-08-23T02:00:00.000Z",
 };
 
 function photoButton(container: HTMLElement): HTMLButtonElement {
@@ -130,9 +138,16 @@ describe("RequestsPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
-    apiMocks.getTaskSummary.mockResolvedValue(emptyTaskSummary);
     apiMocks.listInbox.mockResolvedValue([request]);
     apiMocks.listRequests.mockResolvedValue([request]);
+    apiMocks.listTasks.mockResolvedValue([]);
+    apiMocks.markManagerNotificationRead.mockImplementation(
+      async (_token: string, _notificationId: string) => ({
+        ...operationalNotification,
+        read: true,
+        readAt: "2026-08-23T01:05:00.000Z",
+      }),
+    );
     apiMocks.listManagerNotifications.mockResolvedValue([]);
     apiMocks.listAssignableUsers.mockResolvedValue([assignee]);
     apiMocks.listRequestAttachments.mockRejectedValue(
@@ -371,9 +386,10 @@ describe("RequestsPage mounted attachment integration", () => {
     },
   );
 
-  it("renders submitted approvals and suggestions before operational task history", async () => {
+  it("renders Task, Approval, Suggestion, and Blockage items in one newest-first list", async () => {
     const approval: WorkRequestDto = {
       ...request,
+      createdAt: "2026-08-23T03:00:00.000Z",
       expectedBenefit: undefined,
       id: "84f652d3-12c0-4e31-8373-1a4785fb58f3",
       kind: "APPROVAL_REQUEST",
@@ -382,6 +398,7 @@ describe("RequestsPage mounted attachment integration", () => {
     };
     apiMocks.listInbox.mockResolvedValue([request, approval]);
     apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification]);
+    apiMocks.listTasks.mockResolvedValue([assignedTask]);
 
     const mounted = await mountReact(
       createElement(
@@ -393,21 +410,27 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted);
     await flushReact();
 
-    const renderedText = mounted.container.textContent ?? "";
-    expect(renderedText).toContain(request.title);
-    expect(renderedText).toContain(approval.title);
-    expect(renderedText.indexOf("Necesită atenție")).toBeLessThan(
-      renderedText.indexOf("Blocaje și rezolvări"),
-    );
+    const feedItems = Array.from(mounted.container.querySelectorAll(".inbox-list > .inbox-item"));
+    expect(feedItems).toHaveLength(4);
+    expect(feedItems.map((item) => item.querySelector("h2, h3")?.textContent)).toEqual([
+      approval.title,
+      assignedTask.title,
+      operationalNotification.title,
+      request.title,
+    ]);
+    expect(feedItems.map((item) => item.querySelector(".request-meta span")?.textContent)).toEqual([
+      "Aprobare",
+      "Task",
+      "Blocaj",
+      "Sugestie",
+    ]);
+    expect(mounted.container.textContent).not.toContain("De preluat");
+    expect(mounted.container.textContent).not.toContain("Necesită atenție");
+    expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
   });
 
-  it("shows an Inbox signal while an assigned task awaits acknowledgement", async () => {
-    apiMocks.getTaskSummary.mockResolvedValue({
-      ...emptyTaskSummary,
-      active: 1,
-      assigned: 1,
-      unread: 1,
-    });
+  it("renders an assigned task as an actionable Inbox item", async () => {
+    apiMocks.listTasks.mockResolvedValue([assignedTask]);
     const mounted = await mountReact(
       createElement(
         MemoryRouter,
@@ -418,16 +441,59 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted);
     await flushReact();
 
-    expect(mounted.container.textContent).toContain("De preluat");
-    expect(mounted.container.textContent).toContain("Ai 1 task atribuit");
-    expect(mounted.container.textContent).not.toContain("Nu există taskuri noi de preluat.");
+    expect(mounted.container.textContent).toContain(assignedTask.title);
+    expect(mounted.container.textContent).toContain("Așteaptă preluarea");
+    expect(
+      mounted.container.querySelector(
+        `a[href="/tasks?taskId=${encodeURIComponent(assignedTask.id)}"]`,
+      )?.textContent,
+    ).toContain("Deschide taskul");
   });
 
-  it.each([
-    ["ACKNOWLEDGED", { ...emptyTaskSummary, active: 1 }],
-    ["IN_PROGRESS", { ...emptyTaskSummary, active: 1, inProgress: 1 }],
-  ] as const)("removes the initial Inbox signal for a task in %s", async (_status, summary) => {
-    apiMocks.getTaskSummary.mockResolvedValue(summary);
+  it("marks an unread blockage notification and keeps task navigation working", async () => {
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification]);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(
+          AuthProvider,
+          null,
+          createElement(
+            Routes,
+            null,
+            createElement(Route, {
+              element: createElement(RequestsPage, { inbox: true }),
+              path: "/inbox",
+            }),
+            createElement(Route, {
+              element: createElement("p", null, "Synthetic task route"),
+              path: "/tasks",
+            }),
+          ),
+        ),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    const openButton = mounted.container.querySelector(".notification-card button.secondary");
+    if (!(openButton instanceof HTMLButtonElement)) {
+      throw new Error("Operational task navigation button is missing.");
+    }
+    await dispatchClick(openButton);
+    await flushReact();
+
+    expect(apiMocks.markManagerNotificationRead).toHaveBeenCalledWith(
+      "test-token",
+      operationalNotification.id,
+    );
+    expect(mounted.container.textContent).toContain("Synthetic task route");
+  });
+
+  it("shows one simple message when the whole Inbox is empty", async () => {
+    apiMocks.listInbox.mockResolvedValue([]);
     const mounted = await mountReact(
       createElement(
         MemoryRouter,
@@ -438,8 +504,13 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted);
     await flushReact();
 
-    expect(mounted.container.textContent).toContain("Nu există taskuri noi de preluat.");
-    expect(mounted.container.textContent).not.toContain("Ai 1 task atribuit");
+    const emptyMessage = mounted.container.querySelector(".inbox-empty");
+    expect(emptyMessage?.textContent).toBe("Nu ai elemente noi.");
+    expect(mounted.container.querySelectorAll(".inbox-empty")).toHaveLength(1);
+    expect(mounted.container.querySelector(".empty")).toBeNull();
+    expect(mounted.container.textContent).not.toContain("De preluat");
+    expect(mounted.container.textContent).not.toContain("Necesită atenție");
+    expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
   });
 
   it("shows request REPORT upload controls only to the eligible reporter outside Inbox", async () => {
