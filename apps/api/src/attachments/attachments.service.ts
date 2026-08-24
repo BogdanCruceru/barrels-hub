@@ -7,6 +7,7 @@ import {
   type InitiateAttachmentResponseDto,
   requestAttachmentInitiationSchema,
   type SignedDownloadResponseDto,
+  type TaskBlockageEpisodeDto,
   type TaskDto,
   taskAttachmentInitiationSchema,
   type WorkRequestDto,
@@ -206,6 +207,63 @@ export class AttachmentsService {
     return (await this.attachments.listForTask(taskId))
       .filter((attachment) => attachment.status !== "CANCELLED")
       .map(toAttachmentDto);
+  }
+
+  async listTaskBlockageHistory(
+    taskId: string,
+    principal: AuthPrincipal,
+  ): Promise<TaskBlockageEpisodeDto[]> {
+    this.assertCanonicalId(taskId, "target_not_found");
+    const task = await this.workRequests.findTaskById(taskId);
+    const sourceRequest = task ? await this.workRequests.findById(task.sourceRequestId) : undefined;
+    if (
+      !task ||
+      !sourceRequest ||
+      !this.authorization.canReadTaskAttachment(principal, task, sourceRequest)
+    ) {
+      throw this.notFound("target_not_found");
+    }
+
+    const notifications = await this.workRequests.listTaskBlockageNotifications(taskId);
+    const episodesByTimestamp = new Map<string, TaskBlockageEpisodeDto>();
+    for (const notification of notifications) {
+      const blockedAt = this.canonicalTimestamp(notification.createdAt);
+      const prefix = `${notification.assigneeName} a raportat un blocaj: `;
+      if (
+        !blockedAt ||
+        episodesByTimestamp.has(blockedAt) ||
+        !notification.message.startsWith(prefix)
+      ) {
+        throw new ConflictException({ error: "blockage_history_inconsistent" });
+      }
+      const reason = notification.message.slice(prefix.length).trim();
+      if (!reason) throw new ConflictException({ error: "blockage_history_inconsistent" });
+      episodesByTimestamp.set(blockedAt, {
+        attachments: [],
+        blockedAt,
+        id: notification.id,
+        reason,
+      });
+    }
+
+    if (this.runtime.enabled) {
+      const blockageAttachments = (await this.attachments.listForTask(taskId)).filter(
+        (attachment) =>
+          attachment.status !== "CANCELLED" &&
+          attachment.role === "PROGRESS" &&
+          attachment.purpose === "BLOCKAGE_EVIDENCE",
+      );
+      for (const attachment of blockageAttachments) {
+        const blockedAt = this.canonicalTimestamp(attachment.blockageStartedAt);
+        const episode = blockedAt ? episodesByTimestamp.get(blockedAt) : undefined;
+        if (!episode) {
+          throw new ConflictException({ error: "blockage_history_inconsistent" });
+        }
+        episode.attachments.push(toAttachmentDto(attachment));
+      }
+    }
+
+    return [...episodesByTimestamp.values()];
   }
 
   async listSourceReportForTask(

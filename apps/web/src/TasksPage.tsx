@@ -66,6 +66,7 @@ function toDueAtIso(dateValue: string, hourValue: string, minuteValue: string): 
 interface TaskActionsProps {
   onUpdated(task: TaskDto): void;
   overdue?: boolean;
+  section?: "blockage" | "primary" | "resolution";
   task: TaskDto;
   token: string;
 }
@@ -73,10 +74,12 @@ interface TaskActionsProps {
 function TaskActions({
   onUpdated,
   overdue = false,
+  section = "primary",
   task,
   token,
 }: TaskActionsProps): React.JSX.Element {
   const [blockReason, setBlockReason] = useState("");
+  const [blockageExpanded, setBlockageExpanded] = useState(false);
   const [resolutionNotes, setResolutionNotes] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -99,7 +102,7 @@ function TaskActions({
 
   return (
     <div className="task-actions">
-      {task.status === "ASSIGNED" && !overdue ? (
+      {section === "primary" && task.status === "ASSIGNED" && !overdue ? (
         <button
           className="primary"
           disabled={pending}
@@ -110,7 +113,7 @@ function TaskActions({
         </button>
       ) : null}
 
-      {task.status === "ACKNOWLEDGED" && !overdue ? (
+      {section === "primary" && task.status === "ACKNOWLEDGED" && !overdue ? (
         <button
           className="primary"
           disabled={pending}
@@ -121,29 +124,41 @@ function TaskActions({
         </button>
       ) : null}
 
-      {overdue || task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS" ? (
+      {section === "blockage" &&
+      (overdue || task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS") ? (
         <div className={`task-action-section ${overdue ? "overdue-block-section" : ""}`}>
-          <label>
-            {overdue ? "Motivul blocajului (obligatoriu)" : "Motivul blocajului"}
-            <textarea
-              onChange={(event) => setBlockReason(event.target.value)}
-              placeholder="Exemplu: aștept o piesă sau accesul furnizorului"
-              rows={2}
-              value={blockReason}
-            />
-          </label>
           <button
             className="secondary compact"
-            disabled={pending || !blockReason.trim()}
-            onClick={() => void perform({ action: "BLOCK", note: blockReason })}
+            onClick={() => setBlockageExpanded((current) => !current)}
             type="button"
           >
-            Raportează blocaj
+            + Adaugă un blocaj nou
           </button>
+          {blockageExpanded ? (
+            <div className="task-blockage-form">
+              <label>
+                {overdue ? "Motivul blocajului (obligatoriu)" : "Motivul blocajului"}
+                <textarea
+                  onChange={(event) => setBlockReason(event.target.value)}
+                  placeholder="Exemplu: aștept o piesă sau accesul furnizorului"
+                  rows={2}
+                  value={blockReason}
+                />
+              </label>
+              <button
+                className="secondary compact"
+                disabled={pending || !blockReason.trim()}
+                onClick={() => void perform({ action: "BLOCK", note: blockReason })}
+                type="button"
+              >
+                Raportează blocaj
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
-      {task.status === "BLOCKED" ? (
+      {section === "primary" && task.status === "BLOCKED" ? (
         <div className="task-action-section">
           <button
             className="primary compact"
@@ -156,7 +171,7 @@ function TaskActions({
         </div>
       ) : null}
 
-      {task.status === "IN_PROGRESS" && !overdue ? (
+      {section === "resolution" && task.status === "IN_PROGRESS" && !overdue ? (
         <div className="task-action-section resolution-section">
           <label>
             Cum ai rezolvat problema?
@@ -493,6 +508,30 @@ export function TasksPage(): React.JSX.Element {
                   )}
                   groupByRole
                   onTaskUploadPolicyError={refreshTasksAfterUploadPolicyError}
+                  taskBlockageAction={
+                    isOwnTask &&
+                    (overdue || task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS") ? (
+                      <TaskActions
+                        key={`blockage:${task.id}:${task.status}`}
+                        onUpdated={updateTask}
+                        overdue={overdue}
+                        section="blockage"
+                        task={task}
+                        token={auth.token}
+                      />
+                    ) : undefined
+                  }
+                  taskBlockedAt={task.blockedAt}
+                  taskResolutionAction={
+                    isOwnTask && task.status === "IN_PROGRESS" && !overdue ? (
+                      <TaskActions
+                        onUpdated={updateTask}
+                        section="resolution"
+                        task={task}
+                        token={auth.token}
+                      />
+                    ) : undefined
+                  }
                   targetId={task.id}
                   targetType="task"
                   token={auth.token}
@@ -505,6 +544,7 @@ export function TasksPage(): React.JSX.Element {
                 <TaskActions
                   onUpdated={updateTask}
                   overdue={overdue}
+                  section="primary"
                   task={task}
                   token={auth.token}
                 />

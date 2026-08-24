@@ -23,6 +23,7 @@ import type {
   SignedDownloadResponseDto,
   TaskAdminClosureInput,
   TaskAttachmentInitiationInput,
+  TaskBlockageEpisodeDto,
   TaskDto,
   TaskReassignmentInput,
   TaskSummaryDto,
@@ -164,6 +165,16 @@ export function listAssignableUsers(
 
 export function listTasks(token: string): Promise<TaskDto[]> {
   return request<TaskDto[]>("/requests/tasks", authorized(token));
+}
+
+export function listTaskBlockageHistory(
+  token: string,
+  taskId: string,
+): Promise<TaskBlockageEpisodeDto[]> {
+  return request<TaskBlockageEpisodeDto[]>(
+    `/requests/tasks/${taskId}/blockage-history`,
+    authorized(token),
+  );
 }
 
 export function listRequestAttachments(token: string, requestId: string): Promise<AttachmentDto[]> {

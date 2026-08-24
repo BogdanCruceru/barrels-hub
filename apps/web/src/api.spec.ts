@@ -12,6 +12,7 @@ import {
   initiateTaskAttachment,
   listLocations,
   listRequestAttachments,
+  listTaskBlockageHistory,
   listTaskSourceReportAttachments,
   login,
   setUnauthorizedHandler,
@@ -325,6 +326,26 @@ describe("read-only attachment API", () => {
       );
       expect(String(call[0])).not.toContain("storage.example");
     }
+  });
+
+  it("uses the narrow authenticated task blockage-history route", async () => {
+    const taskId = "0fe92e90-19c9-4117-a386-eaaae80ecad8";
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify([]), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await listTaskBlockageHistory("test-token", taskId);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      `http://localhost:3000/api/v1/requests/tasks/${taskId}/blockage-history`,
+      expect.any(Object),
+    );
+    const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
   });
 });
 

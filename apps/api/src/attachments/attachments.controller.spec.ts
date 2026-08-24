@@ -1,12 +1,15 @@
 import { GUARDS_METADATA } from "@nestjs/common/constants";
 import { describe, expect, it, vi } from "vitest";
 import { JwtAuthGuard } from "../auth/auth.guard";
-import { AttachmentsController } from "./attachments.controller";
+import { AttachmentsController, TaskBlockageHistoryController } from "./attachments.controller";
 import type { AttachmentsService } from "./attachments.service";
 
 describe("AttachmentsController", () => {
   it("protects every attachment route with JwtAuthGuard at controller level", () => {
     expect(Reflect.getMetadata(GUARDS_METADATA, AttachmentsController)).toContain(JwtAuthGuard);
+    expect(Reflect.getMetadata(GUARDS_METADATA, TaskBlockageHistoryController)).toContain(
+      JwtAuthGuard,
+    );
   });
 
   it("delegates only route params, validated input candidates, and the current principal", async () => {
@@ -53,5 +56,22 @@ describe("AttachmentsController", () => {
       "attachment-id",
       principal,
     );
+  });
+
+  it("delegates blockage history with only the task ID and current principal", async () => {
+    const attachments = { listTaskBlockageHistory: vi.fn() };
+    const controller = new TaskBlockageHistoryController(
+      attachments as unknown as AttachmentsService,
+    );
+    const principal = {
+      displayName: "Test",
+      locationIds: [],
+      roles: ["STAFF" as const],
+      userId: crypto.randomUUID(),
+    };
+
+    await controller.list("task-id", principal);
+
+    expect(attachments.listTaskBlockageHistory).toHaveBeenCalledWith("task-id", principal);
   });
 });

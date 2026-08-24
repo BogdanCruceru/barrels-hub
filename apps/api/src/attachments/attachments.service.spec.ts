@@ -107,6 +107,7 @@ describe("AttachmentsService", () => {
   interface WorkRequestMocks {
     findById: MockFunction;
     findTaskById: MockFunction;
+    listTaskBlockageNotifications: MockFunction;
   }
 
   let audit: { record: ReturnType<typeof vi.fn> };
@@ -136,6 +137,7 @@ describe("AttachmentsService", () => {
     workRequests = {
       findById: vi.fn(),
       findTaskById: vi.fn(),
+      listTaskBlockageNotifications: vi.fn(),
     };
   });
 
@@ -606,6 +608,191 @@ describe("AttachmentsService", () => {
     const rows = await service(enabledRuntime()).listForTask(taskId, principal);
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toMatch(/objectKey|stagingObjectKey|sha256/u);
+  });
+
+  it("returns separately matched blockage episodes with sanitized exact-timestamp evidence", async () => {
+    const firstBlockedAt = "2026-08-22T10:05:00.000Z";
+    const secondBlockedAt = "2026-08-22T11:10:00.000Z";
+    const firstEvidenceId = "40000000-0000-4000-8000-000000000011";
+    const secondEvidenceId = "40000000-0000-4000-8000-000000000012";
+    workRequests.findTaskById.mockResolvedValue(task({ assigneeId: otherUserId }));
+    workRequests.findById.mockResolvedValue(request({ reporterId: otherUserId }));
+    workRequests.listTaskBlockageNotifications.mockResolvedValue([
+      {
+        assigneeName: "Staff",
+        createdAt: firstBlockedAt,
+        id: "50000000-0000-4000-8000-000000000011",
+        locationId,
+        message: "Staff a raportat un blocaj: Aștept accesul furnizorului.",
+        readAtByUserId: {},
+        requestCode: "REQ-1",
+        requestId,
+        taskCode: "TASK-1",
+        taskId,
+        title: "Task",
+        type: "TASK_BLOCKED",
+      },
+      {
+        assigneeName: "Staff",
+        createdAt: secondBlockedAt,
+        id: "50000000-0000-4000-8000-000000000012",
+        locationId,
+        message: "Staff a raportat un blocaj: Lipsește piesa de schimb.",
+        readAtByUserId: {},
+        requestCode: "REQ-1",
+        requestId,
+        taskCode: "TASK-1",
+        taskId,
+        title: "Task",
+        type: "TASK_BLOCKED",
+      },
+    ]);
+    repository.listForTask.mockResolvedValue([
+      attachment({
+        blockageStartedAt: firstBlockedAt,
+        id: firstEvidenceId,
+        objectKey: `objects/${firstEvidenceId}/attempt-1/image.jpg`,
+        purpose: "BLOCKAGE_EVIDENCE",
+        role: "PROGRESS",
+        sha256: "secret-sha",
+        stagingObjectKey: `quarantine/${firstEvidenceId}/raw`,
+        status: "AVAILABLE",
+        taskId,
+        workRequestId: undefined,
+      }),
+      attachment({
+        blockageStartedAt: secondBlockedAt,
+        id: secondEvidenceId,
+        purpose: "BLOCKAGE_EVIDENCE",
+        role: "PROGRESS",
+        status: "AVAILABLE",
+        taskId,
+        workRequestId: undefined,
+      }),
+      attachment({
+        id: "40000000-0000-4000-8000-000000000013",
+        role: "PROGRESS",
+        status: "AVAILABLE",
+        taskId,
+        workRequestId: undefined,
+      }),
+    ]);
+    const manager: AuthPrincipal = {
+      ...principal,
+      roles: ["LOCATION_MANAGER"],
+      userId: "10000000-0000-4000-8000-000000000099",
+    };
+
+    const episodes = await service(enabledRuntime()).listTaskBlockageHistory(taskId, manager);
+
+    expect(episodes).toMatchObject([
+      {
+        attachments: [{ id: firstEvidenceId, purpose: "BLOCKAGE_EVIDENCE" }],
+        blockedAt: firstBlockedAt,
+        reason: "Aștept accesul furnizorului.",
+      },
+      {
+        attachments: [{ id: secondEvidenceId, purpose: "BLOCKAGE_EVIDENCE" }],
+        blockedAt: secondBlockedAt,
+        reason: "Lipsește piesa de schimb.",
+      },
+    ]);
+    expect(JSON.stringify(episodes)).not.toMatch(
+      /blockageStartedAt|blockage_started_at|objectKey|sha256|stagingObjectKey|signed/iu,
+    );
+  });
+
+  it("keeps blockage text readable while attachments are disabled without reading attachment rows", async () => {
+    workRequests.findTaskById.mockResolvedValue(task());
+    workRequests.findById.mockResolvedValue(request());
+    workRequests.listTaskBlockageNotifications.mockResolvedValue([
+      {
+        assigneeName: "Staff",
+        createdAt: now,
+        id: "50000000-0000-4000-8000-000000000021",
+        locationId,
+        message: "Staff a raportat un blocaj: Motiv păstrat.",
+        readAtByUserId: {},
+        requestCode: "REQ-1",
+        requestId,
+        taskCode: "TASK-1",
+        taskId,
+        title: "Task",
+        type: "TASK_BLOCKED",
+      },
+    ]);
+
+    await expect(
+      service({ enabled: false }).listTaskBlockageHistory(taskId, principal),
+    ).resolves.toEqual([expect.objectContaining({ attachments: [], reason: "Motiv păstrat." })]);
+    expect(repository.listForTask).not.toHaveBeenCalled();
+  });
+
+  it("fails safely for duplicate episode timestamps, malformed reasons, and unmatched evidence", async () => {
+    const episode = {
+      assigneeName: "Staff",
+      createdAt: now,
+      id: "50000000-0000-4000-8000-000000000031",
+      locationId,
+      message: "Staff a raportat un blocaj: Motiv valid.",
+      readAtByUserId: {},
+      requestCode: "REQ-1",
+      requestId,
+      taskCode: "TASK-1",
+      taskId,
+      title: "Task",
+      type: "TASK_BLOCKED" as const,
+    };
+    workRequests.findTaskById.mockResolvedValue(task());
+    workRequests.findById.mockResolvedValue(request());
+    workRequests.listTaskBlockageNotifications.mockResolvedValue([
+      episode,
+      { ...episode, id: "50000000-0000-4000-8000-000000000032" },
+    ]);
+    const attachments = service(enabledRuntime());
+    await expect(attachments.listTaskBlockageHistory(taskId, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 409,
+    );
+
+    workRequests.listTaskBlockageNotifications.mockResolvedValue([
+      { ...episode, message: "Mesaj legacy fără format sigur" },
+    ]);
+    await expect(attachments.listTaskBlockageHistory(taskId, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 409,
+    );
+
+    workRequests.listTaskBlockageNotifications.mockResolvedValue([episode]);
+    repository.listForTask.mockResolvedValue([
+      attachment({
+        blockageStartedAt: "2026-08-22T12:00:00.000Z",
+        purpose: "BLOCKAGE_EVIDENCE",
+        role: "PROGRESS",
+        taskId,
+        workRequestId: undefined,
+      }),
+    ]);
+    await expect(attachments.listTaskBlockageHistory(taskId, principal)).rejects.toSatisfy(
+      (error: unknown) => httpCode(error) === 409,
+    );
+  });
+
+  it("denies wrong-location, unauthorized, and former-assignee blockage-history readers", async () => {
+    workRequests.findTaskById.mockResolvedValue(task({ assigneeId: otherUserId }));
+    workRequests.findById.mockResolvedValue(request({ reporterId: otherUserId }));
+    const attachments = service(enabledRuntime());
+    const denied: AuthPrincipal[] = [
+      { ...principal, locationIds: [], roles: ["LOCATION_MANAGER"], userId },
+      { ...principal, roles: ["STAFF"], userId },
+      { ...principal, roles: ["STAFF"], userId: "10000000-0000-4000-8000-000000000098" },
+    ];
+
+    for (const candidate of denied) {
+      await expect(attachments.listTaskBlockageHistory(taskId, candidate)).rejects.toSatisfy(
+        (error: unknown) => httpCode(error) === 404,
+      );
+    }
+    expect(workRequests.listTaskBlockageNotifications).not.toHaveBeenCalled();
+    expect(repository.listForTask).not.toHaveBeenCalled();
   });
 
   it("lists source REPORT photos only for the current in-scope task assignee", async () => {

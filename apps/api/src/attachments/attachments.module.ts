@@ -8,12 +8,12 @@ import {
 } from "./attachment-runtime.provider";
 import { AttachmentStagingCleanupWorker } from "./attachment-staging-cleanup.worker";
 import { AttachmentsConfig } from "./attachments.config";
-import { AttachmentsController } from "./attachments.controller";
+import { AttachmentsController, TaskBlockageHistoryController } from "./attachments.controller";
 import { AttachmentsRepository } from "./attachments.repository";
 import { AttachmentsService } from "./attachments.service";
 
 @Module({
-  controllers: [AttachmentsController],
+  controllers: [AttachmentsController, TaskBlockageHistoryController],
   exports: [AttachmentsConfig, AttachmentsRepository],
   imports: [AuthModule, WorkRequestsModule],
   providers: [

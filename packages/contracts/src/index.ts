@@ -383,6 +383,13 @@ export interface TaskDto {
   verifiedById?: string;
 }
 
+export interface TaskBlockageEpisodeDto {
+  attachments: AttachmentDto[];
+  blockedAt: string;
+  id: string;
+  reason: string;
+}
+
 export interface TaskSummaryDto {
   active: number;
   assigned: number;

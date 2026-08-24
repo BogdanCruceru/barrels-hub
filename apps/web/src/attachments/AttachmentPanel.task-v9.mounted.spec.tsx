@@ -5,6 +5,7 @@ import type {
   AttachmentPurpose,
   AttachmentRole,
   InitiateAttachmentResponseDto,
+  TaskBlockageEpisodeDto,
 } from "@barrels/contracts";
 import { createElement, StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -32,6 +33,7 @@ const apiMocks = vi.hoisted(() => ({
   initiateTaskAttachment: vi.fn(),
   listRequestAttachments: vi.fn(),
   listTaskAttachments: vi.fn(),
+  listTaskBlockageHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
 }));
 
@@ -44,6 +46,7 @@ vi.mock("../api", async (importOriginal) => ({
   initiateTaskAttachment: apiMocks.initiateTaskAttachment,
   listRequestAttachments: apiMocks.listRequestAttachments,
   listTaskAttachments: apiMocks.listTaskAttachments,
+  listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
 }));
 
@@ -150,7 +153,9 @@ class ControlledXMLHttpRequest extends EventTarget {
 }
 
 interface PanelOptions {
+  blockedAt?: string;
   blockage?: boolean;
+  blockageAttachments?: AttachmentDto[];
   lifecycle?: boolean;
   progress?: boolean;
   resolution?: boolean;
@@ -165,6 +170,7 @@ function panel(options: PanelOptions = {}): React.JSX.Element {
     allowTaskSourceReportRead: options.source,
     allowTaskUploadLifecycleContinuation: options.lifecycle,
     groupByRole: true,
+    taskBlockedAt: options.blockedAt ?? (options.blockage || options.lifecycle ? now : undefined),
     targetId: taskId,
     targetType: "task",
     token: "test-token",
@@ -211,6 +217,7 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
     restoreActEnvironment = enableReactActEnvironment();
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.listTaskAttachments.mockResolvedValue([]);
+    apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
     apiMocks.getAttachmentDownload.mockImplementation((_token: string, id: string) =>
       Promise.resolve({ expiresInSeconds: 60, url: `https://storage.invalid/native/${id}` }),
@@ -248,6 +255,16 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
   });
 
   async function mountExpanded(options: PanelOptions, strict = false): Promise<MountedReact> {
+    if (options.blockage) {
+      apiMocks.listTaskBlockageHistory.mockResolvedValue([
+        {
+          attachments: options.blockageAttachments ?? [],
+          blockedAt: options.blockedAt ?? now,
+          id: "00000000-0000-4000-8000-000000000099",
+          reason: "Synthetic blockage",
+        },
+      ]);
+    }
     const node = panel(options);
     const mounted = await mountReact(strict ? createElement(StrictMode, null, node) : node);
     mountedRoots.push(mounted);
@@ -270,20 +287,26 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
       attachment("00000000-0000-4000-8000-000000000005", "REPORT", undefined, "request"),
     ];
     apiMocks.listTaskAttachments.mockResolvedValue([ordinary, blockage, resolution]);
+    apiMocks.listTaskBlockageHistory.mockResolvedValue([
+      {
+        attachments: [blockage],
+        blockedAt: "2026-08-23T01:00:00.000Z",
+        id: "00000000-0000-4000-8000-000000000010",
+        reason: "Aștept accesul furnizorului.",
+      } satisfies TaskBlockageEpisodeDto,
+    ]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue(source);
 
     const mounted = await mountExpanded({ progress: true, source: true });
 
     expect(apiMocks.listTaskSourceReportAttachments).toHaveBeenCalledWith("test-token", taskId);
     const progressSection = uploaderSection(mounted.container, "Adaugă fotografie progres");
-    const blockageSection = uploaderSection(
-      mounted.container,
-      "Adaugă fotografie pentru justificarea blocajului",
-    );
     const resolutionSection = uploaderSection(mounted.container, "Adaugă fotografie rezolvare");
     expect(progressSection.querySelectorAll('ul[aria-label="Progres"] li')).toHaveLength(1);
     expect(
-      blockageSection.querySelectorAll('ul[aria-label="Justificare blocaj"] li'),
+      mounted.container.querySelectorAll(
+        '.task-blockage-episode ul[aria-label="Justificare blocaj"] li',
+      ),
     ).toHaveLength(1);
     expect(
       resolutionSection.querySelectorAll('ul[aria-label="Dovezi de rezolvare"] li'),
@@ -299,6 +322,10 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
       ),
     ).toHaveLength(0);
     const sourceSection = mounted.container.querySelector(".task-source-report-attachments");
+    if (!(sourceSection instanceof HTMLElement)) throw new Error("Source section is missing.");
+    expect(
+      sourceSection.compareDocumentPosition(progressSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
     expect(sourceSection?.querySelectorAll("li")).toHaveLength(2);
     expect(sourceSection?.querySelector('input[type="file"]')).toBeNull();
     expect(apiMocks.getTaskSourceReportAttachmentDownload).toHaveBeenCalledTimes(2);
@@ -307,6 +334,73 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
       taskId,
       source[0]?.id,
     );
+  });
+
+  it("renders multiple blockage episodes with exact evidence and no detached blockage gallery", async () => {
+    const first = attachment(
+      "00000000-0000-4000-8000-000000000021",
+      "PROGRESS",
+      "BLOCKAGE_EVIDENCE",
+    );
+    const second = attachment(
+      "00000000-0000-4000-8000-000000000022",
+      "PROGRESS",
+      "BLOCKAGE_EVIDENCE",
+    );
+    apiMocks.listTaskAttachments.mockResolvedValue([first, second]);
+    apiMocks.listTaskSourceReportAttachments.mockResolvedValue([
+      attachment("00000000-0000-4000-8000-000000000023", "REPORT", undefined, "request"),
+    ]);
+    apiMocks.listTaskBlockageHistory.mockResolvedValue([
+      {
+        attachments: [first],
+        blockedAt: "2026-08-23T01:00:00.000Z",
+        id: "00000000-0000-4000-8000-000000000031",
+        reason: "Primul motiv.",
+      },
+      {
+        attachments: [second],
+        blockedAt: "2026-08-23T02:00:00.000Z",
+        id: "00000000-0000-4000-8000-000000000032",
+        reason: "Al doilea motiv.",
+      },
+    ] satisfies TaskBlockageEpisodeDto[]);
+
+    const mounted = await mountExpanded({ progress: true, resolution: true, source: true });
+    const episodes = mounted.container.querySelectorAll(".task-blockage-episode");
+    const sourceSection = mounted.container.querySelector(".task-source-report-attachments");
+    const progressSection = uploaderSection(mounted.container, "Adaugă fotografie progres");
+    const resolutionSection = uploaderSection(mounted.container, "Adaugă fotografie rezolvare");
+    const firstEpisode = episodes.item(0);
+    const secondEpisode = episodes.item(1);
+    if (!(sourceSection instanceof HTMLElement) || !firstEpisode || !secondEpisode) {
+      throw new Error("Contextual task photo sections are missing.");
+    }
+
+    expect(episodes).toHaveLength(2);
+    expect(episodes[0]?.textContent).toContain("Primul motiv.");
+    expect(episodes[0]?.querySelectorAll("li")).toHaveLength(1);
+    expect(episodes[1]?.textContent).toContain("Al doilea motiv.");
+    expect(episodes[1]?.querySelectorAll("li")).toHaveLength(1);
+    expect(
+      sourceSection.compareDocumentPosition(progressSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      progressSection.compareDocumentPosition(firstEpisode) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      secondEpisode.compareDocumentPosition(resolutionSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      mounted.container.querySelector(
+        '.attachment-panel-content > section[aria-label="Adaugă fotografie pentru justificarea blocajului"]',
+      ),
+    ).toBeNull();
+    expect(
+      Array.from(mounted.container.querySelectorAll("h4")).filter(
+        (heading) => heading.textContent === "Justificare blocaj",
+      ),
+    ).toHaveLength(0);
   });
 
   it("handles no source photos and denied source reads without breaking task controls", async () => {
@@ -464,6 +558,7 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue(source);
     const mounted = await mountExpanded({
       blockage: true,
+      blockageAttachments: native.filter((candidate) => candidate.purpose === "BLOCKAGE_EVIDENCE"),
       lifecycle: true,
       progress: true,
       resolution: true,

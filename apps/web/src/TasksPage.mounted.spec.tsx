@@ -25,6 +25,7 @@ const apiMocks = vi.hoisted(() => ({
   initiateTaskAttachment: vi.fn(),
   listAssignableUsers: vi.fn(),
   listTaskAttachments: vi.fn(),
+  listTaskBlockageHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
   transitionTask: vi.fn(),
@@ -38,6 +39,7 @@ vi.mock("./api", async (importOriginal) => ({
   initiateTaskAttachment: apiMocks.initiateTaskAttachment,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listTaskAttachments: apiMocks.listTaskAttachments,
+  listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
   transitionTask: apiMocks.transitionTask,
@@ -110,6 +112,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.getMe.mockResolvedValue(principal);
     apiMocks.listAssignableUsers.mockResolvedValue([]);
     apiMocks.listTasks.mockResolvedValue([task]);
+    apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
     apiMocks.transitionTask.mockResolvedValue(task);
     apiMocks.getAttachmentDownload.mockImplementation((_token: string, attachmentId: string) =>
@@ -165,7 +168,6 @@ describe("TasksPage mounted attachment integration", () => {
     const mounted = await mountTasks();
 
     expect(mounted.container.textContent).toContain(task.title);
-    expect(mounted.container.textContent).toContain("Marchează rezolvat");
     expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
@@ -182,6 +184,15 @@ describe("TasksPage mounted attachment integration", () => {
       resolutionSection?.querySelectorAll('ul[aria-label="Dovezi de rezolvare"] li'),
     ).toHaveLength(1);
     expect(mounted.container.textContent).toContain("Marchează rezolvat");
+    const resolutionNotes = Array.from(mounted.container.querySelectorAll("textarea")).find(
+      (candidate) => candidate.previousSibling?.textContent?.includes("Cum ai rezolvat problema?"),
+    );
+    expect(
+      resolutionSection && resolutionNotes
+        ? resolutionSection.compareDocumentPosition(resolutionNotes) &
+            Node.DOCUMENT_POSITION_FOLLOWING
+        : 0,
+    ).toBeTruthy();
     expect(mounted.container.querySelectorAll('input[type="file"]')).toHaveLength(4);
     expect(apiMocks.listTaskSourceReportAttachments).toHaveBeenCalledTimes(1);
   });
@@ -222,7 +233,25 @@ describe("TasksPage mounted attachment integration", () => {
     "applies mounted task upload policies for %s",
     async (status, progress, resolution, blockage) => {
       apiMocks.listTaskAttachments.mockResolvedValue([]);
-      const mounted = await mountTasks(principal, [{ ...task, status }]);
+      const blockedAt = "2026-08-23T01:00:00.000Z";
+      if (blockage) {
+        apiMocks.listTaskBlockageHistory.mockResolvedValue([
+          {
+            attachments: [],
+            blockedAt,
+            id: "a4ae51a8-4ab6-4bfc-a4ba-1f7f3e54a101",
+            reason: "Synthetic blockage",
+          },
+        ]);
+      }
+      const mounted = await mountTasks(principal, [
+        {
+          ...task,
+          blockReason: blockage ? "Synthetic blockage" : undefined,
+          blockedAt: blockage ? blockedAt : undefined,
+          status,
+        },
+      ]);
       await dispatchClick(photoButton(mounted.container));
       await flushReact();
 
@@ -231,6 +260,9 @@ describe("TasksPage mounted attachment integration", () => {
       expect(
         mounted.container.textContent.includes("Fotografie pentru justificarea blocajului"),
       ).toBe(blockage);
+      expect(mounted.container.textContent?.includes("+ Adaugă un blocaj nou")).toBe(
+        status === "ACKNOWLEDGED" || status === "IN_PROGRESS",
+      );
       await mounted.unmount();
       mountedRoots.splice(mountedRoots.indexOf(mounted), 1);
     },
@@ -287,6 +319,16 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.listTaskAttachments.mockResolvedValue([]);
     apiMocks.initiateTaskAttachment.mockRejectedValue(new TypeError("synthetic network failure"));
     const mounted = await mountTasks();
+    await dispatchClick(photoButton(mounted.container));
+    await flushReact();
+    const addBlockageButton = Array.from(mounted.container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent?.trim() === "+ Adaugă un blocaj nou",
+    );
+    if (!(addBlockageButton instanceof HTMLButtonElement)) {
+      throw new Error("Add blockage action is missing.");
+    }
+    await dispatchClick(addBlockageButton);
+    await flushReact();
     const textarea = Array.from(mounted.container.querySelectorAll("textarea")).find((candidate) =>
       candidate.previousSibling?.textContent?.includes("Motivul blocajului"),
     );
@@ -299,12 +341,19 @@ describe("TasksPage mounted attachment integration", () => {
     );
     if (!(blockButton instanceof HTMLButtonElement)) throw new Error("Block action is missing.");
     expect(blockButton.disabled).toBe(false);
+    apiMocks.listTaskBlockageHistory.mockResolvedValue([
+      {
+        attachments: [],
+        blockedAt: blockedTask.blockedAt,
+        id: "a4ae51a8-4ab6-4bfc-a4ba-1f7f3e54a102",
+        reason: blockedTask.blockReason,
+      },
+    ]);
     await dispatchClick(blockButton);
     await flushReact();
 
     expect(apiMocks.transitionTask).toHaveBeenCalledTimes(1);
     expect(mounted.container.textContent).toContain("Reia lucrul");
-    await dispatchClick(photoButton(mounted.container));
     await flushReact();
     const blockageSection = mounted.container.querySelector(
       'section[aria-label="Adaugă fotografie pentru justificarea blocajului"]',

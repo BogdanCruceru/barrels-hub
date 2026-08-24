@@ -1132,9 +1132,16 @@ describe("WorkRequestsService", () => {
     await repository.saveManagerNotification(
       managerNotification("task-history", "TASK_RESOLVED", "2026-08-14T09:00:00.000Z"),
     );
+    await repository.saveManagerNotification(
+      managerNotification("task-history", "TASK_BLOCKED", "2026-08-14T10:00:00.000Z"),
+    );
 
     expect(await service.listManagerNotifications(executive)).toHaveLength(1);
-    expect(await repository.listManagerNotifications()).toHaveLength(2);
+    expect(await repository.listManagerNotifications()).toHaveLength(3);
+    expect(await repository.listTaskBlockageNotifications("task-history")).toMatchObject([
+      { createdAt: "2026-08-14T08:00:00.000Z", type: "TASK_BLOCKED" },
+      { createdAt: "2026-08-14T10:00:00.000Z", type: "TASK_BLOCKED" },
+    ]);
   });
 
   it("does not affect pending assignment decisions in the management inbox", async () => {

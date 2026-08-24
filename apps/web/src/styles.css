@@ -639,6 +639,31 @@ textarea:focus {
   padding: 12px;
   background: #f3eee4;
 }
+.task-blockage-history {
+  display: grid;
+  gap: 14px;
+}
+.task-blockage-episode {
+  display: grid;
+  gap: 10px;
+  border-left: 4px solid #c98a47;
+  border-radius: 12px;
+  padding: 14px;
+  background: #fff7e9;
+}
+.task-blockage-episode h4,
+.task-blockage-reason {
+  margin: 0;
+}
+.task-blockage-reason {
+  display: grid;
+  gap: 4px;
+  color: #51483f;
+}
+.task-blockage-form {
+  display: grid;
+  gap: 10px;
+}
 .attachment-picker-actions,
 .attachment-upload-actions {
   display: flex;

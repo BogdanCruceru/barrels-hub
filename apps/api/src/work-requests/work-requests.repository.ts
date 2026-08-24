@@ -390,6 +390,27 @@ export class WorkRequestsRepository {
     );
   }
 
+  async listTaskBlockageNotifications(taskId: string): Promise<ManagerNotificationRecord[]> {
+    if (this.database?.enabled) {
+      const result = await this.database.query<PayloadRow<ManagerNotificationRecord>>(
+        `SELECT payload FROM manager_notifications
+         WHERE task_id = $1 AND notification_type = 'TASK_BLOCKED'
+         ORDER BY created_at, id`,
+        [taskId],
+      );
+      return result.rows.map((row) => row.payload);
+    }
+    return [...this.managerNotifications.values()]
+      .filter(
+        (notification) => notification.taskId === taskId && notification.type === "TASK_BLOCKED",
+      )
+      .sort(
+        (left, right) =>
+          left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id),
+      )
+      .map((notification) => structuredClone(notification));
+  }
+
   async markManagerNotificationRead(id: string, userId: string, readAt: string): Promise<void> {
     if (this.database?.enabled) {
       await this.database.query(

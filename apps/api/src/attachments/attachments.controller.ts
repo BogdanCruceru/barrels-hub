@@ -3,6 +3,7 @@ import type {
   AuthPrincipal,
   InitiateAttachmentResponseDto,
   SignedDownloadResponseDto,
+  TaskBlockageEpisodeDto,
 } from "@barrels/contracts";
 import {
   Body,
@@ -98,5 +99,19 @@ export class AttachmentsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<SignedDownloadResponseDto> {
     return this.attachments.createDownload(attachmentId, principal);
+  }
+}
+
+@Controller("requests/tasks")
+@UseGuards(JwtAuthGuard)
+export class TaskBlockageHistoryController {
+  constructor(private readonly attachments: AttachmentsService) {}
+
+  @Get(":taskId/blockage-history")
+  list(
+    @Param("taskId") taskId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskBlockageEpisodeDto[]> {
+    return this.attachments.listTaskBlockageHistory(taskId, principal);
   }
 }
