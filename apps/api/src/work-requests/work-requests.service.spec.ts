@@ -109,6 +109,18 @@ function directProblemInput(title: string, assigneeId = technicalUserId, deadlin
   };
 }
 
+function reviewRequestInput(kind: "APPROVAL_REQUEST" | "SUGGESTION", title: string) {
+  return {
+    description: "Element sintetic pentru verificarea preluării spre analiză.",
+    expectedBenefit: kind === "SUGGESTION" ? "Validarea fluxului de analiză." : undefined,
+    kind,
+    locationId: barrelsPub,
+    requestedDecision:
+      kind === "APPROVAL_REQUEST" ? "Aprobarea fluxului sintetic de test." : undefined,
+    title,
+  };
+}
+
 async function createAlternateAssignee(
   identity: IdentityService,
   options: { active?: boolean; locationId?: string; roles?: AuthPrincipal["roles"] } = {},
@@ -246,6 +258,75 @@ describe("WorkRequestsService", () => {
         staff,
       ),
     ).rejects.toThrow("Bad Request");
+  });
+
+  it.each(["APPROVAL_REQUEST", "SUGGESTION"] as const)(
+    "signals a submitted %s in authorized manager Inbox until it is taken for review",
+    async (kind) => {
+      const { audit, outbox, service } = createService();
+      const created = await service.create(
+        reviewRequestInput(kind, `Preluare ${kind}`),
+        `review-${kind}`,
+        staff,
+      );
+
+      expect(created.status).toBe("SUBMITTED");
+      expect((await service.listInbox(locationManager)).map((item) => item.id)).toContain(
+        created.id,
+      );
+      expect((await service.listInbox(staff)).map((item) => item.id)).not.toContain(created.id);
+
+      const reviewed = await service.takeForReview(created.id, locationManager);
+
+      expect(reviewed.status).toBe("IN_REVIEW");
+      expect((await service.listInbox(locationManager)).map((item) => item.id)).not.toContain(
+        created.id,
+      );
+      expect((await service.list(staff)).find((item) => item.id === created.id)?.status).toBe(
+        "IN_REVIEW",
+      );
+      expect((await audit.list()).filter((event) => event.action === "request.review_started"))
+        .toMatchObject([{ actorId: locationManager.userId, resourceId: created.id }]);
+      expect((await outbox.list()).filter((event) => event.type === "request.review_started"))
+        .toMatchObject([{ aggregateId: created.id }]);
+    },
+  );
+
+  it("enforces manager role and location scope before review takeover", async () => {
+    const { service } = createService();
+    const created = await service.create(
+      reviewRequestInput("APPROVAL_REQUEST", "Aprobare protejată"),
+      "protected-review",
+      staff,
+    );
+    const outOfScopeManager = { ...executive, locationIds: [restaurantNava] };
+
+    await expect(service.takeForReview(created.id, staff)).rejects.toThrow();
+    await expect(service.takeForReview(created.id, outOfScopeManager)).rejects.toThrow();
+    expect((await service.get(created.id, staff)).status).toBe("SUBMITTED");
+  });
+
+  it("allows exactly one concurrent takeover and rejects later transitions", async () => {
+    const { audit, service } = createService();
+    const created = await service.create(
+      reviewRequestInput("SUGGESTION", "Sugestie concurentă"),
+      "concurrent-review",
+      staff,
+    );
+
+    const results = await Promise.allSettled([
+      service.takeForReview(created.id, locationManager),
+      service.takeForReview(created.id, departmentManager),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect((await service.get(created.id, staff)).status).toBe("IN_REVIEW");
+    expect((await audit.list()).filter((event) => event.action === "request.review_started"))
+      .toHaveLength(1);
+    await expect(service.takeForReview(created.id, executive)).rejects.toThrow(
+      "Cererea nu mai așteaptă preluarea spre analiză.",
+    );
   });
 
   it("requires Executive or Division Manager for a staff recommendation", async () => {

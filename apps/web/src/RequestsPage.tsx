@@ -18,6 +18,7 @@ import {
   listManagerNotifications,
   listRequests,
   markManagerNotificationRead,
+  takeRequestForReview,
   verifyTaskResolution,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
@@ -50,6 +51,13 @@ const statusLabels: Record<WorkRequestStatus, string> = {
   VERIFIED: "Verificată",
   WAITING: "În așteptare",
 };
+
+function awaitsInitialReview(item: WorkRequestDto): boolean {
+  return (
+    item.status === "SUBMITTED" &&
+    (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION")
+  );
+}
 
 interface ResolutionVerificationProps {
   notification: ManagerNotificationDto;
@@ -543,6 +551,48 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
   );
 }
 
+function ReviewTakeoverAction({
+  item,
+  onUpdated,
+  token,
+}: {
+  item: WorkRequestDto;
+  onUpdated(): void;
+  token: string;
+}): React.JSX.Element {
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  async function takeForReview(): Promise<void> {
+    setPending(true);
+    setError("");
+    try {
+      await takeRequestForReview(token, item.id);
+      onUpdated();
+    } catch (caught) {
+      setError(
+        caught instanceof Error ? caught.message : "Cererea nu a putut fi preluată spre analiză.",
+      );
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="assignment-panel">
+      <button
+        className="primary compact"
+        disabled={pending}
+        onClick={() => void takeForReview()}
+        type="button"
+      >
+        Preia spre analiză
+      </button>
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
 export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.Element {
   const auth = useAuth();
   const [searchParams] = useSearchParams();
@@ -599,10 +649,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           />
         </>
       ) : null}
-      {inbox ? <h2 className="section-title">Atribuiri de decis</h2> : null}
+      {inbox ? <h2 className="section-title">Necesită atenție</h2> : null}
       {!loading && !error && items.length === 0 ? (
         <div className="empty">
-          {inbox ? "Nu există atribuiri care așteaptă o decizie." : "Nu există cereri vizibile."}
+          {inbox ? "Nu există elemente care necesită atenție." : "Nu există cereri vizibile."}
         </div>
       ) : null}
       <div className="request-list">
@@ -647,11 +697,19 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
               />
             ) : null}
             {inbox && auth.token ? (
-              <AssignmentActions
-                item={item}
-                onUpdated={() => setRefreshKey((current) => current + 1)}
-                token={auth.token}
-              />
+              awaitsInitialReview(item) ? (
+                <ReviewTakeoverAction
+                  item={item}
+                  onUpdated={() => setRefreshKey((current) => current + 1)}
+                  token={auth.token}
+                />
+              ) : (
+                <AssignmentActions
+                  item={item}
+                  onUpdated={() => setRefreshKey((current) => current + 1)}
+                  token={auth.token}
+                />
+              )
             ) : null}
           </article>
         ))}

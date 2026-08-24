@@ -30,6 +30,7 @@ const apiMocks = vi.hoisted(() => ({
   listManagerNotifications: vi.fn(),
   listRequestAttachments: vi.fn(),
   listRequests: vi.fn(),
+  takeRequestForReview: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => ({
@@ -41,6 +42,7 @@ vi.mock("./api", async (importOriginal) => ({
   listManagerNotifications: apiMocks.listManagerNotifications,
   listRequestAttachments: apiMocks.listRequestAttachments,
   listRequests: apiMocks.listRequests,
+  takeRequestForReview: apiMocks.takeRequestForReview,
 }));
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
@@ -63,6 +65,12 @@ const request: WorkRequestDto = {
   status: "SUBMITTED",
   title: "Synthetic mounted request",
   updatedAt: "2026-08-23T00:00:00.000Z",
+};
+const assignmentRequest: WorkRequestDto = {
+  ...request,
+  expectedBenefit: undefined,
+  kind: "PROBLEM_REPORT",
+  status: "AWAITING_TRIAGE",
 };
 const assignee: DirectoryUserDto = {
   displayName: "Synthetic Operator",
@@ -133,6 +141,7 @@ describe("RequestsPage mounted attachment integration", () => {
   });
 
   it("keeps the real Inbox request card and assignment UI usable when photos disable", async () => {
+    apiMocks.listInbox.mockResolvedValue([assignmentRequest]);
     const mounted = await mountReact(
       createElement(
         MemoryRouter,
@@ -166,6 +175,54 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(buttonLabels).not.toContain("Șterge fotografia");
     expect(buttonLabels).not.toContain("Anulează fotografia");
   });
+
+  it.each([
+    ["APPROVAL_REQUEST", "Aprobare"],
+    ["SUGGESTION", "Sugestie"],
+  ] as const)(
+    "takes a submitted %s for review and removes its initial Inbox signal",
+    async (kind, label) => {
+      const submitted: WorkRequestDto = {
+        ...request,
+        expectedBenefit: kind === "SUGGESTION" ? request.expectedBenefit : undefined,
+        kind,
+        requestedDecision: kind === "APPROVAL_REQUEST" ? "Decizie sintetică" : undefined,
+      };
+      apiMocks.listInbox.mockResolvedValueOnce([submitted]).mockResolvedValueOnce([]);
+      apiMocks.takeRequestForReview.mockResolvedValue({
+        ...submitted,
+        status: "IN_REVIEW",
+      });
+      const mounted = await mountReact(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/inbox"] },
+          createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+        ),
+      );
+      mountedRoots.push(mounted);
+      await flushReact();
+
+      expect(mounted.container.textContent).toContain(label);
+      expect(mounted.container.textContent).toContain("Trimisă");
+      expect(mounted.container.textContent).not.toContain("Atribuie direct");
+      const takeButton = Array.from(mounted.container.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === "Preia spre analiză",
+      );
+      if (!(takeButton instanceof HTMLButtonElement)) {
+        throw new Error("Review takeover button is missing.");
+      }
+
+      await dispatchClick(takeButton);
+      await flushReact();
+      await flushReact();
+
+      expect(apiMocks.takeRequestForReview).toHaveBeenCalledWith("test-token", requestId);
+      expect(apiMocks.listInbox).toHaveBeenCalledTimes(2);
+      expect(mounted.container.textContent).not.toContain(submitted.title);
+      expect(mounted.container.textContent).toContain("Nu există elemente care necesită atenție.");
+    },
+  );
 
   it("shows an Inbox signal while an assigned task awaits acknowledgement", async () => {
     apiMocks.getTaskSummary.mockResolvedValue({

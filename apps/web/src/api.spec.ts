@@ -14,6 +14,7 @@ import {
   listTaskSourceReportAttachments,
   login,
   setUnauthorizedHandler,
+  takeRequestForReview,
 } from "./api";
 import {
   disableAttachmentFeatureIfUnavailable,
@@ -119,6 +120,42 @@ describe("login API contract", () => {
     await expect(login({ pin: "2468", username: "staff.pub" })).resolves.toEqual(result);
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(JSON.parse(String(request.body))).toEqual({ pin: "2468", username: "staff.pub" });
+  });
+});
+
+describe("request review API", () => {
+  it("posts the takeover without a body or exposing authorization in the URL", async () => {
+    const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
+    const response = {
+      code: "BH-2026-0001",
+      createdAt: "2026-08-24T00:00:00.000Z",
+      description: "Synthetic approval",
+      id: requestId,
+      kind: "APPROVAL_REQUEST",
+      locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+      reporterId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      requestedDecision: "Synthetic decision",
+      status: "IN_REVIEW",
+      title: "Synthetic approval",
+      updatedAt: "2026-08-24T00:01:00.000Z",
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(response), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(takeRequestForReview("test-token", requestId)).resolves.toEqual(response);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `http://localhost:3000/api/v1/requests/${requestId}/take-for-review`,
+    );
+    const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(options).toMatchObject({ method: "POST" });
+    expect(options.body).toBeUndefined();
+    expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
+    expect(String(fetchMock.mock.calls[0]?.[0])).not.toContain("test-token");
   });
 });
 

@@ -9,6 +9,7 @@ export interface ManagerNotificationRecord extends Omit<ManagerNotificationDto, 
 export class TaskVerificationConflictError extends Error {}
 export class TaskReassignmentConflictError extends Error {}
 export class TaskAdminClosureConflictError extends Error {}
+export class WorkRequestReviewConflictError extends Error {}
 
 interface PayloadRow<T> {
   payload: T;
@@ -122,6 +123,38 @@ export class WorkRequestsRepository {
       const saved = result.rows[0]?.payload;
       if (!saved) throw new Error(`Sesizarea ${request.id} nu exista in PostgreSQL.`);
       return saved;
+    }
+    this.requests.set(request.id, structuredClone(request));
+    return structuredClone(request);
+  }
+
+  async takeForReview(
+    request: WorkRequestDto,
+    expectedUpdatedAt: string,
+  ): Promise<WorkRequestDto> {
+    if (this.database?.enabled) {
+      const result = await this.database.query<PayloadRow<WorkRequestDto>>(
+        `UPDATE work_requests
+         SET payload = $2::jsonb, updated_at = $3
+         WHERE id = $1
+           AND updated_at = $4
+           AND payload->>'status' = 'SUBMITTED'
+           AND payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')
+         RETURNING payload`,
+        [request.id, JSON.stringify(request), request.updatedAt, expectedUpdatedAt],
+      );
+      const saved = result.rows[0]?.payload;
+      if (!saved) throw new WorkRequestReviewConflictError();
+      return saved;
+    }
+    const current = this.requests.get(request.id);
+    if (
+      !current ||
+      current.updatedAt !== expectedUpdatedAt ||
+      current.status !== "SUBMITTED" ||
+      (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
+    ) {
+      throw new WorkRequestReviewConflictError();
     }
     this.requests.set(request.id, structuredClone(request));
     return structuredClone(request);

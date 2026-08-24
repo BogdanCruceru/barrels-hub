@@ -39,12 +39,20 @@ import {
   TaskAdminClosureConflictError,
   TaskReassignmentConflictError,
   TaskVerificationConflictError,
+  WorkRequestReviewConflictError,
   WorkRequestsRepository,
 } from "./work-requests.repository";
 
 function initialStatus(kind: WorkRequestKind, hasRecommendation: boolean): WorkRequestStatus {
   if (kind !== "PROBLEM_REPORT") return "SUBMITTED";
   return hasRecommendation ? "AWAITING_ASSIGNMENT_APPROVAL" : "AWAITING_TRIAGE";
+}
+
+function awaitsInitialReview(request: WorkRequestDto): boolean {
+  return (
+    request.status === "SUBMITTED" &&
+    (request.kind === "APPROVAL_REQUEST" || request.kind === "SUGGESTION")
+  );
 }
 
 function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()): boolean {
@@ -226,11 +234,55 @@ export class WorkRequestsService {
     return (await this.repository.list())
       .filter(
         (request) =>
-          this.authorization.canApproveAssignment(principal, request.locationId) &&
-          (request.status === "AWAITING_TRIAGE" ||
-            request.assignmentProposal?.status === "PENDING"),
+          (awaitsInitialReview(request)
+            ? this.authorization.canReviewRequest(principal, request.locationId)
+            : this.authorization.canApproveAssignment(principal, request.locationId) &&
+              (request.status === "AWAITING_TRIAGE" ||
+                request.assignmentProposal?.status === "PENDING")),
       )
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+  }
+
+  async takeForReview(id: string, principal: AuthPrincipal): Promise<WorkRequestDto> {
+    const request = await this.repository.findById(id);
+    if (!request) throw new NotFoundException("Cererea nu a fost găsită.");
+
+    this.authorization.assertCanReviewRequest(principal, request.locationId);
+    if (request.kind !== "APPROVAL_REQUEST" && request.kind !== "SUGGESTION") {
+      throw new ConflictException("Numai aprobările și sugestiile pot fi preluate spre analiză.");
+    }
+    if (request.status !== "SUBMITTED") {
+      throw new ConflictException("Cererea nu mai așteaptă preluarea spre analiză.");
+    }
+
+    const updated: WorkRequestDto = {
+      ...request,
+      status: "IN_REVIEW",
+      updatedAt: new Date().toISOString(),
+    };
+    let saved: WorkRequestDto;
+    try {
+      saved = await this.repository.takeForReview(updated, request.updatedAt);
+    } catch (error) {
+      if (error instanceof WorkRequestReviewConflictError) {
+        throw new ConflictException("Cererea nu mai așteaptă preluarea spre analiză.");
+      }
+      throw error;
+    }
+
+    await this.audit.record({
+      action: "request.review_started",
+      actorId: principal.userId,
+      metadata: { code: saved.code, kind: saved.kind, locationId: saved.locationId },
+      resourceId: saved.id,
+      resourceType: "work_request",
+    });
+    await this.outbox.append({
+      aggregateId: saved.id,
+      payload: { code: saved.code, kind: saved.kind, locationId: saved.locationId },
+      type: "request.review_started",
+    });
+    return saved;
   }
 
   async listAssignableUsers(

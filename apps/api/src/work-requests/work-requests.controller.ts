@@ -128,6 +128,14 @@ export class WorkRequestsController {
     return this.requests.decideAssignment(id, input, principal);
   }
 
+  @Post(":id/take-for-review")
+  takeForReview(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    return this.requests.takeForReview(id, principal);
+  }
+
   @Get(":id")
   get(
     @Param("id") id: string,

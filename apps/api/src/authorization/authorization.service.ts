@@ -91,6 +91,21 @@ export class AuthorizationService {
     );
   }
 
+  assertCanReviewRequest(principal: AuthPrincipal, locationId: string): void {
+    if (!this.canReviewRequest(principal, locationId)) {
+      throw new ForbiddenException(
+        "Doar un manager autorizat pentru locație poate prelua cererea spre analiză.",
+      );
+    }
+  }
+
+  canReviewRequest(principal: AuthPrincipal, locationId: string): boolean {
+    return (
+      principal.locationIds.includes(locationId) &&
+      principal.roles.some((role) => operationalManagerRoles.has(role))
+    );
+  }
+
   canAssignDirectly(principal: AuthPrincipal, locationId: string): boolean {
     return this.canApproveAssignment(principal, locationId);
   }

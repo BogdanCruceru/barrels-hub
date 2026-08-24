@@ -347,6 +347,16 @@ export function decideAssignment(
   );
 }
 
+export function takeRequestForReview(
+  token: string,
+  requestId: string,
+): Promise<WorkRequestDto> {
+  return request<WorkRequestDto>(
+    `/requests/${requestId}/take-for-review`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
 export function getPushConfiguration(token: string): Promise<PushConfigurationDto> {
   return request<PushConfigurationDto>("/push/configuration", authorized(token));
 }

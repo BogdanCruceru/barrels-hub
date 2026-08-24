@@ -148,3 +148,26 @@ describe("AuthorizationService attachment policy", () => {
     ).toBe(false);
   });
 });
+
+describe("AuthorizationService request review policy", () => {
+  const authorization = new AuthorizationService();
+
+  it.each([
+    "EXECUTIVE_MANAGER",
+    "DIVISION_MANAGER",
+    "LOCATION_MANAGER",
+    "DEPARTMENT_MANAGER",
+  ] as const)("allows an in-scope %s to review requests", (role) => {
+    expect(authorization.canReviewRequest(principal({ roles: [role] }), locationId)).toBe(true);
+  });
+
+  it("rejects non-manager roles and managers outside the location scope", () => {
+    expect(authorization.canReviewRequest(principal(), locationId)).toBe(false);
+    expect(
+      authorization.canReviewRequest(
+        principal({ locationIds: [otherLocationId], roles: ["EXECUTIVE_MANAGER"] }),
+        locationId,
+      ),
+    ).toBe(false);
+  });
+});
