@@ -3,6 +3,7 @@
 import type {
   AuthPrincipal,
   DirectoryUserDto,
+  ManagerNotificationDto,
   TaskSummaryDto,
   WorkRequestDto,
 } from "@barrels/contracts";
@@ -91,6 +92,20 @@ const emptyTaskSummary: TaskSummaryDto = {
   inProgress: 0,
   overdue: 0,
   unread: 0,
+};
+const operationalNotification: ManagerNotificationDto = {
+  assigneeName: "Synthetic Operator",
+  createdAt: "2026-08-23T01:00:00.000Z",
+  id: "84f652d3-12c0-4e31-8373-1a4785fb58f0",
+  locationId,
+  message: "Synthetic operational notification.",
+  read: false,
+  requestCode: "BR-TEST-002",
+  requestId: "84f652d3-12c0-4e31-8373-1a4785fb58f1",
+  taskCode: "BT-TEST-001",
+  taskId: "84f652d3-12c0-4e31-8373-1a4785fb58f2",
+  title: "Synthetic operational task",
+  type: "TASK_BLOCKED",
 };
 
 function photoButton(container: HTMLElement): HTMLButtonElement {
@@ -223,6 +238,36 @@ describe("RequestsPage mounted attachment integration", () => {
       expect(mounted.container.textContent).toContain("Nu există elemente care necesită atenție.");
     },
   );
+
+  it("renders submitted approvals and suggestions before operational task history", async () => {
+    const approval: WorkRequestDto = {
+      ...request,
+      expectedBenefit: undefined,
+      id: "84f652d3-12c0-4e31-8373-1a4785fb58f3",
+      kind: "APPROVAL_REQUEST",
+      requestedDecision: "Synthetic approval decision.",
+      title: "Synthetic submitted approval",
+    };
+    apiMocks.listInbox.mockResolvedValue([request, approval]);
+    apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification]);
+
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    const renderedText = mounted.container.textContent ?? "";
+    expect(renderedText).toContain(request.title);
+    expect(renderedText).toContain(approval.title);
+    expect(renderedText.indexOf("Necesită atenție")).toBeLessThan(
+      renderedText.indexOf("Blocaje și rezolvări"),
+    );
+  });
 
   it("shows an Inbox signal while an assigned task awaits acknowledgement", async () => {
     apiMocks.getTaskSummary.mockResolvedValue({

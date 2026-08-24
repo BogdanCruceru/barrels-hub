@@ -640,14 +640,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       {loading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
       {inbox && auth.token && auth.principal ? (
-        <>
-          <AssignedTaskInboxSignal summary={taskSummary} />
-          <ManagerNotifications
-            focusedTaskId={searchParams.get("taskId")}
-            principal={auth.principal}
-            token={auth.token}
-          />
-        </>
+        <AssignedTaskInboxSignal summary={taskSummary} />
       ) : null}
       {inbox ? <h2 className="section-title">Necesită atenție</h2> : null}
       {!loading && !error && items.length === 0 ? (
@@ -714,6 +707,13 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           </article>
         ))}
       </div>
+      {inbox && auth.token && auth.principal ? (
+        <ManagerNotifications
+          focusedTaskId={searchParams.get("taskId")}
+          principal={auth.principal}
+          token={auth.token}
+        />
+      ) : null}
     </section>
   );
 }

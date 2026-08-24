@@ -275,6 +275,14 @@ describe("WorkRequestsService", () => {
         created.id,
       );
       expect((await service.listInbox(staff)).map((item) => item.id)).not.toContain(created.id);
+      expect(
+        (
+          await service.listInbox({
+            ...locationManager,
+            locationIds: [restaurantNava],
+          })
+        ).map((item) => item.id),
+      ).not.toContain(created.id);
 
       const reviewed = await service.takeForReview(created.id, locationManager);
 
