@@ -132,7 +132,7 @@ function TaskActions({
             onClick={() => setBlockageExpanded((current) => !current)}
             type="button"
           >
-            + Adaugă un blocaj nou
+            Raportează un blocaj
           </button>
           {blockageExpanded ? (
             <div className="task-blockage-form">
@@ -354,7 +354,7 @@ function AdminCloseActions({ onUpdated, task, token }: TaskActionsProps): React.
 
 export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<TaskDto[]>([]);
   const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
@@ -396,7 +396,9 @@ export function TasksPage(): React.JSX.Element {
     if (loading || !focusedTaskId) return;
     const taskCard = document.getElementById(`task-${focusedTaskId}`);
     if (!taskCard) return;
-    taskCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (typeof taskCard.scrollIntoView === "function") {
+      taskCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
     taskCard.focus({ preventScroll: true });
   }, [focusedTaskId, items, loading]);
 
@@ -407,6 +409,12 @@ export function TasksPage(): React.JSX.Element {
       next.delete(updated.id);
       return next;
     });
+  }
+
+  function openTask(taskId: string): void {
+    const nextSearchParams = new URLSearchParams(searchParams);
+    nextSearchParams.set("taskId", taskId);
+    setSearchParams(nextSearchParams);
   }
 
   const refreshTasksAfterUploadPolicyError = useCallback(async (): Promise<void> => {
@@ -426,6 +434,7 @@ export function TasksPage(): React.JSX.Element {
       <div className="request-list">
         {items.map((task) => {
           const isOwnTask = task.assigneeId === auth.principal?.userId;
+          const isOpen = task.id === focusedTaskId;
           const overdue = isTaskOverdue(task, currentTime);
           const canManageAssignment = Boolean(
             auth.principal?.locationIds.includes(task.locationId) &&
@@ -439,7 +448,7 @@ export function TasksPage(): React.JSX.Element {
           return (
             <article
               className={`request-card task-card ${overdue ? "overdue-task" : ""} ${
-                task.id === focusedTaskId ? "focused-task" : ""
+                isOpen ? "focused-task" : ""
               }`}
               id={`task-${task.id}`}
               key={task.id}
@@ -453,43 +462,58 @@ export function TasksPage(): React.JSX.Element {
                 <span>Sursă: {task.sourceRequestCode}</span>
               </div>
               <h2>{task.title}</h2>
-              <p>{task.description}</p>
-              <p className="decision-note">Responsabil: {task.assigneeName}</p>
-              <p className="decision-note">
-                Termen:{" "}
-                {task.dueAt ? new Date(task.dueAt).toLocaleString("ro-RO") : "Termen nestabilit"}
-              </p>
-              {overdue && task.dueAt ? (
-                <div className="overdue-alert" role="alert">
-                  <strong>Termen depășit</strong>
-                  <span>Termenul a fost {new Date(task.dueAt).toLocaleString("ro-RO")}.</span>
-                  {isOwnTask ? <span>Raportează obligatoriu motivul blocajului.</span> : null}
-                </div>
-              ) : null}
-              {task.status === "BLOCKED" && task.blockReason ? (
-                <p className="block-note">Blocaj raportat: {task.blockReason}</p>
-              ) : null}
-              {task.status === "RESOLVED" && task.resolutionNotes ? (
-                <p className="resolution-note">Rezolvare raportată: {task.resolutionNotes}</p>
-              ) : null}
-              {task.status === "ADMIN_CLOSED" && task.closureReason ? (
-                <p className="closure-note">Motivul închiderii: {task.closureReason}</p>
-              ) : null}
-              {task.managerDecision === "REOPENED" && task.reopenReason ? (
-                <p className="manager-feedback reopened">
-                  Managerul a redeschis taskul: {task.reopenReason}
-                </p>
-              ) : null}
-              {task.managerDecision === "CLOSED" ? (
-                <p className="manager-feedback closed">
-                  Managerul a confirmat rezolvarea și a închis problema.
-                </p>
+              {isOpen ? (
+                <>
+                  <p>{task.description}</p>
+                  <p className="decision-note">Responsabil: {task.assigneeName}</p>
+                  <p className="decision-note">
+                    Termen:{" "}
+                    {task.dueAt
+                      ? new Date(task.dueAt).toLocaleString("ro-RO")
+                      : "Termen nestabilit"}
+                  </p>
+                  {overdue && task.dueAt ? (
+                    <div className="overdue-alert" role="alert">
+                      <strong>Termen depășit</strong>
+                      <span>Termenul a fost {new Date(task.dueAt).toLocaleString("ro-RO")}.</span>
+                      {isOwnTask ? <span>Raportează obligatoriu motivul blocajului.</span> : null}
+                    </div>
+                  ) : null}
+                  {task.status === "BLOCKED" && task.blockReason ? (
+                    <p className="block-note">Blocaj raportat: {task.blockReason}</p>
+                  ) : null}
+                  {task.status === "RESOLVED" && task.resolutionNotes ? (
+                    <p className="resolution-note">Rezolvare raportată: {task.resolutionNotes}</p>
+                  ) : null}
+                  {task.status === "ADMIN_CLOSED" && task.closureReason ? (
+                    <p className="closure-note">Motivul închiderii: {task.closureReason}</p>
+                  ) : null}
+                  {task.managerDecision === "REOPENED" && task.reopenReason ? (
+                    <p className="manager-feedback reopened">
+                      Managerul a redeschis taskul: {task.reopenReason}
+                    </p>
+                  ) : null}
+                  {task.managerDecision === "CLOSED" ? (
+                    <p className="manager-feedback closed">
+                      Managerul a confirmat rezolvarea și a închis problema.
+                    </p>
+                  ) : null}
+                </>
               ) : null}
               <div className="request-footer">
                 <strong>{statusLabels[task.status]}</strong>
                 <time>{new Date(task.updatedAt).toLocaleString("ro-RO")}</time>
               </div>
-              {auth.token ? (
+              {!isOpen ? (
+                <button
+                  className="primary compact task-open-button"
+                  onClick={() => openTask(task.id)}
+                  type="button"
+                >
+                  Deschide taskul
+                </button>
+              ) : null}
+              {isOpen && auth.token ? (
                 <AttachmentPanel
                   allowTaskBlockageUpload={Boolean(
                     auth.principal && canUploadBlockageEvidenceForTask(auth.principal, task),
@@ -537,7 +561,8 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {isOwnTask &&
+              {isOpen &&
+              isOwnTask &&
               auth.token &&
               task.status !== "RESOLVED" &&
               task.status !== "ADMIN_CLOSED" ? (
@@ -549,10 +574,10 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {canReassign && auth.token ? (
+              {isOpen && canReassign && auth.token ? (
                 <ReassignmentActions onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
-              {canAdminClose && auth.token ? (
+              {isOpen && canAdminClose && auth.token ? (
                 <AdminCloseActions onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
             </article>

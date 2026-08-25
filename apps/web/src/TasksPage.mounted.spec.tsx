@@ -98,6 +98,20 @@ function photoButton(container: HTMLElement): HTMLButtonElement {
   return button;
 }
 
+function exactButton(container: ParentNode, label: string): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent?.trim() === label,
+  );
+  if (!(button instanceof HTMLButtonElement)) throw new Error(`${label} button is missing.`);
+  return button;
+}
+
+function taskCard(container: HTMLElement, currentTaskId = taskId): HTMLElement {
+  const card = container.querySelector(`#task-${currentTaskId}`);
+  if (!(card instanceof HTMLElement)) throw new Error("Task card is missing.");
+  return card;
+}
+
 describe("TasksPage mounted attachment integration", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -160,6 +174,73 @@ describe("TasksPage mounted attachment integration", () => {
     return mounted;
   }
 
+  async function openMountedTask(
+    mounted: MountedReact,
+    currentTaskId = taskId,
+  ): Promise<HTMLElement> {
+    const card = taskCard(mounted.container, currentTaskId);
+    await dispatchClick(exactButton(card, "Deschide taskul"));
+    await flushReact();
+    return taskCard(mounted.container, currentTaskId);
+  }
+
+  it("opens only the selected task and keeps photos inside its details", async () => {
+    const secondTask = {
+      ...task,
+      code: "BT-TEST-002",
+      id: "ba7fc747-7a9e-456b-924c-a1d7652fb48c",
+      title: "Second synthetic task",
+    };
+    const mounted = await mountTasks(principal, [task, secondTask]);
+
+    expect(mounted.container.querySelectorAll("button")).toHaveLength(2);
+    expect(
+      Array.from(mounted.container.querySelectorAll("button"), (button) => button.textContent),
+    ).toEqual(["Deschide taskul", "Deschide taskul"]);
+    expect(mounted.container.textContent).not.toContain("Fotografii");
+
+    const openedCard = await openMountedTask(mounted, secondTask.id);
+
+    expect(openedCard.classList.contains("focused-task")).toBe(true);
+    expect(photoButton(openedCard).textContent).toBe("Fotografii");
+    expect(taskCard(mounted.container).classList.contains("focused-task")).toBe(false);
+    expect(taskCard(mounted.container).textContent).not.toContain("Fotografii");
+    expect(exactButton(taskCard(mounted.container), "Deschide taskul")).toBeInstanceOf(
+      HTMLButtonElement,
+    );
+  });
+
+  it("keeps the same task open and updates its state after Începe lucrul", async () => {
+    const acknowledgedTask: TaskDto = {
+      ...task,
+      status: "ACKNOWLEDGED",
+    };
+    const inProgressTask: TaskDto = {
+      ...acknowledgedTask,
+      startedAt: "2026-08-23T01:00:00.000Z",
+      status: "IN_PROGRESS",
+      updatedAt: "2026-08-23T01:00:00.000Z",
+    };
+    apiMocks.transitionTask.mockResolvedValue(inProgressTask);
+    const mounted = await mountTasks(principal, [acknowledgedTask]);
+    const openedCard = await openMountedTask(mounted);
+
+    expect(openedCard.classList.contains("focused-task")).toBe(true);
+    expect(exactButton(openedCard, "Începe lucrul")).toBeInstanceOf(HTMLButtonElement);
+    await dispatchClick(exactButton(openedCard, "Începe lucrul"));
+    await flushReact();
+
+    expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", taskId, {
+      action: "START",
+    });
+    const updatedCard = taskCard(mounted.container);
+    expect(updatedCard.classList.contains("focused-task")).toBe(true);
+    expect(updatedCard.textContent).toContain("În lucru");
+    expect(updatedCard.textContent).not.toContain("Începe lucrul");
+    expect(photoButton(updatedCard)).toBeInstanceOf(HTMLButtonElement);
+    expect(updatedCard.textContent).toContain(task.description);
+  });
+
   it("renders existing actions and task photos in distinct current-assignee contexts", async () => {
     apiMocks.listTaskAttachments.mockResolvedValue([
       availableAttachment("PROGRESS", "f019ac4d-9de6-4af1-942d-f651c4aa2108"),
@@ -169,6 +250,7 @@ describe("TasksPage mounted attachment integration", () => {
 
     expect(mounted.container.textContent).toContain(task.title);
     expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
+    await openMountedTask(mounted);
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
 
@@ -212,6 +294,7 @@ describe("TasksPage mounted attachment integration", () => {
   ])("keeps %s task access view-only", async (_label, currentPrincipal, currentTask) => {
     apiMocks.listTaskAttachments.mockResolvedValue([]);
     const mounted = await mountTasks(currentPrincipal, [currentTask]);
+    await openMountedTask(mounted);
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
 
@@ -252,6 +335,7 @@ describe("TasksPage mounted attachment integration", () => {
           status,
         },
       ]);
+      await openMountedTask(mounted);
       await dispatchClick(photoButton(mounted.container));
       await flushReact();
 
@@ -260,7 +344,7 @@ describe("TasksPage mounted attachment integration", () => {
       expect(
         mounted.container.textContent.includes("Fotografie pentru justificarea blocajului"),
       ).toBe(blockage);
-      expect(mounted.container.textContent?.includes("+ Adaugă un blocaj nou")).toBe(
+      expect(mounted.container.textContent?.includes("Raportează un blocaj")).toBe(
         status === "ACKNOWLEDGED" || status === "IN_PROGRESS",
       );
       await mounted.unmount();
@@ -275,6 +359,7 @@ describe("TasksPage mounted attachment integration", () => {
     const mounted = await mountTasks(principal, [
       { ...task, managerDecision: "CLOSED", status: "RESOLVED" },
     ]);
+    await openMountedTask(mounted);
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
 
@@ -293,6 +378,7 @@ describe("TasksPage mounted attachment integration", () => {
       new ApiError("Unavailable", 503, "attachments_unavailable"),
     );
     const mounted = await mountTasks();
+    await openMountedTask(mounted);
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
 
@@ -319,10 +405,11 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.listTaskAttachments.mockResolvedValue([]);
     apiMocks.initiateTaskAttachment.mockRejectedValue(new TypeError("synthetic network failure"));
     const mounted = await mountTasks();
+    await openMountedTask(mounted);
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
     const addBlockageButton = Array.from(mounted.container.querySelectorAll("button")).find(
-      (candidate) => candidate.textContent?.trim() === "+ Adaugă un blocaj nou",
+      (candidate) => candidate.textContent?.trim() === "Raportează un blocaj",
     );
     if (!(addBlockageButton instanceof HTMLButtonElement)) {
       throw new Error("Add blockage action is missing.");
@@ -333,7 +420,10 @@ describe("TasksPage mounted attachment integration", () => {
       candidate.previousSibling?.textContent?.includes("Motivul blocajului"),
     );
     if (!(textarea instanceof HTMLTextAreaElement)) throw new Error("Block reason is missing.");
-    const valueSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    const valueSetter = Object.getOwnPropertyDescriptor(
+      HTMLTextAreaElement.prototype,
+      "value",
+    )?.set;
     valueSetter?.call(textarea, "Synthetic blockage");
     await dispatchEventInAct(textarea, new Event("input", { bubbles: true }));
     const blockButton = Array.from(mounted.container.querySelectorAll("button")).find(
@@ -358,7 +448,9 @@ describe("TasksPage mounted attachment integration", () => {
     const blockageSection = mounted.container.querySelector(
       'section[aria-label="Adaugă fotografie pentru justificarea blocajului"]',
     );
-    const input = blockageSection?.querySelector('input[aria-label="Alege fotografii din galerie"]');
+    const input = blockageSection?.querySelector(
+      'input[aria-label="Alege fotografii din galerie"]',
+    );
     if (!(input instanceof HTMLInputElement)) throw new Error("Blockage picker is missing.");
     Object.defineProperty(input, "files", {
       configurable: true,

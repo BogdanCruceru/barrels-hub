@@ -799,6 +799,9 @@ textarea:focus {
 .task-actions > .primary {
   width: fit-content;
 }
+.task-open-button {
+  margin-top: 16px;
+}
 .task-action-section {
   display: grid;
   gap: 10px;
