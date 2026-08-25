@@ -143,8 +143,11 @@ export class PushDeliveryRepository {
          AND occurred_at > $1
          AND event_type = ANY($2::text[])
          AND (
-           event_type <> 'request.created'
-           OR payload->>'kind' IN ('APPROVAL_REQUEST', 'PROBLEM_REPORT', 'SUGGESTION')
+           (event_type = 'request.created'
+             AND payload->>'kind' IN ('APPROVAL_REQUEST', 'PROBLEM_REPORT', 'SUGGESTION'))
+           OR (event_type = 'request.review_decided'
+             AND payload->>'reporterNotificationVersion' = '1')
+           OR event_type NOT IN ('request.created', 'request.review_decided')
          )
        ORDER BY occurred_at, id
        LIMIT $3`,
@@ -177,6 +180,24 @@ export class PushDeliveryRepository {
       [requestId],
     );
     return result.rows[0] ? { request: result.rows[0].payload } : null;
+  }
+
+  async findActiveUser(userId: string): Promise<PushRecipient | null> {
+    const result = await this.database.query<UserRow>(
+      `SELECT id, active, roles, location_ids
+       FROM users
+       WHERE id = $1 AND active = true`,
+      [userId],
+    );
+    const row = result.rows[0];
+    return row
+      ? {
+          active: row.active,
+          id: row.id,
+          locationIds: [...row.location_ids] as unknown as string[],
+          roles: [...row.roles],
+        }
+      : null;
   }
 
   async listActiveUsersForLocation(locationId: string): Promise<PushRecipient[]> {
@@ -219,8 +240,11 @@ export class PushDeliveryRepository {
          AND occurred_at > $2
          AND event_type = ANY($3::text[])
          AND (
-           event_type <> 'request.created'
-           OR payload->>'kind' IN ('APPROVAL_REQUEST', 'PROBLEM_REPORT', 'SUGGESTION')
+           (event_type = 'request.created'
+             AND payload->>'kind' IN ('APPROVAL_REQUEST', 'PROBLEM_REPORT', 'SUGGESTION'))
+           OR (event_type = 'request.review_decided'
+             AND payload->>'reporterNotificationVersion' = '1')
+           OR event_type NOT IN ('request.created', 'request.review_decided')
          )`,
       [eventId, cutover.occurredAt, lifecyclePushEventTypes],
     );

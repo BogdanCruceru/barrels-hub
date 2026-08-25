@@ -91,11 +91,23 @@ describe("generic task push payload", () => {
 describe("request review push payload", () => {
   it.each([
     [
+      "APPROVAL_REQUEST_APPROVED",
+      "Decizie pentru cererea ta",
+      "Cererea ta de aprobare a fost aprobată.",
+    ],
+    [
+      "APPROVAL_REQUEST_REJECTED",
+      "Decizie pentru cererea ta",
+      "Cererea ta de aprobare a fost respinsă.",
+    ],
+    [
       "APPROVAL_REQUEST_SUBMITTED",
       "Cerere nouă de aprobare",
       "Ai o cerere nouă care necesită atenție.",
     ],
     ["PROBLEM_REPORT_SUBMITTED", "Problemă nouă", "Ai o problemă nouă care necesită atenție."],
+    ["SUGGESTION_ACCEPTED", "Decizie pentru sugestia ta", "Sugestia ta a fost acceptată."],
+    ["SUGGESTION_REJECTED", "Decizie pentru sugestia ta", "Sugestia ta a fost respinsă."],
     ["SUGGESTION_SUBMITTED", "Sugestie nouă", "Ai o sugestie nouă care necesită atenție."],
   ] as const)("accepts %s with exact safe copy", (type, title, body) => {
     const candidate = {
@@ -117,6 +129,9 @@ describe("request review push payload", () => {
       data: { url: candidate.url },
       tag: `barrels-push-${eventId}`,
     });
+    expect(JSON.stringify(pushNotificationOptions(parsed))).not.toMatch(
+      /description|expectedBenefit|requestedDecision|reporterId|recipientUserId/i,
+    );
   });
 
   it("rejects malformed request payloads and unsafe routes", () => {
@@ -128,7 +143,9 @@ describe("request review push payload", () => {
       v: 1,
     } as const;
     expect(parseRequestPushPayload({ ...candidate, requestId: "invalid" })).toBeNull();
-    expect(parseRequestPushPayload({ ...candidate, url: `/requests?requestId=${requestId}` })).toBeNull();
+    expect(
+      parseRequestPushPayload({ ...candidate, url: `/requests?requestId=${requestId}` }),
+    ).toBeNull();
     expect(parseRequestPushPayload({ ...candidate, secret: "unexpected" })).toBeNull();
   });
 });
@@ -150,10 +167,7 @@ describe("notification click target", () => {
       `/inbox?requestId=${requestId}`,
     );
     expect(
-      allowedPushNotificationTarget(
-        `https://evil.example/inbox?requestId=${requestId}`,
-        origin,
-      ),
+      allowedPushNotificationTarget(`https://evil.example/inbox?requestId=${requestId}`, origin),
     ).toBeNull();
     expect(
       allowedPushNotificationTarget(`/inbox?requestId=${requestId}&next=/admin`, origin),

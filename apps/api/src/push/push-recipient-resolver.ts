@@ -55,10 +55,27 @@ export class PushRecipientResolver {
       .map((manager) => manager.id);
   }
 
-  async resolveRequest(snapshot: StoredRequestSnapshot): Promise<string[]> {
+  async resolveRequest(
+    source: LifecycleOutboxEvent,
+    snapshot: StoredRequestSnapshot,
+  ): Promise<string[]> {
     const { request } = snapshot;
-    const managers = await this.repository.listActiveUsersForLocation(request.locationId);
-    return managers
+    if (source.type === "request.review_decided") {
+      const reporter = await this.repository.findActiveUser(request.reporterId);
+      if (!reporter?.active || reporter.id !== request.reporterId) return [];
+      const canRead = this.authorization.canReadRequest(
+        {
+          displayName: "Push recipient",
+          locationIds: reporter.locationIds,
+          roles: reporter.roles,
+          userId: reporter.id,
+        },
+        request,
+      );
+      return canRead ? [reporter.id] : [];
+    }
+    const candidates = await this.repository.listActiveUsersForLocation(request.locationId);
+    return candidates
       .filter((manager) => {
         if (!manager.active) return false;
         const principal = {

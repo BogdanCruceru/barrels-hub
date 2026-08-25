@@ -139,6 +139,22 @@ function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
         ? { kind: "REQUEST_REVIEW", locationId, requestKind }
         : null;
     }
+    case "request.review_decided": {
+      if (source.payload.reporterNotificationVersion !== 1) return null;
+      const requestKind = source.payload.kind;
+      const decision = source.payload.decision;
+      if (requestKind === "APPROVAL_REQUEST") {
+        return decision === "APPROVED" || decision === "REJECTED"
+          ? { decision, kind: "REQUEST_DECISION", requestKind }
+          : null;
+      }
+      if (requestKind === "SUGGESTION") {
+        return decision === "ACCEPTED" || decision === "REJECTED"
+          ? { decision, kind: "REQUEST_DECISION", requestKind }
+          : null;
+      }
+      return null;
+    }
   }
 }
 
@@ -146,10 +162,14 @@ function requestMatchesExpectedState(
   request: WorkRequestDto,
   expected: PushExpectedState,
 ): boolean {
-  if (expected.kind !== "REQUEST_REVIEW" && expected.kind !== "PROBLEM_ATTENTION") {
+  if (
+    expected.kind !== "REQUEST_REVIEW" &&
+    expected.kind !== "PROBLEM_ATTENTION" &&
+    expected.kind !== "REQUEST_DECISION"
+  ) {
     return false;
   }
-  if (request.locationId !== expected.locationId) {
+  if (expected.kind !== "REQUEST_DECISION" && request.locationId !== expected.locationId) {
     return false;
   }
   if (expected.kind === "REQUEST_REVIEW") {
@@ -162,6 +182,9 @@ function requestMatchesExpectedState(
         (request.status === "AWAITING_ASSIGNMENT_APPROVAL" &&
           request.assignmentProposal?.status === "PENDING"))
     );
+  }
+  if (expected.kind === "REQUEST_DECISION") {
+    return request.kind === expected.requestKind && request.status === expected.decision;
   }
   return false;
 }
@@ -189,7 +212,39 @@ export function derivePushPayload(
     return null;
   }
 
-  if (expected.kind === "REQUEST_REVIEW" || expected.kind === "PROBLEM_ATTENTION") {
+  if (
+    expected.kind === "REQUEST_REVIEW" ||
+    expected.kind === "PROBLEM_ATTENTION" ||
+    expected.kind === "REQUEST_DECISION"
+  ) {
+    if (expected.kind === "REQUEST_DECISION") {
+      const approved = expected.decision === "APPROVED" || expected.decision === "ACCEPTED";
+      const approval = expected.requestKind === "APPROVAL_REQUEST";
+      return {
+        eventType: approval
+          ? approved
+            ? "push.request.approval_approved"
+            : "push.request.approval_rejected"
+          : approved
+            ? "push.request.suggestion_accepted"
+            : "push.request.suggestion_rejected",
+        payload: {
+          expected,
+          recipientUserId,
+          requestId: source.aggregateId,
+          sourceEventId: source.id,
+          type: approval
+            ? approved
+              ? "APPROVAL_REQUEST_APPROVED"
+              : "APPROVAL_REQUEST_REJECTED"
+            : approved
+              ? "SUGGESTION_ACCEPTED"
+              : "SUGGESTION_REJECTED",
+          url: requestNotificationUrl(source.aggregateId),
+          v: 1,
+        },
+      };
+    }
     const notificationType: RequestPushNotificationType =
       expected.kind === "PROBLEM_ATTENTION"
         ? "PROBLEM_REPORT_SUBMITTED"
@@ -258,6 +313,13 @@ function validExpected(value: unknown): value is PushExpectedState {
         uuidPattern.test(requiredString(value.locationId) ?? "") &&
           value.requestKind === "PROBLEM_REPORT",
       );
+    case "REQUEST_DECISION":
+      return Boolean(
+        value.requestKind === "APPROVAL_REQUEST"
+          ? value.decision === "APPROVED" || value.decision === "REJECTED"
+          : value.requestKind === "SUGGESTION" &&
+              (value.decision === "ACCEPTED" || value.decision === "REJECTED"),
+      );
     default:
       return false;
   }
@@ -281,16 +343,25 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
       !requestPushNotificationTypes.includes(value.type as RequestPushNotificationType) ||
       !uuidPattern.test(requiredString(value.requestId) ?? "") ||
       (value.expected.kind !== "REQUEST_REVIEW" &&
-        value.expected.kind !== "PROBLEM_ATTENTION")
+        value.expected.kind !== "PROBLEM_ATTENTION" &&
+        value.expected.kind !== "REQUEST_DECISION")
     ) {
       return null;
     }
     const expectedType =
-      value.expected.kind === "PROBLEM_ATTENTION"
-        ? "PROBLEM_REPORT_SUBMITTED"
-        : value.expected.requestKind === "APPROVAL_REQUEST"
-          ? "APPROVAL_REQUEST_SUBMITTED"
-          : "SUGGESTION_SUBMITTED";
+      value.expected.kind === "REQUEST_DECISION"
+        ? value.expected.requestKind === "APPROVAL_REQUEST"
+          ? value.expected.decision === "APPROVED"
+            ? "APPROVAL_REQUEST_APPROVED"
+            : "APPROVAL_REQUEST_REJECTED"
+          : value.expected.decision === "ACCEPTED"
+            ? "SUGGESTION_ACCEPTED"
+            : "SUGGESTION_REJECTED"
+        : value.expected.kind === "PROBLEM_ATTENTION"
+          ? "PROBLEM_REPORT_SUBMITTED"
+          : value.expected.requestKind === "APPROVAL_REQUEST"
+            ? "APPROVAL_REQUEST_SUBMITTED"
+            : "SUGGESTION_SUBMITTED";
     const requestId = value.requestId as string;
     if (value.type !== expectedType || value.url !== requestNotificationUrl(requestId)) return null;
     return value as unknown as DerivedPushEventPayload;
@@ -300,12 +371,15 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
   if (
     !taskPushNotificationTypes.includes(value.type as TaskPushNotificationType) ||
     !uuidPattern.test(requiredString(value.taskId) ?? "") ||
-    (value.expected.kind === "REQUEST_REVIEW" || value.expected.kind === "PROBLEM_ATTENTION")
+    value.expected.kind === "REQUEST_REVIEW" ||
+    value.expected.kind === "PROBLEM_ATTENTION" ||
+    value.expected.kind === "REQUEST_DECISION"
   ) {
     return null;
   }
   const taskId = value.taskId as string;
-  if (value.url !== taskNotificationUrl(value.type as TaskPushNotificationType, taskId)) return null;
+  if (value.url !== taskNotificationUrl(value.type as TaskPushNotificationType, taskId))
+    return null;
   return value as unknown as DerivedPushEventPayload;
 }
 
@@ -361,10 +435,13 @@ export function revalidationFailure(
       return "REQUEST_REVIEW_STATE_CHANGED";
     }
     const authorized =
-      expected.kind === "PROBLEM_ATTENTION"
-        ? authorization.canApproveAssignment(principal, request.locationId)
-        : expected.kind === "REQUEST_REVIEW" &&
-          authorization.canReviewRequest(principal, request.locationId);
+      expected.kind === "REQUEST_DECISION"
+        ? request.reporterId === parsed.recipientUserId &&
+          authorization.canReadRequest(principal, request)
+        : expected.kind === "PROBLEM_ATTENTION"
+          ? authorization.canApproveAssignment(principal, request.locationId)
+          : expected.kind === "REQUEST_REVIEW" &&
+            authorization.canReviewRequest(principal, request.locationId);
     return authorized ? null : "REQUEST_REVIEW_STATE_CHANGED";
   }
 
@@ -530,15 +607,11 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       this.config.batchSize,
     );
     for (const source of sources) {
-      if (source.type === "request.created") {
+      if (source.type === "request.created" || source.type === "request.review_decided") {
         const request = await this.repository.findRequest(source.aggregateId);
         const expected = expectedState(source);
-        if (
-          request &&
-          expected &&
-          requestMatchesExpectedState(request.request, expected)
-        ) {
-          const recipients = await this.recipients.resolveRequest(request);
+        if (request && expected && requestMatchesExpectedState(request.request, expected)) {
+          const recipients = await this.recipients.resolveRequest(source, request);
           for (const recipientUserId of [...new Set(recipients)]) {
             const derived = derivePushPayload(source, recipientUserId);
             if (!derived) continue;

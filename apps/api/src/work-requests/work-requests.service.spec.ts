@@ -1,9 +1,9 @@
 import type { AuthPrincipal, TaskDto } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
-import type { DatabaseService } from "../database/database.service";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import type { DatabaseService } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
 import {
   type ManagerNotificationRecord,
@@ -293,10 +293,12 @@ describe("WorkRequestsService", () => {
       expect((await service.list(staff)).find((item) => item.id === created.id)?.status).toBe(
         "IN_REVIEW",
       );
-      expect((await audit.list()).filter((event) => event.action === "request.review_started"))
-        .toMatchObject([{ actorId: locationManager.userId, resourceId: created.id }]);
-      expect((await outbox.list()).filter((event) => event.type === "request.review_started"))
-        .toMatchObject([{ aggregateId: created.id }]);
+      expect(
+        (await audit.list()).filter((event) => event.action === "request.review_started"),
+      ).toMatchObject([{ actorId: locationManager.userId, resourceId: created.id }]);
+      expect(
+        (await outbox.list()).filter((event) => event.type === "request.review_started"),
+      ).toMatchObject([{ aggregateId: created.id }]);
     },
   );
 
@@ -330,8 +332,9 @@ describe("WorkRequestsService", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
     expect((await service.get(created.id, staff)).status).toBe("IN_REVIEW");
-    expect((await audit.list()).filter((event) => event.action === "request.review_started"))
-      .toHaveLength(1);
+    expect(
+      (await audit.list()).filter((event) => event.action === "request.review_started"),
+    ).toHaveLength(1);
     await expect(service.takeForReview(created.id, executive)).rejects.toThrow(
       "Cererea nu mai așteaptă preluarea spre analiză.",
     );
@@ -343,7 +346,7 @@ describe("WorkRequestsService", () => {
     ["SUGGESTION", "ACCEPT", "ACCEPTED"],
     ["SUGGESTION", "REJECT", "REJECTED"],
   ] as const)(
-    "decides an in-review %s with %s and keeps it in Cereri",
+    "decides an in-review %s with %s and creates exactly one reporter Inbox decision",
     async (kind, action, expectedStatus) => {
       const { audit, outbox, service } = createService();
       const created = await service.create(
@@ -359,16 +362,36 @@ describe("WorkRequestsService", () => {
       expect((await service.list(staff)).find((item) => item.id === created.id)?.status).toBe(
         expectedStatus,
       );
-      expect((await audit.list()).filter((event) => event.action === "request.review_decided"))
-        .toMatchObject([
-          {
-            actorId: locationManager.userId,
-            metadata: { decision: expectedStatus, kind },
-            resourceId: created.id,
-          },
-        ]);
-      expect((await outbox.list()).filter((event) => event.type === "request.review_decided"))
-        .toMatchObject([{ aggregateId: created.id, payload: { decision: expectedStatus, kind } }]);
+      expect((await service.listInbox(staff)).filter((item) => item.id === created.id)).toEqual([
+        expect.objectContaining({
+          id: created.id,
+          reporterId: staff.userId,
+          status: expectedStatus,
+        }),
+      ]);
+      expect((await service.listInbox(technical)).map((item) => item.id)).not.toContain(created.id);
+      expect((await service.listInbox(locationManager)).map((item) => item.id)).not.toContain(
+        created.id,
+      );
+
+      const read = await service.markDecisionRead(created.id, staff);
+      expect(read.decisionReadAt).toEqual(expect.any(String));
+      expect((await service.listInbox(staff)).map((item) => item.id)).not.toContain(created.id);
+      await expect(service.markDecisionRead(created.id, technical)).rejects.toThrow(
+        "Decizia nu a fost găsită.",
+      );
+      expect(
+        (await audit.list()).filter((event) => event.action === "request.review_decided"),
+      ).toMatchObject([
+        {
+          actorId: locationManager.userId,
+          metadata: { decision: expectedStatus, kind },
+          resourceId: created.id,
+        },
+      ]);
+      expect(
+        (await outbox.list()).filter((event) => event.type === "request.review_decided"),
+      ).toMatchObject([{ aggregateId: created.id, payload: { decision: expectedStatus, kind } }]);
     },
   );
 
@@ -384,8 +407,9 @@ describe("WorkRequestsService", () => {
       service.decideReview(approval.id, { action: "APPROVE" }, locationManager),
     ).rejects.toThrow("Cererea nu mai este în analiză.");
     await service.takeForReview(approval.id, locationManager);
-    await expect(service.decideReview(approval.id, { action: "ACCEPT" }, locationManager))
-      .rejects.toThrow("Cererea de aprobare poate fi aprobată sau respinsă.");
+    await expect(
+      service.decideReview(approval.id, { action: "ACCEPT" }, locationManager),
+    ).rejects.toThrow("Cererea de aprobare poate fi aprobată sau respinsă.");
     await expect(service.decideReview(approval.id, { action: "APPROVE" }, staff)).rejects.toThrow();
     await expect(
       service.decideReview(
@@ -413,13 +437,13 @@ describe("WorkRequestsService", () => {
 
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
-    expect(["ACCEPTED", "REJECTED"]).toContain(
-      (await service.get(created.id, staff)).status,
-    );
-    expect((await audit.list()).filter((event) => event.action === "request.review_decided"))
-      .toHaveLength(1);
-    expect((await outbox.list()).filter((event) => event.type === "request.review_decided"))
-      .toHaveLength(1);
+    expect(["ACCEPTED", "REJECTED"]).toContain((await service.get(created.id, staff)).status);
+    expect(
+      (await audit.list()).filter((event) => event.action === "request.review_decided"),
+    ).toHaveLength(1);
+    expect(
+      (await outbox.list()).filter((event) => event.type === "request.review_decided"),
+    ).toHaveLength(1);
   });
 
   it("requires Executive or Division Manager for a staff recommendation", async () => {
@@ -432,7 +456,11 @@ describe("WorkRequestsService", () => {
       service.decideAssignment(request.id, { action: "APPROVE", dueAt }, locationManager),
     ).rejects.toThrow();
 
-    const approved = await service.decideAssignment(request.id, { action: "APPROVE", dueAt }, executive);
+    const approved = await service.decideAssignment(
+      request.id,
+      { action: "APPROVE", dueAt },
+      executive,
+    );
     expect(approved.status).toBe("ASSIGNED");
     expect(approved.assignmentProposal?.status).toBe("APPROVED");
     expect(await service.listTasks(executive)).toHaveLength(1);
@@ -477,15 +505,21 @@ describe("WorkRequestsService", () => {
     const { service } = createService();
     const request = await service.create(problemInput("Termen obligatoriu"), "deadline", staff);
 
-    await expect(service.decideAssignment(request.id, { action: "APPROVE" }, executive)).rejects.toThrow();
+    await expect(
+      service.decideAssignment(request.id, { action: "APPROVE" }, executive),
+    ).rejects.toThrow();
     await expect(
       service.decideAssignment(request.id, { action: "APPROVE", dueAt: "not-a-date" }, executive),
     ).rejects.toThrow();
     await expect(
-      service.decideAssignment(request.id, {
-        action: "APPROVE",
-        dueAt: new Date(Date.now() - 1_000).toISOString(),
-      }, executive),
+      service.decideAssignment(
+        request.id,
+        {
+          action: "APPROVE",
+          dueAt: new Date(Date.now() - 1_000).toISOString(),
+        },
+        executive,
+      ),
     ).rejects.toThrow();
   });
 
@@ -567,7 +601,9 @@ describe("WorkRequestsService", () => {
     const { service } = createService();
     const input = directProblemInput("Atribuire nepermisă");
 
-    await expect(service.create(input, "direct-location-manager", locationManager)).rejects.toThrow();
+    await expect(
+      service.create(input, "direct-location-manager", locationManager),
+    ).rejects.toThrow();
     await expect(
       service.create(input, "direct-department-manager", departmentManager),
     ).rejects.toThrow();
@@ -577,7 +613,11 @@ describe("WorkRequestsService", () => {
     const { service } = createService();
     const request = await service.create(problemInput("Aprobare divizie"), "division", staff);
 
-    const approved = await service.decideAssignment(request.id, { action: "APPROVE", dueAt }, divisionManager);
+    const approved = await service.decideAssignment(
+      request.id,
+      { action: "APPROVE", dueAt },
+      divisionManager,
+    );
     const task = (await service.listTasks(divisionManager))[0];
 
     expect(approved.status).toBe("ASSIGNED");
@@ -600,7 +640,10 @@ describe("WorkRequestsService", () => {
       updatedAt: "2026-01-01T00:00:00.000Z",
     };
     const query = vi.fn().mockResolvedValue({ rows: [{ payload: taskPayload, due_at: null }] });
-    const repository = new WorkRequestsRepository({ enabled: true, query } as unknown as DatabaseService);
+    const repository = new WorkRequestsRepository({
+      enabled: true,
+      query,
+    } as unknown as DatabaseService);
 
     const task = await repository.findTaskById(taskPayload.id);
 
@@ -624,8 +667,13 @@ describe("WorkRequestsService", () => {
       title: "Task cu termen",
       updatedAt: "2026-01-01T00:00:00.000Z",
     };
-    const query = vi.fn().mockResolvedValue({ rows: [{ payload: { ...task, dueAt: undefined }, due_at: dueAt }] });
-    const repository = new WorkRequestsRepository({ enabled: true, query } as unknown as DatabaseService);
+    const query = vi
+      .fn()
+      .mockResolvedValue({ rows: [{ payload: { ...task, dueAt: undefined }, due_at: dueAt }] });
+    const repository = new WorkRequestsRepository({
+      enabled: true,
+      query,
+    } as unknown as DatabaseService);
 
     const saved = await repository.saveTask(task);
     const insertParams = query.mock.calls[0]?.[1] as unknown[];
@@ -818,9 +866,7 @@ describe("WorkRequestsService", () => {
     const { audit, identity, repository, service } = createService();
     const { task } = await createAssignedTask(service, "reassign-conflict");
     const assignee = await createAlternateAssignee(identity);
-    vi.spyOn(repository, "reassignTask").mockRejectedValueOnce(
-      new TaskReassignmentConflictError(),
-    );
+    vi.spyOn(repository, "reassignTask").mockRejectedValueOnce(new TaskReassignmentConflictError());
 
     await expect(
       service.reassignTask(task.id, { assigneeId: assignee.id, dueAt }, executive),
@@ -844,7 +890,9 @@ describe("WorkRequestsService", () => {
 
     const closed = await service.adminCloseTask(task.id, { closureReason }, executive);
     const source = await service.get(request.id, executive);
-    const event = (await audit.list()).find((candidate) => candidate.action === "task.admin_closed");
+    const event = (await audit.list()).find(
+      (candidate) => candidate.action === "task.admin_closed",
+    );
     const notification = (await service.listManagerNotifications(executive)).find(
       (candidate) => candidate.type === "TASK_ADMIN_CLOSED",
     );
@@ -1017,8 +1065,16 @@ describe("WorkRequestsService", () => {
 
   it("returns only the latest repeated TASK_BLOCKED notification for one task", async () => {
     const { repository, service } = createService();
-    const older = managerNotification("task-repeated-block", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z");
-    const latest = managerNotification("task-repeated-block", "TASK_BLOCKED", "2026-08-14T09:00:00.000Z");
+    const older = managerNotification(
+      "task-repeated-block",
+      "TASK_BLOCKED",
+      "2026-08-14T08:00:00.000Z",
+    );
+    const latest = managerNotification(
+      "task-repeated-block",
+      "TASK_BLOCKED",
+      "2026-08-14T09:00:00.000Z",
+    );
     await repository.saveManagerNotification(older);
     await repository.saveManagerNotification(latest);
 
@@ -1097,11 +1153,9 @@ describe("WorkRequestsService", () => {
     await repository.saveManagerNotification(newest);
     await repository.saveManagerNotification(oldest);
 
-    expect((await service.listManagerNotifications(executive)).map((item) => item.createdAt)).toEqual([
-      newest.createdAt,
-      middle.createdAt,
-      oldest.createdAt,
-    ]);
+    expect(
+      (await service.listManagerNotifications(executive)).map((item) => item.createdAt),
+    ).toEqual([newest.createdAt, middle.createdAt, oldest.createdAt]);
   });
 
   it("counts unread manager notifications only from the latest event per task", async () => {
@@ -1148,7 +1202,11 @@ describe("WorkRequestsService", () => {
 
   it("does not affect pending assignment decisions in the management inbox", async () => {
     const { repository, service } = createService();
-    const pending = await service.create(problemInput("Decizie de atribuire"), "pending-inbox", staff);
+    const pending = await service.create(
+      problemInput("Decizie de atribuire"),
+      "pending-inbox",
+      staff,
+    );
     await repository.saveManagerNotification(
       managerNotification("unrelated-task", "TASK_BLOCKED", "2026-08-14T08:00:00.000Z"),
     );
@@ -1177,8 +1235,13 @@ describe("WorkRequestsService", () => {
       title: "Task reatribuit",
       updatedAt: new Date().toISOString(),
     };
-    const query = vi.fn().mockResolvedValue({ rows: [{ payload: { ...task, dueAt: undefined }, due_at: dueAt }] });
-    const repository = new WorkRequestsRepository({ enabled: true, query } as unknown as DatabaseService);
+    const query = vi
+      .fn()
+      .mockResolvedValue({ rows: [{ payload: { ...task, dueAt: undefined }, due_at: dueAt }] });
+    const repository = new WorkRequestsRepository({
+      enabled: true,
+      query,
+    } as unknown as DatabaseService);
 
     await repository.reassignTask(task, "2026-01-02T00:00:00.000Z");
     const params = query.mock.calls[0]?.[1] as unknown[];
@@ -1296,11 +1359,7 @@ describe("WorkRequestsService", () => {
       { action: "ACKNOWLEDGE" },
       technical,
     );
-    await progressContext.service.transitionTask(
-      progress.task.id,
-      { action: "START" },
-      technical,
-    );
+    await progressContext.service.transitionTask(progress.task.id, { action: "START" }, technical);
     await setTaskDueAt(
       progressContext.repository,
       progress.task.id,
@@ -1355,9 +1414,9 @@ describe("WorkRequestsService", () => {
     const { task } = await createAssignedTask(service, "overdue-block-without-reason");
     await setTaskDueAt(repository, task.id, new Date(Date.now() - 60_000).toISOString());
 
-    await expect(
-      service.transitionTask(task.id, { action: "BLOCK" }, technical),
-    ).rejects.toThrow("Bad Request");
+    await expect(service.transitionTask(task.id, { action: "BLOCK" }, technical)).rejects.toThrow(
+      "Bad Request",
+    );
     expect(await repository.findTaskById(task.id)).toMatchObject({ status: "ASSIGNED" });
   });
 
@@ -1479,11 +1538,7 @@ describe("WorkRequestsService", () => {
     };
 
     await expect(
-      service.verifyTaskResolution(
-        task.id,
-        { action: "CONFIRM_CLOSE" },
-        restrictedExecutive,
-      ),
+      service.verifyTaskResolution(task.id, { action: "CONFIRM_CLOSE" }, restrictedExecutive),
     ).rejects.toThrow("Nu poți verifica acest task.");
   });
 
@@ -1573,11 +1628,7 @@ describe("WorkRequestsService", () => {
 
   it("reopens a rejected resolution for the assignee", async () => {
     const { service } = createService();
-    const request = await service.create(
-      problemInput("Verificare intervenție"),
-      "reopen",
-      staff,
-    );
+    const request = await service.create(problemInput("Verificare intervenție"), "reopen", staff);
     await service.decideAssignment(request.id, { action: "APPROVE", dueAt }, executive);
     const task = (await service.listTasks(technical))[0];
     if (!task) throw new Error("Taskul de test lipsește.");

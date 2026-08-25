@@ -9,6 +9,15 @@ import { getManagerNotificationSummary, getTaskSummary, listInbox } from "./api"
 import { useAuth } from "./auth";
 
 function requiresInboxAttention(request: WorkRequestDto): boolean {
+  if (
+    !request.decisionReadAt &&
+    ((request.kind === "APPROVAL_REQUEST" &&
+      (request.status === "APPROVED" || request.status === "REJECTED")) ||
+      (request.kind === "SUGGESTION" &&
+        (request.status === "ACCEPTED" || request.status === "REJECTED")))
+  ) {
+    return true;
+  }
   if (request.kind === "PROBLEM_REPORT") {
     return (
       request.status === "AWAITING_TRIAGE" ||

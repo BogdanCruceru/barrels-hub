@@ -145,6 +145,14 @@ export class WorkRequestsController {
     return this.requests.decideReview(id, input, principal);
   }
 
+  @Post(":id/decision-read")
+  markDecisionRead(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<WorkRequestDto> {
+    return this.requests.markDecisionRead(id, principal);
+  }
+
   @Get(":id")
   get(
     @Param("id") id: string,

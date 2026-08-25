@@ -20,6 +20,7 @@ import {
   listRequests,
   listTasks,
   markManagerNotificationRead,
+  markRequestDecisionRead,
   takeRequestForReview,
   verifyTaskResolution,
 } from "./api";
@@ -97,6 +98,16 @@ function canDecideReview(principal: AuthPrincipal, item: WorkRequestDto): boolea
 function awaitsInitialReview(item: WorkRequestDto): boolean {
   return (
     item.status === "SUBMITTED" && (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION")
+  );
+}
+
+function isReporterDecision(item: WorkRequestDto, principal: AuthPrincipal | null): boolean {
+  return Boolean(
+    principal &&
+      item.reporterId === principal.userId &&
+      ((item.kind === "APPROVAL_REQUEST" &&
+        (item.status === "APPROVED" || item.status === "REJECTED")) ||
+        (item.kind === "SUGGESTION" && (item.status === "ACCEPTED" || item.status === "REJECTED"))),
   );
 }
 
@@ -624,14 +635,14 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   }, [auth.token, inbox, refreshKey]);
 
   useEffect(() => {
-    if (inbox || loading || !focusedRequestId) return;
+    if (loading || (inbox && inboxFeedLoading) || !focusedRequestId) return;
     const card = document.getElementById(`request-${focusedRequestId}`);
     if (!card) return;
     if (typeof card.scrollIntoView === "function") {
       card.scrollIntoView({ behavior: "smooth", block: "center" });
     }
     card.focus({ preventScroll: true });
-  }, [focusedRequestId, inbox, loading]);
+  }, [focusedRequestId, inbox, inboxFeedLoading, loading]);
 
   useEffect(() => {
     if (!auth.token || !auth.principal || !inbox) return;
@@ -704,6 +715,18 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     }
   }
 
+  async function openReporterDecision(item: WorkRequestDto): Promise<void> {
+    if (!auth.token) return;
+    setError("");
+    try {
+      await markRequestDecisionRead(auth.token, item.id);
+      window.dispatchEvent(new Event("barrels:notifications-changed"));
+      navigate(`/requests?requestId=${encodeURIComponent(item.id)}`);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi deschisă.");
+    }
+  }
+
   function recordDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void {
     setManagerNotifications((current) =>
       current.map((notification) =>
@@ -722,7 +745,11 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
 
   const inboxFeedItems: InboxFeedItem[] = inbox
     ? [
-        ...items.map((item) => ({ createdAt: item.createdAt, item, kind: "request" as const })),
+        ...items.map((item) => ({
+          createdAt: isReporterDecision(item, auth.principal) ? item.updatedAt : item.createdAt,
+          item,
+          kind: "request" as const,
+        })),
         ...assignedTasks.map((item) => ({
           createdAt: item.createdAt,
           item,
@@ -773,6 +800,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           }
 
           const item = feedItem.item;
+          const reporterDecision = inbox && isReporterDecision(item, auth.principal);
           const canExpand = !inbox && hasReviewDetails(item);
           const expanded =
             canExpand && (expandedRequestId === item.id || focusedRequestId === item.id);
@@ -850,7 +878,11 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                     ? "Închis administrativ"
                     : statusLabels[item.status]}
                 </strong>
-                <time>{new Date(item.createdAt).toLocaleString("ro-RO")}</time>
+                <time>
+                  {new Date(reporterDecision ? item.updatedAt : item.createdAt).toLocaleString(
+                    "ro-RO",
+                  )}
+                </time>
               </div>
               {auth.token ? (
                 <AttachmentPanel
@@ -863,7 +895,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   token={auth.token}
                 />
               ) : null}
-              {inbox && auth.token ? (
+              {inbox && auth.token && !reporterDecision ? (
                 awaitsInitialReview(item) ? (
                   <ReviewTakeoverAction item={item} token={auth.token} />
                 ) : (
@@ -873,6 +905,17 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                     token={auth.token}
                   />
                 )
+              ) : null}
+              {reporterDecision ? (
+                <div className="inbox-item-actions">
+                  <button
+                    className="secondary compact"
+                    onClick={() => void openReporterDecision(item)}
+                    type="button"
+                  >
+                    Deschide cererea
+                  </button>
+                </div>
               ) : null}
               {!inbox && auth.token && auth.principal && canDecideReview(auth.principal, item) ? (
                 <ReviewDecisionActions

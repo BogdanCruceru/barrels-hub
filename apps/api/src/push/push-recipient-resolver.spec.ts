@@ -73,6 +73,9 @@ function requestSnapshot(
 
 function createResolver(managers: PushRecipient[] = []) {
   const repository = {
+    findActiveUser: vi.fn(
+      async (userId: string) => managers.find((user) => user.id === userId && user.active) ?? null,
+    ),
     listActiveUsersForLocation: vi.fn(async () => managers),
   } as unknown as PushDeliveryRepository;
   return {
@@ -95,16 +98,19 @@ describe("PushRecipientResolver", () => {
       recipient(expectedIds[2]!, ["LOCATION_MANAGER"]),
       recipient(expectedIds[3]!, ["DEPARTMENT_MANAGER"]),
       recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4110", ["STAFF"]),
-      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4111", ["EXECUTIVE_MANAGER"], [
-        otherLocationId,
-      ]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4111", ["EXECUTIVE_MANAGER"], [otherLocationId]),
       {
         ...recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4112", ["DIVISION_MANAGER"]),
         active: false,
       },
     ]);
 
-    await expect(resolver.resolveRequest(requestSnapshot())).resolves.toEqual(expectedIds);
+    await expect(
+      resolver.resolveRequest(
+        source("request.created", { kind: "SUGGESTION", locationId }),
+        requestSnapshot(),
+      ),
+    ).resolves.toEqual(expectedIds);
   });
 
   it("routes PROBLEM_REPORT alerts through assignment approval authorization", async () => {
@@ -116,15 +122,80 @@ describe("PushRecipientResolver", () => {
       recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4103", ["LOCATION_MANAGER"]),
       recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4104", ["DEPARTMENT_MANAGER"]),
       recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4110", ["STAFF"]),
-      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4111", ["EXECUTIVE_MANAGER"], [
-        otherLocationId,
-      ]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4111", ["EXECUTIVE_MANAGER"], [otherLocationId]),
     ]);
 
-    await expect(resolver.resolveRequest(requestSnapshot("PROBLEM_REPORT"))).resolves.toEqual([
-      executiveId,
-      divisionId,
+    await expect(
+      resolver.resolveRequest(
+        source("request.created", { kind: "PROBLEM_REPORT", locationId }),
+        requestSnapshot("PROBLEM_REPORT"),
+      ),
+    ).resolves.toEqual([executiveId, divisionId]);
+  });
+
+  it("routes a final request decision only to its active original reporter", async () => {
+    const unrelatedId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4110";
+    const managerId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4111";
+    const request = requestSnapshot();
+    request.request.status = "ACCEPTED";
+    const { resolver } = createResolver([
+      recipient(unrelatedId, ["STAFF"]),
+      recipient(managerId, ["EXECUTIVE_MANAGER"]),
+      recipient(assigneeId, ["STAFF"]),
     ]);
+
+    await expect(
+      resolver.resolveRequest(
+        source("request.review_decided", {
+          decision: "ACCEPTED",
+          kind: "SUGGESTION",
+          locationId,
+          reporterNotificationVersion: 1,
+        }),
+        request,
+      ),
+    ).resolves.toEqual([assigneeId]);
+  });
+
+  it("does not route a final request decision when the reporter is inactive", async () => {
+    const request = requestSnapshot();
+    request.request.status = "ACCEPTED";
+    const { resolver } = createResolver([{ ...recipient(assigneeId, ["STAFF"]), active: false }]);
+
+    await expect(
+      resolver.resolveRequest(
+        source("request.review_decided", {
+          decision: "ACCEPTED",
+          kind: "SUGGESTION",
+          locationId,
+          reporterNotificationVersion: 1,
+        }),
+        request,
+      ),
+    ).resolves.toEqual([]);
+  });
+
+  it("notifies a manager only when that manager is the original reporter", async () => {
+    const managerReporterId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4111";
+    const request = requestSnapshot();
+    request.request.reporterId = managerReporterId;
+    request.request.status = "REJECTED";
+    const { resolver } = createResolver([
+      recipient(assigneeId, ["LOCATION_MANAGER"]),
+      recipient(managerReporterId, ["EXECUTIVE_MANAGER"]),
+    ]);
+
+    await expect(
+      resolver.resolveRequest(
+        source("request.review_decided", {
+          decision: "REJECTED",
+          kind: "SUGGESTION",
+          locationId,
+          reporterNotificationVersion: 1,
+        }),
+        request,
+      ),
+    ).resolves.toEqual([managerReporterId]);
   });
 
   it.each([

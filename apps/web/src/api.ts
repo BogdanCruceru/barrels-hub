@@ -155,6 +155,13 @@ export function listInbox(token: string): Promise<WorkRequestDto[]> {
   return request<WorkRequestDto[]>("/requests/inbox", authorized(token));
 }
 
+export function markRequestDecisionRead(token: string, requestId: string): Promise<WorkRequestDto> {
+  return request<WorkRequestDto>(
+    `/requests/${requestId}/decision-read`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
 export function listAssignableUsers(
   token: string,
   locationId: string,

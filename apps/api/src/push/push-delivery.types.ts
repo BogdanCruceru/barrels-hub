@@ -17,6 +17,7 @@ export const lifecyclePushEventTypes = [
   "task.closed",
   "task.admin_closed",
   "request.created",
+  "request.review_decided",
 ] as const;
 export type LifecyclePushEventType = (typeof lifecyclePushEventTypes)[number];
 
@@ -30,7 +31,11 @@ export const derivedPushEventTypes = [
   "push.task.closed",
   "push.task.admin_closed",
   "push.request.approval_submitted",
+  "push.request.approval_approved",
+  "push.request.approval_rejected",
   "push.request.problem_submitted",
+  "push.request.suggestion_accepted",
+  "push.request.suggestion_rejected",
   "push.request.suggestion_submitted",
 ] as const;
 export type DerivedPushEventType = (typeof derivedPushEventTypes)[number];
@@ -82,6 +87,11 @@ export type PushExpectedState =
       kind: "PROBLEM_ATTENTION";
       locationId: string;
       requestKind: "PROBLEM_REPORT";
+    }
+  | {
+      decision: "ACCEPTED" | "APPROVED" | "REJECTED";
+      kind: "REQUEST_DECISION";
+      requestKind: "APPROVAL_REQUEST" | "SUGGESTION";
     };
 
 interface DerivedPushEventPayloadBase {

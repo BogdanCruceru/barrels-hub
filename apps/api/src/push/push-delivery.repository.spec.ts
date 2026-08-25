@@ -77,6 +77,8 @@ describe("PushDeliveryRepository", () => {
     );
     expect(query.mock.calls[0]?.[1]?.[0]).toBe(cutover.occurredAt);
     expect(query.mock.calls[0]?.[1]?.[1]).toContain("request.created");
+    expect(query.mock.calls[0]?.[1]?.[1]).toContain("request.review_decided");
+    expect(sql).toContain("payload->>'reporterNotificationVersion' = '1'");
   });
 
   it("ignores all 86 historical lifecycle rows before cutover in a real local query", async () => {

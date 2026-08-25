@@ -440,6 +440,7 @@ export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId
   closedAt?: string;
   id: string;
   code: string;
+  decisionReadAt?: string;
   status: WorkRequestStatus;
   reporterId: string;
   reopenedAt?: string;
@@ -531,7 +532,11 @@ export interface TaskPushPayload {
 
 export const requestPushNotificationTypes = [
   "APPROVAL_REQUEST_SUBMITTED",
+  "APPROVAL_REQUEST_APPROVED",
+  "APPROVAL_REQUEST_REJECTED",
   "PROBLEM_REPORT_SUBMITTED",
+  "SUGGESTION_ACCEPTED",
+  "SUGGESTION_REJECTED",
   "SUGGESTION_SUBMITTED",
 ] as const;
 export type RequestPushNotificationType = (typeof requestPushNotificationTypes)[number];

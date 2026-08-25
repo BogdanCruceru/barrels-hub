@@ -36,6 +36,7 @@ const apiMocks = vi.hoisted(() => ({
   listRequests: vi.fn(),
   listTasks: vi.fn(),
   markManagerNotificationRead: vi.fn(),
+  markRequestDecisionRead: vi.fn(),
   takeRequestForReview: vi.fn(),
 }));
 
@@ -50,6 +51,7 @@ vi.mock("./api", async (importOriginal) => ({
   listRequests: apiMocks.listRequests,
   listTasks: apiMocks.listTasks,
   markManagerNotificationRead: apiMocks.markManagerNotificationRead,
+  markRequestDecisionRead: apiMocks.markRequestDecisionRead,
   takeRequestForReview: apiMocks.takeRequestForReview,
 }));
 
@@ -149,6 +151,12 @@ describe("RequestsPage mounted attachment integration", () => {
         ...operationalNotification,
         read: true,
         readAt: "2026-08-23T01:05:00.000Z",
+      }),
+    );
+    apiMocks.markRequestDecisionRead.mockImplementation(
+      async (_token: string, _requestId: string) => ({
+        ...request,
+        decisionReadAt: "2026-08-23T04:05:00.000Z",
       }),
     );
     apiMocks.listManagerNotifications.mockResolvedValue([]);
@@ -535,6 +543,68 @@ describe("RequestsPage mounted attachment integration", () => {
     );
     expect(mounted.container.textContent).toContain("Synthetic task route");
   });
+
+  it.each([
+    ["APPROVAL_REQUEST", "APPROVED", "Aprobată"],
+    ["APPROVAL_REQUEST", "REJECTED", "Respinsă"],
+    ["SUGGESTION", "ACCEPTED", "Acceptată"],
+    ["SUGGESTION", "REJECTED", "Respinsă"],
+  ] as const)(
+    "shows the reporter %s/%s decision without management actions and opens it safely",
+    async (kind, status, label) => {
+      saveStoredAuthSession(localStorage, { principal: reporterPrincipal, token: "test-token" });
+      apiMocks.getMe.mockResolvedValue(reporterPrincipal);
+      const decision: WorkRequestDto = {
+        ...request,
+        expectedBenefit: kind === "SUGGESTION" ? request.expectedBenefit : undefined,
+        kind,
+        reporterId: reporterPrincipal.userId,
+        requestedDecision: kind === "APPROVAL_REQUEST" ? "Synthetic decision" : undefined,
+        status,
+        updatedAt: "2026-08-23T04:00:00.000Z",
+      };
+      apiMocks.listInbox.mockResolvedValue([decision]);
+      apiMocks.listRequests.mockResolvedValue([decision]);
+      const mounted = await mountReact(
+        createElement(
+          MemoryRouter,
+          { initialEntries: [`/inbox?requestId=${requestId}`] },
+          createElement(
+            AuthProvider,
+            null,
+            createElement(
+              Routes,
+              null,
+              createElement(Route, {
+                element: createElement(RequestsPage, { inbox: true }),
+                path: "/inbox",
+              }),
+              createElement(Route, {
+                element: createElement("p", null, "Synthetic request route"),
+                path: "/requests",
+              }),
+            ),
+          ),
+        ),
+      );
+      mountedRoots.push(mounted);
+      await flushReact();
+
+      expect(mounted.container.textContent).toContain(label);
+      expect(document.activeElement?.id).toBe(`request-${requestId}`);
+      expect(mounted.container.textContent).not.toContain("Preia spre analiză");
+      expect(mounted.container.textContent).not.toContain("Atribuie direct");
+      const openButton = Array.from(mounted.container.querySelectorAll("button")).find(
+        (button) => button.textContent?.trim() === "Deschide cererea",
+      );
+      if (!(openButton instanceof HTMLButtonElement)) throw new Error("Decision button missing.");
+      await dispatchClick(openButton);
+      await flushReact();
+
+      expect(apiMocks.markRequestDecisionRead).toHaveBeenCalledWith("test-token", requestId);
+      expect(mounted.container.textContent).toContain("Synthetic request route");
+    },
+  );
 
   it("shows one simple message when the whole Inbox is empty", async () => {
     apiMocks.listInbox.mockResolvedValue([]);

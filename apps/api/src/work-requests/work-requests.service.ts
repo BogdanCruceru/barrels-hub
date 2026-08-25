@@ -58,6 +58,20 @@ function awaitsInitialReview(request: WorkRequestDto): boolean {
   );
 }
 
+function isReporterDecision(request: WorkRequestDto, userId: string): boolean {
+  return (
+    request.reporterId === userId &&
+    ((request.kind === "APPROVAL_REQUEST" &&
+      (request.status === "APPROVED" || request.status === "REJECTED")) ||
+      (request.kind === "SUGGESTION" &&
+        (request.status === "ACCEPTED" || request.status === "REJECTED")))
+  );
+}
+
+function isUnreadReporterDecision(request: WorkRequestDto, userId: string): boolean {
+  return isReporterDecision(request, userId) && !request.decisionReadAt;
+}
+
 function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()): boolean {
   if (
     !task.dueAt ||
@@ -237,6 +251,7 @@ export class WorkRequestsService {
     return (await this.repository.list())
       .filter(
         (request) =>
+          isUnreadReporterDecision(request, principal.userId) ||
           (awaitsInitialReview(request)
             ? this.authorization.canReviewRequest(principal, request.locationId)
             : this.authorization.canApproveAssignment(principal, request.locationId) &&
@@ -359,10 +374,23 @@ export class WorkRequestsService {
         decision: saved.status,
         kind: saved.kind,
         locationId: saved.locationId,
+        reporterNotificationVersion: 1,
       },
       type: "request.review_decided",
     });
     return saved;
+  }
+
+  async markDecisionRead(id: string, principal: AuthPrincipal): Promise<WorkRequestDto> {
+    const request = await this.repository.findById(id);
+    if (!request || !isReporterDecision(request, principal.userId)) {
+      throw new NotFoundException("Decizia nu a fost găsită.");
+    }
+    if (request.decisionReadAt) return request;
+    return this.repository.update({
+      ...request,
+      decisionReadAt: new Date().toISOString(),
+    });
   }
 
   async listAssignableUsers(

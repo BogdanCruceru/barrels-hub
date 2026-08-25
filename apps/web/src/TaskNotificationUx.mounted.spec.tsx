@@ -210,12 +210,42 @@ describe("task notification UX", () => {
     ).toBe("2");
   });
 
+  it.each([
+    ["APPROVAL_REQUEST", "APPROVED"],
+    ["APPROVAL_REQUEST", "REJECTED"],
+    ["SUGGESTION", "ACCEPTED"],
+    ["SUGGESTION", "REJECTED"],
+  ] as const)(
+    "counts an unread reporter %s/%s decision in the Inbox badge",
+    async (kind, status) => {
+      apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
+      apiMocks.listInbox.mockResolvedValue([
+        {
+          ...reviewRequest(kind, "84f652d3-12c0-4e31-8373-1a4785fb58f6"),
+          reporterId: principal.userId,
+          status,
+        },
+      ]);
+      const mounted = await mountReact(
+        createElement(
+          MemoryRouter,
+          null,
+          createElement(AuthProvider, null, createElement(AppShell)),
+        ),
+      );
+      mountedRoots.push(mounted);
+      await flushReact();
+
+      expect(
+        mounted.container.querySelector('a[href="/inbox"] .notification-badge')?.textContent,
+      ).toBe("1");
+    },
+  );
+
   it("removes the request Inbox badge signal after takeover to IN_REVIEW", async () => {
     apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
     apiMocks.listInbox
-      .mockResolvedValueOnce([
-        reviewRequest("SUGGESTION", "84f652d3-12c0-4e31-8373-1a4785fb58f0"),
-      ])
+      .mockResolvedValueOnce([reviewRequest("SUGGESTION", "84f652d3-12c0-4e31-8373-1a4785fb58f0")])
       .mockResolvedValue([]);
     const mounted = await mountReact(
       createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(AppShell))),

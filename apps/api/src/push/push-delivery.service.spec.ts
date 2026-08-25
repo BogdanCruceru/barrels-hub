@@ -23,8 +23,8 @@ import type {
   PushProviderError,
   PushProviderResult,
   PushSender,
-  StoredRequestSnapshot,
   StoredPushSubscription,
+  StoredRequestSnapshot,
   StoredTaskSnapshot,
 } from "./push-delivery.types";
 import type { PushRecipientResolver } from "./push-recipient-resolver";
@@ -204,6 +204,54 @@ function requestSource(
   };
 }
 
+function decisionSource(
+  kind: "APPROVAL_REQUEST" | "SUGGESTION",
+  decision: "ACCEPTED" | "APPROVED" | "REJECTED",
+): LifecycleOutboxEvent {
+  return {
+    aggregateId: requestId,
+    id: eventId,
+    occurredAt: stateTime,
+    payload: { decision, kind, locationId, reporterNotificationVersion: 1 },
+    type: "request.review_decided",
+  };
+}
+
+function validDecisionContext(
+  kind: "APPROVAL_REQUEST" | "SUGGESTION",
+  decision: "ACCEPTED" | "APPROVED" | "REJECTED",
+): PushDeliveryContext {
+  const source = decisionSource(kind, decision);
+  const derived = derivePushPayload(source, otherUserId);
+  if (!derived) throw new Error(`Cannot derive decision payload for ${kind}/${decision}.`);
+  const request = requestSnapshot(kind, decision);
+  return {
+    attemptCount: 1,
+    databaseNow,
+    deliveryId: "delivery-id",
+    event: derived.payload,
+    outboxEventId: eventId,
+    recipient: {
+      active: true,
+      id: otherUserId,
+      locationIds: [locationId],
+      roles: ["STAFF"],
+    },
+    request,
+    subscription: {
+      active: true,
+      auth: "auth-key",
+      endpoint: "https://push.example/device",
+      expirationTime: null,
+      id: "subscription-id",
+      p256dh: "public-key",
+      userId: otherUserId,
+    },
+    subscriptionId: "subscription-id",
+    task: null,
+  };
+}
+
 function pendingProblemSnapshot(): StoredRequestSnapshot {
   const snapshot = requestSnapshot("PROBLEM_REPORT", "AWAITING_ASSIGNMENT_APPROVAL");
   snapshot.request.assignmentProposal = {
@@ -346,11 +394,7 @@ describe("generic push event derivation", () => {
   });
 
   it.each([
-    [
-      "APPROVAL_REQUEST",
-      "APPROVAL_REQUEST_SUBMITTED",
-      "push.request.approval_submitted",
-    ],
+    ["APPROVAL_REQUEST", "APPROVAL_REQUEST_SUBMITTED", "push.request.approval_submitted"],
     ["PROBLEM_REPORT", "PROBLEM_REPORT_SUBMITTED", "push.request.problem_submitted"],
     ["SUGGESTION", "SUGGESTION_SUBMITTED", "push.request.suggestion_submitted"],
   ] as const)("derives %s request review Push", (kind, pushType, eventType) => {
@@ -360,6 +404,34 @@ describe("generic push event derivation", () => {
       eventType,
       payload: {
         recipientUserId: recipientId,
+        requestId,
+        sourceEventId: eventId,
+        type: pushType,
+        url: `/inbox?requestId=${requestId}`,
+        v: 1,
+      },
+    });
+    expect(parseDerivedPushPayload(derived?.payload)).toEqual(derived?.payload);
+  });
+
+  it("does not derive reporter Push from pre-feature review decisions", () => {
+    const historical = decisionSource("APPROVAL_REQUEST", "APPROVED");
+    delete historical.payload.reporterNotificationVersion;
+    expect(derivePushPayload(historical, otherUserId)).toBeNull();
+  });
+
+  it.each([
+    ["APPROVAL_REQUEST", "APPROVED", "APPROVAL_REQUEST_APPROVED", "push.request.approval_approved"],
+    ["APPROVAL_REQUEST", "REJECTED", "APPROVAL_REQUEST_REJECTED", "push.request.approval_rejected"],
+    ["SUGGESTION", "ACCEPTED", "SUGGESTION_ACCEPTED", "push.request.suggestion_accepted"],
+    ["SUGGESTION", "REJECTED", "SUGGESTION_REJECTED", "push.request.suggestion_rejected"],
+  ] as const)("derives the %s/%s reporter decision Push", (kind, decision, pushType, eventType) => {
+    const derived = derivePushPayload(decisionSource(kind, decision), otherUserId);
+
+    expect(derived).toMatchObject({
+      eventType,
+      payload: {
+        recipientUserId: otherUserId,
         requestId,
         sourceEventId: eventId,
         type: pushType,
@@ -401,6 +473,21 @@ describe("push delivery revalidation", () => {
     },
   );
 
+  it.each([
+    ["APPROVAL_REQUEST", "APPROVED"],
+    ["APPROVAL_REQUEST", "REJECTED"],
+    ["SUGGESTION", "ACCEPTED"],
+    ["SUGGESTION", "REJECTED"],
+  ] as const)("accepts an unchanged %s/%s reporter decision", (kind, decision) => {
+    expect(revalidationFailure(validDecisionContext(kind, decision), authorization)).toBeNull();
+  });
+
+  it("cancels a reporter decision for an unrelated recipient", () => {
+    const context = validDecisionContext("APPROVAL_REQUEST", "APPROVED");
+    context.request!.request.reporterId = recipientId;
+    expect(revalidationFailure(context, authorization)).toBe("REQUEST_REVIEW_STATE_CHANGED");
+  });
+
   it("accepts an authorized PROBLEM_REPORT while assignment attention is required", () => {
     expect(revalidationFailure(validRequestContext("PROBLEM_REPORT"), authorization)).toBeNull();
 
@@ -414,48 +501,36 @@ describe("push delivery revalidation", () => {
     context.request = pendingProblemSnapshot();
     context.request.request.status = "CLOSED";
 
-    expect(revalidationFailure(context, authorization)).toBe(
-      "REQUEST_REVIEW_STATE_CHANGED",
-    );
+    expect(revalidationFailure(context, authorization)).toBe("REQUEST_REVIEW_STATE_CHANGED");
   });
 
   it("cancels a PROBLEM_REPORT Push for an unauthorized or cross-location recipient", () => {
     const unauthorized = validRequestContext("PROBLEM_REPORT");
     if (!unauthorized.recipient) throw new Error("Missing test recipient.");
     unauthorized.recipient.roles = ["LOCATION_MANAGER"];
-    expect(revalidationFailure(unauthorized, authorization)).toBe(
-      "REQUEST_REVIEW_STATE_CHANGED",
-    );
+    expect(revalidationFailure(unauthorized, authorization)).toBe("REQUEST_REVIEW_STATE_CHANGED");
 
     const crossLocation = validRequestContext("PROBLEM_REPORT");
     if (!crossLocation.recipient) throw new Error("Missing test recipient.");
     crossLocation.recipient.locationIds = ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a02"];
-    expect(revalidationFailure(crossLocation, authorization)).toBe(
-      "REQUEST_REVIEW_STATE_CHANGED",
-    );
+    expect(revalidationFailure(crossLocation, authorization)).toBe("REQUEST_REVIEW_STATE_CHANGED");
   });
 
   it("cancels the initial request Push after takeover", () => {
     const context = validRequestContext("SUGGESTION");
     context.request = requestSnapshot("SUGGESTION", "IN_REVIEW");
 
-    expect(revalidationFailure(context, authorization)).toBe(
-      "REQUEST_REVIEW_STATE_CHANGED",
-    );
+    expect(revalidationFailure(context, authorization)).toBe("REQUEST_REVIEW_STATE_CHANGED");
   });
 
   it("cancels request Push for an unauthorized or cross-location recipient", () => {
     const unauthorized = validRequestContext("APPROVAL_REQUEST");
     unauthorized.recipient!.roles = ["STAFF"];
-    expect(revalidationFailure(unauthorized, authorization)).toBe(
-      "REQUEST_REVIEW_STATE_CHANGED",
-    );
+    expect(revalidationFailure(unauthorized, authorization)).toBe("REQUEST_REVIEW_STATE_CHANGED");
 
     const crossLocation = validRequestContext("APPROVAL_REQUEST");
     crossLocation.recipient!.locationIds = ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a02"];
-    expect(revalidationFailure(crossLocation, authorization)).toBe(
-      "REQUEST_REVIEW_STATE_CHANGED",
-    );
+    expect(revalidationFailure(crossLocation, authorization)).toBe("REQUEST_REVIEW_STATE_CHANGED");
   });
 
   const stateDriftCases: Array<[TaskPushNotificationType, (context: PushDeliveryContext) => void]> =
@@ -662,6 +737,37 @@ describe("PushDeliveryService orchestration", () => {
     },
   );
 
+  it.each([
+    ["APPROVAL_REQUEST", "APPROVED", "push.request.approval_approved"],
+    ["APPROVAL_REQUEST", "REJECTED", "push.request.approval_rejected"],
+    ["SUGGESTION", "ACCEPTED", "push.request.suggestion_accepted"],
+    ["SUGGESTION", "REJECTED", "push.request.suggestion_rejected"],
+  ] as const)(
+    "produces exactly one reporter event for %s/%s",
+    async (kind, decision, eventType) => {
+      const harness = deliveryHarness();
+      const lifecycle = decisionSource(kind, decision);
+      harness.repository.listLifecycleEventsAfterCutover.mockResolvedValueOnce([lifecycle]);
+      harness.repository.findRequest.mockResolvedValueOnce(requestSnapshot(kind, decision));
+      harness.recipients.resolveRequest.mockResolvedValueOnce([otherUserId, otherUserId]);
+      harness.repository.claimDeliveries.mockResolvedValueOnce([]);
+
+      await harness.service.runOnce();
+
+      expect(harness.recipients.resolveRequest).toHaveBeenCalledWith(
+        lifecycle,
+        expect.objectContaining({ request: expect.objectContaining({ reporterId: otherUserId }) }),
+      );
+      expect(harness.repository.insertDerivedEvent).toHaveBeenCalledTimes(1);
+      expect(harness.repository.insertDerivedEvent).toHaveBeenCalledWith(
+        lifecycle,
+        otherUserId,
+        eventType,
+        expect.objectContaining({ requestId, recipientUserId: otherUserId }),
+      );
+    },
+  );
+
   it("produces PROBLEM_REPORT Push while an assignment proposal is pending", async () => {
     const harness = deliveryHarness();
     const lifecycle = requestSource("PROBLEM_REPORT");
@@ -737,6 +843,28 @@ describe("PushDeliveryService orchestration", () => {
         v: 1,
       },
       300,
+    );
+  });
+
+  it("sends a privacy-safe reporter decision with the existing Inbox target", async () => {
+    const context = validDecisionContext("SUGGESTION", "REJECTED");
+    const harness = deliveryHarness({ context, provider: 201 });
+
+    await harness.service.runOnce();
+
+    expect(harness.sender.send).toHaveBeenCalledWith(
+      context.subscription,
+      {
+        eventId,
+        requestId,
+        type: "SUGGESTION_REJECTED",
+        url: `/inbox?requestId=${requestId}`,
+        v: 1,
+      },
+      300,
+    );
+    expect(JSON.stringify(harness.sender.send.mock.calls[0]?.[1])).not.toMatch(
+      /description|expectedBenefit|requestedDecision|reporterId|recipientUserId/i,
     );
   });
 
