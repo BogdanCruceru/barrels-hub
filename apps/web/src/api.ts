@@ -18,8 +18,8 @@ import type {
   PushSubscriptionInput,
   PushSubscriptionResultDto,
   PushSubscriptionStatusDto,
-  ReviewDecisionInput,
   RequestAttachmentInitiationInput,
+  ReviewDecisionInput,
   SignedDownloadResponseDto,
   TaskAdminClosureInput,
   TaskAttachmentInitiationInput,
@@ -326,12 +326,13 @@ export function markManagerNotificationRead(
 export function createRequest(
   token: string,
   input: CreateWorkRequestInput,
+  idempotencyKey: string = crypto.randomUUID(),
 ): Promise<WorkRequestDto> {
   return request<WorkRequestDto>(
     "/requests",
     authorized(token, {
       body: JSON.stringify(input),
-      headers: { "Idempotency-Key": crypto.randomUUID() },
+      headers: { "Idempotency-Key": idempotencyKey },
       method: "POST",
     }),
   );

@@ -24,6 +24,7 @@ import {
   verifyTaskResolution,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
+import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
 import { canUploadReportForRequest } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 
@@ -856,6 +857,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   allowRequestUpload={Boolean(
                     auth.principal && canUploadReportForRequest(auth.principal, item, inbox),
                   )}
+                  requestPhotoLabel={requestPhotoLabels[item.kind]}
                   targetId={item.id}
                   targetType="request"
                   token={auth.token}

@@ -11,7 +11,10 @@ import { createElement } from "react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { resetAttachmentFeatureAvailabilityForTests } from "./attachments/attachment-feature-state";
+import {
+  markAttachmentFeatureAvailable,
+  resetAttachmentFeatureAvailabilityForTests,
+} from "./attachments/attachment-feature-state";
 import { AuthProvider } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { RequestsPage } from "./RequestsPage";
@@ -206,6 +209,47 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(buttonLabels).not.toContain("Încarcă fotografie");
     expect(buttonLabels).not.toContain("Șterge fotografia");
     expect(buttonLabels).not.toContain("Anulează fotografia");
+  });
+
+  it.each([
+    ["PROBLEM_REPORT", "Fotografii sesizare"],
+    ["APPROVAL_REQUEST", "Fotografii justificative"],
+    ["SUGGESTION", "Fotografii sugestie"],
+  ] as const)("uses the contextual %s request photo label", async (kind, photoLabel) => {
+    const current: WorkRequestDto = {
+      ...request,
+      expectedBenefit: kind === "SUGGESTION" ? request.expectedBenefit : undefined,
+      kind,
+      requestedDecision: kind === "APPROVAL_REQUEST" ? "Decizie sintetică" : undefined,
+      status: kind === "PROBLEM_REPORT" ? "AWAITING_TRIAGE" : "SUBMITTED",
+    };
+    saveStoredAuthSession(localStorage, { principal: reporterPrincipal, token: "test-token" });
+    apiMocks.getMe.mockResolvedValue(reporterPrincipal);
+    apiMocks.listRequests.mockResolvedValue([current]);
+    apiMocks.listRequestAttachments.mockResolvedValue([]);
+    markAttachmentFeatureAvailable();
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/requests"] },
+        createElement(AuthProvider, null, createElement(RequestsPage)),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+    await flushReact();
+
+    await dispatchClick(photoButton(mounted.container));
+    await flushReact();
+
+    expect(
+      Array.from(mounted.container.querySelectorAll("h4")).some(
+        (heading) => heading.textContent === photoLabel,
+      ),
+    ).toBe(true);
+    expect(mounted.container.querySelector(`ul[aria-label="${photoLabel}"]`)).toBeNull();
+    expect(mounted.container.textContent).toContain(photoLabel);
+    expect(mounted.container.textContent).toContain("Nu există fotografii.");
   });
 
   it.each([

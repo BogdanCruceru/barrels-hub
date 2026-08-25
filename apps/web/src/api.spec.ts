@@ -2,11 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   cancelAttachment,
+  createRequest,
   decideRequestReview,
   finalizeAttachment,
   getAttachmentDownload,
-  getTaskSourceReportAttachmentDownload,
   getManagerNotificationSummary,
+  getTaskSourceReportAttachmentDownload,
   getTaskSummary,
   initiateRequestAttachment,
   initiateTaskAttachment,
@@ -410,6 +411,47 @@ describe("request attachment write API", () => {
     expect(JSON.parse(String(initiateOptions.body))).toEqual(input);
     expect(new Headers(initiateOptions.headers).get("Authorization")).toBe("Bearer test-token");
     expect(new Headers(initiateOptions.headers).has("Idempotency-Key")).toBe(false);
+  });
+});
+
+describe("request creation API", () => {
+  it("uses the caller-provided stable idempotency key", async () => {
+    const response = {
+      code: "BR-TEST-001",
+      createdAt: "2026-08-25T00:00:00.000Z",
+      description: "Synthetic request",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+      kind: "SUGGESTION",
+      locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+      reporterId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      status: "SUBMITTED",
+      title: "Synthetic suggestion",
+      updatedAt: "2026-08-25T00:00:00.000Z",
+    } as const;
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(response), {
+        headers: { "Content-Type": "application/json" },
+        status: 201,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await createRequest(
+      "test-token",
+      {
+        description: response.description,
+        expectedBenefit: "Synthetic benefit",
+        kind: response.kind,
+        locationId: response.locationId,
+        title: response.title,
+      },
+      "stable-request-create-key",
+    );
+
+    const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(new Headers(options.headers).get("Idempotency-Key")).toBe(
+      "stable-request-create-key",
+    );
   });
 });
 

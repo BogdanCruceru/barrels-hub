@@ -48,6 +48,7 @@ const galleryAccept = [
 ].join(",");
 
 interface AttachmentUploaderBaseProps {
+  allowUnknownAvailability?: boolean;
   allowNewSelection?: boolean;
   attachments: readonly AttachmentDto[];
   concurrencyCoordinator?: AttachmentUploadConcurrencyCoordinator;
@@ -55,8 +56,12 @@ interface AttachmentUploaderBaseProps {
   onTaskPolicyError?: () => Promise<void>;
   onLocalItemsChange?: (items: readonly LocalUploadItem[]) => void;
   peerLocalItems?: readonly LocalUploadItem[];
+  preserveSelectedRequestItemsOnTargetChange?: boolean;
   refreshAttachments: () => Promise<void>;
+  retainTerminalItems?: boolean;
+  retryAllLabel?: string;
   showCapacity?: boolean;
+  startUploads?: boolean;
   token: string;
   visible: boolean;
 }
@@ -116,6 +121,7 @@ function visibleState(item: LocalUploadItem): string {
 
 export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.Element | null {
   const {
+    allowUnknownAvailability = false,
     allowNewSelection = true,
     attachments,
     concurrencyCoordinator: sharedConcurrencyCoordinator,
@@ -123,8 +129,12 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     onLocalItemsChange,
     onTaskPolicyError,
     peerLocalItems = [],
+    preserveSelectedRequestItemsOnTargetChange = false,
     refreshAttachments,
+    retainTerminalItems = false,
+    retryAllLabel,
     showCapacity = true,
+    startUploads = true,
     token,
     visible,
   } = props;
@@ -170,9 +180,11 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   const isPipelineCurrent = useCallback(
     (item: LocalUploadItem, lifecycle: UploadLifecycleIdentity): boolean => {
       const current = lifecycleRef.current;
+      const featureAvailable = getAttachmentFeatureAvailability();
       return (
         mountedRef.current &&
-        getAttachmentFeatureAvailability() === "enabled" &&
+        (featureAvailable === "enabled" ||
+          (allowUnknownAvailability && featureAvailable === "unknown")) &&
         current.generation === lifecycle.generation &&
         current.purpose === lifecycle.purpose &&
         current.role === lifecycle.role &&
@@ -194,7 +206,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         )
       );
     },
-    [],
+    [allowUnknownAvailability],
   );
 
   const updateItem = useCallback((clientItemId: string, update: Partial<LocalUploadItem>): void => {
@@ -388,7 +400,10 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   );
 
   const startWaitingUploads = useCallback((): void => {
-    if (!mountedRef.current || availability !== "enabled") return;
+    const featureAvailable =
+      availability === "enabled" ||
+      (allowUnknownAvailability && availability === "unknown");
+    if (!mountedRef.current || !startUploads || !featureAvailable) return;
     const lifecycle = lifecycleRef.current;
     const waiting = itemsRef.current.filter(
       (item) =>
@@ -414,7 +429,14 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         if (mountedRef.current) setItems((current) => [...current]);
       });
     }
-  }, [allowNewSelection, availability, concurrencyCoordinator, runPipeline]);
+  }, [
+    allowNewSelection,
+    allowUnknownAvailability,
+    availability,
+    concurrencyCoordinator,
+    runPipeline,
+    startUploads,
+  ]);
 
   useEffect(
     () =>
@@ -444,20 +466,48 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
 
   useEffect(() => {
     if (previousTargetIdentityRef.current === targetIdentity) return;
+    const nextGeneration = lifecycleRef.current.generation + 1;
+    const canPreserveSelectedRequestItems =
+      preserveSelectedRequestItemsOnTargetChange &&
+      lifecycleRef.current.targetType === "request" &&
+      targetType === "request" &&
+      itemsRef.current.every(
+        (item) => !item.attachmentId && item.state === "SELECTED" && item.targetType === "request",
+      );
     lifecycleRef.current = {
-      generation: lifecycleRef.current.generation + 1,
+      generation: nextGeneration,
       purpose,
       role,
       targetId,
       targetType,
     };
     for (const controller of abortControllersRef.current.values()) controller.abort();
+    if (canPreserveSelectedRequestItems) {
+      const retargeted = itemsRef.current.map((item) => ({
+        ...item,
+        lifecycleGeneration: nextGeneration,
+        targetId,
+      }));
+      itemsRef.current = retargeted;
+      previousTargetIdentityRef.current = targetIdentity;
+      setItems(retargeted);
+      setSelectionError("");
+      return;
+    }
     for (const item of itemsRef.current) revokePreview(item);
     itemsRef.current = [];
     previousTargetIdentityRef.current = targetIdentity;
     setItems([]);
     setSelectionError("");
-  }, [purpose, revokePreview, role, targetId, targetIdentity, targetType]);
+  }, [
+    preserveSelectedRequestItemsOnTargetChange,
+    purpose,
+    revokePreview,
+    role,
+    targetId,
+    targetIdentity,
+    targetType,
+  ]);
 
   useEffect(() => {
     if (availability !== "disabled") return;
@@ -482,7 +532,10 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
         if (!item.attachmentId) return [item];
         const server = attachments.find((attachment) => attachment.id === item.attachmentId);
         if (!server) return [item];
-        if (server.status === "AVAILABLE" || server.status === "CANCELLED") {
+        if (
+          !retainTerminalItems &&
+          (server.status === "AVAILABLE" || server.status === "CANCELLED")
+        ) {
           revokePreview(item);
           changed = true;
           return [];
@@ -500,10 +553,13 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
       });
       return changed ? next : current;
     });
-  }, [attachments, revokePreview]);
+  }, [attachments, retainTerminalItems, revokePreview]);
 
   const selectFiles = (files: FileList | null): void => {
-    if (!files || !allowNewSelection || availability !== "enabled") return;
+    const featureAvailable =
+      availability === "enabled" ||
+      (allowUnknownAvailability && availability === "unknown");
+    if (!files || !allowNewSelection || !featureAvailable) return;
     setSelectionError("");
     const capacity = requestAttachmentCapacity(attachments, [
       ...itemsRef.current,
@@ -541,8 +597,11 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
   };
 
   const retry = (item: LocalUploadItem): void => {
+    const featureAvailable =
+      getAttachmentFeatureAvailability() === "enabled" ||
+      (allowUnknownAvailability && getAttachmentFeatureAvailability() === "unknown");
     if (
-      getAttachmentFeatureAvailability() !== "enabled" ||
+      !featureAvailable ||
       item.lifecycleGeneration !== lifecycleRef.current.generation ||
       item.purpose !== lifecycleRef.current.purpose ||
       item.role !== lifecycleRef.current.role ||
@@ -559,6 +618,10 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
       state: "SELECTED",
     });
   };
+
+  const retryableItems = items.filter(
+    (item) => item.state === "LOCAL_ERROR" && item.retryAllowed !== false,
+  );
 
   const cancel = async (item: LocalUploadItem): Promise<void> => {
     if (!item.attachmentId) {
@@ -579,7 +642,10 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     }
   };
 
-  if (!visible || availability !== "enabled") return null;
+  const featureAvailable =
+    availability === "enabled" ||
+    (allowUnknownAvailability && availability === "unknown");
+  if (!visible || !featureAvailable) return null;
   const capacity = requestAttachmentCapacity(attachments, [...items, ...peerLocalItems]);
   const contextualGalleryLabel =
     role === "RESOLUTION"
@@ -710,6 +776,17 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
             </li>
           ))}
         </ul>
+      ) : null}
+      {retryAllLabel && retryableItems.length > 0 ? (
+        <button
+          className="secondary compact"
+          onClick={() => {
+            for (const item of retryableItems) retry(item);
+          }}
+          type="button"
+        >
+          {retryAllLabel}
+        </button>
       ) : null}
       {targetType === "task" && contextualAttachments.length > 0 ? (
         <AttachmentGallery

@@ -170,4 +170,24 @@ describe("AuthorizationService request review policy", () => {
       ),
     ).toBe(false);
   });
+
+  it.each(["APPROVAL_REQUEST", "SUGGESTION"] as const)(
+    "keeps %s REPORT uploads creator-only and location-scoped",
+    (kind) => {
+      const submitted = request({ kind, status: "SUBMITTED" });
+      expect(authorization.canUploadRequestAttachment(principal(), submitted)).toBe(true);
+      expect(
+        authorization.canUploadRequestAttachment(
+          principal({ userId: crypto.randomUUID() }),
+          submitted,
+        ),
+      ).toBe(false);
+      expect(
+        authorization.canUploadRequestAttachment(
+          principal({ locationIds: [otherLocationId] }),
+          submitted,
+        ),
+      ).toBe(false);
+    },
+  );
 });

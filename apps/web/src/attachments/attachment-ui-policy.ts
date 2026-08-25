@@ -1,4 +1,9 @@
-import type { AttachmentDto, AttachmentRole, AttachmentStatus } from "@barrels/contracts";
+import type {
+  AttachmentDto,
+  AttachmentRole,
+  AttachmentStatus,
+  WorkRequestKind,
+} from "@barrels/contracts";
 import type { AttachmentFeatureAvailability } from "./attachment-feature-state";
 
 export const ATTACHMENT_POLL_INTERVAL_MS = 3_000;
@@ -20,6 +25,12 @@ export const attachmentRoleLabels: Record<AttachmentRole, string> = {
   PROGRESS: "Progres",
   REPORT: "Fotografii sesizare",
   RESOLUTION: "Dovezi de rezolvare",
+};
+
+export const requestPhotoLabels: Record<WorkRequestKind, string> = {
+  APPROVAL_REQUEST: "Fotografii justificative",
+  PROBLEM_REPORT: "Fotografii sesizare",
+  SUGGESTION: "Fotografii sugestie",
 };
 
 export type TaskAttachmentCategory = "PROGRESS" | "BLOCKAGE_EVIDENCE" | "RESOLUTION";

@@ -7,7 +7,7 @@ import {
   listTaskBlockageHistory,
   listTaskSourceReportAttachments,
 } from "../api";
-import { AttachmentGallery, type AttachmentDownloadResolver } from "./AttachmentGallery";
+import { type AttachmentDownloadResolver, AttachmentGallery } from "./AttachmentGallery";
 import { AttachmentUploader } from "./AttachmentUploader";
 import {
   disableAttachmentFeatureIfUnavailable,
@@ -37,6 +37,7 @@ interface AttachmentPanelProps {
   allowTaskUploadLifecycleContinuation?: boolean;
   groupByRole?: boolean;
   onTaskUploadPolicyError?: () => Promise<void>;
+  requestPhotoLabel?: string;
   taskBlockageAction?: ReactNode;
   taskBlockedAt?: string;
   taskResolutionAction?: ReactNode;
@@ -54,6 +55,7 @@ export function AttachmentPanel({
   allowTaskUploadLifecycleContinuation = false,
   groupByRole = false,
   onTaskUploadPolicyError,
+  requestPhotoLabel = "Fotografii sesizare",
   taskBlockageAction,
   taskBlockedAt,
   taskResolutionAction,
@@ -418,15 +420,6 @@ export function AttachmentPanel({
           Fotografii{loaded ? ` (${attachments.length})` : ""}
         </button>
       )}
-      {allowRequestUpload && targetType === "request" ? (
-        <AttachmentUploader
-          attachments={attachments}
-          refreshAttachments={load}
-          requestId={targetId}
-          token={token}
-          visible={availability === "enabled" && expanded && loaded}
-        />
-      ) : null}
       {(availability !== "disabled" || targetType === "task") && expanded ? (
         <div className="attachment-panel-content">
           {availability === "disabled" && targetType === "task" ? (
@@ -444,6 +437,26 @@ export function AttachmentPanel({
                 Încearcă din nou
               </button>
             </div>
+          ) : null}
+          {availability !== "disabled" && targetType === "request" && loaded ? (
+            <section className="attachment-role-group request-report-attachments">
+              <h4>{requestPhotoLabel}</h4>
+              {allowRequestUpload ? (
+                <AttachmentUploader
+                  attachments={attachments}
+                  refreshAttachments={load}
+                  requestId={targetId}
+                  token={token}
+                  visible
+                />
+              ) : null}
+              <AttachmentGallery
+                ariaLabel={requestPhotoLabel}
+                attachments={attachments}
+                groupByRole={groupByRole}
+                token={token}
+              />
+            </section>
           ) : null}
           {availability !== "disabled" && targetType === "task" && allowTaskSourceReportRead ? (
             <section className="attachment-role-group task-source-report-attachments">
@@ -573,9 +586,6 @@ export function AttachmentPanel({
             />
           ) : null}
           {targetType === "task" ? taskResolutionAction : null}
-          {loaded && targetType === "request" ? (
-            <AttachmentGallery attachments={attachments} groupByRole={groupByRole} token={token} />
-          ) : null}
           {pollingExpired ? (
             <div className="attachment-polling-stopped" role="status">
               <span>Actualizarea automată s-a oprit.</span>

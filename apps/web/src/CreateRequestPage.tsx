@@ -1,7 +1,16 @@
-import type { CreateWorkRequestInput, DirectoryUserDto, WorkRequestKind } from "@barrels/contracts";
-import { type FormEvent, useEffect, useState } from "react";
+import type {
+  CreateWorkRequestInput,
+  DirectoryUserDto,
+  WorkRequestDto,
+  WorkRequestKind,
+} from "@barrels/contracts";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { createRequest, listAssignableUsers, listLocations } from "./api";
+import {
+  type InitialRequestPhotoStatus,
+  InitialRequestPhotoUploader,
+} from "./attachments/InitialRequestPhotoUploader";
 import { useAuth } from "./auth";
 
 interface LocationOption {
@@ -25,6 +34,20 @@ const labels: Record<WorkRequestKind, string> = {
   PROBLEM_REPORT: "Raportează o problemă",
   SUGGESTION: "Trimite o sugestie",
 };
+
+const emptyPhotoStatus: InitialRequestPhotoStatus = {
+  failed: 0,
+  pending: 0,
+  retryable: 0,
+  selected: 0,
+  succeeded: 0,
+};
+
+function createdRequestPath(request: WorkRequestDto, focus = false): string {
+  const params = new URLSearchParams({ created: request.code });
+  if (focus) params.set("requestId", request.id);
+  return `/requests?${params}`;
+}
 
 function localDateInputValue(date = new Date()): string {
   const year = date.getFullYear();
@@ -75,6 +98,10 @@ export function CreateRequestPage(): React.JSX.Element {
   const [expectedBenefit, setExpectedBenefit] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [createdRequest, setCreatedRequest] = useState<WorkRequestDto>();
+  const [photoStatus, setPhotoStatus] = useState<InitialRequestPhotoStatus>(emptyPhotoStatus);
+  const creationIdempotencyKey = useRef(crypto.randomUUID());
+  const successNavigationStarted = useRef(false);
   const canAssignDirectly = Boolean(
     auth.principal?.roles.some(
       (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
@@ -134,9 +161,19 @@ export function CreateRequestPage(): React.JSX.Element {
     });
   }, [auth.token, kind, locationId]);
 
+  useEffect(() => {
+    if (!createdRequest || successNavigationStarted.current) return;
+    const noPhotos = photoStatus.selected === 0;
+    const allPhotosAvailable =
+      photoStatus.selected > 0 && photoStatus.pending === 0 && photoStatus.failed === 0;
+    if (!noPhotos && !allPhotosAvailable) return;
+    successNavigationStarted.current = true;
+    navigate(createdRequestPath(createdRequest));
+  }, [createdRequest, navigate, photoStatus]);
+
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (!auth.token) return;
+    if (!auth.token || createdRequest) return;
     setError("");
     if (isDirectProblemAssignment && (!assigneeId || !dueAt)) {
       setError("Responsabilul și termenul valid, strict în viitor, sunt obligatorii.");
@@ -163,8 +200,8 @@ export function CreateRequestPage(): React.JSX.Element {
         requestedDecision: kind === "APPROVAL_REQUEST" ? requestedDecision : undefined,
         title,
       };
-      const created = await createRequest(auth.token, input);
-      navigate(`/requests?created=${created.code}`);
+      const created = await createRequest(auth.token, input, creationIdempotencyKey.current);
+      setCreatedRequest(created);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Cererea nu a putut fi trimisă.");
     } finally {
@@ -350,17 +387,47 @@ export function CreateRequestPage(): React.JSX.Element {
             />
           </label>
         ) : null}
+        {auth.token ? (
+          <InitialRequestPhotoUploader
+            kind={kind}
+            onStatusChange={setPhotoStatus}
+            requestId={createdRequest?.id}
+            token={auth.token}
+          />
+        ) : null}
         {error ? <p className="error">{error}</p> : null}
+        {createdRequest && photoStatus.selected > 0 && photoStatus.pending > 0 ? (
+          <p aria-live="polite" className="success">
+            Cererea {createdRequest.code} a fost creată. Se încarcă fotografiile…
+          </p>
+        ) : null}
+        {createdRequest && photoStatus.pending === 0 && photoStatus.failed > 0 ? (
+          <div aria-live="assertive" className="error" role="alert">
+            <p>Cererea a fost creată, dar unele fotografii nu au putut fi încărcate.</p>
+            <p>
+              Cererea {createdRequest.code}: {photoStatus.succeeded} reușite, {photoStatus.failed}{" "}
+              eșuate.
+            </p>
+            <button
+              className="secondary compact"
+              onClick={() => navigate(createdRequestPath(createdRequest, true))}
+              type="button"
+            >
+              Deschide cererea
+            </button>
+          </div>
+        ) : null}
         <button
           className="primary"
           disabled={
             pending ||
+            Boolean(createdRequest) ||
             !locationId ||
             (isDirectProblemAssignment && (!assigneeId || !dueAt))
           }
           type="submit"
         >
-          {pending ? "Se trimite…" : "Trimite cererea"}
+          {createdRequest ? "Cerere creată" : pending ? "Se trimite…" : "Trimite cererea"}
         </button>
       </form>
     </section>
