@@ -5,6 +5,7 @@ import {
   requestPushNotificationTypes,
   type TaskPushNotificationType,
   taskPushNotificationTypes,
+  type WorkRequestDto,
 } from "@barrels/contracts";
 import {
   Inject,
@@ -130,13 +131,39 @@ function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
     case "request.created": {
       const locationId = requiredString(source.payload.locationId);
       const requestKind = source.payload.kind;
-      return locationId &&
-        uuidPattern.test(locationId) &&
-        (requestKind === "APPROVAL_REQUEST" || requestKind === "SUGGESTION")
+      if (!locationId || !uuidPattern.test(locationId)) return null;
+      if (requestKind === "PROBLEM_REPORT") {
+        return { kind: "PROBLEM_ATTENTION", locationId, requestKind };
+      }
+      return requestKind === "APPROVAL_REQUEST" || requestKind === "SUGGESTION"
         ? { kind: "REQUEST_REVIEW", locationId, requestKind }
         : null;
     }
   }
+}
+
+function requestMatchesExpectedState(
+  request: WorkRequestDto,
+  expected: PushExpectedState,
+): boolean {
+  if (expected.kind !== "REQUEST_REVIEW" && expected.kind !== "PROBLEM_ATTENTION") {
+    return false;
+  }
+  if (request.locationId !== expected.locationId) {
+    return false;
+  }
+  if (expected.kind === "REQUEST_REVIEW") {
+    return request.kind === expected.requestKind && request.status === "SUBMITTED";
+  }
+  if (expected.kind === "PROBLEM_ATTENTION") {
+    return (
+      request.kind === expected.requestKind &&
+      (request.status === "AWAITING_TRIAGE" ||
+        (request.status === "AWAITING_ASSIGNMENT_APPROVAL" &&
+          request.assignmentProposal?.status === "PENDING"))
+    );
+  }
+  return false;
 }
 
 function assignmentExpected(
@@ -162,16 +189,20 @@ export function derivePushPayload(
     return null;
   }
 
-  if (expected.kind === "REQUEST_REVIEW") {
+  if (expected.kind === "REQUEST_REVIEW" || expected.kind === "PROBLEM_ATTENTION") {
     const notificationType: RequestPushNotificationType =
-      expected.requestKind === "APPROVAL_REQUEST"
-        ? "APPROVAL_REQUEST_SUBMITTED"
-        : "SUGGESTION_SUBMITTED";
+      expected.kind === "PROBLEM_ATTENTION"
+        ? "PROBLEM_REPORT_SUBMITTED"
+        : expected.requestKind === "APPROVAL_REQUEST"
+          ? "APPROVAL_REQUEST_SUBMITTED"
+          : "SUGGESTION_SUBMITTED";
     return {
       eventType:
-        expected.requestKind === "APPROVAL_REQUEST"
-          ? "push.request.approval_submitted"
-          : "push.request.suggestion_submitted",
+        expected.kind === "PROBLEM_ATTENTION"
+          ? "push.request.problem_submitted"
+          : expected.requestKind === "APPROVAL_REQUEST"
+            ? "push.request.approval_submitted"
+            : "push.request.suggestion_submitted",
       payload: {
         expected,
         recipientUserId,
@@ -222,6 +253,11 @@ function validExpected(value: unknown): value is PushExpectedState {
         uuidPattern.test(requiredString(value.locationId) ?? "") &&
           (value.requestKind === "APPROVAL_REQUEST" || value.requestKind === "SUGGESTION"),
       );
+    case "PROBLEM_ATTENTION":
+      return Boolean(
+        uuidPattern.test(requiredString(value.locationId) ?? "") &&
+          value.requestKind === "PROBLEM_REPORT",
+      );
     default:
       return false;
   }
@@ -244,14 +280,17 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
     if (
       !requestPushNotificationTypes.includes(value.type as RequestPushNotificationType) ||
       !uuidPattern.test(requiredString(value.requestId) ?? "") ||
-      value.expected.kind !== "REQUEST_REVIEW"
+      (value.expected.kind !== "REQUEST_REVIEW" &&
+        value.expected.kind !== "PROBLEM_ATTENTION")
     ) {
       return null;
     }
     const expectedType =
-      value.expected.requestKind === "APPROVAL_REQUEST"
-        ? "APPROVAL_REQUEST_SUBMITTED"
-        : "SUGGESTION_SUBMITTED";
+      value.expected.kind === "PROBLEM_ATTENTION"
+        ? "PROBLEM_REPORT_SUBMITTED"
+        : value.expected.requestKind === "APPROVAL_REQUEST"
+          ? "APPROVAL_REQUEST_SUBMITTED"
+          : "SUGGESTION_SUBMITTED";
     const requestId = value.requestId as string;
     if (value.type !== expectedType || value.url !== requestNotificationUrl(requestId)) return null;
     return value as unknown as DerivedPushEventPayload;
@@ -261,7 +300,7 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
   if (
     !taskPushNotificationTypes.includes(value.type as TaskPushNotificationType) ||
     !uuidPattern.test(requiredString(value.taskId) ?? "") ||
-    value.expected.kind === "REQUEST_REVIEW"
+    (value.expected.kind === "REQUEST_REVIEW" || value.expected.kind === "PROBLEM_ATTENTION")
   ) {
     return null;
   }
@@ -311,15 +350,22 @@ export function revalidationFailure(
   if ("requestId" in parsed) {
     const principal = managerPrincipal(context);
     const request = context.request?.request;
-    return expected.kind === "REQUEST_REVIEW" &&
-      request?.id === parsed.requestId &&
-      request.kind === expected.requestKind &&
-      request.locationId === expected.locationId &&
-      request.status === "SUBMITTED" &&
-      principal &&
-      authorization.canReviewRequest(principal, request.locationId)
-      ? null
-      : "REQUEST_REVIEW_STATE_CHANGED";
+    if (!request) {
+      return "REQUEST_REVIEW_STATE_CHANGED";
+    }
+    if (
+      request.id !== parsed.requestId ||
+      !requestMatchesExpectedState(request, expected) ||
+      !principal
+    ) {
+      return "REQUEST_REVIEW_STATE_CHANGED";
+    }
+    const authorized =
+      expected.kind === "PROBLEM_ATTENTION"
+        ? authorization.canApproveAssignment(principal, request.locationId)
+        : expected.kind === "REQUEST_REVIEW" &&
+          authorization.canReviewRequest(principal, request.locationId);
+    return authorized ? null : "REQUEST_REVIEW_STATE_CHANGED";
   }
 
   if (!context.task) return "TASK_NOT_FOUND";
@@ -489,10 +535,8 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
         const expected = expectedState(source);
         if (
           request &&
-          expected?.kind === "REQUEST_REVIEW" &&
-          request.request.status === "SUBMITTED" &&
-          request.request.kind === expected.requestKind &&
-          request.request.locationId === expected.locationId
+          expected &&
+          requestMatchesExpectedState(request.request, expected)
         ) {
           const recipients = await this.recipients.resolveRequest(request);
           for (const recipientUserId of [...new Set(recipients)]) {

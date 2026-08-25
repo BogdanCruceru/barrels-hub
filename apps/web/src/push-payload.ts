@@ -19,10 +19,12 @@ export const taskPushNotificationBodies: Record<TaskPushNotificationType, string
 };
 export const requestPushNotificationTitles: Record<RequestPushNotificationType, string> = {
   APPROVAL_REQUEST_SUBMITTED: "Cerere nouă de aprobare",
+  PROBLEM_REPORT_SUBMITTED: "Problemă nouă",
   SUGGESTION_SUBMITTED: "Sugestie nouă",
 };
 export const requestPushNotificationBodies: Record<RequestPushNotificationType, string> = {
   APPROVAL_REQUEST_SUBMITTED: "Ai o cerere nouă care necesită atenție.",
+  PROBLEM_REPORT_SUBMITTED: "Ai o problemă nouă care necesită atenție.",
   SUGGESTION_SUBMITTED: "Ai o sugestie nouă care necesită atenție.",
 };
 

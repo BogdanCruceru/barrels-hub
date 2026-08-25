@@ -61,15 +61,15 @@ export class PushRecipientResolver {
     return managers
       .filter((manager) => {
         if (!manager.active) return false;
-        return this.authorization.canReviewRequest(
-          {
-            displayName: "Push recipient",
-            locationIds: manager.locationIds,
-            roles: manager.roles,
-            userId: manager.id,
-          },
-          request.locationId,
-        );
+        const principal = {
+          displayName: "Push recipient",
+          locationIds: manager.locationIds,
+          roles: manager.roles,
+          userId: manager.id,
+        };
+        return request.kind === "PROBLEM_REPORT"
+          ? this.authorization.canApproveAssignment(principal, request.locationId)
+          : this.authorization.canReviewRequest(principal, request.locationId);
       })
       .map((manager) => manager.id);
   }

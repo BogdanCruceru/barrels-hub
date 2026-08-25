@@ -51,20 +51,22 @@ function recipient(id: string, roles: RoleCode[], locations = [locationId]): Pus
   return { active: true, id, locationIds: locations, roles };
 }
 
-function requestSnapshot(): StoredRequestSnapshot {
+function requestSnapshot(
+  kind: "PROBLEM_REPORT" | "SUGGESTION" = "SUGGESTION",
+): StoredRequestSnapshot {
   return {
     request: {
       code: "BH-001",
       createdAt: "2026-08-17T09:00:00.000Z",
       description: "Synthetic suggestion",
-      expectedBenefit: "Synthetic benefit",
       id: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
-      kind: "SUGGESTION",
+      kind,
       locationId,
       reporterId: assigneeId,
       status: "SUBMITTED",
       title: "Synthetic suggestion",
       updatedAt: "2026-08-17T09:00:00.000Z",
+      ...(kind === "SUGGESTION" ? { expectedBenefit: "Synthetic benefit" } : {}),
     },
   };
 }
@@ -103,6 +105,26 @@ describe("PushRecipientResolver", () => {
     ]);
 
     await expect(resolver.resolveRequest(requestSnapshot())).resolves.toEqual(expectedIds);
+  });
+
+  it("routes PROBLEM_REPORT alerts through assignment approval authorization", async () => {
+    const executiveId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101";
+    const divisionId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102";
+    const { resolver } = createResolver([
+      recipient(executiveId, ["EXECUTIVE_MANAGER"]),
+      recipient(divisionId, ["DIVISION_MANAGER"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4103", ["LOCATION_MANAGER"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4104", ["DEPARTMENT_MANAGER"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4110", ["STAFF"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4111", ["EXECUTIVE_MANAGER"], [
+        otherLocationId,
+      ]),
+    ]);
+
+    await expect(resolver.resolveRequest(requestSnapshot("PROBLEM_REPORT"))).resolves.toEqual([
+      executiveId,
+      divisionId,
+    ]);
   });
 
   it.each([

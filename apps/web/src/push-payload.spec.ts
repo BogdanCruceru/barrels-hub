@@ -95,6 +95,7 @@ describe("request review push payload", () => {
       "Cerere nouă de aprobare",
       "Ai o cerere nouă care necesită atenție.",
     ],
+    ["PROBLEM_REPORT_SUBMITTED", "Problemă nouă", "Ai o problemă nouă care necesită atenție."],
     ["SUGGESTION_SUBMITTED", "Sugestie nouă", "Ai o sugestie nouă care necesită atenție."],
   ] as const)("accepts %s with exact safe copy", (type, title, body) => {
     const candidate = {

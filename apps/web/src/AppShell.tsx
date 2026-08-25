@@ -1,8 +1,26 @@
-import type { ManagerNotificationSummaryDto, TaskSummaryDto } from "@barrels/contracts";
+import type {
+  ManagerNotificationSummaryDto,
+  TaskSummaryDto,
+  WorkRequestDto,
+} from "@barrels/contracts";
 import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { getManagerNotificationSummary, getTaskSummary, listInbox } from "./api";
 import { useAuth } from "./auth";
+
+function requiresInboxAttention(request: WorkRequestDto): boolean {
+  if (request.kind === "PROBLEM_REPORT") {
+    return (
+      request.status === "AWAITING_TRIAGE" ||
+      (request.status === "AWAITING_ASSIGNMENT_APPROVAL" &&
+        request.assignmentProposal?.status === "PENDING")
+    );
+  }
+  return (
+    request.status === "SUBMITTED" &&
+    (request.kind === "APPROVAL_REQUEST" || request.kind === "SUGGESTION")
+  );
+}
 
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
@@ -27,11 +45,7 @@ export function AppShell(): React.JSX.Element {
       void listInbox(auth.token ?? "").then(
         (requests) =>
           setRequestAttentionCount(
-            requests.filter(
-              (request) =>
-                request.status === "SUBMITTED" &&
-                (request.kind === "APPROVAL_REQUEST" || request.kind === "SUGGESTION"),
-            ).length,
+            requests.filter(requiresInboxAttention).length,
           ),
         () => undefined,
       );

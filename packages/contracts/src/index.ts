@@ -531,6 +531,7 @@ export interface TaskPushPayload {
 
 export const requestPushNotificationTypes = [
   "APPROVAL_REQUEST_SUBMITTED",
+  "PROBLEM_REPORT_SUBMITTED",
   "SUGGESTION_SUBMITTED",
 ] as const;
 export type RequestPushNotificationType = (typeof requestPushNotificationTypes)[number];

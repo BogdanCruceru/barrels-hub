@@ -30,6 +30,7 @@ export const derivedPushEventTypes = [
   "push.task.closed",
   "push.task.admin_closed",
   "push.request.approval_submitted",
+  "push.request.problem_submitted",
   "push.request.suggestion_submitted",
 ] as const;
 export type DerivedPushEventType = (typeof derivedPushEventTypes)[number];
@@ -76,6 +77,11 @@ export type PushExpectedState =
       kind: "REQUEST_REVIEW";
       locationId: string;
       requestKind: "APPROVAL_REQUEST" | "SUGGESTION";
+    }
+  | {
+      kind: "PROBLEM_ATTENTION";
+      locationId: string;
+      requestKind: "PROBLEM_REPORT";
     };
 
 interface DerivedPushEventPayloadBase {

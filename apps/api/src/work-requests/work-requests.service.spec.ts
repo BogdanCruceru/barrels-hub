@@ -454,6 +454,8 @@ describe("WorkRequestsService", () => {
     expect(request.status).toBe("AWAITING_TRIAGE");
     expect(request.assignmentProposal).toBeUndefined();
     expect(await service.listTasks(staff)).toHaveLength(0);
+    expect((await service.listInbox(executive)).map((item) => item.id)).toContain(request.id);
+    expect((await service.listInbox(staff)).map((item) => item.id)).not.toContain(request.id);
   });
 
   it("returns a rejected recommendation to triage", async () => {

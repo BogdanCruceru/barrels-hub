@@ -144,7 +144,7 @@ export class PushDeliveryRepository {
          AND event_type = ANY($2::text[])
          AND (
            event_type <> 'request.created'
-           OR payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')
+           OR payload->>'kind' IN ('APPROVAL_REQUEST', 'PROBLEM_REPORT', 'SUGGESTION')
          )
        ORDER BY occurred_at, id
        LIMIT $3`,
@@ -220,7 +220,7 @@ export class PushDeliveryRepository {
          AND event_type = ANY($3::text[])
          AND (
            event_type <> 'request.created'
-           OR payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')
+           OR payload->>'kind' IN ('APPROVAL_REQUEST', 'PROBLEM_REPORT', 'SUGGESTION')
          )`,
       [eventId, cutover.occurredAt, lifecyclePushEventTypes],
     );

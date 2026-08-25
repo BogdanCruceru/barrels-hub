@@ -77,6 +77,38 @@ function reviewRequest(kind: "APPROVAL_REQUEST" | "SUGGESTION", id: string): Wor
   };
 }
 
+function problemRequest(
+  id: string,
+  status: WorkRequestDto["status"] = "AWAITING_TRIAGE",
+): WorkRequestDto {
+  return {
+    code: "BH-001",
+    createdAt: "2026-08-24T08:00:00.000Z",
+    description: "Synthetic problem",
+    id,
+    kind: "PROBLEM_REPORT",
+    locationId: principal.locationIds[0]!,
+    reporterId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
+    status,
+    title: "Synthetic problem",
+    updatedAt: "2026-08-24T08:00:00.000Z",
+  };
+}
+
+function pendingProblemRequest(id: string): WorkRequestDto {
+  return {
+    ...problemRequest(id, "AWAITING_ASSIGNMENT_APPROVAL"),
+    assignmentProposal: {
+      id: "84f652d3-12c0-4e31-8373-1a4785fb58f4",
+      proposedAssigneeId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104",
+      proposedAssigneeName: "Synthetic assignee",
+      proposedAt: "2026-08-24T08:00:00.000Z",
+      proposedById: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
+      status: "PENDING",
+    },
+  };
+}
+
 describe("task notification UX", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -156,6 +188,26 @@ describe("task notification UX", () => {
 
     const inboxLink = mounted.container.querySelector('a[href="/inbox"]');
     expect(inboxLink?.querySelector(".notification-badge")?.textContent).toBe("2");
+  });
+
+  it("adds actionable PROBLEM_REPORT items to the Inbox badge and excludes stale ones", async () => {
+    apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
+    const stalePending = pendingProblemRequest("84f652d3-12c0-4e31-8373-1a4785fb58f2");
+    stalePending.status = "CLOSED";
+    apiMocks.listInbox.mockResolvedValue([
+      problemRequest("84f652d3-12c0-4e31-8373-1a4785fb58f1"),
+      pendingProblemRequest("84f652d3-12c0-4e31-8373-1a4785fb58f3"),
+      stalePending,
+    ]);
+    const mounted = await mountReact(
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(AppShell))),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(
+      mounted.container.querySelector('a[href="/inbox"] .notification-badge')?.textContent,
+    ).toBe("2");
   });
 
   it("removes the request Inbox badge signal after takeover to IN_REVIEW", async () => {

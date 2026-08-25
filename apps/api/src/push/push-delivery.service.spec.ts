@@ -168,8 +168,8 @@ function validContext(type: TaskPushNotificationType): PushDeliveryContext {
 }
 
 function requestSnapshot(
-  kind: "APPROVAL_REQUEST" | "SUGGESTION",
-  status: WorkRequestDto["status"] = "SUBMITTED",
+  kind: "APPROVAL_REQUEST" | "PROBLEM_REPORT" | "SUGGESTION",
+  status: WorkRequestDto["status"] = kind === "PROBLEM_REPORT" ? "AWAITING_TRIAGE" : "SUBMITTED",
 ): StoredRequestSnapshot {
   return {
     request: {
@@ -185,12 +185,16 @@ function requestSnapshot(
       updatedAt: stateTime,
       ...(kind === "APPROVAL_REQUEST"
         ? { requestedDecision: "Approve synthetic request" }
-        : { expectedBenefit: "Synthetic benefit" }),
+        : kind === "SUGGESTION"
+          ? { expectedBenefit: "Synthetic benefit" }
+          : {}),
     },
   };
 }
 
-function requestSource(kind: "APPROVAL_REQUEST" | "SUGGESTION"): LifecycleOutboxEvent {
+function requestSource(
+  kind: "APPROVAL_REQUEST" | "PROBLEM_REPORT" | "SUGGESTION",
+): LifecycleOutboxEvent {
   return {
     aggregateId: requestId,
     id: eventId,
@@ -200,8 +204,21 @@ function requestSource(kind: "APPROVAL_REQUEST" | "SUGGESTION"): LifecycleOutbox
   };
 }
 
+function pendingProblemSnapshot(): StoredRequestSnapshot {
+  const snapshot = requestSnapshot("PROBLEM_REPORT", "AWAITING_ASSIGNMENT_APPROVAL");
+  snapshot.request.assignmentProposal = {
+    id: "84f652d3-12c0-4e31-8373-1a4785fb58f1",
+    proposedAssigneeId: otherUserId,
+    proposedAssigneeName: "Synthetic assignee",
+    proposedAt: stateTime,
+    proposedById: otherUserId,
+    status: "PENDING",
+  };
+  return snapshot;
+}
+
 function validRequestContext(
-  kind: "APPROVAL_REQUEST" | "SUGGESTION",
+  kind: "APPROVAL_REQUEST" | "PROBLEM_REPORT" | "SUGGESTION",
 ): PushDeliveryContext {
   const derived = derivePushPayload(requestSource(kind), recipientId);
   if (!derived) throw new Error(`Cannot derive request payload for ${kind}.`);
@@ -215,7 +232,7 @@ function validRequestContext(
       active: true,
       id: recipientId,
       locationIds: [locationId],
-      roles: ["LOCATION_MANAGER"],
+      roles: kind === "PROBLEM_REPORT" ? ["EXECUTIVE_MANAGER"] : ["LOCATION_MANAGER"],
     },
     request: requestSnapshot(kind),
     subscription: {
@@ -334,6 +351,7 @@ describe("generic push event derivation", () => {
       "APPROVAL_REQUEST_SUBMITTED",
       "push.request.approval_submitted",
     ],
+    ["PROBLEM_REPORT", "PROBLEM_REPORT_SUBMITTED", "push.request.problem_submitted"],
     ["SUGGESTION", "SUGGESTION_SUBMITTED", "push.request.suggestion_submitted"],
   ] as const)("derives %s request review Push", (kind, pushType, eventType) => {
     const derived = derivePushPayload(requestSource(kind), recipientId);
@@ -382,6 +400,40 @@ describe("push delivery revalidation", () => {
       expect(revalidationFailure(validRequestContext(kind), authorization)).toBeNull();
     },
   );
+
+  it("accepts an authorized PROBLEM_REPORT while assignment attention is required", () => {
+    expect(revalidationFailure(validRequestContext("PROBLEM_REPORT"), authorization)).toBeNull();
+
+    const pendingContext = validRequestContext("PROBLEM_REPORT");
+    pendingContext.request = pendingProblemSnapshot();
+    expect(revalidationFailure(pendingContext, authorization)).toBeNull();
+  });
+
+  it("cancels a PROBLEM_REPORT Push after the request is no longer actionable", () => {
+    const context = validRequestContext("PROBLEM_REPORT");
+    context.request = pendingProblemSnapshot();
+    context.request.request.status = "CLOSED";
+
+    expect(revalidationFailure(context, authorization)).toBe(
+      "REQUEST_REVIEW_STATE_CHANGED",
+    );
+  });
+
+  it("cancels a PROBLEM_REPORT Push for an unauthorized or cross-location recipient", () => {
+    const unauthorized = validRequestContext("PROBLEM_REPORT");
+    if (!unauthorized.recipient) throw new Error("Missing test recipient.");
+    unauthorized.recipient.roles = ["LOCATION_MANAGER"];
+    expect(revalidationFailure(unauthorized, authorization)).toBe(
+      "REQUEST_REVIEW_STATE_CHANGED",
+    );
+
+    const crossLocation = validRequestContext("PROBLEM_REPORT");
+    if (!crossLocation.recipient) throw new Error("Missing test recipient.");
+    crossLocation.recipient.locationIds = ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a02"];
+    expect(revalidationFailure(crossLocation, authorization)).toBe(
+      "REQUEST_REVIEW_STATE_CHANGED",
+    );
+  });
 
   it("cancels the initial request Push after takeover", () => {
     const context = validRequestContext("SUGGESTION");
@@ -570,8 +622,8 @@ describe("PushDeliveryService orchestration", () => {
     });
   });
 
-  it.each(["APPROVAL_REQUEST", "SUGGESTION"] as const)(
-    "produces one derived event per authorized manager for SUBMITTED %s",
+  it.each(["APPROVAL_REQUEST", "PROBLEM_REPORT", "SUGGESTION"] as const)(
+    "produces one derived event per authorized manager for actionable %s",
     async (kind) => {
       const harness = deliveryHarness();
       const lifecycle = requestSource(kind);
@@ -589,13 +641,17 @@ describe("PushDeliveryService orchestration", () => {
         recipientId,
         kind === "APPROVAL_REQUEST"
           ? "push.request.approval_submitted"
-          : "push.request.suggestion_submitted",
+          : kind === "PROBLEM_REPORT"
+            ? "push.request.problem_submitted"
+            : "push.request.suggestion_submitted",
         expect.objectContaining({
           requestId,
           type:
             kind === "APPROVAL_REQUEST"
               ? "APPROVAL_REQUEST_SUBMITTED"
-              : "SUGGESTION_SUBMITTED",
+              : kind === "PROBLEM_REPORT"
+                ? "PROBLEM_REPORT_SUBMITTED"
+                : "SUGGESTION_SUBMITTED",
         }),
       );
       expect(harness.repository.markLifecycleEventProcessed).toHaveBeenCalledWith(
@@ -605,6 +661,24 @@ describe("PushDeliveryService orchestration", () => {
       expect(harness.recipients.resolve).not.toHaveBeenCalled();
     },
   );
+
+  it("produces PROBLEM_REPORT Push while an assignment proposal is pending", async () => {
+    const harness = deliveryHarness();
+    const lifecycle = requestSource("PROBLEM_REPORT");
+    harness.repository.listLifecycleEventsAfterCutover.mockResolvedValueOnce([lifecycle]);
+    harness.repository.findRequest.mockResolvedValueOnce(pendingProblemSnapshot());
+    harness.recipients.resolveRequest.mockResolvedValueOnce([recipientId]);
+    harness.repository.claimDeliveries.mockResolvedValueOnce([]);
+
+    await harness.service.runOnce();
+
+    expect(harness.repository.insertDerivedEvent).toHaveBeenCalledWith(
+      lifecycle,
+      recipientId,
+      "push.request.problem_submitted",
+      expect.objectContaining({ type: "PROBLEM_REPORT_SUBMITTED" }),
+    );
+  });
 
   it("publishes without producing Push when request was taken before processing", async () => {
     const harness = deliveryHarness();
@@ -624,6 +698,28 @@ describe("PushDeliveryService orchestration", () => {
       expect.any(Object),
     );
   });
+
+  it.each(["CLOSED", "RESOLVED"] as const)(
+    "publishes a stale PROBLEM_REPORT source without producing Push when status is %s",
+    async (status) => {
+      const harness = deliveryHarness();
+      const lifecycle = requestSource("PROBLEM_REPORT");
+      harness.repository.listLifecycleEventsAfterCutover.mockResolvedValueOnce([lifecycle]);
+      const staleRequest = pendingProblemSnapshot();
+      staleRequest.request.status = status;
+      harness.repository.findRequest.mockResolvedValueOnce(staleRequest);
+      harness.repository.claimDeliveries.mockResolvedValueOnce([]);
+
+      await harness.service.runOnce();
+
+      expect(harness.recipients.resolveRequest).not.toHaveBeenCalled();
+      expect(harness.repository.insertDerivedEvent).not.toHaveBeenCalled();
+      expect(harness.repository.markLifecycleEventProcessed).toHaveBeenCalledWith(
+        lifecycle.id,
+        expect.any(Object),
+      );
+    },
+  );
 
   it("sends the privacy-safe request payload without changing task delivery", async () => {
     const context = validRequestContext("SUGGESTION");

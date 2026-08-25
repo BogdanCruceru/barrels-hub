@@ -72,7 +72,9 @@ describe("PushDeliveryRepository", () => {
     expect(sql).toContain("published_at IS NULL");
     expect(sql).toContain("occurred_at > $1");
     expect(sql).toContain("event_type = ANY($2::text[])");
-    expect(sql).toContain("payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')");
+    expect(sql).toContain(
+      "payload->>'kind' IN ('APPROVAL_REQUEST', 'PROBLEM_REPORT', 'SUGGESTION')",
+    );
     expect(query.mock.calls[0]?.[1]?.[0]).toBe(cutover.occurredAt);
     expect(query.mock.calls[0]?.[1]?.[1]).toContain("request.created");
   });
@@ -229,7 +231,7 @@ describe("PushDeliveryRepository", () => {
         aggregateId: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
         id: "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec",
         occurredAt: "2026-08-17T10:00:01.000Z",
-        payload: { kind: "SUGGESTION", locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01" },
+        payload: { kind: "PROBLEM_REPORT", locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01" },
         type: "request.created" as const,
       };
       const recipientId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106";
@@ -238,13 +240,13 @@ describe("PushDeliveryRepository", () => {
       await repository.insertDerivedEvent(
         source,
         recipientId,
-        "push.request.suggestion_submitted",
+        "push.request.problem_submitted",
         payload,
       );
       await repository.insertDerivedEvent(
         source,
         recipientId,
-        "push.request.suggestion_submitted",
+        "push.request.problem_submitted",
         payload,
       );
 
