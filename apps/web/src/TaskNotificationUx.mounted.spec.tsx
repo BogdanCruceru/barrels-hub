@@ -3,17 +3,19 @@
 import type {
   AuthPrincipal,
   ManagerNotificationSummaryDto,
+  TaskDto,
   TaskSummaryDto,
   WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { AuthProvider } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { HomePage } from "./HomePage";
 import {
+  dispatchClick,
   enableReactActEnvironment,
   flushReact,
   type MountedReact,
@@ -25,6 +27,7 @@ const apiMocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   getTaskSummary: vi.fn(),
   listInbox: vi.fn(),
+  listTasks: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => ({
@@ -33,6 +36,7 @@ vi.mock("./api", async (importOriginal) => ({
   getMe: apiMocks.getMe,
   getTaskSummary: apiMocks.getTaskSummary,
   listInbox: apiMocks.listInbox,
+  listTasks: apiMocks.listTasks,
 }));
 
 vi.mock("./pwa", () => ({ InstallAppButton: () => null }));
@@ -58,6 +62,28 @@ const activeInProgress: TaskSummaryDto = {
   overdue: 0,
   unread: 0,
 };
+const activeTask: TaskDto = {
+  assigneeId: principal.userId,
+  assigneeName: principal.displayName,
+  code: "BT-001",
+  createdAt: "2026-08-24T08:00:00.000Z",
+  description: "Synthetic active task",
+  dueAt: "2030-08-24T08:00:00.000Z",
+  id: "0fe92e90-19c9-4117-a386-eaaae80ecad8",
+  locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+  seenAt: "2026-08-24T08:00:00.000Z",
+  sourceRequestCode: "BH-001",
+  sourceRequestId: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+  startedAt: "2026-08-24T08:00:00.000Z",
+  status: "IN_PROGRESS",
+  title: "Synthetic active task",
+  updatedAt: "2026-08-24T08:00:00.000Z",
+};
+
+function CurrentLocation(): React.JSX.Element {
+  const location = useLocation();
+  return <output data-testid="current-location">{`${location.pathname}${location.search}`}</output>;
+}
 
 function reviewRequest(kind: "APPROVAL_REQUEST" | "SUGGESTION", id: string): WorkRequestDto {
   return {
@@ -121,6 +147,7 @@ describe("task notification UX", () => {
     apiMocks.getTaskSummary.mockReset().mockResolvedValue(activeInProgress);
     apiMocks.getManagerNotificationSummary.mockReset().mockResolvedValue(noManagerNotifications);
     apiMocks.listInbox.mockReset().mockResolvedValue([]);
+    apiMocks.listTasks.mockReset().mockResolvedValue([activeTask]);
   });
 
   afterEach(async () => {
@@ -140,6 +167,81 @@ describe("task notification UX", () => {
     expect(mounted.container.textContent).toContain("TASKURI ACTIVE");
     expect(mounted.container.textContent).toContain("Ai 1 task activ");
     expect(mounted.container.textContent).not.toContain("TASKURI DE EXECUTAT");
+  });
+
+  it("preserves the Home zero-task state", async () => {
+    apiMocks.getTaskSummary.mockResolvedValue({
+      ...activeInProgress,
+      active: 0,
+      inProgress: 0,
+    });
+    apiMocks.listTasks.mockResolvedValue([]);
+    const mounted = await mountReact(
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(HomePage))),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(mounted.container.querySelector(".task-alert")).toBeNull();
+  });
+
+  it("opens the exact task from Home when there is one active task", async () => {
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/"] },
+        createElement(
+          AuthProvider,
+          null,
+          createElement("div", null, createElement(HomePage), createElement(CurrentLocation)),
+        ),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    const taskLink = mounted.container.querySelector("a.task-alert");
+    expect(taskLink?.getAttribute("href")).toBe(`/tasks?taskId=${activeTask.id}`);
+    expect(taskLink?.textContent).toContain("Deschide taskul");
+    if (!(taskLink instanceof HTMLAnchorElement)) throw new Error("Task link is missing.");
+    await dispatchClick(taskLink);
+    await flushReact();
+
+    expect(mounted.container.querySelector('[data-testid="current-location"]')?.textContent).toBe(
+      `/tasks?taskId=${activeTask.id}`,
+    );
+  });
+
+  it("keeps the general Task list CTA when there are multiple active tasks", async () => {
+    apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 2 });
+    apiMocks.listTasks.mockResolvedValue([
+      activeTask,
+      { ...activeTask, code: "BT-002", id: "ba7fc747-7a9e-456b-924c-a1d7652fb48c" },
+    ]);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/"] },
+        createElement(
+          AuthProvider,
+          null,
+          createElement("div", null, createElement(HomePage), createElement(CurrentLocation)),
+        ),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    const taskLink = mounted.container.querySelector("a.task-alert");
+    expect(taskLink?.getAttribute("href")).toBe("/tasks");
+    expect(taskLink?.textContent).toContain("Vezi taskurile");
+    if (!(taskLink instanceof HTMLAnchorElement)) throw new Error("Task link is missing.");
+    await dispatchClick(taskLink);
+    await flushReact();
+
+    expect(mounted.container.querySelector('[data-testid="current-location"]')?.textContent).toBe(
+      "/tasks",
+    );
   });
 
   it("uses Inbox for the initial assigned signal while Taskuri keeps the active count", async () => {

@@ -1,28 +1,42 @@
 import type { ManagerNotificationSummaryDto, TaskSummaryDto } from "@barrels/contracts";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getManagerNotificationSummary, getTaskSummary } from "./api";
+import { getManagerNotificationSummary, getTaskSummary, listTasks } from "./api";
 import { useAuth } from "./auth";
-import { InstallAppButton } from "./pwa";
 import { PushNotificationsCard } from "./PushNotificationsCard";
+import { InstallAppButton } from "./pwa";
 
 export function HomePage(): React.JSX.Element {
   const auth = useAuth();
+  const userId = auth.principal?.userId;
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
+  const [singleActiveTaskId, setSingleActiveTaskId] = useState<string | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
 
   useEffect(() => {
-    if (!auth.token) return;
+    if (!auth.token || !userId) return;
     const token = auth.token;
     const load = (): void => {
       void getTaskSummary(token).then(setTaskSummary, () => undefined);
+      void listTasks(token).then(
+        (tasks) => {
+          const activeTasks = tasks.filter(
+            (task) =>
+              task.assigneeId === userId &&
+              task.status !== "RESOLVED" &&
+              task.status !== "ADMIN_CLOSED",
+          );
+          setSingleActiveTaskId(activeTasks.length === 1 ? (activeTasks[0]?.id ?? null) : null);
+        },
+        () => setSingleActiveTaskId(null),
+      );
       void getManagerNotificationSummary(token).then(setNotificationSummary, () => undefined);
     };
     load();
     const intervalId = window.setInterval(load, 15_000);
     return () => window.clearInterval(intervalId);
-  }, [auth.token]);
+  }, [auth.token, userId]);
 
   return (
     <section>
@@ -52,7 +66,14 @@ export function HomePage(): React.JSX.Element {
         </Link>
       ) : null}
       {taskSummary?.active ? (
-        <Link className="task-alert" to="/tasks">
+        <Link
+          className="task-alert"
+          to={
+            taskSummary.active === 1 && singleActiveTaskId
+              ? `/tasks?taskId=${singleActiveTaskId}`
+              : "/tasks"
+          }
+        >
           <div>
             <span className="eyebrow">TASKURI ACTIVE</span>
             <strong>
@@ -64,7 +85,11 @@ export function HomePage(): React.JSX.Element {
                 : `${taskSummary.inProgress} în lucru · ${taskSummary.blocked} blocate`}
             </small>
           </div>
-          <span className="task-alert-arrow">Vezi taskurile →</span>
+          <span className="task-alert-arrow">
+            {taskSummary.active === 1 && singleActiveTaskId
+              ? "Deschide taskul →"
+              : "Vezi taskurile →"}
+          </span>
         </Link>
       ) : null}
       <div className="action-grid">

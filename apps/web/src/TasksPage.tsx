@@ -31,6 +31,12 @@ const statusLabels: Record<TaskStatus, string> = {
   ADMIN_CLOSED: "Închis",
 };
 
+const taskCardStatusClasses: Partial<Record<TaskStatus, string>> = {
+  ADMIN_CLOSED: "task-card-closed",
+  IN_PROGRESS: "task-card-in-progress",
+  RESOLVED: "task-card-resolved",
+};
+
 const deadlineHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
 const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
   String(index * 5).padStart(2, "0"),
@@ -447,9 +453,9 @@ export function TasksPage(): React.JSX.Element {
           const canAdminClose = canManageAssignment && task.status === "BLOCKED";
           return (
             <article
-              className={`request-card task-card ${overdue ? "overdue-task" : ""} ${
-                isOpen ? "focused-task" : ""
-              }`}
+              className={`request-card task-card ${taskCardStatusClasses[task.status] ?? ""} ${
+                overdue ? "overdue-task" : ""
+              } ${isOpen ? "focused-task" : ""}`}
               id={`task-${task.id}`}
               key={task.id}
               tabIndex={-1}
@@ -479,6 +485,20 @@ export function TasksPage(): React.JSX.Element {
                       {isOwnTask ? <span>Raportează obligatoriu motivul blocajului.</span> : null}
                     </div>
                   ) : null}
+                  {isOwnTask &&
+                  auth.token &&
+                  (overdue || task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS") ? (
+                    <div className="task-blockage-action">
+                      <TaskActions
+                        key={`blockage:${task.id}:${task.status}`}
+                        onUpdated={updateTask}
+                        overdue={overdue}
+                        section="blockage"
+                        task={task}
+                        token={auth.token}
+                      />
+                    </div>
+                  ) : null}
                   {task.status === "BLOCKED" && task.blockReason ? (
                     <p className="block-note">Blocaj raportat: {task.blockReason}</p>
                   ) : null}
@@ -501,12 +521,12 @@ export function TasksPage(): React.JSX.Element {
                 </>
               ) : null}
               <div className="request-footer">
-                <strong>{statusLabels[task.status]}</strong>
+                <strong className="task-status">{statusLabels[task.status]}</strong>
                 <time>{new Date(task.updatedAt).toLocaleString("ro-RO")}</time>
               </div>
               {!isOpen ? (
                 <button
-                  className="primary compact task-open-button"
+                  className="secondary compact task-open-button"
                   onClick={() => openTask(task.id)}
                   type="button"
                 >
@@ -532,19 +552,6 @@ export function TasksPage(): React.JSX.Element {
                   )}
                   groupByRole
                   onTaskUploadPolicyError={refreshTasksAfterUploadPolicyError}
-                  taskBlockageAction={
-                    isOwnTask &&
-                    (overdue || task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS") ? (
-                      <TaskActions
-                        key={`blockage:${task.id}:${task.status}`}
-                        onUpdated={updateTask}
-                        overdue={overdue}
-                        section="blockage"
-                        task={task}
-                        token={auth.token}
-                      />
-                    ) : undefined
-                  }
                   taskBlockedAt={task.blockedAt}
                   taskResolutionAction={
                     isOwnTask && task.status === "IN_PROGRESS" && !overdue ? (

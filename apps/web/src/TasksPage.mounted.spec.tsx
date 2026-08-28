@@ -157,6 +157,7 @@ describe("TasksPage mounted attachment integration", () => {
   async function mountTasks(
     currentPrincipal: AuthPrincipal = principal,
     currentTasks: TaskDto[] = [task],
+    initialEntry = "/tasks",
   ): Promise<MountedReact> {
     saveStoredAuthSession(localStorage, { principal: currentPrincipal, token: "test-token" });
     apiMocks.getMe.mockResolvedValue(currentPrincipal);
@@ -164,7 +165,7 @@ describe("TasksPage mounted attachment integration", () => {
     const mounted = await mountReact(
       createElement(
         MemoryRouter,
-        { initialEntries: ["/tasks"] },
+        { initialEntries: [initialEntry] },
         createElement(AuthProvider, null, createElement(TasksPage)),
       ),
     );
@@ -208,6 +209,69 @@ describe("TasksPage mounted attachment integration", () => {
     expect(exactButton(taskCard(mounted.container), "Deschide taskul")).toBeInstanceOf(
       HTMLButtonElement,
     );
+  });
+
+  it("opens and focuses the exact task selected through the taskId query", async () => {
+    const secondTask = {
+      ...task,
+      code: "BT-TEST-002",
+      id: "ba7fc747-7a9e-456b-924c-a1d7652fb48c",
+      title: "Second synthetic task",
+    };
+    const mounted = await mountTasks(
+      principal,
+      [task, secondTask],
+      `/tasks?taskId=${secondTask.id}`,
+    );
+
+    expect(taskCard(mounted.container, secondTask.id).classList.contains("focused-task")).toBe(true);
+    expect(taskCard(mounted.container, secondTask.id).textContent).toContain(secondTask.description);
+    expect(taskCard(mounted.container).classList.contains("focused-task")).toBe(false);
+  });
+
+  it.each([
+    ["IN_PROGRESS", "task-card-in-progress"],
+    ["ADMIN_CLOSED", "task-card-closed"],
+    ["RESOLVED", "task-card-resolved"],
+  ] as const)(
+    "uses semantic card styling and neutral navigation for %s",
+    async (status, cssClass) => {
+      const mounted = await mountTasks(principal, [{ ...task, status }]);
+      const card = taskCard(mounted.container);
+      expect(card.classList.contains(cssClass)).toBe(true);
+      const openButton = exactButton(card, "Deschide taskul");
+      expect(openButton.classList.contains("secondary")).toBe(true);
+      expect(openButton.classList.contains("primary")).toBe(false);
+
+      await dispatchClick(openButton);
+      await flushReact();
+
+      expect(taskCard(mounted.container).classList.contains("focused-task")).toBe(true);
+    },
+  );
+
+  it("keeps the overdue blockage action visible independently from Photos", async () => {
+    const overdueTask: TaskDto = {
+      ...task,
+      dueAt: "2020-08-23T00:00:00.000Z",
+      status: "IN_PROGRESS",
+    };
+    apiMocks.listTaskAttachments.mockResolvedValue([]);
+    const mounted = await mountTasks(principal, [overdueTask]);
+    const openedCard = await openMountedTask(mounted);
+
+    expect(openedCard.textContent).toContain("Termen depășit");
+    expect(exactButton(openedCard, "Raportează un blocaj")).toBeInstanceOf(HTMLButtonElement);
+    expect(openedCard.querySelector(".attachment-panel-content")).toBeNull();
+
+    await dispatchClick(photoButton(openedCard));
+    await flushReact();
+    expect(exactButton(openedCard, "Raportează un blocaj")).toBeInstanceOf(HTMLButtonElement);
+
+    await dispatchClick(photoButton(openedCard));
+    await flushReact();
+    expect(openedCard.querySelector(".attachment-panel-content")).toBeNull();
+    expect(exactButton(openedCard, "Raportează un blocaj")).toBeInstanceOf(HTMLButtonElement);
   });
 
   it("keeps the same task open and updates its state after Începe lucrul", async () => {
@@ -288,22 +352,29 @@ describe("TasksPage mounted attachment integration", () => {
         userId: crypto.randomUUID(),
       },
       task,
+      false,
     ],
-    ["former assignee", { ...principal, userId: crypto.randomUUID() }, task],
-    ["cross-location", { ...principal, locationIds: [] }, task],
-  ])("keeps %s task access view-only", async (_label, currentPrincipal, currentTask) => {
-    apiMocks.listTaskAttachments.mockResolvedValue([]);
-    const mounted = await mountTasks(currentPrincipal, [currentTask]);
-    await openMountedTask(mounted);
-    await dispatchClick(photoButton(mounted.container));
-    await flushReact();
+    ["former assignee", { ...principal, userId: crypto.randomUUID() }, task, false],
+    ["cross-location", { ...principal, locationIds: [] }, task, true],
+  ])(
+    "keeps %s task access view-only",
+    async (_label, currentPrincipal, currentTask, canReportBlockage) => {
+      apiMocks.listTaskAttachments.mockResolvedValue([]);
+      const mounted = await mountTasks(currentPrincipal, [currentTask]);
+      await openMountedTask(mounted);
+      expect(mounted.container.textContent?.includes("Raportează un blocaj")).toBe(
+        canReportBlockage,
+      );
+      await dispatchClick(photoButton(mounted.container));
+      await flushReact();
 
-    expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
-    expect(apiMocks.listTaskSourceReportAttachments).not.toHaveBeenCalled();
-    expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
-    expect(mounted.container.textContent).not.toContain("Fotografie progres");
-    expect(mounted.container.textContent).not.toContain("Fotografie rezolvare");
-  });
+      expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
+      expect(apiMocks.listTaskSourceReportAttachments).not.toHaveBeenCalled();
+      expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
+      expect(mounted.container.textContent).not.toContain("Fotografie progres");
+      expect(mounted.container.textContent).not.toContain("Fotografie rezolvare");
+    },
+  );
 
   it.each([
     ["ASSIGNED", false, false, false],
@@ -406,8 +477,6 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.initiateTaskAttachment.mockRejectedValue(new TypeError("synthetic network failure"));
     const mounted = await mountTasks();
     await openMountedTask(mounted);
-    await dispatchClick(photoButton(mounted.container));
-    await flushReact();
     const addBlockageButton = Array.from(mounted.container.querySelectorAll("button")).find(
       (candidate) => candidate.textContent?.trim() === "Raportează un blocaj",
     );
@@ -444,6 +513,7 @@ describe("TasksPage mounted attachment integration", () => {
 
     expect(apiMocks.transitionTask).toHaveBeenCalledTimes(1);
     expect(mounted.container.textContent).toContain("Reia lucrul");
+    await dispatchClick(photoButton(mounted.container));
     await flushReact();
     const blockageSection = mounted.container.querySelector(
       'section[aria-label="Adaugă fotografie pentru justificarea blocajului"]',
