@@ -124,8 +124,8 @@ describe("PWA service worker safety", () => {
     expect(worker).toContain('event.data?.type === "SKIP_WAITING"');
     expect(worker).toContain('worker.addEventListener("push"');
     expect(worker).toContain('worker.addEventListener("notificationclick"');
-    expect(worker).toContain("parseTaskPushPayload");
-    expect(worker).toContain("allowedTaskNotificationTarget");
+    expect(worker).toContain("parsePushPayload");
+    expect(worker).toContain("allowedPushNotificationTarget");
     expect(main).toContain("onNeedRefresh");
     expect(main).toContain("updateServiceWorker(true)");
   });
