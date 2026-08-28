@@ -241,6 +241,8 @@ function ManagerNotificationItem({
         className={`notification-icon ${
           notification.type === "TASK_BLOCKED"
             ? "blocked"
+            : notification.type === "TASK_RESUMED"
+              ? "resumed"
             : notification.type === "TASK_RESOLVED"
               ? "resolved"
               : "admin-closed"
@@ -249,6 +251,8 @@ function ManagerNotificationItem({
       >
         {notification.type === "TASK_BLOCKED"
           ? "!"
+          : notification.type === "TASK_RESUMED"
+            ? "↻"
           : notification.type === "TASK_RESOLVED"
             ? "✓"
             : "×"}
@@ -258,6 +262,8 @@ function ManagerNotificationItem({
           <span>
             {notification.type === "TASK_BLOCKED"
               ? "Blocaj"
+              : notification.type === "TASK_RESUMED"
+                ? "Lucru reluat"
               : notification.type === "TASK_RESOLVED"
                 ? "Rezolvare"
                 : "Task"}
@@ -268,6 +274,11 @@ function ManagerNotificationItem({
         </div>
         <h3>{notification.title}</h3>
         <p>{notification.message}</p>
+        {notification.type === "TASK_RESUMED" && notification.dueAt ? (
+          <p>
+            <strong>Noul termen:</strong> {new Date(notification.dueAt).toLocaleString("ro-RO")}
+          </p>
+        ) : null}
         {notification.type === "TASK_RESOLVED" &&
         notification.taskStatus === "RESOLVED" &&
         !notification.taskManagerDecision ? (

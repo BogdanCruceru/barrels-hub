@@ -1,6 +1,7 @@
 import type { ManagerNotificationDto, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { Injectable, Optional } from "@nestjs/common";
 import { DatabaseService } from "../database/database.service";
+import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
 
 export interface ManagerNotificationRecord extends Omit<ManagerNotificationDto, "read" | "readAt"> {
   readAtByUserId: Record<string, string>;
@@ -9,8 +10,19 @@ export interface ManagerNotificationRecord extends Omit<ManagerNotificationDto, 
 export class TaskVerificationConflictError extends Error {}
 export class TaskReassignmentConflictError extends Error {}
 export class TaskAdminClosureConflictError extends Error {}
+export class TaskResumeConflictError extends Error {}
 export class WorkRequestReviewConflictError extends Error {}
 export class WorkRequestReviewDecisionConflictError extends Error {}
+
+export interface ResumeTaskPersistenceInput {
+  auditEvent: AuditEvent;
+  expectedRequestUpdatedAt: string;
+  expectedTaskUpdatedAt: string;
+  notification: ManagerNotificationRecord;
+  outboxEvent: OutboxEvent;
+  request: WorkRequestDto;
+  task: TaskDto;
+}
 
 interface PayloadRow<T> {
   payload: T;
@@ -49,6 +61,10 @@ export class WorkRequestsRepository {
   private taskSequence = 0;
 
   constructor(@Optional() private readonly database?: DatabaseService) {}
+
+  get persistent(): boolean {
+    return Boolean(this.database?.enabled);
+  }
 
   async findById(id: string): Promise<WorkRequestDto | undefined> {
     if (this.database?.enabled) {
@@ -256,6 +272,109 @@ export class WorkRequestsRepository {
     }
     this.tasks.set(task.id, structuredClone(task));
     return structuredClone(task);
+  }
+
+  async resumeTask(input: ResumeTaskPersistenceInput): Promise<TaskDto> {
+    const dueAt = input.task.dueAt;
+    if (!dueAt) throw new TaskResumeConflictError();
+
+    if (this.database?.enabled) {
+      return this.database.transaction(async (transaction) => {
+        const taskResult = await transaction.query<TaskRow>(
+          `UPDATE tasks
+           SET payload = $2::jsonb, due_at = $3, updated_at = $4
+           WHERE id = $1
+             AND assignee_id = $5
+             AND updated_at = $6
+             AND payload->>'status' = 'BLOCKED'
+             AND $3::timestamptz > now()
+           RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
+          [
+            input.task.id,
+            JSON.stringify(taskPayload(input.task)),
+            dueAt,
+            input.task.updatedAt,
+            input.task.assigneeId,
+            input.expectedTaskUpdatedAt,
+          ],
+        );
+        const saved = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
+        if (!saved) throw new TaskResumeConflictError();
+
+        const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
+          `UPDATE work_requests
+           SET payload = $2::jsonb, updated_at = $3
+           WHERE id = $1 AND updated_at = $4
+           RETURNING payload`,
+          [
+            input.request.id,
+            JSON.stringify(input.request),
+            input.request.updatedAt,
+            input.expectedRequestUpdatedAt,
+          ],
+        );
+        if (!requestResult.rows[0]) throw new TaskResumeConflictError();
+
+        await transaction.query(
+          `INSERT INTO audit_events
+             (id, actor_id, action, resource_id, resource_type, occurred_at, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+          [
+            input.auditEvent.id,
+            input.auditEvent.actorId,
+            input.auditEvent.action,
+            input.auditEvent.resourceId,
+            input.auditEvent.resourceType,
+            input.auditEvent.occurredAt,
+            JSON.stringify(input.auditEvent.metadata ?? {}),
+          ],
+        );
+        await transaction.query(
+          `INSERT INTO manager_notifications
+             (id, task_id, location_id, notification_type, payload, created_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+          [
+            input.notification.id,
+            input.notification.taskId,
+            input.notification.locationId,
+            input.notification.type,
+            JSON.stringify(input.notification),
+            input.notification.createdAt,
+          ],
+        );
+        await transaction.query(
+          `INSERT INTO outbox_events
+             (id, aggregate_id, event_type, occurred_at, payload)
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [
+            input.outboxEvent.id,
+            input.outboxEvent.aggregateId,
+            input.outboxEvent.type,
+            input.outboxEvent.occurredAt,
+            JSON.stringify(input.outboxEvent.payload),
+          ],
+        );
+        return saved;
+      });
+    }
+
+    const currentTask = this.tasks.get(input.task.id);
+    const currentRequest = this.requests.get(input.request.id);
+    if (
+      !currentTask ||
+      !currentRequest ||
+      currentTask.assigneeId !== input.task.assigneeId ||
+      currentTask.status !== "BLOCKED" ||
+      currentTask.updatedAt !== input.expectedTaskUpdatedAt ||
+      currentRequest.updatedAt !== input.expectedRequestUpdatedAt ||
+      Date.parse(dueAt) <= Date.now()
+    ) {
+      throw new TaskResumeConflictError();
+    }
+    this.tasks.set(input.task.id, structuredClone(input.task));
+    this.requests.set(input.request.id, structuredClone(input.request));
+    this.managerNotifications.set(input.notification.id, structuredClone(input.notification));
+    return structuredClone(input.task);
   }
 
   async reassignTask(task: TaskDto, expectedUpdatedAt: string): Promise<TaskDto> {

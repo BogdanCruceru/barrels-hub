@@ -51,6 +51,7 @@ const principal: AuthPrincipal = {
 const noManagerNotifications: ManagerNotificationSummaryDto = {
   adminClosed: 0,
   blocked: 0,
+  resumed: 0,
   resolved: 0,
   unread: 0,
 };

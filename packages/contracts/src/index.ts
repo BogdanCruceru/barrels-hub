@@ -219,6 +219,7 @@ export interface SignedDownloadResponseDto {
 export const taskTransitionSchema = z
   .object({
     action: z.enum(["MARK_SEEN", "ACKNOWLEDGE", "START", "BLOCK", "RESUME", "RESOLVE"]),
+    dueAt: z.string().datetime({ offset: true }).optional(),
     note: z.string().trim().max(2000).optional(),
   })
   .superRefine((value, context) => {
@@ -230,6 +231,20 @@ export const taskTransitionSchema = z
             ? "Motivul blocajului este obligatoriu."
             : "Explicația rezolvării este obligatorie.",
         path: ["note"],
+      });
+    }
+    if (value.action === "RESUME" && !value.dueAt) {
+      context.addIssue({
+        code: "custom",
+        message: "Noul termen este obligatoriu la reluarea lucrului.",
+        path: ["dueAt"],
+      });
+    }
+    if (value.action !== "RESUME" && value.dueAt) {
+      context.addIssue({
+        code: "custom",
+        message: "Noul termen poate fi trimis numai la reluarea lucrului.",
+        path: ["dueAt"],
       });
     }
   });
@@ -401,6 +416,7 @@ export interface TaskSummaryDto {
 
 export const managerNotificationTypes = [
   "TASK_BLOCKED",
+  "TASK_RESUMED",
   "TASK_RESOLVED",
   "TASK_ADMIN_CLOSED",
 ] as const;
@@ -410,6 +426,7 @@ export interface ManagerNotificationDto {
   assigneeId?: string;
   assigneeName: string;
   createdAt: string;
+  dueAt?: string;
   id: string;
   locationId: string;
   message: string;
@@ -423,11 +440,14 @@ export interface ManagerNotificationDto {
   taskStatus?: TaskStatus;
   title: string;
   type: ManagerNotificationType;
+  resumedById?: string;
+  resumedByName?: string;
 }
 
 export interface ManagerNotificationSummaryDto {
   adminClosed: number;
   blocked: number;
+  resumed: number;
   resolved: number;
   unread: number;
 }
@@ -515,6 +535,7 @@ export const taskPushNotificationTypes = [
   "TASK_REASSIGNED",
   "TASK_DEADLINE_OVERDUE",
   "TASK_BLOCKED",
+  "TASK_RESUMED",
   "TASK_RESOLVED",
   "TASK_REOPENED",
   "TASK_CLOSED",

@@ -56,6 +56,8 @@ export function HomePage(): React.JSX.Element {
             <small>
               {notificationSummary.blocked}{" "}
               {notificationSummary.blocked === 1 ? "blocaj" : "blocaje"} ·{" "}
+              {notificationSummary.resumed}{" "}
+              {notificationSummary.resumed === 1 ? "reluare" : "reluări"} ·{" "}
               {notificationSummary.resolved}{" "}
               {notificationSummary.resolved === 1 ? "rezolvare" : "rezolvări"} ·{" "}
               {notificationSummary.adminClosed}{" "}

@@ -51,6 +51,10 @@ const taskSourceMapping: Partial<
     derivedType: "push.task.blocked",
     notificationType: "TASK_BLOCKED",
   },
+  "task.resume": {
+    derivedType: "push.task.resumed",
+    notificationType: "TASK_RESUMED",
+  },
   "task.closed": {
     derivedType: "push.task.closed",
     notificationType: "TASK_CLOSED",
@@ -111,6 +115,11 @@ function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
     case "task.block": {
       const blockedAt = canonicalIso(source.payload.blockedAt);
       return blockedAt ? { blockedAt, kind: "BLOCKED" } : null;
+    }
+    case "task.resume": {
+      const dueAt = canonicalIso(source.payload.dueAt);
+      const taskUpdatedAt = canonicalIso(source.payload.taskUpdatedAt);
+      return dueAt && taskUpdatedAt ? { dueAt, kind: "RESUMED", taskUpdatedAt } : null;
     }
     case "task.resolve": {
       const resolvedAt = canonicalIso(source.payload.resolvedAt);
@@ -295,6 +304,8 @@ function validExpected(value: unknown): value is PushExpectedState {
       return Boolean(requiredString(value.assigneeId) && canonicalIso(value.dueAt));
     case "BLOCKED":
       return Boolean(canonicalIso(value.blockedAt));
+    case "RESUMED":
+      return Boolean(canonicalIso(value.dueAt) && canonicalIso(value.taskUpdatedAt));
     case "RESOLVED":
       return Boolean(canonicalIso(value.resolvedAt));
     case "REOPENED":
@@ -476,6 +487,17 @@ export function revalidationFailure(
         principal.locationIds.includes(task.locationId)
         ? null
         : "BLOCKED_STATE_CHANGED";
+    }
+    case "TASK_RESUMED": {
+      const principal = managerPrincipal(context);
+      return expected.kind === "RESUMED" &&
+        task.status === "IN_PROGRESS" &&
+        sameInstant(task.dueAt, expected.dueAt) &&
+        sameInstant(updatedAt, expected.taskUpdatedAt) &&
+        principal &&
+        authorization.canReceiveTaskNotifications(principal, task.locationId)
+        ? null
+        : "RESUME_STATE_CHANGED";
     }
     case "TASK_RESOLVED": {
       const principal = managerPrincipal(context);

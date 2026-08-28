@@ -106,6 +106,19 @@ function exactButton(container: ParentNode, label: string): HTMLButtonElement {
   return button;
 }
 
+async function changeValue(
+  element: HTMLInputElement | HTMLSelectElement,
+  value: string,
+): Promise<void> {
+  const prototype =
+    element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+  if (!setter) throw new Error("The form control value setter is missing.");
+  setter.call(element, value);
+  await dispatchEventInAct(element, new Event("change", { bubbles: true }));
+  await flushReact();
+}
+
 function taskCard(container: HTMLElement, currentTaskId = taskId): HTMLElement {
   const card = container.querySelector(`#task-${currentTaskId}`);
   if (!(card instanceof HTMLElement)) throw new Error("Task card is missing.");
@@ -274,6 +287,7 @@ describe("TasksPage mounted attachment integration", () => {
     ]);
     apiMocks.transitionTask.mockResolvedValue({
       ...blockedTask,
+      dueAt: new Date("2030-08-24T12:00").toISOString(),
       status: "IN_PROGRESS",
       updatedAt: "2026-08-23T02:00:00.000Z",
     });
@@ -329,10 +343,82 @@ describe("TasksPage mounted attachment integration", () => {
 
     await dispatchClick(exactButton(openedCard, "Reia lucrul"));
     await flushReact();
+    expect(openedCard.textContent).toContain("Stabilește noul termen estimat de finalizare.");
+    const resumeForm = openedCard.querySelector(".task-action-section .task-blockage-form");
+    if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
+    const dateInput = resumeForm.querySelector('input[type="date"]');
+    const selects = resumeForm.querySelectorAll("select");
+    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Resume date input is missing.");
+    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
+      throw new Error("Resume time inputs are missing.");
+    }
+    const confirm = exactButton(resumeForm, "Confirmă reluarea");
+    expect(confirm.disabled).toBe(true);
+    await changeValue(dateInput, "2030-08-24");
+    await changeValue(selects[0], "12");
+    await changeValue(selects[1], "00");
+    expect(confirm.disabled).toBe(false);
+    await dispatchClick(confirm);
+    await flushReact();
+    const expectedDueAt = new Date("2030-08-24T12:00").toISOString();
     expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", taskId, {
       action: "RESUME",
+      dueAt: expectedDueAt,
     });
     expect(taskCard(mounted.container).classList.contains("task-card-in-progress")).toBe(true);
+    expect(taskCard(mounted.container).textContent).toContain(
+      new Date(expectedDueAt).toLocaleString("ro-RO"),
+    );
+    expect(taskCard(mounted.container).textContent).not.toContain("Termen depășit");
+  });
+
+  it("rejects a past resume deadline in the UI and guards Confirm from duplicate submission", async () => {
+    const blockedTask: TaskDto = {
+      ...task,
+      blockReason: "Aștept o piesă.",
+      blockedAt: "2026-08-23T01:00:00.000Z",
+      dueAt: "2020-08-23T00:00:00.000Z",
+      status: "BLOCKED",
+    };
+    let resolveTransition: ((value: TaskDto) => void) | undefined;
+    apiMocks.transitionTask.mockImplementation(
+      () =>
+        new Promise<TaskDto>((resolve) => {
+          resolveTransition = resolve;
+        }),
+    );
+    const mounted = await mountTasks(principal, [blockedTask]);
+    const openedCard = await openMountedTask(mounted);
+    await dispatchClick(exactButton(openedCard, "Reia lucrul"));
+    await flushReact();
+    const resumeForm = openedCard.querySelector(".task-action-section .task-blockage-form");
+    if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
+    const dateInput = resumeForm.querySelector('input[type="date"]');
+    const selects = resumeForm.querySelectorAll("select");
+    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Resume date input is missing.");
+    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
+      throw new Error("Resume time inputs are missing.");
+    }
+    await changeValue(dateInput, "2020-08-24");
+    await changeValue(selects[0], "12");
+    await changeValue(selects[1], "00");
+    const confirm = exactButton(resumeForm, "Confirmă reluarea");
+    expect(confirm.disabled).toBe(true);
+    expect(resumeForm.textContent).toContain("Noul termen trebuie să fie în viitor.");
+    expect(apiMocks.transitionTask).not.toHaveBeenCalled();
+
+    await changeValue(dateInput, "2030-08-24");
+    await dispatchClick(confirm);
+    await dispatchClick(confirm);
+    expect(apiMocks.transitionTask).toHaveBeenCalledTimes(1);
+    expect(confirm.disabled).toBe(true);
+    resolveTransition?.({
+      ...blockedTask,
+      dueAt: new Date("2030-08-24T12:00").toISOString(),
+      status: "IN_PROGRESS",
+      updatedAt: "2026-08-23T02:00:00.000Z",
+    });
+    await flushReact();
   });
 
   it("keeps the overdue blockage action visible independently from Photos", async () => {

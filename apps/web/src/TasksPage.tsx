@@ -4,7 +4,7 @@ import type {
   TaskStatus,
   TaskTransitionInput,
 } from "@barrels/contracts";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   adminCloseTask,
@@ -88,10 +88,18 @@ function TaskActions({
   const [blockReason, setBlockReason] = useState("");
   const [blockageExpanded, setBlockageExpanded] = useState(false);
   const [resolutionNotes, setResolutionNotes] = useState("");
+  const [resumeDueDate, setResumeDueDate] = useState("");
+  const [resumeDueHour, setResumeDueHour] = useState("");
+  const [resumeDueMinute, setResumeDueMinute] = useState("");
+  const [resumeExpanded, setResumeExpanded] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const resumeDueAt = toDueAtIso(resumeDueDate, resumeDueHour, resumeDueMinute);
 
   async function perform(input: TaskTransitionInput): Promise<void> {
+    if (pendingRef.current) return;
+    pendingRef.current = true;
     setError("");
     setPending(true);
     try {
@@ -100,9 +108,16 @@ function TaskActions({
       window.dispatchEvent(new Event("barrels:tasks-changed"));
       setBlockReason("");
       setResolutionNotes("");
+      if (input.action === "RESUME") {
+        setResumeDueDate("");
+        setResumeDueHour("");
+        setResumeDueMinute("");
+        setResumeExpanded(false);
+      }
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Acțiunea nu a putut fi salvată.");
     } finally {
+      pendingRef.current = false;
       setPending(false);
     }
   }
@@ -170,11 +185,71 @@ function TaskActions({
           <button
             className="primary compact"
             disabled={pending}
-            onClick={() => void perform({ action: "RESUME" })}
+            onClick={() => setResumeExpanded((current) => !current)}
             type="button"
           >
             Reia lucrul
           </button>
+          {resumeExpanded ? (
+            <div className="task-blockage-form">
+              <p className="muted">Stabilește noul termen estimat de finalizare.</p>
+              <div className="deadline-grid">
+                <label>
+                  Data noului termen
+                  <input
+                    min={localDateInputValue(new Date())}
+                    onChange={(event) => setResumeDueDate(event.target.value)}
+                    required
+                    type="date"
+                    value={resumeDueDate}
+                  />
+                </label>
+                <label>
+                  Ora
+                  <select
+                    onChange={(event) => setResumeDueHour(event.target.value)}
+                    required
+                    value={resumeDueHour}
+                  >
+                    <option value="">--</option>
+                    {deadlineHours.map((hour) => (
+                      <option key={hour} value={hour}>
+                        {hour}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Minute
+                  <select
+                    onChange={(event) => setResumeDueMinute(event.target.value)}
+                    required
+                    value={resumeDueMinute}
+                  >
+                    <option value="">--</option>
+                    {deadlineMinutes.map((minute) => (
+                      <option key={minute} value={minute}>
+                        {minute}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              {resumeDueDate && resumeDueHour && resumeDueMinute && !resumeDueAt ? (
+                <p className="error">Noul termen trebuie să fie în viitor.</p>
+              ) : null}
+              <button
+                className="primary compact"
+                disabled={pending || !resumeDueAt}
+                onClick={() =>
+                  resumeDueAt ? void perform({ action: "RESUME", dueAt: resumeDueAt }) : undefined
+                }
+                type="button"
+              >
+                Confirmă reluarea
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

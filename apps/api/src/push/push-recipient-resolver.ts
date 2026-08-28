@@ -39,6 +39,22 @@ export class PushRecipientResolver {
     }
 
     const managers = await this.repository.listActiveUsersForLocation(snapshot.task.locationId);
+    if (source.type === "task.resume") {
+      return managers
+        .filter((manager) => {
+          if (!manager.active) return false;
+          return this.authorization.canReceiveTaskNotifications(
+            {
+              displayName: "Push recipient",
+              locationIds: manager.locationIds,
+              roles: manager.roles,
+              userId: manager.id,
+            },
+            snapshot.task.locationId,
+          );
+        })
+        .map((manager) => manager.id);
+    }
     if (source.type === "task.block") {
       return managers
         .filter(

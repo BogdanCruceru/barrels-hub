@@ -1,4 +1,4 @@
-import type { AuthPrincipal, TaskDto } from "@barrels/contracts";
+import { type AuthPrincipal, type TaskDto, taskTransitionSchema } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
@@ -1175,6 +1175,7 @@ describe("WorkRequestsService", () => {
     expect(await service.getManagerNotificationSummary(executive)).toEqual({
       adminClosed: 0,
       blocked: 1,
+      resumed: 0,
       resolved: 0,
       unread: 1,
     });
@@ -1420,6 +1421,171 @@ describe("WorkRequestsService", () => {
     expect(await repository.findTaskById(task.id)).toMatchObject({ status: "ASSIGNED" });
   });
 
+  it("requires an offset-aware dueAt only for RESUME", () => {
+    expect(taskTransitionSchema.safeParse({ action: "RESUME" }).success).toBe(false);
+    expect(taskTransitionSchema.safeParse({ action: "RESUME", dueAt: "not-a-date" }).success).toBe(
+      false,
+    );
+    expect(
+      taskTransitionSchema.safeParse({ action: "RESUME", dueAt: "2030-08-24T12:00:00" }).success,
+    ).toBe(false);
+    expect(taskTransitionSchema.safeParse({ action: "ACKNOWLEDGE" }).success).toBe(true);
+    expect(taskTransitionSchema.safeParse({ action: "START" }).success).toBe(true);
+    expect(taskTransitionSchema.safeParse({ action: "RESUME", dueAt }).success).toBe(true);
+  });
+
+  it("rejects a past or current revised deadline and preserves the blocked task", async () => {
+    const { repository, service } = createService();
+    const { task } = await createBlockedTask(service, "resume-past-deadline");
+
+    for (const invalidDueAt of [
+      new Date(Date.now() - 60_000).toISOString(),
+      new Date().toISOString(),
+    ]) {
+      await expect(
+        service.transitionTask(task.id, { action: "RESUME", dueAt: invalidDueAt }, technical),
+      ).rejects.toThrow("Termenul trebuie să fie o dată validă în viitor");
+    }
+    expect(await repository.findTaskById(task.id)).toMatchObject({
+      dueAt: task.dueAt,
+      status: "BLOCKED",
+    });
+  });
+
+  it("atomically models RESUME with a revised deadline, audit, Inbox and outbox data", async () => {
+    const { audit, outbox, repository, service } = createService();
+    const { request, task } = await createBlockedTask(service, "resume-deadline-success");
+    const previousDueAt = task.dueAt;
+    const newDueAt = new Date(Date.now() + 172_800_000).toISOString();
+
+    const resumed = await service.transitionTask(
+      task.id,
+      { action: "RESUME", dueAt: newDueAt },
+      technical,
+    );
+
+    expect(resumed).toMatchObject({ dueAt: newDueAt, status: "IN_PROGRESS" });
+    expect(await repository.findTaskById(task.id)).toMatchObject({
+      dueAt: newDueAt,
+      status: "IN_PROGRESS",
+    });
+    expect((await service.get(request.id, executive)).status).toBe("IN_PROGRESS");
+    expect((await audit.list()).filter((event) => event.action === "task.resume")).toMatchObject([
+      {
+        actorId: technical.userId,
+        metadata: {
+          blockageStartedAt: task.blockedAt,
+          newDueAt,
+          newStatus: "IN_PROGRESS",
+          previousDueAt,
+          previousStatus: "BLOCKED",
+          resumedAt: resumed.updatedAt,
+          sourceRequestId: request.id,
+        },
+      },
+    ]);
+    expect((await outbox.list()).filter((event) => event.type === "task.resume")).toMatchObject([
+      {
+        payload: {
+          dueAt: newDueAt,
+          resumedById: technical.userId,
+          taskUpdatedAt: resumed.updatedAt,
+        },
+      },
+    ]);
+    expect(await service.listManagerNotifications(executive)).toMatchObject([
+      {
+        dueAt: newDueAt,
+        read: false,
+        resumedById: technical.userId,
+        resumedByName: technical.displayName,
+        type: "TASK_RESUMED",
+      },
+    ]);
+    expect(await service.getManagerNotificationSummary(executive)).toMatchObject({
+      blocked: 0,
+      resumed: 1,
+      unread: 1,
+    });
+    expect(await service.getManagerNotificationSummary(locationManager)).toMatchObject({
+      resumed: 1,
+      unread: 1,
+    });
+    expect((await repository.listManagerNotifications()).map(({ type }) => type)).toEqual([
+      "TASK_BLOCKED",
+      "TASK_RESUMED",
+    ]);
+    expect(
+      await service.listManagerNotifications({
+        ...locationManager,
+        locationIds: [restaurantNava],
+      }),
+    ).toEqual([]);
+  });
+
+  it("allows only the current assignee to RESUME a still-BLOCKED task", async () => {
+    const { audit, outbox, repository, service } = createService();
+    const { task } = await createBlockedTask(service, "resume-authorization");
+    const newDueAt = new Date(Date.now() + 172_800_000).toISOString();
+
+    await expect(
+      service.transitionTask(task.id, { action: "RESUME", dueAt: newDueAt }, staff),
+    ).rejects.toThrow("Taskul nu a fost găsit");
+    await repository.updateTask({ ...task, status: "IN_PROGRESS" });
+    await expect(
+      service.transitionTask(task.id, { action: "RESUME", dueAt: newDueAt }, technical),
+    ).rejects.toThrow("Numai un task blocat poate fi reluat");
+    expect((await audit.list()).filter((event) => event.action === "task.resume")).toHaveLength(0);
+    expect((await outbox.list()).filter((event) => event.type === "task.resume")).toHaveLength(0);
+  });
+
+  it("allows exactly one concurrent RESUME and creates one history/notification/outbox chain", async () => {
+    const { audit, outbox, repository, service } = createService();
+    const { task } = await createBlockedTask(service, "resume-concurrency");
+    const newDueAt = new Date(Date.now() + 172_800_000).toISOString();
+
+    const results = await Promise.allSettled([
+      service.transitionTask(task.id, { action: "RESUME", dueAt: newDueAt }, technical),
+      service.transitionTask(task.id, { action: "RESUME", dueAt: newDueAt }, technical),
+    ]);
+
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect((await audit.list()).filter((event) => event.action === "task.resume")).toHaveLength(1);
+    expect((await outbox.list()).filter((event) => event.type === "task.resume")).toHaveLength(1);
+    expect(
+      (await repository.listManagerNotifications()).filter(
+        (notification) => notification.type === "TASK_RESUMED",
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("preserves an ordered deadline chain across repeated blockage/resume cycles", async () => {
+    const { audit, service } = createService();
+    const { task } = await createBlockedTask(service, "resume-deadline-chain");
+    const deadlineB = new Date(Date.now() + 172_800_000).toISOString();
+    const deadlineC = new Date(Date.now() + 259_200_000).toISOString();
+
+    await service.transitionTask(task.id, { action: "RESUME", dueAt: deadlineB }, technical);
+    await service.transitionTask(
+      task.id,
+      { action: "BLOCK", note: "Al doilea blocaj." },
+      technical,
+    );
+    await service.transitionTask(task.id, { action: "RESUME", dueAt: deadlineC }, technical);
+
+    const resumeEvents = (await audit.list()).filter((event) => event.action === "task.resume");
+    expect(resumeEvents).toHaveLength(2);
+    expect(resumeEvents[0]?.metadata).toMatchObject({
+      newDueAt: deadlineB,
+      previousDueAt: task.dueAt,
+    });
+    expect(resumeEvents[1]?.metadata).toMatchObject({
+      newDueAt: deadlineC,
+      previousDueAt: deadlineB,
+    });
+  });
+
   it("allows an Executive Manager to confirm and close their own resolved task with audit", async () => {
     const { audit, service } = createService();
     const { request, task } = await createResolvedTaskForAssignee(
@@ -1609,7 +1775,11 @@ describe("WorkRequestsService", () => {
       technical,
     );
     expect((await service.getManagerNotificationSummary(executive)).blocked).toBe(1);
-    await service.transitionTask(task.id, { action: "RESUME" }, technical);
+    await service.transitionTask(
+      task.id,
+      { action: "RESUME", dueAt: new Date(Date.now() + 172_800_000).toISOString() },
+      technical,
+    );
     await service.transitionTask(
       task.id,
       { action: "RESOLVE", note: "Piesa a fost montată și testată." },

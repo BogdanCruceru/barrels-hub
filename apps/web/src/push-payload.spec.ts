@@ -23,6 +23,7 @@ const cases = [
   ["TASK_REASSIGNED", "Ți-a fost reatribuit un task.", "/tasks"],
   ["TASK_DEADLINE_OVERDUE", "Un task atribuit ție are termenul depășit.", "/tasks"],
   ["TASK_BLOCKED", "Un task blocat necesită atenția ta.", "/tasks"],
+  ["TASK_RESUMED", "Lucrul la un task a fost reluat cu un termen nou.", "/tasks"],
   ["TASK_RESOLVED", "Un task raportat ca rezolvat așteaptă verificarea.", "/inbox"],
   ["TASK_REOPENED", "Un task a fost redeschis și necesită atenție.", "/tasks"],
   ["TASK_CLOSED", "Rezolvarea unui task a fost confirmată.", "/tasks"],

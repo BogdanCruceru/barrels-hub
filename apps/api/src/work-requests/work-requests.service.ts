@@ -40,6 +40,7 @@ import type { ManagerNotificationRecord } from "./work-requests.repository";
 import {
   TaskAdminClosureConflictError,
   TaskReassignmentConflictError,
+  TaskResumeConflictError,
   TaskVerificationConflictError,
   WorkRequestReviewConflictError,
   WorkRequestReviewDecisionConflictError,
@@ -83,6 +84,11 @@ function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()
   }
   const dueAt = Date.parse(task.dueAt);
   return Number.isFinite(dueAt) && dueAt < now;
+}
+
+function timestampAfter(previous: string): string {
+  const previousTime = Date.parse(previous);
+  return new Date(Math.max(Date.now(), Number.isFinite(previousTime) ? previousTime + 1 : 0)).toISOString();
 }
 
 @Injectable()
@@ -459,6 +465,7 @@ export class WorkRequestsService {
         (notification) => notification.type === "TASK_ADMIN_CLOSED",
       ).length,
       blocked: unread.filter((notification) => notification.type === "TASK_BLOCKED").length,
+      resumed: unread.filter((notification) => notification.type === "TASK_RESUMED").length,
       resolved: unread.filter((notification) => notification.type === "TASK_RESOLVED").length,
       unread: unread.length,
     };
@@ -505,7 +512,10 @@ export class WorkRequestsService {
     }
 
     const transition: TaskTransitionInput = parsed.data;
-    const now = new Date().toISOString();
+    if (transition.action === "RESUME") {
+      return this.resumeTask(task, transition, principal);
+    }
+    const now = timestampAfter(task.updatedAt);
     if (transition.action === "MARK_SEEN") {
       if (task.seenAt) return task;
       return this.repository.updateTask({ ...task, seenAt: now, updatedAt: now });
@@ -527,7 +537,7 @@ export class WorkRequestsService {
           ? "WAITING"
           : transition.action === "RESOLVE"
             ? "RESOLVED"
-            : transition.action === "START" || transition.action === "RESUME"
+            : transition.action === "START"
               ? "IN_PROGRESS"
               : request.status;
       await this.repository.update({ ...request, status: requestStatus, updatedAt: now });
@@ -671,7 +681,7 @@ export class WorkRequestsService {
     if (!request) throw new NotFoundException("Problema sursă nu a fost găsită.");
 
     const input: TaskAdminClosureInput = parsed.data;
-    const now = new Date().toISOString();
+    const now = timestampAfter(task.updatedAt);
     let saved: TaskDto;
     try {
       saved = await this.repository.adminCloseTask(
@@ -1018,6 +1028,7 @@ export class WorkRequestsService {
       assigneeId: task?.assigneeId,
       assigneeName: notification.assigneeName,
       createdAt: notification.createdAt,
+      dueAt: notification.dueAt,
       id: notification.id,
       locationId: notification.locationId,
       message: notification.message,
@@ -1031,7 +1042,120 @@ export class WorkRequestsService {
       taskStatus: task?.status,
       title: notification.title,
       type: notification.type,
+      resumedById: notification.resumedById,
+      resumedByName: notification.resumedByName,
     };
+  }
+
+  private async resumeTask(
+    task: TaskDto,
+    transition: TaskTransitionInput,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    this.assertTaskStatus(task, ["BLOCKED"], "Numai un task blocat poate fi reluat.");
+    this.assertFutureDueAt(transition.dueAt);
+    const request = await this.repository.findById(task.sourceRequestId);
+    if (!request) throw new NotFoundException("Problema sursă nu a fost găsită.");
+
+    const resumedAt = timestampAfter(task.updatedAt);
+    const newDueAt = new Date(transition.dueAt).toISOString();
+    const resumed: TaskDto = {
+      ...task,
+      dueAt: newDueAt,
+      seenAt: task.seenAt ?? resumedAt,
+      status: "IN_PROGRESS",
+      updatedAt: resumedAt,
+    };
+    const updatedRequest: WorkRequestDto = {
+      ...request,
+      status: "IN_PROGRESS",
+      updatedAt: resumedAt,
+    };
+    const auditEvent = {
+      action: "task.resume",
+      actorId: principal.userId,
+      id: randomUUID(),
+      metadata: {
+        blockageStartedAt: task.blockedAt ?? null,
+        newDueAt,
+        newStatus: "IN_PROGRESS",
+        previousDueAt: task.dueAt ?? null,
+        previousStatus: "BLOCKED",
+        resumedAt,
+        sourceRequestId: task.sourceRequestId,
+      },
+      occurredAt: resumedAt,
+      resourceId: task.id,
+      resourceType: "task",
+    } as const;
+    const notification: ManagerNotificationRecord = {
+      assigneeName: task.assigneeName,
+      createdAt: resumedAt,
+      dueAt: newDueAt,
+      id: randomUUID(),
+      locationId: task.locationId,
+      message: `${principal.displayName} a reluat lucrul.`,
+      readAtByUserId: {},
+      requestCode: request.code,
+      requestId: request.id,
+      resumedById: principal.userId,
+      resumedByName: principal.displayName,
+      taskCode: task.code,
+      taskId: task.id,
+      title: task.title,
+      type: "TASK_RESUMED",
+    };
+    const outboxEvent = {
+      aggregateId: task.id,
+      id: randomUUID(),
+      occurredAt: resumedAt,
+      payload: {
+        assigneeId: task.assigneeId,
+        dueAt: newDueAt,
+        requestId: request.id,
+        resumedAt,
+        resumedById: principal.userId,
+        taskCode: task.code,
+        taskUpdatedAt: resumedAt,
+      },
+      type: "task.resume",
+    };
+
+    let saved: TaskDto;
+    try {
+      saved = await this.repository.resumeTask({
+        auditEvent,
+        expectedRequestUpdatedAt: request.updatedAt,
+        expectedTaskUpdatedAt: task.updatedAt,
+        notification,
+        outboxEvent,
+        request: updatedRequest,
+        task: resumed,
+      });
+    } catch (error) {
+      if (error instanceof TaskResumeConflictError) {
+        throw new ConflictException(
+          "Taskul nu mai poate fi reluat în starea curentă. Reîncarcă și încearcă din nou.",
+        );
+      }
+      throw error;
+    }
+
+    if (!this.repository.persistent) {
+      await this.audit.record({
+        action: auditEvent.action,
+        actorId: auditEvent.actorId,
+        metadata: auditEvent.metadata,
+        resourceId: auditEvent.resourceId,
+        resourceType: auditEvent.resourceType,
+      });
+      await this.outbox.append({
+        aggregateId: outboxEvent.aggregateId,
+        payload: outboxEvent.payload,
+        type: outboxEvent.type,
+      });
+    }
+    return saved;
   }
 
   private latestManagerNotificationPerTask(
@@ -1152,6 +1276,7 @@ export class WorkRequestsService {
       metadata: {
         assigneeId: assignee.id,
         assigneeName: assignee.displayName,
+        dueAt: task.dueAt,
         taskCode: task.code,
       },
       resourceId: task.id,

@@ -304,6 +304,7 @@ describe("PushDeliveryRepository", () => {
 
   it("scans only post-cutover active overdue deadlines with a stable deduplication key", async () => {
     const dueAt = "2026-08-17T10:05:00.000Z";
+    const revisedDueAt = "2026-08-18T10:05:00.000Z";
     const taskRow = {
       assignee_id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106",
       due_at: dueAt,
@@ -316,12 +317,15 @@ describe("PushDeliveryRepository", () => {
       .mockResolvedValueOnce(queryResult([taskRow]))
       .mockResolvedValueOnce(queryResult([{ id: "created" }], 1))
       .mockResolvedValueOnce(queryResult([taskRow]))
-      .mockResolvedValueOnce(queryResult([], 0));
+      .mockResolvedValueOnce(queryResult([], 0))
+      .mockResolvedValueOnce(queryResult([{ ...taskRow, due_at: revisedDueAt }]))
+      .mockResolvedValueOnce(queryResult([{ id: "revised-created" }], 1));
     const { database } = databaseWith(query);
     const repository = new PushDeliveryRepository(database);
 
     await expect(repository.scanDeadlineSources(cutover)).resolves.toBe(1);
     await expect(repository.scanDeadlineSources(cutover)).resolves.toBe(0);
+    await expect(repository.scanDeadlineSources(cutover)).resolves.toBe(1);
 
     const scanSql = query.mock.calls[0]?.[0] as string;
     expect(scanSql).toContain("due_at >= $1");
@@ -331,6 +335,9 @@ describe("PushDeliveryRepository", () => {
     expect(scanSql).not.toContain("'BLOCKED'");
     expect(query.mock.calls[1]?.[1]?.[3]).toBe(`task.deadline_overdue:${taskRow.id}:${dueAt}`);
     expect(query.mock.calls[3]?.[1]?.[3]).toBe(`task.deadline_overdue:${taskRow.id}:${dueAt}`);
+    expect(query.mock.calls[5]?.[1]?.[3]).toBe(
+      `task.deadline_overdue:${taskRow.id}:${revisedDueAt}`,
+    );
   });
 
   it("materializes one delivery per active device and remains duplicate-safe", async () => {

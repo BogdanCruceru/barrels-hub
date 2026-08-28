@@ -65,6 +65,11 @@ const sourceCases: Array<{
     sourceType: "task.block",
   },
   {
+    payload: { dueAt, taskUpdatedAt: stateTime },
+    pushType: "TASK_RESUMED",
+    sourceType: "task.resume",
+  },
+  {
     payload: { resolvedAt: stateTime },
     pushType: "TASK_RESOLVED",
     sourceType: "task.resolve",
@@ -124,6 +129,8 @@ function validContext(type: TaskPushNotificationType): PushDeliveryContext {
   if (type === "TASK_BLOCKED") {
     task.blockedAt = stateTime;
     task.status = "BLOCKED";
+  } else if (type === "TASK_RESUMED") {
+    task.status = "IN_PROGRESS";
   } else if (type === "TASK_RESOLVED") {
     task.assigneeId = otherUserId;
     task.resolvedAt = stateTime;
@@ -560,6 +567,13 @@ describe("push delivery revalidation", () => {
         },
       ],
       [
+        "TASK_RESUMED",
+        (context) => {
+          if (!context.task) throw new Error("Missing test task.");
+          context.task.task.dueAt = "2026-08-17T10:06:00.000Z";
+        },
+      ],
+      [
         "TASK_RESOLVED",
         (context) => {
           context.task!.task.managerDecision = "CLOSED";
@@ -623,6 +637,26 @@ describe("push delivery revalidation", () => {
     const context = validContext("TASK_DEADLINE_OVERDUE");
     context.task!.task.dueAt = undefined;
     expect(revalidationFailure(context, authorization)).toBe("DEADLINE_STATE_CHANGED");
+  });
+
+  it("revalidates RESUME against authorization, status, dueAt and task version", () => {
+    const valid = validContext("TASK_RESUMED");
+    expect(revalidationFailure(valid, authorization)).toBeNull();
+
+    const unauthorized = validContext("TASK_RESUMED");
+    if (!unauthorized.recipient) throw new Error("Missing test recipient.");
+    unauthorized.recipient.roles = ["STAFF"];
+    expect(revalidationFailure(unauthorized, authorization)).toBe("RESUME_STATE_CHANGED");
+
+    const staleStatus = validContext("TASK_RESUMED");
+    if (!staleStatus.task) throw new Error("Missing test task.");
+    staleStatus.task.task.status = "BLOCKED";
+    expect(revalidationFailure(staleStatus, authorization)).toBe("RESUME_STATE_CHANGED");
+
+    const staleVersion = validContext("TASK_RESUMED");
+    if (!staleVersion.task) throw new Error("Missing test task.");
+    staleVersion.task.updatedAt = "2026-08-17T10:01:00.000Z";
+    expect(revalidationFailure(staleVersion, authorization)).toBe("RESUME_STATE_CHANGED");
   });
 
   const commonFailureCases: Array<[string, string, (context: PushDeliveryContext) => void]> = [

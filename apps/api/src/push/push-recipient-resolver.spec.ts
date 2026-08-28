@@ -240,6 +240,28 @@ describe("PushRecipientResolver", () => {
     ]);
   });
 
+  it("routes task.resume to active operational managers with matching location access", async () => {
+    const expectedIds = [
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104",
+    ] as const;
+    const { resolver } = createResolver([
+      recipient(expectedIds[0], ["EXECUTIVE_MANAGER"]),
+      recipient(expectedIds[1], ["DIVISION_MANAGER"]),
+      recipient(expectedIds[2], ["LOCATION_MANAGER"]),
+      recipient(expectedIds[3], ["DEPARTMENT_MANAGER"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4110", ["STAFF"]),
+      recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4111", ["EXECUTIVE_MANAGER"], [otherLocationId]),
+      { ...recipient("4b7574ee-13a4-44a8-8ec0-d5a1da3e4112", ["LOCATION_MANAGER"]), active: false },
+    ]);
+
+    await expect(
+      resolver.resolve(source("task.resume", { dueAt: snapshot().task.dueAt }), snapshot()),
+    ).resolves.toEqual(expectedIds);
+  });
+
   it("uses the real resolution-verification roles, location access and Executive exception", async () => {
     const executiveId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101";
     const divisionId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104";

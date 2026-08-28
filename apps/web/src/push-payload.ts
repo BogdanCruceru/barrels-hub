@@ -11,6 +11,7 @@ export const taskPushNotificationBodies: Record<TaskPushNotificationType, string
   TASK_ADMIN_CLOSED: "Un task a fost închis administrativ.",
   TASK_ASSIGNED: "Ai primit un task nou.",
   TASK_BLOCKED: "Un task blocat necesită atenția ta.",
+  TASK_RESUMED: "Lucrul la un task a fost reluat cu un termen nou.",
   TASK_CLOSED: "Rezolvarea unui task a fost confirmată.",
   TASK_DEADLINE_OVERDUE: "Un task atribuit ție are termenul depășit.",
   TASK_REASSIGNED: "Ți-a fost reatribuit un task.",

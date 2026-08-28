@@ -12,6 +12,7 @@ export const lifecyclePushEventTypes = [
   "task.reassigned",
   "task.deadline_overdue",
   "task.block",
+  "task.resume",
   "task.resolve",
   "task.reopened",
   "task.closed",
@@ -26,6 +27,7 @@ export const derivedPushEventTypes = [
   "push.task.reassigned",
   "push.task.deadline_overdue",
   "push.task.blocked",
+  "push.task.resumed",
   "push.task.resolved",
   "push.task.reopened",
   "push.task.closed",
@@ -74,6 +76,7 @@ export type PushExpectedState =
   | { assigneeId: string; kind: "ASSIGNMENT"; taskUpdatedAt: string }
   | { assigneeId: string; dueAt: string; kind: "DEADLINE" }
   | { blockedAt: string; kind: "BLOCKED" }
+  | { dueAt: string; kind: "RESUMED"; taskUpdatedAt: string }
   | { kind: "RESOLVED"; resolvedAt: string }
   | { kind: "REOPENED"; reopenedAt: string }
   | { kind: "CLOSED"; verifiedAt: string }
