@@ -125,6 +125,7 @@ describe("TasksPage mounted attachment integration", () => {
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
     apiMocks.listAssignableUsers.mockResolvedValue([]);
+    apiMocks.listTaskAttachments.mockResolvedValue([]);
     apiMocks.listTasks.mockResolvedValue([task]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
@@ -231,6 +232,7 @@ describe("TasksPage mounted attachment integration", () => {
 
   it.each([
     ["IN_PROGRESS", "task-card-in-progress"],
+    ["BLOCKED", "task-card-blocked"],
     ["ADMIN_CLOSED", "task-card-closed"],
     ["RESOLVED", "task-card-resolved"],
   ] as const)(
@@ -239,6 +241,9 @@ describe("TasksPage mounted attachment integration", () => {
       const mounted = await mountTasks(principal, [{ ...task, status }]);
       const card = taskCard(mounted.container);
       expect(card.classList.contains(cssClass)).toBe(true);
+      if (status === "BLOCKED") {
+        expect(card.classList.contains("task-card-resolved")).toBe(false);
+      }
       const openButton = exactButton(card, "Deschide taskul");
       expect(openButton.classList.contains("secondary")).toBe(true);
       expect(openButton.classList.contains("primary")).toBe(false);
@@ -249,6 +254,86 @@ describe("TasksPage mounted attachment integration", () => {
       expect(taskCard(mounted.container).classList.contains("focused-task")).toBe(true);
     },
   );
+
+  it("promotes the current blockage panel above general Photos and keeps resume work after it", async () => {
+    const blockedAt = "2026-08-23T01:00:00.000Z";
+    const blockedTask: TaskDto = {
+      ...task,
+      blockReason: "Aștept piesa de schimb.",
+      blockedAt,
+      status: "BLOCKED",
+    };
+    apiMocks.listTaskAttachments.mockResolvedValue([]);
+    apiMocks.listTaskBlockageHistory.mockResolvedValue([
+      {
+        attachments: [],
+        blockedAt,
+        id: "a4ae51a8-4ab6-4bfc-a4ba-1f7f3e54a103",
+        reason: blockedTask.blockReason,
+      },
+    ]);
+    apiMocks.transitionTask.mockResolvedValue({
+      ...blockedTask,
+      status: "IN_PROGRESS",
+      updatedAt: "2026-08-23T02:00:00.000Z",
+    });
+    const mounted = await mountTasks(principal, [blockedTask]);
+    const openedCard = await openMountedTask(mounted);
+    await flushReact();
+
+    const blockagePanel = openedCard.querySelector('section[aria-label="Blocaj curent"]');
+    if (!(blockagePanel instanceof HTMLElement)) throw new Error("Blockage panel is missing.");
+    expect(blockagePanel.textContent).toContain("Blocaj");
+    expect(blockagePanel.textContent).toContain("Motivul blocajului:");
+    expect(blockagePanel.textContent).toContain(blockedTask.blockReason);
+    expect(blockagePanel.textContent).toContain("Fotografie pentru justificarea blocajului");
+    expect(blockagePanel.textContent).toContain("Fă fotografie");
+    expect(blockagePanel.textContent).toContain("Alege din galerie");
+    expect(blockagePanel.querySelector('input[aria-label="Fă fotografie"]')).toBeInstanceOf(
+      HTMLInputElement,
+    );
+    expect(
+      blockagePanel.querySelector('input[aria-label="Alege fotografii din galerie"]'),
+    ).toBeInstanceOf(HTMLInputElement);
+
+    const photosToggle = photoButton(openedCard);
+    const taskStatus = openedCard.querySelector(".task-status");
+    if (!(taskStatus instanceof HTMLElement)) throw new Error("Task status is missing.");
+    expect(taskStatus.textContent).toBe("Blocat");
+    expect(
+      taskStatus.compareDocumentPosition(blockagePanel) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      blockagePanel.compareDocumentPosition(photosToggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      blockagePanel.compareDocumentPosition(exactButton(openedCard, "Reia lucrul")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    await dispatchClick(photosToggle);
+    await flushReact();
+    const generalPhotos = openedCard.querySelector(".attachment-panel-content");
+    if (!(generalPhotos instanceof HTMLElement)) throw new Error("General Photos are missing.");
+    expect(
+      blockagePanel.compareDocumentPosition(generalPhotos) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(openedCard.querySelectorAll(".task-blockage-current")).toHaveLength(1);
+
+    await dispatchClick(photoButton(openedCard));
+    await flushReact();
+    expect(openedCard.querySelector(".attachment-panel-content")).toBeNull();
+    expect(openedCard.querySelector('section[aria-label="Blocaj curent"]')).toBeInstanceOf(
+      HTMLElement,
+    );
+
+    await dispatchClick(exactButton(openedCard, "Reia lucrul"));
+    await flushReact();
+    expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", taskId, {
+      action: "RESUME",
+    });
+    expect(taskCard(mounted.container).classList.contains("task-card-in-progress")).toBe(true);
+  });
 
   it("keeps the overdue blockage action visible independently from Photos", async () => {
     const overdueTask: TaskDto = {

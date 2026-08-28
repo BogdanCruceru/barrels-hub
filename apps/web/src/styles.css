@@ -465,6 +465,14 @@ textarea:focus {
   color: #713d00;
   background: #ffd9a3;
 }
+.task-card.task-card-blocked {
+  border-color: #b84a3a;
+  background: #fff0ed;
+}
+.task-card.task-card-blocked .task-status {
+  color: #7d2018;
+  background: #f4c4ba;
+}
 .task-card.task-card-closed {
   border-color: #d7d2ca;
   background: #fff;
@@ -675,6 +683,20 @@ textarea:focus {
   padding: 14px;
   background: #fff7e9;
 }
+.task-blockage-current {
+  border: 2px solid #b84a3a;
+  padding: 16px;
+  background: #fff4f1;
+  box-shadow: 0 10px 24px #8e241c1f;
+}
+.task-blockage-current h3 {
+  margin: 0;
+  color: #7d2018;
+}
+.task-blockage-current .attachment-uploader {
+  border: 1px solid #d99a8f;
+  background: #fff;
+}
 .task-blockage-episode h4,
 .task-blockage-reason {
   margin: 0;
@@ -852,10 +874,6 @@ textarea:focus {
 .resolution-section {
   border: 1px solid #b9d3c4;
   background: #f1f7f3;
-}
-.task-card .block-note {
-  color: #8a4a19;
-  font-weight: 700;
 }
 .task-card .resolution-note {
   border-radius: 12px;

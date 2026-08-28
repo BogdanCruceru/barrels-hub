@@ -33,6 +33,7 @@ const statusLabels: Record<TaskStatus, string> = {
 
 const taskCardStatusClasses: Partial<Record<TaskStatus, string>> = {
   ADMIN_CLOSED: "task-card-closed",
+  BLOCKED: "task-card-blocked",
   IN_PROGRESS: "task-card-in-progress",
   RESOLVED: "task-card-resolved",
 };
@@ -499,9 +500,6 @@ export function TasksPage(): React.JSX.Element {
                       />
                     </div>
                   ) : null}
-                  {task.status === "BLOCKED" && task.blockReason ? (
-                    <p className="block-note">Blocaj raportat: {task.blockReason}</p>
-                  ) : null}
                   {task.status === "RESOLVED" && task.resolutionNotes ? (
                     <p className="resolution-note">Rezolvare raportată: {task.resolutionNotes}</p>
                   ) : null}
@@ -552,7 +550,9 @@ export function TasksPage(): React.JSX.Element {
                   )}
                   groupByRole
                   onTaskUploadPolicyError={refreshTasksAfterUploadPolicyError}
+                  promoteTaskBlockagePanel={task.status === "BLOCKED"}
                   taskBlockedAt={task.blockedAt}
+                  taskBlockReason={task.blockReason}
                   taskResolutionAction={
                     isOwnTask && task.status === "IN_PROGRESS" && !overdue ? (
                       <TaskActions

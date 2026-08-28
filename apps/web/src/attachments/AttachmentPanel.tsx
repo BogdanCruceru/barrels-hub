@@ -37,9 +37,11 @@ interface AttachmentPanelProps {
   allowTaskUploadLifecycleContinuation?: boolean;
   groupByRole?: boolean;
   onTaskUploadPolicyError?: () => Promise<void>;
+  promoteTaskBlockagePanel?: boolean;
   requestPhotoLabel?: string;
   taskBlockageAction?: ReactNode;
   taskBlockedAt?: string;
+  taskBlockReason?: string;
   taskResolutionAction?: ReactNode;
   targetId: string;
   targetType: "request" | "task";
@@ -55,9 +57,11 @@ export function AttachmentPanel({
   allowTaskUploadLifecycleContinuation = false,
   groupByRole = false,
   onTaskUploadPolicyError,
+  promoteTaskBlockagePanel = false,
   requestPhotoLabel = "Fotografii sesizare",
   taskBlockageAction,
   taskBlockedAt,
+  taskBlockReason,
   taskResolutionAction,
   targetId,
   targetType,
@@ -93,6 +97,8 @@ export function AttachmentPanel({
   const [visible, setVisible] = useState(() =>
     typeof document === "undefined" ? true : document.visibilityState !== "hidden",
   );
+  const attachmentContextActive =
+    expanded || (promoteTaskBlockagePanel && targetType === "task");
   const pollingStartedAt = useRef<number | undefined>(undefined);
   const taskUploadCoordinatorRef = useRef<AttachmentUploadConcurrencyCoordinator | undefined>(
     undefined,
@@ -112,7 +118,7 @@ export function AttachmentPanel({
   sourceReportFenceRef.current ??= new AttachmentRequestFence();
   const sourceReportFence = sourceReportFenceRef.current;
   const lifecycleSnapshotRef = useRef<AttachmentAutoRefreshSnapshot>({
-    expanded,
+    expanded: attachmentContextActive,
     online,
     pending: false,
     pollingExpired,
@@ -122,7 +128,7 @@ export function AttachmentPanel({
 
   const pending = hasPendingAttachments(attachments);
   lifecycleSnapshotRef.current = {
-    expanded,
+    expanded: attachmentContextActive,
     online,
     pending,
     pollingExpired,
@@ -311,24 +317,30 @@ export function AttachmentPanel({
   }, [availability, requestFence, sourceReportFence]);
 
   useEffect(() => {
-    if (expanded && !loaded && availability !== "disabled") void load();
-  }, [availability, expanded, load, loaded]);
+    if (attachmentContextActive && !loaded && availability !== "disabled") void load();
+  }, [attachmentContextActive, availability, load, loaded]);
 
   useEffect(() => {
-    if (expanded && targetType === "task" && !blockageHistoryLoaded) {
+    if (attachmentContextActive && targetType === "task" && !blockageHistoryLoaded) {
       void loadBlockageHistory();
     }
-  }, [blockageHistoryLoaded, expanded, loadBlockageHistory, targetType]);
+  }, [attachmentContextActive, blockageHistoryLoaded, loadBlockageHistory, targetType]);
 
   useEffect(() => {
     const changed = taskBlockedAtRef.current !== taskBlockedAt;
     taskBlockedAtRef.current = taskBlockedAt;
     if (!changed) return;
-    if (!expanded || targetType !== "task") return;
+    if (!attachmentContextActive || targetType !== "task") return;
     blockageHistoryFence.invalidate();
     setBlockageHistoryLoaded(false);
     void loadBlockageHistory();
-  }, [blockageHistoryFence, expanded, loadBlockageHistory, taskBlockedAt, targetType]);
+  }, [
+    attachmentContextActive,
+    blockageHistoryFence,
+    loadBlockageHistory,
+    taskBlockedAt,
+    targetType,
+  ]);
 
   useEffect(() => {
     if (
@@ -360,7 +372,7 @@ export function AttachmentPanel({
     lifecycleSnapshotRef.current.pollingStartedAt = pollingStartedAt.current;
   }, [pending]);
 
-  const pollingLifecycleKey = `${availability}:${expanded}:${online}:${pending}:${pollingExpired}:${visible}`;
+  const pollingLifecycleKey = `${availability}:${attachmentContextActive}:${online}:${pending}:${pollingExpired}:${visible}`;
   useEffect(() => {
     if (!pollingLifecycleKey) return;
     autoRefreshController.syncPolling();
@@ -377,6 +389,71 @@ export function AttachmentPanel({
     parsedTaskBlockedAt && Number.isFinite(parsedTaskBlockedAt.getTime())
       ? parsedTaskBlockedAt.toISOString()
       : undefined;
+  const currentBlockageEpisode = canonicalTaskBlockedAt
+    ? blockageHistory.find((episode) => episode.blockedAt === canonicalTaskBlockedAt)
+    : undefined;
+  const generalBlockageEpisodes =
+    promoteTaskBlockagePanel && currentBlockageEpisode
+      ? blockageHistory.filter((episode) => episode.id !== currentBlockageEpisode.id)
+      : blockageHistory;
+
+  function renderBlockageEvidence(episode: TaskBlockageEpisodeDto): ReactNode {
+    const currentEpisode = episode.blockedAt === canonicalTaskBlockedAt;
+    const showUploader =
+      currentEpisode &&
+      (allowTaskBlockageUpload ||
+        (allowTaskUploadLifecycleContinuation && taskBlockageLocalItems.length > 0));
+    if (showUploader) {
+      return (
+        <AttachmentUploader
+          allowNewSelection={allowTaskBlockageUpload}
+          attachmentPurpose="BLOCKAGE_EVIDENCE"
+          attachmentRole="PROGRESS"
+          attachments={attachments}
+          concurrencyCoordinator={taskUploadCoordinator}
+          contextualAttachments={episode.attachments}
+          key={`task-blockage:${episode.id}`}
+          onLocalItemsChange={setTaskBlockageLocalItems}
+          onTaskPolicyError={onTaskUploadPolicyError}
+          peerLocalItems={[...taskProgressLocalItems, ...taskResolutionLocalItems]}
+          refreshAttachments={refreshTaskAttachmentContext}
+          showCapacity={!allowTaskProgressUpload}
+          taskId={targetId}
+          token={token}
+          visible={availability === "enabled" && loaded}
+        />
+      );
+    }
+    if (availability === "enabled" && episode.attachments.length > 0) {
+      return (
+        <AttachmentGallery
+          ariaLabel="Justificare blocaj"
+          attachments={episode.attachments}
+          downloadScope={`task-blockage:${episode.id}`}
+          token={token}
+        />
+      );
+    }
+    return availability === "enabled" ? (
+      <p className="attachment-empty">Nu există fotografii.</p>
+    ) : null;
+  }
+
+  function renderBlockageEpisode(episode: TaskBlockageEpisodeDto): ReactNode {
+    return (
+      <section
+        className="task-blockage-episode"
+        data-blockage-episode-id={episode.id}
+        key={episode.id}
+      >
+        <h4>Blocaj</h4>
+        <p className="task-blockage-reason">
+          <strong>Motivul blocajului:</strong> {episode.reason}
+        </p>
+        {renderBlockageEvidence(episode)}
+      </section>
+    );
+  }
 
   const hasUploadSurface =
     (allowRequestUpload && targetType === "request") ||
@@ -386,6 +463,37 @@ export function AttachmentPanel({
 
   return (
     <section className="attachment-panel">
+      {promoteTaskBlockagePanel && targetType === "task" ? (
+        <section
+          aria-label="Blocaj curent"
+          className="task-blockage-episode task-blockage-current"
+          data-blockage-episode-id={currentBlockageEpisode?.id}
+        >
+          <h3>Blocaj</h3>
+          <p className="task-blockage-reason">
+            <strong>Motivul blocajului:</strong>{" "}
+            {taskBlockReason ?? currentBlockageEpisode?.reason ?? "Motiv indisponibil."}
+          </p>
+          {blockageHistoryLoading && !blockageHistoryLoaded ? (
+            <p aria-live="polite">Se încarcă dovezile blocajului…</p>
+          ) : null}
+          {blockageHistoryError ? (
+            <div className="attachment-load-error" role="alert">
+              <p>Dovezile blocajului nu au putut fi încărcate.</p>
+              <button
+                className="secondary compact"
+                onClick={() => void loadBlockageHistory()}
+                type="button"
+              >
+                Încearcă din nou
+              </button>
+            </div>
+          ) : null}
+          {currentBlockageEpisode && !blockageHistoryError
+            ? renderBlockageEvidence(currentBlockageEpisode)
+            : null}
+        </section>
+      ) : null}
       {availability === "disabled" && targetType !== "task" ? (
         <p className="muted" role="status">
           Fotografiile nu sunt disponibile momentan.
@@ -395,14 +503,18 @@ export function AttachmentPanel({
           aria-expanded={expanded}
           className="secondary compact attachment-toggle"
           onClick={() => {
-            const nextExpanded = !lifecycleSnapshotRef.current.expanded;
-            lifecycleSnapshotRef.current.expanded = nextExpanded;
-            if (!nextExpanded) {
+            const nextExpanded = !expanded;
+            lifecycleSnapshotRef.current.expanded =
+              nextExpanded || (promoteTaskBlockagePanel && targetType === "task");
+            if (!nextExpanded && !promoteTaskBlockagePanel) {
               requestFence.invalidate();
               blockageHistoryFence.invalidate();
               sourceReportFence.invalidate();
               setLoading(false);
               setBlockageHistoryLoading(false);
+              setSourceReportLoading(false);
+            } else if (!nextExpanded) {
+              sourceReportFence.invalidate();
               setSourceReportLoading(false);
             } else if (loaded) {
               if (targetType === "task") void refreshTaskAttachmentContext();
@@ -497,10 +609,13 @@ export function AttachmentPanel({
               visible={availability === "enabled" && loaded}
             />
           ) : null}
-          {targetType === "task" && blockageHistoryLoading && !blockageHistoryLoaded ? (
+          {targetType === "task" &&
+          !promoteTaskBlockagePanel &&
+          blockageHistoryLoading &&
+          !blockageHistoryLoaded ? (
             <p aria-live="polite">Se încarcă istoricul blocajelor…</p>
           ) : null}
-          {targetType === "task" && blockageHistoryError ? (
+          {targetType === "task" && !promoteTaskBlockagePanel && blockageHistoryError ? (
             <div className="attachment-load-error" role="alert">
               <p>Istoricul blocajelor nu a putut fi încărcat.</p>
               <button
@@ -512,55 +627,12 @@ export function AttachmentPanel({
               </button>
             </div>
           ) : null}
-          {targetType === "task" && blockageHistoryLoaded && !blockageHistoryError ? (
+          {targetType === "task" &&
+          blockageHistoryLoaded &&
+          !blockageHistoryError &&
+          (generalBlockageEpisodes.length > 0 || taskBlockageAction) ? (
             <div className="task-blockage-history">
-              {blockageHistory.map((episode) => {
-                const currentEpisode = episode.blockedAt === canonicalTaskBlockedAt;
-                const showUploader =
-                  currentEpisode &&
-                  (allowTaskBlockageUpload ||
-                    (allowTaskUploadLifecycleContinuation && taskBlockageLocalItems.length > 0));
-                return (
-                  <section
-                    className="task-blockage-episode"
-                    data-blockage-episode-id={episode.id}
-                    key={episode.id}
-                  >
-                    <h4>Blocaj</h4>
-                    <p className="task-blockage-reason">
-                      <strong>Motivul blocajului:</strong> {episode.reason}
-                    </p>
-                    {showUploader ? (
-                      <AttachmentUploader
-                        allowNewSelection={allowTaskBlockageUpload}
-                        attachmentPurpose="BLOCKAGE_EVIDENCE"
-                        attachmentRole="PROGRESS"
-                        attachments={attachments}
-                        concurrencyCoordinator={taskUploadCoordinator}
-                        contextualAttachments={episode.attachments}
-                        key={`task-blockage:${episode.id}`}
-                        onLocalItemsChange={setTaskBlockageLocalItems}
-                        onTaskPolicyError={onTaskUploadPolicyError}
-                        peerLocalItems={[...taskProgressLocalItems, ...taskResolutionLocalItems]}
-                        refreshAttachments={refreshTaskAttachmentContext}
-                        showCapacity={!allowTaskProgressUpload}
-                        taskId={targetId}
-                        token={token}
-                        visible={availability === "enabled" && loaded}
-                      />
-                    ) : availability === "enabled" && episode.attachments.length > 0 ? (
-                      <AttachmentGallery
-                        ariaLabel="Justificare blocaj"
-                        attachments={episode.attachments}
-                        downloadScope={`task-blockage:${episode.id}`}
-                        token={token}
-                      />
-                    ) : availability === "enabled" ? (
-                      <p className="attachment-empty">Nu există fotografii.</p>
-                    ) : null}
-                  </section>
-                );
-              })}
+              {generalBlockageEpisodes.map(renderBlockageEpisode)}
               {taskBlockageAction}
             </div>
           ) : targetType === "task" ? (
