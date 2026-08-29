@@ -55,6 +55,11 @@ const sourceCases: Array<{
     sourceType: "task.reassigned",
   },
   {
+    payload: { assigneeId: recipientId, dueAt, taskUpdatedAt: stateTime },
+    pushType: "TASK_DEADLINE_UPDATED",
+    sourceType: "task.deadline_updated",
+  },
+  {
     payload: { assigneeId: recipientId, dueAt },
     pushType: "TASK_DEADLINE_OVERDUE",
     sourceType: "task.deadline_overdue",
@@ -129,7 +134,7 @@ function validContext(type: TaskPushNotificationType): PushDeliveryContext {
   if (type === "TASK_BLOCKED") {
     task.blockedAt = stateTime;
     task.status = "BLOCKED";
-  } else if (type === "TASK_RESUMED") {
+  } else if (type === "TASK_RESUMED" || type === "TASK_DEADLINE_UPDATED") {
     task.status = "IN_PROGRESS";
   } else if (type === "TASK_RESOLVED") {
     task.assigneeId = otherUserId;
@@ -552,6 +557,12 @@ describe("push delivery revalidation", () => {
         "TASK_REASSIGNED",
         (context) => {
           context.task!.task.status = "ACKNOWLEDGED";
+        },
+      ],
+      [
+        "TASK_DEADLINE_UPDATED",
+        (context) => {
+          if (context.task) context.task.updatedAt = "2026-08-17T10:01:00.000Z";
         },
       ],
       [

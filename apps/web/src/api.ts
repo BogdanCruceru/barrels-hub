@@ -26,6 +26,9 @@ import type {
   TaskBlockageEpisodeDto,
   TaskDto,
   TaskReassignmentInput,
+  TaskResumePlanDecisionInput,
+  TaskResumePlanDecisionResultDto,
+  TaskResumePlanDto,
   TaskSummaryDto,
   TaskTransitionInput,
   TaskVerificationInput,
@@ -281,6 +284,24 @@ export function reassignTask(
 ): Promise<TaskDto> {
   return request<TaskDto>(
     `/requests/tasks/${taskId}/reassign`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function getTaskResumePlan(token: string, taskId: string): Promise<TaskResumePlanDto> {
+  return request<TaskResumePlanDto>(
+    `/requests/tasks/${taskId}/resume-plan`,
+    authorized(token),
+  );
+}
+
+export function decideTaskResumePlan(
+  token: string,
+  taskId: string,
+  input: TaskResumePlanDecisionInput,
+): Promise<TaskResumePlanDecisionResultDto> {
+  return request<TaskResumePlanDecisionResultDto>(
+    `/requests/tasks/${taskId}/resume-plan/decision`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }

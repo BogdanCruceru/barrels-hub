@@ -256,6 +256,16 @@ export const taskReassignmentSchema = z.object({
 });
 export type TaskReassignmentInput = z.infer<typeof taskReassignmentSchema>;
 
+export const taskResumePlanDecisionSchema = z
+  .object({
+    assigneeId: z.string().uuid(),
+    dueAt: z.string().datetime({ offset: true }),
+    expectedTaskUpdatedAt: z.string().datetime({ offset: true }),
+    resumeNotificationId: z.string().uuid(),
+  })
+  .strict();
+export type TaskResumePlanDecisionInput = z.infer<typeof taskResumePlanDecisionSchema>;
+
 export const taskAdminClosureSchema = z.object({
   closureReason: z.string().trim().min(1).max(2000),
 });
@@ -414,6 +424,47 @@ export interface TaskSummaryDto {
   unread: number;
 }
 
+export const taskResumePlanStates = [
+  "AWAITING",
+  "CONFIRMED",
+  "MODIFIED",
+  "SUPERSEDED",
+  "NONE",
+] as const;
+export type TaskResumePlanState = (typeof taskResumePlanStates)[number];
+
+export interface TaskResumePlanSnapshotDto {
+  assigneeId: string;
+  assigneeName: string;
+  dueAt: string;
+  resumedAt: string;
+  taskUpdatedAt: string;
+}
+
+export interface TaskResumePlanDecisionDto {
+  decidedAt: string;
+  decidedById: string;
+  decidedByName: string;
+  resultingAssigneeId: string;
+  resultingAssigneeName: string;
+  resultingDueAt: string;
+  resultingTaskUpdatedAt: string;
+  status: "CONFIRMED" | "MODIFIED";
+}
+
+export interface TaskResumePlanDto {
+  canDecide: boolean;
+  decision?: TaskResumePlanDecisionDto;
+  resumeNotificationId?: string;
+  snapshot?: TaskResumePlanSnapshotDto;
+  state: TaskResumePlanState;
+}
+
+export interface TaskResumePlanDecisionResultDto {
+  resumePlan: TaskResumePlanDto;
+  task: TaskDto;
+}
+
 export const managerNotificationTypes = [
   "TASK_BLOCKED",
   "TASK_RESUMED",
@@ -434,6 +485,9 @@ export interface ManagerNotificationDto {
   readAt?: string;
   requestCode: string;
   requestId: string;
+  resumePlanDecision?: TaskResumePlanDecisionDto;
+  resumePlanSnapshot?: Pick<TaskResumePlanSnapshotDto, "assigneeId" | "taskUpdatedAt">;
+  resumePlanState?: TaskResumePlanState;
   taskCode: string;
   taskId: string;
   taskManagerDecision?: "CLOSED" | "REOPENED";
@@ -533,6 +587,7 @@ export interface PushConfigurationDto {
 export const taskPushNotificationTypes = [
   "TASK_ASSIGNED",
   "TASK_REASSIGNED",
+  "TASK_DEADLINE_UPDATED",
   "TASK_DEADLINE_OVERDUE",
   "TASK_BLOCKED",
   "TASK_RESUMED",

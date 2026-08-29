@@ -13,6 +13,7 @@ export const taskPushNotificationBodies: Record<TaskPushNotificationType, string
   TASK_BLOCKED: "Un task blocat necesită atenția ta.",
   TASK_RESUMED: "Lucrul la un task a fost reluat cu un termen nou.",
   TASK_CLOSED: "Rezolvarea unui task a fost confirmată.",
+  TASK_DEADLINE_UPDATED: "Termenul taskului tău a fost actualizat.",
   TASK_DEADLINE_OVERDUE: "Un task atribuit ție are termenul depășit.",
   TASK_REASSIGNED: "Ți-a fost reatribuit un task.",
   TASK_REOPENED: "Un task a fost redeschis și necesită atenție.",

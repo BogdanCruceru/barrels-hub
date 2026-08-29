@@ -3,10 +3,12 @@ import {
   ApiError,
   cancelAttachment,
   createRequest,
+  decideTaskResumePlan,
   decideRequestReview,
   finalizeAttachment,
   getAttachmentDownload,
   getManagerNotificationSummary,
+  getTaskResumePlan,
   getTaskSourceReportAttachmentDownload,
   getTaskSummary,
   initiateRequestAttachment,
@@ -499,5 +501,76 @@ describe("task attachment write API", () => {
     expect(options.method).toBe("POST");
     expect(JSON.parse(String(options.body))).toEqual(input);
     expect(new Headers(options.headers).get("Authorization")).toBe("Bearer test-token");
+  });
+});
+
+describe("resume-plan API", () => {
+  it("uses the dedicated read and decision routes with the exact body", async () => {
+    const taskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
+    const notificationId = "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec";
+    const assigneeId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106";
+    const expectedTaskUpdatedAt = "2026-08-29T10:00:00.000Z";
+    const dueAt = "2026-09-01T10:00:00.000Z";
+    const task = {
+      assigneeId,
+      assigneeName: "Executant",
+      code: "BT-001",
+      createdAt: expectedTaskUpdatedAt,
+      description: "Test",
+      dueAt,
+      id: taskId,
+      locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+      sourceRequestCode: "BH-001",
+      sourceRequestId: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
+      status: "IN_PROGRESS",
+      title: "Task",
+      updatedAt: expectedTaskUpdatedAt,
+    } as const;
+    const resumePlan = {
+      canDecide: true,
+      resumeNotificationId: notificationId,
+      snapshot: {
+        assigneeId,
+        assigneeName: "Executant",
+        dueAt,
+        resumedAt: expectedTaskUpdatedAt,
+        taskUpdatedAt: expectedTaskUpdatedAt,
+      },
+      state: "AWAITING",
+    } as const;
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify(resumePlan), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ resumePlan: { ...resumePlan, state: "CONFIRMED" }, task }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await getTaskResumePlan("test-token", taskId);
+    const input = {
+      assigneeId,
+      dueAt,
+      expectedTaskUpdatedAt,
+      resumeNotificationId: notificationId,
+    };
+    await decideTaskResumePlan("test-token", taskId, input);
+
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      `http://localhost:3000/api/v1/requests/tasks/${taskId}/resume-plan`,
+    );
+    expect(fetchMock.mock.calls[1]?.[0]).toBe(
+      `http://localhost:3000/api/v1/requests/tasks/${taskId}/resume-plan/decision`,
+    );
+    const options = fetchMock.mock.calls[1]?.[1] as RequestInit;
+    expect(options.method).toBe("POST");
+    expect(JSON.parse(String(options.body))).toEqual(input);
   });
 });

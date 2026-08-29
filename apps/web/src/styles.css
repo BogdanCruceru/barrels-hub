@@ -1029,6 +1029,8 @@ textarea:focus {
   max-width: 560px;
 }
 .notification-body .manager-decision {
+  display: grid;
+  gap: 4px;
   margin-top: 12px;
   border-radius: 10px;
   padding: 10px 12px;
@@ -1239,6 +1241,10 @@ textarea:focus {
 }
 
 @media (max-width: 560px) {
+  .resume-plan-actions > .primary {
+    width: 100%;
+  }
+
   .login-shell {
     padding: 16px;
   }

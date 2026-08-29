@@ -1,6 +1,9 @@
 import type {
+  AuthPrincipal,
   DirectoryUserDto,
   TaskDto,
+  TaskResumePlanDecisionResultDto,
+  TaskResumePlanDto,
   TaskStatus,
   TaskTransitionInput,
 } from "@barrels/contracts";
@@ -8,6 +11,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   adminCloseTask,
+  ApiError,
+  decideTaskResumePlan,
+  getTaskResumePlan,
   listAssignableUsers,
   listTasks,
   reassignTask,
@@ -64,10 +70,43 @@ function localDateInputValue(date: Date): string {
 }
 
 function toDueAtIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
+  const dueAt = toDateTimeIso(dateValue, hourValue, minuteValue);
+  return dueAt && Date.parse(dueAt) > Date.now() ? dueAt : undefined;
+}
+
+function toDateTimeIso(
+  dateValue: string,
+  hourValue: string,
+  minuteValue: string,
+): string | undefined {
   if (!dateValue || !hourValue || !minuteValue) return undefined;
   const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
-  if (Number.isNaN(date.getTime()) || date.getTime() <= Date.now()) return undefined;
+  if (Number.isNaN(date.getTime())) return undefined;
   return date.toISOString();
+}
+
+function sameInstant(left: string | undefined, right: string | undefined): boolean {
+  return Boolean(left && right && Date.parse(left) === Date.parse(right));
+}
+
+function canReadResumePlan(principal: AuthPrincipal | null | undefined, task: TaskDto): boolean {
+  return Boolean(
+    principal?.locationIds.includes(task.locationId) &&
+      principal.roles.some((role) =>
+        ["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER"].includes(
+          role,
+        ),
+      ),
+  );
+}
+
+function resumePlanCacheKey(task: Pick<TaskDto, "id" | "updatedAt">): string {
+  return `${task.id}:${task.updatedAt}`;
+}
+
+interface ResumePlanLoadError {
+  cacheKey: string;
+  message: string;
 }
 
 interface TaskActionsProps {
@@ -386,6 +425,210 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   );
 }
 
+function ResumePlanActions({
+  onDecided,
+  onStale,
+  plan,
+  task,
+  token,
+}: {
+  onDecided(result: TaskResumePlanDecisionResultDto): void;
+  onStale(): Promise<void>;
+  plan: TaskResumePlanDto;
+  task: TaskDto;
+  token: string;
+}): React.JSX.Element | null {
+  const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
+  const [assigneeId, setAssigneeId] = useState("");
+  const [dueDate, setDueDate] = useState("");
+  const [dueHour, setDueHour] = useState("");
+  const [dueMinute, setDueMinute] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const snapshot = plan.snapshot;
+  const resumeNotificationId = plan.resumeNotificationId;
+
+  useEffect(() => {
+    if (plan.state !== "AWAITING" || !snapshot || !resumeNotificationId) return;
+    const date = new Date(snapshot.dueAt);
+    setAssigneeId(snapshot.assigneeId);
+    setDueDate(localDateInputValue(date));
+    setDueHour(String(date.getHours()).padStart(2, "0"));
+    setDueMinute(String(date.getMinutes()).padStart(2, "0"));
+  }, [plan.state, resumeNotificationId, snapshot]);
+
+  useEffect(() => {
+    if (plan.state !== "AWAITING" || !snapshot || !resumeNotificationId) return;
+    let active = true;
+    setAssignees([]);
+    void listAssignableUsers(token, task.locationId)
+      .then((users) => {
+        if (active) setAssignees(users);
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setError(
+            caught instanceof Error
+              ? caught.message
+              : "Lista executanților nu a putut fi încărcată.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [plan.state, resumeNotificationId, snapshot, task.locationId, token]);
+
+  if (plan.state === "NONE") return null;
+  if (plan.state === "SUPERSEDED") {
+    return (
+      <div className="task-actions resume-plan-state">
+        <h3>Plan de reluare</h3>
+        <p className="muted">Planul anterior de reluare nu mai este curent sau acționabil.</p>
+        {error ? <p className="error">{error}</p> : null}
+      </div>
+    );
+  }
+  if (plan.state === "CONFIRMED" || plan.state === "MODIFIED") {
+    const decision = plan.decision;
+    return (
+      <div className="task-actions resume-plan-state">
+        <h3>{plan.state === "CONFIRMED" ? "Plan confirmat" : "Plan modificat"}</h3>
+        {decision ? (
+          <>
+            <p>
+              {decision.decidedByName} · {new Date(decision.decidedAt).toLocaleString("ro-RO")}
+            </p>
+            <p>Executant: {decision.resultingAssigneeName}</p>
+            <p>Termen: {new Date(decision.resultingDueAt).toLocaleString("ro-RO")}</p>
+          </>
+        ) : null}
+      </div>
+    );
+  }
+  if (!snapshot) return null;
+  const expectedTaskUpdatedAt = snapshot.taskUpdatedAt;
+  if (!plan.canDecide) {
+    return (
+      <div className="task-actions resume-plan-state">
+        <h3>Plan de reluare</h3>
+        <p className="muted">Planul așteaptă decizia unui Executive sau Division Manager.</p>
+        <p>Executant: {snapshot.assigneeName}</p>
+        <p>Termen: {new Date(snapshot.dueAt).toLocaleString("ro-RO")}</p>
+      </div>
+    );
+  }
+
+  const candidateDueAt = toDateTimeIso(dueDate, dueHour, dueMinute);
+  const validDueAt =
+    candidateDueAt && Date.parse(candidateDueAt) > Date.now() ? candidateDueAt : undefined;
+  const dirty =
+    assigneeId !== snapshot.assigneeId || !sameInstant(candidateDueAt, snapshot.dueAt);
+  const exactMinute = String(new Date(snapshot.dueAt).getMinutes()).padStart(2, "0");
+  const minuteOptions = deadlineMinutes.includes(exactMinute)
+    ? deadlineMinutes
+    : [...deadlineMinutes, exactMinute].sort((left, right) => Number(left) - Number(right));
+  const currentAssigneeMissing = !assignees.some((assignee) => assignee.id === snapshot.assigneeId);
+
+  async function submit(): Promise<void> {
+    if (
+      pendingRef.current ||
+      !assigneeId ||
+      !validDueAt ||
+      !resumeNotificationId
+    ) {
+      return;
+    }
+    pendingRef.current = true;
+    setPending(true);
+    setError("");
+    try {
+      onDecided(
+        await decideTaskResumePlan(token, task.id, {
+          assigneeId,
+          dueAt: validDueAt,
+          expectedTaskUpdatedAt,
+          resumeNotificationId,
+        }),
+      );
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) {
+        setError("Planul s-a modificat între timp. Datele au fost reîncărcate.");
+        await onStale();
+      } else {
+        setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
+      }
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="task-actions resume-plan-actions">
+      <h3>Decizie asupra planului de reluare</h3>
+      <p className="muted">
+        Confirmă planul executantului sau actualizează executantul și termenul.
+      </p>
+      <label>
+        Executant
+        <select onChange={(event) => setAssigneeId(event.target.value)} value={assigneeId}>
+          {currentAssigneeMissing ? (
+            <option value={snapshot.assigneeId}>{snapshot.assigneeName} (inactiv)</option>
+          ) : null}
+          {assignees.map((assignee) => (
+            <option key={assignee.id} value={assignee.id}>
+              {assignee.displayName}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Data termenului
+        <input
+          min={localDateInputValue(new Date())}
+          onChange={(event) => setDueDate(event.target.value)}
+          type="date"
+          value={dueDate}
+        />
+      </label>
+      <label>
+        Ora
+        <select onChange={(event) => setDueHour(event.target.value)} value={dueHour}>
+          {deadlineHours.map((hour) => (
+            <option key={hour} value={hour}>
+              {hour}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label>
+        Minute
+        <select onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
+          {minuteOptions.map((minute) => (
+            <option key={minute} value={minute}>
+              {minute}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!validDueAt ? (
+        <p className="error">Termenul trebuie să fie în viitor înainte de confirmare.</p>
+      ) : null}
+      <button
+        className="primary compact"
+        disabled={pending || !assigneeId || !validDueAt}
+        onClick={() => void submit()}
+        type="button"
+      >
+        {dirty ? "Salvează modificările" : "Confirmă planul"}
+      </button>
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
 function AdminCloseActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
   const [closureReason, setClosureReason] = useState("");
   const [error, setError] = useState("");
@@ -442,7 +685,10 @@ export function TasksPage(): React.JSX.Element {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
+  const [resumePlans, setResumePlans] = useState<Record<string, TaskResumePlanDto>>({});
+  const [resumePlanError, setResumePlanError] = useState<ResumePlanLoadError>();
   const focusedTaskId = searchParams.get("taskId");
+  const focusedTask = items.find((task) => task.id === focusedTaskId);
 
   useEffect(() => {
     const intervalId = window.setInterval(() => setCurrentTime(Date.now()), 15_000);
@@ -475,6 +721,38 @@ export function TasksPage(): React.JSX.Element {
   }, [auth.principal, auth.token]);
 
   useEffect(() => {
+    if (
+      !auth.token ||
+      !focusedTask ||
+      !canReadResumePlan(auth.principal, focusedTask)
+    ) {
+      setResumePlanError(undefined);
+      return;
+    }
+    let active = true;
+    const cacheKey = resumePlanCacheKey(focusedTask);
+    setResumePlanError(undefined);
+    void getTaskResumePlan(auth.token, focusedTask.id)
+      .then((plan) => {
+        if (active) setResumePlans((current) => ({ ...current, [cacheKey]: plan }));
+      })
+      .catch((caught: unknown) => {
+        if (active) {
+          setResumePlanError({
+            cacheKey,
+            message:
+              caught instanceof Error
+                ? caught.message
+                : "Planul de reluare nu a putut fi încărcat.",
+          });
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.principal, auth.token, focusedTask]);
+
+  useEffect(() => {
     if (loading || !focusedTaskId) return;
     const taskCard = document.getElementById(`task-${focusedTaskId}`);
     if (!taskCard) return;
@@ -491,6 +769,26 @@ export function TasksPage(): React.JSX.Element {
       next.delete(updated.id);
       return next;
     });
+  }
+
+  function recordResumePlanDecision(result: TaskResumePlanDecisionResultDto): void {
+    updateTask(result.task);
+    setResumePlans((current) => ({
+      ...current,
+      [resumePlanCacheKey(result.task)]: result.resumePlan,
+    }));
+    window.dispatchEvent(new Event("barrels:tasks-changed"));
+    window.dispatchEvent(new Event("barrels:notifications-changed"));
+  }
+
+  async function refreshTaskAndResumePlan(taskId: string): Promise<void> {
+    if (!auth.token) return;
+    const tasks = await listTasks(auth.token);
+    setItems(tasks);
+    const task = tasks.find((candidate) => candidate.id === taskId);
+    if (!task || !canReadResumePlan(auth.principal, task)) return;
+    const plan = await getTaskResumePlan(auth.token, taskId);
+    setResumePlans((current) => ({ ...current, [resumePlanCacheKey(task)]: plan }));
   }
 
   function openTask(taskId: string): void {
@@ -527,6 +825,18 @@ export function TasksPage(): React.JSX.Element {
           const canReassign =
             canManageAssignment && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED";
           const canAdminClose = canManageAssignment && task.status === "BLOCKED";
+          const readsResumePlan = canReadResumePlan(auth.principal, task);
+          const cacheKey = resumePlanCacheKey(task);
+          const resumePlan = resumePlans[cacheKey];
+          const resumePlanErrorMessage =
+            resumePlanError?.cacheKey === cacheKey ? resumePlanError.message : "";
+          const resumePlanLoading = readsResumePlan && !resumePlan && !resumePlanErrorMessage;
+          const resumePlanAwaitingDecision = resumePlan?.state === "AWAITING";
+          const resumePlanMustBeResolved = readsResumePlan && task.status === "IN_PROGRESS";
+          const canShowOrdinaryReassignment =
+            canReassign &&
+            (!resumePlanMustBeResolved ||
+              (Boolean(resumePlan) && !resumePlanAwaitingDecision));
           return (
             <article
               className={`request-card task-card ${taskCardStatusClasses[task.status] ?? ""} ${
@@ -656,7 +966,26 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {isOpen && canReassign && auth.token ? (
+              {isOpen && readsResumePlan && resumePlanLoading ? (
+                <div className="task-actions">
+                  <p className="muted">Se încarcă planul de reluare…</p>
+                </div>
+              ) : null}
+              {isOpen && readsResumePlan && resumePlanErrorMessage && !resumePlanLoading ? (
+                <div className="task-actions">
+                  <p className="error">{resumePlanErrorMessage}</p>
+                </div>
+              ) : null}
+              {isOpen && readsResumePlan && resumePlan && auth.token ? (
+                <ResumePlanActions
+                  onDecided={recordResumePlanDecision}
+                  onStale={() => refreshTaskAndResumePlan(task.id)}
+                  plan={resumePlan}
+                  task={task}
+                  token={auth.token}
+                />
+              ) : null}
+              {isOpen && canShowOrdinaryReassignment && auth.token ? (
                 <ReassignmentActions onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
               {isOpen && canAdminClose && auth.token ? (

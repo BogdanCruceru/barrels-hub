@@ -94,6 +94,10 @@ function resumeInput(
     readAtByUserId: {},
     requestCode: request.code,
     requestId: request.id,
+    resumePlanSnapshot: {
+      assigneeId: task.assigneeId,
+      taskUpdatedAt: resumedAt,
+    },
     resumedById: assigneeId,
     resumedByName: task.assigneeName,
     taskCode: task.code,

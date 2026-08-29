@@ -4,6 +4,8 @@ import type {
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
   TaskDto,
+  TaskResumePlanDecisionResultDto,
+  TaskResumePlanDto,
   TaskSummaryDto,
   WorkRequestDto,
 } from "@barrels/contracts";
@@ -52,6 +54,23 @@ export class WorkRequestsController {
   @Get("task-summary")
   taskSummary(@CurrentPrincipal() principal: AuthPrincipal): Promise<TaskSummaryDto> {
     return this.requests.getTaskSummary(principal);
+  }
+
+  @Get("tasks/:taskId/resume-plan")
+  taskResumePlan(
+    @Param("taskId") taskId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskResumePlanDto> {
+    return this.requests.getTaskResumePlan(taskId, principal);
+  }
+
+  @Post("tasks/:taskId/resume-plan/decision")
+  decideTaskResumePlan(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskResumePlanDecisionResultDto> {
+    return this.requests.decideTaskResumePlan(taskId, input, principal);
   }
 
   @Post("tasks/:taskId/transition")

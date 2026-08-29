@@ -14,12 +14,17 @@ import {
   type TaskDto,
   type TaskAdminClosureInput,
   type TaskReassignmentInput,
+  type TaskResumePlanDecisionDto,
+  type TaskResumePlanDecisionInput,
+  type TaskResumePlanDecisionResultDto,
+  type TaskResumePlanDto,
   type TaskSummaryDto,
   type TaskTransitionInput,
   type TaskVerificationInput,
   taskTransitionSchema,
   taskAdminClosureSchema,
   taskReassignmentSchema,
+  taskResumePlanDecisionSchema,
   taskVerificationSchema,
   type WorkRequestDto,
   type WorkRequestKind,
@@ -41,6 +46,9 @@ import {
   TaskAdminClosureConflictError,
   TaskReassignmentConflictError,
   TaskResumeConflictError,
+  TaskResumePlanAssigneeError,
+  TaskResumePlanConflictError,
+  TaskResumePlanDeadlineError,
   TaskVerificationConflictError,
   WorkRequestReviewConflictError,
   WorkRequestReviewDecisionConflictError,
@@ -89,6 +97,38 @@ function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()
 function timestampAfter(previous: string): string {
   const previousTime = Date.parse(previous);
   return new Date(Math.max(Date.now(), Number.isFinite(previousTime) ? previousTime + 1 : 0)).toISOString();
+}
+
+function sameInstant(left: string | undefined, right: string | undefined): boolean {
+  if (!left || !right) return false;
+  const leftTime = Date.parse(left);
+  const rightTime = Date.parse(right);
+  return Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime === rightTime;
+}
+
+function isUuid(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+  );
+}
+
+function isResumePlanDecision(value: unknown): value is TaskResumePlanDecisionDto {
+  if (!value || typeof value !== "object") return false;
+  const decision = value as Record<string, unknown>;
+  return (
+    (decision.status === "CONFIRMED" || decision.status === "MODIFIED") &&
+    typeof decision.decidedById === "string" &&
+    typeof decision.decidedByName === "string" &&
+    typeof decision.resultingAssigneeId === "string" &&
+    typeof decision.resultingAssigneeName === "string" &&
+    typeof decision.decidedAt === "string" &&
+    typeof decision.resultingDueAt === "string" &&
+    typeof decision.resultingTaskUpdatedAt === "string" &&
+    Number.isFinite(Date.parse(decision.decidedAt)) &&
+    Number.isFinite(Date.parse(decision.resultingDueAt)) &&
+    Number.isFinite(Date.parse(decision.resultingTaskUpdatedAt))
+  );
 }
 
 @Injectable()
@@ -441,6 +481,104 @@ export class WorkRequestsService {
           task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED" && !task.seenAt,
       ).length,
     };
+  }
+
+  async getTaskResumePlan(taskId: string, principal: AuthPrincipal): Promise<TaskResumePlanDto> {
+    const task = await this.repository.findTaskById(taskId);
+    if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
+    if (!this.authorization.canReceiveTaskNotifications(principal, task.locationId)) {
+      throw new ForbiddenException("Nu poți consulta planul de reluare pentru acest task.");
+    }
+    const notification = await this.repository.findLatestTaskResumeNotification(task.id);
+    return this.toTaskResumePlan(
+      task,
+      notification,
+      this.authorization.canApproveAssignment(principal, task.locationId),
+    );
+  }
+
+  async decideTaskResumePlan(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<TaskResumePlanDecisionResultDto> {
+    const parsed = taskResumePlanDecisionSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const input: TaskResumePlanDecisionInput = parsed.data;
+    const task = await this.repository.findTaskById(taskId);
+    if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
+    this.authorization.assertCanApproveAssignment(principal, task.locationId);
+
+    const notification = await this.repository.findLatestTaskResumeNotification(task.id);
+    const currentPlan = this.toTaskResumePlan(task, notification, true);
+    if (
+      currentPlan.state !== "AWAITING" ||
+      currentPlan.resumeNotificationId !== input.resumeNotificationId ||
+      !currentPlan.snapshot ||
+      !sameInstant(currentPlan.snapshot.taskUpdatedAt, input.expectedTaskUpdatedAt)
+    ) {
+      throw new ConflictException({
+        error: "resume_plan_conflict",
+        message: "Planul de reluare a fost modificat între timp. Reîncarcă și încearcă din nou.",
+      });
+    }
+    this.assertFutureDueAt(input.dueAt);
+    const assignee =
+      input.assigneeId === task.assigneeId
+        ? { displayName: task.assigneeName, id: task.assigneeId }
+        : await this.getAssignableUser(input.assigneeId, task.locationId);
+
+    try {
+      const result = await this.repository.decideResumePlan({
+        actorId: principal.userId,
+        actorName: principal.displayName,
+        assigneeId: assignee.id,
+        assigneeName: assignee.displayName,
+        dueAt: new Date(input.dueAt).toISOString(),
+        expectedTaskUpdatedAt: new Date(input.expectedTaskUpdatedAt).toISOString(),
+        resumeNotificationId: input.resumeNotificationId,
+        taskId,
+      });
+      if (!this.repository.persistent) {
+        await this.audit.record({
+          action: result.auditEvent.action,
+          actorId: result.auditEvent.actorId,
+          metadata: result.auditEvent.metadata,
+          resourceId: result.auditEvent.resourceId,
+          resourceType: result.auditEvent.resourceType,
+        });
+        if (result.outboxEvent) {
+          await this.outbox.append({
+            aggregateId: result.outboxEvent.aggregateId,
+            payload: result.outboxEvent.payload,
+            type: result.outboxEvent.type,
+          });
+        }
+      }
+      return {
+        resumePlan: this.toTaskResumePlan(result.task, result.notification, false),
+        task: result.task,
+      };
+    } catch (error) {
+      if (error instanceof TaskResumePlanDeadlineError) {
+        throw new BadRequestException("Termenul trebuie să fie o dată validă în viitor.");
+      }
+      if (error instanceof TaskResumePlanAssigneeError) {
+        throw new BadRequestException("Responsabilul nu este activ sau nu aparține locației.");
+      }
+      if (error instanceof TaskResumePlanConflictError) {
+        throw new ConflictException({
+          error: "resume_plan_conflict",
+          message: "Planul de reluare a fost modificat între timp. Reîncarcă și încearcă din nou.",
+        });
+      }
+      throw error;
+    }
   }
 
   async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
@@ -1024,6 +1162,10 @@ export class WorkRequestsService {
   ): Promise<ManagerNotificationDto> {
     const readAt = notification.readAtByUserId[userId];
     const task = await this.repository.findTaskById(notification.taskId);
+    const resumePlan =
+      notification.type === "TASK_RESUMED" && task
+        ? this.toTaskResumePlan(task, notification, false)
+        : undefined;
     return {
       assigneeId: task?.assigneeId,
       assigneeName: notification.assigneeName,
@@ -1036,6 +1178,9 @@ export class WorkRequestsService {
       readAt,
       requestCode: notification.requestCode,
       requestId: notification.requestId,
+      resumePlanDecision: notification.resumePlanDecision,
+      resumePlanSnapshot: notification.resumePlanSnapshot,
+      resumePlanState: resumePlan?.state,
       taskCode: notification.taskCode,
       taskId: notification.taskId,
       taskManagerDecision: task?.managerDecision,
@@ -1044,6 +1189,76 @@ export class WorkRequestsService {
       type: notification.type,
       resumedById: notification.resumedById,
       resumedByName: notification.resumedByName,
+    };
+  }
+
+  private toTaskResumePlan(
+    task: TaskDto,
+    notification: ManagerNotificationRecord | undefined,
+    authorizedToDecide: boolean,
+  ): TaskResumePlanDto {
+    if (!notification) return { canDecide: false, state: "NONE" };
+    const storedSnapshot = notification.resumePlanSnapshot;
+    if (
+      notification.type !== "TASK_RESUMED" ||
+      !storedSnapshot ||
+      !isUuid(storedSnapshot.assigneeId) ||
+      typeof storedSnapshot.taskUpdatedAt !== "string" ||
+      !notification.dueAt ||
+      !Number.isFinite(Date.parse(notification.createdAt)) ||
+      !Number.isFinite(Date.parse(notification.dueAt)) ||
+      !Number.isFinite(Date.parse(storedSnapshot.taskUpdatedAt))
+    ) {
+      return {
+        canDecide: false,
+        resumeNotificationId: notification.id,
+        state: "SUPERSEDED",
+      };
+    }
+    const snapshot = {
+      assigneeId: storedSnapshot.assigneeId,
+      assigneeName: notification.assigneeName,
+      dueAt: new Date(notification.dueAt).toISOString(),
+      resumedAt: new Date(notification.createdAt).toISOString(),
+      taskUpdatedAt: new Date(storedSnapshot.taskUpdatedAt).toISOString(),
+    };
+    const decision = isResumePlanDecision(notification.resumePlanDecision)
+      ? notification.resumePlanDecision
+      : undefined;
+    if (notification.resumePlanDecision && !decision) {
+      return {
+        canDecide: false,
+        resumeNotificationId: notification.id,
+        snapshot,
+        state: "SUPERSEDED",
+      };
+    }
+    if (decision) {
+      const expectedStatus =
+        decision.resultingAssigneeId === snapshot.assigneeId ? "IN_PROGRESS" : "ASSIGNED";
+      const current =
+        task.status === expectedStatus &&
+        task.assigneeId === decision.resultingAssigneeId &&
+        sameInstant(task.dueAt, decision.resultingDueAt) &&
+        sameInstant(task.updatedAt, decision.resultingTaskUpdatedAt);
+      return {
+        canDecide: false,
+        decision,
+        resumeNotificationId: notification.id,
+        snapshot,
+        state: current ? decision.status : "SUPERSEDED",
+      };
+    }
+    const awaiting =
+      task.status === "IN_PROGRESS" &&
+      task.assigneeId === snapshot.assigneeId &&
+      sameInstant(task.dueAt, snapshot.dueAt) &&
+      sameInstant(task.updatedAt, snapshot.taskUpdatedAt);
+    return {
+      canDecide: awaiting && authorizedToDecide,
+      resumeNotificationId: notification.id,
+      snapshot,
+      state: awaiting ? "AWAITING" : "SUPERSEDED",
     };
   }
 
@@ -1098,6 +1313,10 @@ export class WorkRequestsService {
       readAtByUserId: {},
       requestCode: request.code,
       requestId: request.id,
+      resumePlanSnapshot: {
+        assigneeId: task.assigneeId,
+        taskUpdatedAt: resumedAt,
+      },
       resumedById: principal.userId,
       resumedByName: principal.displayName,
       taskCode: task.code,
@@ -1164,7 +1383,11 @@ export class WorkRequestsService {
     const latestByTaskId = new Map<string, ManagerNotificationRecord>();
     for (const notification of notifications) {
       const current = latestByTaskId.get(notification.taskId);
-      if (!current || notification.createdAt > current.createdAt) {
+      if (
+        !current ||
+        notification.createdAt > current.createdAt ||
+        (notification.createdAt === current.createdAt && notification.id > current.id)
+      ) {
         latestByTaskId.set(notification.taskId, notification);
       }
     }

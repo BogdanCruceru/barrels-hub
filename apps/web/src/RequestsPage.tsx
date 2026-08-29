@@ -229,6 +229,14 @@ function ManagerNotificationItem({
   principal: AuthPrincipal;
   token: string;
 }): React.JSX.Element {
+  const canReviewResumePlan = Boolean(
+    notification.type === "TASK_RESUMED" &&
+      notification.resumePlanState === "AWAITING" &&
+      principal.locationIds.includes(notification.locationId) &&
+      principal.roles.some(
+        (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
+      ),
+  );
   return (
     <article
       className={`notification-card inbox-item ${notification.read ? "read" : "unread attention"} ${
@@ -274,10 +282,42 @@ function ManagerNotificationItem({
         </div>
         <h3>{notification.title}</h3>
         <p>{notification.message}</p>
-        {notification.type === "TASK_RESUMED" && notification.dueAt ? (
+        {notification.type === "TASK_RESUMED" &&
+        notification.dueAt &&
+        notification.resumePlanState !== "CONFIRMED" &&
+        notification.resumePlanState !== "MODIFIED" ? (
           <p>
             <strong>Noul termen:</strong> {new Date(notification.dueAt).toLocaleString("ro-RO")}
           </p>
+        ) : null}
+        {notification.type === "TASK_RESUMED" &&
+        notification.resumePlanState === "AWAITING" ? (
+          <p className="manager-decision">Așteaptă confirmarea planului</p>
+        ) : null}
+        {notification.type === "TASK_RESUMED" &&
+        (notification.resumePlanState === "CONFIRMED" ||
+          notification.resumePlanState === "MODIFIED") &&
+        notification.resumePlanDecision ? (
+          <div className="manager-decision">
+            <strong>
+              {notification.resumePlanState === "CONFIRMED"
+                ? "Plan confirmat"
+                : "Plan modificat"}
+            </strong>
+            <span>
+              {notification.resumePlanDecision.decidedByName} ·{" "}
+              {new Date(notification.resumePlanDecision.decidedAt).toLocaleString("ro-RO")}
+            </span>
+            <span>Executant: {notification.resumePlanDecision.resultingAssigneeName}</span>
+            <span>
+              Termen:{" "}
+              {new Date(notification.resumePlanDecision.resultingDueAt).toLocaleString("ro-RO")}
+            </span>
+          </div>
+        ) : null}
+        {notification.type === "TASK_RESUMED" &&
+        (notification.resumePlanState === "SUPERSEDED" || !notification.resumePlanState) ? (
+          <p className="muted">Planul reluării nu mai este curent sau acționabil.</p>
         ) : null}
         {notification.type === "TASK_RESOLVED" &&
         notification.taskStatus === "RESOLVED" &&
@@ -305,7 +345,7 @@ function ManagerNotificationItem({
               onClick={() => onOpen(notification)}
               type="button"
             >
-              Deschide taskul
+              {canReviewResumePlan ? "Revizuiește planul" : "Deschide taskul"}
             </button>
           </div>
         </div>

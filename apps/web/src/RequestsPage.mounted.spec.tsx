@@ -545,6 +545,52 @@ describe("RequestsPage mounted attachment integration", () => {
   });
 
   it.each([
+    ["AWAITING", "Așteaptă confirmarea planului", "Revizuiește planul"],
+    ["CONFIRMED", "Plan confirmat", "Deschide taskul"],
+    ["MODIFIED", "Plan modificat", "Deschide taskul"],
+    ["SUPERSEDED", "Planul reluării nu mai este curent", "Deschide taskul"],
+  ] as const)("renders the TASK_RESUMED %s state independently from read state", async (state, text, button) => {
+    const resumed: ManagerNotificationDto = {
+      ...operationalNotification,
+      dueAt: "2030-08-23T10:07:00.000Z",
+      resumePlanDecision:
+        state === "CONFIRMED" || state === "MODIFIED"
+          ? {
+              decidedAt: "2026-08-29T11:00:00.000Z",
+              decidedById: principal.userId,
+              decidedByName: principal.displayName,
+              resultingAssigneeId: assignee.id,
+              resultingAssigneeName: assignee.displayName,
+              resultingDueAt: "2030-08-24T10:07:00.000Z",
+              resultingTaskUpdatedAt: "2026-08-29T11:00:00.000Z",
+              status: state,
+            }
+          : undefined,
+      resumePlanState: state,
+      type: "TASK_RESUMED",
+    };
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listManagerNotifications.mockResolvedValue([resumed]);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(mounted.container.textContent).toContain(text);
+    expect(mounted.container.textContent).toContain("Necitită");
+    expect(
+      Array.from(mounted.container.querySelectorAll("button")).some(
+        (candidate) => candidate.textContent?.trim() === button,
+      ),
+    ).toBe(true);
+  });
+
+  it.each([
     ["APPROVAL_REQUEST", "APPROVED", "Aprobată"],
     ["APPROVAL_REQUEST", "REJECTED", "Respinsă"],
     ["SUGGESTION", "ACCEPTED", "Acceptată"],

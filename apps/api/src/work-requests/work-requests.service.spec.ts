@@ -1,4 +1,9 @@
-import { type AuthPrincipal, type TaskDto, taskTransitionSchema } from "@barrels/contracts";
+import {
+  type AuthPrincipal,
+  type TaskDto,
+  taskResumePlanDecisionSchema,
+  taskTransitionSchema,
+} from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
@@ -153,6 +158,20 @@ async function createBlockedTask(service: WorkRequestsService, key: string) {
     technical,
   );
   return { request, task: blocked };
+}
+
+async function createAwaitingResumePlan(service: WorkRequestsService, key: string) {
+  const { request, task } = await createBlockedTask(service, key);
+  const resumed = await service.transitionTask(
+    task.id,
+    { action: "RESUME", dueAt: new Date(Date.now() + 172_800_000).toISOString() },
+    technical,
+  );
+  const plan = await service.getTaskResumePlan(task.id, executive);
+  if (!plan.resumeNotificationId || !plan.snapshot) {
+    throw new Error("Planul de reluare de test lipsește.");
+  }
+  return { plan, request, task: resumed };
 }
 
 async function createResolvedTaskForAssignee(
@@ -1584,6 +1603,306 @@ describe("WorkRequestsService", () => {
       newDueAt: deadlineC,
       previousDueAt: deadlineB,
     });
+  });
+
+  it("validates the strict resume-plan decision contract", () => {
+    const valid = {
+      assigneeId: technicalUserId,
+      dueAt: new Date(Date.now() + 86_400_000).toISOString(),
+      expectedTaskUpdatedAt: new Date().toISOString(),
+      resumeNotificationId: crypto.randomUUID(),
+    };
+    expect(taskResumePlanDecisionSchema.safeParse(valid).success).toBe(true);
+    expect(taskResumePlanDecisionSchema.safeParse({ ...valid, assigneeId: "invalid" }).success).toBe(
+      false,
+    );
+    expect(taskResumePlanDecisionSchema.safeParse({ ...valid, dueAt: "2026-09-01T12:00:00" }).success).toBe(
+      false,
+    );
+    expect(taskResumePlanDecisionSchema.safeParse({ ...valid, dueAt: undefined }).success).toBe(false);
+    expect(taskResumePlanDecisionSchema.safeParse({ ...valid, decision: "CONFIRMED" }).success).toBe(
+      false,
+    );
+  });
+
+  it("derives NONE, AWAITING and informational manager authorization", async () => {
+    const { service } = createService();
+    const { task: unrelated } = await createAssignedTask(service, "resume-plan-none");
+    expect(await service.getTaskResumePlan(unrelated.id, executive)).toEqual({
+      canDecide: false,
+      state: "NONE",
+    });
+
+    const { plan, task } = await createAwaitingResumePlan(service, "resume-plan-awaiting");
+    expect(plan).toMatchObject({
+      canDecide: true,
+      snapshot: {
+        assigneeId: task.assigneeId,
+        dueAt: task.dueAt,
+        taskUpdatedAt: task.updatedAt,
+      },
+      state: "AWAITING",
+    });
+    expect(await service.getTaskResumePlan(task.id, locationManager)).toMatchObject({
+      canDecide: false,
+      state: "AWAITING",
+    });
+    await expect(service.getTaskResumePlan(task.id, technical)).rejects.toThrow();
+  });
+
+  it("treats a legacy TASK_RESUMED notification without a CAS snapshot as SUPERSEDED", async () => {
+    const { repository, service } = createService();
+    const { request, task } = await createAwaitingResumePlan(service, "resume-plan-legacy");
+    await repository.saveManagerNotification({
+      assigneeName: task.assigneeName,
+      createdAt: new Date(Date.parse(task.updatedAt) + 1_000).toISOString(),
+      dueAt: task.dueAt,
+      id: crypto.randomUUID(),
+      locationId: task.locationId,
+      message: "Notificare istorică fără snapshot.",
+      readAtByUserId: {},
+      requestCode: request.code,
+      requestId: request.id,
+      taskCode: task.code,
+      taskId: task.id,
+      title: task.title,
+      type: "TASK_RESUMED",
+    });
+    expect(await service.getTaskResumePlan(task.id, executive)).toMatchObject({
+      canDecide: false,
+      state: "SUPERSEDED",
+    });
+  });
+
+  it("treats a malformed resume-plan snapshot as SUPERSEDED", async () => {
+    const { repository, service } = createService();
+    const { request, task } = await createAwaitingResumePlan(service, "resume-plan-malformed");
+    await repository.saveManagerNotification({
+      assigneeName: task.assigneeName,
+      createdAt: new Date(Date.parse(task.updatedAt) + 1_000).toISOString(),
+      dueAt: task.dueAt,
+      id: crypto.randomUUID(),
+      locationId: task.locationId,
+      message: "Notificare cu snapshot invalid.",
+      readAtByUserId: {},
+      requestCode: request.code,
+      requestId: request.id,
+      resumePlanSnapshot: {
+        assigneeId: "not-a-uuid",
+        taskUpdatedAt: task.updatedAt,
+      },
+      taskCode: task.code,
+      taskId: task.id,
+      title: task.title,
+      type: "TASK_RESUMED",
+    });
+
+    expect(await service.getTaskResumePlan(task.id, executive)).toMatchObject({
+      canDecide: false,
+      state: "SUPERSEDED",
+    });
+  });
+
+  it("confirms an unchanged resume plan without task, request, outbox or push state writes", async () => {
+    const { audit, outbox, repository, service } = createService();
+    const { plan, request, task } = await createAwaitingResumePlan(service, "resume-plan-confirm");
+    const currentRequest = await service.get(request.id, executive);
+    const outboxCount = (await outbox.list()).length;
+    const result = await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: task.assigneeId,
+        dueAt: task.dueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      executive,
+    );
+
+    expect(result.task).toMatchObject({ status: "IN_PROGRESS", updatedAt: task.updatedAt });
+    expect(result.resumePlan).toMatchObject({ state: "CONFIRMED" });
+    expect((await service.get(request.id, executive)).updatedAt).toBe(currentRequest.updatedAt);
+    expect((await outbox.list()).length).toBe(outboxCount);
+    expect((await audit.list()).filter((event) => event.action === "task.resume_plan_decided")).toMatchObject([
+      { metadata: { changes: [], decision: "CONFIRMED" } },
+    ]);
+    const stored = await repository.findManagerNotification(plan.resumeNotificationId ?? "");
+    expect(stored?.resumePlanDecision).toMatchObject({ status: "CONFIRMED" });
+    expect(stored?.readAtByUserId[executive.userId]).toBeTruthy();
+    expect(stored?.readAtByUserId[locationManager.userId]).toBeUndefined();
+  });
+
+  it("modifies only the deadline and emits an accurate deadline-update event", async () => {
+    const { audit, outbox, service } = createService();
+    const { plan, request, task } = await createAwaitingResumePlan(service, "resume-plan-deadline");
+    const currentRequest = await service.get(request.id, executive);
+    const newDueAt = new Date(Date.now() + 259_200_000).toISOString();
+    const result = await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: task.assigneeId,
+        dueAt: newDueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      executive,
+    );
+
+    expect(result.task).toMatchObject({
+      assigneeId: task.assigneeId,
+      dueAt: newDueAt,
+      status: "IN_PROGRESS",
+    });
+    expect(result.task.updatedAt).not.toBe(task.updatedAt);
+    expect((await service.get(request.id, executive)).updatedAt).toBe(currentRequest.updatedAt);
+    expect((await audit.list()).filter((event) => event.action === "task.resume_plan_decided")).toMatchObject([
+      { metadata: { changes: ["DUE_AT"], decision: "MODIFIED" } },
+    ]);
+    expect((await outbox.list()).filter((event) => event.type === "task.deadline_updated")).toMatchObject([
+      {
+        payload: {
+          assigneeId: task.assigneeId,
+          dueAt: newDueAt,
+          previousDueAt: task.dueAt,
+          resumeNotificationId: plan.resumeNotificationId,
+          taskUpdatedAt: result.task.updatedAt,
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    ["assignee only", false],
+    ["assignee and deadline", true],
+  ])("modifies %s as one decision with genuine reassignment delivery", async (_label, changeDueAt) => {
+    const { audit, identity, outbox, service } = createService();
+    const replacement = await createAlternateAssignee(identity);
+    const { plan, request, task } = await createAwaitingResumePlan(
+      service,
+      `resume-plan-reassign-${changeDueAt}`,
+    );
+    const desiredDueAt = changeDueAt
+      ? new Date(Date.now() + 345_600_000).toISOString()
+      : task.dueAt;
+    const result = await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: replacement.id,
+        dueAt: desiredDueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      divisionManager,
+    );
+
+    expect(result.task).toMatchObject({
+      assigneeId: replacement.id,
+      assigneeName: replacement.displayName,
+      dueAt: desiredDueAt,
+      status: "ASSIGNED",
+    });
+    expect(result.task).not.toHaveProperty("blockedAt");
+    expect(result.task).not.toHaveProperty("blockReason");
+    expect(result.task).not.toHaveProperty("startedAt");
+    expect((await service.get(request.id, executive)).status).toBe("ASSIGNED");
+    expect((await audit.list()).filter((event) => event.action === "task.resume_plan_decided")).toHaveLength(1);
+    expect((await audit.list()).filter((event) => event.action === "task.reassigned")).toHaveLength(0);
+    expect((await outbox.list()).filter((event) => event.type === "task.reassigned")).toMatchObject([
+      { payload: { newAssigneeId: replacement.id, resumeNotificationId: plan.resumeNotificationId } },
+    ]);
+  });
+
+  it("supersedes a decided plan after a later lifecycle change and rejects stale duplicates", async () => {
+    const { audit, service } = createService();
+    const { plan, task } = await createAwaitingResumePlan(service, "resume-plan-superseded");
+    const input = {
+      assigneeId: task.assigneeId,
+      dueAt: task.dueAt,
+      expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+      resumeNotificationId: plan.resumeNotificationId,
+    };
+    await service.decideTaskResumePlan(task.id, input, executive);
+    await expect(service.decideTaskResumePlan(task.id, input, divisionManager)).rejects.toThrow();
+    await service.transitionTask(
+      task.id,
+      { action: "BLOCK", note: "Un nou blocaj ulterior deciziei." },
+      technical,
+    );
+    expect(await service.getTaskResumePlan(task.id, executive)).toMatchObject({
+      canDecide: false,
+      state: "SUPERSEDED",
+    });
+    expect((await audit.list()).filter((event) => event.action === "task.resume_plan_decided")).toHaveLength(1);
+  });
+
+  it.each(["ASSIGNEE", "DUE_AT"] as const)(
+    "rejects a decision after the current task %s no longer matches the resume snapshot",
+    async (changedField) => {
+      const { audit, repository, service } = createService();
+      const { plan, task } = await createAwaitingResumePlan(
+        service,
+        `resume-plan-stale-${changedField}`,
+      );
+      await repository.saveTask(
+        changedField === "ASSIGNEE"
+          ? { ...task, assigneeId: crypto.randomUUID(), assigneeName: "Alt executant" }
+          : { ...task, dueAt: new Date(Date.now() + 432_000_000).toISOString() },
+      );
+
+      await expect(
+        service.decideTaskResumePlan(
+          task.id,
+          {
+            assigneeId: task.assigneeId,
+            dueAt: task.dueAt,
+            expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+            resumeNotificationId: plan.resumeNotificationId,
+          },
+          executive,
+        ),
+      ).rejects.toThrow();
+      expect(
+        (await audit.list()).filter((event) => event.action === "task.resume_plan_decided"),
+      ).toHaveLength(0);
+    },
+  );
+
+  it("allows one simultaneous manager decision and rejects the duplicate", async () => {
+    const { audit, service } = createService();
+    const { plan, task } = await createAwaitingResumePlan(service, "resume-plan-concurrent");
+    const input = {
+      assigneeId: task.assigneeId,
+      dueAt: task.dueAt,
+      expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+      resumeNotificationId: plan.resumeNotificationId,
+    };
+    const results = await Promise.allSettled([
+      service.decideTaskResumePlan(task.id, input, executive),
+      service.decideTaskResumePlan(task.id, input, divisionManager),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    expect((await audit.list()).filter((event) => event.action === "task.resume_plan_decided")).toHaveLength(1);
+  });
+
+  it("allows informational reads but rejects Location Manager decisions", async () => {
+    const { service } = createService();
+    const { plan, task } = await createAwaitingResumePlan(service, "resume-plan-location-auth");
+    await expect(
+      service.decideTaskResumePlan(
+        task.id,
+        {
+          assigneeId: task.assigneeId,
+          dueAt: task.dueAt,
+          expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+          resumeNotificationId: plan.resumeNotificationId,
+        },
+        locationManager,
+      ),
+    ).rejects.toThrow();
+    await expect(
+      service.getTaskResumePlan(task.id, { ...executive, locationIds: [restaurantNava] }),
+    ).rejects.toThrow();
   });
 
   it("allows an Executive Manager to confirm and close their own resolved task with audit", async () => {

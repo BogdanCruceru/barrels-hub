@@ -21,6 +21,7 @@ const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
 const cases = [
   ["TASK_ASSIGNED", "Ai primit un task nou.", "/tasks"],
   ["TASK_REASSIGNED", "Ți-a fost reatribuit un task.", "/tasks"],
+  ["TASK_DEADLINE_UPDATED", "Termenul taskului tău a fost actualizat.", "/tasks"],
   ["TASK_DEADLINE_OVERDUE", "Un task atribuit ție are termenul depășit.", "/tasks"],
   ["TASK_BLOCKED", "Un task blocat necesită atenția ta.", "/tasks"],
   ["TASK_RESUMED", "Lucrul la un task a fost reluat cu un termen nou.", "/tasks"],
