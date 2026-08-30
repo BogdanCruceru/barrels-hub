@@ -35,6 +35,7 @@ function task(overrides: Partial<TaskDto> = {}): TaskDto {
   return {
     assigneeId: "10000000-0000-4000-8000-000000000001",
     assigneeName: "Test User",
+    blockedReviewAt: null,
     code: "TASK-1",
     createdAt: "2026-08-22T10:00:00.000Z",
     description: "Test task",

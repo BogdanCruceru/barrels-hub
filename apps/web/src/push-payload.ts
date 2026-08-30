@@ -11,6 +11,8 @@ export const taskPushNotificationBodies: Record<TaskPushNotificationType, string
   TASK_ADMIN_CLOSED: "Un task a fost închis administrativ.",
   TASK_ASSIGNED: "Ai primit un task nou.",
   TASK_BLOCKED: "Un task blocat necesită atenția ta.",
+  TASK_BLOCKAGE_REVIEW_SCHEDULED: "Managerul a luat act de blocaj și a programat reverificarea.",
+  TASK_BLOCKAGE_REVIEW_DUE: "Un blocaj necesită reevaluare.",
   TASK_RESUMED: "Lucrul la un task a fost reluat cu un termen nou.",
   TASK_CLOSED: "Rezolvarea unui task a fost confirmată.",
   TASK_DEADLINE_UPDATED: "Termenul taskului tău a fost actualizat.",
@@ -61,9 +63,14 @@ export function parseTaskPushPayload(value: unknown): TaskPushPayload | null {
   if (!isRecord(value)) return null;
   const keys = Object.keys(value).sort().join(",");
   const confirmation = value.type === "TASK_RESUME_PLAN_CONFIRMED";
+  const scheduledReview = value.type === "TASK_BLOCKAGE_REVIEW_SCHEDULED";
   if (
     keys !==
-    (confirmation ? "dueAt,eventId,taskId,type,url,v" : "eventId,taskId,type,url,v")
+    (confirmation
+      ? "dueAt,eventId,taskId,type,url,v"
+      : scheduledReview
+        ? "eventId,reviewAt,taskId,type,url,v"
+        : "eventId,taskId,type,url,v")
   ) {
     return null;
   }
@@ -76,7 +83,9 @@ export function parseTaskPushPayload(value: unknown): TaskPushPayload | null {
     !uuidPattern.test(value.eventId) ||
     !uuidPattern.test(value.taskId) ||
     (confirmation &&
-      (typeof value.dueAt !== "string" || !Number.isFinite(Date.parse(value.dueAt))))
+      (typeof value.dueAt !== "string" || !Number.isFinite(Date.parse(value.dueAt)))) ||
+    (scheduledReview &&
+      (typeof value.reviewAt !== "string" || !Number.isFinite(Date.parse(value.reviewAt))))
   ) {
     return null;
   }
@@ -157,6 +166,8 @@ export function pushNotificationOptions(payload: PushPayload): NotificationOptio
   const taskBody =
     "taskId" in payload && payload.type === "TASK_RESUME_PLAN_CONFIRMED"
       ? `Managerul a confirmat planul de reluare. Termen: ${new Date(payload.dueAt).toLocaleString("ro-RO")}.`
+      : "taskId" in payload && payload.type === "TASK_BLOCKAGE_REVIEW_SCHEDULED"
+        ? `Managerul a luat act de blocaj. Reevaluare programată pentru ${new Date(payload.reviewAt).toLocaleString("ro-RO")}.`
       : "taskId" in payload
         ? taskPushNotificationBodies[payload.type]
         : undefined;

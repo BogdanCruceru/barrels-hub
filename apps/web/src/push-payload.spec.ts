@@ -24,6 +24,7 @@ const cases = [
   ["TASK_DEADLINE_UPDATED", "Termenul taskului tău a fost actualizat.", "/tasks"],
   ["TASK_DEADLINE_OVERDUE", "Un task atribuit ție are termenul depășit.", "/tasks"],
   ["TASK_BLOCKED", "Un task blocat necesită atenția ta.", "/tasks"],
+  ["TASK_BLOCKAGE_REVIEW_DUE", "Un blocaj necesită reevaluare.", "/tasks"],
   ["TASK_RESUMED", "Lucrul la un task a fost reluat cu un termen nou.", "/tasks"],
   ["TASK_RESOLVED", "Un task raportat ca rezolvat așteaptă verificarea.", "/inbox"],
   ["TASK_REOPENED", "Un task a fost redeschis și necesită atenție.", "/tasks"],
@@ -84,6 +85,26 @@ describe("generic task push payload", () => {
       `Managerul a confirmat planul de reluare. Termen: ${new Date(dueAt).toLocaleString("ro-RO")}.`,
     );
     expect(options.body).not.toMatch(/reatribuit/i);
+  });
+
+  it("renders the scheduled blockage review timestamp without exposing internal state", () => {
+    const reviewAt = "2030-08-23T10:07:00.000Z";
+    const candidate = {
+      eventId,
+      reviewAt,
+      taskId,
+      type: "TASK_BLOCKAGE_REVIEW_SCHEDULED",
+      url: `/tasks?taskId=${taskId}`,
+      v: 1,
+    } as const;
+    const parsed = parseTaskPushPayload(candidate);
+    expect(parsed).toEqual(candidate);
+    if (!parsed) throw new Error("Scheduled review payload was not parsed.");
+    expect(taskNotificationOptions(parsed).body).toBe(
+      `Managerul a luat act de blocaj. Reevaluare programată pentru ${new Date(reviewAt).toLocaleString("ro-RO")}.`,
+    );
+    expect(parseTaskPushPayload({ ...candidate, reviewAt: "invalid" })).toBeNull();
+    expect(parseTaskPushPayload({ ...candidate, blockedAt: reviewAt })).toBeNull();
   });
 
   it("ignores malformed, external-route and extended payloads safely", () => {

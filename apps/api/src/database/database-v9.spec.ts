@@ -23,6 +23,7 @@ interface MigrationExecutorForTest {
 interface DatabaseV9Internals {
   applySchemaMigrationV9(executor: MigrationExecutorForTest): Promise<void>;
   runSchemaMigrationV9(): Promise<void>;
+  runSchemaMigrationV10(): Promise<void>;
 }
 
 interface TestEntities {
@@ -81,9 +82,12 @@ function internals(database: DatabaseService): DatabaseV9Internals {
 function suppressV9(database: DatabaseService): () => void {
   const service = internals(database);
   const original = service.runSchemaMigrationV9.bind(database);
+  const originalV10 = service.runSchemaMigrationV10.bind(database);
   service.runSchemaMigrationV9 = async () => undefined;
+  service.runSchemaMigrationV10 = async () => undefined;
   return () => {
     service.runSchemaMigrationV9 = original;
+    service.runSchemaMigrationV10 = originalV10;
   };
 }
 
@@ -239,7 +243,7 @@ describe("DatabaseService schema v9 blockage evidence", () => {
     try {
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
       expect(await columnCount(database)).toBe(2);
       const columns = await database.query<{
         column_name: string;
@@ -284,7 +288,7 @@ describe("DatabaseService schema v9 blockage evidence", () => {
 
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
       const rows = await database.query<AttachmentSemanticRow>(
         `SELECT id, work_request_id, task_id, attachment_role, attachment_purpose,
                 blockage_started_at, caption, status

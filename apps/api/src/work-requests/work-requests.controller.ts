@@ -91,6 +91,15 @@ export class WorkRequestsController {
     return this.requests.reassignTask(taskId, input, principal);
   }
 
+  @Post("tasks/:taskId/blockage-review")
+  scheduleTaskBlockageReview(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    return this.requests.scheduleTaskBlockageReview(taskId, input, principal);
+  }
+
   @Post("tasks/:taskId/admin-close")
   adminCloseTask(
     @Param("taskId") taskId: string,

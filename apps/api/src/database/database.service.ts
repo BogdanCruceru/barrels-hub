@@ -388,6 +388,19 @@ export const SCHEMA_MIGRATION_V9_SQL = `
 export const POSTGRES_SCHEMA_V9_LOCK_SQL =
   "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v9'))";
 
+export const SCHEMA_MIGRATION_V10_SQL = `
+  ALTER TABLE public.tasks
+    ADD COLUMN IF NOT EXISTS blocked_review_at timestamptz NULL;
+
+  CREATE INDEX IF NOT EXISTS tasks_blocked_review_due_idx
+    ON public.tasks (blocked_review_at, id)
+    WHERE blocked_review_at IS NOT NULL
+      AND payload->>'status' = 'BLOCKED';
+`;
+
+export const POSTGRES_SCHEMA_V10_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v10'))";
+
 export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
   ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
@@ -436,6 +449,41 @@ interface SchemaV3InvariantsRow extends QueryResultRow {
   endpoint_primary_key: boolean;
   user_index: boolean;
 }
+
+interface SchemaV10ColumnInvariantsRow extends QueryResultRow {
+  column_default: string | null;
+  data_type: string;
+  is_nullable: string;
+}
+
+interface SchemaV10IndexInvariantsRow extends QueryResultRow {
+  access_method: string;
+  first_key: string | null;
+  index_expression: boolean;
+  index_kind: string;
+  indexed_attribute_count: number;
+  is_exclusion: boolean;
+  is_partial: boolean;
+  is_primary: boolean;
+  is_ready: boolean;
+  is_unique: boolean;
+  is_valid: boolean;
+  key_attribute_count: number;
+  predicate: string | null;
+  second_key: string | null;
+  table_name: string;
+  table_schema: string;
+}
+
+function normalizeSchemaV10Predicate(predicate: string | null | undefined): string {
+  return (predicate ?? "")
+    .toLowerCase()
+    .replace(/::text\b/g, "")
+    .replace(/[\s()]+/g, "");
+}
+
+const SCHEMA_V10_EXPECTED_PREDICATE =
+  "blocked_review_atisnotnullandpayload->>'status'='blocked'";
 
 export interface DatabaseTransaction {
   query<Row extends QueryResultRow = QueryResultRow>(
@@ -494,7 +542,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV7Security();
     await this.runSchemaMigrationV8();
     await this.runSchemaMigrationV9();
-    this.logger.log(`${this.storage} conectat; schema v9 este pregatita.`);
+    await this.runSchemaMigrationV10();
+    this.logger.log(`${this.storage} conectat; schema v10 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -837,6 +886,46 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  private async runSchemaMigrationV10(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V10_LOCK_SQL);
+        await this.applySchemaMigrationV10(this.postgresMigrationExecutor(client));
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV10(executor);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   private postgresMigrationExecutor(client: PoolClient): MigrationExecutor {
     return {
       exec: async (sql) => {
@@ -970,6 +1059,90 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await executor.exec(`
       INSERT INTO schema_migrations (version) VALUES (9)
     `);
+  }
+
+  private async applySchemaMigrationV10(executor: MigrationExecutor): Promise<void> {
+    const applied = await executor.query<ExistsRow>(
+      "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version = 10) AS exists",
+    );
+    const alreadyApplied = Boolean(applied.rows[0]?.exists);
+    if (!alreadyApplied) await executor.exec(SCHEMA_MIGRATION_V10_SQL);
+
+    await this.verifySchemaMigrationV10(executor);
+
+    if (!alreadyApplied) {
+      await executor.exec("INSERT INTO schema_migrations (version) VALUES (10)");
+    }
+  }
+
+  private async verifySchemaMigrationV10(executor: MigrationExecutor): Promise<void> {
+    const columnInvariant = await executor.query<SchemaV10ColumnInvariantsRow>(`
+      SELECT data_type, is_nullable, column_default
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'tasks'
+        AND column_name = 'blocked_review_at'
+    `);
+    const column = columnInvariant.rows[0];
+    const validColumn =
+      columnInvariant.rows.length === 1 &&
+      column?.data_type === "timestamp with time zone" &&
+      column.is_nullable === "YES" &&
+      column.column_default === null;
+    if (!validColumn) throw new Error("Schema migration v10 invariant verification failed.");
+
+    const indexInvariant = await executor.query<SchemaV10IndexInvariantsRow>(`
+      SELECT table_namespace.nspname AS table_schema,
+             table_relation.relname AS table_name,
+             index_relation.relkind AS index_kind,
+             access_method.amname AS access_method,
+             index_info.indisvalid AS is_valid,
+             index_info.indisready AS is_ready,
+             index_info.indisunique AS is_unique,
+             index_info.indisprimary AS is_primary,
+             index_info.indisexclusion AS is_exclusion,
+             index_info.indnkeyatts AS key_attribute_count,
+             index_info.indnatts AS indexed_attribute_count,
+             index_info.indexprs IS NOT NULL AS index_expression,
+             index_info.indpred IS NOT NULL AS is_partial,
+             first_attribute.attname AS first_key,
+             second_attribute.attname AS second_key,
+             pg_get_expr(index_info.indpred, index_info.indrelid) AS predicate
+      FROM pg_index index_info
+      JOIN pg_class index_relation ON index_relation.oid = index_info.indexrelid
+      JOIN pg_class table_relation ON table_relation.oid = index_info.indrelid
+      JOIN pg_namespace table_namespace ON table_namespace.oid = table_relation.relnamespace
+      JOIN pg_am access_method ON access_method.oid = index_relation.relam
+      LEFT JOIN pg_attribute first_attribute
+        ON first_attribute.attrelid = table_relation.oid
+       AND first_attribute.attnum = index_info.indkey[0]
+      LEFT JOIN pg_attribute second_attribute
+        ON second_attribute.attrelid = table_relation.oid
+       AND second_attribute.attnum = index_info.indkey[1]
+      WHERE table_namespace.nspname = 'public'
+        AND table_relation.relname = 'tasks'
+        AND index_relation.relname = 'tasks_blocked_review_due_idx'
+    `);
+    const index = indexInvariant.rows[0];
+    const validIndex =
+      indexInvariant.rows.length === 1 &&
+      index?.table_schema === "public" &&
+      index.table_name === "tasks" &&
+      index.index_kind === "i" &&
+      index.access_method === "btree" &&
+      index.is_valid === true &&
+      index.is_ready === true &&
+      index.is_unique === false &&
+      index.is_primary === false &&
+      index.is_exclusion === false &&
+      Number(index.key_attribute_count) === 2 &&
+      Number(index.indexed_attribute_count) === 2 &&
+      index.index_expression === false &&
+      index.is_partial === true &&
+      index.first_key === "blocked_review_at" &&
+      index.second_key === "id" &&
+      normalizeSchemaV10Predicate(index.predicate) === SCHEMA_V10_EXPECTED_PREDICATE;
+    if (!validIndex) throw new Error("Schema migration v10 invariant verification failed.");
   }
 
   private async constraintExists(

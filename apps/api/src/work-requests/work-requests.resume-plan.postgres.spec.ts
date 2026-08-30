@@ -50,6 +50,7 @@ function blockedEntities(key: string): { request: WorkRequestDto; task: TaskDto 
       assigneeName: "Operator test",
       blockReason: "Aștept o piesă.",
       blockedAt: createdAt,
+      blockedReviewAt: null,
       code: `BT-${key}`,
       createdAt,
       description: "Task sintetic pentru decizia planului.",

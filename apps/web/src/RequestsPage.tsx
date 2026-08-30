@@ -229,6 +229,11 @@ function ManagerNotificationItem({
   principal: AuthPrincipal;
   token: string;
 }): React.JSX.Element {
+  const blockageNotification = [
+    "TASK_BLOCKED",
+    "TASK_BLOCKAGE_REVIEW_SCHEDULED",
+    "TASK_BLOCKAGE_REVIEW_DUE",
+  ].includes(notification.type);
   const canReviewResumePlan = Boolean(
     notification.type === "TASK_RESUMED" &&
       notification.resumePlanState === "AWAITING" &&
@@ -247,7 +252,7 @@ function ManagerNotificationItem({
     >
       <div
         className={`notification-icon ${
-          notification.type === "TASK_BLOCKED"
+          blockageNotification
             ? "blocked"
             : notification.type === "TASK_RESUMED"
               ? "resumed"
@@ -257,7 +262,7 @@ function ManagerNotificationItem({
         }`}
         aria-hidden="true"
       >
-        {notification.type === "TASK_BLOCKED"
+        {blockageNotification
           ? "!"
           : notification.type === "TASK_RESUMED"
             ? "↻"
@@ -269,7 +274,11 @@ function ManagerNotificationItem({
         <div className="request-meta">
           <span>
             {notification.type === "TASK_BLOCKED"
-              ? "Blocaj"
+              ? "Blocaj raportat"
+              : notification.type === "TASK_BLOCKAGE_REVIEW_SCHEDULED"
+                ? "Blocaj în așteptare"
+                : notification.type === "TASK_BLOCKAGE_REVIEW_DUE"
+                  ? "Blocaj necesită reevaluare"
               : notification.type === "TASK_RESUMED"
                 ? "Lucru reluat"
               : notification.type === "TASK_RESOLVED"
@@ -282,6 +291,15 @@ function ManagerNotificationItem({
         </div>
         <h3>{notification.title}</h3>
         <p>{notification.message}</p>
+        {blockageNotification && notification.taskStatus === "BLOCKED" ? (
+          <p className="manager-decision">
+            {notification.blockedReviewAt
+              ? Date.parse(notification.blockedReviewAt) <= Date.now()
+                ? "Necesită reevaluare"
+                : `Reverificare la ${new Date(notification.blockedReviewAt).toLocaleString("ro-RO")}`
+              : "Necesită revizuire"}
+          </p>
+        ) : null}
         {notification.type === "TASK_RESUMED" &&
         notification.dueAt &&
         notification.resumePlanState !== "CONFIRMED" &&

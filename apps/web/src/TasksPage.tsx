@@ -17,6 +17,7 @@ import {
   listAssignableUsers,
   listTasks,
   reassignTask,
+  scheduleTaskBlockageReview,
   transitionTask,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
@@ -48,6 +49,7 @@ const deadlineHours = Array.from({ length: 24 }, (_, hour) => String(hour).padSt
 const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
   String(index * 5).padStart(2, "0"),
 );
+const reviewMinutes = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0"));
 
 function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()): boolean {
   if (
@@ -102,6 +104,18 @@ function canReadResumePlan(principal: AuthPrincipal | null | undefined, task: Ta
 
 function resumePlanCacheKey(task: Pick<TaskDto, "id" | "updatedAt">): string {
   return `${task.id}:${task.updatedAt}`;
+}
+
+function supportsBlockedReview(task: TaskDto): boolean {
+  return Object.hasOwn(task, "blockedReviewAt");
+}
+
+function blockageReviewLabel(task: TaskDto, now: number): string | null {
+  if (task.status !== "BLOCKED" || !supportsBlockedReview(task)) return null;
+  if (!task.blockedReviewAt) return "Necesită revizuire";
+  return Date.parse(task.blockedReviewAt) <= now
+    ? "Necesită reevaluare"
+    : `Reverificare la ${new Date(task.blockedReviewAt).toLocaleString("ro-RO")}`;
 }
 
 interface ResumePlanLoadError {
@@ -677,6 +691,105 @@ function AdminCloseActions({ onUpdated, task, token }: TaskActionsProps): React.
   );
 }
 
+function KeepBlockedActions({
+  onStale,
+  onUpdated,
+  task,
+  token,
+}: TaskActionsProps & { onStale(): Promise<void> }): React.JSX.Element {
+  const [expanded, setExpanded] = useState(false);
+  const [reviewDate, setReviewDate] = useState("");
+  const [reviewHour, setReviewHour] = useState("");
+  const [reviewMinute, setReviewMinute] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    if (!task.blockedReviewAt) return;
+    const current = new Date(task.blockedReviewAt);
+    if (Number.isNaN(current.getTime())) return;
+    setReviewDate(localDateInputValue(current));
+    setReviewHour(String(current.getHours()).padStart(2, "0"));
+    setReviewMinute(String(current.getMinutes()).padStart(2, "0"));
+  }, [task.blockedReviewAt]);
+
+  const reviewAtCandidate = toDueAtIso(reviewDate, reviewHour, reviewMinute);
+  const reviewAt =
+    reviewAtCandidate && Date.parse(reviewAtCandidate) > Date.now()
+      ? reviewAtCandidate
+      : undefined;
+  async function submit(): Promise<void> {
+    if (!reviewAt || !task.blockedAt) return;
+    setError("");
+    setPending(true);
+    try {
+      const updated = await scheduleTaskBlockageReview(token, task.id, {
+        expectedBlockedAt: task.blockedAt,
+        expectedBlockedReviewAt: task.blockedReviewAt,
+        expectedTaskUpdatedAt: task.updatedAt,
+        note: note.trim() || undefined,
+        reviewAt,
+      });
+      onUpdated(updated);
+      setExpanded(false);
+      window.dispatchEvent(new Event("barrels:tasks-changed"));
+      window.dispatchEvent(new Event("barrels:notifications-changed"));
+    } catch (caught) {
+      if (caught instanceof ApiError && caught.status === 409) {
+        setError("Blocajul s-a schimbat între timp. Datele au fost reîncărcate.");
+        await onStale();
+      } else {
+        setError(caught instanceof Error ? caught.message : "Reverificarea nu a putut fi salvată.");
+      }
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <div className="task-actions blockage-review-actions">
+      <button className="secondary compact" onClick={() => setExpanded((value) => !value)} type="button">
+        Menține blocat
+      </button>
+      {expanded ? (
+        <div className="task-blockage-form">
+          <p className="muted">Alege momentul la care managementul va reevalua blocajul.</p>
+          <div className="deadline-grid">
+            <label>
+              Data reverificării
+              <input min={localDateInputValue(new Date())} onChange={(event) => setReviewDate(event.target.value)} required type="date" value={reviewDate} />
+            </label>
+            <label>
+              Ora
+              <select onChange={(event) => setReviewHour(event.target.value)} required value={reviewHour}>
+                <option value="">--</option>
+                {deadlineHours.map((hour) => <option key={hour} value={hour}>{hour}</option>)}
+              </select>
+            </label>
+            <label>
+              Minute
+              <select onChange={(event) => setReviewMinute(event.target.value)} required value={reviewMinute}>
+                <option value="">--</option>
+                {reviewMinutes.map((minute) => <option key={minute} value={minute}>{minute}</option>)}
+              </select>
+            </label>
+          </div>
+          <label>
+            Notă opțională
+            <textarea maxLength={2000} onChange={(event) => setNote(event.target.value)} rows={3} value={note} />
+          </label>
+          {reviewDate && reviewHour && reviewMinute && !reviewAt ? <p className="error">Reverificarea trebuie să fie în viitor.</p> : null}
+          <button className="primary compact" disabled={pending || !reviewAt} onClick={() => void submit()} type="button">
+            Programează reverificarea
+          </button>
+        </div>
+      ) : null}
+      {error ? <p className="error">{error}</p> : null}
+    </div>
+  );
+}
+
 export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -825,6 +938,12 @@ export function TasksPage(): React.JSX.Element {
           const canReassign =
             canManageAssignment && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED";
           const canAdminClose = canManageAssignment && task.status === "BLOCKED";
+          const canKeepBlocked =
+            canManageAssignment &&
+            task.status === "BLOCKED" &&
+            Boolean(task.blockedAt) &&
+            supportsBlockedReview(task);
+          const reviewLabel = blockageReviewLabel(task, currentTime);
           const readsResumePlan = canReadResumePlan(auth.principal, task);
           const cacheKey = resumePlanCacheKey(task);
           const resumePlan = resumePlans[cacheKey];
@@ -863,11 +982,16 @@ export function TasksPage(): React.JSX.Element {
                   <p>{task.description}</p>
                   <p className="decision-note">Responsabil: {task.assigneeName}</p>
                   <p className="decision-note">
-                    Termen:{" "}
+                    {task.status === "BLOCKED" ? "Termen de execuție:" : "Termen:"}{" "}
                     {task.dueAt
                       ? new Date(task.dueAt).toLocaleString("ro-RO")
                       : "Termen nestabilit"}
                   </p>
+                  {reviewLabel ? (
+                    <p className={`decision-note blockage-review-state ${task.blockedReviewAt && Date.parse(task.blockedReviewAt) <= currentTime ? "due" : ""}`}>
+                      <strong>Revizuire blocaj:</strong> {reviewLabel}
+                    </p>
+                  ) : null}
                   {overdue && task.dueAt ? (
                     <div className="overdue-alert" role="alert">
                       <strong>Termen depășit</strong>
@@ -994,6 +1118,14 @@ export function TasksPage(): React.JSX.Element {
               ) : null}
               {isOpen && canAdminClose && auth.token ? (
                 <AdminCloseActions onUpdated={updateTask} task={task} token={auth.token} />
+              ) : null}
+              {isOpen && canKeepBlocked && auth.token ? (
+                <KeepBlockedActions
+                  onStale={() => refreshTaskAndResumePlan(task.id)}
+                  onUpdated={updateTask}
+                  task={task}
+                  token={auth.token}
+                />
               ) : null}
             </article>
           );

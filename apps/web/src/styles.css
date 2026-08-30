@@ -851,6 +851,15 @@ textarea:focus {
   color: #263b31;
   background: #e5e2dc;
 }
+
+.blockage-review-state {
+  border-left: 3px solid var(--warning, #d97706);
+  padding-left: 0.75rem;
+}
+
+.blockage-review-state.due {
+  color: #b42318;
+}
 .task-blockage-action .task-actions {
   margin-top: 12px;
 }

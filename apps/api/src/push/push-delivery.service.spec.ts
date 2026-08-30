@@ -38,6 +38,7 @@ const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const stateTime = "2026-08-17T10:00:00.000Z";
 const databaseNow = "2026-08-17T10:10:00.000Z";
 const dueAt = "2026-08-17T10:05:00.000Z";
+const blockedReviewAt = "2026-08-17T10:15:00.000Z";
 
 const sourceCases: Array<{
   payload: Record<string, unknown>;
@@ -73,6 +74,16 @@ const sourceCases: Array<{
     payload: { blockedAt: stateTime },
     pushType: "TASK_BLOCKED",
     sourceType: "task.block",
+  },
+  {
+    payload: { assigneeId: recipientId, blockedAt: stateTime, blockedReviewAt },
+    pushType: "TASK_BLOCKAGE_REVIEW_SCHEDULED",
+    sourceType: "task.blockage_review_scheduled",
+  },
+  {
+    payload: { blockedAt: stateTime, blockedReviewAt: dueAt },
+    pushType: "TASK_BLOCKAGE_REVIEW_DUE",
+    sourceType: "task.blockage_review_due",
   },
   {
     payload: { dueAt, taskUpdatedAt: stateTime },
@@ -115,6 +126,7 @@ function baseTask(): TaskDto {
   return {
     assigneeId: recipientId,
     assigneeName: "Executant",
+    blockedReviewAt: null,
     code: "BT-001",
     createdAt: "2026-08-17T08:00:00.000Z",
     description: "Test",
@@ -136,8 +148,17 @@ function validContext(type: TaskPushNotificationType): PushDeliveryContext {
   if (!derived) throw new Error(`Cannot derive test payload for ${type}.`);
   const event = derived.payload;
   const task = baseTask();
-  if (type === "TASK_BLOCKED") {
+  if (
+    type === "TASK_BLOCKED" ||
+    type === "TASK_BLOCKAGE_REVIEW_SCHEDULED" ||
+    type === "TASK_BLOCKAGE_REVIEW_DUE"
+  ) {
     task.blockedAt = stateTime;
+    task.blockedReviewAt = type === "TASK_BLOCKED"
+      ? null
+      : type === "TASK_BLOCKAGE_REVIEW_DUE"
+        ? dueAt
+        : blockedReviewAt;
     task.status = "BLOCKED";
   } else if (
     type === "TASK_RESUMED" ||
@@ -366,6 +387,7 @@ function deliveryHarness(
     materializeDeliveries: vi.fn(async () => 0),
     retryDelivery: vi.fn(async () => undefined),
     scanDeadlineSources: vi.fn(async () => 0),
+    scanBlockageReviewSources: vi.fn(async () => 0),
   };
   const sender = {
     assertConfigured: vi.fn(),
@@ -593,6 +615,18 @@ describe("push delivery revalidation", () => {
         },
       ],
       [
+        "TASK_BLOCKAGE_REVIEW_SCHEDULED",
+        (context) => {
+          if (context.task) context.task.task.blockedReviewAt = dueAt;
+        },
+      ],
+      [
+        "TASK_BLOCKAGE_REVIEW_DUE",
+        (context) => {
+          if (context.task) context.task.task.status = "IN_PROGRESS";
+        },
+      ],
+      [
         "TASK_RESUMED",
         (context) => {
           if (!context.task) throw new Error("Missing test task.");
@@ -644,6 +678,45 @@ describe("push delivery revalidation", () => {
       expect(revalidationFailure(context, authorization)).toBe("RESUME_PLAN_STATE_CHANGED");
     },
   );
+
+  it.each(["STATUS", "ASSIGNEE", "BLOCKED_AT", "REVIEW_AT"] as const)(
+    "cancels executor scheduled-review delivery after %s drift",
+    (drift) => {
+      const context = validContext("TASK_BLOCKAGE_REVIEW_SCHEDULED");
+      if (!context.task) throw new Error("Missing test task.");
+      if (drift === "STATUS") context.task.task.status = "IN_PROGRESS";
+      if (drift === "ASSIGNEE") context.task.task.assigneeId = otherUserId;
+      if (drift === "BLOCKED_AT") context.task.task.blockedAt = dueAt;
+      if (drift === "REVIEW_AT") context.task.task.blockedReviewAt = dueAt;
+      expect(revalidationFailure(context, authorization)).toBe(
+        "BLOCKAGE_REVIEW_STATE_CHANGED",
+      );
+    },
+  );
+
+  it.each(["STATUS", "BLOCKED_AT", "REVIEW_AT", "NOT_DUE", "ROLE", "LOCATION"] as const)(
+    "cancels manager due-review delivery after %s drift",
+    (drift) => {
+      const context = validContext("TASK_BLOCKAGE_REVIEW_DUE");
+      if (!context.task || !context.recipient) throw new Error("Missing due-review context.");
+      if (drift === "STATUS") context.task.task.status = "IN_PROGRESS";
+      if (drift === "BLOCKED_AT") context.task.task.blockedAt = dueAt;
+      if (drift === "REVIEW_AT") context.task.task.blockedReviewAt = blockedReviewAt;
+      if (drift === "NOT_DUE") context.databaseNow = stateTime;
+      if (drift === "ROLE") context.recipient.roles = ["LOCATION_MANAGER"];
+      if (drift === "LOCATION") context.recipient.locationIds = [];
+      expect(revalidationFailure(context, authorization)).toBe(
+        "BLOCKAGE_REVIEW_STATE_CHANGED",
+      );
+    },
+  );
+
+  it("cancels due-review delivery for an inactive manager", () => {
+    const context = validContext("TASK_BLOCKAGE_REVIEW_DUE");
+    if (!context.recipient) throw new Error("Missing due-review recipient.");
+    context.recipient.active = false;
+    expect(revalidationFailure(context, authorization)).toBe("RECIPIENT_INACTIVE");
+  });
 
   it("uses database time for overdue and subscription expiration checks", () => {
     const context = validContext("TASK_DEADLINE_OVERDUE");

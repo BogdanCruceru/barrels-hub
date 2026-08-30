@@ -28,6 +28,7 @@ export class PushRecipientResolver {
       source.type === "task.resume_plan_confirmed" ||
       source.type === "task.deadline_updated" ||
       source.type === "task.deadline_overdue" ||
+      source.type === "task.blockage_review_scheduled" ||
       source.type === "task.reopened" ||
       source.type === "task.closed" ||
       source.type === "task.admin_closed"
@@ -57,7 +58,7 @@ export class PushRecipientResolver {
         })
         .map((manager) => manager.id);
     }
-    if (source.type === "task.block") {
+    if (source.type === "task.block" || source.type === "task.blockage_review_due") {
       return managers
         .filter(
           (manager) =>

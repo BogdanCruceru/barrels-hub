@@ -51,6 +51,14 @@ const taskSourceMapping: Partial<
     derivedType: "push.task.blocked",
     notificationType: "TASK_BLOCKED",
   },
+  "task.blockage_review_scheduled": {
+    derivedType: "push.task.blockage_review_scheduled",
+    notificationType: "TASK_BLOCKAGE_REVIEW_SCHEDULED",
+  },
+  "task.blockage_review_due": {
+    derivedType: "push.task.blockage_review_due",
+    notificationType: "TASK_BLOCKAGE_REVIEW_DUE",
+  },
   "task.resume": {
     derivedType: "push.task.resumed",
     notificationType: "TASK_RESUMED",
@@ -139,6 +147,21 @@ function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
     case "task.block": {
       const blockedAt = canonicalIso(source.payload.blockedAt);
       return blockedAt ? { blockedAt, kind: "BLOCKED" } : null;
+    }
+    case "task.blockage_review_scheduled": {
+      const assigneeId = requiredString(source.payload.assigneeId);
+      const blockedAt = canonicalIso(source.payload.blockedAt);
+      const blockedReviewAt = canonicalIso(source.payload.blockedReviewAt);
+      return assigneeId && blockedAt && blockedReviewAt
+        ? { assigneeId, blockedAt, blockedReviewAt, kind: "BLOCKAGE_REVIEW_SCHEDULED" }
+        : null;
+    }
+    case "task.blockage_review_due": {
+      const blockedAt = canonicalIso(source.payload.blockedAt);
+      const blockedReviewAt = canonicalIso(source.payload.blockedReviewAt);
+      return blockedAt && blockedReviewAt
+        ? { blockedAt, blockedReviewAt, kind: "BLOCKAGE_REVIEW_DUE" }
+        : null;
     }
     case "task.resume": {
       const dueAt = canonicalIso(source.payload.dueAt);
@@ -340,6 +363,14 @@ function validExpected(value: unknown): value is PushExpectedState {
       );
     case "BLOCKED":
       return Boolean(canonicalIso(value.blockedAt));
+    case "BLOCKAGE_REVIEW_SCHEDULED":
+      return Boolean(
+        requiredString(value.assigneeId) &&
+          canonicalIso(value.blockedAt) &&
+          canonicalIso(value.blockedReviewAt),
+      );
+    case "BLOCKAGE_REVIEW_DUE":
+      return Boolean(canonicalIso(value.blockedAt) && canonicalIso(value.blockedReviewAt));
     case "RESUMED":
       return Boolean(canonicalIso(value.dueAt) && canonicalIso(value.taskUpdatedAt));
     case "RESOLVED":
@@ -469,6 +500,19 @@ function publicPushPayload(event: DerivedPushEventPayload, eventId: string): Pus
       v: 1,
     };
   }
+  if (type === "TASK_BLOCKAGE_REVIEW_SCHEDULED") {
+    if (event.expected.kind !== "BLOCKAGE_REVIEW_SCHEDULED") {
+      throw new Error("Evenimentul de reverificare nu conține starea așteptată.");
+    }
+    return {
+      eventId,
+      reviewAt: event.expected.blockedReviewAt,
+      taskId: event.taskId,
+      type,
+      url: event.url,
+      v: 1,
+    };
+  }
   return {
     eventId,
     taskId: event.taskId,
@@ -569,11 +613,35 @@ export function revalidationFailure(
       return expected.kind === "BLOCKED" &&
         task.status === "BLOCKED" &&
         sameInstant(task.blockedAt, expected.blockedAt) &&
-        principal &&
-        principal.roles.some((role) => ["EXECUTIVE_MANAGER", "DIVISION_MANAGER"].includes(role)) &&
+        principal?.roles.some((role) =>
+          ["EXECUTIVE_MANAGER", "DIVISION_MANAGER"].includes(role),
+        ) &&
         principal.locationIds.includes(task.locationId)
         ? null
         : "BLOCKED_STATE_CHANGED";
+    }
+    case "TASK_BLOCKAGE_REVIEW_SCHEDULED":
+      return expected.kind === "BLOCKAGE_REVIEW_SCHEDULED" &&
+        task.status === "BLOCKED" &&
+        task.assigneeId === parsed.recipientUserId &&
+        task.assigneeId === expected.assigneeId &&
+        sameInstant(task.blockedAt, expected.blockedAt) &&
+        sameInstant(task.blockedReviewAt ?? undefined, expected.blockedReviewAt)
+        ? null
+        : "BLOCKAGE_REVIEW_STATE_CHANGED";
+    case "TASK_BLOCKAGE_REVIEW_DUE": {
+      const principal = managerPrincipal(context);
+      return expected.kind === "BLOCKAGE_REVIEW_DUE" &&
+        task.status === "BLOCKED" &&
+        sameInstant(task.blockedAt, expected.blockedAt) &&
+        sameInstant(task.blockedReviewAt ?? undefined, expected.blockedReviewAt) &&
+        Date.parse(expected.blockedReviewAt) <= now &&
+        principal?.roles.some((role) =>
+          ["EXECUTIVE_MANAGER", "DIVISION_MANAGER"].includes(role),
+        ) &&
+        principal.locationIds.includes(task.locationId)
+        ? null
+        : "BLOCKAGE_REVIEW_STATE_CHANGED";
     }
     case "TASK_RESUMED": {
       const principal = managerPrincipal(context);
@@ -688,6 +756,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     try {
       const cutover = await this.repository.ensureCutoverMarker();
       await this.repository.scanDeadlineSources(cutover);
+      await this.repository.scanBlockageReviewSources();
       await this.produceLifecycleEvents(cutover);
       await this.materializeDeliveries();
       const claims = await this.repository.claimDeliveries(

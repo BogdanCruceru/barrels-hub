@@ -12,6 +12,7 @@ import {
   type ReviewDecisionInput,
   reviewDecisionSchema,
   type TaskAdminClosureInput,
+  type TaskBlockageReviewInput,
   type TaskDto,
   type TaskReassignmentInput,
   type TaskResumePlanDecisionDto,
@@ -22,6 +23,7 @@ import {
   type TaskTransitionInput,
   type TaskVerificationInput,
   taskAdminClosureSchema,
+  taskBlockageReviewSchema,
   taskReassignmentSchema,
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
@@ -36,14 +38,18 @@ import {
   ForbiddenException,
   Injectable,
   NotFoundException,
+  Optional,
 } from "@nestjs/common";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
 import type { ManagerNotificationRecord } from "./work-requests.repository";
+import { BlockageReviewConfig } from "./blockage-review.config";
 import {
   TaskAdminClosureConflictError,
+  TaskBlockageReviewConflictError,
+  TaskBlockageReviewDeadlineError,
   TaskReassignmentAssigneeError,
   TaskReassignmentConflictError,
   TaskResumeConflictError,
@@ -142,6 +148,7 @@ export class WorkRequestsService {
     private readonly outbox: OutboxService,
     private readonly repository: WorkRequestsRepository,
     private readonly identity: IdentityService,
+    @Optional() private readonly blockageConfig?: BlockageReviewConfig,
   ) {}
 
   async create(
@@ -466,16 +473,27 @@ export class WorkRequestsService {
   }
 
   async getTaskSummary(principal: AuthPrincipal): Promise<TaskSummaryDto> {
-    const ownTasks = (await this.repository.listTasks()).filter(
+    const allTasks = await this.repository.listTasks();
+    const ownTasks = allTasks.filter(
       (task) => task.assigneeId === principal.userId,
     );
     const now = Date.now();
+    const managerBlocked: TaskDto[] = [];
+    for (const task of allTasks) {
+      if (task.status !== "BLOCKED" ||
+        !this.authorization.canReceiveTaskNotifications(principal, task.locationId)) continue;
+      const request = await this.repository.findById(task.sourceRequestId);
+      if (request && this.authorization.canReadRequest(principal, request)) managerBlocked.push(task);
+    }
     return {
       active: ownTasks.filter(
         (task) => task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED",
       ).length,
       assigned: ownTasks.filter((task) => task.status === "ASSIGNED").length,
       blocked: ownTasks.filter((task) => task.status === "BLOCKED").length,
+      blockedActive: managerBlocked.length,
+      blockedNeedsDecision: managerBlocked.filter((task) =>
+        !task.blockedReviewAt || Date.parse(task.blockedReviewAt) <= now).length,
       inProgress: ownTasks.filter((task) => task.status === "IN_PROGRESS").length,
       overdue: ownTasks.filter((task) => isTaskOverdue(task, now)).length,
       unread: ownTasks.filter(
@@ -604,7 +622,10 @@ export class WorkRequestsService {
       adminClosed: unread.filter(
         (notification) => notification.type === "TASK_ADMIN_CLOSED",
       ).length,
-      blocked: unread.filter((notification) => notification.type === "TASK_BLOCKED").length,
+      blocked: unread.filter((notification) =>
+        ["TASK_BLOCKED", "TASK_BLOCKAGE_REVIEW_SCHEDULED", "TASK_BLOCKAGE_REVIEW_DUE"].includes(
+          notification.type,
+        )).length,
       resumed: unread.filter((notification) => notification.type === "TASK_RESUMED").length,
       resolved: unread.filter((notification) => notification.type === "TASK_RESOLVED").length,
       unread: unread.length,
@@ -655,6 +676,9 @@ export class WorkRequestsService {
     if (transition.action === "RESUME") {
       return this.resumeTask(task, transition, principal);
     }
+    if (transition.action === "BLOCK") {
+      return this.blockTask(task, transition, principal);
+    }
     const now = timestampAfter(task.updatedAt);
     if (transition.action === "MARK_SEEN") {
       if (task.seenAt) return task;
@@ -662,7 +686,7 @@ export class WorkRequestsService {
     }
 
     const overdue = isTaskOverdue(task, Date.parse(now));
-    if (overdue && transition.action !== "BLOCK") {
+    if (overdue) {
       throw new ConflictException(
         "Termenul taskului este depășit. Raportează obligatoriu motivul blocajului.",
       );
@@ -673,15 +697,13 @@ export class WorkRequestsService {
     const request = await this.repository.findById(task.sourceRequestId);
     if (request) {
       const requestStatus =
-        transition.action === "BLOCK"
-          ? "WAITING"
-          : transition.action === "RESOLVE"
-            ? "RESOLVED"
-            : transition.action === "START"
-              ? "IN_PROGRESS"
-              : request.status;
+        transition.action === "RESOLVE"
+          ? "RESOLVED"
+          : transition.action === "START"
+            ? "IN_PROGRESS"
+            : request.status;
       await this.repository.update({ ...request, status: requestStatus, updatedAt: now });
-      if (transition.action === "BLOCK" || transition.action === "RESOLVE") {
+      if (transition.action === "RESOLVE") {
         await this.createManagerNotification(saved, request, transition, now);
       }
     }
@@ -697,7 +719,6 @@ export class WorkRequestsService {
       aggregateId: saved.id,
       payload: {
         assigneeId: saved.assigneeId,
-        blockedAt: transition.action === "BLOCK" ? saved.blockedAt : undefined,
         resolvedAt: transition.action === "RESOLVE" ? saved.resolvedAt : undefined,
         status: saved.status,
         taskCode: saved.code,
@@ -825,20 +846,14 @@ export class WorkRequestsService {
     if (!request) throw new NotFoundException("Problema sursă nu a fost găsită.");
 
     const input: TaskAdminClosureInput = parsed.data;
-    const now = timestampAfter(task.updatedAt);
     let saved: TaskDto;
     try {
-      saved = await this.repository.adminCloseTask(
-        {
-          ...task,
-          closedAt: now,
-          closedById: principal.userId,
-          closureReason: input.closureReason,
-          status: "ADMIN_CLOSED",
-          updatedAt: now,
-        },
-        task.updatedAt,
-      );
+      saved = await this.repository.adminCloseTask({
+        actorId: principal.userId,
+        closureReason: input.closureReason,
+        expectedTaskUpdatedAt: task.updatedAt,
+        taskId: task.id,
+      });
     } catch (error) {
       if (error instanceof TaskAdminClosureConflictError) {
         throw new ConflictException(
@@ -847,6 +862,9 @@ export class WorkRequestsService {
       }
       throw error;
     }
+
+    if (this.repository.persistent) return saved;
+    const now = saved.updatedAt;
 
     await this.repository.update({
       ...request,
@@ -1175,6 +1193,7 @@ export class WorkRequestsService {
     return {
       assigneeId: task?.assigneeId,
       assigneeName: notification.assigneeName,
+      blockedReviewAt: task?.status === "BLOCKED" ? task.blockedReviewAt : null,
       createdAt: notification.createdAt,
       dueAt: notification.dueAt,
       id: notification.id,
@@ -1196,6 +1215,70 @@ export class WorkRequestsService {
       resumedById: notification.resumedById,
       resumedByName: notification.resumedByName,
     };
+  }
+
+  async scheduleTaskBlockageReview(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const parsed = taskBlockageReviewSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const input: TaskBlockageReviewInput = parsed.data;
+    const task = await this.repository.findTaskById(taskId);
+    if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
+    this.authorization.assertCanApproveAssignment(principal, task.locationId);
+    if (task.status !== "BLOCKED" || !task.blockedAt) {
+      throw new ConflictException({
+        error: "blockage_review_conflict",
+        message: "Blocajul s-a schimbat între timp. Reîncarcă și încearcă din nou.",
+      });
+    }
+    try {
+      const result = await this.repository.scheduleBlockageReview({
+        actorId: principal.userId,
+        actorName: principal.displayName,
+        expectedBlockedAt: new Date(input.expectedBlockedAt).toISOString(),
+        expectedBlockedReviewAt: input.expectedBlockedReviewAt
+          ? new Date(input.expectedBlockedReviewAt).toISOString()
+          : null,
+        expectedTaskUpdatedAt: new Date(input.expectedTaskUpdatedAt).toISOString(),
+        note: input.note,
+        reviewAt: new Date(input.reviewAt).toISOString(),
+        taskId,
+      });
+      if (!this.repository.persistent) {
+        await this.audit.record({
+          action: result.auditEvent.action,
+          actorId: result.auditEvent.actorId,
+          metadata: result.auditEvent.metadata,
+          resourceId: result.auditEvent.resourceId,
+          resourceType: result.auditEvent.resourceType,
+        });
+        await this.outbox.append({
+          aggregateId: result.outboxEvent.aggregateId,
+          payload: result.outboxEvent.payload,
+          type: result.outboxEvent.type,
+        });
+      }
+      return result.task;
+    } catch (error) {
+      if (error instanceof TaskBlockageReviewDeadlineError) {
+        throw new BadRequestException("Data reverificării trebuie să fie în viitor.");
+      }
+      if (error instanceof TaskBlockageReviewConflictError) {
+        throw new ConflictException({
+          error: "blockage_review_conflict",
+          message: "Blocajul s-a schimbat între timp. Reîncarcă și încearcă din nou.",
+        });
+      }
+      throw error;
+    }
   }
 
   private toTaskResumePlan(
@@ -1282,6 +1365,7 @@ export class WorkRequestsService {
     const newDueAt = new Date(transition.dueAt).toISOString();
     const resumed: TaskDto = {
       ...task,
+      blockedReviewAt: null,
       dueAt: newDueAt,
       seenAt: task.seenAt ?? resumedAt,
       status: "IN_PROGRESS",
@@ -1383,6 +1467,49 @@ export class WorkRequestsService {
     return saved;
   }
 
+  private async blockTask(
+    task: TaskDto,
+    transition: TaskTransitionInput,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const overdue = isTaskOverdue(task);
+    this.assertTaskStatus(
+      task,
+      overdue ? ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"] : ["ACKNOWLEDGED", "IN_PROGRESS"],
+      "Taskul nu poate fi blocat în starea curentă.",
+    );
+    if (!transition.note) throw new BadRequestException("Motivul blocajului este obligatoriu.");
+    try {
+      const result = await this.repository.blockTask({
+        actorId: principal.userId,
+        expectedTaskUpdatedAt: task.updatedAt,
+        initialReviewHours: this.blockageConfig?.initialReviewHours ?? 2,
+        note: transition.note,
+        taskId: task.id,
+      });
+      if (!this.repository.persistent) {
+        await this.audit.record({
+          action: result.auditEvent.action,
+          actorId: result.auditEvent.actorId,
+          metadata: result.auditEvent.metadata,
+          resourceId: result.auditEvent.resourceId,
+          resourceType: result.auditEvent.resourceType,
+        });
+        await this.outbox.append({
+          aggregateId: result.outboxEvent.aggregateId,
+          payload: result.outboxEvent.payload,
+          type: result.outboxEvent.type,
+        });
+      }
+      return result.task;
+    } catch (error) {
+      if (error instanceof TaskVerificationConflictError) {
+        throw new ConflictException("Taskul a fost modificat între timp. Reîncarcă și încearcă din nou.");
+      }
+      throw error;
+    }
+  }
+
   private latestManagerNotificationPerTask(
     notifications: ManagerNotificationRecord[],
   ): ManagerNotificationRecord[] {
@@ -1479,6 +1606,7 @@ export class WorkRequestsService {
     const task: TaskDto = {
       assigneeId: assignee.id,
       assigneeName: assignee.displayName,
+      blockedReviewAt: null,
       code: await this.repository.nextTaskCode(),
       createdAt: now,
       description: request.description,

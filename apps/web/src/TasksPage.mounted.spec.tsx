@@ -35,6 +35,7 @@ const apiMocks = vi.hoisted(() => ({
   listTaskBlockageHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
+  scheduleTaskBlockageReview: vi.fn(),
   transitionTask: vi.fn(),
 }));
 
@@ -51,6 +52,7 @@ vi.mock("./api", async (importOriginal) => ({
   listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
+  scheduleTaskBlockageReview: apiMocks.scheduleTaskBlockageReview,
   transitionTask: apiMocks.transitionTask,
 }));
 
@@ -65,6 +67,7 @@ const principal: AuthPrincipal = {
 const task: TaskDto = {
   assigneeId: principal.userId,
   assigneeName: principal.displayName,
+  blockedReviewAt: null,
   code: "BT-TEST-001",
   createdAt: "2026-08-23T00:00:00.000Z",
   description: "Synthetic task for mounted UI verification.",
@@ -163,6 +166,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.listTasks.mockResolvedValue([task]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
+    apiMocks.scheduleTaskBlockageReview.mockResolvedValue(task);
     apiMocks.transitionTask.mockResolvedValue(task);
     apiMocks.getAttachmentDownload.mockImplementation((_token: string, attachmentId: string) =>
       Promise.resolve({
@@ -959,6 +963,143 @@ describe("TasksPage mounted attachment integration", () => {
       new Date(expectedDueAt).toLocaleString("ro-RO"),
     );
     expect(taskCard(mounted.container).textContent).not.toContain("Termen depășit");
+  });
+
+  it("lets an authorized manager reschedule a blocked review with exact CAS fields", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const blockedTask: TaskDto = {
+      ...task,
+      blockReason: "Aștept piesa de schimb.",
+      blockedAt: "2026-08-23T01:00:00.000Z",
+      blockedReviewAt: new Date("2030-08-24T12:17").toISOString(),
+      status: "BLOCKED",
+    };
+    const updatedTask: TaskDto = {
+      ...blockedTask,
+      blockedReviewAt: new Date("2031-09-25T13:47").toISOString(),
+      updatedAt: "2026-08-23T02:00:00.000Z",
+    };
+    apiMocks.scheduleTaskBlockageReview.mockResolvedValue(updatedTask);
+    const mounted = await mountTasks(manager, [blockedTask]);
+    const openedCard = await openMountedTask(mounted);
+    expect(openedCard.textContent).toContain("Termen de execuție");
+    expect(openedCard.textContent).toContain("Revizuire blocaj");
+
+    await dispatchClick(exactButton(openedCard, "Menține blocat"));
+    await flushReact();
+    const form = openedCard.querySelector(".blockage-review-actions .task-blockage-form");
+    if (!(form instanceof HTMLElement)) throw new Error("Blockage review form is missing.");
+    const dateInput = form.querySelector('input[type="date"]');
+    const selects = form.querySelectorAll("select");
+    const note = form.querySelector("textarea");
+    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Review date is missing.");
+    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
+      throw new Error("Review time is missing.");
+    }
+    if (!(note instanceof HTMLTextAreaElement)) throw new Error("Review note is missing.");
+    expect(dateInput.value).toBe("2030-08-24");
+    expect(selects[0].value).toBe("12");
+    expect(selects[1].value).toBe("17");
+    await changeValue(dateInput, "2031-09-25");
+    await changeValue(selects[0], "13");
+    await changeValue(selects[1], "47");
+    const noteSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
+    noteSetter?.call(note, "Reverificare după livrare.");
+    await dispatchEventInAct(note, new Event("change", { bubbles: true }));
+    await dispatchClick(exactButton(form, "Programează reverificarea"));
+    await flushReact();
+
+    expect(apiMocks.scheduleTaskBlockageReview).toHaveBeenCalledWith("test-token", taskId, {
+      expectedBlockedAt: blockedTask.blockedAt,
+      expectedBlockedReviewAt: blockedTask.blockedReviewAt,
+      expectedTaskUpdatedAt: blockedTask.updatedAt,
+      note: "Reverificare după livrare.",
+      reviewAt: new Date("2031-09-25T13:47").toISOString(),
+    });
+    expect(taskCard(mounted.container).textContent).toContain(
+      new Date(updatedTask.blockedReviewAt ?? "").toLocaleString("ro-RO"),
+    );
+  });
+
+  it.each([
+    [null, "Necesită revizuire"],
+    [new Date(Date.now() - 1_000).toISOString(), "Necesită reevaluare"],
+  ] as const)("shows the current blocked review state %s", async (reviewAt, label) => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const blockedTask: TaskDto = {
+      ...task,
+      blockReason: "Aștept piesa.",
+      blockedAt: "2026-08-23T01:00:00.000Z",
+      blockedReviewAt: reviewAt,
+      status: "BLOCKED",
+    };
+    const mounted = await mountTasks(manager, [blockedTask]);
+    const openedCard = await openMountedTask(mounted);
+    expect(openedCard.textContent).toContain(label);
+    expect(exactButton(openedCard, "Menține blocat")).toBeInstanceOf(HTMLButtonElement);
+  });
+
+  it("shows a 409 stale-state message and refetches the selected task", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const blockedTask: TaskDto = {
+      ...task,
+      blockReason: "Aștept piesa.",
+      blockedAt: "2026-08-23T01:00:00.000Z",
+      blockedReviewAt: new Date("2030-08-24T12:17").toISOString(),
+      status: "BLOCKED",
+    };
+    apiMocks.scheduleTaskBlockageReview.mockRejectedValue(
+      new ApiError("stale blockage review", 409, "blockage_review_conflict"),
+    );
+    const mounted = await mountTasks(manager, [blockedTask]);
+    const openedCard = await openMountedTask(mounted);
+    await dispatchClick(exactButton(openedCard, "Menține blocat"));
+    await flushReact();
+    const form = openedCard.querySelector(".blockage-review-actions .task-blockage-form");
+    if (!(form instanceof HTMLElement)) throw new Error("Blockage review form is missing.");
+    await dispatchClick(exactButton(form, "Programează reverificarea"));
+    await flushReact();
+    await flushReact();
+    expect(openedCard.textContent).toContain(
+      "Blocajul s-a schimbat între timp. Datele au fost reîncărcate.",
+    );
+    expect(apiMocks.listTasks).toHaveBeenCalledTimes(2);
+  });
+
+  it("hides keep-blocked controls for a rolling-deployment legacy TaskDto", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const legacyTask = {
+      ...task,
+      blockReason: "Legacy blockage",
+      blockedAt: "2026-08-23T01:00:00.000Z",
+      status: "BLOCKED",
+    } as Record<string, unknown>;
+    delete legacyTask.blockedReviewAt;
+    const mounted = await mountTasks(manager, [legacyTask as unknown as TaskDto]);
+    const openedCard = await openMountedTask(mounted);
+    expect(
+      Array.from(openedCard.querySelectorAll("button"), (button) => button.textContent?.trim()),
+    ).not.toContain("Menține blocat");
   });
 
   it("rejects a past resume deadline in the UI and guards Confirm from duplicate submission", async () => {

@@ -45,6 +45,7 @@ function blockedEntities(key: string): { request: WorkRequestDto; task: TaskDto 
       assigneeName: "Operator test",
       blockReason: "Aștept o piesă.",
       blockedAt: createdAt,
+      blockedReviewAt: new Date(Date.now() + 7_200_000).toISOString(),
       code: `BT-${key}`,
       createdAt,
       description: "Task sintetic pentru reluare atomică.",
@@ -150,6 +151,7 @@ describe("WorkRequestsRepository atomic RESUME", () => {
     await expect(repository.resumeTask(input)).rejects.toThrow();
 
     expect(await repository.findTaskById(task.id)).toMatchObject({
+      blockedReviewAt: task.blockedReviewAt,
       dueAt: task.dueAt,
       status: "BLOCKED",
       updatedAt: task.updatedAt,
@@ -177,6 +179,7 @@ describe("WorkRequestsRepository atomic RESUME", () => {
     await expect(repository.resumeTask(retry)).rejects.toBeInstanceOf(TaskResumeConflictError);
 
     expect(await repository.findTaskById(task.id)).toMatchObject({
+      blockedReviewAt: null,
       dueAt: first.task.dueAt,
       status: "IN_PROGRESS",
       updatedAt: first.task.updatedAt,

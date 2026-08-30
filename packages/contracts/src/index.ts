@@ -271,6 +271,17 @@ export const taskAdminClosureSchema = z.object({
 });
 export type TaskAdminClosureInput = z.infer<typeof taskAdminClosureSchema>;
 
+export const taskBlockageReviewSchema = z
+  .object({
+    expectedBlockedAt: z.string().datetime({ offset: true }),
+    expectedBlockedReviewAt: z.string().datetime({ offset: true }).nullable(),
+    expectedTaskUpdatedAt: z.string().datetime({ offset: true }),
+    note: z.string().trim().min(1).max(2000).optional(),
+    reviewAt: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export type TaskBlockageReviewInput = z.infer<typeof taskBlockageReviewSchema>;
+
 export const taskVerificationSchema = z
   .object({
     action: z.enum(["CONFIRM_CLOSE", "REOPEN"]),
@@ -382,6 +393,7 @@ export interface TaskDto {
   assigneeName: string;
   blockReason?: string;
   blockedAt?: string;
+  blockedReviewAt: string | null;
   closedAt?: string;
   closedById?: string;
   closureReason?: string;
@@ -419,6 +431,8 @@ export interface TaskSummaryDto {
   active: number;
   assigned: number;
   blocked: number;
+  blockedActive: number;
+  blockedNeedsDecision: number;
   inProgress: number;
   overdue: number;
   unread: number;
@@ -467,6 +481,8 @@ export interface TaskResumePlanDecisionResultDto {
 
 export const managerNotificationTypes = [
   "TASK_BLOCKED",
+  "TASK_BLOCKAGE_REVIEW_SCHEDULED",
+  "TASK_BLOCKAGE_REVIEW_DUE",
   "TASK_RESUMED",
   "TASK_RESOLVED",
   "TASK_ADMIN_CLOSED",
@@ -476,6 +492,7 @@ export type ManagerNotificationType = (typeof managerNotificationTypes)[number];
 export interface ManagerNotificationDto {
   assigneeId?: string;
   assigneeName: string;
+  blockedReviewAt?: string | null;
   createdAt: string;
   dueAt?: string;
   id: string;
@@ -591,6 +608,8 @@ export const taskPushNotificationTypes = [
   "TASK_DEADLINE_UPDATED",
   "TASK_DEADLINE_OVERDUE",
   "TASK_BLOCKED",
+  "TASK_BLOCKAGE_REVIEW_SCHEDULED",
+  "TASK_BLOCKAGE_REVIEW_DUE",
   "TASK_RESUMED",
   "TASK_RESOLVED",
   "TASK_REOPENED",
@@ -611,11 +630,22 @@ export interface TaskResumePlanConfirmedPushPayload extends TaskPushPayloadBase 
   type: "TASK_RESUME_PLAN_CONFIRMED";
 }
 
-export interface TaskLifecyclePushPayload extends TaskPushPayloadBase {
-  type: Exclude<TaskPushNotificationType, "TASK_RESUME_PLAN_CONFIRMED">;
+export interface TaskBlockageReviewScheduledPushPayload extends TaskPushPayloadBase {
+  reviewAt: string;
+  type: "TASK_BLOCKAGE_REVIEW_SCHEDULED";
 }
 
-export type TaskPushPayload = TaskLifecyclePushPayload | TaskResumePlanConfirmedPushPayload;
+export interface TaskLifecyclePushPayload extends TaskPushPayloadBase {
+  type: Exclude<
+    TaskPushNotificationType,
+    "TASK_RESUME_PLAN_CONFIRMED" | "TASK_BLOCKAGE_REVIEW_SCHEDULED"
+  >;
+}
+
+export type TaskPushPayload =
+  | TaskBlockageReviewScheduledPushPayload
+  | TaskLifecyclePushPayload
+  | TaskResumePlanConfirmedPushPayload;
 
 export const requestPushNotificationTypes = [
   "APPROVAL_REQUEST_SUBMITTED",

@@ -32,6 +32,7 @@ export interface OutboxRow extends QueryResultRow {
 }
 
 interface TaskRow extends QueryResultRow {
+  blocked_review_at: Date | string | null;
   due_at: Date | string | null;
   payload: TaskDto;
   updated_at: Date | string;
@@ -44,6 +45,12 @@ interface RequestRow extends QueryResultRow {
 interface DeadlineTaskRow extends TaskRow {
   assignee_id: string;
   id: string;
+}
+
+interface BlockageReviewTaskRow extends TaskRow {
+  assignee_id: string;
+  id: string;
+  source_request_id: string;
 }
 
 interface UserRow extends QueryResultRow {
@@ -82,10 +89,15 @@ function iso(value: Date | string): string {
   return new Date(value).toISOString();
 }
 
+function sameTimestamp(left: string | undefined, right: string): boolean {
+  return Boolean(left && Date.parse(left) === Date.parse(right));
+}
+
 function taskFromRow(row: TaskRow): StoredTaskSnapshot {
   const { dueAt: _ignoredPayloadDueAt, ...payload } = row.payload;
   const dueAt = row.due_at ? iso(row.due_at) : undefined;
-  const task: TaskDto = dueAt ? { ...payload, dueAt } : payload;
+  const blockedReviewAt = row.blocked_review_at ? iso(row.blocked_review_at) : null;
+  const task: TaskDto = dueAt ? { ...payload, blockedReviewAt, dueAt } : { ...payload, blockedReviewAt };
   return { dueAt, task, updatedAt: iso(row.updated_at) };
 }
 
@@ -164,7 +176,7 @@ export class PushDeliveryRepository {
 
   async findTask(taskId: string): Promise<StoredTaskSnapshot | null> {
     const result = await this.database.query<TaskRow>(
-      `SELECT payload, due_at, updated_at
+      `SELECT payload, due_at, blocked_review_at, updated_at
        FROM tasks
        WHERE id = $1`,
       [taskId],
@@ -252,7 +264,7 @@ export class PushDeliveryRepository {
 
   async scanDeadlineSources(cutover: PushCutoverMarker): Promise<number> {
     const result = await this.database.query<DeadlineTaskRow>(
-      `SELECT id, assignee_id, payload, due_at, updated_at
+      `SELECT id, assignee_id, payload, due_at, blocked_review_at, updated_at
        FROM tasks
        WHERE due_at IS NOT NULL
          AND due_at >= $1
@@ -279,6 +291,84 @@ export class PushDeliveryRepository {
         ],
       );
       created += inserted.rowCount ?? 0;
+    }
+    return created;
+  }
+
+  async scanBlockageReviewSources(): Promise<number> {
+    const candidates = await this.database.query<BlockageReviewTaskRow>(
+      `SELECT id, source_request_id, assignee_id, payload, due_at, blocked_review_at, updated_at
+       FROM tasks
+       WHERE blocked_review_at IS NOT NULL
+         AND blocked_review_at <= now()
+         AND payload->>'status' = 'BLOCKED'
+       ORDER BY blocked_review_at, id`,
+    );
+    let created = 0;
+    for (const candidate of candidates.rows) {
+      if (!candidate.blocked_review_at) continue;
+      const expectedReviewAt = iso(candidate.blocked_review_at);
+      const expectedBlockedAt = candidate.payload.blockedAt;
+      if (!expectedBlockedAt) continue;
+      created += await this.database.transaction(async (transaction) => {
+        const locked = await transaction.query<BlockageReviewTaskRow>(
+          `SELECT id, source_request_id, assignee_id, payload, due_at, blocked_review_at, updated_at
+           FROM tasks WHERE id = $1 FOR UPDATE`,
+          [candidate.id],
+        );
+        const row = locked.rows[0];
+        if (!row?.blocked_review_at) return 0;
+        const snapshot = taskFromRow(row);
+        const clock = await transaction.query<TimestampRow>("SELECT now() AS value");
+        const databaseNow = iso(clock.rows[0]?.value ?? new Date());
+        if (
+          snapshot.task.status !== "BLOCKED" ||
+          !snapshot.task.blockedAt ||
+          !sameTimestamp(snapshot.task.blockedAt, expectedBlockedAt) ||
+          !sameTimestamp(snapshot.task.blockedReviewAt ?? undefined, expectedReviewAt) ||
+          Date.parse(expectedReviewAt) > Date.parse(databaseNow)
+        ) return 0;
+        const deduplicationKey =
+          `task.blockage_review_due:${row.id}:` +
+          `${new Date(snapshot.task.blockedAt).toISOString()}:${expectedReviewAt}`;
+        const sourceId = randomUUID();
+        const inserted = await transaction.query<{ id: string }>(
+          `INSERT INTO outbox_events
+             (id, aggregate_id, event_type, occurred_at, payload, deduplication_key)
+           VALUES ($1, $2, 'task.blockage_review_due', $3, $4::jsonb, $5)
+           ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL DO NOTHING
+           RETURNING id`,
+          [sourceId, row.id, databaseNow, JSON.stringify({
+            blockedAt: new Date(snapshot.task.blockedAt).toISOString(),
+            blockedReviewAt: expectedReviewAt,
+            taskCode: snapshot.task.code,
+          }), deduplicationKey],
+        );
+        if (!inserted.rows[0]) return 0;
+        const notification = {
+          assigneeName: snapshot.task.assigneeName,
+          blockedReviewAt: expectedReviewAt,
+          createdAt: databaseNow,
+          id: randomUUID(),
+          locationId: snapshot.task.locationId,
+          message: "Blocaj necesită reevaluare",
+          readAtByUserId: {},
+          requestCode: snapshot.task.sourceRequestCode,
+          requestId: snapshot.task.sourceRequestId,
+          taskCode: snapshot.task.code,
+          taskId: snapshot.task.id,
+          title: snapshot.task.title,
+          type: "TASK_BLOCKAGE_REVIEW_DUE",
+        };
+        await transaction.query(
+          `INSERT INTO manager_notifications
+             (id, task_id, location_id, notification_type, payload, created_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+          [notification.id, notification.taskId, notification.locationId,
+            notification.type, JSON.stringify(notification), databaseNow],
+        );
+        return 1;
+      });
     }
     return created;
   }

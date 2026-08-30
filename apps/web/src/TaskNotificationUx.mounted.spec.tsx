@@ -59,6 +59,8 @@ const activeInProgress: TaskSummaryDto = {
   active: 1,
   assigned: 0,
   blocked: 0,
+  blockedActive: 0,
+  blockedNeedsDecision: 0,
   inProgress: 1,
   overdue: 0,
   unread: 0,
@@ -66,6 +68,7 @@ const activeInProgress: TaskSummaryDto = {
 const activeTask: TaskDto = {
   assigneeId: principal.userId,
   assigneeName: principal.displayName,
+  blockedReviewAt: null,
   code: "BT-001",
   createdAt: "2026-08-24T08:00:00.000Z",
   description: "Synthetic active task",

@@ -22,6 +22,8 @@ export class TaskResumeConflictError extends Error {}
 export class TaskResumePlanConflictError extends Error {}
 export class TaskResumePlanDeadlineError extends Error {}
 export class TaskResumePlanAssigneeError extends Error {}
+export class TaskBlockageReviewConflictError extends Error {}
+export class TaskBlockageReviewDeadlineError extends Error {}
 export class WorkRequestReviewConflictError extends Error {}
 export class WorkRequestReviewDecisionConflictError extends Error {}
 
@@ -63,15 +65,49 @@ export interface ReassignTaskPersistenceInput {
   updatedAt: string;
 }
 
+export interface BlockTaskPersistenceInput {
+  actorId: string;
+  expectedTaskUpdatedAt: string;
+  initialReviewHours: number;
+  note: string;
+  taskId: string;
+}
+
+export interface TaskMutationPersistenceResult {
+  auditEvent: AuditEvent;
+  notification: ManagerNotificationRecord;
+  outboxEvent: OutboxEvent;
+  task: TaskDto;
+}
+
+export interface BlockageReviewPersistenceInput {
+  actorId: string;
+  actorName: string;
+  expectedBlockedAt: string;
+  expectedBlockedReviewAt: string | null;
+  expectedTaskUpdatedAt: string;
+  note?: string;
+  reviewAt: string;
+  taskId: string;
+}
+
+export interface AdminCloseTaskPersistenceInput {
+  actorId: string;
+  closureReason: string;
+  expectedTaskUpdatedAt: string;
+  taskId: string;
+}
+
 interface PayloadRow<T> {
   payload: T;
 }
 
 interface TaskRow {
   assignee_id: string;
+  blocked_review_at: Date | string | null;
   due_at: string | null;
   location_id: string;
-  payload: Omit<TaskDto, "dueAt">;
+  payload: Omit<TaskDto, "blockedReviewAt" | "dueAt">;
   source_request_id: string;
 }
 
@@ -81,12 +117,15 @@ function taskFromRow(row: TaskRow): TaskDto {
     assigneeId: row.assignee_id ?? row.payload.assigneeId,
     locationId: row.location_id ?? row.payload.locationId,
     sourceRequestId: row.source_request_id ?? row.payload.sourceRequestId,
+    blockedReviewAt: row.blocked_review_at
+      ? new Date(row.blocked_review_at).toISOString()
+      : null,
   };
   return row.due_at ? { ...task, dueAt: new Date(row.due_at).toISOString() } : task;
 }
 
-function taskPayload(task: TaskDto): Omit<TaskDto, "dueAt"> {
-  const { dueAt: _dueAt, ...payload } = task;
+function taskPayload(task: TaskDto): Omit<TaskDto, "blockedReviewAt" | "dueAt"> {
+  const { blockedReviewAt: _blockedReviewAt, dueAt: _dueAt, ...payload } = task;
   return payload;
 }
 
@@ -95,6 +134,11 @@ function sameInstant(left: string | undefined, right: string | undefined): boole
   const leftTime = Date.parse(left);
   const rightTime = Date.parse(right);
   return Number.isFinite(leftTime) && Number.isFinite(rightTime) && leftTime === rightTime;
+}
+
+function sameNullableInstant(left: string | null | undefined, right: string | null): boolean {
+  if (left == null || right == null) return left == null && right == null;
+  return sameInstant(left, right);
 }
 
 function isUuid(value: unknown): value is string {
@@ -174,6 +218,7 @@ function reassignedTask(
     status: "ASSIGNED",
     title: task.title,
     updatedAt,
+    blockedReviewAt: null,
   };
 }
 
@@ -338,7 +383,7 @@ export class WorkRequestsRepository {
   async findTaskById(id: string): Promise<TaskDto | undefined> {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
-        `SELECT payload, due_at, assignee_id, location_id, source_request_id
+        `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
          FROM tasks WHERE id = $1`,
         [id],
       );
@@ -351,7 +396,7 @@ export class WorkRequestsRepository {
   async listTasks(): Promise<TaskDto[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
-        `SELECT payload, due_at, assignee_id, location_id, source_request_id
+        `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
          FROM tasks ORDER BY created_at DESC`,
       );
       return result.rows.map(taskFromRow);
@@ -363,15 +408,17 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
         `INSERT INTO tasks
-           (id, source_request_id, assignee_id, location_id, due_at, payload, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8)
-         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
+           (id, source_request_id, assignee_id, location_id, due_at, blocked_review_at,
+            payload, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
         [
           task.id,
           task.sourceRequestId,
           task.assigneeId,
           task.locationId,
           task.dueAt ?? null,
+          task.blockedReviewAt,
           JSON.stringify(taskPayload(task)),
           task.createdAt,
           task.updatedAt,
@@ -387,10 +434,16 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
         `UPDATE tasks
-         SET payload = $2::jsonb, due_at = $3, updated_at = $4
+         SET payload = $2::jsonb, due_at = $3, blocked_review_at = $4, updated_at = $5
          WHERE id = $1
-         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
-        [task.id, JSON.stringify(taskPayload(task)), task.dueAt ?? null, task.updatedAt],
+         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+        [
+          task.id,
+          JSON.stringify(taskPayload(task)),
+          task.dueAt ?? null,
+          task.blockedReviewAt,
+          task.updatedAt,
+        ],
       );
       const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
       if (!saved) throw new Error(`Taskul ${task.id} nu exista in PostgreSQL.`);
@@ -398,6 +451,301 @@ export class WorkRequestsRepository {
     }
     this.tasks.set(task.id, structuredClone(task));
     return structuredClone(task);
+  }
+
+  async blockTask(input: BlockTaskPersistenceInput): Promise<TaskMutationPersistenceResult> {
+    const persist = async (
+      current: TaskDto,
+      request: WorkRequestDto,
+      blockedAt: string,
+    ): Promise<TaskMutationPersistenceResult> => {
+      const blockedReviewAt = new Date(
+        Date.parse(blockedAt) + input.initialReviewHours * 60 * 60 * 1_000,
+      ).toISOString();
+      const task: TaskDto = {
+        ...current,
+        blockedAt,
+        blockedReviewAt,
+        blockReason: input.note,
+        seenAt: current.seenAt ?? blockedAt,
+        status: "BLOCKED",
+        updatedAt: blockedAt,
+      };
+      const auditEvent: AuditEvent = {
+        action: "task.block",
+        actorId: input.actorId,
+        id: randomUUID(),
+        metadata: { blockedReviewAt, note: input.note, status: "BLOCKED" },
+        occurredAt: blockedAt,
+        resourceId: task.id,
+        resourceType: "task",
+      };
+      const notification: ManagerNotificationRecord = {
+        assigneeName: task.assigneeName,
+        blockedReviewAt,
+        createdAt: blockedAt,
+        id: randomUUID(),
+        locationId: task.locationId,
+        message: `${task.assigneeName} a raportat un blocaj: ${input.note}`,
+        readAtByUserId: {},
+        requestCode: request.code,
+        requestId: request.id,
+        taskCode: task.code,
+        taskId: task.id,
+        title: task.title,
+        type: "TASK_BLOCKED",
+      };
+      const outboxEvent: OutboxEvent = {
+        aggregateId: task.id,
+        id: randomUUID(),
+        occurredAt: blockedAt,
+        payload: {
+          assigneeId: task.assigneeId,
+          blockedAt,
+          blockedReviewAt,
+          status: task.status,
+          taskCode: task.code,
+          taskUpdatedAt: task.updatedAt,
+        },
+        type: "task.block",
+      };
+      return { auditEvent, notification, outboxEvent, task };
+    };
+
+    if (this.database?.enabled) {
+      return this.database.transaction(async (transaction) => {
+        const taskResult = await transaction.query<TaskRow>(
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+           FROM tasks WHERE id = $1 FOR UPDATE`,
+          [input.taskId],
+        );
+        const current = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
+        if (
+          !current ||
+          current.assigneeId !== input.actorId ||
+          !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||
+          !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"].includes(current.status)
+        ) {
+          throw new TaskVerificationConflictError();
+        }
+        const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
+          "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
+          [current.sourceRequestId],
+        );
+        const request = requestResult.rows[0]?.payload;
+        if (!request || request.assignedTaskId !== current.id) throw new TaskVerificationConflictError();
+        const clock = await transaction.query<{ current_time: Date | string }>(
+          `SELECT GREATEST(
+             clock_timestamp(),
+             $1::timestamptz + interval '1 millisecond',
+             $2::timestamptz + interval '1 millisecond'
+           ) AS current_time`,
+          [current.updatedAt, request.updatedAt],
+        );
+        const blockedAt = new Date(clock.rows[0]?.current_time ?? Date.now()).toISOString();
+        const result = await persist(current, request, blockedAt);
+        const taskUpdate = await transaction.query<TaskRow>(
+          `UPDATE tasks
+           SET payload = $2::jsonb, blocked_review_at = $3, updated_at = $4
+           WHERE id = $1 AND updated_at = $5
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+          [
+            current.id,
+            JSON.stringify(taskPayload(result.task)),
+            result.task.blockedReviewAt,
+            blockedAt,
+            input.expectedTaskUpdatedAt,
+          ],
+        );
+        if (!taskUpdate.rows[0]) throw new TaskVerificationConflictError();
+        const updatedRequest: WorkRequestDto = { ...request, status: "WAITING", updatedAt: blockedAt };
+        const requestUpdate = await transaction.query(
+          `UPDATE work_requests SET payload = $2::jsonb, updated_at = $3
+           WHERE id = $1 AND updated_at = $4 RETURNING id`,
+          [request.id, JSON.stringify(updatedRequest), blockedAt, request.updatedAt],
+        );
+        if (requestUpdate.rows.length !== 1) throw new TaskVerificationConflictError();
+        await transaction.query(
+          `INSERT INTO audit_events
+             (id, actor_id, action, resource_id, resource_type, occurred_at, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+          [result.auditEvent.id, result.auditEvent.actorId, result.auditEvent.action,
+            result.auditEvent.resourceId, result.auditEvent.resourceType,
+            result.auditEvent.occurredAt, JSON.stringify(result.auditEvent.metadata)],
+        );
+        await transaction.query(
+          `INSERT INTO manager_notifications
+             (id, task_id, location_id, notification_type, payload, created_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+          [result.notification.id, result.notification.taskId, result.notification.locationId,
+            result.notification.type, JSON.stringify(result.notification), result.notification.createdAt],
+        );
+        await transaction.query(
+          `INSERT INTO outbox_events (id, aggregate_id, event_type, occurred_at, payload)
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [result.outboxEvent.id, result.outboxEvent.aggregateId, result.outboxEvent.type,
+            result.outboxEvent.occurredAt, JSON.stringify(result.outboxEvent.payload)],
+        );
+        return { ...result, task: taskFromRow(taskUpdate.rows[0]) };
+      });
+    }
+
+    const current = this.tasks.get(input.taskId);
+    const request = current ? this.requests.get(current.sourceRequestId) : undefined;
+    if (
+      !current ||
+      !request ||
+      current.assigneeId !== input.actorId ||
+      current.updatedAt !== input.expectedTaskUpdatedAt ||
+      !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"].includes(current.status)
+    ) {
+      throw new TaskVerificationConflictError();
+    }
+    const blockedAt = new Date(
+      Math.max(Date.now(), Date.parse(current.updatedAt) + 1, Date.parse(request.updatedAt) + 1),
+    ).toISOString();
+    const result = await persist(current, request, blockedAt);
+    this.tasks.set(result.task.id, structuredClone(result.task));
+    this.requests.set(request.id, { ...structuredClone(request), status: "WAITING", updatedAt: blockedAt });
+    this.managerNotifications.set(result.notification.id, structuredClone(result.notification));
+    return structuredClone(result);
+  }
+
+  async scheduleBlockageReview(
+    input: BlockageReviewPersistenceInput,
+  ): Promise<TaskMutationPersistenceResult> {
+    const build = (
+      current: TaskDto,
+      request: WorkRequestDto,
+      updatedAt: string,
+    ): TaskMutationPersistenceResult => {
+      const reviewAt = new Date(input.reviewAt).toISOString();
+      const task: TaskDto = { ...current, blockedReviewAt: reviewAt, updatedAt };
+      const auditEvent: AuditEvent = {
+        action: "task.blockage_review_scheduled",
+        actorId: input.actorId,
+        id: randomUUID(),
+        metadata: {
+          blockageStartedAt: current.blockedAt,
+          newBlockedReviewAt: reviewAt,
+          note: input.note ?? null,
+          previousBlockedReviewAt: current.blockedReviewAt,
+          sourceRequestId: current.sourceRequestId,
+        },
+        occurredAt: updatedAt,
+        resourceId: current.id,
+        resourceType: "task",
+      };
+      const notification: ManagerNotificationRecord = {
+        assigneeName: current.assigneeName,
+        blockedReviewAt: reviewAt,
+        createdAt: updatedAt,
+        id: randomUUID(),
+        locationId: current.locationId,
+        message: `Blocaj în așteptare — reverificare la ${reviewAt}`,
+        readAtByUserId: { [input.actorId]: updatedAt },
+        requestCode: request.code,
+        requestId: request.id,
+        taskCode: current.code,
+        taskId: current.id,
+        title: current.title,
+        type: "TASK_BLOCKAGE_REVIEW_SCHEDULED",
+      };
+      const outboxEvent: OutboxEvent = {
+        aggregateId: current.id,
+        id: randomUUID(),
+        occurredAt: updatedAt,
+        payload: {
+          assigneeId: current.assigneeId,
+          blockedAt: current.blockedAt,
+          blockedReviewAt: reviewAt,
+          requestId: current.sourceRequestId,
+          taskCode: current.code,
+        },
+        type: "task.blockage_review_scheduled",
+      };
+      return { auditEvent, notification, outboxEvent, task };
+    };
+
+    if (this.database?.enabled) {
+      return this.database.transaction(async (transaction) => {
+        const taskResult = await transaction.query<TaskRow>(
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+           FROM tasks WHERE id = $1 FOR UPDATE`,
+          [input.taskId],
+        );
+        const current = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
+        if (
+          current?.status !== "BLOCKED" || !current.blockedAt ||
+          !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||
+          !sameInstant(current.blockedAt, input.expectedBlockedAt) ||
+          !sameNullableInstant(current.blockedReviewAt, input.expectedBlockedReviewAt)
+        ) throw new TaskBlockageReviewConflictError();
+        const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
+          "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
+          [current.sourceRequestId],
+        );
+        const request = requestResult.rows[0]?.payload;
+        if (!request) throw new TaskBlockageReviewConflictError();
+        const clock = await transaction.query<{ current_time: Date | string }>(
+          `SELECT GREATEST(clock_timestamp(), $1::timestamptz + interval '1 millisecond') AS current_time`,
+          [current.updatedAt],
+        );
+        const updatedAt = new Date(clock.rows[0]?.current_time ?? Date.now()).toISOString();
+        if (Date.parse(input.reviewAt) <= Date.parse(updatedAt)) {
+          throw new TaskBlockageReviewDeadlineError();
+        }
+        const result = build(current, request, updatedAt);
+        const update = await transaction.query<TaskRow>(
+          `UPDATE tasks SET payload = $2::jsonb, blocked_review_at = $3, updated_at = $4
+           WHERE id = $1 AND updated_at = $5 AND payload->>'status' = 'BLOCKED'
+             AND payload->>'blockedAt' = $6
+             AND blocked_review_at IS NOT DISTINCT FROM $7::timestamptz
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+          [current.id, JSON.stringify(taskPayload(result.task)), result.task.blockedReviewAt,
+            updatedAt, input.expectedTaskUpdatedAt, current.blockedAt,
+            input.expectedBlockedReviewAt],
+        );
+        if (!update.rows[0]) throw new TaskBlockageReviewConflictError();
+        await transaction.query(
+          `INSERT INTO audit_events
+             (id, actor_id, action, resource_id, resource_type, occurred_at, metadata)
+           VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
+          [result.auditEvent.id, result.auditEvent.actorId, result.auditEvent.action,
+            result.auditEvent.resourceId, result.auditEvent.resourceType,
+            result.auditEvent.occurredAt, JSON.stringify(result.auditEvent.metadata)],
+        );
+        await transaction.query(
+          `INSERT INTO manager_notifications
+             (id, task_id, location_id, notification_type, payload, created_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+          [result.notification.id, result.notification.taskId, result.notification.locationId,
+            result.notification.type, JSON.stringify(result.notification), result.notification.createdAt],
+        );
+        await transaction.query(
+          `INSERT INTO outbox_events (id, aggregate_id, event_type, occurred_at, payload)
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [result.outboxEvent.id, result.outboxEvent.aggregateId, result.outboxEvent.type,
+            result.outboxEvent.occurredAt, JSON.stringify(result.outboxEvent.payload)],
+        );
+        return { ...result, task: taskFromRow(update.rows[0]) };
+      });
+    }
+
+    const current = this.tasks.get(input.taskId);
+    const request = current ? this.requests.get(current.sourceRequestId) : undefined;
+    if (!current || !request || current.status !== "BLOCKED" || !current.blockedAt ||
+      current.updatedAt !== input.expectedTaskUpdatedAt ||
+      !sameInstant(current.blockedAt, input.expectedBlockedAt) ||
+      !sameNullableInstant(current.blockedReviewAt, input.expectedBlockedReviewAt)) {
+      throw new TaskBlockageReviewConflictError();
+    }
+    const updatedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
+    if (Date.parse(input.reviewAt) <= Date.parse(updatedAt)) throw new TaskBlockageReviewDeadlineError();
+    const result = build(current, request, updatedAt);
+    this.tasks.set(current.id, structuredClone(result.task));
+    this.managerNotifications.set(result.notification.id, structuredClone(result.notification));
+    return structuredClone(result);
   }
 
   async resumeTask(input: ResumeTaskPersistenceInput): Promise<TaskDto> {
@@ -408,13 +756,13 @@ export class WorkRequestsRepository {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
           `UPDATE tasks
-           SET payload = $2::jsonb, due_at = $3, updated_at = $4
+           SET payload = $2::jsonb, due_at = $3, blocked_review_at = NULL, updated_at = $4
            WHERE id = $1
              AND assignee_id = $5
              AND updated_at = $6
              AND payload->>'status' = 'BLOCKED'
              AND $3::timestamptz > now()
-           RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
           [
             input.task.id,
             JSON.stringify(taskPayload(input.task)),
@@ -509,7 +857,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
-          `SELECT payload, due_at, assignee_id, location_id, source_request_id
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -618,7 +966,7 @@ export class WorkRequestsRepository {
                AND assignee_id = $7
                AND due_at = $8
                AND payload->>'status' = 'IN_PROGRESS'
-             RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
+             RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
             [
               current.id,
               resultingTask.assigneeId,
@@ -945,7 +1293,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
         const currentResult = await transaction.query<TaskRow>(
-          `SELECT payload, due_at, assignee_id, location_id, source_request_id
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -1003,9 +1351,10 @@ export class WorkRequestsRepository {
 
         const updateResult = await transaction.query<TaskRow>(
           `UPDATE tasks
-           SET assignee_id = $2, payload = $3::jsonb, due_at = $4, updated_at = $5
+           SET assignee_id = $2, payload = $3::jsonb, due_at = $4,
+               blocked_review_at = NULL, updated_at = $5
            WHERE id = $1 AND updated_at = $6
-           RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
           [
             reassigned.id,
             reassigned.assigneeId,
@@ -1096,37 +1445,126 @@ export class WorkRequestsRepository {
     return structuredClone(reassigned);
   }
 
-  async adminCloseTask(task: TaskDto, expectedUpdatedAt: string): Promise<TaskDto> {
+  async adminCloseTask(input: AdminCloseTaskPersistenceInput): Promise<TaskDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<TaskRow>(
-        `UPDATE tasks
-         SET payload = $2::jsonb, due_at = $3, updated_at = $4
-         WHERE id = $1
-           AND updated_at = $5
-           AND payload->>'status' = 'BLOCKED'
-         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
-        [
-          task.id,
-          JSON.stringify(taskPayload(task)),
-          task.dueAt ?? null,
-          task.updatedAt,
-          expectedUpdatedAt,
-        ],
-      );
-      const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
-      if (!saved) throw new TaskAdminClosureConflictError();
-      return saved;
+      return this.database.transaction(async (transaction) => {
+        const taskResult = await transaction.query<TaskRow>(
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+           FROM tasks WHERE id = $1 FOR UPDATE`,
+          [input.taskId],
+        );
+        const current = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
+        if (current?.status !== "BLOCKED" ||
+          !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt)) {
+          throw new TaskAdminClosureConflictError();
+        }
+        const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
+          "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
+          [current.sourceRequestId],
+        );
+        const request = requestResult.rows[0]?.payload;
+        if (!request) throw new TaskAdminClosureConflictError();
+        const clock = await transaction.query<{ current_time: Date | string }>(
+          `SELECT GREATEST(clock_timestamp(), $1::timestamptz + interval '1 millisecond',
+             $2::timestamptz + interval '1 millisecond') AS current_time`,
+          [current.updatedAt, request.updatedAt],
+        );
+        const closedAt = new Date(clock.rows[0]?.current_time ?? Date.now()).toISOString();
+        const closed: TaskDto = {
+          ...current,
+          blockedReviewAt: null,
+          closedAt,
+          closedById: input.actorId,
+          closureReason: input.closureReason,
+          status: "ADMIN_CLOSED",
+          updatedAt: closedAt,
+        };
+        const updatedRequest: WorkRequestDto = {
+          ...request,
+          administrativeClosureReason: input.closureReason,
+          administrativelyClosedById: input.actorId,
+          closedAt,
+          status: "CLOSED",
+          updatedAt: closedAt,
+          verifiedById: input.actorId,
+        };
+        const update = await transaction.query<TaskRow>(
+          `UPDATE tasks SET payload = $2::jsonb, blocked_review_at = NULL, updated_at = $3
+           WHERE id = $1 AND updated_at = $4 AND payload->>'status' = 'BLOCKED'
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+          [current.id, JSON.stringify(taskPayload(closed)), closedAt, input.expectedTaskUpdatedAt],
+        );
+        if (!update.rows[0]) throw new TaskAdminClosureConflictError();
+        const requestUpdate = await transaction.query(
+          `UPDATE work_requests SET payload = $2::jsonb, updated_at = $3
+           WHERE id = $1 AND updated_at = $4 RETURNING id`,
+          [request.id, JSON.stringify(updatedRequest), closedAt, request.updatedAt],
+        );
+        if (requestUpdate.rows.length !== 1) throw new TaskAdminClosureConflictError();
+        await transaction.query(
+          `INSERT INTO audit_events
+             (id, actor_id, action, resource_id, resource_type, occurred_at, metadata)
+           VALUES ($1, $2, 'task.admin_closed', $3, 'task', $4, $5::jsonb)`,
+          [randomUUID(), input.actorId, current.id, closedAt, JSON.stringify({
+            assigneeId: current.assigneeId,
+            assigneeName: current.assigneeName,
+            blockReason: current.blockReason,
+            closedAt,
+            closedById: input.actorId,
+            closureReason: input.closureReason,
+            dueAt: current.dueAt,
+            previousStatus: current.status,
+            sourceRequestId: current.sourceRequestId,
+            taskId: current.id,
+          })],
+        );
+        const notification: ManagerNotificationRecord = {
+          assigneeName: current.assigneeName,
+          createdAt: closedAt,
+          id: randomUUID(),
+          locationId: current.locationId,
+          message: `Task închis administrativ: ${input.closureReason}`,
+          readAtByUserId: {},
+          requestCode: request.code,
+          requestId: request.id,
+          taskCode: current.code,
+          taskId: current.id,
+          title: current.title,
+          type: "TASK_ADMIN_CLOSED",
+        };
+        await transaction.query(
+          `INSERT INTO manager_notifications
+             (id, task_id, location_id, notification_type, payload, created_at)
+           VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+          [notification.id, notification.taskId, notification.locationId,
+            notification.type, JSON.stringify(notification), closedAt],
+        );
+        await transaction.query(
+          `INSERT INTO outbox_events (id, aggregate_id, event_type, occurred_at, payload)
+           VALUES ($1, $2, 'task.admin_closed', $3, $4::jsonb)`,
+          [randomUUID(), current.id, closedAt, JSON.stringify({
+            assigneeId: current.assigneeId,
+            closedAt,
+            closedById: input.actorId,
+            closureReason: input.closureReason,
+            requestId: request.id,
+            taskCode: current.code,
+            taskUpdatedAt: closedAt,
+          })],
+        );
+        return taskFromRow(update.rows[0]);
+      });
     }
-    const current = this.tasks.get(task.id);
-    if (
-      !current ||
-      current.updatedAt !== expectedUpdatedAt ||
-      current.status !== "BLOCKED"
-    ) {
+    const current = this.tasks.get(input.taskId);
+    if (!current || current.updatedAt !== input.expectedTaskUpdatedAt || current.status !== "BLOCKED") {
       throw new TaskAdminClosureConflictError();
     }
-    this.tasks.set(task.id, structuredClone(task));
-    return structuredClone(task);
+    const closedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
+    const closed: TaskDto = { ...current, blockedReviewAt: null, closedAt,
+      closedById: input.actorId, closureReason: input.closureReason,
+      status: "ADMIN_CLOSED", updatedAt: closedAt };
+    this.tasks.set(current.id, structuredClone(closed));
+    return structuredClone(closed);
   }
 
   async updateTaskAfterResolution(task: TaskDto): Promise<TaskDto> {
@@ -1137,7 +1575,7 @@ export class WorkRequestsRepository {
          WHERE id = $1
            AND payload->>'status' = 'RESOLVED'
            AND payload->>'managerDecision' IS NULL
-         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
+         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
         [task.id, JSON.stringify(taskPayload(task)), task.dueAt ?? null, task.updatedAt],
       );
       const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;

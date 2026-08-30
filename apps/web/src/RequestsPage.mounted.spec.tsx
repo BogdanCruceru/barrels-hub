@@ -111,6 +111,7 @@ const operationalNotification: ManagerNotificationDto = {
 const assignedTask: TaskDto = {
   assigneeId: principal.userId,
   assigneeName: principal.displayName,
+  blockedReviewAt: null,
   code: "BT-TEST-002",
   createdAt: "2026-08-23T02:00:00.000Z",
   description: "Synthetic assigned task awaiting acknowledgement.",
@@ -473,7 +474,7 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(feedItems.map((item) => item.querySelector(".request-meta span")?.textContent)).toEqual([
       "Aprobare",
       "Task",
-      "Blocaj",
+      "Blocaj raportat",
       "Sugestie",
     ]);
     expect(mounted.container.textContent).not.toContain("De preluat");
@@ -542,6 +543,38 @@ describe("RequestsPage mounted attachment integration", () => {
       operationalNotification.id,
     );
     expect(mounted.container.textContent).toContain("Synthetic task route");
+  });
+
+  it.each([
+    ["TASK_BLOCKAGE_REVIEW_SCHEDULED", "Blocaj în așteptare", "Reverificare la"],
+    ["TASK_BLOCKAGE_REVIEW_DUE", "Blocaj necesită reevaluare", "Necesită reevaluare"],
+  ] as const)("renders %s as a current blocked Inbox state", async (type, heading, state) => {
+    const notification: ManagerNotificationDto = {
+      ...operationalNotification,
+      blockedReviewAt:
+        type === "TASK_BLOCKAGE_REVIEW_SCHEDULED"
+          ? new Date(Date.now() + 86_400_000).toISOString()
+          : new Date(Date.now() - 1_000).toISOString(),
+      taskStatus: "BLOCKED",
+      type,
+    };
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listManagerNotifications.mockResolvedValue([notification]);
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(mounted.container.textContent).toContain(heading);
+    expect(mounted.container.textContent).toContain(state);
+    expect(mounted.container.querySelector(".notification-icon.blocked")).toBeInstanceOf(
+      HTMLElement,
+    );
   });
 
   it.each([

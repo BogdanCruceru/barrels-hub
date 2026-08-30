@@ -60,6 +60,7 @@ const principal: AuthPrincipal = {
 const task: TaskDto = {
   assigneeId: userId,
   assigneeName: principal.displayName,
+  blockedReviewAt: null,
   code: "BT-TEST-001",
   createdAt: now,
   description: "Synthetic task",

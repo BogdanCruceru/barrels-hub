@@ -24,6 +24,7 @@ import type {
   TaskAdminClosureInput,
   TaskAttachmentInitiationInput,
   TaskBlockageEpisodeDto,
+  TaskBlockageReviewInput,
   TaskDto,
   TaskReassignmentInput,
   TaskResumePlanDecisionInput,
@@ -284,6 +285,17 @@ export function reassignTask(
 ): Promise<TaskDto> {
   return request<TaskDto>(
     `/requests/tasks/${taskId}/reassign`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function scheduleTaskBlockageReview(
+  token: string,
+  taskId: string,
+  input: TaskBlockageReviewInput,
+): Promise<TaskDto> {
+  return request<TaskDto>(
+    `/requests/tasks/${taskId}/blockage-review`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }

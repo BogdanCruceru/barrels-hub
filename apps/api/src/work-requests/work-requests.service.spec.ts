@@ -1,6 +1,7 @@
 import {
   type AuthPrincipal,
   type TaskDto,
+  taskBlockageReviewSchema,
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
 } from "@barrels/contracts";
@@ -144,7 +145,9 @@ async function createAlternateAssignee(
 async function createAssignedTask(service: WorkRequestsService, key: string) {
   const request = await service.create(problemInput(`Problemă ${key}`), key, staff);
   await service.decideAssignment(request.id, { action: "APPROVE", dueAt }, executive);
-  const task = (await service.listTasks(executive))[0];
+  const task = (await service.listTasks(executive)).find(
+    (candidate) => candidate.sourceRequestId === request.id,
+  );
   if (!task) throw new Error("Taskul de test lipsește.");
   return { request, task };
 }
@@ -659,6 +662,7 @@ describe("WorkRequestsService", () => {
     const taskPayload = {
       assigneeId: technicalUserId,
       assigneeName: "Tehnic Barrels Pub",
+      blockedReviewAt: null,
       code: "BT-2026-0001",
       createdAt: "2026-01-01T00:00:00.000Z",
       description: "Task istoric",
@@ -687,6 +691,7 @@ describe("WorkRequestsService", () => {
       assigneeId: technicalUserId,
       assigneeName: "Tehnic Barrels Pub",
       code: "BT-2026-0002",
+      blockedReviewAt: null,
       createdAt: "2026-01-01T00:00:00.000Z",
       description: "Task cu termen",
       dueAt,
@@ -700,7 +705,9 @@ describe("WorkRequestsService", () => {
     };
     const query = vi
       .fn()
-      .mockResolvedValue({ rows: [{ payload: { ...task, dueAt: undefined }, due_at: dueAt }] });
+      .mockResolvedValue({
+        rows: [{ blocked_review_at: null, payload: { ...task, dueAt: undefined }, due_at: dueAt }],
+      });
     const repository = new WorkRequestsRepository({
       enabled: true,
       query,
@@ -708,10 +715,11 @@ describe("WorkRequestsService", () => {
 
     const saved = await repository.saveTask(task);
     const insertParams = query.mock.calls[0]?.[1] as unknown[];
-    const persistedPayload = JSON.parse(String(insertParams[5])) as Record<string, unknown>;
+    const persistedPayload = JSON.parse(String(insertParams[6])) as Record<string, unknown>;
 
     expect(insertParams[4]).toBe(dueAt);
     expect(persistedPayload).not.toHaveProperty("dueAt");
+    expect(persistedPayload).not.toHaveProperty("blockedReviewAt");
     expect(saved.dueAt).toBe(dueAt);
   });
 
@@ -859,6 +867,7 @@ describe("WorkRequestsService", () => {
     const event = (await audit.list()).find((candidate) => candidate.action === "task.reassigned");
 
     expect(reassigned.status).toBe("ASSIGNED");
+    expect(reassigned.blockedReviewAt).toBeNull();
     expect(reassigned.blockReason).toBeUndefined();
     expect(event?.metadata?.previousBlockReason).toBe("Aștept piesa de schimb.");
   });
@@ -920,6 +929,7 @@ describe("WorkRequestsService", () => {
     const closureReason = "Intervenția nu mai este necesară.";
 
     const closed = await service.adminCloseTask(task.id, { closureReason }, executive);
+    expect(closed.blockedReviewAt).toBeNull();
     const source = await service.get(request.id, executive);
     const event = (await audit.list()).find(
       (candidate) => candidate.action === "task.admin_closed",
@@ -1519,6 +1529,101 @@ describe("WorkRequestsService", () => {
     expect(await repository.findTaskById(task.id)).toMatchObject({ status: "ASSIGNED" });
   });
 
+  it("assigns the default two-hour blocked review and exposes separate manager summary counts", async () => {
+    const { repository, service } = createService();
+    const { task } = await createBlockedTask(service, "blocked-review-summary");
+    expect(task.blockedReviewAt).toBeTypeOf("string");
+    expect(Date.parse(task.blockedReviewAt ?? "") - Date.parse(task.blockedAt ?? "")).toBe(
+      2 * 60 * 60 * 1_000,
+    );
+    expect(await service.getTaskSummary(executive)).toMatchObject({
+      blockedActive: 1,
+      blockedNeedsDecision: 0,
+    });
+    const notification = (await service.listManagerNotifications(executive))[0];
+    if (!notification) throw new Error("Blocked manager notification is missing.");
+    await service.markManagerNotificationRead(notification.id, executive);
+    expect(await service.getTaskSummary(executive)).toMatchObject({
+      blockedActive: 1,
+      blockedNeedsDecision: 0,
+    });
+
+    await repository.updateTask({
+      ...task,
+      blockedReviewAt: new Date(Date.now() - 1_000).toISOString(),
+    });
+    expect(await service.getTaskSummary(executive)).toMatchObject({
+      blockedActive: 1,
+      blockedNeedsDecision: 1,
+    });
+  });
+
+  it("keeps blockage review input strict and requires the nullable CAS field", () => {
+    const valid = {
+      expectedBlockedAt: "2026-08-30T10:00:00.000Z",
+      expectedBlockedReviewAt: null,
+      expectedTaskUpdatedAt: "2026-08-30T10:00:00.000Z",
+      reviewAt: "2026-08-30T12:00:00.000Z",
+    };
+    expect(taskBlockageReviewSchema.safeParse(valid).success).toBe(true);
+    expect(taskBlockageReviewSchema.safeParse({ ...valid, unexpected: true }).success).toBe(false);
+    expect(
+      taskBlockageReviewSchema.safeParse({ ...valid, reviewAt: "2026-08-30T12:00:00" }).success,
+    ).toBe(false);
+    const { expectedBlockedReviewAt: _omitted, ...withoutCasField } = valid;
+    expect(taskBlockageReviewSchema.safeParse(withoutCasField).success).toBe(false);
+  });
+
+  it.each([
+    ["Executive Manager", executive],
+    ["Division Manager", divisionManager],
+  ] as const)("allows %s to schedule a future blocked review", async (_label, principal) => {
+    const { service } = createService();
+    const { task } = await createBlockedTask(
+      service,
+      `blocked-review-${principal.roles[0]?.toLowerCase()}`,
+    );
+    const reviewAt = new Date(Date.now() + 4 * 60 * 60 * 1_000).toISOString();
+    await expect(
+      service.scheduleTaskBlockageReview(
+        task.id,
+        {
+          expectedBlockedAt: task.blockedAt,
+          expectedBlockedReviewAt: task.blockedReviewAt,
+          expectedTaskUpdatedAt: task.updatedAt,
+          note: "Reverificare după livrare.",
+          reviewAt,
+        },
+        principal,
+      ),
+    ).resolves.toMatchObject({ blockedReviewAt: reviewAt, status: "BLOCKED" });
+  });
+
+  it.each([
+    ["Location Manager", locationManager],
+    ["Department Manager", departmentManager],
+    ["Staff", staff],
+    ["Cross-location Executive", { ...executive, locationIds: [restaurantNava] as string[] }],
+  ] as const)("forbids %s from scheduling a blocked review", async (_label, principal) => {
+    const { service } = createService();
+    const { task } = await createBlockedTask(
+      service,
+      `blocked-review-forbidden-${principal.roles[0]?.toLowerCase()}`,
+    );
+    await expect(
+      service.scheduleTaskBlockageReview(
+        task.id,
+        {
+          expectedBlockedAt: task.blockedAt,
+          expectedBlockedReviewAt: task.blockedReviewAt,
+          expectedTaskUpdatedAt: task.updatedAt,
+          reviewAt: new Date(Date.now() + 4 * 60 * 60 * 1_000).toISOString(),
+        },
+        principal,
+      ),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
   it("rejects ordinary reassignment for a current CONFIRMED resume plan without writes", async () => {
     const { audit, identity, outbox, repository, service } = createService();
     const { plan, request, task } = await createAwaitingResumePlan(
@@ -1895,11 +2000,18 @@ describe("WorkRequestsService", () => {
     const deadlineC = new Date(Date.now() + 259_200_000).toISOString();
 
     await service.transitionTask(task.id, { action: "RESUME", dueAt: deadlineB }, technical);
-    await service.transitionTask(
+    const secondBlocked = await service.transitionTask(
       task.id,
       { action: "BLOCK", note: "Al doilea blocaj." },
       technical,
     );
+    expect(Date.parse(secondBlocked.blockedAt ?? "")).toBeGreaterThan(
+      Date.parse(task.blockedAt ?? ""),
+    );
+    expect(secondBlocked.blockedReviewAt).not.toBe(task.blockedReviewAt);
+    expect(
+      Date.parse(secondBlocked.blockedReviewAt ?? "") - Date.parse(secondBlocked.blockedAt ?? ""),
+    ).toBe(2 * 60 * 60 * 1_000);
     await service.transitionTask(task.id, { action: "RESUME", dueAt: deadlineC }, technical);
 
     const resumeEvents = (await audit.list()).filter((event) => event.action === "task.resume");

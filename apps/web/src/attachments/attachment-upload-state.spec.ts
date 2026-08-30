@@ -113,6 +113,7 @@ describe("task PROGRESS upload policy", () => {
   const task = {
     assigneeId: principal.userId,
     assigneeName: principal.displayName,
+    blockedReviewAt: null,
     code: "BT-TEST-001",
     createdAt: request.createdAt,
     description: "Synthetic task",
@@ -152,6 +153,7 @@ describe("task RESOLUTION upload policy", () => {
   const task: TaskDto = {
     assigneeId: reporterId,
     assigneeName: principal.displayName,
+    blockedReviewAt: null,
     code: "BT-TEST-001",
     createdAt: request.createdAt,
     description: "Synthetic task",
@@ -198,6 +200,7 @@ describe("task blockage evidence and source-report visibility policy", () => {
   const task: TaskDto = {
     assigneeId: reporterId,
     assigneeName: principal.displayName,
+    blockedReviewAt: null,
     code: "BT-TEST-001",
     createdAt: request.createdAt,
     description: "Synthetic task",

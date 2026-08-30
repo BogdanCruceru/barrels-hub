@@ -19,6 +19,7 @@ function snapshot(): StoredTaskSnapshot {
   const task: TaskDto = {
     assigneeId,
     assigneeName: "Executant",
+    blockedReviewAt: null,
     code: "BT-001",
     createdAt: "2026-08-17T08:00:00.000Z",
     description: "Test",
@@ -203,6 +204,7 @@ describe("PushRecipientResolver", () => {
     ["task.resume_plan_confirmed", { assigneeId }, assigneeId],
     ["task.deadline_updated", { assigneeId }, assigneeId],
     ["task.deadline_overdue", { assigneeId }, assigneeId],
+    ["task.blockage_review_scheduled", { assigneeId }, assigneeId],
     ["task.reopened", { assigneeId }, assigneeId],
     ["task.closed", { assigneeId }, assigneeId],
     ["task.admin_closed", { assigneeId }, assigneeId],
@@ -240,6 +242,9 @@ describe("PushRecipientResolver", () => {
       executiveId,
       divisionId,
     ]);
+    await expect(
+      resolver.resolve(source("task.blockage_review_due", {}), snapshot()),
+    ).resolves.toEqual([executiveId, divisionId]);
   });
 
   it("routes task.resume to active operational managers with matching location access", async () => {

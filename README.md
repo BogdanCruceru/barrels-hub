@@ -28,6 +28,10 @@ DATA_STORE=postgres
 DATABASE_URL=postgresql://barrels:barrels_dev@localhost:5432/barrels_hub
 ```
 
+`BLOCKAGE_INITIAL_REVIEW_HOURS` este o configurare non-secretă pentru termenul inițial de
+reevaluare al unui blocaj. Valoarea implicită este `2`, exprimată în ore calendaristice/elapsed;
+o valoare furnizată explicit trebuie să fie un număr pozitiv.
+
 Aplicația web pornește implicit la `http://localhost:5173`, iar API-ul la `http://localhost:3000/api/v1`.
 
 Conturi demo exclusiv locale:

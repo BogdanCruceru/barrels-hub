@@ -67,6 +67,20 @@ export function HomePage(): React.JSX.Element {
           <span className="task-alert-arrow">Deschide inboxul →</span>
         </Link>
       ) : null}
+      {(taskSummary?.blockedActive ?? 0) > 0 ? (
+        <Link className="manager-alert" to="/tasks">
+          <div>
+            <span className="eyebrow">BLOCAJE ACTIVE</span>
+            <strong>
+              {taskSummary?.blockedNeedsDecision ?? 0} necesită decizie de management
+            </strong>
+            <small>
+              {taskSummary?.blockedActive ?? 0} active · valorile nu depind de citirea Inboxului
+            </small>
+          </div>
+          <span className="task-alert-arrow">Revizuiește blocajele →</span>
+        </Link>
+      ) : null}
       {taskSummary?.active ? (
         <Link
           className="task-alert"
