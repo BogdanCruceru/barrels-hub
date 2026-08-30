@@ -1,12 +1,13 @@
 import type { AuthPrincipal } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
 import {
+  type AuthStorage,
   clearStoredAuthSession,
   principalKey,
   restoreStoredAuthSession,
   saveStoredAuthSession,
   tokenKey,
-  type AuthStorage,
 } from "./auth-session";
 
 class MemoryStorage implements AuthStorage {
@@ -32,6 +33,10 @@ const principal: AuthPrincipal = {
   userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
 };
 
+function storedSession(storage: AuthStorage, token = "retained-token"): void {
+  saveStoredAuthSession(storage, { principal, token });
+}
+
 describe("stored auth session", () => {
   it("stores a successful login session", () => {
     const storage = new MemoryStorage();
@@ -44,7 +49,7 @@ describe("stored auth session", () => {
 
   it("clears the session on logout", () => {
     const storage = new MemoryStorage();
-    saveStoredAuthSession(storage, { principal, token: "valid-token" });
+    storedSession(storage, "valid-token");
 
     clearStoredAuthSession(storage);
 
@@ -52,26 +57,119 @@ describe("stored auth session", () => {
     expect(storage.getItem(principalKey)).toBeNull();
   });
 
-  it("clears an invalid saved token when /me rejects it at startup", async () => {
+  it("removes an orphaned principal when no token is stored", async () => {
     const storage = new MemoryStorage();
-    saveStoredAuthSession(storage, { principal, token: "expired-token" });
-    const getMe = vi.fn().mockRejectedValue(new Error("Unauthorized"));
+    storage.setItem(principalKey, JSON.stringify(principal));
+    const getMe = vi.fn();
 
-    await expect(restoreStoredAuthSession(storage, getMe)).resolves.toBeNull();
-    expect(getMe).toHaveBeenCalledWith("expired-token");
+    await expect(restoreStoredAuthSession(storage, getMe)).resolves.toEqual({
+      status: "unauthenticated",
+    });
+    expect(getMe).not.toHaveBeenCalled();
     expect(storage.getItem(tokenKey)).toBeNull();
     expect(storage.getItem(principalKey)).toBeNull();
   });
 
-  it("keeps a valid saved token only after /me confirms the principal", async () => {
+  it("keeps a valid saved token only after /me confirms a structurally valid principal", async () => {
     const storage = new MemoryStorage();
-    saveStoredAuthSession(storage, { principal: { ...principal, displayName: "Nume vechi" }, token: "valid-token" });
+    saveStoredAuthSession(storage, {
+      principal: { ...principal, displayName: "Nume vechi" },
+      token: "valid-token",
+    });
     const getMe = vi.fn().mockResolvedValue(principal);
 
     await expect(restoreStoredAuthSession(storage, getMe)).resolves.toEqual({
-      principal,
-      token: "valid-token",
+      session: { principal, token: "valid-token" },
+      status: "authenticated",
     });
     expect(JSON.parse(storage.getItem(principalKey) ?? "null")).toEqual(principal);
+  });
+
+  it("clears both keys only for a 401 auth_invalid response", async () => {
+    const storage = new MemoryStorage();
+    storedSession(storage);
+    const getMe = vi
+      .fn()
+      .mockRejectedValue(new ApiError("Sesiunea nu este validă.", 401, "auth_invalid"));
+
+    await expect(restoreStoredAuthSession(storage, getMe)).resolves.toEqual({
+      status: "unauthenticated",
+    });
+    expect(storage.getItem(tokenKey)).toBeNull();
+    expect(storage.getItem(principalKey)).toBeNull();
+  });
+
+  it.each([
+    [new TypeError("Failed to fetch"), "network"],
+    [new ApiError("Forbidden", 403), "forbidden"],
+    [new ApiError("Server error", 500), "unexpected"],
+    [
+      new ApiError(
+        "Verificarea sesiunii nu este disponibilă temporar.",
+        503,
+        "auth_verification_unavailable",
+      ),
+      "verification_unavailable",
+    ],
+    [new ApiError("Unauthorized proxy response", 401), "unexpected"],
+  ] as const)("preserves credentials and fails closed for %s", async (error, reason) => {
+    const storage = new MemoryStorage();
+    storedSession(storage);
+    const getMe = vi.fn().mockRejectedValue(error);
+
+    await expect(restoreStoredAuthSession(storage, getMe)).resolves.toEqual({
+      reason,
+      status: "temporarily_unavailable",
+    });
+    expect(storage.getItem(tokenKey)).toBe("retained-token");
+    expect(JSON.parse(storage.getItem(principalKey) ?? "null")).toEqual(principal);
+  });
+
+  it("preserves credentials and fails closed for a malformed successful /me response", async () => {
+    const storage = new MemoryStorage();
+    storedSession(storage);
+    const getMe = vi.fn().mockResolvedValue({ displayName: "Incomplete" });
+
+    await expect(restoreStoredAuthSession(storage, getMe)).resolves.toEqual({
+      reason: "unexpected",
+      status: "temporarily_unavailable",
+    });
+    expect(storage.getItem(tokenKey)).toBe("retained-token");
+    expect(storage.getItem(principalKey)).not.toBeNull();
+  });
+
+  it("reuses the retained token when a temporary failure is retried successfully", async () => {
+    const storage = new MemoryStorage();
+    storedSession(storage);
+    const getMe = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockResolvedValueOnce(principal);
+
+    await expect(restoreStoredAuthSession(storage, getMe)).resolves.toMatchObject({
+      status: "temporarily_unavailable",
+    });
+    await expect(restoreStoredAuthSession(storage, getMe)).resolves.toMatchObject({
+      session: { token: "retained-token" },
+      status: "authenticated",
+    });
+    expect(getMe).toHaveBeenNthCalledWith(1, "retained-token");
+    expect(getMe).toHaveBeenNthCalledWith(2, "retained-token");
+  });
+
+  it("clears the retained token when retry positively establishes auth_invalid", async () => {
+    const storage = new MemoryStorage();
+    storedSession(storage);
+    const getMe = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"))
+      .mockRejectedValueOnce(new ApiError("Invalid", 401, "auth_invalid"));
+
+    await restoreStoredAuthSession(storage, getMe);
+    await expect(restoreStoredAuthSession(storage, getMe)).resolves.toEqual({
+      status: "unauthenticated",
+    });
+    expect(storage.getItem(tokenKey)).toBeNull();
+    expect(storage.getItem(principalKey)).toBeNull();
   });
 });

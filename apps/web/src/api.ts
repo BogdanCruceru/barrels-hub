@@ -38,8 +38,7 @@ import type {
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
 
-let unauthorizedHandler: (() => void) | undefined;
-let lastRejectedAuthorization: string | undefined;
+let unauthorizedHandler: ((rejectedToken: string) => void) | undefined;
 
 export class ApiError extends Error {
   constructor(
@@ -52,9 +51,10 @@ export class ApiError extends Error {
   }
 }
 
-export function setUnauthorizedHandler(handler: (() => void) | undefined): () => void {
+export function setUnauthorizedHandler(
+  handler: ((rejectedToken: string) => void) | undefined,
+): () => void {
   unauthorizedHandler = handler;
-  lastRejectedAuthorization = undefined;
   return () => {
     if (unauthorizedHandler === handler) unauthorizedHandler = undefined;
   };
@@ -67,13 +67,9 @@ export interface LocationDto {
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${apiUrl}${path}`, options);
+  const requestUrl = `${apiUrl}${path}`;
+  const response = await fetch(requestUrl, options);
   if (!response.ok) {
-    const authorization = new Headers(options.headers).get("Authorization") ?? undefined;
-    if (response.status === 401 && authorization && authorization !== lastRejectedAuthorization) {
-      lastRejectedAuthorization = authorization;
-      unauthorizedHandler?.();
-    }
     const error: unknown = await response.json().catch(() => ({ message: "Cererea a eșuat." }));
     const payload =
       typeof error === "object" && error !== null ? (error as Record<string, unknown>) : undefined;
@@ -97,6 +93,12 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
       typeof rawStableCode === "string" && /^[a-z][a-z0-9_]{0,79}$/.test(rawStableCode)
         ? rawStableCode
         : undefined;
+    const authorization = new Headers(options.headers).get("Authorization") ?? "";
+    const bearerMatch = /^Bearer\s+(.+)$/i.exec(authorization);
+    const rejectedToken = bearerMatch?.[1];
+    if (response.status === 401 && stableCode === "auth_invalid" && rejectedToken) {
+      unauthorizedHandler?.(rejectedToken);
+    }
     throw new ApiError(message || "Cererea a eșuat.", response.status, stableCode);
   }
   return response.json() as Promise<T>;
@@ -236,10 +238,7 @@ export function listTaskSourceReportAttachments(
   token: string,
   taskId: string,
 ): Promise<AttachmentDto[]> {
-  return request<AttachmentDto[]>(
-    `/attachments/tasks/${taskId}/source-report`,
-    authorized(token),
-  );
+  return request<AttachmentDto[]>(`/attachments/tasks/${taskId}/source-report`, authorized(token));
 }
 
 export function getTaskSourceReportAttachmentDownload(
@@ -301,10 +300,7 @@ export function scheduleTaskBlockageReview(
 }
 
 export function getTaskResumePlan(token: string, taskId: string): Promise<TaskResumePlanDto> {
-  return request<TaskResumePlanDto>(
-    `/requests/tasks/${taskId}/resume-plan`,
-    authorized(token),
-  );
+  return request<TaskResumePlanDto>(`/requests/tasks/${taskId}/resume-plan`, authorized(token));
 }
 
 export function decideTaskResumePlan(
@@ -400,10 +396,7 @@ export function decideAssignment(
   );
 }
 
-export function takeRequestForReview(
-  token: string,
-  requestId: string,
-): Promise<WorkRequestDto> {
+export function takeRequestForReview(token: string, requestId: string): Promise<WorkRequestDto> {
   return request<WorkRequestDto>(
     `/requests/${requestId}/take-for-review`,
     authorized(token, { method: "POST" }),

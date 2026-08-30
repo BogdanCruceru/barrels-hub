@@ -3,8 +3,8 @@ import {
   ApiError,
   cancelAttachment,
   createRequest,
-  decideTaskResumePlan,
   decideRequestReview,
+  decideTaskResumePlan,
   finalizeAttachment,
   getAttachmentDownload,
   getManagerNotificationSummary,
@@ -52,10 +52,13 @@ class MemoryStorage implements AuthStorage {
 }
 
 function unauthorizedResponse(): Response {
-  return new Response(JSON.stringify({ message: "Sesiunea nu este validă." }), {
-    headers: { "Content-Type": "application/json" },
-    status: 401,
-  });
+  return new Response(
+    JSON.stringify({ error: "auth_invalid", message: "Sesiunea nu este validă." }),
+    {
+      headers: { "Content-Type": "application/json" },
+      status: 401,
+    },
+  );
 }
 
 afterEach(() => {
@@ -82,13 +85,19 @@ describe("global API 401 handling", () => {
 
     await expect(listLocations("expired-token")).rejects.toThrow("Sesiunea nu este validă.");
     expect(invalidate).toHaveBeenCalledTimes(1);
+    expect(invalidate).toHaveBeenCalledWith("expired-token");
     expect(storage.getItem(tokenKey)).toBeNull();
     expect(storage.getItem(principalKey)).toBeNull();
   });
 
   it("handles concurrent polling 401 responses once for the same token", async () => {
     const invalidate = vi.fn();
-    setUnauthorizedHandler(invalidate);
+    let currentToken: string | null = "expired-token";
+    setUnauthorizedHandler((rejectedToken) => {
+      if (rejectedToken !== currentToken) return;
+      currentToken = null;
+      invalidate();
+    });
     const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(unauthorizedResponse()));
     vi.stubGlobal("fetch", fetchMock);
 
@@ -100,6 +109,60 @@ describe("global API 401 handling", () => {
     expect(results.every((result) => result.status === "rejected")).toBe(true);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(invalidate).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not invalidate on an authenticated network failure", async () => {
+    const invalidate = vi.fn();
+    setUnauthorizedHandler(invalidate);
+    const networkError = new TypeError("Failed to fetch");
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(networkError));
+
+    await expect(listLocations("current-token")).rejects.toBe(networkError);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [401, { message: "Proxy unauthorized" }],
+    [403, { message: "Forbidden" }],
+    [503, { error: "auth_verification_unavailable" }],
+  ])("does not invalidate for HTTP %s without the auth_invalid contract", async (status, body) => {
+    const invalidate = vi.fn();
+    setUnauthorizedHandler(invalidate);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify(body), {
+          headers: { "Content-Type": "application/json" },
+          status,
+        }),
+      ),
+    );
+
+    await expect(listLocations("current-token")).rejects.toBeInstanceOf(ApiError);
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it("lets the session owner ignore a delayed auth_invalid response for an old token", async () => {
+    let resolveOldRequest: ((response: Response) => void) | undefined;
+    const response = new Promise<Response>((resolve) => {
+      resolveOldRequest = resolve;
+    });
+    const clearCurrentSession = vi.fn();
+    let currentToken = "old-token";
+    setUnauthorizedHandler((rejectedToken) => {
+      if (rejectedToken === currentToken) clearCurrentSession();
+    });
+    vi.stubGlobal("fetch", vi.fn().mockReturnValue(response));
+
+    const oldRequest = listLocations("old-token");
+    currentToken = "new-token";
+    resolveOldRequest?.(unauthorizedResponse());
+
+    await expect(oldRequest).rejects.toMatchObject({
+      stableCode: "auth_invalid",
+      status: 401,
+    });
+    expect(clearCurrentSession).not.toHaveBeenCalled();
   });
 });
 
@@ -451,9 +514,7 @@ describe("request creation API", () => {
     );
 
     const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
-    expect(new Headers(options.headers).get("Idempotency-Key")).toBe(
-      "stable-request-create-key",
-    );
+    expect(new Headers(options.headers).get("Idempotency-Key")).toBe("stable-request-create-key");
   });
 });
 

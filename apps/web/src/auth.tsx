@@ -9,8 +9,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { getMe, login as apiLogin, setUnauthorizedHandler } from "./api";
+import { login as apiLogin, getMe, setUnauthorizedHandler } from "./api";
 import {
+  type AuthSessionRestoration,
+  type AuthStatus,
+  type AuthUnavailableReason,
   clearStoredAuthSession,
   restoreStoredAuthSession,
   saveStoredAuthSession,
@@ -22,6 +25,9 @@ interface AuthContextValue {
   logout(): Promise<void>;
   principal: AuthPrincipal | null;
   ready: boolean;
+  reason: AuthUnavailableReason | null;
+  retrySessionVerification(): Promise<void>;
+  status: AuthStatus;
   token: string | null;
 }
 
@@ -30,43 +36,139 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element {
   const [token, setToken] = useState<string | null>(null);
   const [principal, setPrincipal] = useState<AuthPrincipal | null>(null);
-  const [ready, setReady] = useState(false);
-  const restorePromise = useRef<ReturnType<typeof restoreStoredAuthSession> | null>(null);
+  const [status, setStatus] = useState<AuthStatus>("checking");
+  const [reason, setReason] = useState<AuthUnavailableReason | null>(null);
+  const mounted = useRef(false);
+  const tokenRef = useRef<string | null>(null);
+  const statusRef = useRef<AuthStatus>("checking");
+  const sessionRevision = useRef(0);
+  const restorePromise = useRef<Promise<void> | null>(null);
+
+  const transitionStatus = useCallback((nextStatus: AuthStatus): void => {
+    statusRef.current = nextStatus;
+    setStatus(nextStatus);
+  }, []);
 
   const clearSession = useCallback(() => {
+    sessionRevision.current += 1;
     clearStoredAuthSession(localStorage);
+    tokenRef.current = null;
     setPrincipal(null);
     setToken(null);
-    setReady(true);
-  }, []);
+    setReason(null);
+    transitionStatus("unauthenticated");
+  }, [transitionStatus]);
 
-  useEffect(() => setUnauthorizedHandler(clearSession), [clearSession]);
+  const applyRestoration = useCallback(
+    (restoration: AuthSessionRestoration): void => {
+      if (restoration.status === "authenticated") {
+        tokenRef.current = restoration.session.token;
+        setPrincipal(restoration.session.principal);
+        setToken(restoration.session.token);
+        setReason(null);
+        transitionStatus("authenticated");
+        return;
+      }
+
+      tokenRef.current = null;
+      setPrincipal(null);
+      setToken(null);
+      if (restoration.status === "temporarily_unavailable") {
+        setReason(restoration.reason);
+        transitionStatus("temporarily_unavailable");
+        return;
+      }
+
+      setReason(null);
+      transitionStatus("unauthenticated");
+    },
+    [transitionStatus],
+  );
+
+  const verifyStoredSession = useCallback((): Promise<void> => {
+    if (restorePromise.current) return restorePromise.current;
+
+    tokenRef.current = null;
+    setPrincipal(null);
+    setToken(null);
+    setReason(null);
+    transitionStatus("checking");
+
+    const verification = async (): Promise<void> => {
+      const verificationRevision = sessionRevision.current;
+      try {
+        const restoration = await restoreStoredAuthSession(localStorage, getMe);
+        if (mounted.current && sessionRevision.current === verificationRevision) {
+          applyRestoration(restoration);
+        }
+      } catch {
+        if (mounted.current && sessionRevision.current === verificationRevision) {
+          applyRestoration({ reason: "unexpected", status: "temporarily_unavailable" });
+        }
+      } finally {
+        restorePromise.current = null;
+      }
+    };
+    restorePromise.current = verification();
+    return restorePromise.current;
+  }, [applyRestoration, transitionStatus]);
+
+  const retrySessionVerification = useCallback((): Promise<void> => {
+    if (statusRef.current !== "temporarily_unavailable") {
+      return restorePromise.current ?? Promise.resolve();
+    }
+    return verifyStoredSession();
+  }, [verifyStoredSession]);
+
+  const invalidateRejectedSession = useCallback(
+    (rejectedToken: string): void => {
+      if (tokenRef.current === rejectedToken) clearSession();
+    },
+    [clearSession],
+  );
+
+  useEffect(() => setUnauthorizedHandler(invalidateRejectedSession), [invalidateRejectedSession]);
 
   useEffect(() => {
-    let active = true;
-    restorePromise.current ??= restoreStoredAuthSession(localStorage, getMe);
-    void restorePromise.current.then((session) => {
-      if (!active) return;
-      setPrincipal(session?.principal ?? null);
-      setToken(session?.token ?? null);
-      setReady(true);
-    });
+    mounted.current = true;
+    void verifyStoredSession();
     return () => {
-      active = false;
+      mounted.current = false;
     };
-  }, []);
+  }, [verifyStoredSession]);
+
+  useEffect(() => {
+    const retryIfUnavailable = (): void => {
+      if (statusRef.current === "temporarily_unavailable") {
+        void retrySessionVerification();
+      }
+    };
+    const retryWhenVisible = (): void => {
+      if (document.visibilityState === "visible") retryIfUnavailable();
+    };
+
+    window.addEventListener("online", retryIfUnavailable);
+    document.addEventListener("visibilitychange", retryWhenVisible);
+    return () => {
+      window.removeEventListener("online", retryIfUnavailable);
+      document.removeEventListener("visibilitychange", retryWhenVisible);
+    };
+  }, [retrySessionVerification]);
 
   const value = useMemo<AuthContextValue>(
     () => ({
       async login(input) {
         const result = await apiLogin(input);
+        sessionRevision.current += 1;
         saveStoredAuthSession(localStorage, {
           principal: result.principal,
           token: result.accessToken,
         });
+        tokenRef.current = result.accessToken;
         setPrincipal(result.principal);
         setToken(result.accessToken);
-        setReady(true);
+        setReason(null);
+        transitionStatus("authenticated");
       },
       async logout() {
         try {
@@ -76,10 +178,13 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
         }
       },
       principal,
-      ready,
+      ready: status !== "checking",
+      reason,
+      retrySessionVerification,
+      status,
       token,
     }),
-    [clearSession, principal, ready, token],
+    [clearSession, principal, reason, retrySessionVerification, status, token, transitionStatus],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -8,10 +8,37 @@ import { LoginPage } from "./LoginPage";
 import { RequestsPage } from "./RequestsPage";
 import { TasksPage } from "./TasksPage";
 
-function ProtectedShell(): React.JSX.Element {
+function SessionUnavailable(): React.JSX.Element {
   const auth = useAuth();
-  if (!auth.ready) return <main className="content">Se verifică sesiunea…</main>;
-  return auth.token ? <AppShell /> : <Navigate replace to="/login" />;
+  const offline = typeof navigator !== "undefined" && !navigator.onLine;
+  return (
+    <main className="login-shell">
+      <section className="login-card">
+        <div className="login-brand">
+          <img className="login-logo" src="/barrels-logo-white.png" alt="Barrels Pub" />
+          <p>OPERATIONS HUB</p>
+        </div>
+        <div className="login-content">
+          <h1>Sesiunea nu poate fi verificată momentan</h1>
+          <p className="muted">
+            Conexiunea cu serviciul Barrel Hub nu este disponibilă momentan. Autentificarea nu a
+            fost ștearsă. Încearcă din nou când conexiunea revine.
+          </p>
+          {offline ? <p className="error">Dispozitivul pare să fie offline.</p> : null}
+          {auth.reason === "forbidden" ? (
+            <p className="error">Serviciul nu a putut confirma accesul pentru această sesiune.</p>
+          ) : null}
+          <button
+            className="primary"
+            onClick={() => void auth.retrySessionVerification()}
+            type="button"
+          >
+            Încearcă din nou
+          </button>
+        </div>
+      </section>
+    </main>
+  );
 }
 
 function ExecutiveOnly({ children }: { children: React.JSX.Element }): React.JSX.Element {
@@ -24,10 +51,27 @@ function ExecutiveOnly({ children }: { children: React.JSX.Element }): React.JSX
 }
 
 export function App(): React.JSX.Element {
+  const auth = useAuth();
+
+  if (auth.status === "checking") {
+    return <main className="login-shell">Se verifică sesiunea…</main>;
+  }
+
+  if (auth.status === "temporarily_unavailable") return <SessionUnavailable />;
+
+  if (auth.status === "unauthenticated") {
+    return (
+      <Routes>
+        <Route element={<LoginPage />} path="/login" />
+        <Route element={<Navigate replace to="/login" />} path="*" />
+      </Routes>
+    );
+  }
+
   return (
     <Routes>
-      <Route element={<LoginPage />} path="/login" />
-      <Route element={<ProtectedShell />}>
+      <Route element={<Navigate replace to="/" />} path="/login" />
+      <Route element={<AppShell />}>
         <Route element={<HomePage />} index />
         <Route element={<CreateRequestPage />} path="new" />
         <Route element={<RequestsPage />} path="requests" />
@@ -42,6 +86,7 @@ export function App(): React.JSX.Element {
           path="admin/users"
         />
       </Route>
+      <Route element={<Navigate replace to="/" />} path="*" />
     </Routes>
   );
 }
