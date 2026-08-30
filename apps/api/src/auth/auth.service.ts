@@ -1,4 +1,4 @@
-import { loginSchema, type AuthPrincipal, type LoginResult } from "@barrels/contracts";
+import { type AuthPrincipal, type LoginResult, loginSchema } from "@barrels/contracts";
 import { BadRequestException, Injectable, UnauthorizedException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { AuditService } from "../audit/audit.service";
@@ -38,7 +38,13 @@ export class AuthService {
   }
 
   async verify(token: string): Promise<AuthPrincipal | null> {
-    const tokenPrincipal = this.jwt.verify<AuthPrincipal>(token);
+    let tokenPrincipal: AuthPrincipal;
+    try {
+      tokenPrincipal = this.jwt.verify<AuthPrincipal>(token);
+    } catch {
+      return null;
+    }
+
     const current = await this.identity.findDirectoryUser(tokenPrincipal.userId);
     return current
       ? {

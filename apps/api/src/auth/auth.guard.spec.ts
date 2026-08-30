@@ -1,10 +1,16 @@
 import type { AuthPrincipal } from "@barrels/contracts";
-import { BadRequestException, UnauthorizedException, type ExecutionContext } from "@nestjs/common";
+import {
+  BadRequestException,
+  type ExecutionContext,
+  HttpException,
+  ServiceUnavailableException,
+  UnauthorizedException,
+} from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
 import { describe, expect, it, vi } from "vitest";
 import { AuditService } from "../audit/audit.service";
+import { type AuthenticatedRequest, JwtAuthGuard } from "./auth.guard";
 import { AuthService } from "./auth.service";
-import { JwtAuthGuard, type AuthenticatedRequest } from "./auth.guard";
 import { IdentityService } from "./identity.service";
 
 const jwtSecret = "auth-guard-test-secret";
@@ -24,6 +30,7 @@ function executionContext(authorization?: string): {
 
 async function createGuard(): Promise<{
   guard: JwtAuthGuard;
+  identity: IdentityService;
   jwt: JwtService;
   principal: AuthPrincipal;
 }> {
@@ -33,26 +40,59 @@ async function createGuard(): Promise<{
   if (!principal) throw new Error("Utilizatorul demo pentru test lipsește.");
   return {
     guard: new JwtAuthGuard(new AuthService(new AuditService(), identity, jwt)),
+    identity,
     jwt,
     principal,
   };
 }
 
-async function expectUnauthorized(action: Promise<unknown>): Promise<void> {
+async function expectAuthFailure(
+  action: Promise<unknown>,
+  expected: {
+    code: "auth_invalid" | "auth_verification_unavailable";
+    exception: typeof ServiceUnavailableException | typeof UnauthorizedException;
+    status: 401 | 503;
+  },
+): Promise<HttpException> {
   try {
     await action;
     throw new Error("Requestul trebuia respins.");
   } catch (error) {
-    expect(error).toBeInstanceOf(UnauthorizedException);
-    expect((error as UnauthorizedException).getStatus()).toBe(401);
-    expect((error as UnauthorizedException).message).toBe("Sesiunea nu este validă.");
+    expect(error).toBeInstanceOf(expected.exception);
+    expect((error as HttpException).getStatus()).toBe(expected.status);
+    expect((error as HttpException).getResponse()).toMatchObject({ error: expected.code });
+    return error as HttpException;
   }
 }
 
+function expectUnauthorized(action: Promise<unknown>): Promise<HttpException> {
+  return expectAuthFailure(action, {
+    code: "auth_invalid",
+    exception: UnauthorizedException,
+    status: 401,
+  });
+}
+
+function expectVerificationUnavailable(action: Promise<unknown>): Promise<HttpException> {
+  return expectAuthFailure(action, {
+    code: "auth_verification_unavailable",
+    exception: ServiceUnavailableException,
+    status: 503,
+  });
+}
+
 describe("JwtAuthGuard", () => {
-  it("allows a valid token and attaches the current principal", async () => {
+  it("allows a valid token and reconstructs the current principal", async () => {
     const { guard, jwt, principal } = await createGuard();
-    const token = jwt.sign(principal, { expiresIn: "5m" });
+    const token = jwt.sign(
+      {
+        ...principal,
+        displayName: "Nume vechi din token",
+        locationIds: [],
+        roles: ["EXECUTIVE_MANAGER"],
+      },
+      { expiresIn: "5m" },
+    );
     const { context, request } = executionContext(`Bearer ${token}`);
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
@@ -66,13 +106,65 @@ describe("JwtAuthGuard", () => {
     await expectUnauthorized(guard.canActivate(executionContext(`Bearer ${token}`).context));
   });
 
-  it("returns 401 for an invalid token", async () => {
+  it("returns 401 auth_invalid for a malformed token", async () => {
     const { guard } = await createGuard();
 
     await expectUnauthorized(guard.canActivate(executionContext("Bearer invalid-token").context));
   });
 
-  it("returns 401 when the token is missing", async () => {
+  it("returns 401 auth_invalid for a token with an invalid signature", async () => {
+    const { guard, principal } = await createGuard();
+    const token = new JwtService({ secret: "different-auth-guard-test-secret" }).sign(principal, {
+      expiresIn: "5m",
+    });
+
+    await expectUnauthorized(guard.canActivate(executionContext(`Bearer ${token}`).context));
+  });
+
+  it("returns 401 auth_invalid when the token user is missing", async () => {
+    const { guard, jwt, principal } = await createGuard();
+    const token = jwt.sign({
+      ...principal,
+      userId: "00000000-0000-4000-8000-000000000001",
+    });
+
+    await expectUnauthorized(guard.canActivate(executionContext(`Bearer ${token}`).context));
+  });
+
+  it("returns 401 auth_invalid when the token user is inactive", async () => {
+    const { guard, identity, jwt } = await createGuard();
+    const inactive = await identity.createUser({
+      active: false,
+      displayName: "Cont inactiv",
+      employeeCode: "guard.inactive",
+      locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
+      roles: ["STAFF"],
+      secret: "4826",
+    });
+    const token = jwt.sign({
+      displayName: inactive.displayName,
+      locationIds: inactive.locationIds,
+      roles: inactive.roles,
+      userId: inactive.id,
+    });
+
+    await expectUnauthorized(guard.canActivate(executionContext(`Bearer ${token}`).context));
+  });
+
+  it("returns sanitized 503 when identity lookup throws", async () => {
+    const { guard, identity, jwt, principal } = await createGuard();
+    vi.spyOn(identity, "findDirectoryUser").mockRejectedValue(
+      new Error("provider-internal database detail"),
+    );
+    const token = jwt.sign(principal);
+
+    const error = await expectVerificationUnavailable(
+      guard.canActivate(executionContext(`Bearer ${token}`).context),
+    );
+    expect(JSON.stringify(error.getResponse())).not.toContain("provider-internal database detail");
+  });
+
+  it("returns 401 auth_invalid when the bearer credential is missing", async () => {
     const { guard } = await createGuard();
 
     await expectUnauthorized(guard.canActivate(executionContext().context));
@@ -102,9 +194,9 @@ describe("AuthService login regression", () => {
       new JwtService({ secret: jwtSecret }),
     );
 
-    await expect(
-      service.login({ pin: "4826", username: employeeCode }),
-    ).resolves.toMatchObject({ principal: { roles: [role] } });
+    await expect(service.login({ pin: "4826", username: employeeCode })).resolves.toMatchObject({
+      principal: { roles: [role] },
+    });
   });
 
   it.each([
@@ -117,9 +209,9 @@ describe("AuthService login regression", () => {
       new JwtService({ secret: jwtSecret }),
     );
 
-    await expect(
-      service.login({ pin: "2468", username }),
-    ).resolves.toMatchObject({ principal: { roles: ["STAFF"] } });
+    await expect(service.login({ pin: "2468", username })).resolves.toMatchObject({
+      principal: { roles: ["STAFF"] },
+    });
   });
 
   it.each([
@@ -165,9 +257,9 @@ describe("AuthService login regression", () => {
       new JwtService({ secret: jwtSecret }),
     );
 
-    await expect(
-      service.login({ pin: "4826", username: "cont.inactiv" }),
-    ).rejects.toThrow("Date de autentificare invalide.");
+    await expect(service.login({ pin: "4826", username: "cont.inactiv" })).rejects.toThrow(
+      "Date de autentificare invalide.",
+    );
   });
 
   it("does not accept email as a login identifier", async () => {
