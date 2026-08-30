@@ -587,6 +587,7 @@ export interface PushConfigurationDto {
 export const taskPushNotificationTypes = [
   "TASK_ASSIGNED",
   "TASK_REASSIGNED",
+  "TASK_RESUME_PLAN_CONFIRMED",
   "TASK_DEADLINE_UPDATED",
   "TASK_DEADLINE_OVERDUE",
   "TASK_BLOCKED",
@@ -598,13 +599,23 @@ export const taskPushNotificationTypes = [
 ] as const;
 export type TaskPushNotificationType = (typeof taskPushNotificationTypes)[number];
 
-export interface TaskPushPayload {
+interface TaskPushPayloadBase {
   eventId: string;
   taskId: string;
-  type: TaskPushNotificationType;
   url: string;
   v: 1;
 }
+
+export interface TaskResumePlanConfirmedPushPayload extends TaskPushPayloadBase {
+  dueAt: string;
+  type: "TASK_RESUME_PLAN_CONFIRMED";
+}
+
+export interface TaskLifecyclePushPayload extends TaskPushPayloadBase {
+  type: Exclude<TaskPushNotificationType, "TASK_RESUME_PLAN_CONFIRMED">;
+}
+
+export type TaskPushPayload = TaskLifecyclePushPayload | TaskResumePlanConfirmedPushPayload;
 
 export const requestPushNotificationTypes = [
   "APPROVAL_REQUEST_SUBMITTED",

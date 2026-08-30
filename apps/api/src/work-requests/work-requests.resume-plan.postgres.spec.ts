@@ -4,13 +4,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { ConfigService } from "@nestjs/config";
+import type { QueryResult, QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import {
   type ManagerNotificationRecord,
+  type ReassignTaskPersistenceInput,
   type ResumeTaskPersistenceInput,
+  TaskReassignmentAssigneeError,
   TaskResumePlanConflictError,
+  TaskResumePlanLockedError,
   WorkRequestsRepository,
 } from "./work-requests.repository";
 
@@ -124,6 +128,60 @@ async function count(table: string, predicate: string, value: string): Promise<n
   return Number(result.rows[0]?.count ?? 0);
 }
 
+async function createAssignableUser(key: string): Promise<{ displayName: string; id: string }> {
+  const id = randomUUID();
+  const displayName = `Operator ${key}`;
+  await database.query(
+    `INSERT INTO users
+       (id, display_name, employee_code, secret_hash, active, roles, location_ids,
+        created_at, updated_at)
+     VALUES ($1, $2, $3, $4, true, $5::jsonb, $6::jsonb, now(), now())`,
+    [
+      id,
+      displayName,
+      `${key}.${id}`,
+      "test:test",
+      JSON.stringify(["TECHNICAL"]),
+      JSON.stringify([locationId]),
+    ],
+  );
+  return { displayName, id };
+}
+
+function reassignmentInput(
+  task: TaskDto,
+  assignee: { displayName: string; id: string },
+): ReassignTaskPersistenceInput {
+  return {
+    actorId: managerId,
+    assigneeId: assignee.id,
+    assigneeName: "Ignored service snapshot",
+    dueAt: new Date(Date.now() + 345_600_000).toISOString(),
+    expectedTaskUpdatedAt: task.updatedAt,
+    taskId: task.id,
+    updatedAt: new Date(Math.max(Date.now(), Date.parse(task.updatedAt) + 1_000)).toISOString(),
+  };
+}
+
+async function taskReassignmentRows(taskId: string): Promise<{
+  audit: Array<{ action: string; actor_id: string; metadata: unknown }>;
+  outbox: Array<{ event_type: string; payload: unknown }>;
+}> {
+  const audit = await database.query<{
+    action: string;
+    actor_id: string;
+    metadata: unknown;
+  }>(
+    "SELECT action, actor_id, metadata FROM audit_events WHERE resource_id = $1 AND action = 'task.reassigned' ORDER BY occurred_at, id",
+    [taskId],
+  );
+  const outbox = await database.query<{ event_type: string; payload: unknown }>(
+    "SELECT event_type, payload FROM outbox_events WHERE aggregate_id = $1 AND event_type = 'task.reassigned' ORDER BY occurred_at, id",
+    [taskId],
+  );
+  return { audit: audit.rows, outbox: outbox.rows };
+}
+
 describe("WorkRequestsRepository atomic resume-plan decision", () => {
   beforeAll(async () => {
     await database.onModuleInit();
@@ -161,8 +219,94 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
     expect(notificationRow?.resumePlanDecision).toMatchObject({ status: "MODIFIED" });
   });
 
-  it("rolls back task, audit and notification projection when outbox insertion fails", async () => {
-    const { notification, task } = await prepare("deadline-rollback");
+  it("commits one unchanged confirmation source and rejects a duplicate without extra rows", async () => {
+    const { notification, request, task } = await prepare("confirmation-single-winner");
+    const input = {
+      actorId: managerId,
+      actorName: "Manager test",
+      assigneeId,
+      assigneeName: task.assigneeName,
+      dueAt: task.dueAt ?? "",
+      expectedTaskUpdatedAt: task.updatedAt,
+      resumeNotificationId: notification.id,
+      taskId: task.id,
+    };
+
+    await expect(repository.decideResumePlan(input)).resolves.toMatchObject({
+      outboxEvent: {
+        payload: {
+          assigneeId,
+          dueAt: task.dueAt,
+          taskUpdatedAt: task.updatedAt,
+        },
+        type: "task.resume_plan_confirmed",
+      },
+      task: { status: "IN_PROGRESS", updatedAt: task.updatedAt },
+    });
+    await expect(repository.decideResumePlan(input)).rejects.toBeInstanceOf(
+      TaskResumePlanConflictError,
+    );
+
+    expect(await repository.findById(request.id)).toMatchObject({
+      status: "IN_PROGRESS",
+      updatedAt: request.updatedAt,
+    });
+    const audit = await database.query<{ action: string }>(
+      "SELECT action FROM audit_events WHERE resource_id = $1 ORDER BY occurred_at",
+      [task.id],
+    );
+    expect(audit.rows.map((row) => row.action)).toEqual([
+      "task.resume",
+      "task.resume_plan_decided",
+    ]);
+    const outbox = await database.query<{ event_type: string }>(
+      "SELECT event_type FROM outbox_events WHERE aggregate_id = $1 ORDER BY occurred_at",
+      [task.id],
+    );
+    expect(outbox.rows.map((row) => row.event_type)).toEqual([
+      "task.resume",
+      "task.resume_plan_confirmed",
+    ]);
+  });
+
+  it("blocks stale-version reassignment after unchanged confirmation commits", async () => {
+    const { notification, task } = await prepare("confirmation-reassign-race");
+    await repository.decideResumePlan({
+      actorId: managerId,
+      actorName: "Manager test",
+      assigneeId,
+      assigneeName: task.assigneeName,
+      dueAt: task.dueAt ?? "",
+      expectedTaskUpdatedAt: task.updatedAt,
+      resumeNotificationId: notification.id,
+      taskId: task.id,
+    });
+    const attemptedUpdatedAt = new Date(Date.parse(task.updatedAt) + 1_000).toISOString();
+
+    await expect(
+      repository.reassignTask({
+        actorId: managerId,
+        assigneeId: randomUUID(),
+        assigneeName: "Operator concurent",
+        dueAt: new Date(Date.now() + 345_600_000).toISOString(),
+        expectedTaskUpdatedAt: task.updatedAt,
+        taskId: task.id,
+        updatedAt: attemptedUpdatedAt,
+      }),
+    ).rejects.toBeInstanceOf(TaskResumePlanLockedError);
+
+    expect(await repository.findTaskById(task.id)).toMatchObject({
+      assigneeId: task.assigneeId,
+      dueAt: task.dueAt,
+      status: "IN_PROGRESS",
+      updatedAt: task.updatedAt,
+    });
+    expect(await count("audit_events", "resource_id", task.id)).toBe(2);
+    expect(await count("outbox_events", "aggregate_id", task.id)).toBe(2);
+  });
+
+  it("rolls back confirmation audit and notification projection when outbox insertion fails", async () => {
+    const { notification, task } = await prepare("confirmation-rollback");
     const failingDatabase = {
       enabled: true,
       query: database.query.bind(database),
@@ -186,7 +330,7 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
         actorName: "Manager test",
         assigneeId,
         assigneeName: task.assigneeName,
-        dueAt: new Date(Date.now() + 345_600_000).toISOString(),
+        dueAt: task.dueAt ?? "",
         expectedTaskUpdatedAt: task.updatedAt,
         resumeNotificationId: notification.id,
         taskId: task.id,
@@ -294,5 +438,117 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
       [task.id],
     );
     expect(outbox.rows.map((row) => row.event_type)).toEqual(["task.resume", "task.reassigned"]);
+  });
+
+  it("atomically commits ordinary reassignment task, request, audit and outbox writes", async () => {
+    const { request, task } = await prepare("ordinary-reassign-atomic-success");
+    const replacement = await createAssignableUser("ordinary-reassign-success");
+    const input = reassignmentInput(task, replacement);
+
+    const result = await repository.reassignTask(input);
+
+    expect(result).toMatchObject({
+      assigneeId: replacement.id,
+      assigneeName: replacement.displayName,
+      dueAt: input.dueAt,
+      status: "ASSIGNED",
+      updatedAt: input.updatedAt,
+    });
+    expect(result).not.toHaveProperty("blockedAt");
+    expect(result).not.toHaveProperty("blockReason");
+    expect(await repository.findById(request.id)).toMatchObject({
+      status: "ASSIGNED",
+      updatedAt: input.updatedAt,
+    });
+    const rows = await taskReassignmentRows(task.id);
+    expect(rows.audit).toEqual([
+      {
+        action: "task.reassigned",
+        actor_id: managerId,
+        metadata: {
+          newAssigneeId: replacement.id,
+          newAssigneeName: replacement.displayName,
+          newDueAt: input.dueAt,
+          previousAssigneeId: task.assigneeId,
+          previousAssigneeName: task.assigneeName,
+          previousBlockReason: task.blockReason,
+          previousDueAt: task.dueAt,
+          previousStatus: task.status,
+        },
+      },
+    ]);
+    expect(rows.outbox).toEqual([
+      {
+        event_type: "task.reassigned",
+        payload: {
+          newAssigneeId: replacement.id,
+          previousAssigneeId: task.assigneeId,
+          requestId: request.id,
+          taskCode: task.code,
+          taskUpdatedAt: input.updatedAt,
+        },
+      },
+    ]);
+  });
+
+  it.each([
+    ["after task update", "UPDATE tasks"],
+    ["after source request update", "UPDATE work_requests"],
+    ["after audit insert", "INSERT INTO audit_events"],
+    ["during outbox insert", "INSERT INTO outbox_events"],
+  ])("rolls back every ordinary reassignment write when failure occurs %s", async (stage, marker) => {
+    const key = `ordinary-reassign-rollback-${stage.replaceAll(" ", "-")}`;
+    const { request, task } = await prepare(key);
+    const replacement = await createAssignableUser(key);
+    const input = reassignmentInput(task, replacement);
+    const taskBefore = await repository.findTaskById(task.id);
+    const requestBefore = await repository.findById(request.id);
+    const auditCountBefore = await count("audit_events", "resource_id", task.id);
+    const outboxCountBefore = await count("outbox_events", "aggregate_id", task.id);
+    const failingDatabase = {
+      enabled: true,
+      query: database.query.bind(database),
+      transaction: <Result>(work: (transaction: DatabaseTransaction) => Promise<Result>) =>
+        database.transaction((transaction) =>
+          work({
+            query: async <Row extends QueryResultRow = QueryResultRow>(
+              text: string,
+              values?: readonly unknown[],
+            ): Promise<QueryResult<Row>> => {
+              const result = await transaction.query<Row>(text, values);
+              if (text.includes(marker)) throw new Error(`injected_${stage.replaceAll(" ", "_")}`);
+              return result;
+            },
+          }),
+        ),
+    } as unknown as DatabaseService;
+    const failingRepository = new WorkRequestsRepository(failingDatabase);
+
+    await expect(failingRepository.reassignTask(input)).rejects.toThrow(
+      `injected_${stage.replaceAll(" ", "_")}`,
+    );
+
+    expect(await repository.findTaskById(task.id)).toEqual(taskBefore);
+    expect(await repository.findById(request.id)).toEqual(requestBefore);
+    expect(await taskReassignmentRows(task.id)).toEqual({ audit: [], outbox: [] });
+    expect(await count("audit_events", "resource_id", task.id)).toBe(auditCountBefore);
+    expect(await count("outbox_events", "aggregate_id", task.id)).toBe(outboxCountBefore);
+  });
+
+  it("revalidates and locks the target assignee inside the reassignment transaction", async () => {
+    const { request, task } = await prepare("ordinary-reassign-assignee-toctou");
+    const replacement = await createAssignableUser("ordinary-reassign-assignee-toctou");
+    const input = reassignmentInput(task, replacement);
+    await database.query("UPDATE users SET active = false WHERE id = $1", [replacement.id]);
+    const taskBefore = await repository.findTaskById(task.id);
+    const requestBefore = await repository.findById(request.id);
+
+    await expect(repository.reassignTask(input)).rejects.toBeInstanceOf(
+      TaskReassignmentAssigneeError,
+    );
+
+    expect(await repository.findTaskById(task.id)).toEqual(taskBefore);
+    expect(await repository.findById(request.id)).toEqual(requestBefore);
+    expect(await taskReassignmentRows(task.id)).toEqual({ audit: [], outbox: [] });
   });
 });

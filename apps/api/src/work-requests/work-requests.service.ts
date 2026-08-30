@@ -11,8 +11,8 @@ import {
   type ManagerNotificationSummaryDto,
   type ReviewDecisionInput,
   reviewDecisionSchema,
-  type TaskDto,
   type TaskAdminClosureInput,
+  type TaskDto,
   type TaskReassignmentInput,
   type TaskResumePlanDecisionDto,
   type TaskResumePlanDecisionInput,
@@ -21,10 +21,10 @@ import {
   type TaskSummaryDto,
   type TaskTransitionInput,
   type TaskVerificationInput,
-  taskTransitionSchema,
   taskAdminClosureSchema,
   taskReassignmentSchema,
   taskResumePlanDecisionSchema,
+  taskTransitionSchema,
   taskVerificationSchema,
   type WorkRequestDto,
   type WorkRequestKind,
@@ -44,11 +44,13 @@ import { OrganizationService } from "../organization/organization.service";
 import type { ManagerNotificationRecord } from "./work-requests.repository";
 import {
   TaskAdminClosureConflictError,
+  TaskReassignmentAssigneeError,
   TaskReassignmentConflictError,
   TaskResumeConflictError,
   TaskResumePlanAssigneeError,
   TaskResumePlanConflictError,
   TaskResumePlanDeadlineError,
+  TaskResumePlanLockedError,
   TaskVerificationConflictError,
   WorkRequestReviewConflictError,
   WorkRequestReviewDecisionConflictError,
@@ -735,31 +737,35 @@ export class WorkRequestsService {
     const now = new Date().toISOString();
     const dueAt = new Date(input.dueAt).toISOString();
 
-    const reassigned: TaskDto = {
-      assigneeId: assignee.id,
-      assigneeName: assignee.displayName,
-      code: task.code,
-      createdAt: task.createdAt,
-      description: task.description,
-      dueAt,
-      id: task.id,
-      locationId: task.locationId,
-      sourceRequestCode: task.sourceRequestCode,
-      sourceRequestId: task.sourceRequestId,
-      status: "ASSIGNED",
-      title: task.title,
-      updatedAt: now,
-    };
-
     let saved: TaskDto;
     try {
-      saved = await this.repository.reassignTask(reassigned, task.updatedAt);
+      saved = await this.repository.reassignTask({
+        actorId: principal.userId,
+        assigneeId: assignee.id,
+        assigneeName: assignee.displayName,
+        dueAt,
+        expectedTaskUpdatedAt: task.updatedAt,
+        taskId: task.id,
+        updatedAt: now,
+      });
     } catch (error) {
+      if (error instanceof TaskResumePlanLockedError) {
+        throw new ConflictException({
+          error: "resume_plan_locked",
+          message:
+            "Planul curent de reluare a fost confirmat sau modificat. Reatribuirea obișnuită este blocată.",
+        });
+      }
       if (error instanceof TaskReassignmentConflictError) {
         throw new ConflictException("Taskul a fost modificat între timp. Reîncarcă și încearcă din nou.");
       }
+      if (error instanceof TaskReassignmentAssigneeError) {
+        throw new BadRequestException("Responsabilul nu este activ sau nu aparține locației.");
+      }
       throw error;
     }
+
+    if (this.repository.persistent) return saved;
 
     await this.audit.record({
       action: "task.reassigned",

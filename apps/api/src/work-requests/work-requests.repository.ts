@@ -6,8 +6,8 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { Injectable, Optional } from "@nestjs/common";
-import { DatabaseService } from "../database/database.service";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
+import { DatabaseService } from "../database/database.service";
 
 export interface ManagerNotificationRecord extends Omit<ManagerNotificationDto, "read" | "readAt"> {
   readAtByUserId: Record<string, string>;
@@ -15,6 +15,8 @@ export interface ManagerNotificationRecord extends Omit<ManagerNotificationDto, 
 
 export class TaskVerificationConflictError extends Error {}
 export class TaskReassignmentConflictError extends Error {}
+export class TaskReassignmentAssigneeError extends Error {}
+export class TaskResumePlanLockedError extends Error {}
 export class TaskAdminClosureConflictError extends Error {}
 export class TaskResumeConflictError extends Error {}
 export class TaskResumePlanConflictError extends Error {}
@@ -49,6 +51,16 @@ export interface ResumePlanDecisionPersistenceResult {
   notification: ManagerNotificationRecord;
   outboxEvent?: OutboxEvent;
   task: TaskDto;
+}
+
+export interface ReassignTaskPersistenceInput {
+  actorId: string;
+  assigneeId: string;
+  assigneeName: string;
+  dueAt: string;
+  expectedTaskUpdatedAt: string;
+  taskId: string;
+  updatedAt: string;
 }
 
 interface PayloadRow<T> {
@@ -89,6 +101,55 @@ function isUuid(value: unknown): value is string {
   return (
     typeof value === "string" &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+  );
+}
+
+function isResumePlanDecision(value: unknown): value is TaskResumePlanDecisionDto {
+  if (!value || typeof value !== "object") return false;
+  const decision = value as Record<string, unknown>;
+  return (
+    (decision.status === "CONFIRMED" || decision.status === "MODIFIED") &&
+    typeof decision.decidedById === "string" &&
+    typeof decision.decidedByName === "string" &&
+    typeof decision.resultingAssigneeId === "string" &&
+    typeof decision.resultingAssigneeName === "string" &&
+    typeof decision.decidedAt === "string" &&
+    typeof decision.resultingDueAt === "string" &&
+    typeof decision.resultingTaskUpdatedAt === "string" &&
+    Number.isFinite(Date.parse(decision.decidedAt)) &&
+    Number.isFinite(Date.parse(decision.resultingDueAt)) &&
+    Number.isFinite(Date.parse(decision.resultingTaskUpdatedAt))
+  );
+}
+
+function hasCurrentResumePlanReassignmentLock(
+  task: TaskDto,
+  notification: ManagerNotificationRecord | undefined,
+): boolean {
+  const snapshot = notification?.resumePlanSnapshot;
+  const decision = notification?.resumePlanDecision;
+  if (
+    notification?.type !== "TASK_RESUMED" ||
+    notification.taskId !== task.id ||
+    notification.locationId !== task.locationId ||
+    !snapshot ||
+    !isUuid(snapshot.assigneeId) ||
+    typeof snapshot.taskUpdatedAt !== "string" ||
+    !notification.dueAt ||
+    !Number.isFinite(Date.parse(notification.createdAt)) ||
+    !Number.isFinite(Date.parse(notification.dueAt)) ||
+    !Number.isFinite(Date.parse(snapshot.taskUpdatedAt)) ||
+    !isResumePlanDecision(decision)
+  ) {
+    return false;
+  }
+  const expectedStatus =
+    decision.resultingAssigneeId === snapshot.assigneeId ? "IN_PROGRESS" : "ASSIGNED";
+  return (
+    task.status === expectedStatus &&
+    task.assigneeId === decision.resultingAssigneeId &&
+    sameInstant(task.dueAt, decision.resultingDueAt) &&
+    sameInstant(task.updatedAt, decision.resultingTaskUpdatedAt)
   );
 }
 
@@ -662,7 +723,7 @@ export class WorkRequestsRepository {
         );
         if (notificationUpdate.rows.length !== 1) throw new TaskResumePlanConflictError();
 
-        const outboxEvent: OutboxEvent | undefined = assigneeChanged
+        const outboxEvent: OutboxEvent = assigneeChanged
           ? {
               aggregateId: current.id,
               id: randomUUID(),
@@ -693,21 +754,32 @@ export class WorkRequestsRepository {
                 },
                 type: "task.deadline_updated",
               }
-            : undefined;
-        if (outboxEvent) {
-          await transaction.query(
-            `INSERT INTO outbox_events
-               (id, aggregate_id, event_type, occurred_at, payload)
-             VALUES ($1, $2, $3, $4, $5::jsonb)`,
-            [
-              outboxEvent.id,
-              outboxEvent.aggregateId,
-              outboxEvent.type,
-              outboxEvent.occurredAt,
-              JSON.stringify(outboxEvent.payload),
-            ],
-          );
-        }
+            : {
+                aggregateId: current.id,
+                id: randomUUID(),
+                occurredAt: decidedAt,
+                payload: {
+                  assigneeId: current.assigneeId,
+                  dueAt: resultingDueAt,
+                  requestId: current.sourceRequestId,
+                  resumeNotificationId: notification.id,
+                  taskCode: current.code,
+                  taskUpdatedAt: resultingTaskUpdatedAt,
+                },
+                type: "task.resume_plan_confirmed",
+              };
+        await transaction.query(
+          `INSERT INTO outbox_events
+             (id, aggregate_id, event_type, occurred_at, payload)
+           VALUES ($1, $2, $3, $4, $5::jsonb)`,
+          [
+            outboxEvent.id,
+            outboxEvent.aggregateId,
+            outboxEvent.type,
+            outboxEvent.occurredAt,
+            JSON.stringify(outboxEvent.payload),
+          ],
+        );
         return {
           auditEvent,
           notification: updatedNotification,
@@ -813,7 +885,7 @@ export class WorkRequestsRepository {
         status: decisionStatus,
       },
     };
-    const outboxEvent: OutboxEvent | undefined = assigneeChanged
+    const outboxEvent: OutboxEvent = assigneeChanged
       ? {
           aggregateId: current.id,
           id: randomUUID(),
@@ -844,7 +916,20 @@ export class WorkRequestsRepository {
             },
             type: "task.deadline_updated",
           }
-        : undefined;
+        : {
+            aggregateId: current.id,
+            id: randomUUID(),
+            occurredAt: decidedAt,
+            payload: {
+              assigneeId: current.assigneeId,
+              dueAt: resultingDueAt,
+              requestId: current.sourceRequestId,
+              resumeNotificationId: notification.id,
+              taskCode: current.code,
+              taskUpdatedAt: resultingTaskUpdatedAt,
+            },
+            type: "task.resume_plan_confirmed",
+          };
     if (assigneeChanged || dueAtChanged) this.tasks.set(current.id, structuredClone(resultingTask));
     if (updatedRequest) this.requests.set(updatedRequest.id, structuredClone(updatedRequest));
     this.managerNotifications.set(notification.id, structuredClone(updatedNotification));
@@ -856,32 +941,159 @@ export class WorkRequestsRepository {
     };
   }
 
-  async reassignTask(task: TaskDto, expectedUpdatedAt: string): Promise<TaskDto> {
+  async reassignTask(input: ReassignTaskPersistenceInput): Promise<TaskDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<TaskRow>(
-        `UPDATE tasks
-         SET assignee_id = $2, payload = $3::jsonb, due_at = $4, updated_at = $5
-         WHERE id = $1 AND updated_at = $6
-         RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
-        [
-          task.id,
-          task.assigneeId,
-          JSON.stringify(taskPayload(task)),
-          task.dueAt ?? null,
-          task.updatedAt,
-          expectedUpdatedAt,
-        ],
-      );
-      const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
-      if (!saved) throw new TaskReassignmentConflictError();
-      return saved;
+      return this.database.transaction(async (transaction) => {
+        const currentResult = await transaction.query<TaskRow>(
+          `SELECT payload, due_at, assignee_id, location_id, source_request_id
+           FROM tasks WHERE id = $1 FOR UPDATE`,
+          [input.taskId],
+        );
+        const current = currentResult.rows[0] ? taskFromRow(currentResult.rows[0]) : undefined;
+        if (
+          !current ||
+          !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||
+          !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(current.status)
+        ) {
+          throw new TaskReassignmentConflictError();
+        }
+
+        const notificationResult = await transaction.query<PayloadRow<ManagerNotificationRecord>>(
+          `SELECT payload FROM manager_notifications
+           WHERE task_id = $1 AND notification_type = 'TASK_RESUMED'
+           ORDER BY created_at DESC, id DESC
+           LIMIT 1
+           FOR UPDATE`,
+          [input.taskId],
+        );
+        if (hasCurrentResumePlanReassignmentLock(current, notificationResult.rows[0]?.payload)) {
+          throw new TaskResumePlanLockedError();
+        }
+
+        const assigneeResult = await transaction.query<{ display_name: string; id: string }>(
+          `SELECT id, display_name FROM users
+           WHERE id = $1
+             AND active = true
+             AND location_ids @> $2::jsonb
+             AND NOT roles @> '["EXTERNAL_PARTNER"]'::jsonb
+           FOR UPDATE`,
+          [input.assigneeId, JSON.stringify([current.locationId])],
+        );
+        const assignee = assigneeResult.rows[0];
+        if (!assignee) throw new TaskReassignmentAssigneeError();
+
+        const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
+          "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
+          [current.sourceRequestId],
+        );
+        const request = requestResult.rows[0]?.payload;
+        if (!request) throw new TaskReassignmentConflictError();
+        const reassigned = reassignedTask(
+          current,
+          assignee.id,
+          assignee.display_name,
+          input.dueAt,
+          input.updatedAt,
+        );
+        const updatedRequest: WorkRequestDto = {
+          ...request,
+          status: "ASSIGNED",
+          updatedAt: input.updatedAt,
+        };
+
+        const updateResult = await transaction.query<TaskRow>(
+          `UPDATE tasks
+           SET assignee_id = $2, payload = $3::jsonb, due_at = $4, updated_at = $5
+           WHERE id = $1 AND updated_at = $6
+           RETURNING payload, due_at, assignee_id, location_id, source_request_id`,
+          [
+            reassigned.id,
+            reassigned.assigneeId,
+            JSON.stringify(taskPayload(reassigned)),
+            reassigned.dueAt ?? null,
+            reassigned.updatedAt,
+            input.expectedTaskUpdatedAt,
+          ],
+        );
+        const saved = updateResult.rows[0] ? taskFromRow(updateResult.rows[0]) : undefined;
+        if (!saved) throw new TaskReassignmentConflictError();
+
+        const requestUpdate = await transaction.query(
+          `UPDATE work_requests
+           SET payload = $2::jsonb, updated_at = $3
+           WHERE id = $1
+           RETURNING id`,
+          [updatedRequest.id, JSON.stringify(updatedRequest), updatedRequest.updatedAt],
+        );
+        if (requestUpdate.rows.length !== 1) throw new TaskReassignmentConflictError();
+
+        await transaction.query(
+          `INSERT INTO audit_events
+             (id, actor_id, action, resource_id, resource_type, occurred_at, metadata)
+           VALUES ($1, $2, 'task.reassigned', $3, 'task', $4, $5::jsonb)`,
+          [
+            randomUUID(),
+            input.actorId,
+            current.id,
+            input.updatedAt,
+            JSON.stringify({
+              previousAssigneeId: current.assigneeId,
+              previousAssigneeName: current.assigneeName,
+              previousBlockReason: current.blockReason,
+              previousDueAt: current.dueAt,
+              previousStatus: current.status,
+              newAssigneeId: assignee.id,
+              newAssigneeName: assignee.display_name,
+              newDueAt: input.dueAt,
+            }),
+          ],
+        );
+        await transaction.query(
+          `INSERT INTO outbox_events
+             (id, aggregate_id, event_type, occurred_at, payload)
+           VALUES ($1, $2, 'task.reassigned', $3, $4::jsonb)`,
+          [
+            randomUUID(),
+            saved.id,
+            input.updatedAt,
+            JSON.stringify({
+              newAssigneeId: saved.assigneeId,
+              previousAssigneeId: current.assigneeId,
+              requestId: current.sourceRequestId,
+              taskCode: current.code,
+              taskUpdatedAt: saved.updatedAt,
+            }),
+          ],
+        );
+        return saved;
+      });
     }
-    const current = this.tasks.get(task.id);
-    if (!current || current.updatedAt !== expectedUpdatedAt) {
+    const current = this.tasks.get(input.taskId);
+    if (
+      !current ||
+      current.updatedAt !== input.expectedTaskUpdatedAt ||
+      !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(current.status)
+    ) {
       throw new TaskReassignmentConflictError();
     }
-    this.tasks.set(task.id, structuredClone(task));
-    return structuredClone(task);
+    const notification = [...this.managerNotifications.values()]
+      .filter((candidate) => candidate.taskId === input.taskId && candidate.type === "TASK_RESUMED")
+      .sort(
+        (left, right) =>
+          right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
+      )[0];
+    if (hasCurrentResumePlanReassignmentLock(current, notification)) {
+      throw new TaskResumePlanLockedError();
+    }
+    const reassigned = reassignedTask(
+      current,
+      input.assigneeId,
+      input.assigneeName,
+      input.dueAt,
+      input.updatedAt,
+    );
+    this.tasks.set(reassigned.id, structuredClone(reassigned));
+    return structuredClone(reassigned);
   }
 
   async adminCloseTask(task: TaskDto, expectedUpdatedAt: string): Promise<TaskDto> {

@@ -831,12 +831,16 @@ export function TasksPage(): React.JSX.Element {
           const resumePlanErrorMessage =
             resumePlanError?.cacheKey === cacheKey ? resumePlanError.message : "";
           const resumePlanLoading = readsResumePlan && !resumePlan && !resumePlanErrorMessage;
-          const resumePlanAwaitingDecision = resumePlan?.state === "AWAITING";
-          const resumePlanMustBeResolved = readsResumePlan && task.status === "IN_PROGRESS";
+          const resumePlanLocksReassignment =
+            resumePlan?.state === "AWAITING" ||
+            resumePlan?.state === "CONFIRMED" ||
+            resumePlan?.state === "MODIFIED";
+          const resumePlanStateMayLockReassignment =
+            readsResumePlan && (task.status === "IN_PROGRESS" || task.status === "ASSIGNED");
           const canShowOrdinaryReassignment =
             canReassign &&
-            (!resumePlanMustBeResolved ||
-              (Boolean(resumePlan) && !resumePlanAwaitingDecision));
+            !resumePlanLocksReassignment &&
+            (!resumePlanStateMayLockReassignment || Boolean(resumePlan));
           return (
             <article
               className={`request-card task-card ${taskCardStatusClasses[task.status] ?? ""} ${

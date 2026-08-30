@@ -16,6 +16,7 @@ export const taskPushNotificationBodies: Record<TaskPushNotificationType, string
   TASK_DEADLINE_UPDATED: "Termenul taskului tău a fost actualizat.",
   TASK_DEADLINE_OVERDUE: "Un task atribuit ție are termenul depășit.",
   TASK_REASSIGNED: "Ți-a fost reatribuit un task.",
+  TASK_RESUME_PLAN_CONFIRMED: "Managerul a confirmat planul de reluare.",
   TASK_REOPENED: "Un task a fost redeschis și necesită atenție.",
   TASK_RESOLVED: "Un task raportat ca rezolvat așteaptă verificarea.",
 };
@@ -58,7 +59,14 @@ function expectedPath(type: TaskPushNotificationType): "/inbox" | "/tasks" {
 
 export function parseTaskPushPayload(value: unknown): TaskPushPayload | null {
   if (!isRecord(value)) return null;
-  if (Object.keys(value).sort().join(",") !== "eventId,taskId,type,url,v") return null;
+  const keys = Object.keys(value).sort().join(",");
+  const confirmation = value.type === "TASK_RESUME_PLAN_CONFIRMED";
+  if (
+    keys !==
+    (confirmation ? "dueAt,eventId,taskId,type,url,v" : "eventId,taskId,type,url,v")
+  ) {
+    return null;
+  }
   if (
     value.v !== 1 ||
     !isTaskPushNotificationType(value.type) ||
@@ -66,7 +74,9 @@ export function parseTaskPushPayload(value: unknown): TaskPushPayload | null {
     typeof value.taskId !== "string" ||
     typeof value.url !== "string" ||
     !uuidPattern.test(value.eventId) ||
-    !uuidPattern.test(value.taskId)
+    !uuidPattern.test(value.taskId) ||
+    (confirmation &&
+      (typeof value.dueAt !== "string" || !Number.isFinite(Date.parse(value.dueAt))))
   ) {
     return null;
   }
@@ -144,11 +154,17 @@ export function pushNotificationTitle(payload: PushPayload): string {
 }
 
 export function pushNotificationOptions(payload: PushPayload): NotificationOptions {
+  const taskBody =
+    "taskId" in payload && payload.type === "TASK_RESUME_PLAN_CONFIRMED"
+      ? `Managerul a confirmat planul de reluare. Termen: ${new Date(payload.dueAt).toLocaleString("ro-RO")}.`
+      : "taskId" in payload
+        ? taskPushNotificationBodies[payload.type]
+        : undefined;
   return {
     body:
       "requestId" in payload
         ? requestPushNotificationBodies[payload.type]
-        : taskPushNotificationBodies[payload.type],
+        : taskBody,
     data: { url: payload.url },
     icon: "/pwa-192x192.png",
     tag: `barrels-push-${payload.eventId}`,

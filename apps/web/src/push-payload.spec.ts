@@ -65,6 +65,27 @@ describe("generic task push payload", () => {
     expect(parseDeadlinePushPayload(payload("TASK_ASSIGNED", "/tasks"))).toBeNull();
   });
 
+  it("renders the confirmed resume-plan deadline without reassignment wording", () => {
+    const dueAt = "2030-08-23T10:07:00.000Z";
+    const candidate = {
+      dueAt,
+      eventId,
+      taskId,
+      type: "TASK_RESUME_PLAN_CONFIRMED",
+      url: `/tasks?taskId=${taskId}`,
+      v: 1,
+    } as const;
+    const parsed = parseTaskPushPayload(candidate);
+
+    expect(parsed).toEqual(candidate);
+    if (!parsed) throw new Error("Confirmation payload was not parsed.");
+    const options = taskNotificationOptions(parsed);
+    expect(options.body).toBe(
+      `Managerul a confirmat planul de reluare. Termen: ${new Date(dueAt).toLocaleString("ro-RO")}.`,
+    );
+    expect(options.body).not.toMatch(/reatribuit/i);
+  });
+
   it("ignores malformed, external-route and extended payloads safely", () => {
     const assigned = payload("TASK_ASSIGNED", "/tasks");
     expect(parseTaskPushPayload(undefined)).toBeNull();
@@ -72,6 +93,15 @@ describe("generic task push payload", () => {
     expect(parseTaskPushPayload({ ...assigned, v: 2 })).toBeNull();
     expect(parseTaskPushPayload({ ...assigned, type: "TASK_UNKNOWN" })).toBeNull();
     expect(parseTaskPushPayload({ ...assigned, secret: "unexpected" })).toBeNull();
+    expect(
+      parseTaskPushPayload({
+        eventId,
+        taskId,
+        type: "TASK_RESUME_PLAN_CONFIRMED",
+        url: `/tasks?taskId=${taskId}`,
+        v: 1,
+      }),
+    ).toBeNull();
     expect(parseTaskPushPayload({ ...assigned, url: `/inbox?taskId=${taskId}` })).toBeNull();
     expect(
       parseTaskPushPayload({

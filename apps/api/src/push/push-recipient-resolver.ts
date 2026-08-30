@@ -25,6 +25,7 @@ export class PushRecipientResolver {
     if (
       source.type === "task.assigned" ||
       source.type === "task.reassigned" ||
+      source.type === "task.resume_plan_confirmed" ||
       source.type === "task.deadline_updated" ||
       source.type === "task.deadline_overdue" ||
       source.type === "task.reopened" ||

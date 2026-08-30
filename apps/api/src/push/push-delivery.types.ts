@@ -10,6 +10,7 @@ import type {
 export const lifecyclePushEventTypes = [
   "task.assigned",
   "task.reassigned",
+  "task.resume_plan_confirmed",
   "task.deadline_updated",
   "task.deadline_overdue",
   "task.block",
@@ -26,6 +27,7 @@ export type LifecyclePushEventType = (typeof lifecyclePushEventTypes)[number];
 export const derivedPushEventTypes = [
   "push.task.assigned",
   "push.task.reassigned",
+  "push.task.resume_plan_confirmed",
   "push.task.deadline_updated",
   "push.task.deadline_overdue",
   "push.task.blocked",
@@ -76,6 +78,12 @@ export interface PushRecipient {
 
 export type PushExpectedState =
   | { assigneeId: string; kind: "ASSIGNMENT"; taskUpdatedAt: string }
+  | {
+      assigneeId: string;
+      dueAt: string;
+      kind: "RESUME_PLAN_CONFIRMED";
+      taskUpdatedAt: string;
+    }
   | { assigneeId: string; dueAt: string; kind: "DEADLINE_UPDATED"; taskUpdatedAt: string }
   | { assigneeId: string; dueAt: string; kind: "DEADLINE" }
   | { blockedAt: string; kind: "BLOCKED" }

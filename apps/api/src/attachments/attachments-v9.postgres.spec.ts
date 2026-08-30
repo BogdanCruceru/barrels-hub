@@ -594,18 +594,15 @@ describe.skipIf(!postgresAdminUrl)("Attachments v9 PostgreSQL backend", () => {
     );
     await held.acquired;
     const tasks = new WorkRequestsRepository(database);
-    const reassigned = tasks.reassignTask(
-      {
-        ...blockedTask,
-        assigneeId: otherUserId,
-        assigneeName: "Other",
-        blockedAt: undefined,
-        blockReason: undefined,
-        status: "ASSIGNED",
-        updatedAt: "2026-08-23T13:02:00.000Z",
-      },
-      blockedTask.updatedAt,
-    );
+    const reassigned = tasks.reassignTask({
+      actorId: assignee.userId,
+      assigneeId: otherUserId,
+      assigneeName: "Other",
+      dueAt: blockedTask.dueAt ?? "2026-08-24T13:00:00.000Z",
+      expectedTaskUpdatedAt: blockedTask.updatedAt,
+      taskId: blockedTask.id,
+      updatedAt: "2026-08-23T13:02:00.000Z",
+    });
 
     try {
       await expectPending(reassigned);

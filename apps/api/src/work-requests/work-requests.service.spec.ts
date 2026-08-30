@@ -4,11 +4,12 @@ import {
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
 } from "@barrels/contracts";
+import { ConflictException, ForbiddenException } from "@nestjs/common";
 import { describe, expect, it, vi } from "vitest";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
-import type { DatabaseService } from "../database/database.service";
+import type { DatabaseService, DatabaseTransaction } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
 import {
   type ManagerNotificationRecord,
@@ -172,6 +173,17 @@ async function createAwaitingResumePlan(service: WorkRequestsService, key: strin
     throw new Error("Planul de reluare de test lipsește.");
   }
   return { plan, request, task: resumed };
+}
+
+async function expectResumePlanLocked(work: Promise<unknown>): Promise<void> {
+  const caught = await work.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  expect(caught).toBeInstanceOf(ConflictException);
+  if (!(caught instanceof ConflictException)) return;
+  expect(caught.getStatus()).toBe(409);
+  expect(caught.getResponse()).toMatchObject({ error: "resume_plan_locked" });
 }
 
 async function createResolvedTaskForAssignee(
@@ -1240,6 +1252,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("stores reassigned dueAt only in due_at", async () => {
+    const expectedUpdatedAt = "2026-01-02T00:00:00.000Z";
     const task = {
       assigneeId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4301",
       assigneeName: "Executant nou",
@@ -1255,16 +1268,82 @@ describe("WorkRequestsService", () => {
       title: "Task reatribuit",
       updatedAt: new Date().toISOString(),
     };
-    const query = vi
-      .fn()
-      .mockResolvedValue({ rows: [{ payload: { ...task, dueAt: undefined }, due_at: dueAt }] });
+    const query = vi.fn(async (text: string, _values?: readonly unknown[]) => {
+      if (text.includes("FROM tasks WHERE id = $1 FOR UPDATE")) {
+        return {
+          rows: [
+            {
+              assignee_id: task.assigneeId,
+              due_at: dueAt,
+              location_id: task.locationId,
+              payload: { ...task, dueAt: undefined, updatedAt: expectedUpdatedAt },
+              source_request_id: task.sourceRequestId,
+            },
+          ],
+        };
+      }
+      if (text.includes("FROM manager_notifications")) return { rows: [] };
+      if (text.includes("FROM users")) {
+        return { rows: [{ display_name: task.assigneeName, id: task.assigneeId }] };
+      }
+      if (text.includes("FROM work_requests")) {
+        return {
+          rows: [
+            {
+              payload: {
+                assignedTaskId: task.id,
+                code: task.sourceRequestCode,
+                createdAt: task.createdAt,
+                description: task.description,
+                id: task.sourceRequestId,
+                kind: "PROBLEM_REPORT",
+                locationId: task.locationId,
+                reporterId: staff.userId,
+                status: "IN_PROGRESS",
+                title: task.title,
+                updatedAt: expectedUpdatedAt,
+              },
+            },
+          ],
+        };
+      }
+      if (text.includes("UPDATE work_requests")) return { rows: [{ id: task.sourceRequestId }] };
+      if (text.includes("INSERT INTO audit_events") || text.includes("INSERT INTO outbox_events")) {
+        return { rows: [] };
+      }
+      return {
+        rows: [
+          {
+            assignee_id: task.assigneeId,
+            due_at: dueAt,
+            location_id: task.locationId,
+            payload: { ...task, dueAt: undefined },
+            source_request_id: task.sourceRequestId,
+          },
+        ],
+      };
+    });
+    const transaction = vi.fn(
+      <Result>(work: (transaction: DatabaseTransaction) => Promise<Result>) =>
+        work({ query } as unknown as DatabaseTransaction),
+    );
     const repository = new WorkRequestsRepository({
       enabled: true,
       query,
+      transaction,
     } as unknown as DatabaseService);
 
-    await repository.reassignTask(task, "2026-01-02T00:00:00.000Z");
-    const params = query.mock.calls[0]?.[1] as unknown[];
+    await repository.reassignTask({
+      actorId: executive.userId,
+      assigneeId: task.assigneeId,
+      assigneeName: task.assigneeName,
+      dueAt,
+      expectedTaskUpdatedAt: expectedUpdatedAt,
+      taskId: task.id,
+      updatedAt: task.updatedAt,
+    });
+    const updateCall = query.mock.calls.find(([text]) => text.includes("UPDATE tasks"));
+    const params = updateCall?.[1] as unknown[];
     const payload = JSON.parse(String(params[2])) as Record<string, unknown>;
 
     expect(params[3]).toBe(dueAt);
@@ -1438,6 +1517,236 @@ describe("WorkRequestsService", () => {
       "Bad Request",
     );
     expect(await repository.findTaskById(task.id)).toMatchObject({ status: "ASSIGNED" });
+  });
+
+  it("rejects ordinary reassignment for a current CONFIRMED resume plan without writes", async () => {
+    const { audit, identity, outbox, repository, service } = createService();
+    const { plan, request, task } = await createAwaitingResumePlan(
+      service,
+      "reassign-resume-confirmed",
+    );
+    const replacement = await createAlternateAssignee(identity);
+    await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: task.assigneeId,
+        dueAt: task.dueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      executive,
+    );
+    const taskBefore = await repository.findTaskById(task.id);
+    const requestBefore = await repository.findById(request.id);
+    const auditBefore = await audit.list();
+    const outboxBefore = await outbox.list();
+
+    await expectResumePlanLocked(
+      service.reassignTask(
+        task.id,
+        {
+          assigneeId: replacement.id,
+          dueAt: new Date(Date.now() + 259_200_000).toISOString(),
+        },
+        executive,
+      ),
+    );
+
+    expect(await repository.findTaskById(task.id)).toEqual(taskBefore);
+    expect(await repository.findById(request.id)).toEqual(requestBefore);
+    expect(await audit.list()).toEqual(auditBefore);
+    expect(await outbox.list()).toEqual(outboxBefore);
+  });
+
+  it("rejects ordinary reassignment for a current deadline-only MODIFIED resume plan", async () => {
+    const { identity, service } = createService();
+    const { plan, task } = await createAwaitingResumePlan(
+      service,
+      "reassign-resume-modified-deadline",
+    );
+    const replacement = await createAlternateAssignee(identity);
+    const modifiedDueAt = new Date(Date.now() + 259_200_000).toISOString();
+    const decision = await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: task.assigneeId,
+        dueAt: modifiedDueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      executive,
+    );
+
+    expect(decision.resumePlan.state).toBe("MODIFIED");
+    await expectResumePlanLocked(
+      service.reassignTask(
+        task.id,
+        {
+          assigneeId: replacement.id,
+          dueAt: new Date(Date.now() + 345_600_000).toISOString(),
+        },
+        executive,
+      ),
+    );
+  });
+
+  it("rejects ordinary reassignment while an assignee-change MODIFIED plan remains current", async () => {
+    const { identity, service } = createService();
+    const { plan, task } = await createAwaitingResumePlan(
+      service,
+      "reassign-resume-modified-assignee",
+    );
+    const acceptedAssignee = await createAlternateAssignee(identity);
+    const laterAssignee = await createAlternateAssignee(identity);
+    const decision = await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: acceptedAssignee.id,
+        dueAt: task.dueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      executive,
+    );
+
+    expect(decision).toMatchObject({
+      resumePlan: { state: "MODIFIED" },
+      task: { assigneeId: acceptedAssignee.id, status: "ASSIGNED" },
+    });
+    await expectResumePlanLocked(
+      service.reassignTask(
+        task.id,
+        {
+          assigneeId: laterAssignee.id,
+          dueAt: new Date(Date.now() + 345_600_000).toISOString(),
+        },
+        executive,
+      ),
+    );
+  });
+
+  it("restores ordinary reassignment after a confirmed resume plan becomes SUPERSEDED", async () => {
+    const { identity, repository, service } = createService();
+    const { plan, task } = await createAwaitingResumePlan(
+      service,
+      "reassign-resume-superseded",
+    );
+    const replacement = await createAlternateAssignee(identity);
+    const decision = await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: task.assigneeId,
+        dueAt: task.dueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      executive,
+    );
+    const supersededTask = await repository.updateTask({
+      ...decision.task,
+      dueAt: new Date(Date.parse(decision.task.dueAt ?? "") + 60_000).toISOString(),
+      updatedAt: new Date(Date.parse(decision.task.updatedAt) + 1_000).toISOString(),
+    });
+
+    expect(await service.getTaskResumePlan(task.id, executive)).toMatchObject({
+      state: "SUPERSEDED",
+    });
+    await expect(
+      service.reassignTask(
+        task.id,
+        {
+          assigneeId: replacement.id,
+          dueAt: new Date(Date.now() + 345_600_000).toISOString(),
+        },
+        executive,
+      ),
+    ).resolves.toMatchObject({ id: task.id, status: "ASSIGNED" });
+    expect(supersededTask.status).toBe("IN_PROGRESS");
+  });
+
+  it("does not let legacy or malformed resume notifications create a reassignment lock", async () => {
+    const { identity, repository, service } = createService();
+    const replacement = await createAlternateAssignee(identity);
+    const cases = [
+      { key: "reassign-resume-legacy", malformed: false },
+      { key: "reassign-resume-malformed", malformed: true },
+    ] as const;
+
+    for (const testCase of cases) {
+      const { request, task: resumed } = await createAwaitingResumePlan(service, testCase.key);
+      await repository.saveManagerNotification({
+        assigneeName: resumed.assigneeName,
+        createdAt: new Date(Date.parse(resumed.updatedAt) + 1_000).toISOString(),
+        dueAt: resumed.dueAt,
+        id: crypto.randomUUID(),
+        locationId: resumed.locationId,
+        message: "Notificare istorică neacționabilă.",
+        readAtByUserId: {},
+        requestCode: request.code,
+        requestId: request.id,
+        resumePlanDecision: {
+          decidedAt: new Date(Date.parse(resumed.updatedAt) + 1_000).toISOString(),
+          decidedById: executive.userId,
+          decidedByName: executive.displayName,
+          resultingAssigneeId: resumed.assigneeId,
+          resultingAssigneeName: resumed.assigneeName,
+          resultingDueAt: resumed.dueAt ?? "",
+          resultingTaskUpdatedAt: resumed.updatedAt,
+          status: "CONFIRMED",
+        },
+        resumePlanSnapshot: testCase.malformed
+          ? { assigneeId: "not-a-uuid", taskUpdatedAt: resumed.updatedAt }
+          : undefined,
+        taskCode: resumed.code,
+        taskId: resumed.id,
+        title: resumed.title,
+        type: "TASK_RESUMED",
+      });
+
+      await expect(
+        service.reassignTask(
+          resumed.id,
+          {
+            assigneeId: replacement.id,
+            dueAt: new Date(Date.now() + 345_600_000).toISOString(),
+          },
+          executive,
+        ),
+      ).resolves.toMatchObject({ id: resumed.id, status: "ASSIGNED" });
+    }
+  });
+
+  it("preserves authorization ordering for reassignment of a current confirmed plan", async () => {
+    const { identity, repository, service } = createService();
+    const { plan, task } = await createAwaitingResumePlan(
+      service,
+      "reassign-resume-authorization",
+    );
+    const replacement = await createAlternateAssignee(identity);
+    await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: task.assigneeId,
+        dueAt: task.dueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      executive,
+    );
+    const write = vi.spyOn(repository, "reassignTask");
+    const wrongLocation: AuthPrincipal = {
+      ...executive,
+      locationIds: [restaurantNava],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4110",
+    };
+
+    await expect(
+      service.reassignTask(task.id, { assigneeId: replacement.id, dueAt }, locationManager),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    await expect(
+      service.reassignTask(task.id, { assigneeId: replacement.id, dueAt }, wrongLocation),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(write).not.toHaveBeenCalled();
   });
 
   it("requires an offset-aware dueAt only for RESUME", () => {
@@ -1703,11 +2012,11 @@ describe("WorkRequestsService", () => {
     });
   });
 
-  it("confirms an unchanged resume plan without task, request, outbox or push state writes", async () => {
+  it("confirms an unchanged resume plan without task or request writes and emits one confirmation", async () => {
     const { audit, outbox, repository, service } = createService();
     const { plan, request, task } = await createAwaitingResumePlan(service, "resume-plan-confirm");
     const currentRequest = await service.get(request.id, executive);
-    const outboxCount = (await outbox.list()).length;
+    const outboxBefore = await outbox.list();
     const result = await service.decideTaskResumePlan(
       task.id,
       {
@@ -1722,7 +2031,20 @@ describe("WorkRequestsService", () => {
     expect(result.task).toMatchObject({ status: "IN_PROGRESS", updatedAt: task.updatedAt });
     expect(result.resumePlan).toMatchObject({ state: "CONFIRMED" });
     expect((await service.get(request.id, executive)).updatedAt).toBe(currentRequest.updatedAt);
-    expect((await outbox.list()).length).toBe(outboxCount);
+    const decisionEvents = (await outbox.list()).slice(outboxBefore.length);
+    expect(decisionEvents).toMatchObject([
+      {
+        aggregateId: task.id,
+        payload: {
+          assigneeId: task.assigneeId,
+          dueAt: task.dueAt,
+          resumeNotificationId: plan.resumeNotificationId,
+          taskUpdatedAt: task.updatedAt,
+        },
+        type: "task.resume_plan_confirmed",
+      },
+    ]);
+    expect(decisionEvents.filter((event) => event.type === "task.reassigned")).toHaveLength(0);
     expect((await audit.list()).filter((event) => event.action === "task.resume_plan_decided")).toMatchObject([
       { metadata: { changes: [], decision: "CONFIRMED" } },
     ]);
@@ -1769,6 +2091,9 @@ describe("WorkRequestsService", () => {
         },
       },
     ]);
+    expect(
+      (await outbox.list()).filter((event) => event.type === "task.resume_plan_confirmed"),
+    ).toHaveLength(0);
   });
 
   it.each([
@@ -1810,10 +2135,13 @@ describe("WorkRequestsService", () => {
     expect((await outbox.list()).filter((event) => event.type === "task.reassigned")).toMatchObject([
       { payload: { newAssigneeId: replacement.id, resumeNotificationId: plan.resumeNotificationId } },
     ]);
+    expect(
+      (await outbox.list()).filter((event) => event.type === "task.resume_plan_confirmed"),
+    ).toHaveLength(0);
   });
 
   it("supersedes a decided plan after a later lifecycle change and rejects stale duplicates", async () => {
-    const { audit, service } = createService();
+    const { audit, outbox, service } = createService();
     const { plan, task } = await createAwaitingResumePlan(service, "resume-plan-superseded");
     const input = {
       assigneeId: task.assigneeId,
@@ -1833,6 +2161,9 @@ describe("WorkRequestsService", () => {
       state: "SUPERSEDED",
     });
     expect((await audit.list()).filter((event) => event.action === "task.resume_plan_decided")).toHaveLength(1);
+    expect(
+      (await outbox.list()).filter((event) => event.type === "task.resume_plan_confirmed"),
+    ).toHaveLength(1);
   });
 
   it.each(["ASSIGNEE", "DUE_AT"] as const)(
@@ -1868,7 +2199,7 @@ describe("WorkRequestsService", () => {
   );
 
   it("allows one simultaneous manager decision and rejects the duplicate", async () => {
-    const { audit, service } = createService();
+    const { audit, outbox, service } = createService();
     const { plan, task } = await createAwaitingResumePlan(service, "resume-plan-concurrent");
     const input = {
       assigneeId: task.assigneeId,
@@ -1883,6 +2214,9 @@ describe("WorkRequestsService", () => {
     expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
     expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
     expect((await audit.list()).filter((event) => event.action === "task.resume_plan_decided")).toHaveLength(1);
+    expect(
+      (await outbox.list()).filter((event) => event.type === "task.resume_plan_confirmed"),
+    ).toHaveLength(1);
   });
 
   it("allows informational reads but rejects Location Manager decisions", async () => {

@@ -406,6 +406,30 @@ describe("TasksPage mounted attachment integration", () => {
     expect(card.textContent).not.toContain("Reatribuie taskul");
   });
 
+  it("does not expose reassignment while an ASSIGNED task resume plan is unresolved", async () => {
+    const manager: AuthPrincipal = {
+      ...principal,
+      displayName: "Synthetic Executive",
+      roles: ["EXECUTIVE_MANAGER"],
+    };
+    const plan = deferred<TaskResumePlanDto>();
+    apiMocks.getTaskResumePlan.mockImplementationOnce(() => plan.promise);
+
+    const mounted = await mountTasks(
+      manager,
+      [{ ...task, status: "ASSIGNED" }],
+      `/tasks?taskId=${taskId}`,
+    );
+    let card = taskCard(mounted.container);
+    expect(card.textContent).toContain("Se încarcă planul de reluare…");
+    expect(card.textContent).not.toContain("Reatribuie taskul");
+
+    plan.resolve({ canDecide: false, state: "NONE" });
+    await flushReact();
+    card = taskCard(mounted.container);
+    expect(card.textContent).toContain("Reatribuie taskul");
+  });
+
   it("ignores an old resume-plan response after the task advances to a newer version", async () => {
     const manager: AuthPrincipal = {
       ...principal,
@@ -642,7 +666,153 @@ describe("TasksPage mounted attachment integration", () => {
     );
   });
 
-  it.each(["CONFIRMED", "MODIFIED", "SUPERSEDED", "NONE"] as const)(
+  it("keeps ordinary reassignment hidden immediately after unchanged confirmation", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const resumedTask = {
+      ...task,
+      dueAt: "2030-08-23T10:07:00.000Z",
+      updatedAt: "2026-08-29T10:00:00.000Z",
+    };
+    const resumeNotificationId = "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec";
+    const snapshot = {
+      assigneeId: resumedTask.assigneeId,
+      assigneeName: resumedTask.assigneeName,
+      dueAt: resumedTask.dueAt,
+      resumedAt: resumedTask.updatedAt,
+      taskUpdatedAt: resumedTask.updatedAt,
+    };
+    apiMocks.getTaskResumePlan.mockResolvedValue({
+      canDecide: true,
+      resumeNotificationId,
+      snapshot,
+      state: "AWAITING",
+    });
+    apiMocks.decideTaskResumePlan.mockResolvedValue({
+      resumePlan: {
+        canDecide: false,
+        decision: {
+          decidedAt: "2026-08-29T10:01:00.000Z",
+          decidedById: manager.userId,
+          decidedByName: manager.displayName,
+          resultingAssigneeId: resumedTask.assigneeId,
+          resultingAssigneeName: resumedTask.assigneeName,
+          resultingDueAt: resumedTask.dueAt,
+          resultingTaskUpdatedAt: resumedTask.updatedAt,
+          status: "CONFIRMED",
+        },
+        resumeNotificationId,
+        snapshot,
+        state: "CONFIRMED",
+      },
+      task: resumedTask,
+    });
+
+    const mounted = await mountTasks(manager, [resumedTask], `/tasks?taskId=${taskId}`);
+    await dispatchClick(exactButton(taskCard(mounted.container), "Confirmă planul"));
+    await flushReact();
+    const card = taskCard(mounted.container);
+
+    expect(card.textContent).toContain("Plan confirmat");
+    expect(card.textContent).not.toContain("Reatribuie taskul");
+  });
+
+  it("keeps ordinary reassignment hidden immediately after deadline-only modification", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const resumedTask = {
+      ...task,
+      dueAt: "2030-08-23T10:07:00.000Z",
+      updatedAt: "2026-08-29T10:00:00.000Z",
+    };
+    const modifiedTask = {
+      ...resumedTask,
+      dueAt: "2030-08-24T10:07:00.000Z",
+      updatedAt: "2026-08-29T10:01:00.000Z",
+    };
+    const resumeNotificationId = "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec";
+    const snapshot = {
+      assigneeId: resumedTask.assigneeId,
+      assigneeName: resumedTask.assigneeName,
+      dueAt: resumedTask.dueAt,
+      resumedAt: resumedTask.updatedAt,
+      taskUpdatedAt: resumedTask.updatedAt,
+    };
+    const awaitingPlan: TaskResumePlanDto = {
+      canDecide: true,
+      resumeNotificationId,
+      snapshot,
+      state: "AWAITING",
+    };
+    const modifiedPlan: TaskResumePlanDto = {
+      canDecide: false,
+      decision: {
+        decidedAt: modifiedTask.updatedAt,
+        decidedById: manager.userId,
+        decidedByName: manager.displayName,
+        resultingAssigneeId: modifiedTask.assigneeId,
+        resultingAssigneeName: modifiedTask.assigneeName,
+        resultingDueAt: modifiedTask.dueAt,
+        resultingTaskUpdatedAt: modifiedTask.updatedAt,
+        status: "MODIFIED",
+      },
+      resumeNotificationId,
+      snapshot,
+      state: "MODIFIED",
+    };
+    apiMocks.getTaskResumePlan.mockResolvedValueOnce(awaitingPlan).mockResolvedValue(modifiedPlan);
+    apiMocks.decideTaskResumePlan.mockResolvedValue({
+      resumePlan: modifiedPlan,
+      task: modifiedTask,
+    });
+
+    const mounted = await mountTasks(manager, [resumedTask], `/tasks?taskId=${taskId}`);
+    const form = taskCard(mounted.container).querySelector(".resume-plan-actions");
+    if (!(form instanceof HTMLElement)) throw new Error("Resume-plan form is missing.");
+    const dateInput = form.querySelector('input[type="date"]');
+    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
+    await changeValue(dateInput, "2030-08-24");
+    await dispatchClick(exactButton(form, "Salvează modificările"));
+    await flushReact();
+    const card = taskCard(mounted.container);
+
+    expect(card.textContent).toContain("Plan modificat");
+    expect(card.textContent).not.toContain("Reatribuie taskul");
+  });
+
+  it.each([
+    ["CONFIRMED", "IN_PROGRESS", "Plan confirmat"],
+    ["MODIFIED", "IN_PROGRESS", "Plan modificat"],
+    ["MODIFIED", "ASSIGNED", "Plan modificat"],
+  ] as const)(
+    "hides ordinary reassignment for current resume-plan state %s on %s",
+    async (state, status, informationalCopy) => {
+      const manager: AuthPrincipal = {
+        displayName: "Synthetic Executive",
+        locationIds: [locationId],
+        roles: ["EXECUTIVE_MANAGER"],
+        userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+      };
+      apiMocks.getTaskResumePlan.mockResolvedValue({ canDecide: false, state });
+
+      const mounted = await mountTasks(manager, [{ ...task, status }], `/tasks?taskId=${taskId}`);
+      const card = taskCard(mounted.container);
+
+      expect(card.textContent).toContain(informationalCopy);
+      expect(card.textContent).not.toContain("Reatribuie taskul");
+      expect(card.textContent).not.toContain("Confirmă planul");
+    },
+  );
+
+  it.each(["SUPERSEDED", "NONE"] as const)(
     "restores ordinary reassignment controls for resume-plan state %s",
     async (state) => {
       const manager: AuthPrincipal = {

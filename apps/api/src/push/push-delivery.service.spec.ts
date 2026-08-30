@@ -56,6 +56,11 @@ const sourceCases: Array<{
   },
   {
     payload: { assigneeId: recipientId, dueAt, taskUpdatedAt: stateTime },
+    pushType: "TASK_RESUME_PLAN_CONFIRMED",
+    sourceType: "task.resume_plan_confirmed",
+  },
+  {
+    payload: { assigneeId: recipientId, dueAt, taskUpdatedAt: stateTime },
     pushType: "TASK_DEADLINE_UPDATED",
     sourceType: "task.deadline_updated",
   },
@@ -134,7 +139,11 @@ function validContext(type: TaskPushNotificationType): PushDeliveryContext {
   if (type === "TASK_BLOCKED") {
     task.blockedAt = stateTime;
     task.status = "BLOCKED";
-  } else if (type === "TASK_RESUMED" || type === "TASK_DEADLINE_UPDATED") {
+  } else if (
+    type === "TASK_RESUMED" ||
+    type === "TASK_RESUME_PLAN_CONFIRMED" ||
+    type === "TASK_DEADLINE_UPDATED"
+  ) {
     task.status = "IN_PROGRESS";
   } else if (type === "TASK_RESOLVED") {
     task.assigneeId = otherUserId;
@@ -566,6 +575,12 @@ describe("push delivery revalidation", () => {
         },
       ],
       [
+        "TASK_RESUME_PLAN_CONFIRMED",
+        (context) => {
+          if (context.task) context.task.task.assigneeId = otherUserId;
+        },
+      ],
+      [
         "TASK_DEADLINE_OVERDUE",
         (context) => {
           context.task!.task.dueAt = "2026-08-17T10:06:00.000Z";
@@ -615,6 +630,20 @@ describe("push delivery revalidation", () => {
     mutate(context);
     expect(revalidationFailure(context, authorization)).not.toBeNull();
   });
+
+  it.each(["STATUS", "ASSIGNEE", "DUE_AT", "UPDATED_AT"] as const)(
+    "cancels confirmed resume-plan delivery after %s drift",
+    (drift) => {
+      const context = validContext("TASK_RESUME_PLAN_CONFIRMED");
+      if (!context.task) throw new Error("Missing test task.");
+      if (drift === "STATUS") context.task.task.status = "BLOCKED";
+      if (drift === "ASSIGNEE") context.task.task.assigneeId = otherUserId;
+      if (drift === "DUE_AT") context.task.task.dueAt = "2026-08-17T10:06:00.000Z";
+      if (drift === "UPDATED_AT") context.task.updatedAt = "2026-08-17T10:01:00.000Z";
+
+      expect(revalidationFailure(context, authorization)).toBe("RESUME_PLAN_STATE_CHANGED");
+    },
+  );
 
   it("uses database time for overdue and subscription expiration checks", () => {
     const context = validContext("TASK_DEADLINE_OVERDUE");
@@ -962,6 +991,26 @@ describe("PushDeliveryService orchestration", () => {
     const serialized = JSON.stringify(harness.sender.send.mock.calls[0]?.[1]);
     expect(serialized).not.toMatch(/recipientUserId|expected|jwt|pin|username|description/i);
     expect(harness.repository.markDeliverySent).toHaveBeenCalled();
+  });
+
+  it("sends the confirmed resume deadline only to the confirmation payload", async () => {
+    const context = validContext("TASK_RESUME_PLAN_CONFIRMED");
+    const harness = deliveryHarness({ context, provider: 201 });
+
+    await harness.service.runOnce();
+
+    expect(harness.sender.send).toHaveBeenCalledWith(
+      context.subscription,
+      {
+        dueAt,
+        eventId,
+        taskId,
+        type: "TASK_RESUME_PLAN_CONFIRMED",
+        url: `/tasks?taskId=${taskId}`,
+        v: 1,
+      },
+      300,
+    );
   });
 
   it.each([404, 410])("deactivates provider-gone subscriptions for HTTP %s", async (statusCode) => {

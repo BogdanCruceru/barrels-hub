@@ -71,6 +71,10 @@ const taskSourceMapping: Partial<
     derivedType: "push.task.reassigned",
     notificationType: "TASK_REASSIGNED",
   },
+  "task.resume_plan_confirmed": {
+    derivedType: "push.task.resume_plan_confirmed",
+    notificationType: "TASK_RESUME_PLAN_CONFIRMED",
+  },
   "task.reopened": {
     derivedType: "push.task.reopened",
     notificationType: "TASK_REOPENED",
@@ -111,6 +115,14 @@ function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
       return assignmentExpected(source.payload.assigneeId, source.payload.taskUpdatedAt);
     case "task.reassigned":
       return assignmentExpected(source.payload.newAssigneeId, source.payload.taskUpdatedAt);
+    case "task.resume_plan_confirmed": {
+      const assigneeId = requiredString(source.payload.assigneeId);
+      const dueAt = canonicalIso(source.payload.dueAt);
+      const taskUpdatedAt = canonicalIso(source.payload.taskUpdatedAt);
+      return assigneeId && dueAt && taskUpdatedAt
+        ? { assigneeId, dueAt, kind: "RESUME_PLAN_CONFIRMED", taskUpdatedAt }
+        : null;
+    }
     case "task.deadline_updated": {
       const assigneeId = requiredString(source.payload.assigneeId);
       const dueAt = canonicalIso(source.payload.dueAt);
@@ -320,6 +332,12 @@ function validExpected(value: unknown): value is PushExpectedState {
           canonicalIso(value.dueAt) &&
           canonicalIso(value.taskUpdatedAt),
       );
+    case "RESUME_PLAN_CONFIRMED":
+      return Boolean(
+        requiredString(value.assigneeId) &&
+          canonicalIso(value.dueAt) &&
+          canonicalIso(value.taskUpdatedAt),
+      );
     case "BLOCKED":
       return Boolean(canonicalIso(value.blockedAt));
     case "RESUMED":
@@ -427,6 +445,39 @@ function managerPrincipal(context: PushDeliveryContext) {
   };
 }
 
+function publicPushPayload(event: DerivedPushEventPayload, eventId: string): PushPayload {
+  if ("requestId" in event) {
+    return {
+      eventId,
+      requestId: event.requestId,
+      type: event.type,
+      url: event.url,
+      v: 1,
+    };
+  }
+  const type = event.type;
+  if (type === "TASK_RESUME_PLAN_CONFIRMED") {
+    if (event.expected.kind !== "RESUME_PLAN_CONFIRMED") {
+      throw new Error("Evenimentul de confirmare nu conține starea așteptată.");
+    }
+    return {
+      dueAt: event.expected.dueAt,
+      eventId,
+      taskId: event.taskId,
+      type,
+      url: event.url,
+      v: 1,
+    };
+  }
+  return {
+    eventId,
+    taskId: event.taskId,
+    type,
+    url: event.url,
+    v: 1,
+  };
+}
+
 export function revalidationFailure(
   context: PushDeliveryContext,
   authorization: AuthorizationService,
@@ -504,6 +555,15 @@ export function revalidationFailure(
         sameInstant(updatedAt, expected.taskUpdatedAt)
         ? null
         : "DEADLINE_STATE_CHANGED";
+    case "TASK_RESUME_PLAN_CONFIRMED":
+      return expected.kind === "RESUME_PLAN_CONFIRMED" &&
+        task.status === "IN_PROGRESS" &&
+        task.assigneeId === parsed.recipientUserId &&
+        task.assigneeId === expected.assigneeId &&
+        sameInstant(task.dueAt, expected.dueAt) &&
+        sameInstant(updatedAt, expected.taskUpdatedAt)
+        ? null
+        : "RESUME_PLAN_STATE_CHANGED";
     case "TASK_BLOCKED": {
       const principal = managerPrincipal(context);
       return expected.kind === "BLOCKED" &&
@@ -735,22 +795,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       return;
     }
 
-    const payload: PushPayload =
-      "requestId" in context.event
-        ? {
-            eventId: claim.outboxEventId,
-            requestId: context.event.requestId,
-            type: context.event.type,
-            url: context.event.url,
-            v: 1,
-          }
-        : {
-            eventId: claim.outboxEventId,
-            taskId: context.event.taskId,
-            type: context.event.type,
-            url: context.event.url,
-            v: 1,
-          };
+    const payload = publicPushPayload(context.event, claim.outboxEventId);
 
     try {
       const result = await this.sender.send(context.subscription, payload, this.config.ttlSeconds);
