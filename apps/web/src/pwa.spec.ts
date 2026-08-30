@@ -15,6 +15,7 @@ import {
 
 const mainPath = fileURLToPath(new URL("./main.tsx", import.meta.url));
 const pwaPath = fileURLToPath(new URL("./pwa.tsx", import.meta.url));
+const rootCaddyfilePath = fileURLToPath(new URL("../../../Caddyfile", import.meta.url));
 
 afterEach(() => clearPwaUpdateAvailable());
 
@@ -128,5 +129,29 @@ describe("PWA service worker safety", () => {
     expect(worker).toContain("allowedPushNotificationTarget");
     expect(main).toContain("onNeedRefresh");
     expect(main).toContain("updateServiceWorker(true)");
+  });
+
+  it("keeps API requests outside both the SPA fallback and service-worker cache", () => {
+    const caddyfile = readFileSync(rootCaddyfilePath, "utf8");
+    const workerPath = fileURLToPath(new URL("./sw.ts", import.meta.url));
+    const worker = readFileSync(workerPath, "utf8");
+    const apiHandlePosition = caddyfile.indexOf("handle @api");
+    const spaHandlePosition = caddyfile.indexOf("handle {");
+
+    expect(caddyfile).toContain("@api path /api /api/*");
+    expect(caddyfile).toContain("reverse_proxy {$API_PROXY_UPSTREAM}");
+    expect(caddyfile).not.toContain("handle_path");
+    expect(apiHandlePosition).toBeGreaterThan(-1);
+    expect(spaHandlePosition).toBeGreaterThan(apiHandlePosition);
+    expect(worker).toContain('url.pathname.startsWith("/api/")');
+  });
+
+  it("proxies local API requests without rewriting their path", () => {
+    const configPath = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
+    const config = readFileSync(configPath, "utf8");
+
+    expect(config).toContain('"/api": {');
+    expect(config).toContain('target: "http://localhost:3000"');
+    expect(config).not.toContain("rewrite:");
   });
 });
