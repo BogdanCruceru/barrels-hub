@@ -308,6 +308,7 @@ function TaskActions({
 
       {section === "resolution" && task.status === "IN_PROGRESS" && !overdue ? (
         <div className="task-action-section resolution-section">
+          <h3>Finalizează lucrarea</h3>
           <label>
             Cum ai rezolvat problema?
             <textarea
@@ -1013,6 +1014,14 @@ export function TasksPage(): React.JSX.Element {
                       />
                     </div>
                   ) : null}
+                  {isOwnTask && auth.token && task.status === "IN_PROGRESS" && !overdue ? (
+                    <TaskActions
+                      onUpdated={updateTask}
+                      section="resolution"
+                      task={task}
+                      token={auth.token}
+                    />
+                  ) : null}
                   {task.status === "RESOLVED" && task.resolutionNotes ? (
                     <p className="resolution-note">Rezolvare raportată: {task.resolutionNotes}</p>
                   ) : null}
@@ -1066,16 +1075,6 @@ export function TasksPage(): React.JSX.Element {
                   promoteTaskBlockagePanel={task.status === "BLOCKED"}
                   taskBlockedAt={task.blockedAt}
                   taskBlockReason={task.blockReason}
-                  taskResolutionAction={
-                    isOwnTask && task.status === "IN_PROGRESS" && !overdue ? (
-                      <TaskActions
-                        onUpdated={updateTask}
-                        section="resolution"
-                        task={task}
-                        token={auth.token}
-                      />
-                    ) : undefined
-                  }
                   targetId={task.id}
                   targetType="task"
                   token={auth.token}

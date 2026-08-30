@@ -42,7 +42,6 @@ interface AttachmentPanelProps {
   taskBlockageAction?: ReactNode;
   taskBlockedAt?: string;
   taskBlockReason?: string;
-  taskResolutionAction?: ReactNode;
   targetId: string;
   targetType: "request" | "task";
   token: string;
@@ -62,7 +61,6 @@ export function AttachmentPanel({
   taskBlockageAction,
   taskBlockedAt,
   taskBlockReason,
-  taskResolutionAction,
   targetId,
   targetType,
   token,
@@ -657,7 +655,6 @@ export function AttachmentPanel({
               visible={availability === "enabled" && loaded}
             />
           ) : null}
-          {targetType === "task" ? taskResolutionAction : null}
           {pollingExpired ? (
             <div className="attachment-polling-stopped" role="status">
               <span>Actualizarea automată s-a oprit.</span>

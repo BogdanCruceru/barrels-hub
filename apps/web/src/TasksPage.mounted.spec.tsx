@@ -118,12 +118,26 @@ function exactButton(container: ParentNode, label: string): HTMLButtonElement {
   return button;
 }
 
+function resolutionTextarea(container: ParentNode): HTMLTextAreaElement {
+  const textarea = Array.from(container.querySelectorAll("textarea")).find((candidate) =>
+    candidate.closest("label")?.textContent?.includes("Cum ai rezolvat problema?"),
+  );
+  if (!(textarea instanceof HTMLTextAreaElement)) {
+    throw new Error("Resolution notes field is missing.");
+  }
+  return textarea;
+}
+
 async function changeValue(
-  element: HTMLInputElement | HTMLSelectElement,
+  element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   value: string,
 ): Promise<void> {
   const prototype =
-    element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+    element instanceof HTMLInputElement
+      ? HTMLInputElement.prototype
+      : element instanceof HTMLSelectElement
+        ? HTMLSelectElement.prototype
+        : HTMLTextAreaElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   if (!setter) throw new Error("The form control value setter is missing.");
   setter.call(element, value);
@@ -1206,7 +1220,7 @@ describe("TasksPage mounted attachment integration", () => {
     expect(updatedCard.textContent).toContain(task.description);
   });
 
-  it("renders existing actions and task photos in distinct current-assignee contexts", async () => {
+  it("keeps direct completion stable while Fotografii opens and closes", async () => {
     apiMocks.listTaskAttachments.mockResolvedValue([
       availableAttachment("PROGRESS", "f019ac4d-9de6-4af1-942d-f651c4aa2108"),
       availableAttachment("RESOLUTION", "b7a88bcb-8296-4a79-85ef-6152f68f5379"),
@@ -1215,33 +1229,96 @@ describe("TasksPage mounted attachment integration", () => {
 
     expect(mounted.container.textContent).toContain(task.title);
     expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
-    await openMountedTask(mounted);
-    await dispatchClick(photoButton(mounted.container));
+    const openedCard = await openMountedTask(mounted);
+    const blockageAction = exactButton(openedCard, "Raportează un blocaj");
+    const resolutionForm = openedCard.querySelector(".resolution-section");
+    if (!(resolutionForm instanceof HTMLElement)) throw new Error("Resolution form is missing.");
+    const resolutionNotes = resolutionTextarea(openedCard);
+    const resolveButton = exactButton(openedCard, "Marchează rezolvat");
+    const photosToggle = photoButton(openedCard);
+
+    expect(openedCard.textContent).toContain("Finalizează lucrarea");
+    expect(openedCard.querySelectorAll(".resolution-section")).toHaveLength(1);
+    expect(openedCard.querySelector(".attachment-panel-content")).toBeNull();
+    expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
+    expect(
+      blockageAction.compareDocumentPosition(resolutionForm) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      resolutionForm.compareDocumentPosition(photosToggle) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    const note = "Am înlocuit piesa și am verificat funcționarea.";
+    await changeValue(resolutionNotes, note);
+    expect(resolveButton.disabled).toBe(false);
+
+    await dispatchClick(photosToggle);
     await flushReact();
 
     expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
-    const progressSection = mounted.container.querySelector(
+    const progressSection = openedCard.querySelector(
       'section[aria-label="Adaugă fotografie progres"]',
     );
-    const resolutionSection = mounted.container.querySelector(
+    const resolutionSection = openedCard.querySelector(
       'section[aria-label="Adaugă fotografie rezolvare"]',
     );
     expect(progressSection?.querySelectorAll('ul[aria-label="Progres"] li')).toHaveLength(1);
     expect(
       resolutionSection?.querySelectorAll('ul[aria-label="Dovezi de rezolvare"] li'),
     ).toHaveLength(1);
-    expect(mounted.container.textContent).toContain("Marchează rezolvat");
-    const resolutionNotes = Array.from(mounted.container.querySelectorAll("textarea")).find(
-      (candidate) => candidate.previousSibling?.textContent?.includes("Cum ai rezolvat problema?"),
-    );
+    expect(openedCard.querySelector(".resolution-section")).toBe(resolutionForm);
+    expect(resolutionTextarea(openedCard)).toBe(resolutionNotes);
+    expect(resolutionNotes.value).toBe(note);
+    expect(openedCard.querySelectorAll(".resolution-section")).toHaveLength(1);
     expect(
       resolutionSection && resolutionNotes
-        ? resolutionSection.compareDocumentPosition(resolutionNotes) &
+        ? resolutionNotes.compareDocumentPosition(resolutionSection) &
             Node.DOCUMENT_POSITION_FOLLOWING
         : 0,
     ).toBeTruthy();
-    expect(mounted.container.querySelectorAll('input[type="file"]')).toHaveLength(4);
+    expect(openedCard.querySelectorAll('input[type="file"]')).toHaveLength(4);
     expect(apiMocks.listTaskSourceReportAttachments).toHaveBeenCalledTimes(1);
+
+    await dispatchClick(photoButton(openedCard));
+    await flushReact();
+
+    expect(openedCard.querySelector(".attachment-panel-content")).toBeNull();
+    expect(openedCard.querySelector('section[aria-label="Adaugă fotografie progres"]')).toBeNull();
+    expect(
+      openedCard.querySelector('section[aria-label="Adaugă fotografie rezolvare"]'),
+    ).toBeNull();
+    expect(openedCard.querySelector(".resolution-section")).toBe(resolutionForm);
+    expect(openedCard.querySelectorAll(".resolution-section")).toHaveLength(1);
+    expect(resolutionTextarea(openedCard)).toBe(resolutionNotes);
+    expect(resolutionNotes.value).toBe(note);
+    expect(exactButton(openedCard, "Marchează rezolvat")).toBe(resolveButton);
+  });
+
+  it("resolves an IN_PROGRESS task without opening Fotografii", async () => {
+    const note = "Am remediat cauza și am testat instalația.";
+    apiMocks.transitionTask.mockResolvedValue({
+      ...task,
+      resolutionNotes: note,
+      resolvedAt: "2026-08-23T02:00:00.000Z",
+      status: "RESOLVED",
+      updatedAt: "2026-08-23T02:00:00.000Z",
+    });
+    const mounted = await mountTasks();
+    const openedCard = await openMountedTask(mounted);
+
+    expect(openedCard.querySelector(".attachment-panel-content")).toBeNull();
+    expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
+    await changeValue(resolutionTextarea(openedCard), note);
+    await dispatchClick(exactButton(openedCard, "Marchează rezolvat"));
+    await flushReact();
+
+    expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", taskId, {
+      action: "RESOLVE",
+      note,
+    });
+    expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
+    expect(taskCard(mounted.container).textContent).toContain(`Rezolvare raportată: ${note}`);
+    expect(taskCard(mounted.container).querySelector(".resolution-section")).toBeNull();
   });
 
   it.each([
@@ -1263,8 +1340,13 @@ describe("TasksPage mounted attachment integration", () => {
       apiMocks.listTaskAttachments.mockResolvedValue([]);
       const mounted = await mountTasks(currentPrincipal, [currentTask]);
       await openMountedTask(mounted);
+      const canResolve = currentPrincipal.userId === currentTask.assigneeId;
       expect(mounted.container.textContent?.includes("Raportează un blocaj")).toBe(
         canReportBlockage,
+      );
+      expect(mounted.container.textContent?.includes("Finalizează lucrarea")).toBe(canResolve);
+      expect(mounted.container.querySelectorAll(".resolution-section")).toHaveLength(
+        canResolve ? 1 : 0,
       );
       await dispatchClick(photoButton(mounted.container));
       await flushReact();
@@ -1308,6 +1390,12 @@ describe("TasksPage mounted attachment integration", () => {
         },
       ]);
       await openMountedTask(mounted);
+      expect(mounted.container.querySelectorAll(".resolution-section")).toHaveLength(
+        status === "IN_PROGRESS" ? 1 : 0,
+      );
+      expect(mounted.container.textContent.includes("Finalizează lucrarea")).toBe(
+        status === "IN_PROGRESS",
+      );
       await dispatchClick(photoButton(mounted.container));
       await flushReact();
 
