@@ -62,6 +62,7 @@ function suppressV9(database: DatabaseService): void {
     database as unknown as {
       runSchemaMigrationV9(): Promise<void>;
       runSchemaMigrationV10(): Promise<void>;
+      runSchemaMigrationV11(): Promise<void>;
     }
   ).runSchemaMigrationV9 = async () => undefined;
   (
@@ -69,6 +70,11 @@ function suppressV9(database: DatabaseService): void {
       runSchemaMigrationV10(): Promise<void>;
     }
   ).runSchemaMigrationV10 = async () => undefined;
+  (
+    database as unknown as {
+      runSchemaMigrationV11(): Promise<void>;
+    }
+  ).runSchemaMigrationV11 = async () => undefined;
 }
 
 async function insertEntities(database: DatabaseService): Promise<TestEntities> {
@@ -257,7 +263,7 @@ describe("DatabaseService v7 to v8 upgrade and rollback", () => {
       "SELECT version, applied_at FROM schema_migrations ORDER BY version",
     );
     expect(after.rows.map((migration) => migration.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
     ]);
     expect(new Date(after.rows[2]?.applied_at ?? "").toISOString()).toBe(
       new Date(v3Before.rows[0]?.applied_at ?? "").toISOString(),

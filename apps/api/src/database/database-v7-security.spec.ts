@@ -38,7 +38,7 @@ describe("DatabaseService schema v7 security hardening", () => {
       const result = await database.query<{ version: number }>(
         "SELECT version FROM schema_migrations ORDER BY version",
       );
-      expect(result.rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(result.rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
     } finally {
       await close(database);
       rmSync(dataDir, { force: true, recursive: true });
@@ -68,9 +68,7 @@ describe("DatabaseService schema v7 security hardening", () => {
         "SELECT payload FROM outbox_events WHERE id = $1",
         [sentinelId],
       );
-      expect(versions.rows.map((row) => row.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10,
-      ]);
+      expect(versions.rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       expect(sentinel.rows[0]?.payload).toEqual({ keep: true });
     } finally {
       await close(database);

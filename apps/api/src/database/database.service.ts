@@ -401,6 +401,115 @@ export const SCHEMA_MIGRATION_V10_SQL = `
 export const POSTGRES_SCHEMA_V10_LOCK_SQL =
   "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v10'))";
 
+export const SCHEMA_MIGRATION_V11_SQL = `
+  CREATE TABLE IF NOT EXISTS public.auth_session_families (
+    id uuid PRIMARY KEY,
+    user_id uuid NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    last_used_at timestamptz NOT NULL DEFAULT now(),
+    idle_expires_at timestamptz NOT NULL,
+    absolute_expires_at timestamptz NOT NULL,
+    revoked_at timestamptz NULL,
+    revocation_reason text NULL,
+    version integer NOT NULL DEFAULT 1,
+    CONSTRAINT auth_session_families_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT,
+    CONSTRAINT auth_session_families_version_positive_check CHECK (version > 0),
+    CONSTRAINT auth_session_families_absolute_expiry_check
+      CHECK (absolute_expires_at > created_at),
+    CONSTRAINT auth_session_families_idle_after_created_check
+      CHECK (idle_expires_at > created_at),
+    CONSTRAINT auth_session_families_idle_within_absolute_check
+      CHECK (idle_expires_at <= absolute_expires_at),
+    CONSTRAINT auth_session_families_last_used_check CHECK (last_used_at >= created_at),
+    CONSTRAINT auth_session_families_revocation_pair_check CHECK (
+      (revoked_at IS NULL AND revocation_reason IS NULL)
+      OR (revoked_at IS NOT NULL AND revocation_reason IS NOT NULL)
+    )
+  );
+
+  CREATE TABLE IF NOT EXISTS public.auth_refresh_tokens (
+    id uuid PRIMARY KEY,
+    family_id uuid NOT NULL,
+    token_hash bytea NOT NULL,
+    token_hash_key_version smallint NOT NULL,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    expires_at timestamptz NOT NULL,
+    rotated_at timestamptz NULL,
+    grace_expires_at timestamptz NULL,
+    replaced_by uuid NULL,
+    generation integer NOT NULL,
+    reuse_detected_at timestamptz NULL,
+    CONSTRAINT auth_refresh_tokens_id_family_unique UNIQUE (id, family_id),
+    CONSTRAINT auth_refresh_tokens_family_id_fkey
+      FOREIGN KEY (family_id)
+      REFERENCES public.auth_session_families(id) ON DELETE RESTRICT,
+    CONSTRAINT auth_refresh_tokens_replacement_same_family_fkey
+      FOREIGN KEY (replaced_by, family_id)
+      REFERENCES public.auth_refresh_tokens(id, family_id)
+      ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED,
+    CONSTRAINT auth_refresh_tokens_hash_key_version_positive_check
+      CHECK (token_hash_key_version > 0),
+    CONSTRAINT auth_refresh_tokens_generation_positive_check CHECK (generation > 0),
+    CONSTRAINT auth_refresh_tokens_hash_length_check CHECK (octet_length(token_hash) = 32),
+    CONSTRAINT auth_refresh_tokens_expiry_check CHECK (expires_at > created_at),
+    CONSTRAINT auth_refresh_tokens_rotation_fields_check CHECK (
+      (rotated_at IS NULL AND grace_expires_at IS NULL AND replaced_by IS NULL)
+      OR (rotated_at IS NOT NULL AND grace_expires_at IS NOT NULL AND replaced_by IS NOT NULL)
+    ),
+    CONSTRAINT auth_refresh_tokens_no_self_replacement_check
+      CHECK (replaced_by IS NULL OR replaced_by <> id),
+    CONSTRAINT auth_refresh_tokens_grace_order_check
+      CHECK (rotated_at IS NULL OR grace_expires_at >= rotated_at),
+    CONSTRAINT auth_refresh_tokens_reuse_requires_rotation_check
+      CHECK (reuse_detected_at IS NULL OR rotated_at IS NOT NULL),
+    CONSTRAINT auth_refresh_tokens_reuse_order_check
+      CHECK (reuse_detected_at IS NULL OR reuse_detected_at >= rotated_at)
+  );
+
+  CREATE INDEX IF NOT EXISTS auth_session_families_active_user_created_idx
+    ON public.auth_session_families (user_id, created_at DESC)
+    WHERE revoked_at IS NULL;
+
+  CREATE UNIQUE INDEX IF NOT EXISTS auth_refresh_tokens_token_hash_unique
+    ON public.auth_refresh_tokens (token_hash);
+
+  CREATE UNIQUE INDEX IF NOT EXISTS auth_refresh_tokens_family_generation_unique
+    ON public.auth_refresh_tokens (family_id, generation);
+
+  CREATE UNIQUE INDEX IF NOT EXISTS auth_refresh_tokens_replaced_by_unique
+    ON public.auth_refresh_tokens (replaced_by)
+    WHERE replaced_by IS NOT NULL;
+
+  CREATE UNIQUE INDEX IF NOT EXISTS auth_refresh_tokens_active_family_unique
+    ON public.auth_refresh_tokens (family_id)
+    WHERE rotated_at IS NULL;
+`;
+
+export const POSTGRES_SCHEMA_V11_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v11'))";
+
+export const POSTGRES_SCHEMA_V11_SECURITY_SQL = `
+  ALTER TABLE public.auth_session_families ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.auth_refresh_tokens ENABLE ROW LEVEL SECURITY;
+
+  REVOKE ALL PRIVILEGES ON TABLE public.auth_session_families FROM PUBLIC;
+  REVOKE ALL PRIVILEGES ON TABLE public.auth_refresh_tokens FROM PUBLIC;
+
+  DO $$
+  BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE public.auth_session_families FROM anon';
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE public.auth_refresh_tokens FROM anon';
+    END IF;
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE public.auth_session_families FROM authenticated';
+      EXECUTE 'REVOKE ALL PRIVILEGES ON TABLE public.auth_refresh_tokens FROM authenticated';
+    END IF;
+  END
+  $$;
+`;
+
 export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
   ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
@@ -475,6 +584,64 @@ interface SchemaV10IndexInvariantsRow extends QueryResultRow {
   table_schema: string;
 }
 
+interface SchemaV11ColumnInvariantsRow extends QueryResultRow {
+  column_default: string | null;
+  column_name: string;
+  data_type: string;
+  is_nullable: string;
+  table_name: string;
+}
+
+interface SchemaV11ConstraintInvariantsRow extends QueryResultRow {
+  constraint_name: string;
+  constraint_type: string;
+  definition: string;
+  initially_deferred: boolean;
+  is_deferrable: boolean;
+  is_validated: boolean;
+  on_delete: string;
+  table_name: string;
+}
+
+interface SchemaV11IndexInvariantsRow extends QueryResultRow {
+  access_method: string;
+  definition: string;
+  first_key: string | null;
+  first_key_has_no_collation: boolean;
+  first_key_options: number;
+  first_opclass: string;
+  has_expressions: boolean;
+  index_kind: string;
+  index_name: string;
+  indexed_attribute_count: number;
+  is_exclusion: boolean;
+  is_immediate: boolean;
+  is_live: boolean;
+  is_nulls_not_distinct: boolean;
+  is_partial: boolean;
+  is_primary: boolean;
+  is_ready: boolean;
+  is_unique: boolean;
+  is_valid: boolean;
+  key_attribute_count: number;
+  predicate: string | null;
+  second_key: string | null;
+  second_key_has_no_collation: boolean;
+  second_key_options: number;
+  second_opclass: string | null;
+  table_name: string;
+}
+
+interface SchemaV11SecurityInvariantsRow extends QueryResultRow {
+  anon_privileges_absent: boolean;
+  authenticated_privileges_absent: boolean;
+  policy_count: string | number;
+  public_privileges_absent: boolean;
+  rls_enabled: boolean;
+  rls_forced: boolean;
+  table_name: string;
+}
+
 function normalizeSchemaV10Predicate(predicate: string | null | undefined): string {
   return (predicate ?? "")
     .toLowerCase()
@@ -482,8 +649,44 @@ function normalizeSchemaV10Predicate(predicate: string | null | undefined): stri
     .replace(/[\s()]+/g, "");
 }
 
-const SCHEMA_V10_EXPECTED_PREDICATE =
-  "blocked_review_atisnotnullandpayload->>'status'='blocked'";
+const SCHEMA_V10_EXPECTED_PREDICATE = "blocked_review_atisnotnullandpayload->>'status'='blocked'";
+
+function normalizeSchemaV11IndexSql(value: string | null | undefined): string {
+  return (value ?? "")
+    .toLowerCase()
+    .replace(/public\./g, "")
+    .replace(/::(?:integer|smallint|text)\b/g, "")
+    .replace(/["\s()]+/g, "");
+}
+
+function isWrappedByOuterParentheses(value: string): boolean {
+  if (!value.startsWith("(") || !value.endsWith(")")) return false;
+  let depth = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    if (value[index] === "(") depth += 1;
+    if (value[index] === ")") depth -= 1;
+    if (depth === 0 && index < value.length - 1) return false;
+  }
+  return depth === 0;
+}
+
+function normalizeSchemaV11ConstraintDefinition(value: string | null | undefined): string {
+  const normalized = (value ?? "")
+    .toLowerCase()
+    .replace(/public\./g, "")
+    .replace(/::(?:integer|smallint|text)\b/g, "")
+    .replace(/["\s]+/g, "");
+  if (!normalized.startsWith("check(") || !normalized.endsWith(")")) return normalized;
+
+  let expression = normalized.slice("check(".length, -1);
+  while (isWrappedByOuterParentheses(expression)) expression = expression.slice(1, -1);
+  return `check(${expression})`;
+}
+
+function normalizeSchemaV11Default(value: string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  return value.toLowerCase().replace(/\s+/g, "");
+}
 
 export interface DatabaseTransaction {
   query<Row extends QueryResultRow = QueryResultRow>(
@@ -543,7 +746,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV8();
     await this.runSchemaMigrationV9();
     await this.runSchemaMigrationV10();
-    this.logger.log(`${this.storage} conectat; schema v10 este pregatita.`);
+    await this.runSchemaMigrationV11();
+    this.logger.log(`${this.storage} conectat; schema v11 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -926,6 +1130,46 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  private async runSchemaMigrationV11(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V11_LOCK_SQL);
+        await this.applySchemaMigrationV11(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV11(executor, false);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   private postgresMigrationExecutor(client: PoolClient): MigrationExecutor {
     return {
       exec: async (sql) => {
@@ -1143,6 +1387,597 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       index.second_key === "id" &&
       normalizeSchemaV10Predicate(index.predicate) === SCHEMA_V10_EXPECTED_PREDICATE;
     if (!validIndex) throw new Error("Schema migration v10 invariant verification failed.");
+  }
+
+  private async applySchemaMigrationV11(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+  ): Promise<void> {
+    const markerBefore = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 11",
+    );
+    const markerCount = Number(markerBefore.rows[0]?.count ?? 0);
+    if (markerCount !== 0 && markerCount !== 1) {
+      throw new Error("Schema migration v11 invariant verification failed.");
+    }
+    const alreadyApplied = markerCount === 1;
+
+    if (!alreadyApplied) {
+      await executor.exec(SCHEMA_MIGRATION_V11_SQL);
+      if (includePostgresSecurity) await executor.exec(POSTGRES_SCHEMA_V11_SECURITY_SQL);
+    }
+
+    await this.verifySchemaMigrationV11(executor, includePostgresSecurity);
+
+    if (!alreadyApplied) {
+      await executor.exec("INSERT INTO schema_migrations (version) VALUES (11)");
+    }
+
+    await this.verifySchemaMigrationV11Marker(executor);
+  }
+
+  private async verifySchemaMigrationV11(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+  ): Promise<void> {
+    const expectedColumns = new Map<
+      string,
+      { dataType: string; defaultValue: string | null; nullable: "NO" | "YES" }
+    >([
+      ["auth_session_families.id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["auth_session_families.user_id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      [
+        "auth_session_families.created_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      [
+        "auth_session_families.last_used_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      [
+        "auth_session_families.idle_expires_at",
+        { dataType: "timestamp with time zone", defaultValue: null, nullable: "NO" },
+      ],
+      [
+        "auth_session_families.absolute_expires_at",
+        { dataType: "timestamp with time zone", defaultValue: null, nullable: "NO" },
+      ],
+      [
+        "auth_session_families.revoked_at",
+        { dataType: "timestamp with time zone", defaultValue: null, nullable: "YES" },
+      ],
+      [
+        "auth_session_families.revocation_reason",
+        { dataType: "text", defaultValue: null, nullable: "YES" },
+      ],
+      ["auth_session_families.version", { dataType: "integer", defaultValue: "1", nullable: "NO" }],
+      ["auth_refresh_tokens.id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["auth_refresh_tokens.family_id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["auth_refresh_tokens.token_hash", { dataType: "bytea", defaultValue: null, nullable: "NO" }],
+      [
+        "auth_refresh_tokens.token_hash_key_version",
+        { dataType: "smallint", defaultValue: null, nullable: "NO" },
+      ],
+      [
+        "auth_refresh_tokens.created_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      [
+        "auth_refresh_tokens.expires_at",
+        { dataType: "timestamp with time zone", defaultValue: null, nullable: "NO" },
+      ],
+      [
+        "auth_refresh_tokens.rotated_at",
+        { dataType: "timestamp with time zone", defaultValue: null, nullable: "YES" },
+      ],
+      [
+        "auth_refresh_tokens.grace_expires_at",
+        { dataType: "timestamp with time zone", defaultValue: null, nullable: "YES" },
+      ],
+      [
+        "auth_refresh_tokens.replaced_by",
+        { dataType: "uuid", defaultValue: null, nullable: "YES" },
+      ],
+      [
+        "auth_refresh_tokens.generation",
+        { dataType: "integer", defaultValue: null, nullable: "NO" },
+      ],
+      [
+        "auth_refresh_tokens.reuse_detected_at",
+        { dataType: "timestamp with time zone", defaultValue: null, nullable: "YES" },
+      ],
+    ]);
+    const columnResult = await executor.query<SchemaV11ColumnInvariantsRow>(`
+      SELECT table_name, column_name, data_type, is_nullable, column_default
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name IN ('auth_session_families', 'auth_refresh_tokens')
+      ORDER BY table_name, ordinal_position
+    `);
+    const validColumns =
+      columnResult.rows.length === expectedColumns.size &&
+      columnResult.rows.every((column) => {
+        const expected = expectedColumns.get(`${column.table_name}.${column.column_name}`);
+        return (
+          expected !== undefined &&
+          column.data_type === expected.dataType &&
+          column.is_nullable === expected.nullable &&
+          normalizeSchemaV11Default(column.column_default) === expected.defaultValue
+        );
+      });
+    if (!validColumns) throw new Error("Schema migration v11 invariant verification failed.");
+
+    const expectedConstraints = new Map<
+      string,
+      {
+        deferred?: boolean;
+        deferrable?: boolean;
+        definition: string;
+        onDelete?: string;
+        table: string;
+        type: string;
+      }
+    >([
+      [
+        "auth_session_families_pkey",
+        { definition: "primary key (id)", table: "auth_session_families", type: "p" },
+      ],
+      [
+        "auth_session_families_user_id_fkey",
+        {
+          definition: "foreign key (user_id) references public.users(id) on delete restrict",
+          onDelete: "r",
+          table: "auth_session_families",
+          type: "f",
+        },
+      ],
+      [
+        "auth_session_families_version_positive_check",
+        { definition: "check (version > 0)", table: "auth_session_families", type: "c" },
+      ],
+      [
+        "auth_session_families_absolute_expiry_check",
+        {
+          definition: "check (absolute_expires_at > created_at)",
+          table: "auth_session_families",
+          type: "c",
+        },
+      ],
+      [
+        "auth_session_families_idle_after_created_check",
+        {
+          definition: "check (idle_expires_at > created_at)",
+          table: "auth_session_families",
+          type: "c",
+        },
+      ],
+      [
+        "auth_session_families_idle_within_absolute_check",
+        {
+          definition: "check (idle_expires_at <= absolute_expires_at)",
+          table: "auth_session_families",
+          type: "c",
+        },
+      ],
+      [
+        "auth_session_families_last_used_check",
+        {
+          definition: "check (last_used_at >= created_at)",
+          table: "auth_session_families",
+          type: "c",
+        },
+      ],
+      [
+        "auth_session_families_revocation_pair_check",
+        {
+          definition:
+            "check (((revoked_at is null) and (revocation_reason is null)) or ((revoked_at is not null) and (revocation_reason is not null)))",
+          table: "auth_session_families",
+          type: "c",
+        },
+      ],
+      [
+        "auth_refresh_tokens_pkey",
+        { definition: "primary key (id)", table: "auth_refresh_tokens", type: "p" },
+      ],
+      [
+        "auth_refresh_tokens_id_family_unique",
+        {
+          definition: "unique (id, family_id)",
+          table: "auth_refresh_tokens",
+          type: "u",
+        },
+      ],
+      [
+        "auth_refresh_tokens_family_id_fkey",
+        {
+          definition:
+            "foreign key (family_id) references public.auth_session_families(id) on delete restrict",
+          onDelete: "r",
+          table: "auth_refresh_tokens",
+          type: "f",
+        },
+      ],
+      [
+        "auth_refresh_tokens_replacement_same_family_fkey",
+        {
+          deferred: true,
+          deferrable: true,
+          definition:
+            "foreign key (replaced_by, family_id) references public.auth_refresh_tokens(id, family_id) on delete restrict deferrable initially deferred",
+          onDelete: "r",
+          table: "auth_refresh_tokens",
+          type: "f",
+        },
+      ],
+      [
+        "auth_refresh_tokens_hash_key_version_positive_check",
+        {
+          definition: "check (token_hash_key_version > 0)",
+          table: "auth_refresh_tokens",
+          type: "c",
+        },
+      ],
+      [
+        "auth_refresh_tokens_generation_positive_check",
+        { definition: "check (generation > 0)", table: "auth_refresh_tokens", type: "c" },
+      ],
+      [
+        "auth_refresh_tokens_hash_length_check",
+        {
+          definition: "check (octet_length(token_hash) = 32)",
+          table: "auth_refresh_tokens",
+          type: "c",
+        },
+      ],
+      [
+        "auth_refresh_tokens_expiry_check",
+        { definition: "check (expires_at > created_at)", table: "auth_refresh_tokens", type: "c" },
+      ],
+      [
+        "auth_refresh_tokens_rotation_fields_check",
+        {
+          definition:
+            "check (((rotated_at is null) and (grace_expires_at is null) and (replaced_by is null)) or ((rotated_at is not null) and (grace_expires_at is not null) and (replaced_by is not null)))",
+          table: "auth_refresh_tokens",
+          type: "c",
+        },
+      ],
+      [
+        "auth_refresh_tokens_no_self_replacement_check",
+        {
+          definition: "check ((replaced_by is null) or (replaced_by <> id))",
+          table: "auth_refresh_tokens",
+          type: "c",
+        },
+      ],
+      [
+        "auth_refresh_tokens_grace_order_check",
+        {
+          definition: "check ((rotated_at is null) or (grace_expires_at >= rotated_at))",
+          table: "auth_refresh_tokens",
+          type: "c",
+        },
+      ],
+      [
+        "auth_refresh_tokens_reuse_requires_rotation_check",
+        {
+          definition: "check ((reuse_detected_at is null) or (rotated_at is not null))",
+          table: "auth_refresh_tokens",
+          type: "c",
+        },
+      ],
+      [
+        "auth_refresh_tokens_reuse_order_check",
+        {
+          definition: "check ((reuse_detected_at is null) or (reuse_detected_at >= rotated_at))",
+          table: "auth_refresh_tokens",
+          type: "c",
+        },
+      ],
+    ]);
+    const constraintResult = await executor.query<SchemaV11ConstraintInvariantsRow>(`
+      SELECT table_record.relname AS table_name,
+             constraint_record.conname AS constraint_name,
+             constraint_record.contype::text AS constraint_type,
+             constraint_record.confdeltype::text AS on_delete,
+             constraint_record.condeferrable AS is_deferrable,
+             constraint_record.condeferred AS initially_deferred,
+             constraint_record.convalidated AS is_validated,
+             pg_get_constraintdef(constraint_record.oid) AS definition
+      FROM pg_constraint constraint_record
+      JOIN pg_class table_record ON table_record.oid = constraint_record.conrelid
+      JOIN pg_namespace table_namespace ON table_namespace.oid = table_record.relnamespace
+      WHERE table_namespace.nspname = 'public'
+        AND table_record.relname IN ('auth_session_families', 'auth_refresh_tokens')
+        AND constraint_record.contype <> 'n'
+      ORDER BY table_record.relname, constraint_record.conname
+    `);
+    const validConstraints =
+      constraintResult.rows.length === expectedConstraints.size &&
+      constraintResult.rows.every((constraint) => {
+        const expected = expectedConstraints.get(constraint.constraint_name);
+        const definition = normalizeSchemaV11ConstraintDefinition(constraint.definition);
+        return (
+          expected !== undefined &&
+          constraint.table_name === expected.table &&
+          constraint.constraint_type === expected.type &&
+          constraint.is_validated === true &&
+          (expected.onDelete === undefined || constraint.on_delete === expected.onDelete) &&
+          constraint.is_deferrable === (expected.deferrable ?? false) &&
+          constraint.initially_deferred === (expected.deferred ?? false) &&
+          definition === normalizeSchemaV11ConstraintDefinition(expected.definition)
+        );
+      });
+    if (!validConstraints) throw new Error("Schema migration v11 invariant verification failed.");
+
+    const indexResult = await executor.query<SchemaV11IndexInvariantsRow>(`
+      SELECT table_relation.relname AS table_name,
+             index_relation.relname AS index_name,
+             index_relation.relkind AS index_kind,
+             access_method.amname AS access_method,
+             pg_get_indexdef(index_relation.oid) AS definition,
+             index_info.indisvalid AS is_valid,
+             index_info.indisready AS is_ready,
+             index_info.indislive AS is_live,
+             index_info.indisunique AS is_unique,
+             index_info.indisprimary AS is_primary,
+             index_info.indisexclusion AS is_exclusion,
+             index_info.indimmediate AS is_immediate,
+             index_info.indnullsnotdistinct AS is_nulls_not_distinct,
+             index_info.indnkeyatts AS key_attribute_count,
+             index_info.indnatts AS indexed_attribute_count,
+             index_info.indpred IS NOT NULL AS is_partial,
+             index_info.indexprs IS NOT NULL AS has_expressions,
+             first_attribute.attname AS first_key,
+             second_attribute.attname AS second_key,
+             first_opclass.opcname AS first_opclass,
+             second_opclass.opcname AS second_opclass,
+             COALESCE(index_info.indcollation[0], 0::oid) = 0::oid
+               AS first_key_has_no_collation,
+             COALESCE(index_info.indcollation[1], 0::oid) = 0::oid
+               AS second_key_has_no_collation,
+             COALESCE(index_info.indoption[0], 0) AS first_key_options,
+             COALESCE(index_info.indoption[1], 0) AS second_key_options,
+             pg_get_expr(index_info.indpred, index_info.indrelid) AS predicate
+      FROM pg_index index_info
+      JOIN pg_class index_relation ON index_relation.oid = index_info.indexrelid
+      JOIN pg_class table_relation ON table_relation.oid = index_info.indrelid
+      JOIN pg_namespace table_namespace ON table_namespace.oid = table_relation.relnamespace
+      JOIN pg_am access_method ON access_method.oid = index_relation.relam
+      JOIN pg_opclass first_opclass ON first_opclass.oid = index_info.indclass[0]
+      LEFT JOIN pg_opclass second_opclass ON second_opclass.oid = index_info.indclass[1]
+      LEFT JOIN pg_attribute first_attribute
+        ON first_attribute.attrelid = table_relation.oid
+       AND first_attribute.attnum = index_info.indkey[0]
+      LEFT JOIN pg_attribute second_attribute
+        ON second_attribute.attrelid = table_relation.oid
+       AND second_attribute.attnum = index_info.indkey[1]
+      WHERE table_namespace.nspname = 'public'
+        AND table_relation.relname IN ('auth_session_families', 'auth_refresh_tokens')
+      ORDER BY index_relation.relname
+    `);
+    const expectedIndexes = new Map<
+      string,
+      {
+        definition: string;
+        first: string;
+        firstOpclass: string;
+        partial?: string;
+        primary?: boolean;
+        second?: string;
+        secondOpclass?: string;
+        table: string;
+        unique: boolean;
+      }
+    >([
+      [
+        "auth_session_families_pkey",
+        {
+          definition:
+            "create unique index auth_session_families_pkey on public.auth_session_families using btree (id)",
+          first: "id",
+          firstOpclass: "uuid_ops",
+          primary: true,
+          table: "auth_session_families",
+          unique: true,
+        },
+      ],
+      [
+        "auth_session_families_active_user_created_idx",
+        {
+          definition:
+            "create index auth_session_families_active_user_created_idx on public.auth_session_families using btree (user_id, created_at desc) where (revoked_at is null)",
+          first: "user_id",
+          firstOpclass: "uuid_ops",
+          partial: "revoked_at is null",
+          second: "created_at",
+          secondOpclass: "timestamptz_ops",
+          table: "auth_session_families",
+          unique: false,
+        },
+      ],
+      [
+        "auth_refresh_tokens_pkey",
+        {
+          definition:
+            "create unique index auth_refresh_tokens_pkey on public.auth_refresh_tokens using btree (id)",
+          first: "id",
+          firstOpclass: "uuid_ops",
+          primary: true,
+          table: "auth_refresh_tokens",
+          unique: true,
+        },
+      ],
+      [
+        "auth_refresh_tokens_id_family_unique",
+        {
+          definition:
+            "create unique index auth_refresh_tokens_id_family_unique on public.auth_refresh_tokens using btree (id, family_id)",
+          first: "id",
+          firstOpclass: "uuid_ops",
+          second: "family_id",
+          secondOpclass: "uuid_ops",
+          table: "auth_refresh_tokens",
+          unique: true,
+        },
+      ],
+      [
+        "auth_refresh_tokens_token_hash_unique",
+        {
+          definition:
+            "create unique index auth_refresh_tokens_token_hash_unique on public.auth_refresh_tokens using btree (token_hash)",
+          first: "token_hash",
+          firstOpclass: "bytea_ops",
+          table: "auth_refresh_tokens",
+          unique: true,
+        },
+      ],
+      [
+        "auth_refresh_tokens_family_generation_unique",
+        {
+          definition:
+            "create unique index auth_refresh_tokens_family_generation_unique on public.auth_refresh_tokens using btree (family_id, generation)",
+          first: "family_id",
+          firstOpclass: "uuid_ops",
+          second: "generation",
+          secondOpclass: "int4_ops",
+          table: "auth_refresh_tokens",
+          unique: true,
+        },
+      ],
+      [
+        "auth_refresh_tokens_replaced_by_unique",
+        {
+          definition:
+            "create unique index auth_refresh_tokens_replaced_by_unique on public.auth_refresh_tokens using btree (replaced_by) where (replaced_by is not null)",
+          first: "replaced_by",
+          firstOpclass: "uuid_ops",
+          partial: "replaced_by is not null",
+          table: "auth_refresh_tokens",
+          unique: true,
+        },
+      ],
+      [
+        "auth_refresh_tokens_active_family_unique",
+        {
+          definition:
+            "create unique index auth_refresh_tokens_active_family_unique on public.auth_refresh_tokens using btree (family_id) where (rotated_at is null)",
+          first: "family_id",
+          firstOpclass: "uuid_ops",
+          partial: "rotated_at is null",
+          table: "auth_refresh_tokens",
+          unique: true,
+        },
+      ],
+    ]);
+    const validIndexes =
+      indexResult.rows.length === expectedIndexes.size &&
+      indexResult.rows.every((index) => {
+        const expected = expectedIndexes.get(index.index_name);
+        const expectedKeyCount = expected?.second ? 2 : 1;
+        return (
+          expected !== undefined &&
+          index.table_name === expected.table &&
+          index.index_kind === "i" &&
+          index.access_method === "btree" &&
+          normalizeSchemaV11IndexSql(index.definition) ===
+            normalizeSchemaV11IndexSql(expected.definition) &&
+          index.is_valid === true &&
+          index.is_ready === true &&
+          index.is_live === true &&
+          index.is_unique === expected.unique &&
+          index.is_primary === (expected.primary ?? false) &&
+          index.is_exclusion === false &&
+          (expected.unique === false || index.is_immediate === true) &&
+          index.is_nulls_not_distinct === false &&
+          index.has_expressions === false &&
+          Number(index.key_attribute_count) === expectedKeyCount &&
+          Number(index.indexed_attribute_count) === expectedKeyCount &&
+          index.first_key === expected.first &&
+          index.first_opclass === expected.firstOpclass &&
+          index.first_key_has_no_collation === true &&
+          Number(index.first_key_options) === 0 &&
+          (expected.second === undefined
+            ? index.second_key === null && index.second_opclass === null
+            : index.second_key === expected.second &&
+              index.second_opclass === expected.secondOpclass &&
+              index.second_key_has_no_collation === true) &&
+          (index.index_name === "auth_session_families_active_user_created_idx"
+            ? Number(index.second_key_options) === 3
+            : Number(index.second_key_options) === 0) &&
+          (expected.partial === undefined
+            ? index.is_partial === false && index.predicate === null
+            : index.is_partial === true &&
+              normalizeSchemaV11IndexSql(index.predicate) ===
+                normalizeSchemaV11IndexSql(expected.partial))
+        );
+      });
+    if (!validIndexes) throw new Error("Schema migration v11 invariant verification failed.");
+
+    if (includePostgresSecurity) {
+      const securityResult = await executor.query<SchemaV11SecurityInvariantsRow>(`
+        SELECT table_record.relname AS table_name,
+               table_record.relrowsecurity AS rls_enabled,
+               table_record.relforcerowsecurity AS rls_forced,
+               (
+                 SELECT count(*)
+                 FROM pg_policy policy_record
+                 WHERE policy_record.polrelid = table_record.oid
+               ) AS policy_count,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE acl_record.grantee = 0::oid
+               ) AS public_privileges_absent,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM pg_roles role_record
+                 CROSS JOIN LATERAL aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE role_record.rolname = 'anon'
+                   AND acl_record.grantee = role_record.oid
+               ) AS anon_privileges_absent,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM pg_roles role_record
+                 CROSS JOIN LATERAL aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE role_record.rolname = 'authenticated'
+                   AND acl_record.grantee = role_record.oid
+               ) AS authenticated_privileges_absent
+        FROM pg_class table_record
+        JOIN pg_namespace table_namespace ON table_namespace.oid = table_record.relnamespace
+        WHERE table_namespace.nspname = 'public'
+          AND table_record.relname IN ('auth_session_families', 'auth_refresh_tokens')
+        ORDER BY table_record.relname
+      `);
+      const validSecurity =
+        securityResult.rows.length === 2 &&
+        securityResult.rows.every(
+          (table) =>
+            table.rls_enabled === true &&
+            table.rls_forced === false &&
+            Number(table.policy_count) === 0 &&
+            table.public_privileges_absent === true &&
+            table.anon_privileges_absent === true &&
+            table.authenticated_privileges_absent === true,
+        );
+      if (!validSecurity) throw new Error("Schema migration v11 invariant verification failed.");
+    }
+  }
+
+  private async verifySchemaMigrationV11Marker(executor: MigrationExecutor): Promise<void> {
+    const marker = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 11",
+    );
+    if (Number(marker.rows[0]?.count ?? 0) !== 1) {
+      throw new Error("Schema migration v11 invariant verification failed.");
+    }
   }
 
   private async constraintExists(

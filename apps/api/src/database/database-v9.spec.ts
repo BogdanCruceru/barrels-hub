@@ -24,6 +24,7 @@ interface DatabaseV9Internals {
   applySchemaMigrationV9(executor: MigrationExecutorForTest): Promise<void>;
   runSchemaMigrationV9(): Promise<void>;
   runSchemaMigrationV10(): Promise<void>;
+  runSchemaMigrationV11(): Promise<void>;
 }
 
 interface TestEntities {
@@ -64,6 +65,69 @@ interface LegacyAttachmentSnapshotRow extends QueryResultRow {
 }
 
 const postgresTestUrl = process.env.BH103_V9_POSTGRES_URL;
+const remotePostgresTestOptIn =
+  process.env.BH103_V11_ALLOW_REMOTE_POSTGRES_TEST?.toLowerCase() === "true";
+
+type PostgresTestTargetReason =
+  | "allowed_local"
+  | "allowed_remote_test"
+  | "invalid_url"
+  | "missing_url"
+  | "remote_opt_in_required"
+  | "source_not_test_only";
+
+interface PostgresTestTarget {
+  allowed: boolean;
+  reason: PostgresTestTargetReason;
+}
+
+interface CreatedPostgresTestDatabase {
+  connectionString: string;
+  databaseName: string;
+}
+
+function classifyPostgresTestTarget(
+  rawConnectionString: string | undefined,
+  allowRemote: boolean,
+): PostgresTestTarget {
+  if (!rawConnectionString) return { allowed: false, reason: "missing_url" };
+
+  let url: URL;
+  try {
+    url = new URL(rawConnectionString);
+  } catch {
+    return { allowed: false, reason: "invalid_url" };
+  }
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
+    return { allowed: false, reason: "invalid_url" };
+  }
+
+  const hostname = url.hostname.toLowerCase();
+  if (!hostname) return { allowed: false, reason: "invalid_url" };
+
+  let sourceDatabase: string;
+  try {
+    sourceDatabase = decodeURIComponent(url.pathname.replace(/^\//u, ""));
+  } catch {
+    return { allowed: false, reason: "invalid_url" };
+  }
+  const hasTestMarker = /(?:^|[-_])(test|testing|ci)(?:[-_]|$)/iu.test(sourceDatabase);
+  const hasProductionMarker = /(?:^|[-_])(prod|production|live)(?:[-_]|$)/iu.test(sourceDatabase);
+  if (!hasTestMarker || hasProductionMarker) {
+    return { allowed: false, reason: "source_not_test_only" };
+  }
+
+  const isLoopback =
+    hostname === "localhost" ||
+    hostname === "127.0.0.1" ||
+    hostname === "::1" ||
+    hostname === "[::1]";
+  if (isLoopback) return { allowed: true, reason: "allowed_local" };
+  if (!allowRemote) return { allowed: false, reason: "remote_opt_in_required" };
+  return { allowed: true, reason: "allowed_remote_test" };
+}
+
+const postgresTestTarget = classifyPostgresTestTarget(postgresTestUrl, remotePostgresTestOptIn);
 
 function pgliteDatabase(dataDir: string): DatabaseService {
   return new DatabaseService(new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }));
@@ -83,11 +147,14 @@ function suppressV9(database: DatabaseService): () => void {
   const service = internals(database);
   const original = service.runSchemaMigrationV9.bind(database);
   const originalV10 = service.runSchemaMigrationV10.bind(database);
+  const originalV11 = service.runSchemaMigrationV11.bind(database);
   service.runSchemaMigrationV9 = async () => undefined;
   service.runSchemaMigrationV10 = async () => undefined;
+  service.runSchemaMigrationV11 = async () => undefined;
   return () => {
     service.runSchemaMigrationV9 = original;
     service.runSchemaMigrationV10 = originalV10;
+    service.runSchemaMigrationV11 = originalV11;
   };
 }
 
@@ -237,13 +304,13 @@ async function close(database: DatabaseService | undefined): Promise<void> {
 }
 
 describe("DatabaseService schema v9 blockage evidence", () => {
-  it("creates a fresh exact 1..9 ledger with only the two nullable v9 columns", async () => {
+  it("keeps the two nullable v9 columns exact in the current 1..11 ledger", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v9-fresh-"));
     let database: DatabaseService | undefined;
     try {
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       expect(await columnCount(database)).toBe(2);
       const columns = await database.query<{
         column_name: string;
@@ -288,7 +355,7 @@ describe("DatabaseService schema v9 blockage evidence", () => {
 
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const rows = await database.query<AttachmentSemanticRow>(
         `SELECT id, work_request_id, task_id, attachment_role, attachment_purpose,
                 blockage_started_at, caption, status
@@ -503,33 +570,145 @@ describe("DatabaseService schema v9 blockage evidence", () => {
     expect(POSTGRES_SCHEMA_V9_LOCK_SQL).toContain("pg_advisory_xact_lock");
     expect(POSTGRES_SCHEMA_V9_LOCK_SQL).toContain("barrels-hub-schema-v9");
   });
+
+  it("fails closed when classifying optional real PostgreSQL v9 test targets", () => {
+    expect(classifyPostgresTestTarget(undefined, false)).toEqual({
+      allowed: false,
+      reason: "missing_url",
+    });
+    expect(classifyPostgresTestTarget("not-a-url", true)).toEqual({
+      allowed: false,
+      reason: "invalid_url",
+    });
+    expect(
+      classifyPostgresTestTarget("postgresql://test-user:test-pass@127.0.0.1/barrels_test", false),
+    ).toEqual({ allowed: true, reason: "allowed_local" });
+    expect(
+      classifyPostgresTestTarget("postgresql://test-user:test-pass@localhost/production", false),
+    ).toEqual({ allowed: false, reason: "source_not_test_only" });
+    expect(
+      classifyPostgresTestTarget(
+        "postgresql://private-user:private-password@db.example.test/barrels_test",
+        false,
+      ),
+    ).toEqual({ allowed: false, reason: "remote_opt_in_required" });
+    expect(
+      classifyPostgresTestTarget(
+        "postgresql://test-user:test-pass@db.example.test/production_test",
+        true,
+      ),
+    ).toEqual({ allowed: false, reason: "source_not_test_only" });
+    expect(
+      classifyPostgresTestTarget(
+        "postgresql://test-user:test-pass@db.example.test/barrels_test",
+        true,
+      ),
+    ).toEqual({ allowed: true, reason: "allowed_remote_test" });
+  });
+
+  it("generates a fresh unmistakably test-only v9 database name instead of the source name", () => {
+    const sourceDatabaseName = "barrels_test";
+    const databaseName = createPostgresTestDatabaseName("bh103_v9_safety", sourceDatabaseName);
+    expect(databaseName).not.toBe(sourceDatabaseName);
+    expect(databaseName).toMatch(/^bh103_v9_safety_test_[a-f0-9]{32}$/u);
+  });
 });
 
-function postgresDatabaseUrl(databaseName: string): string {
-  if (!postgresTestUrl) throw new Error("BH103_V9_POSTGRES_URL is required.");
-  const url = new URL(postgresTestUrl);
+function requirePostgresTestConnectionString(): string {
+  if (!postgresTestTarget.allowed || !postgresTestUrl) {
+    throw new Error("A safe PostgreSQL v9 test target is required.");
+  }
+  return postgresTestUrl;
+}
+
+function postgresSourceDatabaseName(connectionString: string): string {
+  try {
+    return decodeURIComponent(new URL(connectionString).pathname.replace(/^\//u, ""));
+  } catch {
+    throw new Error("A valid PostgreSQL v9 test target is required.");
+  }
+}
+
+function createPostgresTestDatabaseName(prefix: string, sourceDatabaseName: string): string {
+  if (!/^bh103_v9_[a-z0-9_]+$/u.test(prefix)) {
+    throw new Error("PostgreSQL v9 test database prefix is unsafe.");
+  }
+  const databaseName = `${prefix}_test_${randomUUID().replaceAll("-", "")}`;
+  if (
+    databaseName === sourceDatabaseName ||
+    !/^bh103_v9_[a-z0-9_]+_test_[a-f0-9]{32}$/u.test(databaseName)
+  ) {
+    throw new Error("PostgreSQL v9 generated test database name is unsafe.");
+  }
+  return databaseName;
+}
+
+function assertGeneratedPostgresTestDatabaseName(databaseName: string): void {
+  if (!/^bh103_v9_[a-z0-9_]+_test_[a-f0-9]{32}$/u.test(databaseName)) {
+    throw new Error("PostgreSQL v9 cleanup target is not a generated test database.");
+  }
+}
+
+function postgresDatabaseUrl(adminConnectionString: string, databaseName: string): string {
+  const url = new URL(adminConnectionString);
   url.pathname = `/${databaseName}`;
   return url.toString();
 }
 
-async function createPostgresTestDatabase(prefix: string): Promise<string> {
-  if (!postgresTestUrl) throw new Error("BH103_V9_POSTGRES_URL is required.");
-  const databaseName = `${prefix}_${randomUUID().replaceAll("-", "")}`;
-  const admin = new Pool({ connectionString: postgresTestUrl });
+async function createPostgresTestDatabase(prefix: string): Promise<CreatedPostgresTestDatabase> {
+  const adminConnectionString = requirePostgresTestConnectionString();
+  const databaseName = createPostgresTestDatabaseName(
+    prefix,
+    postgresSourceDatabaseName(adminConnectionString),
+  );
+  const admin = new Pool({ connectionString: adminConnectionString });
   try {
     await admin.query(`CREATE DATABASE "${databaseName}"`);
   } finally {
     await admin.end();
   }
-  return postgresDatabaseUrl(databaseName);
+  return {
+    connectionString: postgresDatabaseUrl(adminConnectionString, databaseName),
+    databaseName,
+  };
 }
 
-describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
-  it("applies fresh 1..9 and preserves the v7/v8 RLS and revoke posture", async () => {
-    const database = postgresDatabase(await createPostgresTestDatabase("bh103_v9_fresh"));
+async function dropPostgresTestDatabase(databaseName: string): Promise<void> {
+  assertGeneratedPostgresTestDatabaseName(databaseName);
+  const admin = new Pool({ connectionString: requirePostgresTestConnectionString() });
+  try {
+    await admin.query(
+      `SELECT pg_terminate_backend(pid)
+       FROM pg_stat_activity
+       WHERE datname = $1 AND pid <> pg_backend_pid()`,
+      [databaseName],
+    );
+    await admin.query(`DROP DATABASE "${databaseName}"`);
+  } catch {
+    throw new Error("PostgreSQL v9 test database cleanup failed.");
+  } finally {
+    await admin.end();
+  }
+}
+
+async function closeAndDropPostgresTestDatabase(
+  created: CreatedPostgresTestDatabase,
+  databases: (DatabaseService | undefined)[],
+): Promise<void> {
+  const shutdowns = await Promise.allSettled(databases.map((database) => close(database)));
+  await dropPostgresTestDatabase(created.databaseName);
+  if (shutdowns.some((shutdown) => shutdown.status === "rejected")) {
+    throw new Error("PostgreSQL v9 test database shutdown failed before cleanup.");
+  }
+}
+
+describe.skipIf(!postgresTestTarget.allowed)("PostgreSQL v9 migration proof", () => {
+  it("keeps v9 exact in a fresh 1..11 database and preserves the v7/v8 security posture", async () => {
+    const created = await createPostgresTestDatabase("bh103_v9_fresh");
+    const database = postgresDatabase(created.connectionString);
     try {
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const rls = await database.query<{ relforcerowsecurity: boolean; relrowsecurity: boolean }>(
         `SELECT relrowsecurity, relforcerowsecurity
          FROM pg_class
@@ -563,12 +742,13 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
       );
       expect(Number(directGrants.rows[0]?.count ?? 0)).toBe(0);
     } finally {
-      await database.onApplicationShutdown();
+      await closeAndDropPostgresTestDatabase(created, [database]);
     }
   }, 60_000);
 
   it("enforces the complete constraint matrix in real PostgreSQL", async () => {
-    const database = postgresDatabase(await createPostgresTestDatabase("bh103_v9_check"));
+    const created = await createPostgresTestDatabase("bh103_v9_check");
+    const database = postgresDatabase(created.connectionString);
     try {
       await database.onModuleInit();
       const entities = await insertEntities(database);
@@ -656,13 +836,13 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
         }),
       ).rejects.toThrow();
     } finally {
-      await database.onApplicationShutdown();
+      await closeAndDropPostgresTestDatabase(created, [database]);
     }
   }, 60_000);
 
   it("upgrades real PostgreSQL 1..8 without data or privilege drift", async () => {
-    const databaseUrl = await createPostgresTestDatabase("bh103_v9_upgrade");
-    let database = postgresDatabase(databaseUrl);
+    const created = await createPostgresTestDatabase("bh103_v9_upgrade");
+    let database = postgresDatabase(created.connectionString);
     try {
       await initializeAtV8(database);
       const entities = await insertEntities(database);
@@ -681,9 +861,9 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
       );
       await database.onApplicationShutdown();
 
-      database = postgresDatabase(databaseUrl);
+      database = postgresDatabase(created.connectionString);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const legacyAfter = await legacyAttachmentSnapshots(database, ids);
       expect(legacyAfter).toHaveLength(3);
       for (const role of ["REPORT", "PROGRESS", "RESOLUTION"] as const) {
@@ -712,33 +892,38 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
       );
       expect(defaultsAfter.rows).toEqual(defaultsBefore.rows);
     } finally {
-      await database.onApplicationShutdown();
+      await closeAndDropPostgresTestDatabase(created, [database]);
     }
   }, 60_000);
 
   it("serializes concurrent 1..8 starters and applies v9 exactly once", async () => {
-    const databaseUrl = await createPostgresTestDatabase("bh103_v9_concurrent");
-    const preparation = postgresDatabase(databaseUrl);
-    await initializeAtV8(preparation);
-    await preparation.onApplicationShutdown();
-
-    const first = postgresDatabase(databaseUrl);
-    const second = postgresDatabase(databaseUrl);
+    const created = await createPostgresTestDatabase("bh103_v9_concurrent");
+    let preparation: DatabaseService | undefined;
+    let first: DatabaseService | undefined;
+    let second: DatabaseService | undefined;
     try {
+      preparation = postgresDatabase(created.connectionString);
+      await initializeAtV8(preparation);
+      await preparation.onApplicationShutdown();
+      preparation = undefined;
+
+      first = postgresDatabase(created.connectionString);
+      second = postgresDatabase(created.connectionString);
       await Promise.all([first.onModuleInit(), second.onModuleInit()]);
       const marker = await first.query<{ count: string | number }>(
         "SELECT count(*) AS count FROM schema_migrations WHERE version = 9",
       );
       expect(Number(marker.rows[0]?.count ?? 0)).toBe(1);
-      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       expect(await columnCount(first)).toBe(2);
     } finally {
-      await Promise.all([first.onApplicationShutdown(), second.onApplicationShutdown()]);
+      await closeAndDropPostgresTestDatabase(created, [preparation, first, second]);
     }
   }, 60_000);
 
   it("rolls back real PostgreSQL DDL and marker on controlled failure", async () => {
-    const database = postgresDatabase(await createPostgresTestDatabase("bh103_v9_rollback"));
+    const created = await createPostgresTestDatabase("bh103_v9_rollback");
+    const database = postgresDatabase(created.connectionString);
     try {
       await initializeAtV8(database);
       const service = internals(database);
@@ -757,21 +942,21 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
       await service.runSchemaMigrationV9();
       expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     } finally {
-      await database.onApplicationShutdown();
+      await closeAndDropPostgresTestDatabase(created, [database]);
     }
   }, 60_000);
 
   it("keeps the v8 application data path compatible with a real v9 database", async () => {
-    const databaseUrl = await createPostgresTestDatabase("bh103_v9_old_code");
-    let database = postgresDatabase(databaseUrl);
+    const created = await createPostgresTestDatabase("bh103_v9_old_code");
+    let database = postgresDatabase(created.connectionString);
     try {
       await database.onModuleInit();
       await database.onApplicationShutdown();
 
-      database = postgresDatabase(databaseUrl);
+      database = postgresDatabase(created.connectionString);
       suppressV9(database);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
       const entities = await insertEntities(database);
       const repository = new AttachmentsRepository(database);
       for (const role of ["REPORT", "PROGRESS", "RESOLUTION"] as const) {
@@ -794,7 +979,7 @@ describe.skipIf(!postgresTestUrl)("PostgreSQL v9 migration proof", () => {
       expect(await repository.countForRequest(entities.requestId)).toBe(1);
       expect(await repository.countForTask(entities.taskId)).toBe(2);
     } finally {
-      await database.onApplicationShutdown();
+      await closeAndDropPostgresTestDatabase(created, [database]);
     }
   }, 60_000);
 });
