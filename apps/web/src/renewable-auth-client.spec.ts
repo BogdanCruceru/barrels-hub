@@ -1,5 +1,8 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "./api";
 import { RenewableAuthClient } from "./renewable-auth-client";
+
+afterEach(() => vi.unstubAllGlobals());
 
 function dependencies() {
   return {
@@ -45,6 +48,73 @@ describe("RenewableAuthClient", () => {
     resolveRefresh?.({ accessToken: "fresh-token" });
     await expect(Promise.all([first, second])).resolves.toEqual(["fresh-token", "fresh-token"]);
     expect(client.token).toBe("fresh-token");
+  });
+
+  it("propagates a real HTTP refresh conflict without retry or legacy downgrade", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "auth_refresh_conflict" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 409,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ accessToken: "fresh-after-conflict" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new RenewableAuthClient();
+    client.adoptToken("current-access-token");
+
+    const conflict = await client.bootstrap().catch((error: unknown) => error);
+    expect(conflict).toBeInstanceOf(ApiError);
+    expect(conflict).toMatchObject({
+      stableCode: "auth_refresh_conflict",
+      status: 409,
+    });
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/v1/auth/refresh");
+    expect(client.token).toBe("current-access-token");
+
+    await expect(client.bootstrap()).resolves.toBe("fresh-after-conflict");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fetchMock.mock.calls[1]?.[0]).toBe("/api/v1/auth/refresh");
+    expect(client.token).toBe("fresh-after-conflict");
+  });
+
+  it("starts a new HTTP refresh after a failed single-flight attempt", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ error: "auth_verification_unavailable" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 503,
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ accessToken: "recovered-token" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new RenewableAuthClient();
+
+    const unavailable = await client.bootstrap().catch((error: unknown) => error);
+    expect(unavailable).toBeInstanceOf(ApiError);
+    expect(unavailable).toMatchObject({
+      stableCode: "auth_verification_unavailable",
+      status: 503,
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    await expect(client.bootstrap()).resolves.toBe("recovered-token");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(client.token).toBe("recovered-token");
   });
 
   it("reuses the current token for a delayed rejection of an older token", async () => {
