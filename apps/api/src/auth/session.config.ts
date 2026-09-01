@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 
 export const MAX_REFRESH_HMAC_KEY_VERSION = 32_767;
 export const MINIMUM_REFRESH_HMAC_KEY_BYTES = 32;
+export const MINIMUM_RENEWABLE_ACCESS_JWT_SECRET_BYTES = 32;
 
 export const DEFAULT_REFRESH_IDLE_TTL_SECONDS = 604_800;
 export const DEFAULT_REFRESH_ABSOLUTE_TTL_SECONDS = 2_592_000;
@@ -121,10 +122,13 @@ function parseKeyVersion(value: string | undefined): number {
   return parsed;
 }
 
-function decodeSecret(value: string): Buffer {
+function decodeSecret(
+  value: string | undefined,
+  minimumBytes = MINIMUM_REFRESH_HMAC_KEY_BYTES,
+): Buffer {
   if (!value || !/^[A-Za-z0-9_-]+$/u.test(value)) return invalidConfiguration();
   const decoded = Buffer.from(value, "base64url");
-  if (decoded.length < MINIMUM_REFRESH_HMAC_KEY_BYTES || decoded.toString("base64url") !== value) {
+  if (decoded.length < minimumBytes || decoded.toString("base64url") !== value) {
     return invalidConfiguration();
   }
   return decoded;
@@ -168,6 +172,12 @@ function positiveInteger(
   return parsed;
 }
 
+function requiredPositiveInteger(value: string | undefined): number {
+  const parsed = positiveInteger(value, undefined);
+  if (parsed === undefined) return invalidConfiguration();
+  return parsed;
+}
+
 @Injectable()
 export class SessionConfig {
   readonly #config: ConfigService;
@@ -183,22 +193,41 @@ export class SessionConfig {
     );
   }
 
+  get renewableAccessJwtSecret(): Buffer {
+    return decodeSecret(
+      this.#config.get<string>("AUTH_RENEWABLE_ACCESS_JWT_SECRET"),
+      MINIMUM_RENEWABLE_ACCESS_JWT_SECRET_BYTES,
+    );
+  }
+
+  get renewableAccessTtlSeconds(): number {
+    return requiredPositiveInteger(this.#config.get<string>("AUTH_RENEWABLE_ACCESS_TTL_SECONDS"));
+  }
+
+  get requiredPolicy(): SessionPolicy {
+    return this.#parsePolicy(false);
+  }
+
   get policy(): SessionPolicy {
+    return this.#parsePolicy(true);
+  }
+
+  #parsePolicy(useDormantDefaults: boolean): SessionPolicy {
     const idleTtlSeconds = positiveInteger(
       this.#config.get<string>("AUTH_REFRESH_IDLE_TTL_SECONDS"),
-      DEFAULT_REFRESH_IDLE_TTL_SECONDS,
+      useDormantDefaults ? DEFAULT_REFRESH_IDLE_TTL_SECONDS : undefined,
     );
     const absoluteTtlSeconds = positiveInteger(
       this.#config.get<string>("AUTH_REFRESH_ABSOLUTE_TTL_SECONDS"),
-      DEFAULT_REFRESH_ABSOLUTE_TTL_SECONDS,
+      useDormantDefaults ? DEFAULT_REFRESH_ABSOLUTE_TTL_SECONDS : undefined,
     );
     const graceSeconds = positiveInteger(
       this.#config.get<string>("AUTH_REFRESH_GRACE_SECONDS"),
-      DEFAULT_REFRESH_GRACE_SECONDS,
+      useDormantDefaults ? DEFAULT_REFRESH_GRACE_SECONDS : undefined,
     );
     const maxActiveFamilies = positiveInteger(
       this.#config.get<string>("AUTH_SESSION_MAX_ACTIVE_FAMILIES"),
-      DEFAULT_SESSION_MAX_ACTIVE_FAMILIES,
+      useDormantDefaults ? DEFAULT_SESSION_MAX_ACTIVE_FAMILIES : undefined,
     );
     const historyRetentionDays = positiveInteger(
       this.#config.get<string>("AUTH_SESSION_HISTORY_RETENTION_DAYS"),

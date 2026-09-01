@@ -8,6 +8,7 @@ import {
   DEFAULT_SESSION_MAX_ACTIVE_FAMILIES,
   InvalidRefreshConfigurationError,
   MINIMUM_REFRESH_HMAC_KEY_BYTES,
+  MINIMUM_RENEWABLE_ACCESS_JWT_SECRET_BYTES,
   SessionConfig,
 } from "./session.config";
 
@@ -263,4 +264,60 @@ describe("SessionConfig policy", () => {
 
     expect(config.policy.idleTtlSeconds).toBe(DEFAULT_REFRESH_IDLE_TTL_SECONDS);
   });
+
+  it("requires every session policy value for atomic activation", () => {
+    const required = sessionConfig({
+      AUTH_REFRESH_ABSOLUTE_TTL_SECONDS: "200",
+      AUTH_REFRESH_GRACE_SECONDS: "20",
+      AUTH_REFRESH_IDLE_TTL_SECONDS: "100",
+      AUTH_SESSION_MAX_ACTIVE_FAMILIES: "8",
+    }).requiredPolicy;
+
+    expect(required).toMatchObject({
+      absoluteTtlSeconds: 200,
+      graceSeconds: 20,
+      idleTtlSeconds: 100,
+      maxActiveFamilies: 8,
+    });
+    expectSafeConfigurationError(() => sessionConfig().requiredPolicy);
+  });
+});
+
+describe("SessionConfig renewable access settings", () => {
+  it("accepts only canonical base64url signing material and a positive TTL", () => {
+    const secret = Buffer.alloc(MINIMUM_RENEWABLE_ACCESS_JWT_SECRET_BYTES, 0x33).toString(
+      "base64url",
+    );
+    const config = sessionConfig({
+      AUTH_RENEWABLE_ACCESS_JWT_SECRET: secret,
+      AUTH_RENEWABLE_ACCESS_TTL_SECONDS: "900",
+    });
+
+    expect(config.renewableAccessJwtSecret).toEqual(Buffer.alloc(32, 0x33));
+    expect(config.renewableAccessTtlSeconds).toBe(900);
+  });
+
+  it.each([
+    ["missing secret", {}],
+    ["plain passphrase", { AUTH_RENEWABLE_ACCESS_JWT_SECRET: "not a canonical secret" }],
+    [
+      "undersized secret",
+      {
+        AUTH_RENEWABLE_ACCESS_JWT_SECRET: Buffer.alloc(31, 0x33).toString("base64url"),
+      },
+    ],
+  ] as const)("rejects %s", (_label, values) => {
+    expectSafeConfigurationError(() => sessionConfig(values).renewableAccessJwtSecret);
+  });
+
+  it.each([undefined, "", "0", "-1", "1.5", "3e2", "9007199254740992"])(
+    "rejects renewable access TTL %s",
+    (value) => {
+      expectSafeConfigurationError(
+        () =>
+          sessionConfig(value === undefined ? {} : { AUTH_RENEWABLE_ACCESS_TTL_SECONDS: value })
+            .renewableAccessTtlSeconds,
+      );
+    },
+  );
 });

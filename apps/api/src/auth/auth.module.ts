@@ -5,6 +5,10 @@ import { AuthController } from "./auth.controller";
 import { JwtAuthGuard } from "./auth.guard";
 import { AuthService } from "./auth.service";
 import { IdentityService } from "./identity.service";
+import { SessionActivation } from "./session.activation";
+import { SessionConfig } from "./session.config";
+import { SessionRepository } from "./session.repository";
+import { SessionService } from "./session.service";
 
 @Module({
   controllers: [AuthController],
@@ -21,6 +25,14 @@ import { IdentityService } from "./identity.service";
       }),
     }),
   ],
-  providers: [AuthService, IdentityService, JwtAuthGuard],
+  providers: [
+    AuthService,
+    IdentityService,
+    JwtAuthGuard,
+    SessionActivation,
+    SessionConfig,
+    SessionRepository,
+    SessionService,
+  ],
 })
 export class AuthModule {}
