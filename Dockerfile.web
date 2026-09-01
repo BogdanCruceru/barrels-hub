@@ -14,7 +14,9 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 
 ARG VITE_API_URL
+ARG VITE_AUTH_RENEWABLE_SESSIONS_MODE
 ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_AUTH_RENEWABLE_SESSIONS_MODE=$VITE_AUTH_RENEWABLE_SESSIONS_MODE
 
 RUN pnpm --filter @barrels/contracts build && pnpm --filter @barrels/web build
 

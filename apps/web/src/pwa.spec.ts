@@ -3,7 +3,6 @@ import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { pwaManifest } from "./pwa-manifest";
 import {
   clearPwaUpdateAvailable,
   getPwaUpdateAvailable,
@@ -12,10 +11,12 @@ import {
   setPwaUpdateAvailable,
   shouldShowInstallButton,
 } from "./pwa";
+import { pwaManifest } from "./pwa-manifest";
 
 const mainPath = fileURLToPath(new URL("./main.tsx", import.meta.url));
 const pwaPath = fileURLToPath(new URL("./pwa.tsx", import.meta.url));
 const rootCaddyfilePath = fileURLToPath(new URL("../../../Caddyfile", import.meta.url));
+const rootWebDockerfilePath = fileURLToPath(new URL("../../../Dockerfile.web", import.meta.url));
 
 afterEach(() => clearPwaUpdateAvailable());
 
@@ -107,6 +108,26 @@ describe("global PWA update prompt", () => {
 });
 
 describe("PWA service worker safety", () => {
+  it("forwards public Vite configuration before the production Web build", () => {
+    const dockerfile = readFileSync(rootWebDockerfilePath, "utf8");
+    const buildPosition = dockerfile.indexOf("RUN pnpm --filter @barrels/contracts build");
+
+    expect(dockerfile).toContain("ARG VITE_API_URL");
+    expect(dockerfile).toContain("ENV VITE_API_URL=$VITE_API_URL");
+    expect(dockerfile).toContain("ARG VITE_AUTH_RENEWABLE_SESSIONS_MODE");
+    expect(dockerfile).toContain(
+      "ENV VITE_AUTH_RENEWABLE_SESSIONS_MODE=$VITE_AUTH_RENEWABLE_SESSIONS_MODE",
+    );
+    expect(dockerfile.indexOf("ARG VITE_AUTH_RENEWABLE_SESSIONS_MODE")).toBeLessThan(
+      buildPosition,
+    );
+    expect(dockerfile.indexOf("ENV VITE_AUTH_RENEWABLE_SESSIONS_MODE=")).toBeLessThan(
+      buildPosition,
+    );
+    expect(dockerfile).not.toContain("VITE_AUTH_RENEWABLE_SESSIONS_MODE=pilot");
+    expect(dockerfile).not.toContain("VITE_AUTH_RENEWABLE_SESSIONS_MODE=enabled");
+  });
+
   it("uses injectManifest with prompt-based updates and no API runtime cache", () => {
     const configPath = fileURLToPath(new URL("../vite.config.ts", import.meta.url));
     const workerPath = fileURLToPath(new URL("./sw.ts", import.meta.url));
