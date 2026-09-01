@@ -55,6 +55,7 @@ function renewableAccessTokens(
   mode: "disabled" | "enabled" = "disabled",
   familyStatus: ValidateSessionFamilyResult["status"] = "valid",
 ): {
+  activation: SessionActivation;
   service: RenewableAccessTokenService;
   sessions: SessionService;
   validate: ReturnType<typeof vi.fn>;
@@ -66,6 +67,7 @@ function renewableAccessTokens(
   );
   const sessions = { validateFamilyForAccessToken: validate } as unknown as SessionService;
   return {
+    activation,
     service: new RenewableAccessTokenService(activation, sessions),
     sessions,
     validate,
@@ -77,7 +79,14 @@ function authService(
   jwt: JwtService,
   renewable = renewableAccessTokens(),
 ): AuthService {
-  return new AuthService(new AuditService(), identity, jwt, renewable.service, renewable.sessions);
+  return new AuthService(
+    new AuditService(),
+    identity,
+    jwt,
+    renewable.service,
+    renewable.sessions,
+    renewable.activation,
+  );
 }
 
 function executionContext(authorization?: string): {

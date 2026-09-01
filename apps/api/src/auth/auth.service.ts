@@ -4,6 +4,7 @@ import { JwtService } from "@nestjs/jwt";
 import { AuditService } from "../audit/audit.service";
 import { IdentityService } from "./identity.service";
 import { RenewableAccessTokenService } from "./renewable-access-token.service";
+import { SessionActivation } from "./session.activation";
 import { SessionService } from "./session.service";
 import { serializeRefreshCookie } from "./session-http.policy";
 
@@ -90,6 +91,7 @@ export class AuthService {
     private readonly jwt: JwtService,
     private readonly renewableAccessTokens: RenewableAccessTokenService,
     private readonly sessions: SessionService,
+    private readonly activation: SessionActivation,
   ) {}
 
   async login(rawInput: unknown): Promise<LoginResult> {
@@ -116,6 +118,9 @@ export class AuthService {
       return { status: "dependency_failure" };
     }
     if (!principal) return { status: "invalid" };
+    if (!this.activation.renewableLoginAllowed(principal.userId)) {
+      return { status: "unavailable" };
+    }
 
     try {
       await this.recordSuccessfulLogin(principal);

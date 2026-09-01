@@ -85,6 +85,18 @@ function AuthProbe(): React.JSX.Element {
   );
 }
 
+function AuthLoginFailureProbe(): React.JSX.Element {
+  const auth = useAuth();
+  return (
+    <button
+      onClick={() => void auth.login({ pin: "2468", username: "staff.pub" }).catch(() => undefined)}
+      type="button"
+    >
+      Test rejected login
+    </button>
+  );
+}
+
 describe("mounted authentication resilience", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -362,6 +374,28 @@ describe("mounted authentication resilience", () => {
     expect(mounted.container.querySelector('[data-testid="auth-token"]')?.textContent).toBe(
       "renewable-token",
     );
+  });
+
+  it("does not fall back to legacy login after a marked pilot cohort rejection", async () => {
+    apiMocks.refreshRenewable.mockRejectedValue(
+      new ApiError("No refresh credential", 401, "auth_invalid"),
+    );
+    apiMocks.loginRenewable.mockRejectedValue(
+      new ApiError("Renewable unavailable", 404, "renewable_sessions_unavailable"),
+    );
+    const mounted = await mountReact(
+      createElement(AuthProvider, { mode: "renewable" }, createElement(AuthLoginFailureProbe)),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    await dispatchClick(buttonByText(mounted.container, "Test rejected login"));
+    await flushReact();
+
+    expect(apiMocks.loginRenewable).toHaveBeenCalledOnce();
+    expect(apiMocks.login).not.toHaveBeenCalled();
+    expect(localStorage.getItem(tokenKey)).toBeNull();
+    expect(localStorage.getItem(principalKey)).toBeNull();
   });
 
   it("confirms renewable logout before clearing the in-memory session", async () => {

@@ -34,7 +34,7 @@ interface CompleteToken {
   signature: string;
 }
 
-function configValues(mode: "disabled" | "enabled"): Record<string, string> {
+function configValues(mode: "disabled" | "enabled" | "pilot"): Record<string, string> {
   if (mode === "disabled") return { AUTH_RENEWABLE_SESSIONS_MODE: "disabled" };
   return {
     AUTH_REFRESH_ABSOLUTE_TTL_SECONDS: "2592000",
@@ -47,13 +47,14 @@ function configValues(mode: "disabled" | "enabled"): Record<string, string> {
     AUTH_RENEWABLE_ACCESS_JWT_SECRET: renewableSecret.toString("base64url"),
     AUTH_RENEWABLE_ACCESS_TTL_SECONDS: String(configuredTtlSeconds),
     AUTH_RENEWABLE_ALLOWED_ORIGINS: "https://barrels.example",
-    AUTH_RENEWABLE_SESSIONS_MODE: "enabled",
+    AUTH_RENEWABLE_PILOT_USER_IDS: userId,
+    AUTH_RENEWABLE_SESSIONS_MODE: mode,
     AUTH_SESSION_MAX_ACTIVE_FAMILIES: "10",
     NODE_ENV: "test",
   };
 }
 
-function activation(mode: "disabled" | "enabled" = "enabled"): SessionActivation {
+function activation(mode: "disabled" | "enabled" | "pilot" = "enabled"): SessionActivation {
   const config = new ConfigService(configValues(mode));
   return new SessionActivation(config, new SessionConfig(config));
 }
@@ -70,7 +71,7 @@ function sessionDouble(status: ValidateSessionFamilyResult["status"] = "valid"):
 }
 
 function harness(
-  mode: "disabled" | "enabled" = "enabled",
+  mode: "disabled" | "enabled" | "pilot" = "enabled",
   familyStatus: ValidateSessionFamilyResult["status"] = "valid",
 ): {
   activation: SessionActivation;
@@ -187,6 +188,19 @@ describe("RenewableAccessTokenService issuance", () => {
     await expect(service.verifyRenewableAccessToken(token)).resolves.toEqual({ status: "invalid" });
     expect(secret).not.toHaveBeenCalled();
     expect(validate).not.toHaveBeenCalled();
+  });
+
+  it("issues and verifies renewable tokens while the API is in pilot mode", async () => {
+    const { service, validate } = harness("pilot");
+    const token = issuedToken(service);
+
+    await expect(service.verifyRenewableAccessToken(token)).resolves.toEqual({
+      familyId,
+      familyVersion,
+      status: "valid",
+      userId,
+    });
+    expect(validate).toHaveBeenCalledOnce();
   });
 });
 

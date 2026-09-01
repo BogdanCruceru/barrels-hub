@@ -17,27 +17,43 @@ interface DisabledActivationState {
   mode: "disabled";
 }
 
-interface EnabledActivationState {
+interface ActiveActivationState {
   accessJwtSecret: Buffer;
   accessTtlSeconds: number;
   allowedOrigins: ReadonlySet<string>;
   hmacKeyring: RefreshHmacKeyring;
-  mode: "enabled";
+  mode: "enabled" | "pilot";
+  pilotUserIds?: ReadonlySet<string>;
   policy: SessionPolicy;
 }
 
-type ActivationState = DisabledActivationState | EnabledActivationState;
+type ActivationState = ActiveActivationState | DisabledActivationState;
 
 function invalidActivation(): never {
   throw new InvalidSessionActivationConfigurationError();
 }
 
-function parseMode(value: unknown): "disabled" | "enabled" {
+function parseMode(value: unknown): "disabled" | "enabled" | "pilot" {
   if (value === undefined || value === null || value === "" || value === "disabled") {
     return "disabled";
   }
-  if (value === "enabled") return "enabled";
+  if (value === "enabled" || value === "pilot") return value;
   return invalidActivation();
+}
+
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+
+function parsePilotUserIds(value: unknown): ReadonlySet<string> {
+  if (typeof value !== "string" || !value) return invalidActivation();
+
+  const userIds = new Set<string>();
+  for (const rawUserId of value.split(",")) {
+    const userId = rawUserId.trim().toLowerCase();
+    if (!uuidPattern.test(userId) || userIds.has(userId)) return invalidActivation();
+    userIds.add(userId);
+  }
+  if (userIds.size === 0) return invalidActivation();
+  return userIds;
 }
 
 function localHttpAllowed(environment: unknown): boolean {
@@ -119,6 +135,10 @@ export class SessionActivation {
       );
       const hmacKeyring = sessionConfig.hmacKeyring;
       const policy = sessionConfig.requiredPolicy;
+      const pilotUserIds =
+        mode === "pilot"
+          ? parsePilotUserIds(config.get<unknown>("AUTH_RENEWABLE_PILOT_USER_IDS"))
+          : undefined;
 
       this.#state = {
         accessJwtSecret,
@@ -126,6 +146,7 @@ export class SessionActivation {
         allowedOrigins,
         hmacKeyring,
         mode,
+        pilotUserIds,
         policy,
       };
     } catch {
@@ -133,23 +154,29 @@ export class SessionActivation {
     }
   }
 
-  get mode(): "disabled" | "enabled" {
+  get mode(): "disabled" | "enabled" | "pilot" {
     return this.#state.mode;
   }
 
   get accessTtlSeconds(): number | undefined {
-    return this.#state.mode === "enabled" ? this.#state.accessTtlSeconds : undefined;
+    return this.#state.mode !== "disabled" ? this.#state.accessTtlSeconds : undefined;
   }
 
   accessJwtSecret(): Buffer | undefined {
-    return this.#state.mode === "enabled" ? Buffer.from(this.#state.accessJwtSecret) : undefined;
+    return this.#state.mode !== "disabled" ? Buffer.from(this.#state.accessJwtSecret) : undefined;
   }
 
   isAllowedOrigin(origin: unknown): boolean {
     return (
-      this.#state.mode === "enabled" &&
+      this.#state.mode !== "disabled" &&
       typeof origin === "string" &&
       this.#state.allowedOrigins.has(origin)
     );
+  }
+
+  renewableLoginAllowed(userId: string): boolean {
+    if (this.#state.mode === "disabled") return false;
+    if (this.#state.mode === "enabled") return true;
+    return this.#state.pilotUserIds?.has(userId.toLowerCase()) === true;
   }
 }

@@ -48,6 +48,21 @@ describe("RenewableAuthClient", () => {
     expect(client.token).toBe("renewable-token");
   });
 
+  it("propagates a pilot cohort rejection without retaining a token or retrying login", async () => {
+    const api = dependencies();
+    api.login.mockRejectedValue(
+      new ApiError("Renewable unavailable", 404, "renewable_sessions_unavailable"),
+    );
+    const client = clientWith(api);
+
+    await expect(client.login({ pin: "2468", username: "staff.pub" })).rejects.toMatchObject({
+      stableCode: "renewable_sessions_unavailable",
+      status: 404,
+    });
+    expect(api.login).toHaveBeenCalledOnce();
+    expect(client.token).toBeNull();
+  });
+
   it("single-flights concurrent local refreshes", async () => {
     const api = dependencies();
     let resolveRefresh: ((value: { accessToken: string }) => void) | undefined;

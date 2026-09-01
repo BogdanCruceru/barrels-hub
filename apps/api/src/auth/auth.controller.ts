@@ -5,6 +5,7 @@ import {
   Get,
   HttpException,
   HttpStatus,
+  Logger,
   Post,
   Req,
   Res,
@@ -45,8 +46,17 @@ function applyRenewableResponseHeaders(response: Response): void {
   }
 }
 
+type RenewableDependencyReason =
+  | "login"
+  | "logout"
+  | "logout_all_revocation"
+  | "logout_all_verification"
+  | "refresh";
+
 @Controller()
 export class AuthController {
+  private readonly logger = new Logger(AuthController.name);
+
   constructor(
     private readonly auth: AuthService,
     private readonly activation: SessionActivation,
@@ -75,6 +85,7 @@ export class AuthController {
       throw stableException(HttpStatus.CONFLICT, "auth_session_limit_reached");
     }
     if (result.status === "dependency_failure") {
+      this.logDependencyUnavailable("login");
       throw stableException(HttpStatus.SERVICE_UNAVAILABLE, "auth_verification_unavailable");
     }
 
@@ -100,12 +111,17 @@ export class AuthController {
       throw stableException(HttpStatus.NOT_FOUND, "renewable_sessions_unavailable");
     }
     if (result.status === "refresh_conflict") {
+      this.logger.warn({ event: "renewable_refresh_conflict", outcome: "conflict" });
       throw stableException(HttpStatus.CONFLICT, "auth_refresh_conflict");
     }
     if (result.status === "dependency_failure") {
+      this.logDependencyUnavailable("refresh");
       throw stableException(HttpStatus.SERVICE_UNAVAILABLE, "auth_verification_unavailable");
     }
     if (result.status === "invalid" || result.status === "confirmed_reuse") {
+      if (result.status === "confirmed_reuse") {
+        this.logger.warn({ event: "renewable_refresh_reuse", outcome: "confirmed_reuse" });
+      }
       response.setHeader("Set-Cookie", serializeClearedRefreshCookie());
       throw stableException(HttpStatus.UNAUTHORIZED, "auth_invalid");
     }
@@ -130,6 +146,7 @@ export class AuthController {
 
     const result = await this.sessions.logoutCurrentSession(parsedCookie.credential.reveal());
     if (result.status === "dependency_failure") {
+      this.logDependencyUnavailable("logout");
       throw stableException(HttpStatus.SERVICE_UNAVAILABLE, "auth_verification_unavailable");
     }
     response.status(HttpStatus.NO_CONTENT);
@@ -149,6 +166,7 @@ export class AuthController {
     try {
       authenticated = await this.auth.authenticateToken(token);
     } catch {
+      this.logDependencyUnavailable("logout_all_verification");
       throw stableException(HttpStatus.SERVICE_UNAVAILABLE, "auth_verification_unavailable");
     }
     if (authenticated?.kind !== "renewable") {
@@ -160,6 +178,7 @@ export class AuthController {
       "manual_logout",
     );
     if (result.status === "dependency_failure") {
+      this.logDependencyUnavailable("logout_all_revocation");
       throw stableException(HttpStatus.SERVICE_UNAVAILABLE, "auth_verification_unavailable");
     }
     if (result.status === "user_invalid") {
@@ -177,7 +196,7 @@ export class AuthController {
 
   private prepareRenewableRequest(request: Request, response: Response): void {
     applyRenewableResponseHeaders(response);
-    if (this.activation.mode !== "enabled") {
+    if (this.activation.mode === "disabled") {
       throw stableException(HttpStatus.NOT_FOUND, "renewable_sessions_unavailable");
     }
     const policy = evaluateRenewableSessionRequest(
@@ -193,5 +212,13 @@ export class AuthController {
     if (policy.status === "rejected") {
       throw stableException(HttpStatus.FORBIDDEN, "request_forbidden");
     }
+  }
+
+  private logDependencyUnavailable(reason: RenewableDependencyReason): void {
+    this.logger.error({
+      event: "renewable_auth_dependency_unavailable",
+      outcome: "dependency_failure",
+      reason,
+    });
   }
 }

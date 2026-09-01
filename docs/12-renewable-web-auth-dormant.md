@@ -4,7 +4,11 @@ Acest document descrie codul Web pregătit pentru sesiuni renewable. Nu autorize
 
 ## Starea implicită
 
-Flag-ul de build `VITE_AUTH_RENEWABLE_SESSIONS_MODE` activează clientul nou numai pentru valoarea exactă `enabled`. Variabila lipsă, `disabled` și orice valoare necunoscută selectează fluxul legacy. Repository-ul nu setează valoarea de activare în niciun mediu.
+Flag-ul de build `VITE_AUTH_RENEWABLE_SESSIONS_MODE` acceptă două stări active explicite. Valoarea exactă `enabled` selectează clientul renewable global, iar valoarea exactă `pilot` îl selectează numai în browserul care a făcut opt-in. Variabila lipsă, `disabled` și orice valoare necunoscută selectează fluxul legacy. Repository-ul nu setează o valoare activă în niciun mediu.
+
+Într-un build `pilot`, operatorul local poate folosi o singură dată parametrul `?renewablePilot=1`. Clientul persistă numai markerul boolean nesensibil `barrels.auth.renewable-pilot=1`, apoi elimină parametrul din adresă cu `history.replaceState`. `?renewablePilot=0` șterge explicit preferința. Valorile necunoscute, duplicate, imposibilitatea de a folosi storage-ul sau lipsa opt-in-ului păstrează browserul în legacy. Niciun token, principal, ID de utilizator ori secret nu este stocat în acest marker.
+
+API-ul acceptă `disabled`, `pilot` și `enabled` în `AUTH_RENEWABLE_SESSIONS_MODE`. În `pilot`, `AUTH_RENEWABLE_PILOT_USER_IDS` este obligatoriu și conține numai UUID-uri exacte separate prin virgulă. Spațiile cosmetice sunt eliminate, iar valori vide, duplicate, wildcard-uri, username-uri sau UUID-uri invalide opresc pornirea cu eroarea generică de configurație. Allowlist-ul nu este enumerat sau logat. Verificarea cohortei se face după autentificarea normală și înainte de auditul de succes, crearea familiei, semnarea tokenului sau emiterea cookie-ului. Un utilizator valid din afara cohortei primește indisponibilitatea generică renewable, fără downgrade la legacy.
 
 Clientul renewable folosește numai ruta same-origin `/api/v1`; nu folosește `VITE_API_URL`, care rămâne contractul clientului legacy. Această separare previne trimiterea cookie-ului refresh către un origin configurabil și este compatibilă cu proxy-urile Vite și Caddy deja dormante.
 
@@ -14,6 +18,10 @@ Clientul renewable folosește numai ruta same-origin `/api/v1`; nu folosește `V
 |---|---|---|
 | legacy implicit | renewable disabled | Fluxul curent rămâne neschimbat. |
 | legacy implicit | renewable enabled | Loginurile nemarcate și tokenurile legacy continuă să funcționeze. |
+| legacy implicit | renewable pilot | Loginurile nemarcate rămân legacy; cohorta API nu este consultată. |
+| pilot fără opt-in local | renewable pilot | Browserul rămâne pe fluxul legacy. |
+| pilot cu opt-in local, utilizator în cohortă | renewable pilot | Loginul marcat poate crea sesiunea renewable. |
+| pilot cu opt-in local, utilizator în afara cohortei | renewable pilot | Loginul marcat eșuează închis, fără familie, token, cookie sau fallback. |
 | renewable activat explicit | renewable enabled | Loginul marcat emite access token scurt și cookie refresh HttpOnly. |
 | renewable activat explicit | renewable disabled sau indisponibil | Clientul eșuează închis; nu face downgrade de login. |
 
@@ -33,4 +41,4 @@ Logout-ul renewable așteaptă un refresh local deja pornit, apoi cere revocarea
 
 ## Limita acestei schimbări
 
-Schimbarea se oprește cu flag-ul Web dormant. Înainte de orice activare production sunt necesare separat: configurarea și validarea proxy-ului same-origin, secretele și politica API, originul permis exact, validarea multi-tab într-un browser production-like și un plan observabil de rollout/rollback. Niciunul dintre acești pași nu este executat de această schimbare.
+Schimbarea se oprește cu modurile pilot dormante și fără valori active în repository. Înainte de orice activare production sunt necesare separat: configurarea și validarea proxy-ului same-origin, secretele și politica API, originul permis exact, cohorta reală, validarea multi-tab într-un browser production-like și un plan observabil de rollout/rollback. Niciunul dintre acești pași nu este executat de această schimbare.

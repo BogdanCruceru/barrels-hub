@@ -166,7 +166,7 @@ export class RenewableAccessTokenService {
 
   issuanceAvailable(): boolean {
     return (
-      this.#activation.mode === "enabled" &&
+      this.#activation.mode !== "disabled" &&
       this.#activation.accessTtlSeconds !== undefined &&
       this.#activation.accessJwtSecret() !== undefined
     );
@@ -175,7 +175,7 @@ export class RenewableAccessTokenService {
   issueRenewableAccessToken(
     rawInput: IssueRenewableAccessTokenInput,
   ): IssueRenewableAccessTokenResult {
-    if (this.#activation.mode !== "enabled") return { status: "unavailable" };
+    if (this.#activation.mode === "disabled") return { status: "unavailable" };
     const input = snapshotIssuanceInput(rawInput);
     const secret = this.#activation.accessJwtSecret();
     const expiresIn = this.#activation.accessTtlSeconds;
@@ -204,7 +204,7 @@ export class RenewableAccessTokenService {
   }
 
   async verifyRenewableAccessToken(token: string): Promise<VerifyRenewableAccessTokenResult> {
-    if (this.#activation.mode !== "enabled") return { status: "invalid" };
+    if (this.#activation.mode === "disabled") return { status: "invalid" };
     const secret = this.#activation.accessJwtSecret();
     const configuredTtlSeconds = this.#activation.accessTtlSeconds;
     if (!secret || configuredTtlSeconds === undefined) return { status: "invalid" };

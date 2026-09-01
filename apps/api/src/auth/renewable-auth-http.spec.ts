@@ -1,5 +1,5 @@
 import type { LoginResult } from "@barrels/contracts";
-import { HttpException } from "@nestjs/common";
+import { HttpException, Logger } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { JwtService } from "@nestjs/jwt";
 import type { Request, Response } from "express";
@@ -31,7 +31,10 @@ interface ResponseState {
   statusCode?: number;
 }
 
-function configuration(mode: "disabled" | "enabled" = "enabled"): ConfigService {
+function configuration(
+  mode: "disabled" | "enabled" | "pilot" = "enabled",
+  pilotUserIds = staffUserId,
+): ConfigService {
   if (mode === "disabled") {
     return new ConfigService({ AUTH_RENEWABLE_SESSIONS_MODE: "disabled" });
   }
@@ -46,7 +49,8 @@ function configuration(mode: "disabled" | "enabled" = "enabled"): ConfigService 
     AUTH_RENEWABLE_ACCESS_JWT_SECRET: renewableSecret.toString("base64url"),
     AUTH_RENEWABLE_ACCESS_TTL_SECONDS: "900",
     AUTH_RENEWABLE_ALLOWED_ORIGINS: origin,
-    AUTH_RENEWABLE_SESSIONS_MODE: "enabled",
+    AUTH_RENEWABLE_PILOT_USER_IDS: pilotUserIds,
+    AUTH_RENEWABLE_SESSIONS_MODE: mode,
     AUTH_SESSION_MAX_ACTIVE_FAMILIES: "10",
     NODE_ENV: "test",
   });
@@ -109,8 +113,8 @@ function repositoryDouble() {
   return { methods, repository: methods as unknown as SessionRepository };
 }
 
-function harness(mode: "disabled" | "enabled" = "enabled") {
-  const config = configuration(mode);
+function harness(mode: "disabled" | "enabled" | "pilot" = "enabled", pilotUserIds = staffUserId) {
+  const config = configuration(mode, pilotUserIds);
   const sessionConfig = new SessionConfig(config);
   const activation = new SessionActivation(config, sessionConfig);
   const { methods, repository } = repositoryDouble();
@@ -118,9 +122,11 @@ function harness(mode: "disabled" | "enabled" = "enabled") {
   const renewable = new RenewableAccessTokenService(activation, sessions);
   const identity = new IdentityService();
   const jwt = new JwtService({ secret: legacySecret, signOptions: { expiresIn: "2h" } });
-  const auth = new AuthService(new AuditService(), identity, jwt, renewable, sessions);
+  const audit = new AuditService();
+  const auth = new AuthService(audit, identity, jwt, renewable, sessions, activation);
   return {
     activation,
+    audit,
     auth,
     config: sessionConfig,
     controller: new AuthController(auth, activation, sessions),
@@ -324,6 +330,42 @@ describe("renewable refresh endpoint", () => {
     expectNoStore(state);
   });
 
+  it("emits distinct privacy-safe events for conflict and confirmed reuse", async () => {
+    const test = harness();
+    const credential = generateRefreshCredential(test.config.hmacKeyring);
+    const warn = vi.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const { response: conflictResponse } = responseRecorder();
+    test.methods.rotateRefreshCredential.mockResolvedValueOnce({ status: "refresh_conflict" });
+
+    await expectHttpError(
+      test.controller.refresh(cookieRequest(credential.credential), conflictResponse),
+      409,
+      "auth_refresh_conflict",
+    );
+    expect(warn).toHaveBeenLastCalledWith({
+      event: "renewable_refresh_conflict",
+      outcome: "conflict",
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(credential.credential);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(staffUserId);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("renewable_refresh_reuse");
+
+    const { response: reuseResponse } = responseRecorder();
+    test.methods.rotateRefreshCredential.mockResolvedValueOnce({ status: "confirmed_reuse" });
+    await expectHttpError(
+      test.controller.refresh(cookieRequest(credential.credential), reuseResponse),
+      401,
+      "auth_invalid",
+    );
+    expect(warn).toHaveBeenLastCalledWith({
+      event: "renewable_refresh_reuse",
+      outcome: "confirmed_reuse",
+    });
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(credential.credential);
+    expect(JSON.stringify(warn.mock.calls)).not.toContain(staffUserId);
+    warn.mockRestore();
+  });
+
   it.each(["invalid", "confirmed_reuse"] as const)(
     "returns generic 401 and clears the cookie for %s",
     async (status) => {
@@ -370,6 +412,30 @@ describe("renewable refresh endpoint", () => {
       "auth_verification_unavailable",
     );
     expect(header(state, "set-cookie")).toBeUndefined();
+  });
+
+  it("emits a privacy-safe dependency event without credential material", async () => {
+    const test = harness();
+    const credential = generateRefreshCredential(test.config.hmacKeyring);
+    test.methods.rotateRefreshCredential.mockResolvedValue({ status: "dependency_failure" });
+    const error = vi.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+    const { response } = responseRecorder();
+
+    await expectHttpError(
+      test.controller.refresh(cookieRequest(credential.credential), response),
+      503,
+      "auth_verification_unavailable",
+    );
+    expect(error).toHaveBeenCalledWith({
+      event: "renewable_auth_dependency_unavailable",
+      outcome: "dependency_failure",
+      reason: "refresh",
+    });
+    const logged = JSON.stringify(error.mock.calls);
+    expect(logged).not.toContain(credential.credential);
+    expect(logged).not.toContain(staffUserId);
+    expect(logged).not.toContain("staff.pub");
+    error.mockRestore();
   });
 });
 
@@ -608,6 +674,79 @@ describe("capability-marked login", () => {
         "u",
       ),
     );
+  });
+
+  it("allows a cohort member through the pilot gate", async () => {
+    const test = harness("pilot");
+    allowFamilyCreation(test);
+    const { response, state } = responseRecorder();
+
+    const result = await test.controller.login(
+      { pin: "2468", username: "staff.pub" },
+      httpRequest(),
+      response,
+    );
+
+    expect(test.renewable.verificationPath(result.accessToken)).toBe("renewable");
+    expect(test.methods.createSessionFamily).toHaveBeenCalledOnce();
+    expect(state.statusCode).toBe(200);
+    expect(header(state, "set-cookie")).toBeDefined();
+  });
+
+  it("keeps enabled mode global even when a pilot allowlist value is irrelevant", async () => {
+    const test = harness("enabled", "not parsed outside pilot");
+    allowFamilyCreation(test);
+    const { response } = responseRecorder();
+
+    await expect(
+      test.controller.login({ pin: "2468", username: "staff.pub" }, httpRequest(), response),
+    ).resolves.toMatchObject({ principal: { userId: staffUserId } });
+    expect(test.methods.createSessionFamily).toHaveBeenCalledOnce();
+  });
+
+  it("rejects an authenticated non-cohort pilot login before audit, family, token, or cookie", async () => {
+    const nonMatchingPilotId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103";
+    const test = harness("pilot", nonMatchingPilotId);
+    const audit = vi.spyOn(test.audit, "record");
+    const issue = vi.spyOn(test.renewable, "issueRenewableAccessToken");
+    const { response, state } = responseRecorder();
+
+    await expectHttpError(
+      test.controller.login({ pin: "2468", username: "staff.pub" }, httpRequest(), response),
+      404,
+      "renewable_sessions_unavailable",
+    );
+    expect(audit).not.toHaveBeenCalled();
+    expect(test.methods.createSessionFamily).not.toHaveBeenCalled();
+    expect(issue).not.toHaveBeenCalled();
+    expect(header(state, "set-cookie")).toBeUndefined();
+  });
+
+  it("authenticates credentials before applying the pilot cohort result", async () => {
+    const test = harness("pilot", "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103");
+    const { response } = responseRecorder();
+
+    await expectHttpError(
+      test.controller.login({ pin: "0000", username: "staff.pub" }, httpRequest(), response),
+      401,
+      "auth_invalid",
+    );
+    expect(test.methods.createSessionFamily).not.toHaveBeenCalled();
+  });
+
+  it("keeps unmarked login legacy for a non-cohort user in pilot mode", async () => {
+    const test = harness("pilot", "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103");
+    const { response, state } = responseRecorder();
+
+    const result = await test.controller.login(
+      { pin: "2468", username: "staff.pub" },
+      httpRequest({ "x-barrels-session": undefined }),
+      response,
+    );
+
+    expect(test.renewable.verificationPath(result.accessToken)).toBe("legacy");
+    expect(test.methods.createSessionFamily).not.toHaveBeenCalled();
+    expect(header(state, "set-cookie")).toBeUndefined();
   });
 
   it.each([

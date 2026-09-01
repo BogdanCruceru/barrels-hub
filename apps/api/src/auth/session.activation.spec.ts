@@ -31,6 +31,15 @@ function validEnabledValues(): Record<string, string> {
   };
 }
 
+function validPilotValues(): Record<string, string> {
+  return {
+    ...validEnabledValues(),
+    AUTH_RENEWABLE_PILOT_USER_IDS:
+      "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102, 4B7574EE-13A4-44A8-8EC0-D5A1DA3E4103 ",
+    AUTH_RENEWABLE_SESSIONS_MODE: "pilot",
+  };
+}
+
 function activation(values: Record<string, string> = {}): SessionActivation {
   const config = new ConfigService(values);
   return new SessionActivation(config, new SessionConfig(config));
@@ -65,6 +74,7 @@ describe("SessionActivation mode", () => {
       AUTH_REFRESH_HMAC_KEYS_JSON: refreshSecret,
       AUTH_RENEWABLE_ACCESS_JWT_SECRET: "plain secret that must not be parsed",
       AUTH_RENEWABLE_ALLOWED_ORIGINS: "not an origin",
+      AUTH_RENEWABLE_PILOT_USER_IDS: "not a UUID",
       AUTH_RENEWABLE_SESSIONS_MODE: "disabled",
     });
 
@@ -77,6 +87,60 @@ describe("SessionActivation mode", () => {
   );
 });
 
+describe("SessionActivation pilot cohort", () => {
+  it("loads the active renewable configuration and matches canonical user IDs exactly", () => {
+    const state = activation(validPilotValues());
+
+    expect(state.mode).toBe("pilot");
+    expect(state.accessTtlSeconds).toBe(900);
+    expect(state.isAllowedOrigin("https://barrels.example.test")).toBe(true);
+    expect(state.renewableLoginAllowed("4b7574ee-13a4-44a8-8ec0-d5a1da3e4102")).toBe(true);
+    expect(state.renewableLoginAllowed("4b7574ee-13a4-44a8-8ec0-d5a1da3e4103")).toBe(true);
+    expect(state.renewableLoginAllowed("4b7574ee-13a4-44a8-8ec0-d5a1da3e4104")).toBe(false);
+    expect(state.renewableLoginAllowed("prefix-4b7574ee-13a4-44a8-8ec0-d5a1da3e4102")).toBe(false);
+  });
+
+  it.each([
+    undefined,
+    "",
+    " ",
+    ",",
+    "*",
+    "staff.pub",
+    "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102,",
+    "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102,4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+    "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102,4B7574EE-13A4-44A8-8EC0-D5A1DA3E4102",
+    "4b7574ee-13a4-04a8-8ec0-d5a1da3e4102",
+  ])("rejects an unsafe pilot allowlist without exposing it: %s", (pilotUserIds) => {
+    const values = validPilotValues();
+    if (pilotUserIds === undefined) delete values.AUTH_RENEWABLE_PILOT_USER_IDS;
+    else values.AUTH_RENEWABLE_PILOT_USER_IDS = pilotUserIds;
+    expectInvalid(values, pilotUserIds && pilotUserIds.length >= 8 ? [pilotUserIds] : []);
+  });
+
+  it("requires the pilot allowlist only in pilot mode", () => {
+    expect(activation(validEnabledValues()).mode).toBe("enabled");
+    expect(
+      activation({
+        ...validEnabledValues(),
+        AUTH_RENEWABLE_PILOT_USER_IDS: "ignored outside pilot",
+      }).mode,
+    ).toBe("enabled");
+  });
+
+  it("does not reveal the pilot allowlist through enumeration or inspection", () => {
+    const values = validPilotValues();
+    const allowlist = values.AUTH_RENEWABLE_PILOT_USER_IDS;
+    const state = activation(values);
+
+    expect(Object.keys(state)).toEqual([]);
+    for (const output of [JSON.stringify(state), inspect(state)]) {
+      expect(output).not.toContain(allowlist);
+      expect(output).not.toContain("4b7574ee-13a4-44a8-8ec0-d5a1da3e4102");
+    }
+  });
+});
+
 describe("SessionActivation enabled configuration", () => {
   it("constructs one enabled immutable snapshot only after all values validate", () => {
     const state = activation(validEnabledValues());
@@ -87,6 +151,7 @@ describe("SessionActivation enabled configuration", () => {
     expect(state.accessTtlSeconds).toBe(900);
     expect(state.isAllowedOrigin("https://barrels.example.test")).toBe(true);
     expect(state.accessJwtSecret()).toEqual(Buffer.alloc(32, 0x52));
+    expect(state.renewableLoginAllowed("4b7574ee-13a4-44a8-8ec0-d5a1da3e4199")).toBe(true);
   });
 
   it.each(
