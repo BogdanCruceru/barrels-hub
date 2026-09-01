@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { Pool } from "pg";
 
+const POSTGRES_IDENTIFIER_MAX_BYTES = 63;
+const GENERATED_DATABASE_SEPARATOR = "_test_";
+const GENERATED_DATABASE_RANDOM_HEX_LENGTH = 32;
+
 export type PostgresTestTargetReason =
   | "allowed_local"
   | "allowed_remote_test"
@@ -108,8 +112,12 @@ export class PostgresTestHarness {
 
   createDatabaseName(prefix: string, sourceName: string): string {
     this.#assertPrefix(prefix);
-    const databaseName = `${prefix}_test_${randomUUID().replaceAll("-", "")}`;
-    if (databaseName === sourceName || !this.#isGeneratedName(databaseName)) {
+    const databaseName = `${prefix}${GENERATED_DATABASE_SEPARATOR}${randomUUID().replaceAll("-", "")}`;
+    if (
+      databaseName === sourceName ||
+      Buffer.byteLength(databaseName, "utf8") > POSTGRES_IDENTIFIER_MAX_BYTES ||
+      !this.#isGeneratedName(databaseName)
+    ) {
       throw new Error("postgres_test_generated_name_invalid");
     }
     return databaseName;
@@ -161,7 +169,15 @@ export class PostgresTestHarness {
   }
 
   #assertPrefix(prefix: string): void {
-    if (!prefix.startsWith(`${this.#prefixRoot}_`) || !/^bh103_[a-z0-9_]+$/u.test(prefix)) {
+    const generatedNameBytes = Buffer.byteLength(
+      `${prefix}${GENERATED_DATABASE_SEPARATOR}${"0".repeat(GENERATED_DATABASE_RANDOM_HEX_LENGTH)}`,
+      "utf8",
+    );
+    if (
+      !prefix.startsWith(`${this.#prefixRoot}_`) ||
+      !/^bh103_[a-z0-9_]+$/u.test(prefix) ||
+      generatedNameBytes > POSTGRES_IDENTIFIER_MAX_BYTES
+    ) {
       throw new Error("postgres_test_prefix_invalid");
     }
   }
