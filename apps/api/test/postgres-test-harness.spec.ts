@@ -1,12 +1,16 @@
+import { Client } from "pg";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyPostgresTestTarget, PostgresTestHarness } from "./postgres-test-harness";
 
 const { poolConstructor } = vi.hoisted(() => ({ poolConstructor: vi.fn() }));
 
-vi.mock("pg", () => ({ Pool: poolConstructor }));
+vi.mock("pg", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("pg")>();
+  return { ...actual, Pool: poolConstructor };
+});
 
 beforeEach(() => {
-  poolConstructor.mockClear();
+  poolConstructor.mockReset();
 });
 
 describe("PostgresTestHarness target safety", () => {
@@ -63,9 +67,51 @@ describe("PostgresTestHarness target safety", () => {
       prefixRoot: "bh103_clean_start",
       sourceConnectionString: undefined,
     });
-    const generated = harness.createDatabaseName("bh103_clean_start_baseline", "barrels_test");
-    expect(generated).toMatch(/^bh103_clean_start_baseline_test_[a-f0-9]{32}$/u);
+    const generated = harness.createDatabaseName("bh103_clean_start_base", "barrels_test");
+    expect(generated).toMatch(/^bh103_clean_start_base_test_[a-f0-9]{32}$/u);
+    expect(Buffer.byteLength(generated, "utf8")).toBeLessThanOrEqual(63);
     expect(generated).not.toBe("barrels_test");
+  });
+
+  it("rejects the former 64-byte generated database name before Pool construction", () => {
+    const harness = new PostgresTestHarness({
+      allowRemote: false,
+      prefixRoot: "bh103_clean_start",
+      sourceConnectionString: undefined,
+    });
+    const formerName = `bh103_clean_start_baseline_test_${"0".repeat(32)}`;
+
+    expect(Buffer.byteLength(formerName, "utf8")).toBe(64);
+    expect(() => harness.createDatabaseName("bh103_clean_start_baseline", "barrels_test")).toThrow(
+      "postgres_test_prefix_invalid",
+    );
+    expect(poolConstructor).not.toHaveBeenCalled();
+  });
+
+  it("propagates the corrected generated name as the exact pg child database target", async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [] });
+    const end = vi.fn().mockResolvedValue(undefined);
+    poolConstructor.mockImplementationOnce(function MockPool() {
+      return { end, query };
+    });
+    const harness = new PostgresTestHarness({
+      allowRemote: false,
+      prefixRoot: "bh103_clean_start",
+      sourceConnectionString: "postgresql://127.0.0.1:55432/barrels_test",
+    });
+
+    const created = await harness.createDatabase("bh103_clean_start_base");
+    const childUrl = new URL(created.connectionString);
+    const client = new Client({ connectionString: created.connectionString });
+    const effectiveDatabase = (client as unknown as { database: string }).database;
+
+    expect(Buffer.byteLength(created.databaseName, "utf8")).toBeLessThanOrEqual(63);
+    expect(decodeURIComponent(childUrl.pathname.replace(/^\//u, ""))).toBe(created.databaseName);
+    expect(effectiveDatabase).toBe(created.databaseName);
+    expect(childUrl.hostname).toBe("127.0.0.1");
+    expect(childUrl.port).toBe("55432");
+    expect(query).toHaveBeenCalledOnce();
+    expect(end).toHaveBeenCalledOnce();
   });
 
   it("rejects child prefixes outside the configured namespace", () => {

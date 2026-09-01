@@ -84,7 +84,7 @@ describe("clean-start PostgreSQL target safety", () => {
 
 describe.skipIf(!cleanStartHarness.target.allowed)("clean-start PostgreSQL contract", () => {
   it("initializes and restarts with only schema migration metadata", async () => {
-    const created = await cleanStartHarness.createDatabase("bh103_clean_start_baseline");
+    const created = await cleanStartHarness.createDatabase("bh103_clean_start_base");
     let database: DatabaseService | undefined;
     try {
       await assertDisposableChildBeforeMigrations(created);
