@@ -79,6 +79,17 @@ export type RevokeSessionFamilyResult =
   | { status: "not_found" }
   | { status: "dependency_failure" };
 
+export interface RevokeFamilyByRefreshCredentialInput {
+  reason: SessionRevocationReason;
+  tokenHash: Buffer;
+  tokenHashKeyVersion: number;
+}
+
+export type RevokeFamilyByRefreshCredentialResult =
+  | { status: "revoked"; transitioned: boolean; version: number }
+  | { status: "invalid" }
+  | { status: "dependency_failure" };
+
 export interface RevokeAllUserFamiliesInput {
   reason: SessionRevocationReason;
   userId: string;
@@ -210,6 +221,7 @@ const createInputFields = [
 ] as const;
 const validateInputFields = ["expectedVersion", "familyId", "userId"] as const;
 const revokeFamilyInputFields = ["familyId", "reason"] as const;
+const revokeByCredentialInputFields = ["reason", "tokenHash", "tokenHashKeyVersion"] as const;
 const revokeAllInputFields = ["reason", "userId"] as const;
 const rotateInputFields = [
   "graceSeconds",
@@ -281,6 +293,16 @@ function snapshotRotateInput(input: RotateRefreshCredentialInput): RotateRefresh
     presentedTokenHash: Buffer.from(input.presentedTokenHash),
     successorTokenHash: Buffer.from(input.successorTokenHash),
   };
+}
+
+function snapshotRevokeByCredentialInput(
+  input: RevokeFamilyByRefreshCredentialInput,
+): RevokeFamilyByRefreshCredentialInput {
+  assertOnlyFields(input, revokeByCredentialInputFields);
+  assertRevocationReason(input.reason);
+  assertPositiveInteger(input.tokenHashKeyVersion, MAX_REFRESH_HMAC_KEY_VERSION);
+  if (!Buffer.isBuffer(input.tokenHash) || input.tokenHash.length !== 32) invalidInput();
+  return { ...input, tokenHash: Buffer.from(input.tokenHash) };
 }
 
 function iso(value: Date | string): string {
@@ -599,6 +621,92 @@ export class SessionRepository {
           },
           status: "rotated",
         };
+      });
+    } catch {
+      return { status: "dependency_failure" };
+    }
+  }
+
+  async revokeFamilyByRefreshCredential(
+    input: RevokeFamilyByRefreshCredentialInput,
+  ): Promise<RevokeFamilyByRefreshCredentialResult> {
+    const request = snapshotRevokeByCredentialInput(input);
+
+    try {
+      return await this.database.transaction(async (transaction) => {
+        const discoveryResult = await transaction.query<RotationDiscoveryRow>(
+          `SELECT token.id AS token_id, token.family_id, family.user_id
+           FROM auth_refresh_tokens token
+           JOIN auth_session_families family ON family.id = token.family_id
+           WHERE token.token_hash = $1
+             AND token.token_hash_key_version = $2`,
+          [request.tokenHash, request.tokenHashKeyVersion],
+        );
+        const discovery = discoveryResult.rows[0];
+        if (!discovery) return { status: "invalid" };
+
+        // Global mutation lock order: USER -> SESSION FAMILY -> REFRESH TOKEN.
+        const userResult = await transaction.query<UserRow>(
+          "SELECT id, active FROM users WHERE id = $1 FOR UPDATE",
+          [discovery.user_id],
+        );
+        if (!userResult.rows[0]) return { status: "invalid" };
+
+        const familyResult = await transaction.query<RotationFamilyRow>(
+          `SELECT id, user_id, idle_expires_at, absolute_expires_at, revoked_at, version
+           FROM auth_session_families
+           WHERE id = $1
+           FOR UPDATE`,
+          [discovery.family_id],
+        );
+        const family = familyResult.rows[0];
+        if (!family || family.user_id !== discovery.user_id) return { status: "invalid" };
+
+        const tokenResult = await transaction.query<RotationTokenRow>(
+          `SELECT id, family_id, token_hash, token_hash_key_version, expires_at,
+                  rotated_at, grace_expires_at, replaced_by, generation, reuse_detected_at
+           FROM auth_refresh_tokens
+           WHERE id = $1
+           FOR UPDATE`,
+          [discovery.token_id],
+        );
+        const token = tokenResult.rows[0];
+        if (
+          !token ||
+          token.family_id !== family.id ||
+          token.token_hash_key_version !== request.tokenHashKeyVersion ||
+          !Buffer.from(token.token_hash).equals(request.tokenHash)
+        ) {
+          return { status: "invalid" };
+        }
+        if (family.revoked_at) {
+          return { status: "revoked", transitioned: false, version: family.version };
+        }
+
+        const clockResult = await transaction.query<TimestampRow>(
+          "SELECT clock_timestamp() AS value",
+        );
+        const databaseNow = clockResult.rows[0]?.value;
+        if (!databaseNow) return repositoryInvariant();
+        const nowMs = milliseconds(databaseNow);
+        if (
+          milliseconds(family.idle_expires_at) <= nowMs ||
+          milliseconds(family.absolute_expires_at) <= nowMs ||
+          milliseconds(token.expires_at) <= nowMs
+        ) {
+          return { status: "invalid" };
+        }
+
+        const updateResult = await transaction.query<VersionRow>(
+          `UPDATE auth_session_families
+           SET revoked_at = $2, revocation_reason = $3, version = version + 1
+           WHERE id = $1 AND revoked_at IS NULL
+           RETURNING version`,
+          [family.id, databaseNow, request.reason],
+        );
+        const updated = updateResult.rows[0];
+        if (!updated) return repositoryInvariant();
+        return { status: "revoked", transitioned: true, version: updated.version };
       });
     } catch {
       return { status: "dependency_failure" };

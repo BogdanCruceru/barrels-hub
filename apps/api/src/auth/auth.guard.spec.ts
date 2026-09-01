@@ -56,6 +56,7 @@ function renewableAccessTokens(
   familyStatus: ValidateSessionFamilyResult["status"] = "valid",
 ): {
   service: RenewableAccessTokenService;
+  sessions: SessionService;
   validate: ReturnType<typeof vi.fn>;
 } {
   const config = renewableConfig(mode);
@@ -66,6 +67,7 @@ function renewableAccessTokens(
   const sessions = { validateFamilyForAccessToken: validate } as unknown as SessionService;
   return {
     service: new RenewableAccessTokenService(activation, sessions),
+    sessions,
     validate,
   };
 }
@@ -73,9 +75,9 @@ function renewableAccessTokens(
 function authService(
   identity: IdentityService,
   jwt: JwtService,
-  renewable = renewableAccessTokens().service,
+  renewable = renewableAccessTokens(),
 ): AuthService {
-  return new AuthService(new AuditService(), identity, jwt, renewable);
+  return new AuthService(new AuditService(), identity, jwt, renewable.service, renewable.sessions);
 }
 
 function executionContext(authorization?: string): {
@@ -130,7 +132,7 @@ async function createEnabledRenewableGuard(
   if (issued.status !== "issued") throw new Error("renewable_token_not_issued");
   return {
     accessToken: issued.accessToken,
-    guard: new JwtAuthGuard(authService(identity, legacyJwt, renewable.service)),
+    guard: new JwtAuthGuard(authService(identity, legacyJwt, renewable)),
     principal,
     validate: renewable.validate,
   };
@@ -321,7 +323,7 @@ describe("JwtAuthGuard renewable access-token integration", () => {
     if (!principal) throw new Error("Utilizatorul demo pentru test lipsește.");
     const renewable = renewableAccessTokens("enabled");
     const guard = new JwtAuthGuard(
-      authService(identity, new JwtService({ secret: jwtSecret }), renewable.service),
+      authService(identity, new JwtService({ secret: jwtSecret }), renewable),
     );
     const legacySigned = signReservedMarkerToken({ ...principal }, jwtSecret);
 
@@ -357,7 +359,7 @@ describe("JwtAuthGuard renewable access-token integration", () => {
     if (!principal) throw new Error("Utilizatorul demo pentru test lipsește.");
     const legacyJwt = new JwtService({ secret: jwtSecret });
     const renewable = renewableAccessTokens("enabled");
-    const guard = new JwtAuthGuard(authService(identity, legacyJwt, renewable.service));
+    const guard = new JwtAuthGuard(authService(identity, legacyJwt, renewable));
 
     await expect(
       guard.canActivate(executionContext(`Bearer ${legacyJwt.sign(principal)}`).context),
@@ -395,7 +397,7 @@ describe("AuthService login regression", () => {
     const identity = new IdentityService();
     const jwt = new JwtService({ secret: jwtSecret, signOptions: { expiresIn: "2h" } });
     const renewable = renewableAccessTokens("disabled");
-    const service = authService(identity, jwt, renewable.service);
+    const service = authService(identity, jwt, renewable);
     const result = await service.login({ pin: "2468", username: "staff.pub" });
     const decoded = jwt.decode<{
       header: Record<string, unknown>;

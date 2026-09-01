@@ -52,9 +52,9 @@ async function openDatabases(
     await databases[0]?.onModuleInit();
     await Promise.all(databases.slice(1).map((database) => database.onModuleInit()));
     return databases;
-  } catch {
+  } catch (error) {
     await Promise.allSettled(databases.map((database) => database.onApplicationShutdown()));
-    throw new Error("postgres_test_database_initialization_failed");
+    throw new Error("postgres_test_database_initialization_failed", { cause: error });
   }
 }
 
@@ -131,17 +131,19 @@ async function waitForTriggerSleep(database: DatabaseService): Promise<void> {
     if (sleeping > 0) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
-  throw new Error("postgres_rotation_failure_trigger_not_observed");
+  throw new Error("postgres_sleep_trigger_not_observed");
 }
 
 describe.skipIf(!postgresHarness.target.allowed)("Session PostgreSQL 17 concurrency", () => {
-  it("serializes two family creations at the active-family limit", async () => {
+  it("serializes two marked-login family creations at the active-family limit", async () => {
     const created = await postgresHarness.createDatabase("bh103_b34_family_limit");
     let databases: DatabaseService[] = [];
     try {
-      databases = await openDatabases(created, 2);
-      const [firstDatabase, secondDatabase] = databases;
-      if (!firstDatabase || !secondDatabase) throw new Error("postgres_database_missing");
+      databases = await openDatabases(created, 3);
+      const [firstDatabase, secondDatabase, observer] = databases;
+      if (!firstDatabase || !secondDatabase || !observer) {
+        throw new Error("postgres_database_missing");
+      }
       const firstRepository = new SessionRepository(firstDatabase);
       const secondRepository = new SessionRepository(secondDatabase);
       const userId = await insertUser(firstDatabase);
@@ -150,11 +152,23 @@ describe.skipIf(!postgresHarness.target.allowed)("Session PostgreSQL 17 concurre
       }
       const firstInput = createInput(userId);
       const secondInput = createInput(userId);
+      await observer.query(`
+        CREATE FUNCTION b45_pause_family_creation() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          PERFORM pg_sleep(2);
+          RETURN NEW;
+        END
+        $$;
+        CREATE TRIGGER b45_pause_family_creation_trigger
+        BEFORE INSERT ON auth_session_families
+        FOR EACH ROW EXECUTE FUNCTION b45_pause_family_creation();
+      `);
 
-      const results = await Promise.all([
-        firstRepository.createSessionFamily(firstInput),
-        secondRepository.createSessionFamily(secondInput),
-      ]);
+      const firstPromise = firstRepository.createSessionFamily(firstInput);
+      await waitForTriggerSleep(observer);
+      const secondPromise = secondRepository.createSessionFamily(secondInput);
+      const results = await Promise.all([firstPromise, secondPromise]);
 
       expect(results.map((result) => result.status).sort()).toEqual([
         "created",
@@ -382,6 +396,217 @@ describe.skipIf(!postgresHarness.target.allowed)("Session PostgreSQL 17 concurre
           [predecessor.familyId],
         ),
       ).toBe(0);
+    } finally {
+      await postgresHarness.closeAndDrop(created, databases);
+    }
+  }, 120_000);
+
+  it("serializes refresh against current-session logout without leaving a usable family", async () => {
+    const created = await postgresHarness.createDatabase("bh103_b34_b45_refresh_logout");
+    let databases: DatabaseService[] = [];
+    try {
+      databases = await openDatabases(created, 3);
+      const [refreshDatabase, logoutDatabase, observer] = databases;
+      if (!refreshDatabase || !logoutDatabase || !observer) {
+        throw new Error("postgres_database_missing");
+      }
+      const refreshRepository = new SessionRepository(refreshDatabase);
+      const logoutRepository = new SessionRepository(logoutDatabase);
+      const predecessor = await createStoredSession(
+        refreshRepository,
+        await insertUser(refreshDatabase),
+      );
+      await observer.query(`
+        CREATE FUNCTION b45_pause_successor_insert() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.generation = 2 THEN
+            PERFORM pg_sleep(2);
+          END IF;
+          RETURN NEW;
+        END
+        $$;
+        CREATE TRIGGER b45_pause_successor_insert_trigger
+        BEFORE INSERT ON auth_refresh_tokens
+        FOR EACH ROW EXECUTE FUNCTION b45_pause_successor_insert();
+      `);
+
+      const refreshPromise = refreshRepository.rotateRefreshCredential(rotationInput(predecessor));
+      await waitForTriggerSleep(observer);
+      const logoutPromise = logoutRepository.revokeFamilyByRefreshCredential({
+        reason: "manual_logout",
+        tokenHash: predecessor.tokenHash,
+        tokenHashKeyVersion: predecessor.tokenHashKeyVersion,
+      });
+      const [refreshResult, logoutResult] = await Promise.all([refreshPromise, logoutPromise]);
+
+      expect(refreshResult.status).toBe("rotated");
+      expect(logoutResult).toEqual({ status: "revoked", transitioned: true, version: 2 });
+      const family = await refreshDatabase.query<FamilyStateRow>(
+        `SELECT app_user.active, family.revoked_at, family.revocation_reason, family.version
+         FROM auth_session_families family
+         JOIN users app_user ON app_user.id = family.user_id
+         WHERE family.id = $1`,
+        [predecessor.familyId],
+      );
+      expect(family.rows[0]).toMatchObject({
+        active: true,
+        revocation_reason: "manual_logout",
+        version: 2,
+      });
+      expect(family.rows[0]?.revoked_at).not.toBeNull();
+      await expect(
+        refreshRepository.validateFamilyForAccessToken({
+          expectedVersion: 2,
+          familyId: predecessor.familyId,
+          userId: predecessor.userId,
+        }),
+      ).resolves.toEqual({ status: "invalid" });
+      expect(
+        await count(
+          refreshDatabase,
+          "SELECT count(*) AS count FROM auth_refresh_tokens WHERE family_id = $1",
+          [predecessor.familyId],
+        ),
+      ).toBe(refreshResult.status === "rotated" ? 2 : 1);
+    } finally {
+      await postgresHarness.closeAndDrop(created, databases);
+    }
+  }, 120_000);
+
+  it("serializes refresh against logout-all without leaving a usable family", async () => {
+    const created = await postgresHarness.createDatabase("bh103_b34_b45_refresh_logout_all");
+    let databases: DatabaseService[] = [];
+    try {
+      databases = await openDatabases(created, 3);
+      const [refreshDatabase, logoutDatabase, observer] = databases;
+      if (!refreshDatabase || !logoutDatabase || !observer) {
+        throw new Error("postgres_database_missing");
+      }
+      const refreshRepository = new SessionRepository(refreshDatabase);
+      const logoutRepository = new SessionRepository(logoutDatabase);
+      const predecessor = await createStoredSession(
+        refreshRepository,
+        await insertUser(refreshDatabase),
+      );
+      await observer.query(`
+        CREATE FUNCTION b45_pause_successor_insert() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.generation = 2 THEN
+            PERFORM pg_sleep(2);
+          END IF;
+          RETURN NEW;
+        END
+        $$;
+        CREATE TRIGGER b45_pause_successor_insert_trigger
+        BEFORE INSERT ON auth_refresh_tokens
+        FOR EACH ROW EXECUTE FUNCTION b45_pause_successor_insert();
+      `);
+
+      const refreshPromise = refreshRepository.rotateRefreshCredential(rotationInput(predecessor));
+      await waitForTriggerSleep(observer);
+      const logoutPromise = logoutRepository.revokeAllUserFamilies({
+        reason: "manual_logout",
+        userId: predecessor.userId,
+      });
+      const [refreshResult, logoutResult] = await Promise.all([refreshPromise, logoutPromise]);
+
+      expect(refreshResult.status).toBe("rotated");
+      expect(logoutResult).toEqual({ revokedCount: 1, status: "revoked" });
+      const family = await refreshDatabase.query<FamilyStateRow>(
+        `SELECT app_user.active, family.revoked_at, family.revocation_reason, family.version
+         FROM auth_session_families family
+         JOIN users app_user ON app_user.id = family.user_id
+         WHERE family.id = $1`,
+        [predecessor.familyId],
+      );
+      expect(family.rows[0]).toMatchObject({
+        active: true,
+        revocation_reason: "manual_logout",
+        version: 2,
+      });
+      expect(family.rows[0]?.revoked_at).not.toBeNull();
+      await expect(
+        refreshRepository.validateFamilyForAccessToken({
+          expectedVersion: 2,
+          familyId: predecessor.familyId,
+          userId: predecessor.userId,
+        }),
+      ).resolves.toEqual({ status: "invalid" });
+      expect(
+        await count(
+          refreshDatabase,
+          "SELECT count(*) AS count FROM auth_refresh_tokens WHERE family_id = $1",
+          [predecessor.familyId],
+        ),
+      ).toBe(refreshResult.status === "rotated" ? 2 : 1);
+    } finally {
+      await postgresHarness.closeAndDrop(created, databases);
+    }
+  }, 120_000);
+
+  it("makes repeated concurrent current-session logout idempotent", async () => {
+    const created = await postgresHarness.createDatabase("bh103_b34_b45_concurrent_logout");
+    let databases: DatabaseService[] = [];
+    try {
+      databases = await openDatabases(created, 4);
+      const [seedDatabase, secondDatabase, thirdDatabase, observer] = databases;
+      if (!seedDatabase || !secondDatabase || !thirdDatabase || !observer) {
+        throw new Error("postgres_database_missing");
+      }
+      const seedRepository = new SessionRepository(seedDatabase);
+      const secondRepository = new SessionRepository(secondDatabase);
+      const thirdRepository = new SessionRepository(thirdDatabase);
+      const predecessor = await createStoredSession(seedRepository, await insertUser(seedDatabase));
+      await observer.query(`
+        CREATE FUNCTION b45_pause_first_logout() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          IF OLD.revoked_at IS NULL
+             AND NEW.revoked_at IS NOT NULL
+             AND NEW.revocation_reason = 'manual_logout' THEN
+            PERFORM pg_sleep(2);
+          END IF;
+          RETURN NEW;
+        END
+        $$;
+        CREATE TRIGGER b45_pause_first_logout_trigger
+        BEFORE UPDATE ON auth_session_families
+        FOR EACH ROW EXECUTE FUNCTION b45_pause_first_logout();
+      `);
+      const revokeInput = {
+        reason: "manual_logout" as const,
+        tokenHash: predecessor.tokenHash,
+        tokenHashKeyVersion: predecessor.tokenHashKeyVersion,
+      };
+
+      const firstPromise = seedRepository.revokeFamilyByRefreshCredential(revokeInput);
+      await waitForTriggerSleep(observer);
+      const results = await Promise.all([
+        firstPromise,
+        secondRepository.revokeFamilyByRefreshCredential(revokeInput),
+        thirdRepository.revokeFamilyByRefreshCredential(revokeInput),
+      ]);
+
+      expect(results).toEqual([
+        { status: "revoked", transitioned: true, version: 2 },
+        { status: "revoked", transitioned: false, version: 2 },
+        { status: "revoked", transitioned: false, version: 2 },
+      ]);
+      const family = await seedDatabase.query<FamilyStateRow>(
+        `SELECT app_user.active, family.revoked_at, family.revocation_reason, family.version
+         FROM auth_session_families family
+         JOIN users app_user ON app_user.id = family.user_id
+         WHERE family.id = $1`,
+        [predecessor.familyId],
+      );
+      expect(family.rows[0]).toMatchObject({
+        active: true,
+        revocation_reason: "manual_logout",
+        version: 2,
+      });
+      expect(family.rows[0]?.revoked_at).not.toBeNull();
     } finally {
       await postgresHarness.closeAndDrop(created, databases);
     }

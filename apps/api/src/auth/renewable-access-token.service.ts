@@ -21,7 +21,7 @@ export type IssueRenewableAccessTokenResult =
   | { status: "unavailable" };
 
 export type VerifyRenewableAccessTokenResult =
-  | { status: "valid"; userId: string }
+  | { familyId: string; familyVersion: number; status: "valid"; userId: string }
   | { status: "invalid" }
   | { status: "dependency_failure" };
 
@@ -164,6 +164,14 @@ export class RenewableAccessTokenService {
     return this.verificationPath(token) === "renewable";
   }
 
+  issuanceAvailable(): boolean {
+    return (
+      this.#activation.mode === "enabled" &&
+      this.#activation.accessTtlSeconds !== undefined &&
+      this.#activation.accessJwtSecret() !== undefined
+    );
+  }
+
   issueRenewableAccessToken(
     rawInput: IssueRenewableAccessTokenInput,
   ): IssueRenewableAccessTokenResult {
@@ -231,7 +239,12 @@ export class RenewableAccessTokenService {
       );
       if (family.status === "dependency_failure") return { status: "dependency_failure" };
       return family.status === "valid"
-        ? { status: "valid", userId: claims.sub }
+        ? {
+            familyId: claims.sid,
+            familyVersion: claims.sv,
+            status: "valid",
+            userId: claims.sub,
+          }
         : { status: "invalid" };
     } catch {
       return { status: "dependency_failure" };

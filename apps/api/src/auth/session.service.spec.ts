@@ -72,6 +72,9 @@ function repositoryDouble() {
       revokedCount: 0,
       status: "revoked",
     })),
+    revokeFamilyByRefreshCredential: vi.fn<SessionRepository["revokeFamilyByRefreshCredential"]>(
+      async () => ({ status: "invalid" }),
+    ),
     revokeFamily: vi.fn<SessionRepository["revokeFamily"]>(async () => ({
       status: "not_found",
     })),
@@ -222,6 +225,41 @@ describe("SessionService rotation", () => {
 });
 
 describe("SessionService internal boundaries", () => {
+  it("keeps the raw logout credential above the repository hash boundary", async () => {
+    const config = sessionConfig();
+    const credential = generateRefreshCredential(config.hmacKeyring);
+    const { methods, repository } = repositoryDouble();
+    methods.revokeFamilyByRefreshCredential.mockResolvedValue({
+      status: "revoked",
+      transitioned: true,
+      version: 2,
+    });
+    const service = new SessionService(config, repository);
+
+    await expect(service.logoutCurrentSession(credential.credential)).resolves.toEqual({
+      status: "revoked",
+      transitioned: true,
+      version: 2,
+    });
+    const repositoryInput = methods.revokeFamilyByRefreshCredential.mock.calls[0]?.[0];
+    expect(repositoryInput).toEqual({
+      reason: "manual_logout",
+      tokenHash: credential.tokenHash,
+      tokenHashKeyVersion: credential.tokenHashKeyVersion,
+    });
+    expect(JSON.stringify(repositoryInput)).not.toContain(credential.credential);
+  });
+
+  it("maps malformed logout credentials without reaching persistence", async () => {
+    const { methods, repository } = repositoryDouble();
+    const service = new SessionService(sessionConfig(), repository);
+
+    await expect(service.logoutCurrentSession("malformed")).resolves.toEqual({
+      status: "invalid",
+    });
+    expect(methods.revokeFamilyByRefreshCredential).not.toHaveBeenCalled();
+  });
+
   it("delegates revocation and validation without HTTP exceptions", async () => {
     const { methods, repository } = repositoryDouble();
     methods.revokeFamily.mockResolvedValue({ status: "revoked", transitioned: true, version: 2 });

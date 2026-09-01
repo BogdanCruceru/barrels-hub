@@ -196,6 +196,8 @@ describe("RenewableAccessTokenService verification", () => {
     const token = issuedToken(service);
 
     await expect(service.verifyRenewableAccessToken(token)).resolves.toEqual({
+      familyId,
+      familyVersion,
       status: "valid",
       userId,
     });

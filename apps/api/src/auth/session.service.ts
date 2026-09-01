@@ -8,6 +8,7 @@ import { type RefreshHmacKeyring, SessionConfig } from "./session.config";
 import {
   type CreatedSessionFamily,
   type RevokeAllUserFamiliesResult,
+  type RevokeFamilyByRefreshCredentialResult,
   type RevokeSessionFamilyResult,
   type RotatedRefreshCredential,
   SessionRepository,
@@ -27,6 +28,8 @@ export type RotateSessionResult =
   | { status: "confirmed_reuse" }
   | { status: "invalid" }
   | { status: "dependency_failure" };
+
+export type LogoutCurrentSessionResult = RevokeFamilyByRefreshCredentialResult;
 
 @Injectable()
 export class SessionService {
@@ -107,6 +110,32 @@ export class SessionService {
   ): Promise<RevokeSessionFamilyResult> {
     try {
       return await this.#repository.revokeFamily({ familyId, reason });
+    } catch {
+      return { status: "dependency_failure" };
+    }
+  }
+
+  async logoutCurrentSession(rawCredential: unknown): Promise<LogoutCurrentSessionResult> {
+    let keyring: RefreshHmacKeyring;
+    try {
+      keyring = this.#config.hmacKeyring;
+    } catch {
+      return { status: "dependency_failure" };
+    }
+
+    let presented: ReturnType<typeof parseAndHashPresentedRefreshCredential>;
+    try {
+      presented = parseAndHashPresentedRefreshCredential(rawCredential, keyring);
+    } catch {
+      return { status: "invalid" };
+    }
+
+    try {
+      return await this.#repository.revokeFamilyByRefreshCredential({
+        reason: "manual_logout",
+        tokenHash: presented.tokenHash,
+        tokenHashKeyVersion: presented.tokenHashKeyVersion,
+      });
     } catch {
       return { status: "dependency_failure" };
     }

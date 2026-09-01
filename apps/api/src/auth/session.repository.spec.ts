@@ -765,6 +765,80 @@ describe("SessionRepository family revocation", () => {
   });
 });
 
+describe("SessionRepository refresh-credential logout", () => {
+  it("revokes a current family once and keeps repeated logout idempotent", async () => {
+    const stored = await createStoredSession();
+    const request = {
+      reason: "manual_logout" as const,
+      tokenHash: stored.tokenHash,
+      tokenHashKeyVersion: stored.tokenHashKeyVersion,
+    };
+
+    await expect(repository.revokeFamilyByRefreshCredential(request)).resolves.toEqual({
+      status: "revoked",
+      transitioned: true,
+      version: 2,
+    });
+    await expect(repository.revokeFamilyByRefreshCredential(request)).resolves.toEqual({
+      status: "revoked",
+      transitioned: false,
+      version: 2,
+    });
+    const family = await database.query<FamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, revoked_at,
+              revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [stored.familyId],
+    );
+    expect(family.rows[0]).toMatchObject({
+      revocation_reason: "manual_logout",
+      version: 2,
+    });
+  });
+
+  it("allows a rotated predecessor to revoke its family", async () => {
+    const predecessor = await createStoredSession();
+    await expect(
+      repository.rotateRefreshCredential(rotationInput(predecessor)),
+    ).resolves.toMatchObject({ status: "rotated" });
+
+    await expect(
+      repository.revokeFamilyByRefreshCredential({
+        reason: "manual_logout",
+        tokenHash: predecessor.tokenHash,
+        tokenHashKeyVersion: predecessor.tokenHashKeyVersion,
+      }),
+    ).resolves.toEqual({ status: "revoked", transitioned: true, version: 2 });
+  });
+
+  it("returns one generic invalid result for unknown and expired families", async () => {
+    await expect(
+      repository.revokeFamilyByRefreshCredential({
+        reason: "manual_logout",
+        tokenHash: randomBytes(32),
+        tokenHashKeyVersion: 1,
+      }),
+    ).resolves.toEqual({ status: "invalid" });
+
+    const expired = await createStoredSession();
+    await database.query(
+      `UPDATE auth_session_families
+       SET created_at = clock_timestamp() - interval '2 hours',
+           last_used_at = clock_timestamp() - interval '2 hours',
+           idle_expires_at = clock_timestamp() - interval '1 hour'
+       WHERE id = $1`,
+      [expired.familyId],
+    );
+    await expect(
+      repository.revokeFamilyByRefreshCredential({
+        reason: "manual_logout",
+        tokenHash: expired.tokenHash,
+        tokenHashKeyVersion: expired.tokenHashKeyVersion,
+      }),
+    ).resolves.toEqual({ status: "invalid" });
+  });
+});
+
 describe("SessionRepository dependency classification", () => {
   it("returns dependency_failure when persistent storage is unavailable", async () => {
     const unavailable = new SessionRepository(
@@ -784,6 +858,13 @@ describe("SessionRepository dependency classification", () => {
     ).resolves.toEqual({ status: "dependency_failure" });
     await expect(
       unavailable.revokeFamily({ familyId: randomUUID(), reason: "admin_revoked" }),
+    ).resolves.toEqual({ status: "dependency_failure" });
+    await expect(
+      unavailable.revokeFamilyByRefreshCredential({
+        reason: "manual_logout",
+        tokenHash: randomBytes(32),
+        tokenHashKeyVersion: 1,
+      }),
     ).resolves.toEqual({ status: "dependency_failure" });
     await expect(
       unavailable.rotateRefreshCredential(rotationInput(createInput(userId))),
