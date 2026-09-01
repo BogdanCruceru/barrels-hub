@@ -1,4 +1,5 @@
 import type { AdminUpdateUserInput, AuthPrincipal } from "@barrels/contracts";
+import { ConfigService } from "@nestjs/config";
 import { describe, expect, it } from "vitest";
 import { AuditService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
@@ -29,7 +30,9 @@ function createService(): {
   service: AdminUsersService;
 } {
   const audit = new AuditService();
-  const identity = new IdentityService();
+  const identity = new IdentityService(
+    new ConfigService({ DEMO_USERS_ENABLED: "true", NODE_ENV: "test" }),
+  );
   return {
     audit,
     identity,

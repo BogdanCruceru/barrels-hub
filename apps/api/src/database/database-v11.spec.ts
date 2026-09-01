@@ -775,7 +775,10 @@ describe("DatabaseService schema v11 session foundation", () => {
     try {
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      const identity = new IdentityService(database);
+      const identity = new IdentityService(
+        new ConfigService({ DEMO_USERS_ENABLED: "true", NODE_ENV: "test" }),
+        database,
+      );
       await identity.onModuleInit();
       await expect(identity.authenticate("staff.pub", "2468")).resolves.toMatchObject({
         displayName: "Staff Barrels Pub",

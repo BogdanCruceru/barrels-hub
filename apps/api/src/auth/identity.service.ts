@@ -10,6 +10,7 @@ import {
   type RoleCode,
 } from "@barrels/contracts";
 import { ConflictException, Injectable, OnModuleInit, Optional } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import type { QueryResultRow } from "pg";
 import { DatabaseService } from "../database/database.service";
 
@@ -71,11 +72,40 @@ function isUniqueViolation(error: unknown): boolean {
   return Boolean(error && typeof error === "object" && "code" in error && error.code === "23505");
 }
 
+export const INVALID_DEMO_USERS_CONFIGURATION = "invalid_demo_users_configuration";
+
+export class InvalidDemoUsersConfigurationError extends Error {
+  readonly code = INVALID_DEMO_USERS_CONFIGURATION;
+
+  constructor() {
+    super(INVALID_DEMO_USERS_CONFIGURATION);
+    this.name = "InvalidDemoUsersConfigurationError";
+  }
+}
+
+export function demoUsersEnabled(config: ConfigService): boolean {
+  const configured = config.get<unknown>("DEMO_USERS_ENABLED");
+  if (configured === undefined) return false;
+  if (configured === "false") return false;
+  if (configured !== "true") throw new InvalidDemoUsersConfigurationError();
+
+  const environment = config.get<unknown>("NODE_ENV");
+  if (environment !== "development" && environment !== "test") {
+    throw new InvalidDemoUsersConfigurationError();
+  }
+  return true;
+}
+
 @Injectable()
 export class IdentityService implements OnModuleInit {
-  private readonly users: UserRecord[] = this.seedUsers();
+  private readonly users: UserRecord[];
 
-  constructor(@Optional() private readonly database?: DatabaseService) {}
+  constructor(
+    config: ConfigService,
+    @Optional() private readonly database?: DatabaseService,
+  ) {
+    this.users = demoUsersEnabled(config) ? this.seedUsers() : [];
+  }
 
   async onModuleInit(): Promise<void> {
     if (!this.database?.enabled) return;

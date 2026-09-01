@@ -6,6 +6,7 @@ import {
   taskTransitionSchema,
 } from "@barrels/contracts";
 import { ConflictException, ForbiddenException } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { describe, expect, it, vi } from "vitest";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
@@ -32,7 +33,9 @@ function createService(): {
   service: WorkRequestsService;
 } {
   const audit = new AuditService();
-  const identity = new IdentityService();
+  const identity = new IdentityService(
+    new ConfigService({ DEMO_USERS_ENABLED: "true", NODE_ENV: "test" }),
+  );
   const outbox = new OutboxService();
   const repository = new WorkRequestsRepository();
   return {

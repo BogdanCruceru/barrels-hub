@@ -2,20 +2,82 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
+import { ConfigService } from "@nestjs/config";
 import type { QueryResultRow } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { DatabaseService } from "../database/database.service";
-import { IdentityService } from "./identity.service";
+import {
+  demoUsersEnabled,
+  IdentityService,
+  InvalidDemoUsersConfigurationError,
+} from "./identity.service";
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const dataDir = mkdtempSync(join(tmpdir(), "barrels-auth-lockout-"));
 let database: DatabaseService;
 let pglite: PGlite;
+const demoUsersDisabled = new ConfigService({ DEMO_USERS_ENABLED: "false", NODE_ENV: "test" });
+
+function isolatedConfig(values: Record<string, unknown>): ConfigService {
+  return {
+    get: (name: string) => values[name],
+  } as unknown as ConfigService;
+}
 
 interface LockoutRow extends QueryResultRow {
   failed_login_attempts: number;
   locked_until: Date | string | null;
 }
+
+describe("IdentityService demo-user activation", () => {
+  it("defaults to disabled and accepts explicit false", async () => {
+    const missing = new IdentityService(isolatedConfig({ NODE_ENV: "test" }));
+    const disabled = new IdentityService(
+      new ConfigService({ DEMO_USERS_ENABLED: "false", NODE_ENV: "test" }),
+    );
+
+    await expect(missing.listAdminUsers()).resolves.toEqual([]);
+    await expect(disabled.listAdminUsers()).resolves.toEqual([]);
+  });
+
+  it.each(["development", "test"])("allows explicit enablement in %s", async (environment) => {
+    const identity = new IdentityService(
+      new ConfigService({ DEMO_USERS_ENABLED: "true", NODE_ENV: environment }),
+    );
+    await expect(identity.listAdminUsers()).resolves.toHaveLength(6);
+  });
+
+  it.each([undefined, "production", "staging"])(
+    "rejects explicit enablement outside classified development/test (%s)",
+    (environment) => {
+      expect(() =>
+        demoUsersEnabled(isolatedConfig({ DEMO_USERS_ENABLED: "true", NODE_ENV: environment })),
+      ).toThrow(InvalidDemoUsersConfigurationError);
+    },
+  );
+
+  it.each(["", "TRUE", "yes", "0", false, null])(
+    "rejects invalid activation value %s",
+    (configured) => {
+      expect(() =>
+        demoUsersEnabled(new ConfigService({ DEMO_USERS_ENABLED: configured, NODE_ENV: "test" })),
+      ).toThrow(InvalidDemoUsersConfigurationError);
+    },
+  );
+
+  it("performs no persistent query while disabled", async () => {
+    const query = vi.fn();
+    const disabledDatabase = { enabled: true, query } as unknown as DatabaseService;
+    const identity = new IdentityService(
+      new ConfigService({ DEMO_USERS_ENABLED: "false", NODE_ENV: "production" }),
+      disabledDatabase,
+    );
+
+    await identity.onModuleInit();
+
+    expect(query).not.toHaveBeenCalled();
+  });
+});
 
 beforeAll(async () => {
   pglite = new PGlite(dataDir);
@@ -52,7 +114,7 @@ afterAll(async () => {
 
 describe("IdentityService persistent lockout", () => {
   it("persists failed attempts across IdentityService instances and locks on the fifth failure", async () => {
-    const firstIdentity = new IdentityService(database);
+    const firstIdentity = new IdentityService(demoUsersDisabled, database);
     const created = await firstIdentity.createUser({
       active: true,
       displayName: "Persistent lockout",
@@ -71,7 +133,7 @@ describe("IdentityService persistent lockout", () => {
     );
     expect(beforeRestart.rows[0]).toMatchObject({ failed_login_attempts: 4, locked_until: null });
 
-    const secondIdentity = new IdentityService(database);
+    const secondIdentity = new IdentityService(demoUsersDisabled, database);
 
     expect(await secondIdentity.authenticate("persistent.lockout", "0000")).toBeNull();
     const afterRestart = await database.query<LockoutRow>(
@@ -84,7 +146,7 @@ describe("IdentityService persistent lockout", () => {
   });
 
   it("atomically reaches the lock threshold under concurrent failed requests", async () => {
-    const identity = new IdentityService(database);
+    const identity = new IdentityService(demoUsersDisabled, database);
     const created = await identity.createUser({
       active: true,
       displayName: "Concurrent lockout",
@@ -110,7 +172,7 @@ describe("IdentityService persistent lockout", () => {
   });
 
   it("clears the persisted lockout fields when the administrator resets the PIN", async () => {
-    const identity = new IdentityService(database);
+    const identity = new IdentityService(demoUsersDisabled, database);
     const created = await identity.createUser({
       active: true,
       displayName: "Reset persistent lockout",
