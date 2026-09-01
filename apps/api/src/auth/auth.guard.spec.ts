@@ -30,6 +30,10 @@ const renewableSecret = Buffer.alloc(32, 0x61);
 const renewableUserId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102";
 const renewableFamilyId = "fdb33c38-555e-4f20-8fc2-0b2ea6bb8369";
 
+function demoIdentity(): IdentityService {
+  return new IdentityService(new ConfigService({ DEMO_USERS_ENABLED: "true", NODE_ENV: "test" }));
+}
+
 function renewableConfig(mode: "disabled" | "enabled"): ConfigService {
   if (mode === "disabled") {
     return new ConfigService({ AUTH_RENEWABLE_SESSIONS_MODE: "disabled" });
@@ -108,7 +112,7 @@ async function createGuard(): Promise<{
   jwt: JwtService;
   principal: AuthPrincipal;
 }> {
-  const identity = new IdentityService();
+  const identity = demoIdentity();
   const jwt = new JwtService({ secret: jwtSecret });
   const principal = await identity.authenticate("staff.pub", "2468");
   if (!principal) throw new Error("Utilizatorul demo pentru test lipsește.");
@@ -128,7 +132,7 @@ async function createEnabledRenewableGuard(
   principal: AuthPrincipal;
   validate: ReturnType<typeof vi.fn>;
 }> {
-  const identity = new IdentityService();
+  const identity = demoIdentity();
   const legacyJwt = new JwtService({ secret: jwtSecret });
   const principal = await identity.authenticate("staff.pub", "2468");
   if (!principal) throw new Error("Utilizatorul demo pentru test lipsește.");
@@ -327,7 +331,7 @@ describe("JwtAuthGuard renewable access-token integration", () => {
   });
 
   it("never falls back to legacy verification for a reserved renewable marker", async () => {
-    const identity = new IdentityService();
+    const identity = demoIdentity();
     const principal = await identity.authenticate("staff.pub", "2468");
     if (!principal) throw new Error("Utilizatorul demo pentru test lipsește.");
     const renewable = renewableAccessTokens("enabled");
@@ -363,7 +367,7 @@ describe("JwtAuthGuard renewable access-token integration", () => {
   });
 
   it("keeps a valid legacy token out of family validation while renewable mode is enabled", async () => {
-    const identity = new IdentityService();
+    const identity = demoIdentity();
     const principal = await identity.authenticate("staff.pub", "2468");
     if (!principal) throw new Error("Utilizatorul demo pentru test lipsește.");
     const legacyJwt = new JwtService({ secret: jwtSecret });
@@ -403,7 +407,7 @@ describe("JwtAuthGuard renewable access-token integration", () => {
 
 describe("AuthService login regression", () => {
   it("keeps login issuance legacy-only with the unchanged two-hour lifetime", async () => {
-    const identity = new IdentityService();
+    const identity = demoIdentity();
     const jwt = new JwtService({ secret: jwtSecret, signOptions: { expiresIn: "2h" } });
     const renewable = renewableAccessTokens("disabled");
     const service = authService(identity, jwt, renewable);
@@ -426,7 +430,7 @@ describe("AuthService login regression", () => {
     ["DIVISION_MANAGER", "phase.division"],
     ["LOCATION_MANAGER", "phase.location"],
   ] as const)("allows %s to use employeeCode and PIN", async (role, employeeCode) => {
-    const identity = new IdentityService();
+    const identity = demoIdentity();
     await identity.createUser({
       active: true,
       displayName: `Cont ${role}`,
@@ -446,7 +450,7 @@ describe("AuthService login regression", () => {
     ["STAFF.PUB", "uppercase"],
     ["  staff.pub  ", "surrounding whitespace"],
   ])("normalizes a username with %s", async (username) => {
-    const service = authService(new IdentityService(), new JwtService({ secret: jwtSecret }));
+    const service = authService(demoIdentity(), new JwtService({ secret: jwtSecret }));
 
     await expect(service.login({ pin: "2468", username })).resolves.toMatchObject({
       principal: { roles: ["STAFF"] },
@@ -457,7 +461,7 @@ describe("AuthService login regression", () => {
     { label: "wrong PIN", pin: "0000", username: "staff.pub" },
     { label: "missing username", pin: "4826", username: "missing.user" },
   ])("returns the same generic error for $label", async ({ pin, username }) => {
-    const service = authService(new IdentityService(), new JwtService({ secret: jwtSecret }));
+    const service = authService(demoIdentity(), new JwtService({ secret: jwtSecret }));
 
     await expect(service.login({ pin, username })).rejects.toThrow(
       "Date de autentificare invalide.",
@@ -465,7 +469,7 @@ describe("AuthService login regression", () => {
   });
 
   it.each(["123", "12345", "12a4"])("rejects invalid PIN format %s", async (pin) => {
-    const service = authService(new IdentityService(), new JwtService({ secret: jwtSecret }));
+    const service = authService(demoIdentity(), new JwtService({ secret: jwtSecret }));
 
     await expect(service.login({ pin, username: "staff.pub" })).rejects.toBeInstanceOf(
       BadRequestException,
@@ -473,7 +477,7 @@ describe("AuthService login regression", () => {
   });
 
   it("rejects an inactive account without revealing its status", async () => {
-    const identity = new IdentityService();
+    const identity = demoIdentity();
     await identity.createUser({
       active: false,
       displayName: "Cont inactiv",
@@ -490,7 +494,7 @@ describe("AuthService login regression", () => {
   });
 
   it("does not accept email as a login identifier", async () => {
-    const identity = new IdentityService();
+    const identity = demoIdentity();
     await identity.createUser({
       active: true,
       displayName: "Contact email only",
@@ -508,7 +512,7 @@ describe("AuthService login regression", () => {
   });
 
   it("rejects the legacy EMAIL login request structure", async () => {
-    const service = authService(new IdentityService(), new JwtService({ secret: jwtSecret }));
+    const service = authService(demoIdentity(), new JwtService({ secret: jwtSecret }));
 
     await expect(
       service.login({
@@ -523,7 +527,7 @@ describe("AuthService login regression", () => {
     vi.useFakeTimers();
     try {
       vi.setSystemTime(new Date("2026-08-17T10:00:00.000Z"));
-      const identity = new IdentityService();
+      const identity = demoIdentity();
       await identity.createUser({
         active: true,
         displayName: "Lockout test",
@@ -551,7 +555,7 @@ describe("AuthService login regression", () => {
   });
 
   it("a successful login resets the failed-attempt series", async () => {
-    const identity = new IdentityService();
+    const identity = demoIdentity();
     await identity.createUser({
       active: true,
       displayName: "Counter reset",

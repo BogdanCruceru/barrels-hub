@@ -4,6 +4,7 @@ import { Pool } from "pg";
 export type PostgresTestTargetReason =
   | "allowed_local"
   | "allowed_remote_test"
+  | "connection_parameters_not_allowed"
   | "invalid_url"
   | "missing_url"
   | "remote_opt_in_required"
@@ -37,6 +38,9 @@ export function classifyPostgresTestTarget(
   }
   if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
     return { allowed: false, reason: "invalid_url" };
+  }
+  if (url.search !== "" || url.hash !== "") {
+    return { allowed: false, reason: "connection_parameters_not_allowed" };
   }
 
   const hostname = url.hostname.toLowerCase();
@@ -74,6 +78,9 @@ function sourceDatabaseName(connectionString: string): string {
 
 function databaseUrl(adminConnectionString: string, databaseName: string): string {
   const url = new URL(adminConnectionString);
+  if (url.search !== "" || url.hash !== "") {
+    throw new Error("postgres_test_target_invalid");
+  }
   url.pathname = `/${databaseName}`;
   return url.toString();
 }
@@ -81,6 +88,7 @@ function databaseUrl(adminConnectionString: string, databaseName: string): strin
 export class PostgresTestHarness {
   readonly target: PostgresTestTarget;
   readonly #allowRemote: boolean;
+  readonly #createdDatabaseNames = new Set<string>();
   readonly #prefixRoot: string;
   readonly #sourceConnectionString: string | undefined;
 
@@ -125,6 +133,7 @@ export class PostgresTestHarness {
         failed = true;
       }
     }
+    if (databaseCreated) this.#createdDatabaseNames.add(databaseName);
     if (failed) {
       if (databaseCreated) await this.#dropDatabase(databaseName).catch(() => undefined);
       throw new Error("postgres_test_database_creation_failed");
@@ -139,6 +148,9 @@ export class PostgresTestHarness {
     created: CreatedPostgresTestDatabase,
     databases: Array<PostgresTestDatabaseHandle | undefined>,
   ): Promise<void> {
+    if (sourceDatabaseName(created.connectionString) !== created.databaseName) {
+      throw new Error("postgres_test_cleanup_target_invalid");
+    }
     const shutdowns = await Promise.allSettled(
       databases.map((database) => database?.onApplicationShutdown()),
     );
@@ -170,10 +182,11 @@ export class PostgresTestHarness {
   }
 
   async #dropDatabase(databaseName: string): Promise<void> {
-    if (!this.#isGeneratedName(databaseName)) {
+    if (!this.#isGeneratedName(databaseName) || !this.#createdDatabaseNames.has(databaseName)) {
       throw new Error("postgres_test_cleanup_target_invalid");
     }
     const admin = new Pool({ connectionString: this.#requireConnectionString() });
+    let dropped = false;
     try {
       await admin.query(
         `SELECT pg_terminate_backend(pid)
@@ -182,10 +195,12 @@ export class PostgresTestHarness {
         [databaseName],
       );
       await admin.query(`DROP DATABASE "${databaseName}"`);
+      dropped = true;
     } catch {
       throw new Error("postgres_test_database_cleanup_failed");
     } finally {
       await admin.end().catch(() => undefined);
+      if (dropped) this.#createdDatabaseNames.delete(databaseName);
     }
   }
 }

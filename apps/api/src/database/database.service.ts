@@ -519,22 +519,46 @@ export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
   ALTER TABLE public.audit_events ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.outbox_events ENABLE ROW LEVEL SECURITY;
 
-  REVOKE ALL PRIVILEGES ON TABLE public.users FROM anon, authenticated;
-  REVOKE ALL PRIVILEGES ON TABLE public.schema_migrations FROM anon, authenticated;
-  REVOKE ALL PRIVILEGES ON TABLE public.tasks FROM anon, authenticated;
-  REVOKE ALL PRIVILEGES ON TABLE public.work_requests FROM anon, authenticated;
-  REVOKE ALL PRIVILEGES ON TABLE public.manager_notifications FROM anon, authenticated;
-  REVOKE ALL PRIVILEGES ON TABLE public.audit_events FROM anon, authenticated;
-  REVOKE ALL PRIVILEGES ON TABLE public.outbox_events FROM anon, authenticated;
+  REVOKE ALL PRIVILEGES ON TABLE
+    public.users,
+    public.schema_migrations,
+    public.tasks,
+    public.work_requests,
+    public.manager_notifications,
+    public.audit_events,
+    public.outbox_events
+  FROM PUBLIC;
 
-  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-    REVOKE ALL PRIVILEGES ON TABLES FROM anon, authenticated;
-  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-    REVOKE ALL PRIVILEGES ON SEQUENCES FROM anon, authenticated;
-  ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public
-    REVOKE ALL PRIVILEGES ON FUNCTIONS FROM anon, authenticated;
-  ALTER DEFAULT PRIVILEGES FOR ROLE postgres
-    REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+  DO $$
+  DECLARE
+    client_role text;
+  BEGIN
+    FOR client_role IN
+      SELECT rolname
+      FROM pg_roles
+      WHERE rolname IN ('anon', 'authenticated')
+    LOOP
+      EXECUTE format(
+        'REVOKE ALL PRIVILEGES ON TABLE public.users, public.schema_migrations, public.tasks, public.work_requests, public.manager_notifications, public.audit_events, public.outbox_events FROM %I',
+        client_role
+      );
+      EXECUTE format(
+        'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL PRIVILEGES ON TABLES FROM %I',
+        client_role
+      );
+      EXECUTE format(
+        'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL PRIVILEGES ON SEQUENCES FROM %I',
+        client_role
+      );
+      EXECUTE format(
+        'ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL PRIVILEGES ON FUNCTIONS FROM %I',
+        client_role
+      );
+    END LOOP;
+  END
+  $$;
+
+  ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
 `;
 
 interface MigrationExecutor {

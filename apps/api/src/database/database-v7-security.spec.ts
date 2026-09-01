@@ -131,6 +131,31 @@ describe("DatabaseService schema v7 security hardening", () => {
     }
   });
 
+  it("does not execute PostgreSQL security SQL when marker v7 already exists", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v7-marked-"));
+    let database: DatabaseService | undefined;
+    try {
+      database = createDatabase(dataDir);
+      const calls: string[] = [];
+      const executor = {
+        exec: async (sql: string) => calls.push(sql),
+        query: async () => ({ rows: [{ exists: true }] }),
+      };
+      await (
+        database as unknown as {
+          applySchemaMigrationV7Security(
+            migrationExecutor: typeof executor,
+            includePostgresSecurity: boolean,
+          ): Promise<void>;
+        }
+      ).applySchemaMigrationV7Security(executor, true);
+      expect(calls).toEqual([]);
+    } finally {
+      await close(database);
+      rmSync(dataDir, { force: true, recursive: true });
+    }
+  });
+
   it("rolls back v7 and leaves marker absent after a controlled failure", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v7-rollback-"));
     let database: DatabaseService | undefined;
@@ -164,31 +189,34 @@ describe("DatabaseService schema v7 security hardening", () => {
       expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain(
         `ALTER TABLE public.${table} ENABLE ROW LEVEL SECURITY`,
       );
-      expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain(
-        `REVOKE ALL PRIVILEGES ON TABLE public.${table} FROM anon, authenticated`,
-      );
+      expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain(`public.${table}`);
     }
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toContain("FORCE ROW LEVEL SECURITY");
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toMatch(/CREATE\s+POLICY/i);
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toContain("push_subscriptions");
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toContain("push_deliveries");
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toMatch(/FROM\s+service_role/i);
-    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain(
-      "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public",
-    );
+    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain("FROM PUBLIC");
+    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain("FROM pg_roles");
+    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain("rolname IN ('anon', 'authenticated')");
+    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain("format(");
+    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain("FROM %I");
+    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toMatch(/FOR\s+ROLE\s+postgres/i);
+    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toMatch(/CREATE\s+ROLE/i);
+    expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toMatch(/ALTER\s+.*OWNER\s+TO/i);
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain("REVOKE ALL PRIVILEGES ON TABLES");
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain("REVOKE ALL PRIVILEGES ON SEQUENCES");
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).toContain("REVOKE ALL PRIVILEGES ON FUNCTIONS");
     const globalPublicFunctionRevokes = [
       ...POSTGRES_SCHEMA_V7_SECURITY_SQL.matchAll(
-        /ALTER DEFAULT PRIVILEGES\s+FOR ROLE postgres\s+REVOKE EXECUTE ON FUNCTIONS\s+FROM PUBLIC;/gi,
+        /ALTER DEFAULT PRIVILEGES\s+REVOKE EXECUTE ON FUNCTIONS\s+FROM PUBLIC;/gi,
       ),
     ];
     expect(globalPublicFunctionRevokes).toHaveLength(1);
     const globalPublicFunctionRevoke = globalPublicFunctionRevokes[0];
     if (!globalPublicFunctionRevoke) throw new Error("Global PUBLIC function revoke is missing.");
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toMatch(
-      /ALTER DEFAULT PRIVILEGES\s+FOR ROLE postgres\s+IN SCHEMA public\s+REVOKE EXECUTE ON FUNCTIONS\s+FROM PUBLIC;/i,
+      /ALTER DEFAULT PRIVILEGES\s+IN SCHEMA public\s+REVOKE EXECUTE ON FUNCTIONS\s+FROM PUBLIC;/i,
     );
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL).not.toMatch(/supabase_admin/i);
     expect(POSTGRES_SCHEMA_V7_SECURITY_SQL.indexOf(globalPublicFunctionRevoke[0])).toBeGreaterThan(

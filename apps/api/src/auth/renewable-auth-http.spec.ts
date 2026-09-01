@@ -36,7 +36,11 @@ function configuration(
   pilotUserIds = staffUserId,
 ): ConfigService {
   if (mode === "disabled") {
-    return new ConfigService({ AUTH_RENEWABLE_SESSIONS_MODE: "disabled" });
+    return new ConfigService({
+      AUTH_RENEWABLE_SESSIONS_MODE: "disabled",
+      DEMO_USERS_ENABLED: "true",
+      NODE_ENV: "test",
+    });
   }
   return new ConfigService({
     AUTH_REFRESH_ABSOLUTE_TTL_SECONDS: "2592000",
@@ -52,6 +56,7 @@ function configuration(
     AUTH_RENEWABLE_PILOT_USER_IDS: pilotUserIds,
     AUTH_RENEWABLE_SESSIONS_MODE: mode,
     AUTH_SESSION_MAX_ACTIVE_FAMILIES: "10",
+    DEMO_USERS_ENABLED: "true",
     NODE_ENV: "test",
   });
 }
@@ -120,7 +125,7 @@ function harness(mode: "disabled" | "enabled" | "pilot" = "enabled", pilotUserId
   const { methods, repository } = repositoryDouble();
   const sessions = new SessionService(sessionConfig, repository);
   const renewable = new RenewableAccessTokenService(activation, sessions);
-  const identity = new IdentityService();
+  const identity = new IdentityService(config);
   const jwt = new JwtService({ secret: legacySecret, signOptions: { expiresIn: "2h" } });
   const audit = new AuditService();
   const auth = new AuthService(audit, identity, jwt, renewable, sessions, activation);

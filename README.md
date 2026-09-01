@@ -34,7 +34,11 @@ o valoare furnizată explicit trebuie să fie un număr pozitiv.
 
 Aplicația web pornește implicit la `http://localhost:5173`, iar API-ul la `http://localhost:3000/api/v1`.
 
-Conturi demo exclusiv locale:
+Conturile demo sunt dezactivate implicit. Ele pot fi activate numai explicit, cu
+`DEMO_USERS_ENABLED` activat și `NODE_ENV` setat la `development` sau `test`. Orice încercare de
+activare într-un alt mediu oprește pornirea API-ului înainte de inserarea conturilor.
+
+Conturi demo exclusiv locale când această configurare este activă:
 
 - Executive Manager: nume utilizator `executive.manager`, PIN `1357`;
 - Division Manager: nume utilizator `division.manager`, PIN `1470`;
@@ -45,6 +49,10 @@ Conturi demo exclusiv locale:
 
 Aceste valori sunt date demo locale și nu sunt precompletate în interfața de autentificare.
 
+`JWT_SECRET` este obligatoriu în afara mediilor `development` și `test`. Valoarea explicită trebuie
+să aibă minimum 32 de octeți UTF-8 și nu poate conține spații la început/sfârșit sau caractere de
+control. API-ul refuză pornirea când această configurare lipsește sau este invalidă.
+
 Verificări disponibile:
 
 ```powershell
@@ -53,6 +61,11 @@ pnpm typecheck
 pnpm test
 pnpm build
 ```
+
+Testul de integrare pentru baza curată folosește exclusiv
+`BH103_CLEAN_START_POSTGRES_URL`. Ținta trebuie să fie o bază locală, cu nume explicit de test;
+testul creează și șterge numai o bază copil cu nume generat. Testul este omis când variabila dedicată
+lipsește și nu folosește `DATABASE_URL` din mediul procesului.
 
 ## Ipoteze tehnice curente
 
