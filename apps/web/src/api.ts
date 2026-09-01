@@ -37,8 +37,10 @@ import type {
 } from "@barrels/contracts";
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
+const renewableApiUrl = "/api/v1";
 
 let unauthorizedHandler: ((rejectedToken: string) => void) | undefined;
+let tokenRenewalHandler: ((rejectedToken: string) => Promise<string | null>) | undefined;
 
 export class ApiError extends Error {
   constructor(
@@ -60,14 +62,34 @@ export function setUnauthorizedHandler(
   };
 }
 
+export function setTokenRenewalHandler(
+  handler: ((rejectedToken: string) => Promise<string | null>) | undefined,
+): () => void {
+  tokenRenewalHandler = handler;
+  return () => {
+    if (tokenRenewalHandler === handler) tokenRenewalHandler = undefined;
+  };
+}
+
 export interface LocationDto {
   id: string;
   code: string;
   name: string;
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
-  const requestUrl = `${apiUrl}${path}`;
+function replaceBearer(options: RequestInit, token: string): RequestInit {
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  return { ...options, headers };
+}
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  baseUrl = apiUrl,
+  mayRenew = true,
+): Promise<T> {
+  const requestUrl = `${baseUrl}${path}`;
   const response = await fetch(requestUrl, options);
   if (!response.ok) {
     const error: unknown = await response.json().catch(() => ({ message: "Cererea a eșuat." }));
@@ -97,10 +119,17 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const bearerMatch = /^Bearer\s+(.+)$/i.exec(authorization);
     const rejectedToken = bearerMatch?.[1];
     if (response.status === 401 && stableCode === "auth_invalid" && rejectedToken) {
+      if (mayRenew && tokenRenewalHandler) {
+        const renewedToken = await tokenRenewalHandler(rejectedToken);
+        if (renewedToken) {
+          return request<T>(path, replaceBearer(options, renewedToken), baseUrl, false);
+        }
+      }
       unauthorizedHandler?.(rejectedToken);
     }
     throw new ApiError(message || "Cererea a eșuat.", response.status, stableCode);
   }
+  if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }
 
@@ -119,6 +148,44 @@ export function login(input: LoginInput): Promise<LoginResult> {
   return request<LoginResult>("/auth/login", {
     body: JSON.stringify(input),
     headers: { "Content-Type": "application/json" },
+    method: "POST",
+  });
+}
+
+function renewableRequest<T>(path: string, options: RequestInit): Promise<T> {
+  return request<T>(
+    path,
+    {
+      ...options,
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Barrels-Session": "renewable-v1",
+        ...options.headers,
+      },
+    },
+    renewableApiUrl,
+    false,
+  );
+}
+
+export function loginRenewable(input: LoginInput): Promise<LoginResult> {
+  return renewableRequest<LoginResult>("/auth/login", {
+    body: JSON.stringify(input),
+    method: "POST",
+  });
+}
+
+export function refreshRenewable(): Promise<{ accessToken: string }> {
+  return renewableRequest<{ accessToken: string }>("/auth/refresh", {
+    body: "{}",
+    method: "POST",
+  });
+}
+
+export function logoutRenewable(): Promise<void> {
+  return renewableRequest<void>("/auth/logout", {
+    body: "{}",
     method: "POST",
   });
 }

@@ -21,6 +21,9 @@ import {
 const apiMocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   login: vi.fn(),
+  loginRenewable: vi.fn(),
+  logoutRenewable: vi.fn(),
+  refreshRenewable: vi.fn(),
 }));
 const pushMocks = vi.hoisted(() => ({
   unsubscribePushOnExplicitLogout: vi.fn(),
@@ -30,6 +33,9 @@ vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   getMe: apiMocks.getMe,
   login: apiMocks.login,
+  loginRenewable: apiMocks.loginRenewable,
+  logoutRenewable: apiMocks.logoutRenewable,
+  refreshRenewable: apiMocks.refreshRenewable,
 }));
 
 vi.mock("./push-notifications", () => ({
@@ -88,6 +94,9 @@ describe("mounted authentication resilience", () => {
     localStorage.clear();
     apiMocks.getMe.mockReset();
     apiMocks.login.mockReset();
+    apiMocks.loginRenewable.mockReset();
+    apiMocks.logoutRenewable.mockReset().mockResolvedValue(undefined);
+    apiMocks.refreshRenewable.mockReset();
     pushMocks.unsubscribePushOnExplicitLogout.mockReset().mockResolvedValue(undefined);
   });
 
@@ -289,6 +298,85 @@ describe("mounted authentication resilience", () => {
 
     expect(localStorage.getItem(tokenKey)).toBeNull();
     expect(localStorage.getItem(principalKey)).toBeNull();
+    expect(mounted.container.querySelector('[data-testid="auth-status"]')?.textContent).toBe(
+      "unauthenticated",
+    );
+  });
+
+  it("bootstraps renewable auth into memory and removes legacy browser persistence", async () => {
+    localStorage.setItem(principalKey, JSON.stringify(principal));
+    apiMocks.refreshRenewable.mockResolvedValue({ accessToken: "renewable-token" });
+    apiMocks.getMe.mockResolvedValue(principal);
+    const mounted = await mountReact(
+      createElement(AuthProvider, { mode: "renewable" }, createElement(AuthProbe)),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(apiMocks.refreshRenewable).toHaveBeenCalledTimes(1);
+    expect(apiMocks.getMe).toHaveBeenCalledWith("renewable-token");
+    expect(mounted.container.querySelector('[data-testid="auth-token"]')?.textContent).toBe(
+      "renewable-token",
+    );
+    expect(localStorage.getItem(tokenKey)).toBeNull();
+    expect(localStorage.getItem(principalKey)).toBeNull();
+  });
+
+  it("keeps an existing verified legacy session during the renewable migration", async () => {
+    storeSession("legacy-token");
+    apiMocks.getMe.mockResolvedValue(principal);
+    const mounted = await mountReact(
+      createElement(AuthProvider, { mode: "renewable" }, createElement(AuthProbe)),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(apiMocks.getMe).toHaveBeenCalledWith("legacy-token");
+    expect(apiMocks.refreshRenewable).not.toHaveBeenCalled();
+    expect(mounted.container.querySelector('[data-testid="auth-status"]')?.textContent).toBe(
+      "authenticated",
+    );
+    expect(localStorage.getItem(tokenKey)).toBe("legacy-token");
+  });
+
+  it("uses marked login without writing the renewable access token to localStorage", async () => {
+    apiMocks.refreshRenewable.mockRejectedValue(
+      new ApiError("No refresh credential", 401, "auth_invalid"),
+    );
+    apiMocks.loginRenewable.mockResolvedValue({
+      accessToken: "renewable-token",
+      principal,
+    });
+    const mounted = await mountReact(
+      createElement(AuthProvider, { mode: "renewable" }, createElement(AuthProbe)),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    await dispatchClick(buttonByText(mounted.container, "Test login"));
+    await flushReact();
+
+    expect(apiMocks.loginRenewable).toHaveBeenCalledWith({ pin: "2468", username: "staff.pub" });
+    expect(localStorage.getItem(tokenKey)).toBeNull();
+    expect(localStorage.getItem(principalKey)).toBeNull();
+    expect(mounted.container.querySelector('[data-testid="auth-token"]')?.textContent).toBe(
+      "renewable-token",
+    );
+  });
+
+  it("confirms renewable logout before clearing the in-memory session", async () => {
+    apiMocks.refreshRenewable.mockResolvedValue({ accessToken: "renewable-token" });
+    apiMocks.getMe.mockResolvedValue(principal);
+    const mounted = await mountReact(
+      createElement(AuthProvider, { mode: "renewable" }, createElement(AuthProbe)),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    await dispatchClick(buttonByText(mounted.container, "Test logout"));
+    await flushReact();
+
+    expect(apiMocks.logoutRenewable).toHaveBeenCalledTimes(1);
     expect(mounted.container.querySelector('[data-testid="auth-status"]')?.textContent).toBe(
       "unauthenticated",
     );

@@ -9,16 +9,25 @@ import {
   useRef,
   useState,
 } from "react";
-import { login as apiLogin, getMe, setUnauthorizedHandler } from "./api";
+import {
+  ApiError,
+  login as apiLogin,
+  getMe,
+  setTokenRenewalHandler,
+  setUnauthorizedHandler,
+} from "./api";
+import { type WebAuthMode, webAuthMode } from "./auth-mode";
 import {
   type AuthSessionRestoration,
   type AuthStatus,
   type AuthUnavailableReason,
   clearStoredAuthSession,
+  restoreRenewableAuthSession,
   restoreStoredAuthSession,
   saveStoredAuthSession,
 } from "./auth-session";
 import { unsubscribePushOnExplicitLogout } from "./push-notifications";
+import { RenewableAuthClient } from "./renewable-auth-client";
 
 interface AuthContextValue {
   login(input: LoginInput): Promise<void>;
@@ -33,7 +42,14 @@ interface AuthContextValue {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element {
+interface AuthProviderProps extends PropsWithChildren {
+  mode?: WebAuthMode;
+}
+
+export function AuthProvider({
+  children,
+  mode = webAuthMode,
+}: AuthProviderProps): React.JSX.Element {
   const [token, setToken] = useState<string | null>(null);
   const [principal, setPrincipal] = useState<AuthPrincipal | null>(null);
   const [status, setStatus] = useState<AuthStatus>("checking");
@@ -43,6 +59,7 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
   const statusRef = useRef<AuthStatus>("checking");
   const sessionRevision = useRef(0);
   const restorePromise = useRef<Promise<void> | null>(null);
+  const renewableClient = useRef(new RenewableAuthClient());
 
   const transitionStatus = useCallback((nextStatus: AuthStatus): void => {
     statusRef.current = nextStatus;
@@ -51,6 +68,7 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
 
   const clearSession = useCallback(() => {
     sessionRevision.current += 1;
+    renewableClient.current.clear();
     clearStoredAuthSession(localStorage);
     tokenRef.current = null;
     setPrincipal(null);
@@ -62,6 +80,7 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
   const applyRestoration = useCallback(
     (restoration: AuthSessionRestoration): void => {
       if (restoration.status === "authenticated") {
+        if (mode === "renewable") renewableClient.current.adoptToken(restoration.session.token);
         tokenRef.current = restoration.session.token;
         setPrincipal(restoration.session.principal);
         setToken(restoration.session.token);
@@ -79,10 +98,11 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
         return;
       }
 
+      if (mode === "renewable") renewableClient.current.clear();
       setReason(null);
       transitionStatus("unauthenticated");
     },
-    [transitionStatus],
+    [mode, transitionStatus],
   );
 
   const verifyStoredSession = useCallback((): Promise<void> => {
@@ -97,7 +117,23 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
     const verification = async (): Promise<void> => {
       const verificationRevision = sessionRevision.current;
       try {
-        const restoration = await restoreStoredAuthSession(localStorage, getMe);
+        let restoration =
+          mode === "renewable"
+            ? await restoreRenewableAuthSession(
+                localStorage,
+                () => renewableClient.current.bootstrap(),
+                getMe,
+              )
+            : await restoreStoredAuthSession(localStorage, getMe);
+        if (mode === "renewable" && restoration.status === "authenticated") {
+          const currentToken = renewableClient.current.token;
+          if (currentToken) {
+            restoration = {
+              ...restoration,
+              session: { ...restoration.session, token: currentToken },
+            };
+          }
+        }
         if (mounted.current && sessionRevision.current === verificationRevision) {
           applyRestoration(restoration);
         }
@@ -111,7 +147,7 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
     };
     restorePromise.current = verification();
     return restorePromise.current;
-  }, [applyRestoration, transitionStatus]);
+  }, [applyRestoration, mode, transitionStatus]);
 
   const retrySessionVerification = useCallback((): Promise<void> => {
     if (statusRef.current !== "temporarily_unavailable") {
@@ -127,7 +163,42 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
     [clearSession],
   );
 
+  const renewRejectedSession = useCallback(
+    async (rejectedToken: string): Promise<string | null> => {
+      try {
+        const renewedToken = await renewableClient.current.renewRejectedToken(rejectedToken);
+        if (
+          renewedToken &&
+          mounted.current &&
+          tokenRef.current === rejectedToken &&
+          renewedToken !== rejectedToken
+        ) {
+          sessionRevision.current += 1;
+          tokenRef.current = renewedToken;
+          setToken(renewedToken);
+        }
+        return renewedToken;
+      } catch (error) {
+        if (
+          error instanceof ApiError &&
+          error.status === 401 &&
+          error.stableCode === "auth_invalid" &&
+          tokenRef.current === rejectedToken
+        ) {
+          clearSession();
+        }
+        throw error;
+      }
+    },
+    [clearSession],
+  );
+
   useEffect(() => setUnauthorizedHandler(invalidateRejectedSession), [invalidateRejectedSession]);
+
+  useEffect(() => {
+    if (mode !== "renewable") return undefined;
+    return setTokenRenewalHandler(renewRejectedSession);
+  }, [mode, renewRejectedSession]);
 
   useEffect(() => {
     mounted.current = true;
@@ -158,12 +229,17 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
   const value = useMemo<AuthContextValue>(
     () => ({
       async login(input) {
-        const result = await apiLogin(input);
+        const result =
+          mode === "renewable" ? await renewableClient.current.login(input) : await apiLogin(input);
         sessionRevision.current += 1;
-        saveStoredAuthSession(localStorage, {
-          principal: result.principal,
-          token: result.accessToken,
-        });
+        if (mode === "renewable") {
+          clearStoredAuthSession(localStorage);
+        } else {
+          saveStoredAuthSession(localStorage, {
+            principal: result.principal,
+            token: result.accessToken,
+          });
+        }
         tokenRef.current = result.accessToken;
         setPrincipal(result.principal);
         setToken(result.accessToken);
@@ -171,10 +247,25 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
         transitionStatus("authenticated");
       },
       async logout() {
+        if (mode === "legacy") {
+          try {
+            if (token) await unsubscribePushOnExplicitLogout(token);
+          } finally {
+            clearSession();
+          }
+          return;
+        }
+
+        let pushError: unknown;
         try {
           if (token) await unsubscribePushOnExplicitLogout(token);
-        } finally {
-          clearSession();
+        } catch (error) {
+          pushError = error;
+        }
+        await renewableClient.current.logout();
+        clearSession();
+        if (pushError !== undefined) {
+          throw pushError;
         }
       },
       principal,
@@ -184,7 +275,16 @@ export function AuthProvider({ children }: PropsWithChildren): React.JSX.Element
       status,
       token,
     }),
-    [clearSession, principal, reason, retrySessionVerification, status, token, transitionStatus],
+    [
+      clearSession,
+      mode,
+      principal,
+      reason,
+      retrySessionVerification,
+      status,
+      token,
+      transitionStatus,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

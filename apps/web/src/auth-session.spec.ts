@@ -5,6 +5,7 @@ import {
   type AuthStorage,
   clearStoredAuthSession,
   principalKey,
+  restoreRenewableAuthSession,
   restoreStoredAuthSession,
   saveStoredAuthSession,
   tokenKey,
@@ -172,4 +173,82 @@ describe("stored auth session", () => {
     expect(storage.getItem(tokenKey)).toBeNull();
     expect(storage.getItem(principalKey)).toBeNull();
   });
+});
+
+describe("renewable auth restoration", () => {
+  it("bootstraps from the HttpOnly-backed refresh flow and removes legacy persistence", async () => {
+    const storage = new MemoryStorage();
+    storage.setItem(principalKey, JSON.stringify(principal));
+    const refresh = vi.fn().mockResolvedValue("renewable-token");
+    const getMe = vi.fn().mockResolvedValue(principal);
+
+    await expect(restoreRenewableAuthSession(storage, refresh, getMe)).resolves.toEqual({
+      session: { principal, token: "renewable-token" },
+      status: "authenticated",
+    });
+    expect(getMe).toHaveBeenCalledWith("renewable-token");
+    expect(storage.getItem(tokenKey)).toBeNull();
+    expect(storage.getItem(principalKey)).toBeNull();
+  });
+
+  it("migrates an existing verified legacy session before attempting refresh", async () => {
+    const storage = new MemoryStorage();
+    storedSession(storage, "legacy-token");
+    const refresh = vi.fn();
+    const getMe = vi.fn().mockResolvedValue(principal);
+
+    await expect(restoreRenewableAuthSession(storage, refresh, getMe)).resolves.toEqual({
+      session: { principal, token: "legacy-token" },
+      status: "authenticated",
+    });
+    expect(getMe).toHaveBeenCalledWith("legacy-token");
+    expect(refresh).not.toHaveBeenCalled();
+  });
+
+  it("continues to renewable bootstrap after a stored legacy token is confirmed invalid", async () => {
+    const storage = new MemoryStorage();
+    storedSession(storage, "invalid-legacy-token");
+    const refresh = vi.fn().mockResolvedValue("renewable-token");
+    const getMe = vi
+      .fn()
+      .mockRejectedValueOnce(new ApiError("Invalid", 401, "auth_invalid"))
+      .mockResolvedValueOnce(principal);
+
+    await expect(restoreRenewableAuthSession(storage, refresh, getMe)).resolves.toEqual({
+      session: { principal, token: "renewable-token" },
+      status: "authenticated",
+    });
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(getMe).toHaveBeenNthCalledWith(2, "renewable-token");
+  });
+
+  it("does not downgrade after the renewable server rejects its browser credential", async () => {
+    const storage = new MemoryStorage();
+    const refresh = vi.fn().mockRejectedValue(new ApiError("Invalid", 401, "auth_invalid"));
+    const getMe = vi.fn();
+
+    await expect(restoreRenewableAuthSession(storage, refresh, getMe)).resolves.toEqual({
+      status: "unauthenticated",
+    });
+    expect(getMe).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [new TypeError("Failed to fetch"), "network"],
+    [new ApiError("Unavailable", 503, "auth_verification_unavailable"), "verification_unavailable"],
+    [new ApiError("Dormant server", 404, "renewable_sessions_unavailable"), "unexpected"],
+  ] as const)(
+    "fails closed without falling back on an indeterminate refresh error",
+    async (error, reason) => {
+      const storage = new MemoryStorage();
+      storage.setItem(principalKey, JSON.stringify(principal));
+      const getMe = vi.fn();
+
+      await expect(
+        restoreRenewableAuthSession(storage, vi.fn().mockRejectedValue(error), getMe),
+      ).resolves.toEqual({ reason, status: "temporarily_unavailable" });
+      expect(getMe).not.toHaveBeenCalled();
+      expect(storage.getItem(principalKey)).not.toBeNull();
+    },
+  );
 });

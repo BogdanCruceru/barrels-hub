@@ -48,7 +48,7 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-function isAuthPrincipal(value: unknown): value is AuthPrincipal {
+export function isAuthPrincipal(value: unknown): value is AuthPrincipal {
   if (typeof value !== "object" || value === null) return false;
   const candidate = value as Record<string, unknown>;
   return (
@@ -63,7 +63,7 @@ function isAuthPrincipal(value: unknown): value is AuthPrincipal {
   );
 }
 
-function unavailableReason(error: unknown): AuthUnavailableReason {
+export function authUnavailableReason(error: unknown): AuthUnavailableReason {
   if (error instanceof TypeError) return "network";
   if (!(error instanceof ApiError)) return "unexpected";
   if (error.status === 403) return "forbidden";
@@ -96,6 +96,49 @@ export async function restoreStoredAuthSession(
       clearStoredAuthSession(storage);
       return { status: "unauthenticated" };
     }
-    return { reason: unavailableReason(error), status: "temporarily_unavailable" };
+    return { reason: authUnavailableReason(error), status: "temporarily_unavailable" };
+  }
+}
+
+export async function restoreRenewableAuthSession(
+  storage: AuthStorage,
+  refresh: () => Promise<string>,
+  getMe: (token: string) => Promise<AuthPrincipal>,
+): Promise<AuthSessionRestoration> {
+  if (storage.getItem(tokenKey)) {
+    const legacyRestoration = await restoreStoredAuthSession(storage, getMe);
+    if (legacyRestoration.status !== "unauthenticated") return legacyRestoration;
+  }
+
+  let token: string;
+  try {
+    token = await refresh();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401 && error.stableCode === "auth_invalid") {
+      clearStoredAuthSession(storage);
+      return { status: "unauthenticated" };
+    }
+    return {
+      reason: authUnavailableReason(error),
+      status: "temporarily_unavailable",
+    };
+  }
+
+  try {
+    const principal = await getMe(token);
+    if (!isAuthPrincipal(principal)) {
+      return { reason: "unexpected", status: "temporarily_unavailable" };
+    }
+    clearStoredAuthSession(storage);
+    return { session: { principal, token }, status: "authenticated" };
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401 && error.stableCode === "auth_invalid") {
+      clearStoredAuthSession(storage);
+      return { status: "unauthenticated" };
+    }
+    return {
+      reason: authUnavailableReason(error),
+      status: "temporarily_unavailable",
+    };
   }
 }

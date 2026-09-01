@@ -18,6 +18,10 @@ import {
   listTaskBlockageHistory,
   listTaskSourceReportAttachments,
   login,
+  loginRenewable,
+  logoutRenewable,
+  refreshRenewable,
+  setTokenRenewalHandler,
   setUnauthorizedHandler,
   takeRequestForReview,
 } from "./api";
@@ -62,6 +66,7 @@ function unauthorizedResponse(): Response {
 }
 
 afterEach(() => {
+  setTokenRenewalHandler(undefined);
   setUnauthorizedHandler(undefined);
   resetAttachmentFeatureAvailabilityForTests();
   vi.unstubAllGlobals();
@@ -188,6 +193,89 @@ describe("login API contract", () => {
     await expect(login({ pin: "2468", username: "staff.pub" })).resolves.toEqual(result);
     const request = fetchMock.mock.calls[0]?.[1] as RequestInit;
     expect(JSON.parse(String(request.body))).toEqual({ pin: "2468", username: "staff.pub" });
+  });
+});
+
+describe("dormant renewable auth API contract", () => {
+  it("uses only the marked same-origin credentialed login contract", async () => {
+    const result = {
+      accessToken: "renewable-token",
+      principal: {
+        displayName: "Staff Barrels Pub",
+        locationIds: [],
+        roles: ["STAFF"],
+        userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4102",
+      },
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(result), {
+        headers: { "Content-Type": "application/json" },
+        status: 200,
+      }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await loginRenewable({ pin: "2468", username: "staff.pub" });
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/v1/auth/login",
+      expect.objectContaining({
+        body: JSON.stringify({ pin: "2468", username: "staff.pub" }),
+        credentials: "include",
+        method: "POST",
+      }),
+    );
+    const options = fetchMock.mock.calls[0]?.[1] as RequestInit;
+    expect(new Headers(options.headers)).toEqual(
+      new Headers({
+        "Content-Type": "application/json",
+        "X-Barrels-Session": "renewable-v1",
+      }),
+    );
+  });
+
+  it("sends exact JSON POST refresh and logout requests and accepts 204", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ accessToken: "fresh-token" }), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      )
+      .mockResolvedValueOnce(new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(refreshRenewable()).resolves.toEqual({ accessToken: "fresh-token" });
+    await expect(logoutRenewable()).resolves.toBeUndefined();
+
+    for (const [url, options] of fetchMock.mock.calls as Array<[string, RequestInit]>) {
+      expect(url).toMatch(/^\/api\/v1\/auth\/(refresh|logout)$/u);
+      expect(options).toMatchObject({ body: "{}", credentials: "include", method: "POST" });
+      expect(new Headers(options.headers).get("X-Barrels-Session")).toBe("renewable-v1");
+      expect(new Headers(options.headers).get("Content-Type")).toBe("application/json");
+    }
+  });
+
+  it("retries one authenticated request with the renewed bearer", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(unauthorizedResponse())
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify([{ id: "location-1", code: "PUB", name: "Pub" }]), {
+          headers: { "Content-Type": "application/json" },
+          status: 200,
+        }),
+      );
+    const renew = vi.fn().mockResolvedValue("fresh-token");
+    setTokenRenewalHandler(renew);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(listLocations("expired-token")).resolves.toHaveLength(1);
+
+    expect(renew).toHaveBeenCalledWith("expired-token");
+    const retryOptions = fetchMock.mock.calls[1]?.[1] as RequestInit;
+    expect(new Headers(retryOptions.headers).get("Authorization")).toBe("Bearer fresh-token");
   });
 });
 
