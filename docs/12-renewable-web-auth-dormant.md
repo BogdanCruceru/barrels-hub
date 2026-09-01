@@ -23,10 +23,14 @@ După primul bootstrap renewable reușit sau primul login marcat, tokenul și pr
 
 ## Reînnoire și logout
 
-Un `401 auth_invalid` primit pentru access tokenul curent pornește refresh și repetă cererea o singură dată cu tokenul nou. Cererile concurente din aceeași pagină împart aceeași promisiune de refresh. Un răspuns întârziat pentru un token vechi reutilizează tokenul curent și nu invalidează sesiunea nouă. Coordonarea între taburi nu este introdusă în această etapă.
+Un `401 auth_invalid` primit pentru access tokenul curent pornește refresh și repetă cererea o singură dată cu tokenul nou. Cererile concurente din aceeași pagină împart aceeași promisiune de refresh. Un răspuns întârziat pentru un token vechi reutilizează tokenul curent și nu invalidează sesiunea nouă.
 
-Logout-ul renewable așteaptă un refresh local deja pornit, apoi cere revocarea sesiunii curente. Starea din memorie este ștearsă numai după confirmarea logout-ului; o eroare temporară păstrează sesiunea locală, deoarece serverul păstrează intenționat cookie-ul când revocarea nu poate fi confirmată.
+În modul renewable, taburile aceluiași origin coordonează refresh-ul printr-un canal `BroadcastChannel` versionat și, când browserul îl oferă, prin același Web Lock folosit de refresh și logout. Access tokenul poate fi transmis numai efemer între taburi; mesajele sunt validate strict, inclusiv structura JWT și identificatorul `sid` al familiei de sesiune. Un tab care așteaptă lock-ul adoptă tokenul anunțat de peer în loc să rotească din nou credentialul. Fără Web Locks, un `409 auth_refresh_conflict` așteaptă pentru o perioadă scurtă și limitată anunțul peer-ului și păstrează conflictul original dacă anunțul nu apare. Un `503` nu invalidează sesiunea, iar un `401 auth_invalid` confirmat sau un logout reușit invalidează memoria celorlalte taburi. Identificatorul familiei și generația mesajelor împiedică un succes vechi să reactiveze o sesiune revocată.
+
+Dacă `BroadcastChannel` sau Web Locks nu sunt disponibile ori nu pot fi create, clientul revine controlat la single-flight-ul din tabul curent. Nu folosește `localStorage`, `sessionStorage` sau altă persistență drept mutex ori transport.
+
+Logout-ul renewable așteaptă un refresh local deja pornit, apoi cere revocarea sesiunii curente. Starea din memorie este ștearsă numai după confirmarea logout-ului; o eroare temporară păstrează sesiunea locală, deoarece serverul păstrează intenționat cookie-ul când revocarea nu poate fi confirmată. În acest caz, interfața afișează mesajul „Deconectarea nu a putut fi confirmată. Încearcă din nou.” și permite reîncercarea.
 
 ## Limita acestei schimbări
 
-Schimbarea se oprește cu flag-ul Web dormant. Înainte de orice activare production sunt necesare separat: configurarea și validarea proxy-ului same-origin, secretele și politica API, originul permis exact, testarea multi-tab și un plan observabil de rollout/rollback. Niciunul dintre acești pași nu este executat de această schimbare.
+Schimbarea se oprește cu flag-ul Web dormant. Înainte de orice activare production sunt necesare separat: configurarea și validarea proxy-ului same-origin, secretele și politica API, originul permis exact, validarea multi-tab într-un browser production-like și un plan observabil de rollout/rollback. Niciunul dintre acești pași nu este executat de această schimbare.

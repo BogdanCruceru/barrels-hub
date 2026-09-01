@@ -98,7 +98,7 @@ export function AuthProvider({
         return;
       }
 
-      if (mode === "renewable") renewableClient.current.clear();
+      if (mode === "renewable") renewableClient.current.invalidate();
       setReason(null);
       transitionStatus("unauthenticated");
     },
@@ -158,9 +158,11 @@ export function AuthProvider({
 
   const invalidateRejectedSession = useCallback(
     (rejectedToken: string): void => {
-      if (tokenRef.current === rejectedToken) clearSession();
+      if (tokenRef.current !== rejectedToken) return;
+      if (mode === "renewable") renewableClient.current.invalidate();
+      clearSession();
     },
-    [clearSession],
+    [clearSession, mode],
   );
 
   const renewRejectedSession = useCallback(
@@ -201,10 +203,24 @@ export function AuthProvider({
   }, [mode, renewRejectedSession]);
 
   useEffect(() => {
+    if (mode !== "renewable") return undefined;
+    return renewableClient.current.setPeerSessionHandlers({
+      invalidated: clearSession,
+      token: (peerToken) => {
+        if (!mounted.current || statusRef.current !== "authenticated" || !tokenRef.current) return;
+        sessionRevision.current += 1;
+        tokenRef.current = peerToken;
+        setToken(peerToken);
+      },
+    });
+  }, [clearSession, mode]);
+
+  useEffect(() => {
     mounted.current = true;
     void verifyStoredSession();
     return () => {
       mounted.current = false;
+      renewableClient.current.dispose();
     };
   }, [verifyStoredSession]);
 

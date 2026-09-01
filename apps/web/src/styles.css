@@ -283,6 +283,10 @@ textarea:focus {
   align-items: center;
   gap: 9px;
 }
+.logout-error {
+  width: min(calc(100% - 32px), 900px);
+  margin: 16px auto 0;
+}
 .admin-link.active {
   border-color: #efb367;
   color: #17231d;

@@ -34,6 +34,7 @@ function requiresInboxAttention(request: WorkRequestDto): boolean {
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
   const location = useLocation();
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
@@ -43,6 +44,7 @@ export function AppShell(): React.JSX.Element {
     (notificationSummary?.unread ?? 0) +
     requestAttentionCount;
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Route changes deliberately refresh shell counters.
   useEffect(() => {
     if (!auth.token) return;
     const load = (): void => {
@@ -70,6 +72,15 @@ export function AppShell(): React.JSX.Element {
     };
   }, [auth.token, location.pathname]);
 
+  const logout = async (): Promise<void> => {
+    setLogoutError(null);
+    try {
+      await auth.logout();
+    } catch {
+      setLogoutError("Deconectarea nu a putut fi confirmată. Încearcă din nou.");
+    }
+  };
+
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -86,11 +97,16 @@ export function AppShell(): React.JSX.Element {
               Administrare
             </NavLink>
           ) : null}
-          <button className="ghost" onClick={() => void auth.logout()} type="button">
+          <button className="ghost" onClick={() => void logout()} type="button">
             Ieșire
           </button>
         </div>
       </header>
+      {logoutError ? (
+        <p className="error logout-error" role="alert">
+          {logoutError}
+        </p>
+      ) : null}
       <main className="content">
         <Outlet />
       </main>

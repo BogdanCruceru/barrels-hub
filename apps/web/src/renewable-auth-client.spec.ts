@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { RenewableAuthClient } from "./renewable-auth-client";
+import { RenewableAuthCoordinator } from "./renewable-auth-coordinator";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -10,6 +11,22 @@ function dependencies() {
     logout: vi.fn().mockResolvedValue(undefined),
     refresh: vi.fn(),
   };
+}
+
+function isolatedCoordinator(): RenewableAuthCoordinator {
+  return new RenewableAuthCoordinator({
+    channel: null,
+    conflictWaitMs: 1,
+    locks: null,
+    senderId: crypto.randomUUID(),
+  });
+}
+
+function clientWith(
+  api: ReturnType<typeof dependencies>,
+  coordinator = isolatedCoordinator(),
+): RenewableAuthClient {
+  return new RenewableAuthClient(api, { coordinator });
 }
 
 describe("RenewableAuthClient", () => {
@@ -25,7 +42,7 @@ describe("RenewableAuthClient", () => {
       },
     };
     api.login.mockResolvedValue(result);
-    const client = new RenewableAuthClient(api);
+    const client = clientWith(api);
 
     await expect(client.login({ pin: "2468", username: "staff.pub" })).resolves.toEqual(result);
     expect(client.token).toBe("renewable-token");
@@ -39,7 +56,7 @@ describe("RenewableAuthClient", () => {
         resolveRefresh = resolve;
       }),
     );
-    const client = new RenewableAuthClient(api);
+    const client = clientWith(api);
 
     const first = client.bootstrap();
     const second = client.bootstrap();
@@ -66,7 +83,7 @@ describe("RenewableAuthClient", () => {
         }),
       );
     vi.stubGlobal("fetch", fetchMock);
-    const client = new RenewableAuthClient();
+    const client = new RenewableAuthClient(undefined, { coordinator: isolatedCoordinator() });
     client.adoptToken("current-access-token");
 
     const conflict = await client.bootstrap().catch((error: unknown) => error);
@@ -102,7 +119,7 @@ describe("RenewableAuthClient", () => {
         }),
       );
     vi.stubGlobal("fetch", fetchMock);
-    const client = new RenewableAuthClient();
+    const client = new RenewableAuthClient(undefined, { coordinator: isolatedCoordinator() });
 
     const unavailable = await client.bootstrap().catch((error: unknown) => error);
     expect(unavailable).toBeInstanceOf(ApiError);
@@ -120,7 +137,7 @@ describe("RenewableAuthClient", () => {
   it("reuses the current token for a delayed rejection of an older token", async () => {
     const api = dependencies();
     api.refresh.mockResolvedValue({ accessToken: "fresh-token" });
-    const client = new RenewableAuthClient(api);
+    const client = clientWith(api);
     await client.bootstrap();
 
     await expect(client.renewRejectedToken("older-token")).resolves.toBe("fresh-token");
@@ -135,7 +152,7 @@ describe("RenewableAuthClient", () => {
         resolveRefresh = resolve;
       }),
     );
-    const client = new RenewableAuthClient(api);
+    const client = clientWith(api);
     const refresh = client.bootstrap();
     const logout = client.logout();
 
@@ -152,7 +169,7 @@ describe("RenewableAuthClient", () => {
     const api = dependencies();
     api.refresh.mockResolvedValue({ accessToken: "current-token" });
     api.logout.mockRejectedValue(new Error("temporary failure"));
-    const client = new RenewableAuthClient(api);
+    const client = clientWith(api);
     await client.bootstrap();
 
     await expect(client.logout()).rejects.toThrow("temporary failure");
