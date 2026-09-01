@@ -3,8 +3,13 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ConfigService } from "@nestjs/config";
-import { Pool, type QueryResultRow } from "pg";
+import type { QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
+import {
+  type CreatedPostgresTestDatabase,
+  classifyPostgresTestTarget,
+  PostgresTestHarness,
+} from "../../test/postgres-test-harness";
 import { IdentityService } from "../auth/identity.service";
 import {
   DatabaseService,
@@ -58,69 +63,12 @@ const postgresTestUrl = process.env.BH103_V9_POSTGRES_URL;
 const remotePostgresTestOptIn =
   process.env.BH103_V11_ALLOW_REMOTE_POSTGRES_TEST?.toLowerCase() === "true";
 
-type PostgresTestTargetReason =
-  | "allowed_local"
-  | "allowed_remote_test"
-  | "invalid_url"
-  | "missing_url"
-  | "remote_opt_in_required"
-  | "source_not_test_only";
-
-interface PostgresTestTarget {
-  allowed: boolean;
-  reason: PostgresTestTargetReason;
-}
-
-interface CreatedPostgresTestDatabase {
-  connectionString: string;
-  databaseName: string;
-}
-
-function classifyPostgresTestTarget(
-  rawConnectionString: string | undefined,
-  allowRemote: boolean,
-): PostgresTestTarget {
-  if (!rawConnectionString) return { allowed: false, reason: "missing_url" };
-
-  let url: URL;
-  try {
-    url = new URL(rawConnectionString);
-  } catch {
-    return { allowed: false, reason: "invalid_url" };
-  }
-  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") {
-    return { allowed: false, reason: "invalid_url" };
-  }
-
-  const hostname = url.hostname.toLowerCase();
-  if (!hostname) return { allowed: false, reason: "invalid_url" };
-
-  let sourceDatabase: string;
-  try {
-    sourceDatabase = decodeURIComponent(url.pathname.replace(/^\//u, ""));
-  } catch {
-    return { allowed: false, reason: "invalid_url" };
-  }
-  const hasTestMarker = /(?:^|[-_])(test|testing|ci)(?:[-_]|$)/iu.test(sourceDatabase);
-  const hasProductionMarker = /(?:^|[-_])(prod|production|live)(?:[-_]|$)/iu.test(sourceDatabase);
-  const isClearlyTestOnly = hasTestMarker && !hasProductionMarker;
-  if (!isClearlyTestOnly) {
-    return { allowed: false, reason: "source_not_test_only" };
-  }
-
-  const isLoopback =
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    hostname === "[::1]";
-  if (isLoopback) {
-    return { allowed: true, reason: "allowed_local" };
-  }
-  if (!allowRemote) return { allowed: false, reason: "remote_opt_in_required" };
-  return { allowed: true, reason: "allowed_remote_test" };
-}
-
-const postgresTestTarget = classifyPostgresTestTarget(postgresTestUrl, remotePostgresTestOptIn);
+const postgresTestHarness = new PostgresTestHarness({
+  allowRemote: remotePostgresTestOptIn,
+  prefixRoot: "bh103_v11",
+  sourceConnectionString: postgresTestUrl,
+});
+const postgresTestTarget = postgresTestHarness.target;
 
 function pgliteDatabase(dataDir: string): DatabaseService {
   return new DatabaseService(new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }));
@@ -221,92 +169,19 @@ async function expectDatabaseError(action: Promise<unknown>, code: string): Prom
   await expect(action).rejects.toMatchObject({ code });
 }
 
-function requirePostgresTestConnectionString(): string {
-  if (!postgresTestTarget.allowed || !postgresTestUrl) {
-    throw new Error("A safe PostgreSQL v11 test target is required.");
-  }
-  return postgresTestUrl;
-}
-
-function postgresSourceDatabaseName(connectionString: string): string {
-  try {
-    return decodeURIComponent(new URL(connectionString).pathname.replace(/^\//u, ""));
-  } catch {
-    throw new Error("A valid PostgreSQL v11 test target is required.");
-  }
-}
-
 function createPostgresTestDatabaseName(prefix: string, sourceDatabaseName: string): string {
-  if (!/^bh103_v11_[a-z0-9_]+$/u.test(prefix)) {
-    throw new Error("PostgreSQL v11 test database prefix is unsafe.");
-  }
-  const databaseName = `${prefix}_test_${randomUUID().replaceAll("-", "")}`;
-  if (
-    databaseName === sourceDatabaseName ||
-    !/^bh103_v11_[a-z0-9_]+_test_[a-f0-9]{32}$/u.test(databaseName)
-  ) {
-    throw new Error("PostgreSQL v11 generated test database name is unsafe.");
-  }
-  return databaseName;
-}
-
-function assertGeneratedPostgresTestDatabaseName(databaseName: string): void {
-  if (!/^bh103_v11_[a-z0-9_]+_test_[a-f0-9]{32}$/u.test(databaseName)) {
-    throw new Error("PostgreSQL v11 cleanup target is not a generated test database.");
-  }
-}
-
-function postgresDatabaseUrl(adminConnectionString: string, databaseName: string): string {
-  const url = new URL(adminConnectionString);
-  url.pathname = `/${databaseName}`;
-  return url.toString();
+  return postgresTestHarness.createDatabaseName(prefix, sourceDatabaseName);
 }
 
 async function createPostgresTestDatabase(prefix: string): Promise<CreatedPostgresTestDatabase> {
-  const adminConnectionString = requirePostgresTestConnectionString();
-  const databaseName = createPostgresTestDatabaseName(
-    prefix,
-    postgresSourceDatabaseName(adminConnectionString),
-  );
-  const admin = new Pool({ connectionString: adminConnectionString });
-  try {
-    await admin.query(`CREATE DATABASE "${databaseName}"`);
-  } finally {
-    await admin.end();
-  }
-  return {
-    connectionString: postgresDatabaseUrl(adminConnectionString, databaseName),
-    databaseName,
-  };
-}
-
-async function dropPostgresTestDatabase(databaseName: string): Promise<void> {
-  assertGeneratedPostgresTestDatabaseName(databaseName);
-  const admin = new Pool({ connectionString: requirePostgresTestConnectionString() });
-  try {
-    await admin.query(
-      `SELECT pg_terminate_backend(pid)
-       FROM pg_stat_activity
-       WHERE datname = $1 AND pid <> pg_backend_pid()`,
-      [databaseName],
-    );
-    await admin.query(`DROP DATABASE "${databaseName}"`);
-  } catch {
-    throw new Error("PostgreSQL v11 test database cleanup failed.");
-  } finally {
-    await admin.end();
-  }
+  return postgresTestHarness.createDatabase(prefix);
 }
 
 async function closeAndDropPostgresTestDatabase(
   created: CreatedPostgresTestDatabase,
   databases: (DatabaseService | undefined)[],
 ): Promise<void> {
-  const shutdowns = await Promise.allSettled(databases.map((database) => close(database)));
-  await dropPostgresTestDatabase(created.databaseName);
-  if (shutdowns.some((shutdown) => shutdown.status === "rejected")) {
-    throw new Error("PostgreSQL v11 test database shutdown failed before cleanup.");
-  }
+  await postgresTestHarness.closeAndDrop(created, databases);
 }
 
 async function expectMarkerPresentPgliteSchemaRejected(

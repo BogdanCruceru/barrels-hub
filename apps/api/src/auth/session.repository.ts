@@ -92,6 +92,37 @@ export type RevokeAllUserFamiliesResult =
   | RevokeAllUserFamiliesTransactionResult
   | { status: "dependency_failure" };
 
+export interface RotateRefreshCredentialInput {
+  graceSeconds: number;
+  idleTtlSeconds: number;
+  presentedTokenHash: Buffer;
+  presentedTokenHashKeyVersion: number;
+  successorTokenHash: Buffer;
+  successorTokenHashKeyVersion: number;
+  successorTokenId: string;
+}
+
+export interface RotatedRefreshCredential {
+  absoluteExpiresAt: string;
+  familyId: string;
+  generation: number;
+  idleExpiresAt: string;
+  lastUsedAt: string;
+  successorTokenCreatedAt: string;
+  successorTokenExpiresAt: string;
+  successorTokenHashKeyVersion: number;
+  successorTokenId: string;
+  userId: string;
+  version: number;
+}
+
+export type RotateRefreshCredentialResult =
+  | { rotation: RotatedRefreshCredential; status: "rotated" }
+  | { status: "refresh_conflict" }
+  | { status: "confirmed_reuse" }
+  | { status: "invalid" }
+  | { status: "dependency_failure" };
+
 interface UserRow extends QueryResultRow {
   active: boolean;
   id: string;
@@ -125,6 +156,47 @@ interface VersionRow extends QueryResultRow {
   version: number;
 }
 
+interface RotationDiscoveryRow extends QueryResultRow {
+  family_id: string;
+  token_id: string;
+  user_id: string;
+}
+
+interface RotationFamilyRow extends QueryResultRow {
+  absolute_expires_at: Date | string;
+  id: string;
+  idle_expires_at: Date | string;
+  revoked_at: Date | string | null;
+  user_id: string;
+  version: number;
+}
+
+interface RotationTokenRow extends QueryResultRow {
+  expires_at: Date | string;
+  family_id: string;
+  generation: number;
+  grace_expires_at: Date | string | null;
+  id: string;
+  replaced_by: string | null;
+  reuse_detected_at: Date | string | null;
+  rotated_at: Date | string | null;
+  token_hash: Buffer | Uint8Array;
+  token_hash_key_version: number;
+}
+
+interface RotatedFamilyRow extends QueryResultRow {
+  idle_expires_at: Date | string;
+  last_used_at: Date | string;
+  version: number;
+}
+
+interface RotatedTokenRow extends QueryResultRow {
+  created_at: Date | string;
+  expires_at: Date | string;
+  generation: number;
+  id: string;
+}
+
 const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const createInputFields = [
   "absoluteTtlSeconds",
@@ -139,6 +211,15 @@ const createInputFields = [
 const validateInputFields = ["expectedVersion", "familyId", "userId"] as const;
 const revokeFamilyInputFields = ["familyId", "reason"] as const;
 const revokeAllInputFields = ["reason", "userId"] as const;
+const rotateInputFields = [
+  "graceSeconds",
+  "idleTtlSeconds",
+  "presentedTokenHash",
+  "presentedTokenHashKeyVersion",
+  "successorTokenHash",
+  "successorTokenHashKeyVersion",
+  "successorTokenId",
+] as const;
 
 function invalidInput(): never {
   throw new InvalidSessionRepositoryInputError();
@@ -179,12 +260,41 @@ function assertCreateInput(input: CreateSessionFamilyInput): void {
   if (input.idleTtlSeconds > input.absoluteTtlSeconds) invalidInput();
 }
 
+function snapshotRotateInput(input: RotateRefreshCredentialInput): RotateRefreshCredentialInput {
+  assertOnlyFields(input, rotateInputFields);
+  assertPositiveInteger(input.graceSeconds);
+  assertPositiveInteger(input.idleTtlSeconds);
+  assertPositiveInteger(input.presentedTokenHashKeyVersion, MAX_REFRESH_HMAC_KEY_VERSION);
+  assertPositiveInteger(input.successorTokenHashKeyVersion, MAX_REFRESH_HMAC_KEY_VERSION);
+  assertUuid(input.successorTokenId);
+  if (
+    !Buffer.isBuffer(input.presentedTokenHash) ||
+    input.presentedTokenHash.length !== 32 ||
+    !Buffer.isBuffer(input.successorTokenHash) ||
+    input.successorTokenHash.length !== 32 ||
+    input.graceSeconds > input.idleTtlSeconds
+  ) {
+    invalidInput();
+  }
+  return {
+    ...input,
+    presentedTokenHash: Buffer.from(input.presentedTokenHash),
+    successorTokenHash: Buffer.from(input.successorTokenHash),
+  };
+}
+
 function iso(value: Date | string): string {
   return new Date(value).toISOString();
 }
 
 function repositoryInvariant(): never {
   throw new Error("session_repository_invariant");
+}
+
+function milliseconds(value: Date | string): number {
+  const parsed = new Date(value).getTime();
+  if (!Number.isFinite(parsed)) return repositoryInvariant();
+  return parsed;
 }
 
 @Injectable()
@@ -314,6 +424,182 @@ export class SessionRepository {
         [input.familyId, input.userId, input.expectedVersion],
       );
       return result.rows[0] ? { status: "valid" } : { status: "invalid" };
+    } catch {
+      return { status: "dependency_failure" };
+    }
+  }
+
+  async rotateRefreshCredential(
+    input: RotateRefreshCredentialInput,
+  ): Promise<RotateRefreshCredentialResult> {
+    const request = snapshotRotateInput(input);
+
+    try {
+      return await this.database.transaction(async (transaction) => {
+        const discoveryResult = await transaction.query<RotationDiscoveryRow>(
+          `SELECT token.id AS token_id, token.family_id, family.user_id
+           FROM auth_refresh_tokens token
+           JOIN auth_session_families family ON family.id = token.family_id
+           WHERE token.token_hash = $1
+             AND token.token_hash_key_version = $2`,
+          [request.presentedTokenHash, request.presentedTokenHashKeyVersion],
+        );
+        const discovery = discoveryResult.rows[0];
+        if (!discovery) return { status: "invalid" };
+
+        // Global mutation lock order: USER -> SESSION FAMILY -> REFRESH TOKEN.
+        const userResult = await transaction.query<UserRow>(
+          "SELECT id, active FROM users WHERE id = $1 FOR UPDATE",
+          [discovery.user_id],
+        );
+        const user = userResult.rows[0];
+        if (!user) return { status: "invalid" };
+
+        const familyResult = await transaction.query<RotationFamilyRow>(
+          `SELECT id, user_id, idle_expires_at, absolute_expires_at, revoked_at, version
+           FROM auth_session_families
+           WHERE id = $1
+           FOR UPDATE`,
+          [discovery.family_id],
+        );
+        const family = familyResult.rows[0];
+        if (!family || family.user_id !== discovery.user_id) return { status: "invalid" };
+
+        const tokenResult = await transaction.query<RotationTokenRow>(
+          `SELECT id, family_id, token_hash, token_hash_key_version, expires_at,
+                  rotated_at, grace_expires_at, replaced_by, generation, reuse_detected_at
+           FROM auth_refresh_tokens
+           WHERE id = $1
+           FOR UPDATE`,
+          [discovery.token_id],
+        );
+        const token = tokenResult.rows[0];
+        if (
+          !token ||
+          token.id !== discovery.token_id ||
+          token.family_id !== family.id ||
+          token.token_hash_key_version !== request.presentedTokenHashKeyVersion ||
+          !Buffer.from(token.token_hash).equals(request.presentedTokenHash)
+        ) {
+          return { status: "invalid" };
+        }
+
+        const clockResult = await transaction.query<TimestampRow>(
+          "SELECT clock_timestamp() AS value",
+        );
+        const databaseNow = clockResult.rows[0]?.value;
+        if (!databaseNow) return repositoryInvariant();
+        const nowMs = milliseconds(databaseNow);
+        if (
+          !user.active ||
+          milliseconds(family.idle_expires_at) <= nowMs ||
+          milliseconds(family.absolute_expires_at) <= nowMs ||
+          milliseconds(token.expires_at) <= nowMs
+        ) {
+          return { status: "invalid" };
+        }
+
+        if (token.rotated_at) {
+          if (!token.grace_expires_at || !token.replaced_by) return { status: "invalid" };
+          if (nowMs <= milliseconds(token.grace_expires_at)) {
+            return family.revoked_at ? { status: "invalid" } : { status: "refresh_conflict" };
+          }
+
+          await transaction.query(
+            `UPDATE auth_refresh_tokens
+             SET reuse_detected_at = COALESCE(reuse_detected_at, $2)
+             WHERE id = $1`,
+            [token.id, databaseNow],
+          );
+          await transaction.query(
+            `UPDATE auth_session_families
+             SET revoked_at = $2, revocation_reason = 'refresh_reuse', version = version + 1
+             WHERE id = $1 AND revoked_at IS NULL`,
+            [family.id, databaseNow],
+          );
+          return { status: "confirmed_reuse" };
+        }
+
+        if (
+          family.revoked_at ||
+          token.grace_expires_at ||
+          token.replaced_by ||
+          token.reuse_detected_at ||
+          !Number.isSafeInteger(token.generation) ||
+          token.generation <= 0
+        ) {
+          return { status: "invalid" };
+        }
+
+        const idleResult = await transaction.query<TimestampRow>(
+          `SELECT LEAST(
+             $1::timestamptz + ($2 * interval '1 second'),
+             $3::timestamptz
+           ) AS value`,
+          [databaseNow, request.idleTtlSeconds, family.absolute_expires_at],
+        );
+        const newIdleExpiresAt = idleResult.rows[0]?.value;
+        if (!newIdleExpiresAt || milliseconds(newIdleExpiresAt) <= nowMs) {
+          return repositoryInvariant();
+        }
+
+        const predecessorResult = await transaction.query(
+          `UPDATE auth_refresh_tokens
+           SET rotated_at = $2,
+               grace_expires_at = $2::timestamptz + ($3 * interval '1 second'),
+               replaced_by = $4
+           WHERE id = $1 AND rotated_at IS NULL
+           RETURNING id`,
+          [token.id, databaseNow, request.graceSeconds, request.successorTokenId],
+        );
+        if (!predecessorResult.rows[0]) return repositoryInvariant();
+
+        const successorResult = await transaction.query<RotatedTokenRow>(
+          `INSERT INTO auth_refresh_tokens
+             (id, family_id, token_hash, token_hash_key_version,
+              created_at, expires_at, generation)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)
+           RETURNING id, created_at, expires_at, generation`,
+          [
+            request.successorTokenId,
+            family.id,
+            request.successorTokenHash,
+            request.successorTokenHashKeyVersion,
+            databaseNow,
+            newIdleExpiresAt,
+            token.generation + 1,
+          ],
+        );
+        const successor = successorResult.rows[0];
+        if (!successor) return repositoryInvariant();
+
+        const updateFamilyResult = await transaction.query<RotatedFamilyRow>(
+          `UPDATE auth_session_families
+           SET last_used_at = $2, idle_expires_at = $3
+           WHERE id = $1
+           RETURNING last_used_at, idle_expires_at, version`,
+          [family.id, databaseNow, newIdleExpiresAt],
+        );
+        const updatedFamily = updateFamilyResult.rows[0];
+        if (!updatedFamily) return repositoryInvariant();
+
+        return {
+          rotation: {
+            absoluteExpiresAt: iso(family.absolute_expires_at),
+            familyId: family.id,
+            generation: successor.generation,
+            idleExpiresAt: iso(updatedFamily.idle_expires_at),
+            lastUsedAt: iso(updatedFamily.last_used_at),
+            successorTokenCreatedAt: iso(successor.created_at),
+            successorTokenExpiresAt: iso(successor.expires_at),
+            successorTokenHashKeyVersion: request.successorTokenHashKeyVersion,
+            successorTokenId: successor.id,
+            userId: user.id,
+            version: updatedFamily.version,
+          },
+          status: "rotated",
+        };
+      });
     } catch {
       return { status: "dependency_failure" };
     }

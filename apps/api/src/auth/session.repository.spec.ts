@@ -8,6 +8,7 @@ import { DatabaseService } from "../database/database.service";
 import {
   type CreateSessionFamilyInput,
   InvalidSessionRepositoryInputError,
+  type RotateRefreshCredentialInput,
   SessionRepository,
 } from "./session.repository";
 
@@ -26,10 +27,20 @@ interface FamilyDatabaseRow {
 }
 
 interface TokenDatabaseRow {
+  created_at: Date | string;
   expires_at: Date | string;
   generation: number;
+  grace_expires_at: Date | string | null;
+  id: string;
+  replaced_by: string | null;
+  reuse_detected_at: Date | string | null;
+  rotated_at: Date | string | null;
   token_hash: Buffer | Uint8Array;
   token_hash_key_version: number;
+}
+
+interface RotationFamilyDatabaseRow extends FamilyDatabaseRow {
+  last_used_at: Date | string;
 }
 
 function iso(value: Date | string): string {
@@ -115,6 +126,37 @@ async function countFamilies(familyId: string): Promise<number> {
     [familyId],
   );
   return Number(result.rows[0]?.count ?? 0);
+}
+
+async function countTokens(tokenId: string): Promise<number> {
+  const result = await database.query<{ count: string | number }>(
+    "SELECT count(*) AS count FROM auth_refresh_tokens WHERE id = $1",
+    [tokenId],
+  );
+  return Number(result.rows[0]?.count ?? 0);
+}
+
+async function createStoredSession(userId?: string): Promise<CreateSessionFamilyInput> {
+  const input = createInput(userId ?? (await insertUser()));
+  const result = await repository.createSessionFamily(input);
+  if (result.status !== "created") throw new Error("Test session family was not created.");
+  return input;
+}
+
+function rotationInput(
+  predecessor: CreateSessionFamilyInput,
+  overrides: Partial<RotateRefreshCredentialInput> = {},
+): RotateRefreshCredentialInput {
+  return {
+    graceSeconds: 30,
+    idleTtlSeconds: 120,
+    presentedTokenHash: predecessor.tokenHash,
+    presentedTokenHashKeyVersion: predecessor.tokenHashKeyVersion,
+    successorTokenHash: randomBytes(32),
+    successorTokenHashKeyVersion: 1,
+    successorTokenId: randomUUID(),
+    ...overrides,
+  };
 }
 
 beforeAll(async () => {
@@ -322,6 +364,300 @@ describe("SessionRepository family validation", () => {
   });
 });
 
+describe("SessionRepository refresh rotation", () => {
+  it("rotates predecessor-first, creates generation N+1, and conflicts without branching", async () => {
+    const predecessor = await createStoredSession();
+    const request = rotationInput(predecessor);
+
+    const result = await repository.rotateRefreshCredential(request);
+
+    expect(result).toMatchObject({
+      rotation: {
+        familyId: predecessor.familyId,
+        generation: 2,
+        successorTokenId: request.successorTokenId,
+        version: 1,
+      },
+      status: "rotated",
+    });
+    if (result.status !== "rotated") throw new Error("Test credential was not rotated.");
+    expect(result.rotation.successorTokenCreatedAt).toBe(result.rotation.lastUsedAt);
+    expect(result.rotation.successorTokenExpiresAt).toBe(result.rotation.idleExpiresAt);
+
+    const tokens = await database.query<TokenDatabaseRow>(
+      `SELECT id, token_hash, token_hash_key_version, created_at, expires_at,
+              rotated_at, grace_expires_at, replaced_by, generation, reuse_detected_at
+       FROM auth_refresh_tokens
+       WHERE family_id = $1
+       ORDER BY generation`,
+      [predecessor.familyId],
+    );
+    expect(tokens.rows).toHaveLength(2);
+    expect(tokens.rows[0]).toMatchObject({
+      generation: 1,
+      replaced_by: request.successorTokenId,
+      reuse_detected_at: null,
+    });
+    expect(tokens.rows[0]?.rotated_at).not.toBeNull();
+    expect(tokens.rows[0]?.grace_expires_at).not.toBeNull();
+    expect(tokens.rows[1]).toMatchObject({
+      generation: 2,
+      id: request.successorTokenId,
+      replaced_by: null,
+      rotated_at: null,
+    });
+    expect(Buffer.from(tokens.rows[1]?.token_hash ?? [])).toEqual(request.successorTokenHash);
+    const familyBeforeConflict = await database.query<RotationFamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, last_used_at,
+              revoked_at, revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [predecessor.familyId],
+    );
+
+    const duplicate = rotationInput(predecessor);
+    await expect(repository.rotateRefreshCredential(duplicate)).resolves.toEqual({
+      status: "refresh_conflict",
+    });
+    const afterConflict = await database.query<TokenDatabaseRow>(
+      `SELECT id, token_hash, token_hash_key_version, created_at, expires_at,
+              rotated_at, grace_expires_at, replaced_by, generation, reuse_detected_at
+       FROM auth_refresh_tokens WHERE family_id = $1 ORDER BY generation`,
+      [predecessor.familyId],
+    );
+    const familyAfterConflict = await database.query<RotationFamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, last_used_at,
+              revoked_at, revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [predecessor.familyId],
+    );
+    expect(afterConflict.rows).toEqual(tokens.rows);
+    expect(familyAfterConflict.rows).toEqual(familyBeforeConflict.rows);
+  });
+
+  it("rolls back predecessor rotation and family timestamps when successor insertion fails", async () => {
+    const predecessor = await createStoredSession();
+    const duplicateSuccessorHash = randomBytes(32);
+    const duplicateOwner = await createStoredSession();
+    await database.query("UPDATE auth_refresh_tokens SET token_hash = $2 WHERE id = $1", [
+      duplicateOwner.tokenId,
+      duplicateSuccessorHash,
+    ]);
+    const beforeFamily = await database.query<RotationFamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, last_used_at,
+              revoked_at, revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [predecessor.familyId],
+    );
+    const request = rotationInput(predecessor, { successorTokenHash: duplicateSuccessorHash });
+
+    await expect(repository.rotateRefreshCredential(request)).resolves.toEqual({
+      status: "dependency_failure",
+    });
+
+    const predecessorAfter = await database.query<TokenDatabaseRow>(
+      `SELECT id, token_hash, token_hash_key_version, created_at, expires_at,
+              rotated_at, grace_expires_at, replaced_by, generation, reuse_detected_at
+       FROM auth_refresh_tokens WHERE id = $1`,
+      [predecessor.tokenId],
+    );
+    expect(predecessorAfter.rows[0]).toMatchObject({
+      grace_expires_at: null,
+      replaced_by: null,
+      rotated_at: null,
+    });
+    expect(await countTokens(request.successorTokenId)).toBe(0);
+    const familyAfter = await database.query<RotationFamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, last_used_at,
+              revoked_at, revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [predecessor.familyId],
+    );
+    expect(iso(familyAfter.rows[0]?.last_used_at ?? new Date(0))).toBe(
+      iso(beforeFamily.rows[0]?.last_used_at ?? new Date(1)),
+    );
+    expect(iso(familyAfter.rows[0]?.idle_expires_at ?? new Date(0))).toBe(
+      iso(beforeFamily.rows[0]?.idle_expires_at ?? new Date(1)),
+    );
+  });
+
+  it("records post-grace reuse and revokes the family exactly once", async () => {
+    const predecessor = await createStoredSession();
+    await expect(
+      repository.rotateRefreshCredential(rotationInput(predecessor)),
+    ).resolves.toMatchObject({ status: "rotated" });
+    await database.query(
+      `UPDATE auth_refresh_tokens
+       SET rotated_at = clock_timestamp() - interval '2 seconds',
+           grace_expires_at = clock_timestamp() - interval '1 second'
+       WHERE id = $1`,
+      [predecessor.tokenId],
+    );
+
+    await expect(repository.rotateRefreshCredential(rotationInput(predecessor))).resolves.toEqual({
+      status: "confirmed_reuse",
+    });
+    const firstToken = await database.query<TokenDatabaseRow>(
+      `SELECT id, token_hash, token_hash_key_version, created_at, expires_at,
+              rotated_at, grace_expires_at, replaced_by, generation, reuse_detected_at
+       FROM auth_refresh_tokens WHERE id = $1`,
+      [predecessor.tokenId],
+    );
+    const firstFamily = await database.query<FamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, revoked_at,
+              revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [predecessor.familyId],
+    );
+
+    await expect(repository.rotateRefreshCredential(rotationInput(predecessor))).resolves.toEqual({
+      status: "confirmed_reuse",
+    });
+    const repeatedToken = await database.query<TokenDatabaseRow>(
+      `SELECT id, token_hash, token_hash_key_version, created_at, expires_at,
+              rotated_at, grace_expires_at, replaced_by, generation, reuse_detected_at
+       FROM auth_refresh_tokens WHERE id = $1`,
+      [predecessor.tokenId],
+    );
+    const repeatedFamily = await database.query<FamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, revoked_at,
+              revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [predecessor.familyId],
+    );
+    expect(firstFamily.rows[0]).toMatchObject({
+      revocation_reason: "refresh_reuse",
+      version: 2,
+    });
+    expect(repeatedFamily.rows[0]).toMatchObject({
+      revocation_reason: "refresh_reuse",
+      version: 2,
+    });
+    expect(iso(repeatedToken.rows[0]?.reuse_detected_at ?? new Date(0))).toBe(
+      iso(firstToken.rows[0]?.reuse_detected_at ?? new Date(1)),
+    );
+    expect(iso(repeatedFamily.rows[0]?.revoked_at ?? new Date(0))).toBe(
+      iso(firstFamily.rows[0]?.revoked_at ?? new Date(1)),
+    );
+  });
+
+  it("marks reuse but preserves an existing family revocation reason and version", async () => {
+    const predecessor = await createStoredSession();
+    await repository.rotateRefreshCredential(rotationInput(predecessor));
+    await repository.revokeFamily({ familyId: predecessor.familyId, reason: "admin_revoked" });
+    const before = await database.query<FamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, revoked_at,
+              revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [predecessor.familyId],
+    );
+    await database.query(
+      `UPDATE auth_refresh_tokens
+       SET rotated_at = clock_timestamp() - interval '2 seconds',
+           grace_expires_at = clock_timestamp() - interval '1 second'
+       WHERE id = $1`,
+      [predecessor.tokenId],
+    );
+
+    await expect(repository.rotateRefreshCredential(rotationInput(predecessor))).resolves.toEqual({
+      status: "confirmed_reuse",
+    });
+    const after = await database.query<FamilyDatabaseRow>(
+      `SELECT idle_expires_at, absolute_expires_at, revoked_at,
+              revocation_reason, version
+       FROM auth_session_families WHERE id = $1`,
+      [predecessor.familyId],
+    );
+    const token = await database.query<TokenDatabaseRow>(
+      `SELECT id, token_hash, token_hash_key_version, created_at, expires_at,
+              rotated_at, grace_expires_at, replaced_by, generation, reuse_detected_at
+       FROM auth_refresh_tokens WHERE id = $1`,
+      [predecessor.tokenId],
+    );
+    expect(after.rows[0]).toMatchObject({ revocation_reason: "admin_revoked", version: 2 });
+    expect(iso(after.rows[0]?.revoked_at ?? new Date(0))).toBe(
+      iso(before.rows[0]?.revoked_at ?? new Date(1)),
+    );
+    expect(token.rows[0]?.reuse_detected_at).not.toBeNull();
+  });
+
+  it("returns the same generic invalid result for natural invalid states", async () => {
+    await expect(
+      repository.rotateRefreshCredential(
+        rotationInput(createInput(randomUUID()), { presentedTokenHash: randomBytes(32) }),
+      ),
+    ).resolves.toEqual({ status: "invalid" });
+
+    const inactive = await createStoredSession();
+    await database.query("UPDATE users SET active = false WHERE id = $1", [inactive.userId]);
+    await expect(repository.rotateRefreshCredential(rotationInput(inactive))).resolves.toEqual({
+      status: "invalid",
+    });
+
+    const revoked = await createStoredSession();
+    await repository.revokeFamily({ familyId: revoked.familyId, reason: "manual_logout" });
+    await expect(repository.rotateRefreshCredential(rotationInput(revoked))).resolves.toEqual({
+      status: "invalid",
+    });
+
+    const tokenExpired = await createStoredSession();
+    await database.query(
+      `UPDATE auth_refresh_tokens
+       SET created_at = clock_timestamp() - interval '2 hours',
+           expires_at = clock_timestamp() - interval '1 hour'
+       WHERE id = $1`,
+      [tokenExpired.tokenId],
+    );
+    await expect(repository.rotateRefreshCredential(rotationInput(tokenExpired))).resolves.toEqual({
+      status: "invalid",
+    });
+
+    const idleExpired = await createStoredSession();
+    await database.query(
+      `UPDATE auth_session_families
+       SET created_at = clock_timestamp() - interval '2 hours',
+           last_used_at = clock_timestamp() - interval '2 hours',
+           idle_expires_at = clock_timestamp() - interval '1 hour'
+       WHERE id = $1`,
+      [idleExpired.familyId],
+    );
+    await expect(repository.rotateRefreshCredential(rotationInput(idleExpired))).resolves.toEqual({
+      status: "invalid",
+    });
+
+    const absoluteExpired = await createStoredSession();
+    await database.query(
+      `UPDATE auth_session_families
+       SET created_at = clock_timestamp() - interval '3 hours',
+           last_used_at = clock_timestamp() - interval '3 hours',
+           idle_expires_at = clock_timestamp() - interval '2 hours',
+           absolute_expires_at = clock_timestamp() - interval '1 hour'
+       WHERE id = $1`,
+      [absoluteExpired.familyId],
+    );
+    await expect(
+      repository.rotateRefreshCredential(rotationInput(absoluteExpired)),
+    ).resolves.toEqual({ status: "invalid" });
+  });
+
+  it.each([
+    "authorizationHeader",
+    "cookie",
+    "credential",
+    "hmacKey",
+    "pepper",
+    "rawToken",
+    "refreshCredential",
+    "successorCredential",
+  ])("rejects raw rotation field %s before database access", async (field) => {
+    const predecessor = createInput(randomUUID());
+    const input = { ...rotationInput(predecessor), [field]: "TEST_ONLY_RAW_CREDENTIAL" };
+
+    await expect(
+      repository.rotateRefreshCredential(input as unknown as RotateRefreshCredentialInput),
+    ).rejects.toBeInstanceOf(InvalidSessionRepositoryInputError);
+  });
+});
+
 describe("SessionRepository family revocation", () => {
   it("increments once and preserves the first timestamp and reason on repeated revocation", async () => {
     const userId = await insertUser();
@@ -448,6 +784,9 @@ describe("SessionRepository dependency classification", () => {
     ).resolves.toEqual({ status: "dependency_failure" });
     await expect(
       unavailable.revokeFamily({ familyId: randomUUID(), reason: "admin_revoked" }),
+    ).resolves.toEqual({ status: "dependency_failure" });
+    await expect(
+      unavailable.rotateRefreshCredential(rotationInput(createInput(userId))),
     ).resolves.toEqual({ status: "dependency_failure" });
   });
 });
