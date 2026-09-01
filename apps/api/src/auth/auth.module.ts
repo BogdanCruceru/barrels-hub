@@ -5,6 +5,7 @@ import { AuthController } from "./auth.controller";
 import { JwtAuthGuard } from "./auth.guard";
 import { AuthService } from "./auth.service";
 import { IdentityService } from "./identity.service";
+import { RenewableAccessTokenService } from "./renewable-access-token.service";
 import { SessionActivation } from "./session.activation";
 import { SessionConfig } from "./session.config";
 import { SessionRepository } from "./session.repository";
@@ -29,6 +30,7 @@ import { SessionService } from "./session.service";
     AuthService,
     IdentityService,
     JwtAuthGuard,
+    RenewableAccessTokenService,
     SessionActivation,
     SessionConfig,
     SessionRepository,
