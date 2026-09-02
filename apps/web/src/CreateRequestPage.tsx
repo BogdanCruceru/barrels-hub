@@ -93,7 +93,7 @@ export function CreateRequestPage(): React.JSX.Element {
   const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [dueHour, setDueHour] = useState("");
-  const [dueMinute, setDueMinute] = useState("");
+  const [dueMinute, setDueMinute] = useState("00");
   const [requestedDecision, setRequestedDecision] = useState("");
   const [expectedBenefit, setExpectedBenefit] = useState("");
   const [error, setError] = useState("");
@@ -300,7 +300,6 @@ export function CreateRequestPage(): React.JSX.Element {
                   Minute
                   <select
                     onChange={(event) => setDueMinute(event.target.value)}
-                    required
                     value={dueMinute}
                   >
                     <option value="">Selectează minutele</option>
