@@ -973,9 +973,58 @@ textarea:focus {
   gap: 10px;
   margin-top: 20px;
 }
+.inbox-filters {
+  display: grid;
+  gap: 7px;
+  margin-top: 16px;
+}
+.inbox-filter-group {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+.inbox-filter-label {
+  min-width: 66px;
+  color: #657069;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+.inbox-filter-options {
+  display: flex;
+  min-width: 0;
+  gap: 3px;
+  overflow-x: auto;
+  padding: 3px;
+  border-radius: 11px;
+  background: #ebe6dd;
+}
+.inbox-filter-options button {
+  flex: 1 0 auto;
+  border: 0;
+  border-radius: 8px;
+  padding: 7px 9px;
+  background: transparent;
+  color: #48534d;
+  font-size: 0.76rem;
+  cursor: pointer;
+}
+.inbox-filter-options button.active {
+  background: #fffdf8;
+  box-shadow: 0 2px 8px #17231d17;
+  color: #7d321f;
+  font-weight: 800;
+}
 .inbox-item.attention {
   border-color: #c98a47;
   box-shadow: 0 8px 22px #7d321f12;
+}
+.request-card.inbox-item.read {
+  opacity: 0.72;
 }
 .inbox-item-actions {
   display: flex;

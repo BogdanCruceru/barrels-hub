@@ -56,10 +56,59 @@ const statusLabels: Record<WorkRequestStatus, string> = {
   WAITING: "În așteptare",
 };
 
+type InboxCategory = "APPROVAL" | "SUGGESTION" | "TASK";
+type InboxCategoryFilter = "ALL" | InboxCategory;
+type InboxReadFilter = "ALL" | "READ" | "UNREAD";
+
 type InboxFeedItem =
-  | { createdAt: string; item: ManagerNotificationDto; kind: "notification" }
-  | { createdAt: string; item: WorkRequestDto; kind: "request" }
-  | { createdAt: string; item: TaskDto; kind: "task" };
+  | {
+      category: "TASK";
+      item: ManagerNotificationDto;
+      kind: "notification";
+      occurredAt: string;
+      unread: boolean;
+    }
+  | {
+      category: InboxCategory;
+      item: WorkRequestDto;
+      kind: "request";
+      occurredAt: string;
+      unread: boolean;
+    }
+  | {
+      category: "TASK";
+      item: TaskDto;
+      kind: "task";
+      occurredAt: string;
+      unread: true;
+    };
+
+const inboxReadFilterOptions: ReadonlyArray<{ label: string; value: InboxReadFilter }> = [
+  { label: "Toate", value: "ALL" },
+  { label: "Necitite", value: "UNREAD" },
+  { label: "Citite", value: "READ" },
+];
+
+const inboxCategoryFilterOptions: ReadonlyArray<{
+  label: string;
+  value: InboxCategoryFilter;
+}> = [
+  { label: "Toate", value: "ALL" },
+  { label: "Task", value: "TASK" },
+  { label: "Aprobare", value: "APPROVAL" },
+  { label: "Sugestie", value: "SUGGESTION" },
+];
+
+function inboxRequestCategory(kind: WorkRequestKind): InboxCategory {
+  if (kind === "APPROVAL_REQUEST") return "APPROVAL";
+  if (kind === "SUGGESTION") return "SUGGESTION";
+  return "TASK";
+}
+
+function orderInboxFeedItems(left: InboxFeedItem, right: InboxFeedItem): number {
+  if (left.unread !== right.unread) return left.unread ? -1 : 1;
+  return right.occurredAt.localeCompare(left.occurredAt);
+}
 
 type RequestStatusTone = "negative" | "neutral" | "positive" | "review";
 
@@ -374,7 +423,7 @@ function ManagerNotificationItem({
 
 function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
   return (
-    <article className="request-card inbox-item attention task-inbox-item">
+    <article className="request-card inbox-item unread attention task-inbox-item">
       <div className="request-meta">
         <span>Task</span>
         <span>
@@ -687,6 +736,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [inboxFeedLoading, setInboxFeedLoading] = useState(inbox);
   const [refreshKey, setRefreshKey] = useState(0);
   const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
+  const [inboxReadFilter, setInboxReadFilter] = useState<InboxReadFilter>("ALL");
+  const [inboxCategoryFilter, setInboxCategoryFilter] = useState<InboxCategoryFilter>("ALL");
   const focusedRequestId = searchParams.get("requestId");
   const focusedTaskId = searchParams.get("taskId");
 
@@ -788,7 +839,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     if (!auth.token) return;
     setError("");
     try {
-      await markRequestDecisionRead(auth.token, item.id);
+      const updated = await markRequestDecisionRead(auth.token, item.id);
+      setItems((current) =>
+        current.map((candidate) => (candidate.id === updated.id ? updated : candidate)),
+      );
       window.dispatchEvent(new Event("barrels:notifications-changed"));
       navigate(`/requests?requestId=${encodeURIComponent(item.id)}`);
     } catch (caught) {
@@ -812,25 +866,45 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     );
   }
 
-  const inboxFeedItems: InboxFeedItem[] = inbox
+  const allInboxFeedItems: InboxFeedItem[] = inbox
     ? [
         ...items.map((item) => ({
-          createdAt: isReporterDecision(item, auth.principal) ? item.updatedAt : item.createdAt,
+          category: inboxRequestCategory(item.kind),
           item,
           kind: "request" as const,
+          occurredAt: isReporterDecision(item, auth.principal) ? item.updatedAt : item.createdAt,
+          unread: isReporterDecision(item, auth.principal) ? !item.decisionReadAt : true,
         })),
         ...assignedTasks.map((item) => ({
-          createdAt: item.createdAt,
+          category: "TASK" as const,
           item,
           kind: "task" as const,
+          occurredAt: item.createdAt,
+          unread: true as const,
         })),
         ...managerNotifications.map((item) => ({
-          createdAt: item.createdAt,
+          category: "TASK" as const,
           item,
           kind: "notification" as const,
+          occurredAt: item.createdAt,
+          unread: !item.read,
         })),
-      ].sort((left, right) => right.createdAt.localeCompare(left.createdAt))
-    : items.map((item) => ({ createdAt: item.createdAt, item, kind: "request" as const }));
+      ].sort(orderInboxFeedItems)
+    : [];
+  const inboxFeedItems: InboxFeedItem[] = inbox
+    ? allInboxFeedItems.filter(
+        (item) =>
+          (inboxReadFilter === "ALL" ||
+            (inboxReadFilter === "UNREAD" ? item.unread : !item.unread)) &&
+          (inboxCategoryFilter === "ALL" || item.category === inboxCategoryFilter),
+      )
+    : items.map((item) => ({
+        category: inboxRequestCategory(item.kind),
+        item,
+        kind: "request" as const,
+        occurredAt: item.createdAt,
+        unread: true,
+      }));
   const pageLoading = loading || (inbox && inboxFeedLoading);
 
   return (
@@ -840,10 +914,53 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
       ) : null}
+      {inbox ? (
+        <div className="inbox-filters">
+          <fieldset aria-label="Filtru stare" className="inbox-filter-group">
+            <legend className="inbox-filter-label">Stare:</legend>
+            <div className="inbox-filter-options">
+              {inboxReadFilterOptions.map((option) => (
+                <button
+                  aria-pressed={inboxReadFilter === option.value}
+                  className={inboxReadFilter === option.value ? "active" : undefined}
+                  key={option.value}
+                  onClick={() => setInboxReadFilter(option.value)}
+                  type="button"
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+          <fieldset aria-label="Filtru categorie" className="inbox-filter-group">
+            <legend className="inbox-filter-label">Categorie:</legend>
+            <div className="inbox-filter-options">
+              {inboxCategoryFilterOptions.map((option) => (
+                <button
+                  aria-pressed={inboxCategoryFilter === option.value}
+                  className={inboxCategoryFilter === option.value ? "active" : undefined}
+                  key={option.value}
+                  onClick={() => setInboxCategoryFilter(option.value)}
+                  type="button"
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        </div>
+      ) : null}
       {pageLoading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
-      {!pageLoading && !error && inbox && inboxFeedItems.length === 0 ? (
+      {!pageLoading && !error && inbox && allInboxFeedItems.length === 0 ? (
         <p className="muted inbox-empty">Nu ai elemente noi.</p>
+      ) : null}
+      {!pageLoading &&
+      !error &&
+      inbox &&
+      allInboxFeedItems.length > 0 &&
+      inboxFeedItems.length === 0 ? (
+        <p className="muted inbox-empty">Nu există elemente pentru filtrele selectate.</p>
       ) : null}
       {!loading && !error && !inbox && items.length === 0 ? (
         <div className="empty">Nu există cereri vizibile.</div>
@@ -878,7 +995,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
 
           return (
             <article
-              className={`request-card ${inbox ? "inbox-item attention" : ""}`}
+              className={`request-card ${
+                inbox ? `inbox-item ${feedItem.unread ? "unread attention" : "read"}` : ""
+              }`}
               id={`request-${item.id}`}
               key={`request-${item.id}`}
               tabIndex={-1}

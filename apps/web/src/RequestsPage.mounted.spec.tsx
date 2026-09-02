@@ -132,6 +132,27 @@ function photoButton(container: HTMLElement): HTMLButtonElement {
   return button;
 }
 
+function inboxFilterButton(
+  container: HTMLElement,
+  groupLabel: "Filtru categorie" | "Filtru stare",
+  buttonLabel: string,
+): HTMLButtonElement {
+  const group = container.querySelector(`[aria-label="${groupLabel}"]`);
+  const button = Array.from(group?.querySelectorAll("button") ?? []).find(
+    (candidate) => candidate.textContent?.trim() === buttonLabel,
+  );
+  if (!(button instanceof HTMLButtonElement)) {
+    throw new Error(`${groupLabel} / ${buttonLabel} button is missing.`);
+  }
+  return button;
+}
+
+function inboxItemTitles(container: HTMLElement): Array<string | undefined> {
+  return Array.from(container.querySelectorAll(".inbox-list > .inbox-item"), (item) =>
+    item.querySelector("h2, h3")?.textContent?.trim(),
+  );
+}
+
 describe("RequestsPage mounted attachment integration", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -480,6 +501,216 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).not.toContain("De preluat");
     expect(mounted.container.textContent).not.toContain("Necesită atenție");
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
+  });
+
+  it("defaults both filters to Toate and orders unread then read, newest-first within each group", async () => {
+    const unreadApproval: WorkRequestDto = {
+      ...request,
+      createdAt: "2026-08-23T03:00:00.000Z",
+      expectedBenefit: undefined,
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5801",
+      kind: "APPROVAL_REQUEST",
+      requestedDecision: "Synthetic approval decision.",
+      title: "Unread approval",
+    };
+    const readDecision: WorkRequestDto = {
+      ...unreadApproval,
+      decisionReadAt: "2026-08-23T06:05:00.000Z",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5802",
+      reporterId: principal.userId,
+      status: "APPROVED",
+      title: "Read approval decision",
+      updatedAt: "2026-08-23T06:00:00.000Z",
+    };
+    const readNotification: ManagerNotificationDto = {
+      ...operationalNotification,
+      createdAt: "2026-08-23T05:00:00.000Z",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5803",
+      read: true,
+      readAt: "2026-08-23T05:05:00.000Z",
+      title: "Read task notification",
+    };
+    apiMocks.listInbox.mockResolvedValue([request, unreadApproval, readDecision]);
+    apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification, readNotification]);
+    apiMocks.listTasks.mockResolvedValue([assignedTask]);
+
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(
+      inboxFilterButton(mounted.container, "Filtru stare", "Toate").getAttribute("aria-pressed"),
+    ).toBe("true");
+    expect(
+      inboxFilterButton(mounted.container, "Filtru categorie", "Toate").getAttribute(
+        "aria-pressed",
+      ),
+    ).toBe("true");
+    expect(inboxItemTitles(mounted.container)).toEqual([
+      unreadApproval.title,
+      assignedTask.title,
+      operationalNotification.title,
+      request.title,
+      readDecision.title,
+      readNotification.title,
+    ]);
+  });
+
+  it("filters by read state and domain category with AND semantics", async () => {
+    const problem: WorkRequestDto = {
+      ...assignmentRequest,
+      createdAt: "2026-08-23T03:00:00.000Z",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5810",
+      title: "Operational problem",
+    };
+    const approval: WorkRequestDto = {
+      ...request,
+      createdAt: "2026-08-23T04:00:00.000Z",
+      expectedBenefit: undefined,
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5811",
+      kind: "APPROVAL_REQUEST",
+      requestedDecision: "Synthetic approval decision.",
+      title: "Pending approval",
+    };
+    const readSuggestion: WorkRequestDto = {
+      ...request,
+      decisionReadAt: "2026-08-23T05:05:00.000Z",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5812",
+      reporterId: principal.userId,
+      status: "ACCEPTED",
+      title: "Read suggestion decision",
+      updatedAt: "2026-08-23T05:00:00.000Z",
+    };
+    const readNotification: ManagerNotificationDto = {
+      ...operationalNotification,
+      createdAt: "2026-08-23T06:00:00.000Z",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5813",
+      read: true,
+      readAt: "2026-08-23T06:05:00.000Z",
+      title: "Read task notification",
+    };
+    apiMocks.listInbox.mockResolvedValue([problem, approval, request, readSuggestion]);
+    apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification, readNotification]);
+    apiMocks.listTasks.mockResolvedValue([assignedTask]);
+
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Necitite"));
+    expect(inboxItemTitles(mounted.container)).not.toContain(readSuggestion.title);
+    expect(inboxItemTitles(mounted.container)).not.toContain(readNotification.title);
+
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru categorie", "Task"));
+    expect(inboxItemTitles(mounted.container)).toEqual([
+      problem.title,
+      assignedTask.title,
+      operationalNotification.title,
+    ]);
+
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Citite"));
+    expect(inboxItemTitles(mounted.container)).toEqual([readNotification.title]);
+
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru categorie", "Aprobare"));
+    expect(inboxItemTitles(mounted.container)).toEqual([]);
+
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Toate"));
+    expect(inboxItemTitles(mounted.container)).toEqual([approval.title]);
+
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru categorie", "Sugestie"));
+    expect(inboxItemTitles(mounted.container)).toEqual([request.title, readSuggestion.title]);
+  });
+
+  it("reorders and filters task notifications immediately after they are marked read", async () => {
+    const secondUnread: ManagerNotificationDto = {
+      ...operationalNotification,
+      createdAt: "2026-08-23T00:30:00.000Z",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5820",
+      taskId: "84f652d3-12c0-4e31-8373-1a4785fb5821",
+      title: "Second unread task notification",
+    };
+    const existingRead: ManagerNotificationDto = {
+      ...operationalNotification,
+      createdAt: "2026-08-23T02:00:00.000Z",
+      id: "84f652d3-12c0-4e31-8373-1a4785fb5822",
+      read: true,
+      readAt: "2026-08-23T02:05:00.000Z",
+      taskId: "84f652d3-12c0-4e31-8373-1a4785fb5823",
+      title: "Existing read task notification",
+    };
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listManagerNotifications.mockResolvedValue([
+      operationalNotification,
+      secondUnread,
+      existingRead,
+    ]);
+    apiMocks.markManagerNotificationRead.mockImplementation(
+      async (_token: string, notificationId: string) => ({
+        ...[operationalNotification, secondUnread].find((item) => item.id === notificationId)!,
+        read: true,
+        readAt: "2026-08-23T03:00:00.000Z",
+      }),
+    );
+
+    const mounted = await mountReact(
+      createElement(
+        MemoryRouter,
+        { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+      ),
+    );
+    mountedRoots.push(mounted);
+    await flushReact();
+
+    expect(inboxItemTitles(mounted.container)).toEqual([
+      operationalNotification.title,
+      secondUnread.title,
+      existingRead.title,
+    ]);
+    const firstOpenButton = mounted.container.querySelector(
+      `#notification-task-${operationalNotification.taskId} button.secondary`,
+    );
+    if (!(firstOpenButton instanceof HTMLButtonElement)) {
+      throw new Error("First open task button is missing.");
+    }
+    await dispatchClick(firstOpenButton);
+    await flushReact();
+    expect(inboxItemTitles(mounted.container)).toEqual([
+      secondUnread.title,
+      existingRead.title,
+      operationalNotification.title,
+    ]);
+
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Necitite"));
+    expect(inboxItemTitles(mounted.container)).toEqual([secondUnread.title]);
+    const secondOpenButton = mounted.container.querySelector(
+      `#notification-task-${secondUnread.taskId} button.secondary`,
+    );
+    if (!(secondOpenButton instanceof HTMLButtonElement)) {
+      throw new Error("Second open task button is missing.");
+    }
+    await dispatchClick(secondOpenButton);
+    await flushReact();
+
+    expect(inboxItemTitles(mounted.container)).toEqual([]);
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Citite"));
+    expect(inboxItemTitles(mounted.container)).toEqual([
+      existingRead.title,
+      operationalNotification.title,
+      secondUnread.title,
+    ]);
   });
 
   it("renders an assigned task as an actionable Inbox item", async () => {

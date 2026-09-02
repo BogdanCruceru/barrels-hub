@@ -85,10 +85,6 @@ function isReporterDecision(request: WorkRequestDto, userId: string): boolean {
   );
 }
 
-function isUnreadReporterDecision(request: WorkRequestDto, userId: string): boolean {
-  return isReporterDecision(request, userId) && !request.decisionReadAt;
-}
-
 function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()): boolean {
   if (
     !task.dueAt ||
@@ -306,7 +302,7 @@ export class WorkRequestsService {
     return (await this.repository.list())
       .filter(
         (request) =>
-          isUnreadReporterDecision(request, principal.userId) ||
+          isReporterDecision(request, principal.userId) ||
           (awaitsInitialReview(request)
             ? this.authorization.canReviewRequest(principal, request.locationId)
             : this.authorization.canApproveAssignment(principal, request.locationId) &&

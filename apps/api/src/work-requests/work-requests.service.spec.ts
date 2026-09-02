@@ -410,7 +410,12 @@ describe("WorkRequestsService", () => {
 
       const read = await service.markDecisionRead(created.id, staff);
       expect(read.decisionReadAt).toEqual(expect.any(String));
-      expect((await service.listInbox(staff)).map((item) => item.id)).not.toContain(created.id);
+      expect((await service.listInbox(staff)).find((item) => item.id === created.id)).toEqual(
+        expect.objectContaining({
+          decisionReadAt: read.decisionReadAt,
+          id: created.id,
+        }),
+      );
       await expect(service.markDecisionRead(created.id, technical)).rejects.toThrow(
         "Decizia nu a fost găsită.",
       );
