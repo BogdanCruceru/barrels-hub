@@ -20,6 +20,7 @@ import { saveStoredAuthSession } from "./auth-session";
 import { RequestsPage } from "./RequestsPage";
 import {
   dispatchClick,
+  dispatchEventInAct,
   enableReactActEnvironment,
   flushReact,
   type MountedReact,
@@ -27,6 +28,8 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  assignRequest: vi.fn(),
+  decideAssignment: vi.fn(),
   decideRequestReview: vi.fn(),
   getMe: vi.fn(),
   listAssignableUsers: vi.fn(),
@@ -42,6 +45,8 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  assignRequest: apiMocks.assignRequest,
+  decideAssignment: apiMocks.decideAssignment,
   decideRequestReview: apiMocks.decideRequestReview,
   getMe: apiMocks.getMe,
   listAssignableUsers: apiMocks.listAssignableUsers,
@@ -153,6 +158,27 @@ function inboxItemTitles(container: HTMLElement): Array<string | undefined> {
   );
 }
 
+function exactButton(container: ParentNode, label: string): HTMLButtonElement {
+  const button = Array.from(container.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent?.trim() === label,
+  );
+  if (!(button instanceof HTMLButtonElement)) throw new Error(`${label} button is missing.`);
+  return button;
+}
+
+async function changeValue(
+  element: HTMLInputElement | HTMLSelectElement,
+  value: string,
+): Promise<void> {
+  const prototype =
+    element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
+  if (!setter) throw new Error("The form control value setter is missing.");
+  setter.call(element, value);
+  await dispatchEventInAct(element, new Event("change", { bubbles: true }));
+  await flushReact();
+}
+
 describe("RequestsPage mounted attachment integration", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -240,6 +266,87 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(buttonLabels).not.toContain("Șterge fotografia");
     expect(buttonLabels).not.toContain("Anulează fotografia");
   });
+
+  it.each(["direct", "approve", "change"] as const)(
+    "defaults the %s assignment deadline to minute 00 and resets it after success",
+    async (mode) => {
+      const proposal = {
+        id: "5b7574ee-13a4-44a8-8ec0-d5a1da3e4104",
+        proposedAssigneeId: assignee.id,
+        proposedAssigneeName: assignee.displayName,
+        proposedAt: "2026-08-23T00:30:00.000Z",
+        proposedById: request.reporterId,
+        status: "PENDING",
+      } as const;
+      const item =
+        mode === "direct" ? assignmentRequest : { ...assignmentRequest, assignmentProposal: proposal };
+      apiMocks.listInbox.mockResolvedValue([item]);
+      apiMocks.assignRequest.mockResolvedValue(item);
+      apiMocks.decideAssignment.mockResolvedValue(item);
+      const mounted = await mountReact(
+        createElement(
+          MemoryRouter,
+          { initialEntries: ["/inbox"] },
+          createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true })),
+        ),
+      );
+      mountedRoots.push(mounted);
+      await flushReact();
+      await flushReact();
+
+      const panel = mounted.container.querySelector(".assignment-panel");
+      if (!(panel instanceof HTMLElement)) throw new Error("Assignment panel is missing.");
+      const date = panel.querySelector('input[type="date"]');
+      const selects = panel.querySelectorAll("select");
+      if (!(date instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
+      if (
+        !(selects[0] instanceof HTMLSelectElement) ||
+        !(selects[1] instanceof HTMLSelectElement) ||
+        !(selects[2] instanceof HTMLSelectElement)
+      ) {
+        throw new Error("Assignment controls are missing.");
+      }
+      const hour = selects[0];
+      const minute = selects[1];
+      const selectedAssignee = selects[2];
+      expect(minute.value).toBe("00");
+      expect(minute.required).toBe(false);
+      const label =
+        mode === "direct"
+          ? "Atribuie direct"
+          : mode === "approve"
+            ? "Aprobă atribuirea"
+            : "Schimbă și atribuie";
+      if (mode !== "approve") await changeValue(selectedAssignee, assignee.id);
+      expect(exactButton(panel, label).disabled).toBe(true);
+      await changeValue(date, "2020-09-03");
+      expect(exactButton(panel, label).disabled).toBe(true);
+      await changeValue(hour, "18");
+      expect(exactButton(panel, label).disabled).toBe(true);
+      await changeValue(date, "2030-09-03");
+      expect(exactButton(panel, label).disabled).toBe(false);
+      await dispatchClick(exactButton(panel, label));
+      await flushReact();
+      const dueAt = new Date("2030-09-03T18:00").toISOString();
+      if (mode === "direct") {
+        expect(apiMocks.assignRequest).toHaveBeenCalledWith("test-token", requestId, {
+          assigneeId: assignee.id,
+          dueAt,
+        });
+      } else {
+        expect(apiMocks.decideAssignment).toHaveBeenCalledWith(
+          "test-token",
+          requestId,
+          mode === "approve"
+            ? { action: "APPROVE", dueAt }
+            : { action: "CHANGE", assigneeId: assignee.id, dueAt },
+        );
+      }
+      expect(date.value).toBe("");
+      expect(hour.value).toBe("");
+      expect(minute.value).toBe("00");
+    },
+  );
 
   it.each([
     ["PROBLEM_REPORT", "Fotografii sesizare"],

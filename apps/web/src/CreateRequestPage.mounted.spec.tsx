@@ -116,6 +116,17 @@ function findLabelControl(
   return control;
 }
 
+function findLabelSelect(container: HTMLElement, labelText: string): HTMLSelectElement {
+  const label = Array.from(container.querySelectorAll("label")).find((candidate) =>
+    candidate.textContent?.includes(labelText),
+  );
+  const control = label?.querySelector("select");
+  if (!(control instanceof HTMLSelectElement)) {
+    throw new Error(`Select ${labelText} is missing.`);
+  }
+  return control;
+}
+
 async function setControlValue(
   control: HTMLInputElement | HTMLTextAreaElement,
   value: string,
@@ -126,6 +137,11 @@ async function setControlValue(
       : HTMLTextAreaElement.prototype;
   Object.getOwnPropertyDescriptor(prototype, "value")?.set?.call(control, value);
   await dispatchEventInAct(control, new Event("input", { bubbles: true }));
+}
+
+async function setSelectValue(control: HTMLSelectElement, value: string): Promise<void> {
+  Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(control, value);
+  await dispatchEventInAct(control, new Event("change", { bubbles: true }));
 }
 
 function galleryInput(container: HTMLElement): HTMLInputElement {
@@ -288,6 +304,53 @@ describe("CreateRequestPage initial photo orchestration", () => {
     expect(apiMocks.createRequest).toHaveBeenCalledTimes(1);
     expect(apiMocks.initiateRequestAttachment).not.toHaveBeenCalled();
     expect(mounted.container.querySelector('[data-testid="requests-destination"]')).not.toBeNull();
+  });
+
+  it("defaults a new direct-assignment deadline to minute 00 without minute interaction", async () => {
+    const manager: AuthPrincipal = {
+      ...principal,
+      displayName: "Synthetic Executive",
+      roles: ["EXECUTIVE_MANAGER"],
+    };
+    const assignee = {
+      displayName: "Synthetic Operator",
+      id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
+      locationIds: [locationId],
+      roles: ["STAFF"],
+    } as const;
+    saveStoredAuthSession(localStorage, { principal: manager, token: "test-token" });
+    apiMocks.getMe.mockResolvedValue(manager);
+    apiMocks.listAssignableUsers.mockResolvedValue([assignee]);
+    apiMocks.createRequest.mockResolvedValue(createdRequest("PROBLEM_REPORT"));
+    const mounted = await mountPage("PROBLEM_REPORT");
+    await fillValidForm(mounted.container, "PROBLEM_REPORT");
+
+    const date = findLabelControl(mounted.container, "Data termenului");
+    const hour = findLabelSelect(mounted.container, "Ora");
+    const minute = findLabelSelect(mounted.container, "Minute");
+    const assigneeSelect = findLabelSelect(mounted.container, "Responsabil");
+    expect(minute.value).toBe("00");
+    expect(minute.required).toBe(false);
+
+    await setSelectValue(assigneeSelect, assignee.id);
+    expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
+    await setControlValue(date, "2020-09-03");
+    expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
+    await setSelectValue(hour, "18");
+    expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
+    await setControlValue(date, "2030-09-03");
+    expect(button(mounted.container, "Trimite cererea").disabled).toBe(false);
+    await dispatchClick(button(mounted.container, "Trimite cererea"));
+    await settleReact();
+
+    expect(apiMocks.createRequest).toHaveBeenCalledWith(
+      "test-token",
+      expect.objectContaining({
+        assigneeId: assignee.id,
+        dueAt: new Date("2030-09-03T18:00").toISOString(),
+      }),
+      expect.any(String),
+    );
   });
 
   it("removes a selected photo locally before request submission", async () => {

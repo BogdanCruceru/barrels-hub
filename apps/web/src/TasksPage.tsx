@@ -143,7 +143,7 @@ function TaskActions({
   const [resolutionNotes, setResolutionNotes] = useState("");
   const [resumeDueDate, setResumeDueDate] = useState("");
   const [resumeDueHour, setResumeDueHour] = useState("");
-  const [resumeDueMinute, setResumeDueMinute] = useState("");
+  const [resumeDueMinute, setResumeDueMinute] = useState("00");
   const [resumeExpanded, setResumeExpanded] = useState(false);
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -164,7 +164,7 @@ function TaskActions({
       if (input.action === "RESUME") {
         setResumeDueDate("");
         setResumeDueHour("");
-        setResumeDueMinute("");
+        setResumeDueMinute("00");
         setResumeExpanded(false);
       }
     } catch (caught) {
@@ -276,7 +276,6 @@ function TaskActions({
                   Minute
                   <select
                     onChange={(event) => setResumeDueMinute(event.target.value)}
-                    required
                     value={resumeDueMinute}
                   >
                     <option value="">--</option>
@@ -339,7 +338,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [dueHour, setDueHour] = useState("");
-  const [dueMinute, setDueMinute] = useState("");
+  const [dueMinute, setDueMinute] = useState("00");
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [pending, setPending] = useState(false);
@@ -349,13 +348,16 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       setAssignees(users);
       setAssigneeId("");
     });
+    setDueDate("");
+    setDueHour("");
+    setDueMinute("00");
     if (!task.dueAt) return;
     const currentDueAt = new Date(task.dueAt);
-    if (Number.isNaN(currentDueAt.getTime()) || currentDueAt.getTime() <= Date.now()) return;
+    if (Number.isNaN(currentDueAt.getTime())) return;
     const minute = String(currentDueAt.getMinutes()).padStart(2, "0");
     setDueDate(localDateInputValue(currentDueAt));
     setDueHour(String(currentDueAt.getHours()).padStart(2, "0"));
-    setDueMinute(deadlineMinutes.includes(minute) ? minute : "");
+    setDueMinute(minute);
   }, [task.assigneeId, task.dueAt, task.locationId, token]);
 
   useEffect(() => {
@@ -364,6 +366,10 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   }, [task.id]);
 
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
+  const minuteOptions =
+    dueMinute && !deadlineMinutes.includes(dueMinute)
+      ? [...deadlineMinutes, dueMinute].sort((left, right) => Number(left) - Number(right))
+      : deadlineMinutes;
   async function submit(): Promise<void> {
     if (!assigneeId || !dueAt) return;
     setError("");
@@ -419,7 +425,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
         Minute
         <select onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
           <option value="">Selectează minutele</option>
-          {deadlineMinutes.map((minute) => (
+          {minuteOptions.map((minute) => (
             <option key={minute} value={minute}>
               {minute}
             </option>
@@ -701,12 +707,15 @@ function KeepBlockedActions({
   const [expanded, setExpanded] = useState(false);
   const [reviewDate, setReviewDate] = useState("");
   const [reviewHour, setReviewHour] = useState("");
-  const [reviewMinute, setReviewMinute] = useState("");
+  const [reviewMinute, setReviewMinute] = useState("00");
   const [note, setNote] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
   useEffect(() => {
+    setReviewDate("");
+    setReviewHour("");
+    setReviewMinute("00");
     if (!task.blockedReviewAt) return;
     const current = new Date(task.blockedReviewAt);
     if (Number.isNaN(current.getTime())) return;
@@ -770,7 +779,7 @@ function KeepBlockedActions({
             </label>
             <label>
               Minute
-              <select onChange={(event) => setReviewMinute(event.target.value)} required value={reviewMinute}>
+              <select onChange={(event) => setReviewMinute(event.target.value)} value={reviewMinute}>
                 <option value="">--</option>
                 {reviewMinutes.map((minute) => <option key={minute} value={minute}>{minute}</option>)}
               </select>

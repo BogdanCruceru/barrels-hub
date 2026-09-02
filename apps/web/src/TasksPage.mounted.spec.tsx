@@ -35,6 +35,7 @@ const apiMocks = vi.hoisted(() => ({
   listTaskBlockageHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
+  reassignTask: vi.fn(),
   scheduleTaskBlockageReview: vi.fn(),
   transitionTask: vi.fn(),
 }));
@@ -52,6 +53,7 @@ vi.mock("./api", async (importOriginal) => ({
   listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
+  reassignTask: apiMocks.reassignTask,
   scheduleTaskBlockageReview: apiMocks.scheduleTaskBlockageReview,
   transitionTask: apiMocks.transitionTask,
 }));
@@ -118,6 +120,15 @@ function exactButton(container: ParentNode, label: string): HTMLButtonElement {
   return button;
 }
 
+function actionForm(container: ParentNode, heading: string): HTMLElement {
+  const title = Array.from(container.querySelectorAll("h3")).find(
+    (candidate) => candidate.textContent?.trim() === heading,
+  );
+  const form = title?.closest(".task-actions");
+  if (!(form instanceof HTMLElement)) throw new Error(`${heading} form is missing.`);
+  return form;
+}
+
 function resolutionTextarea(container: ParentNode): HTMLTextAreaElement {
   const textarea = Array.from(container.querySelectorAll("textarea")).find((candidate) =>
     candidate.closest("label")?.textContent?.includes("Cum ai rezolvat problema?"),
@@ -180,6 +191,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.listTasks.mockResolvedValue([task]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
+    apiMocks.reassignTask.mockResolvedValue(task);
     apiMocks.scheduleTaskBlockageReview.mockResolvedValue(task);
     apiMocks.transitionTask.mockResolvedValue(task);
     apiMocks.getAttachmentDownload.mockImplementation((_token: string, attachmentId: string) =>
@@ -394,7 +406,7 @@ describe("TasksPage mounted attachment integration", () => {
     }
     await changeValue(dateInput, "2030-08-24");
     await changeValue(timeSelects[0], "12");
-    await changeValue(timeSelects[1], "00");
+    expect(timeSelects[1].value).toBe("00");
     await dispatchClick(exactButton(resumeForm, "Confirmă reluarea"));
     await flushReact();
 
@@ -497,7 +509,7 @@ describe("TasksPage mounted attachment integration", () => {
     }
     await changeValue(dateInput, "2030-08-24");
     await changeValue(timeSelects[0], "12");
-    await changeValue(timeSelects[1], "00");
+    expect(timeSelects[1].value).toBe("00");
     await dispatchClick(exactButton(resumeForm, "Confirmă reluarea"));
     await flushReact();
 
@@ -850,6 +862,146 @@ describe("TasksPage mounted attachment integration", () => {
     },
   );
 
+  it("defaults a new ordinary reassignment deadline to minute 00", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const replacement = {
+      displayName: "Replacement Operator",
+      id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106",
+      locationIds: [locationId],
+      roles: ["TECHNICAL"],
+    } as const;
+    const taskWithoutDeadline: TaskDto = { ...task, dueAt: undefined };
+    const dueAt = new Date("2030-09-03T18:00").toISOString();
+    apiMocks.listAssignableUsers.mockResolvedValue([replacement]);
+    apiMocks.reassignTask.mockResolvedValue({
+      ...taskWithoutDeadline,
+      assigneeId: replacement.id,
+      assigneeName: replacement.displayName,
+      dueAt,
+    });
+    const mounted = await mountTasks(
+      manager,
+      [taskWithoutDeadline],
+      `/tasks?taskId=${taskId}`,
+    );
+    const form = actionForm(taskCard(mounted.container), "Reatribuie taskul");
+    const date = form.querySelector('input[type="date"]');
+    const selects = form.querySelectorAll("select");
+    if (!(date instanceof HTMLInputElement)) throw new Error("Reassignment date is missing.");
+    if (
+      !(selects[0] instanceof HTMLSelectElement) ||
+      !(selects[1] instanceof HTMLSelectElement) ||
+      !(selects[2] instanceof HTMLSelectElement)
+    ) {
+      throw new Error("Reassignment controls are missing.");
+    }
+    const submit = exactButton(form, "Reatribuie");
+    expect(selects[2].value).toBe("00");
+    expect(submit.disabled).toBe(true);
+    await changeValue(selects[0], replacement.id);
+    await changeValue(date, "2030-09-03");
+    expect(submit.disabled).toBe(true);
+    await changeValue(selects[1], "18");
+    expect(submit.disabled).toBe(false);
+    await dispatchClick(submit);
+    await flushReact();
+
+    expect(apiMocks.reassignTask).toHaveBeenCalledWith("test-token", taskId, {
+      assigneeId: replacement.id,
+      dueAt,
+    });
+  });
+
+  it("preserves an existing non-grid minute in ordinary reassignment", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const replacement = {
+      displayName: "Replacement Operator",
+      id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106",
+      locationIds: [locationId],
+      roles: ["TECHNICAL"],
+    } as const;
+    const dueAt = new Date("2030-09-03T18:13").toISOString();
+    const currentTask: TaskDto = { ...task, dueAt };
+    apiMocks.listAssignableUsers.mockResolvedValue([replacement]);
+    apiMocks.reassignTask.mockResolvedValue({
+      ...currentTask,
+      assigneeId: replacement.id,
+      assigneeName: replacement.displayName,
+    });
+    const mounted = await mountTasks(manager, [currentTask], `/tasks?taskId=${taskId}`);
+    const form = actionForm(taskCard(mounted.container), "Reatribuie taskul");
+    const date = form.querySelector('input[type="date"]');
+    const selects = form.querySelectorAll("select");
+    if (!(date instanceof HTMLInputElement)) throw new Error("Reassignment date is missing.");
+    if (
+      !(selects[0] instanceof HTMLSelectElement) ||
+      !(selects[1] instanceof HTMLSelectElement) ||
+      !(selects[2] instanceof HTMLSelectElement)
+    ) {
+      throw new Error("Reassignment controls are missing.");
+    }
+    expect(date.value).toBe("2030-09-03");
+    expect(selects[1].value).toBe("18");
+    expect(selects[2].value).toBe("13");
+    expect(Array.from(selects[2].options, (option) => option.value)).toContain("13");
+    await changeValue(selects[0], replacement.id);
+    await dispatchClick(exactButton(form, "Reatribuie"));
+    await flushReact();
+
+    expect(apiMocks.reassignTask).toHaveBeenCalledWith("test-token", taskId, {
+      assigneeId: replacement.id,
+      dueAt,
+    });
+  });
+
+  it("shows an overdue exact reassignment minute without making it valid", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const replacement = {
+      displayName: "Replacement Operator",
+      id: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106",
+      locationIds: [locationId],
+      roles: ["TECHNICAL"],
+    } as const;
+    const overdueTask: TaskDto = { ...task, dueAt: new Date("2020-09-03T18:13").toISOString() };
+    apiMocks.listAssignableUsers.mockResolvedValue([replacement]);
+    const mounted = await mountTasks(manager, [overdueTask], `/tasks?taskId=${taskId}`);
+    const form = actionForm(taskCard(mounted.container), "Reatribuie taskul");
+    const date = form.querySelector('input[type="date"]');
+    const selects = form.querySelectorAll("select");
+    if (!(date instanceof HTMLInputElement)) throw new Error("Reassignment date is missing.");
+    if (
+      !(selects[0] instanceof HTMLSelectElement) ||
+      !(selects[1] instanceof HTMLSelectElement) ||
+      !(selects[2] instanceof HTMLSelectElement)
+    ) {
+      throw new Error("Reassignment controls are missing.");
+    }
+    expect(date.value).toBe("2020-09-03");
+    expect(selects[1].value).toBe("18");
+    expect(selects[2].value).toBe("13");
+    expect(Array.from(selects[2].options, (option) => option.value)).toContain("13");
+    await changeValue(selects[0], replacement.id);
+    expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    expect(apiMocks.reassignTask).not.toHaveBeenCalled();
+    await changeValue(date, "2030-09-03");
+    expect(exactButton(form, "Reatribuie").disabled).toBe(false);
+  });
+
   it.each([
     ["IN_PROGRESS", "task-card-in-progress"],
     ["BLOCKED", "task-card-blocked"],
@@ -963,7 +1115,8 @@ describe("TasksPage mounted attachment integration", () => {
     expect(confirm.disabled).toBe(true);
     await changeValue(dateInput, "2030-08-24");
     await changeValue(selects[0], "12");
-    await changeValue(selects[1], "00");
+    expect(selects[1].value).toBe("00");
+    expect(selects[1].required).toBe(false);
     expect(confirm.disabled).toBe(false);
     await dispatchClick(confirm);
     await flushReact();
@@ -977,6 +1130,50 @@ describe("TasksPage mounted attachment integration", () => {
       new Date(expectedDueAt).toLocaleString("ro-RO"),
     );
     expect(taskCard(mounted.container).textContent).not.toContain("Termen depășit");
+  });
+
+  it("resets a completed RESUME form to a fresh minute 00", async () => {
+    const blockedTask: TaskDto = {
+      ...task,
+      blockReason: "Aștept piesa de schimb.",
+      blockedAt: "2026-08-23T01:00:00.000Z",
+      status: "BLOCKED",
+    };
+    apiMocks.transitionTask.mockResolvedValue({
+      ...blockedTask,
+      updatedAt: "2026-08-23T02:00:00.000Z",
+    });
+    const mounted = await mountTasks(principal, [blockedTask]);
+    let openedCard = await openMountedTask(mounted);
+    await dispatchClick(exactButton(openedCard, "Reia lucrul"));
+    let form = openedCard.querySelector(".task-action-section .task-blockage-form");
+    if (!(form instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
+    let date = form.querySelector('input[type="date"]');
+    let selects = form.querySelectorAll("select");
+    if (!(date instanceof HTMLInputElement)) throw new Error("Resume date input is missing.");
+    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
+      throw new Error("Resume time inputs are missing.");
+    }
+    expect(selects[1].value).toBe("00");
+    await changeValue(date, "2030-09-03");
+    await changeValue(selects[0], "18");
+    await dispatchClick(exactButton(form, "Confirmă reluarea"));
+    await flushReact();
+
+    openedCard = taskCard(mounted.container);
+    expect(openedCard.querySelector(".task-action-section .task-blockage-form")).toBeNull();
+    await dispatchClick(exactButton(openedCard, "Reia lucrul"));
+    form = openedCard.querySelector(".task-action-section .task-blockage-form");
+    if (!(form instanceof HTMLElement)) throw new Error("Reset resume form is missing.");
+    date = form.querySelector('input[type="date"]');
+    selects = form.querySelectorAll("select");
+    if (!(date instanceof HTMLInputElement)) throw new Error("Reset resume date is missing.");
+    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
+      throw new Error("Reset resume time inputs are missing.");
+    }
+    expect(date.value).toBe("");
+    expect(selects[0].value).toBe("");
+    expect(selects[1].value).toBe("00");
   });
 
   it("lets an authorized manager reschedule a blocked review with exact CAS fields", async () => {
@@ -1038,6 +1235,55 @@ describe("TasksPage mounted attachment integration", () => {
     expect(taskCard(mounted.container).textContent).toContain(
       new Date(updatedTask.blockedReviewAt ?? "").toLocaleString("ro-RO"),
     );
+  });
+
+  it("defaults a new blockage review to minute 00 without minute interaction", async () => {
+    const manager: AuthPrincipal = {
+      displayName: "Synthetic Executive",
+      locationIds: [locationId],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    };
+    const blockedTask: TaskDto = {
+      ...task,
+      blockReason: "Aștept piesa.",
+      blockedAt: "2026-08-23T01:00:00.000Z",
+      blockedReviewAt: null,
+      status: "BLOCKED",
+    };
+    const reviewAt = new Date("2030-09-03T18:00").toISOString();
+    apiMocks.scheduleTaskBlockageReview.mockResolvedValue({ ...blockedTask, blockedReviewAt: reviewAt });
+    const mounted = await mountTasks(manager, [blockedTask]);
+    const openedCard = await openMountedTask(mounted);
+    await dispatchClick(exactButton(openedCard, "Menține blocat"));
+    await flushReact();
+    const form = openedCard.querySelector(".blockage-review-actions .task-blockage-form");
+    if (!(form instanceof HTMLElement)) throw new Error("Blockage review form is missing.");
+    const date = form.querySelector('input[type="date"]');
+    const selects = form.querySelectorAll("select");
+    if (!(date instanceof HTMLInputElement)) throw new Error("Review date is missing.");
+    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
+      throw new Error("Review time is missing.");
+    }
+    expect(selects[1].value).toBe("00");
+    expect(selects[1].required).toBe(false);
+    expect(exactButton(form, "Programează reverificarea").disabled).toBe(true);
+    await changeValue(date, "2020-09-03");
+    expect(exactButton(form, "Programează reverificarea").disabled).toBe(true);
+    await changeValue(selects[0], "18");
+    expect(exactButton(form, "Programează reverificarea").disabled).toBe(true);
+    await changeValue(date, "2030-09-03");
+    expect(exactButton(form, "Programează reverificarea").disabled).toBe(false);
+    await dispatchClick(exactButton(form, "Programează reverificarea"));
+    await flushReact();
+
+    expect(apiMocks.scheduleTaskBlockageReview).toHaveBeenCalledWith("test-token", taskId, {
+      expectedBlockedAt: blockedTask.blockedAt,
+      expectedBlockedReviewAt: null,
+      expectedTaskUpdatedAt: blockedTask.updatedAt,
+      note: undefined,
+      reviewAt,
+    });
   });
 
   it.each([
@@ -1145,7 +1391,7 @@ describe("TasksPage mounted attachment integration", () => {
     }
     await changeValue(dateInput, "2020-08-24");
     await changeValue(selects[0], "12");
-    await changeValue(selects[1], "00");
+    expect(selects[1].value).toBe("00");
     const confirm = exactButton(resumeForm, "Confirmă reluarea");
     expect(confirm.disabled).toBe(true);
     expect(resumeForm.textContent).toContain("Noul termen trebuie să fie în viitor.");

@@ -476,7 +476,7 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
   const [selectedAssigneeId, setSelectedAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [dueHour, setDueHour] = useState("");
-  const [dueMinute, setDueMinute] = useState("");
+  const [dueMinute, setDueMinute] = useState("00");
   const [rejectionReason, setRejectionReason] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
@@ -493,6 +493,9 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
     setPending(true);
     try {
       await action();
+      setDueDate("");
+      setDueHour("");
+      setDueMinute("00");
       onUpdated();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
@@ -566,7 +569,7 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
       </label>
       <label>
         Minute
-        <select onChange={(event) => setDueMinute(event.target.value)} required value={dueMinute}>
+        <select onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
           <option value="">Selectează minutele</option>
           {deadlineMinutes.map((minute) => (
             <option key={minute} value={minute}>
