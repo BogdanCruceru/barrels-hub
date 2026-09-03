@@ -33,6 +33,7 @@ interface DatabaseV11Internals {
   ): Promise<void>;
   runSchemaMigrationV11(): Promise<void>;
   runSchemaMigrationV12(): Promise<void>;
+  runSchemaMigrationV13(): Promise<void>;
 }
 
 interface FamilyInput {
@@ -89,13 +90,16 @@ async function initializeAtV10(database: DatabaseService): Promise<void> {
   const service = internals(database);
   const original = service.runSchemaMigrationV11.bind(database);
   const originalV12 = service.runSchemaMigrationV12.bind(database);
+  const originalV13 = service.runSchemaMigrationV13.bind(database);
   service.runSchemaMigrationV11 = async () => undefined;
   service.runSchemaMigrationV12 = async () => undefined;
+  service.runSchemaMigrationV13 = async () => undefined;
   try {
     await database.onModuleInit();
   } finally {
     service.runSchemaMigrationV11 = original;
     service.runSchemaMigrationV12 = originalV12;
+    service.runSchemaMigrationV13 = originalV13;
   }
 }
 
@@ -311,7 +315,7 @@ describe("DatabaseService schema v11 session foundation", () => {
     );
   });
 
-  it("keeps v11 exact in ledger 1..12 with empty session tables and the exact catalog shape", async () => {
+  it("keeps v11 exact in ledger 1..13 with empty session tables and the exact catalog shape", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v11-fresh-"));
     let database: DatabaseService | undefined;
     try {
@@ -321,7 +325,7 @@ describe("DatabaseService schema v11 session foundation", () => {
         "SELECT version FROM schema_migrations ORDER BY version",
       );
       expect(ledger.rows.map((row) => row.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
       ]);
       const counts = await database.query<{ families: string | number; tokens: string | number }>(
         `SELECT (SELECT count(*) FROM auth_session_families) AS families,
@@ -821,7 +825,7 @@ describe.skipIf(!postgresTestTarget.allowed)("PostgreSQL v11 migration proof", (
         "SELECT version FROM schema_migrations ORDER BY version",
       );
       expect(ledger.rows.map((row) => row.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
       ]);
       const marker = await first.query<{ count: string | number }>(
         "SELECT count(*) AS count FROM schema_migrations WHERE version = 11",

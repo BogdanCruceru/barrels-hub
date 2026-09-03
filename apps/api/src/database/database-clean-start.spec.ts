@@ -29,6 +29,7 @@ const operationalTables = [
   "auth_refresh_tokens",
   "divisions",
   "location_divisions",
+  "user_location_divisions",
 ] as const;
 
 const canonicalLocations = [
@@ -83,7 +84,9 @@ async function assertCleanBaseline(database: DatabaseService): Promise<void> {
   const versions = await database.query<{ version: number }>(
     "SELECT version FROM schema_migrations ORDER BY version",
   );
-  expect(versions.rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  expect(versions.rows.map((row) => row.version)).toEqual([
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
+  ]);
 
   const locations = await database.query<{
     active: boolean;
@@ -114,7 +117,7 @@ describe("clean-start PostgreSQL target safety", () => {
 });
 
 describe.skipIf(!cleanStartHarness.target.allowed)("clean-start PostgreSQL contract", () => {
-  it("initializes and restarts with only canonical v12 catalog data", async () => {
+  it("initializes and restarts with canonical v12 catalog data and no v13 memberships", async () => {
     const created = await cleanStartHarness.createDatabase("bh103_clean_start_base");
     let database: DatabaseService | undefined;
     try {

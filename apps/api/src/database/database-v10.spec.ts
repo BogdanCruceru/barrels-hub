@@ -66,7 +66,7 @@ describe("DatabaseService schema v10 blocked follow-up", () => {
     expect(POSTGRES_SCHEMA_V10_LOCK_SQL).toContain("barrels-hub-schema-v10");
   });
 
-  it("keeps v10 exact in the current 1..12 ledger and verifies its canonical column and index", async () => {
+  it("keeps v10 exact in the current 1..13 ledger and verifies its canonical column and index", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v10-fresh-"));
     let database: DatabaseService | undefined;
     try {
@@ -76,7 +76,7 @@ describe("DatabaseService schema v10 blocked follow-up", () => {
         "SELECT version FROM schema_migrations ORDER BY version",
       );
       expect(ledger.rows.map((row) => row.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13,
       ]);
       const column = await database.query<{
         column_default: string | null;

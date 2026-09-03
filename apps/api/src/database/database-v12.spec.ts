@@ -27,6 +27,7 @@ interface DatabaseV12Internals {
     includePostgresSecurity: boolean,
   ): Promise<void>;
   runSchemaMigrationV12(): Promise<void>;
+  runSchemaMigrationV13(): Promise<void>;
 }
 
 interface BusinessSentinelRow extends QueryResultRow {
@@ -82,11 +83,14 @@ function internals(database: DatabaseService): DatabaseV12Internals {
 async function initializeAtV11(database: DatabaseService): Promise<void> {
   const service = internals(database);
   const original = service.runSchemaMigrationV12.bind(database);
+  const originalV13 = service.runSchemaMigrationV13.bind(database);
   service.runSchemaMigrationV12 = async () => undefined;
+  service.runSchemaMigrationV13 = async () => undefined;
   try {
     await database.onModuleInit();
   } finally {
     service.runSchemaMigrationV12 = original;
+    service.runSchemaMigrationV13 = originalV13;
   }
 }
 
@@ -217,13 +221,13 @@ async function expectMarkerPresentDriftRejected(
 }
 
 describe("DatabaseService schema v12 locations and divisions foundation", () => {
-  it("creates exact clean-start catalogs and ledger 1..12", async () => {
+  it("keeps exact v12 catalogs in the current ledger 1..13", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v12-clean-"));
     let database: DatabaseService | undefined;
     try {
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
       expect(await catalogLocations(database)).toEqual(canonicalLocations);
       expect(await count(database, "divisions")).toBe(0);
       expect(await count(database, "location_divisions")).toBe(0);
@@ -472,7 +476,7 @@ describe("DatabaseService schema v12 locations and divisions foundation", () => 
   it("rejects marker-present table drift", async () => {
     await expectMarkerPresentDriftRejected(
       "barrels-schema-v12-table-drift-",
-      "DROP TABLE location_divisions",
+      "DROP TABLE location_divisions CASCADE",
     );
   }, 60_000);
 
@@ -526,7 +530,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)("PostgreSQL v12 migration p
       first = postgresDatabase(created.connectionString);
       second = postgresDatabase(created.connectionString);
       await Promise.all([first.onModuleInit(), second.onModuleInit()]);
-      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
       expect(await readBusinessSentinels(first)).toEqual(before);
       expect(await catalogLocations(first)).toEqual(canonicalLocations);
       expect(await count(first, "divisions")).toBe(0);
