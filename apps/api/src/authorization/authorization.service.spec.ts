@@ -228,6 +228,33 @@ describe("AuthorizationService organization catalog policy", () => {
   );
 });
 
+describe("AuthorizationService responsible division classification policy", () => {
+  const authorization = new AuthorizationService();
+
+  it("allows Executive Manager, including a multi-role principal", () => {
+    expect(() =>
+      authorization.assertCanClassifyTaskResponsibleDivision(
+        principal({ roles: ["DIVISION_MANAGER", "EXECUTIVE_MANAGER"] }),
+      ),
+    ).not.toThrow();
+  });
+
+  it.each(roleCodes.filter((role) => role !== "EXECUTIVE_MANAGER"))(
+    "rejects the non-Executive role %s with the classification error contract",
+    (role) => {
+      try {
+        authorization.assertCanClassifyTaskResponsibleDivision(principal({ roles: [role] }));
+        throw new Error("Expected responsible division authorization to fail.");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ForbiddenException);
+        expect((error as ForbiddenException).getResponse()).toMatchObject({
+          error: "responsible_division_forbidden",
+        });
+      }
+    },
+  );
+});
+
 describe("AuthorizationService reporting policy", () => {
   const authorization = new AuthorizationService();
 

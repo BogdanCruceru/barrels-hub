@@ -169,6 +169,42 @@ export interface LocationDivisionDto {
   updatedAt: string;
 }
 
+export const adminSetTaskResponsibleDivisionSchema = z
+  .object({
+    responsibleDivisionId: z.string().uuid(),
+  })
+  .strict();
+export type AdminSetTaskResponsibleDivisionInput = z.infer<
+  typeof adminSetTaskResponsibleDivisionSchema
+>;
+
+export interface AdminTaskResponsibleDivisionCurrentDto {
+  active: boolean;
+  code: string;
+  id: string;
+  name: string;
+}
+
+export interface AdminTaskResponsibleDivisionOptionDto {
+  code: string;
+  divisionId: string;
+  name: string;
+}
+
+export interface AdminTaskResponsibleDivisionOptionsDto {
+  currentResponsibleDivision: AdminTaskResponsibleDivisionCurrentDto | null;
+  locationId: string;
+  options: AdminTaskResponsibleDivisionOptionDto[];
+  taskId: string;
+}
+
+export interface AdminTaskResponsibleDivisionResultDto {
+  responsibleDivisionCode: string;
+  responsibleDivisionId: string;
+  responsibleDivisionName: string;
+  taskId: string;
+}
+
 export const scopeKinds = [
   "OWN",
   "TEAM",
