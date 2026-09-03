@@ -1,4 +1,9 @@
-import type { AdminDivisionDto, AdminLocationDto, AuthPrincipal } from "@barrels/contracts";
+import type {
+  AdminDivisionDto,
+  AdminLocationDto,
+  AuthPrincipal,
+  LocationDivisionDto,
+} from "@barrels/contracts";
 import {
   Body,
   Controller,
@@ -97,5 +102,38 @@ export class AdminOrganizationController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<AdminDivisionDto> {
     return this.organization.deactivateDivision(id, principal);
+  }
+
+  @Get("location-divisions")
+  listLocationDivisions(
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<LocationDivisionDto[]> {
+    return this.organization.listLocationDivisions(principal);
+  }
+
+  @Post("location-divisions")
+  createLocationDivision(
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<LocationDivisionDto> {
+    return this.organization.createLocationDivision(input, principal);
+  }
+
+  @Post("location-divisions/:id/activate")
+  @HttpCode(HttpStatus.OK)
+  activateLocationDivision(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<LocationDivisionDto> {
+    return this.organization.activateLocationDivision(id, principal);
+  }
+
+  @Post("location-divisions/:id/deactivate")
+  @HttpCode(HttpStatus.OK)
+  deactivateLocationDivision(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<LocationDivisionDto> {
+    return this.organization.deactivateLocationDivision(id, principal);
   }
 }

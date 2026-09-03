@@ -132,6 +132,23 @@ export interface AdminDivisionDto {
   updatedAt: string;
 }
 
+export const adminCreateLocationDivisionSchema = z
+  .object({
+    divisionId: z.string().uuid(),
+    locationId: z.string().uuid(),
+  })
+  .strict();
+export type AdminCreateLocationDivisionInput = z.infer<typeof adminCreateLocationDivisionSchema>;
+
+export interface LocationDivisionDto {
+  active: boolean;
+  createdAt: string;
+  divisionId: string;
+  id: string;
+  locationId: string;
+  updatedAt: string;
+}
+
 export const scopeKinds = [
   "OWN",
   "TEAM",

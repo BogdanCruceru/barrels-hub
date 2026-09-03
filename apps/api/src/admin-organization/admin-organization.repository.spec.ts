@@ -3,6 +3,7 @@ import type { DatabaseService, DatabaseTransaction } from "../database/database.
 import {
   AdminOrganizationRepository,
   CatalogCodeConflictError,
+  LocationDivisionPairConflictError,
 } from "./admin-organization.repository";
 
 const locationRow = {
@@ -11,6 +12,15 @@ const locationRow = {
   created_at: "2026-09-03T10:00:00.000Z",
   id: "20000000-0000-4000-8000-000000000001",
   name: "Headquarters",
+  updated_at: "2026-09-03T10:00:00.000Z",
+};
+
+const locationDivisionRow = {
+  active: true,
+  created_at: "2026-09-03T10:00:00.000Z",
+  division_id: "30000000-0000-4000-8000-000000000001",
+  id: "40000000-0000-4000-8000-000000000001",
+  location_id: "20000000-0000-4000-8000-000000000001",
   updated_at: "2026-09-03T10:00:00.000Z",
 };
 
@@ -94,5 +104,93 @@ describe("AdminOrganizationRepository", () => {
         transaction,
       ),
     ).rejects.toBe(failure);
+  });
+
+  it("lists active and inactive mappings with stable ordering", async () => {
+    const query = vi.fn(
+      async (_text: string, _values: readonly unknown[] = []) =>
+        ({ rows: [locationDivisionRow, { ...locationDivisionRow, active: false }] }) as never,
+    );
+    const repository = repositoryWithQuery(query);
+
+    await expect(repository.listLocationDivisions()).resolves.toMatchObject([
+      { active: true, divisionId: locationDivisionRow.division_id },
+      { active: false, divisionId: locationDivisionRow.division_id },
+    ]);
+    expect(query.mock.calls[0]?.[0]).toContain("ORDER BY location_id, division_id, id");
+    expect(query.mock.calls[0]?.[0]).not.toContain("WHERE active");
+  });
+
+  it("parameterizes pair reads and locks lifecycle reads", async () => {
+    const query = vi.fn(
+      async (_text: string, _values: readonly unknown[] = []) =>
+        ({ rows: [locationDivisionRow] }) as never,
+    );
+    const transaction = { query } as unknown as DatabaseTransaction;
+    const repository = repositoryWithQuery(vi.fn());
+
+    await repository.findLocationDivisionByPair(
+      locationDivisionRow.location_id,
+      locationDivisionRow.division_id,
+      transaction,
+    );
+    expect(query.mock.calls[0]?.[0]).toContain("location_id = $1 AND division_id = $2");
+    expect(query.mock.calls[0]?.[1]).toEqual([
+      locationDivisionRow.location_id,
+      locationDivisionRow.division_id,
+    ]);
+
+    await repository.findLocationDivisionById(locationDivisionRow.id, transaction, true);
+    expect(query.mock.calls[1]?.[0]).toContain("FOR UPDATE");
+    expect(query.mock.calls[1]?.[1]).toEqual([locationDivisionRow.id]);
+  });
+
+  it("maps only the location-division pair unique constraint", async () => {
+    const query = vi.fn(async () => {
+      throw {
+        code: "23505",
+        constraint: "location_divisions_location_division_unique",
+        detail: "raw database detail",
+      };
+    });
+    const transaction = { query } as unknown as DatabaseTransaction;
+    const repository = repositoryWithQuery(vi.fn());
+
+    const caught = await repository
+      .createLocationDivision(
+        {
+          divisionId: locationDivisionRow.division_id,
+          id: crypto.randomUUID(),
+          locationId: locationDivisionRow.location_id,
+        },
+        transaction,
+      )
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+
+    expect(caught).toBeInstanceOf(LocationDivisionPairConflictError);
+    expect(String(caught)).not.toContain("raw database detail");
+  });
+
+  it("updates only mapping active state and updated_at", async () => {
+    const query = vi.fn(
+      async (_text: string, _values: readonly unknown[] = []) =>
+        ({ rows: [{ ...locationDivisionRow, active: false }] }) as never,
+    );
+    const transaction = { query } as unknown as DatabaseTransaction;
+    const repository = repositoryWithQuery(vi.fn());
+
+    await expect(
+      repository.setLocationDivisionActive(locationDivisionRow.id, false, transaction),
+    ).resolves.toMatchObject({
+      active: false,
+      divisionId: locationDivisionRow.division_id,
+      id: locationDivisionRow.id,
+      locationId: locationDivisionRow.location_id,
+    });
+    expect(query.mock.calls[0]?.[0]).toContain("SET active = $2, updated_at = now()");
+    expect(query.mock.calls[0]?.[1]).toEqual([locationDivisionRow.id, false]);
   });
 });

@@ -2,6 +2,7 @@ import {
   type AdminDivisionDto,
   type AdminLocationDto,
   type AuthPrincipal,
+  type LocationDivisionDto,
   pilotLocations,
 } from "@barrels/contracts";
 import {
@@ -19,6 +20,7 @@ import { OrganizationService } from "../organization/organization.service";
 import {
   type AdminOrganizationRepository,
   CatalogCodeConflictError,
+  LocationDivisionPairConflictError,
 } from "./admin-organization.repository";
 import { AdminOrganizationService } from "./admin-organization.service";
 
@@ -50,6 +52,18 @@ function division(
   return { active: true, createdAt: now, updatedAt: now, ...overrides };
 }
 
+function locationDivision(
+  overrides: Partial<LocationDivisionDto> &
+    Pick<LocationDivisionDto, "divisionId" | "id" | "locationId">,
+): LocationDivisionDto {
+  return { active: true, createdAt: now, updatedAt: now, ...overrides };
+}
+
+function requiredFixture<Value>(value: Value | undefined): Value {
+  if (value === undefined) throw new Error("Required test fixture is missing.");
+  return value;
+}
+
 class FakeRepository {
   locations: AdminLocationDto[] = [
     location({ code: "ACTIVE", id: "20000000-0000-4000-8000-000000000001", name: "Active" }),
@@ -71,8 +85,24 @@ class FakeRepository {
     }),
   ];
 
+  locationDivisions: LocationDivisionDto[] = [
+    locationDivision({
+      divisionId: "30000000-0000-4000-8000-000000000001",
+      id: "40000000-0000-4000-8000-000000000001",
+      locationId: "20000000-0000-4000-8000-000000000001",
+    }),
+    locationDivision({
+      active: false,
+      divisionId: "30000000-0000-4000-8000-000000000002",
+      id: "40000000-0000-4000-8000-000000000002",
+      locationId: "20000000-0000-4000-8000-000000000002",
+    }),
+  ];
+
   failNextLocationUnique = false;
   failNextDivisionUnique = false;
+  failNextLocationDivisionUnique = false;
+  concurrentLocationDivision: LocationDivisionDto | undefined;
   readonly transactionExecutor = {
     query: async () => ({ rows: [] }),
   } as unknown as DatabaseTransaction;
@@ -82,11 +112,13 @@ class FakeRepository {
   ): Promise<Result> {
     const locationsBefore = structuredClone(this.locations);
     const divisionsBefore = structuredClone(this.divisions);
+    const locationDivisionsBefore = structuredClone(this.locationDivisions);
     try {
       return await work(this.transactionExecutor);
     } catch (error) {
       this.locations = locationsBefore;
       this.divisions = divisionsBefore;
+      this.locationDivisions = locationDivisionsBefore;
       throw error;
     }
   }
@@ -173,6 +205,56 @@ class FakeRepository {
 
   async setDivisionActive(id: string, active: boolean): Promise<AdminDivisionDto | undefined> {
     const item = this.divisions.find((candidate) => candidate.id === id);
+    if (!item) return undefined;
+    item.active = active;
+    item.updatedAt = later;
+    return structuredClone(item);
+  }
+
+  async listLocationDivisions(): Promise<LocationDivisionDto[]> {
+    return structuredClone(this.locationDivisions);
+  }
+
+  async findLocationDivisionById(id: string): Promise<LocationDivisionDto | undefined> {
+    const item = this.locationDivisions.find((candidate) => candidate.id === id);
+    return item ? structuredClone(item) : undefined;
+  }
+
+  async findLocationDivisionByPair(
+    locationId: string,
+    divisionId: string,
+  ): Promise<LocationDivisionDto | undefined> {
+    const item =
+      this.locationDivisions.find(
+        (candidate) => candidate.locationId === locationId && candidate.divisionId === divisionId,
+      ) ??
+      (this.concurrentLocationDivision?.locationId === locationId &&
+      this.concurrentLocationDivision.divisionId === divisionId
+        ? this.concurrentLocationDivision
+        : undefined);
+    return item ? structuredClone(item) : undefined;
+  }
+
+  async createLocationDivision(input: {
+    divisionId: string;
+    id: string;
+    locationId: string;
+  }): Promise<LocationDivisionDto> {
+    if (this.failNextLocationDivisionUnique) {
+      this.failNextLocationDivisionUnique = false;
+      this.concurrentLocationDivision = locationDivision(input);
+      throw new LocationDivisionPairConflictError();
+    }
+    const saved = locationDivision(input);
+    this.locationDivisions.push(saved);
+    return structuredClone(saved);
+  }
+
+  async setLocationDivisionActive(
+    id: string,
+    active: boolean,
+  ): Promise<LocationDivisionDto | undefined> {
+    const item = this.locationDivisions.find((candidate) => candidate.id === id);
     if (!item) return undefined;
     item.active = active;
     item.updatedAt = later;
@@ -475,6 +557,348 @@ describe("AdminOrganizationService divisions", () => {
       "division.deactivated",
       "division.activated",
     ]);
+  });
+});
+
+describe("AdminOrganizationService location-division mappings", () => {
+  it.each([
+    ["list", (service: AdminOrganizationService) => service.listLocationDivisions(staff)],
+    ["create", (service: AdminOrganizationService) => service.createLocationDivision({}, staff)],
+    [
+      "activate",
+      (service: AdminOrganizationService) => service.activateLocationDivision("invalid", staff),
+    ],
+    [
+      "deactivate",
+      (service: AdminOrganizationService) => service.deactivateLocationDivision("invalid", staff),
+    ],
+  ])("authorizes before mapping %s processing", async (_name, operation) => {
+    const { service } = createService();
+    await expectError(operation(service), ForbiddenException, "admin_organization_forbidden");
+  });
+
+  it("lists active and inactive mappings", async () => {
+    const { service } = createService();
+    await expect(service.listLocationDivisions(executive)).resolves.toMatchObject([
+      { active: true, id: "40000000-0000-4000-8000-000000000001" },
+      { active: false, id: "40000000-0000-4000-8000-000000000002" },
+    ]);
+  });
+
+  it("creates an active mapping with a server UUID and atomic audit", async () => {
+    const { audit, repository, service } = createService();
+    repository.locationDivisions = [];
+    const input = {
+      divisionId: "30000000-0000-4000-8000-000000000001",
+      locationId: "20000000-0000-4000-8000-000000000001",
+    };
+
+    const saved = await service.createLocationDivision(input, executive);
+
+    expect(saved).toMatchObject({ active: true, ...input });
+    expect(saved.id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(repository.locationDivisions).toContainEqual(saved);
+    expect(audit.events[0]).toMatchObject({
+      event: {
+        action: "location_division.created",
+        metadata: {
+          active: true,
+          divisionCode: "OPS",
+          divisionId: input.divisionId,
+          locationCode: "ACTIVE",
+          locationId: input.locationId,
+        },
+        resourceId: saved.id,
+        resourceType: "location_division",
+      },
+      transaction: repository.transactionExecutor,
+    });
+  });
+
+  it.each([
+    {
+      active: true,
+      divisionId: "30000000-0000-4000-8000-000000000001",
+      locationId: "20000000-0000-4000-8000-000000000001",
+    },
+    {
+      divisionId: "not-a-uuid",
+      locationId: "20000000-0000-4000-8000-000000000001",
+    },
+    {
+      divisionId: "30000000-0000-4000-8000-000000000001",
+      locationId: "not-a-uuid",
+    },
+  ])("rejects invalid or non-strict mapping input %#", async (input) => {
+    const { service } = createService();
+    await expectError(
+      service.createLocationDivision(input, executive),
+      BadRequestException,
+      "validation_failed",
+    );
+  });
+
+  it("returns the location and division not-found contracts", async () => {
+    const { service } = createService();
+    await expectError(
+      service.createLocationDivision(
+        {
+          divisionId: "30000000-0000-4000-8000-000000000001",
+          locationId: "20000000-0000-4000-8000-000000000099",
+        },
+        executive,
+      ),
+      NotFoundException,
+      "location_not_found",
+    );
+    await expectError(
+      service.createLocationDivision(
+        {
+          divisionId: "30000000-0000-4000-8000-000000000099",
+          locationId: "20000000-0000-4000-8000-000000000001",
+        },
+        executive,
+      ),
+      NotFoundException,
+      "division_not_found",
+    );
+  });
+
+  it("rejects inactive location and division parents with only the relevant ID", async () => {
+    const first = createService();
+    const locationError = await first.service
+      .createLocationDivision(
+        {
+          divisionId: "30000000-0000-4000-8000-000000000001",
+          locationId: "20000000-0000-4000-8000-000000000002",
+        },
+        executive,
+      )
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(locationError).toBeInstanceOf(ConflictException);
+    expect((locationError as ConflictException).getResponse()).toMatchObject({
+      error: "mapping_parent_inactive",
+      locationId: "20000000-0000-4000-8000-000000000002",
+    });
+
+    const second = createService();
+    const divisionError = await second.service
+      .createLocationDivision(
+        {
+          divisionId: "30000000-0000-4000-8000-000000000002",
+          locationId: "20000000-0000-4000-8000-000000000001",
+        },
+        executive,
+      )
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(divisionError).toBeInstanceOf(ConflictException);
+    expect((divisionError as ConflictException).getResponse()).toMatchObject({
+      divisionId: "30000000-0000-4000-8000-000000000002",
+      error: "mapping_parent_inactive",
+    });
+  });
+
+  it("distinguishes active and inactive existing pairs without creating a row", async () => {
+    const active = createService();
+    const activeCount = active.repository.locationDivisions.length;
+    await expectError(
+      active.service.createLocationDivision(
+        {
+          divisionId: "30000000-0000-4000-8000-000000000001",
+          locationId: "20000000-0000-4000-8000-000000000001",
+        },
+        executive,
+      ),
+      ConflictException,
+      "mapping_already_active",
+    );
+    expect(active.repository.locationDivisions).toHaveLength(activeCount);
+
+    const inactive = createService();
+    const existing = requiredFixture(inactive.repository.locationDivisions[0]);
+    existing.active = false;
+    const existingId = existing.id;
+    const inactiveCount = inactive.repository.locationDivisions.length;
+    const caught = await inactive.service
+      .createLocationDivision(
+        {
+          divisionId: "30000000-0000-4000-8000-000000000001",
+          locationId: "20000000-0000-4000-8000-000000000001",
+        },
+        executive,
+      )
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(caught).toBeInstanceOf(ConflictException);
+    expect((caught as ConflictException).getResponse()).toMatchObject({
+      error: "mapping_inactive_exists",
+      existingMappingId: existingId,
+    });
+    expect(inactive.repository.locationDivisions).toHaveLength(inactiveCount);
+  });
+
+  it("maps a concurrent pair unique conflict after rereading the winning row", async () => {
+    const { repository, service } = createService();
+    repository.locationDivisions = [];
+    repository.failNextLocationDivisionUnique = true;
+
+    await expectError(
+      service.createLocationDivision(
+        {
+          divisionId: "30000000-0000-4000-8000-000000000001",
+          locationId: "20000000-0000-4000-8000-000000000001",
+        },
+        executive,
+      ),
+      ConflictException,
+      "mapping_already_active",
+    );
+  });
+
+  it("deactivates the same mapping row and records parent codes atomically", async () => {
+    const { audit, repository, service } = createService();
+    const before = structuredClone(requiredFixture(repository.locationDivisions[0]));
+    const beforeCount = repository.locationDivisions.length;
+
+    const saved = await service.deactivateLocationDivision(before.id, executive);
+
+    expect(saved).toMatchObject({
+      active: false,
+      divisionId: before.divisionId,
+      id: before.id,
+      locationId: before.locationId,
+    });
+    expect(repository.locationDivisions).toHaveLength(beforeCount);
+    expect(audit.events[0]).toMatchObject({
+      event: {
+        action: "location_division.deactivated",
+        metadata: {
+          active: false,
+          divisionCode: "OPS",
+          divisionId: before.divisionId,
+          locationCode: "ACTIVE",
+          locationId: before.locationId,
+          previousActive: true,
+        },
+        resourceId: before.id,
+        resourceType: "location_division",
+      },
+      transaction: repository.transactionExecutor,
+    });
+    await expectError(
+      service.deactivateLocationDivision(before.id, executive),
+      ConflictException,
+      "mapping_already_inactive",
+    );
+  });
+
+  it("reactivates the same mapping row and rejects an already-active mapping", async () => {
+    const { audit, repository, service } = createService();
+    const mapping = requiredFixture(repository.locationDivisions[0]);
+    mapping.active = false;
+    const beforeCount = repository.locationDivisions.length;
+
+    const saved = await service.activateLocationDivision(mapping.id, executive);
+
+    expect(saved).toMatchObject({
+      active: true,
+      divisionId: mapping.divisionId,
+      id: mapping.id,
+      locationId: mapping.locationId,
+    });
+    expect(repository.locationDivisions).toHaveLength(beforeCount);
+    expect(audit.events[0]?.event).toMatchObject({
+      action: "location_division.activated",
+      metadata: {
+        active: true,
+        divisionCode: "OPS",
+        locationCode: "ACTIVE",
+        previousActive: false,
+      },
+      resourceId: mapping.id,
+    });
+    await expectError(
+      service.activateLocationDivision(mapping.id, executive),
+      ConflictException,
+      "mapping_already_active",
+    );
+  });
+
+  it("blocks activation when either parent is inactive", async () => {
+    const locationParent = createService();
+    await expectError(
+      locationParent.service.activateLocationDivision(
+        "40000000-0000-4000-8000-000000000002",
+        executive,
+      ),
+      ConflictException,
+      "mapping_parent_inactive",
+    );
+
+    const divisionParent = createService();
+    requiredFixture(divisionParent.repository.locationDivisions[0]).active = false;
+    requiredFixture(divisionParent.repository.divisions[0]).active = false;
+    const caught = await divisionParent.service
+      .activateLocationDivision("40000000-0000-4000-8000-000000000001", executive)
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(caught).toBeInstanceOf(ConflictException);
+    expect((caught as ConflictException).getResponse()).toMatchObject({
+      divisionId: "30000000-0000-4000-8000-000000000001",
+      error: "mapping_parent_inactive",
+    });
+  });
+
+  it("validates lifecycle UUIDs and returns the mapping not-found contract", async () => {
+    const { service } = createService();
+    await expectError(
+      service.activateLocationDivision("not-a-uuid", executive),
+      BadRequestException,
+      "validation_failed",
+    );
+    await expectError(
+      service.deactivateLocationDivision("40000000-0000-4000-8000-000000000099", executive),
+      NotFoundException,
+      "location_division_not_found",
+    );
+  });
+
+  it("rolls back mapping creation and lifecycle updates when audit fails", async () => {
+    const create = createService();
+    create.repository.locationDivisions = [];
+    create.audit.fail = true;
+    const beforeCreate = structuredClone(create.repository.locationDivisions);
+    await expect(
+      create.service.createLocationDivision(
+        {
+          divisionId: "30000000-0000-4000-8000-000000000001",
+          locationId: "20000000-0000-4000-8000-000000000001",
+        },
+        executive,
+      ),
+    ).rejects.toThrow("audit unavailable");
+    expect(create.repository.locationDivisions).toEqual(beforeCreate);
+
+    const lifecycle = createService();
+    lifecycle.audit.fail = true;
+    const beforeLifecycle = structuredClone(lifecycle.repository.locationDivisions);
+    await expect(
+      lifecycle.service.deactivateLocationDivision(
+        "40000000-0000-4000-8000-000000000001",
+        executive,
+      ),
+    ).rejects.toThrow("audit unavailable");
+    expect(lifecycle.repository.locationDivisions).toEqual(beforeLifecycle);
   });
 });
 
