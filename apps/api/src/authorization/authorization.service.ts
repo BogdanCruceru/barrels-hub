@@ -24,6 +24,37 @@ const operationalManagerRoles = new Set([
 
 @Injectable()
 export class AuthorizationService {
+  assertCanAccessReports(principal: AuthPrincipal): void {
+    if (!principal.roles.includes("EXECUTIVE_MANAGER")) {
+      throw new ForbiddenException({
+        error: "reports_forbidden",
+        message: "Doar Executive Manager poate accesa rapoartele.",
+      });
+    }
+  }
+
+  getAuthorizedReportLocationIds(principal: AuthPrincipal): string[] {
+    this.assertCanAccessReports(principal);
+    return [...new Set(principal.locationIds)];
+  }
+
+  getEffectiveReportLocationIds(
+    principal: AuthPrincipal,
+    requestedLocationIds?: readonly string[],
+  ): string[] {
+    const authorizedLocationIds = this.getAuthorizedReportLocationIds(principal);
+    if (!requestedLocationIds?.length) return authorizedLocationIds;
+
+    const authorized = new Set(authorizedLocationIds);
+    if (requestedLocationIds.some((locationId) => !authorized.has(locationId))) {
+      throw new ForbiddenException({
+        error: "report_scope_forbidden",
+        message: "Filtrul de raport conține o locație neautorizată.",
+      });
+    }
+    return [...requestedLocationIds];
+  }
+
   assertCanAdministerOrganizationCatalog(principal: AuthPrincipal): void {
     if (!principal.roles.includes("EXECUTIVE_MANAGER")) {
       throw new ForbiddenException({

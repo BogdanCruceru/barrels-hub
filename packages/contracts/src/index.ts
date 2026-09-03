@@ -221,6 +221,100 @@ export const taskStatuses = [
 ] as const;
 export type TaskStatus = (typeof taskStatuses)[number];
 
+export const taskReportDateFields = [
+  "createdAt",
+  "dueAt",
+  "resolvedAt",
+  "verifiedAt",
+  "adminClosedAt",
+  "reopenedAt",
+] as const;
+export type TaskReportDateField = (typeof taskReportDateFields)[number];
+
+export const taskReportOverdueFilters = ["ALL", "OVERDUE", "NOT_OVERDUE"] as const;
+export type TaskReportOverdueFilter = (typeof taskReportOverdueFilters)[number];
+
+export const taskReportBlockedFilters = ["ALL", "BLOCKED", "NOT_BLOCKED"] as const;
+export type TaskReportBlockedFilter = (typeof taskReportBlockedFilters)[number];
+
+function isValidCalendarDate(value: string): boolean {
+  const [year, month, day] = value.split("-").map(Number);
+  if (year === undefined || month === undefined || day === undefined) return false;
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return (
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day
+  );
+}
+
+const taskReportDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/)
+  .refine(isValidCalendarDate, "Data calendaristică nu este validă.");
+
+const commaSeparatedTaskStatusesSchema = z
+  .string()
+  .min(1)
+  .transform((value) => [...new Set(value.split(",").map((entry) => entry.trim()))])
+  .pipe(z.array(z.enum(taskStatuses)).min(1));
+
+const commaSeparatedLocationIdsSchema = z
+  .string()
+  .min(1)
+  .transform((value) => [...new Set(value.split(",").map((entry) => entry.trim()))])
+  .pipe(z.array(z.string().uuid()).min(1));
+
+const positiveIntegerQuerySchema = z
+  .string()
+  .regex(/^[1-9]\d*$/)
+  .transform(Number)
+  .pipe(z.number().int().safe().min(1));
+
+const taskReportFilterFields = {
+  assigneeId: z.string().uuid().optional(),
+  blocked: z.enum(taskReportBlockedFilters).default("ALL"),
+  codePrefix: z.string().trim().min(1).max(80).optional(),
+  dateField: z.enum(taskReportDateFields).default("createdAt"),
+  from: taskReportDateSchema.optional(),
+  locationIds: commaSeparatedLocationIdsSchema.optional(),
+  overdue: z.enum(taskReportOverdueFilters).default("ALL"),
+  statuses: commaSeparatedTaskStatusesSchema.optional(),
+  to: taskReportDateSchema.optional(),
+};
+
+function validateTaskReportDateRange(
+  value: { from?: string; to?: string },
+  context: z.RefinementCtx,
+): void {
+  if (value.from && value.to && value.from > value.to) {
+    context.addIssue({
+      code: "custom",
+      message: "Data de început nu poate fi după data de sfârșit.",
+      path: ["from"],
+    });
+  }
+}
+
+export const taskReportPreviewQuerySchema = z
+  .object({
+    ...taskReportFilterFields,
+    page: positiveIntegerQuerySchema.default(1),
+    pageSize: positiveIntegerQuerySchema.pipe(z.number().max(200)).default(50),
+  })
+  .strict()
+  .superRefine(validateTaskReportDateRange);
+export type TaskReportPreviewQuery = z.infer<typeof taskReportPreviewQuerySchema>;
+
+export const taskReportExportQuerySchema = z
+  .object(taskReportFilterFields)
+  .strict()
+  .superRefine(validateTaskReportDateRange);
+export type TaskReportExportQuery = z.infer<typeof taskReportExportQuerySchema>;
+
+export const taskReportAssigneeOptionsQuerySchema = z
+  .object({ locationIds: commaSeparatedLocationIdsSchema.optional() })
+  .strict();
+export type TaskReportAssigneeOptionsQuery = z.infer<typeof taskReportAssigneeOptionsQuerySchema>;
+
 export const attachmentRoles = ["REPORT", "PROGRESS", "RESOLUTION"] as const;
 export type AttachmentRole = (typeof attachmentRoles)[number];
 
@@ -511,6 +605,68 @@ export interface TaskDto {
   verificationNote?: string;
   verifiedAt?: string;
   verifiedById?: string;
+}
+
+export interface TaskReportNormalizedFilters {
+  assigneeId: string | null;
+  blocked: TaskReportBlockedFilter;
+  codePrefix: string | null;
+  dateField: TaskReportDateField;
+  from: string | null;
+  locationIds: string[];
+  overdue: TaskReportOverdueFilter;
+  statuses: TaskStatus[];
+  to: string | null;
+}
+
+export interface TaskReportRowDto {
+  acknowledgedAt: string | null;
+  adminClosedAt: string | null;
+  assigneeId: string;
+  assigneeName: string;
+  blockReason: string | null;
+  blocked: boolean;
+  blockedAt: string | null;
+  blockedReviewAt: string | null;
+  closureReason: string | null;
+  createdAt: string;
+  description: string;
+  dueAt: string | null;
+  locationCode: string | null;
+  locationId: string;
+  locationName: string | null;
+  managerDecision: "CLOSED" | "REOPENED" | null;
+  overdue: boolean;
+  reopenedAt: string | null;
+  reopenReason: string | null;
+  resolutionNotes: string | null;
+  resolvedAt: string | null;
+  seenAt: string | null;
+  sourceRequestCode: string;
+  sourceRequestId: string;
+  startedAt: string | null;
+  status: TaskStatus;
+  taskCode: string;
+  taskId: string;
+  title: string;
+  verifiedAt: string | null;
+  verifiedById: string | null;
+}
+
+export interface TaskReportPreviewDto {
+  generatedAt: string;
+  items: TaskReportRowDto[];
+  normalizedFilters: TaskReportNormalizedFilters;
+  page: number;
+  pageSize: number;
+  timezone: "Europe/Bucharest";
+  total: number;
+}
+
+export interface TaskReportAssigneeOptionDto {
+  active: boolean | null;
+  id: string;
+  name: string;
 }
 
 export interface TaskBlockageEpisodeDto {
