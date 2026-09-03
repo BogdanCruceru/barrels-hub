@@ -27,6 +27,29 @@ const operationalTables = [
   "attachments",
   "auth_session_families",
   "auth_refresh_tokens",
+  "divisions",
+  "location_divisions",
+] as const;
+
+const canonicalLocations = [
+  {
+    active: true,
+    code: "BP",
+    id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+    name: "Barrels Pub",
+  },
+  {
+    active: true,
+    code: "RN",
+    id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02",
+    name: "Restaurant Nava",
+  },
+  {
+    active: true,
+    code: "CP",
+    id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03",
+    name: "Corner Pub",
+  },
 ] as const;
 
 function postgresDatabase(connectionString: string): DatabaseService {
@@ -60,7 +83,15 @@ async function assertCleanBaseline(database: DatabaseService): Promise<void> {
   const versions = await database.query<{ version: number }>(
     "SELECT version FROM schema_migrations ORDER BY version",
   );
-  expect(versions.rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+  expect(versions.rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+
+  const locations = await database.query<{
+    active: boolean;
+    code: string;
+    id: string;
+    name: string;
+  }>("SELECT id, code, name, active FROM locations ORDER BY id");
+  expect(locations.rows).toEqual(canonicalLocations);
 
   for (const table of operationalTables) {
     const count = await database.query<{ count: string | number }>(
@@ -83,7 +114,7 @@ describe("clean-start PostgreSQL target safety", () => {
 });
 
 describe.skipIf(!cleanStartHarness.target.allowed)("clean-start PostgreSQL contract", () => {
-  it("initializes and restarts with only schema migration metadata", async () => {
+  it("initializes and restarts with only canonical v12 catalog data", async () => {
     const created = await cleanStartHarness.createDatabase("bh103_clean_start_base");
     let database: DatabaseService | undefined;
     try {
