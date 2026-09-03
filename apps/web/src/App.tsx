@@ -1,4 +1,5 @@
 import { Navigate, Route, Routes } from "react-router-dom";
+import { AdminOrganizationPage } from "./AdminOrganizationPage";
 import { AdminUsersPage } from "./AdminUsersPage";
 import { AppShell } from "./AppShell";
 import { useAuth } from "./auth";
@@ -84,6 +85,14 @@ export function App(): React.JSX.Element {
             </ExecutiveOnly>
           }
           path="admin/users"
+        />
+        <Route
+          element={
+            <ExecutiveOnly>
+              <AdminOrganizationPage />
+            </ExecutiveOnly>
+          }
+          path="admin/organization"
         />
       </Route>
       <Route element={<Navigate replace to="/" />} path="*" />

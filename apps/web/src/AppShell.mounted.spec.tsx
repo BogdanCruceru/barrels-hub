@@ -53,6 +53,7 @@ describe("AppShell renewable logout failure UX", () => {
 
   beforeEach(() => {
     restoreActEnvironment = enableReactActEnvironment();
+    principal.roles = ["STAFF"];
     mocks.logout.mockReset();
     mocks.getTaskSummary.mockReset().mockResolvedValue(null);
     mocks.getManagerNotificationSummary.mockReset().mockResolvedValue(null);
@@ -80,5 +81,24 @@ describe("AppShell renewable logout failure UX", () => {
     expect(mounted.container.querySelector('[role="alert"]')?.textContent).toBe(
       "Deconectarea nu a putut fi confirmată. Încearcă din nou.",
     );
+  });
+
+  it("shows the two simple admin destinations only to an Executive Manager", async () => {
+    principal.roles = ["EXECUTIVE_MANAGER"];
+    mounted = await mountReact(createElement(MemoryRouter, null, createElement(AppShell)));
+
+    const adminNavigation = mounted.container.querySelector('nav[aria-label="Administrare"]');
+    expect(adminNavigation?.textContent).toContain("Utilizatori");
+    expect(adminNavigation?.textContent).toContain("Organizare");
+    expect(
+      Array.from(adminNavigation?.querySelectorAll("a") ?? []).map((link) =>
+        link.getAttribute("href"),
+      ),
+    ).toEqual(["/admin/users", "/admin/organization"]);
+  });
+
+  it("does not expose admin navigation to a non-Executive", async () => {
+    mounted = await mountReact(createElement(MemoryRouter, null, createElement(AppShell)));
+    expect(mounted.container.querySelector('nav[aria-label="Administrare"]')).toBeNull();
   });
 });
