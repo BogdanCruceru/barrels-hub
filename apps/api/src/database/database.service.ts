@@ -598,6 +598,60 @@ export const POSTGRES_SCHEMA_V12_SECURITY_SQL = `
   $$;
 `;
 
+export const SCHEMA_MIGRATION_V13_SQL = `
+  CREATE TABLE public.user_location_divisions (
+    id uuid NOT NULL PRIMARY KEY,
+    user_id uuid NOT NULL,
+    location_id uuid NOT NULL,
+    division_id uuid NOT NULL,
+    active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT user_location_divisions_user_id_fkey
+      FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT,
+    CONSTRAINT user_location_divisions_location_id_fkey
+      FOREIGN KEY (location_id) REFERENCES public.locations(id) ON DELETE RESTRICT,
+    CONSTRAINT user_location_divisions_division_id_fkey
+      FOREIGN KEY (division_id) REFERENCES public.divisions(id) ON DELETE RESTRICT,
+    CONSTRAINT user_location_divisions_location_division_fkey
+      FOREIGN KEY (location_id, division_id)
+      REFERENCES public.location_divisions(location_id, division_id) ON DELETE RESTRICT,
+    CONSTRAINT user_location_divisions_user_location_division_unique
+      UNIQUE (user_id, location_id, division_id),
+    CONSTRAINT user_location_divisions_updated_at_check CHECK (updated_at >= created_at)
+  );
+
+  CREATE INDEX user_location_divisions_active_location_division_user_idx
+    ON public.user_location_divisions (location_id, division_id, user_id)
+    WHERE active;
+`;
+
+export const POSTGRES_SCHEMA_V13_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v13'))";
+
+export const POSTGRES_SCHEMA_V13_SECURITY_SQL = `
+  ALTER TABLE public.user_location_divisions ENABLE ROW LEVEL SECURITY;
+
+  REVOKE ALL PRIVILEGES ON TABLE public.user_location_divisions FROM PUBLIC;
+
+  DO $$
+  DECLARE
+    client_role text;
+  BEGIN
+    FOR client_role IN
+      SELECT rolname
+      FROM pg_roles
+      WHERE rolname IN ('anon', 'authenticated')
+    LOOP
+      EXECUTE format(
+        'REVOKE ALL PRIVILEGES ON TABLE public.user_location_divisions FROM %I',
+        client_role
+      );
+    END LOOP;
+  END
+  $$;
+`;
+
 export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
   ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
@@ -812,6 +866,49 @@ interface SchemaV12ObjectsRow extends QueryResultRow {
   locations: string | null;
 }
 
+interface SchemaV13ColumnInvariantsRow extends QueryResultRow {
+  column_default: string | null;
+  column_name: string;
+  data_type: string;
+  is_nullable: string;
+}
+
+interface SchemaV13ConstraintInvariantsRow extends QueryResultRow {
+  constraint_name: string;
+  constraint_type: string;
+  definition: string;
+  is_validated: boolean;
+  on_delete: string;
+}
+
+interface SchemaV13IndexInvariantsRow extends QueryResultRow {
+  access_method: string;
+  first_key: string | null;
+  has_expressions: boolean;
+  index_kind: string;
+  index_name: string;
+  indexed_attribute_count: number;
+  is_exclusion: boolean;
+  is_partial: boolean;
+  is_primary: boolean;
+  is_ready: boolean;
+  is_unique: boolean;
+  is_valid: boolean;
+  key_attribute_count: number;
+  predicate: string | null;
+  second_key: string | null;
+  third_key: string | null;
+}
+
+interface SchemaV13SecurityInvariantsRow extends QueryResultRow {
+  anon_privileges_absent: boolean;
+  authenticated_privileges_absent: boolean;
+  policy_count: string | number;
+  public_privileges_absent: boolean;
+  rls_enabled: boolean;
+  rls_forced: boolean;
+}
+
 function normalizeSchemaV10Predicate(predicate: string | null | undefined): string {
   return (predicate ?? "")
     .toLowerCase()
@@ -864,6 +961,13 @@ function normalizeSchemaV12ConstraintDefinition(value: string | null | undefined
     .replace(/public\./g, "")
     .replace(/::(?:integer|smallint|text)\b/g, "")
     .replace(/["\s()]+/g, "");
+}
+
+function normalizeSchemaV13IndexPredicate(value: string | null | undefined): string {
+  return (value ?? "")
+    .toLowerCase()
+    .replace(/::boolean\b/g, "")
+    .replace(/[\s()]+/g, "");
 }
 
 export interface DatabaseTransaction {
@@ -926,7 +1030,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV10();
     await this.runSchemaMigrationV11();
     await this.runSchemaMigrationV12();
-    this.logger.log(`${this.storage} conectat; schema v12 este pregatita.`);
+    await this.runSchemaMigrationV13();
+    this.logger.log(`${this.storage} conectat; schema v13 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -1382,6 +1487,46 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await executor.exec("BEGIN");
     try {
       await this.applySchemaMigrationV12(executor, false);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private async runSchemaMigrationV13(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V13_LOCK_SQL);
+        await this.applySchemaMigrationV13(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV13(executor, false);
       await executor.exec("COMMIT");
     } catch (error) {
       await executor.exec("ROLLBACK");
@@ -2640,6 +2785,350 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     );
     if (Number(marker.rows[0]?.count ?? 0) !== 1) {
       throw new Error("Schema migration v12 invariant verification failed.");
+    }
+  }
+
+  private async applySchemaMigrationV13(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+  ): Promise<void> {
+    const markerBefore = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 13",
+    );
+    const markerCount = Number(markerBefore.rows[0]?.count ?? 0);
+    if (markerCount !== 0 && markerCount !== 1) {
+      throw new Error("Schema migration v13 ledger invariant verification failed.");
+    }
+
+    const requiredLedger = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version BETWEEN 1 AND 12",
+    );
+    if (Number(requiredLedger.rows[0]?.count ?? 0) !== 12) {
+      throw new Error("Schema migration v13 ledger invariant verification failed.");
+    }
+
+    const alreadyApplied = markerCount === 1;
+    if (!alreadyApplied) {
+      const laterMigrations = await executor.query<ExistsRow>(
+        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version > 13) AS exists",
+      );
+      if (laterMigrations.rows[0]?.exists) {
+        throw new Error("Schema migration v13 ledger invariant verification failed.");
+      }
+
+      const objects = await executor.query<{ user_location_divisions: string | null }>(`
+        SELECT to_regclass('public.user_location_divisions')::text AS user_location_divisions
+      `);
+      if (objects.rows[0]?.user_location_divisions !== null) {
+        throw new Error("Schema migration v13 partial state detected.");
+      }
+
+      await executor.exec(SCHEMA_MIGRATION_V13_SQL);
+      if (includePostgresSecurity) await executor.exec(POSTGRES_SCHEMA_V13_SECURITY_SQL);
+    }
+
+    await this.verifySchemaMigrationV13(executor, includePostgresSecurity, !alreadyApplied);
+
+    if (!alreadyApplied) {
+      await executor.exec("INSERT INTO schema_migrations (version) VALUES (13)");
+    }
+
+    await this.verifySchemaMigrationV13Marker(executor);
+  }
+
+  private async verifySchemaMigrationV13(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+    verifyNoInitialMemberships: boolean,
+  ): Promise<void> {
+    const expectedColumns = new Map<
+      string,
+      { dataType: string; defaultValue: string | null; nullable: "NO" | "YES" }
+    >([
+      ["id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["user_id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["location_id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["division_id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["active", { dataType: "boolean", defaultValue: "true", nullable: "NO" }],
+      [
+        "created_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      [
+        "updated_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+    ]);
+    const columns = await executor.query<SchemaV13ColumnInvariantsRow>(`
+      SELECT column_name, data_type, is_nullable, column_default
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'user_location_divisions'
+      ORDER BY ordinal_position
+    `);
+    const validColumns =
+      columns.rows.length === expectedColumns.size &&
+      columns.rows.every((column) => {
+        const expected = expectedColumns.get(column.column_name);
+        return (
+          expected !== undefined &&
+          column.data_type === expected.dataType &&
+          column.is_nullable === expected.nullable &&
+          normalizeSchemaV11Default(column.column_default) === expected.defaultValue
+        );
+      });
+    if (!validColumns) throw new Error("Schema migration v13 invariant verification failed.");
+
+    const expectedConstraints = new Map<
+      string,
+      { definition: string; onDelete?: string; type: string }
+    >([
+      ["user_location_divisions_pkey", { definition: "PRIMARY KEY (id)", type: "p" }],
+      [
+        "user_location_divisions_user_id_fkey",
+        {
+          definition: "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT",
+          onDelete: "r",
+          type: "f",
+        },
+      ],
+      [
+        "user_location_divisions_location_id_fkey",
+        {
+          definition: "FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE RESTRICT",
+          onDelete: "r",
+          type: "f",
+        },
+      ],
+      [
+        "user_location_divisions_division_id_fkey",
+        {
+          definition: "FOREIGN KEY (division_id) REFERENCES divisions(id) ON DELETE RESTRICT",
+          onDelete: "r",
+          type: "f",
+        },
+      ],
+      [
+        "user_location_divisions_location_division_fkey",
+        {
+          definition:
+            "FOREIGN KEY (location_id, division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT",
+          onDelete: "r",
+          type: "f",
+        },
+      ],
+      [
+        "user_location_divisions_user_location_division_unique",
+        { definition: "UNIQUE (user_id, location_id, division_id)", type: "u" },
+      ],
+      [
+        "user_location_divisions_updated_at_check",
+        { definition: "CHECK (updated_at >= created_at)", type: "c" },
+      ],
+    ]);
+    const constraints = await executor.query<SchemaV13ConstraintInvariantsRow>(`
+      SELECT constraint_record.conname AS constraint_name,
+             constraint_record.contype::text AS constraint_type,
+             constraint_record.confdeltype::text AS on_delete,
+             constraint_record.convalidated AS is_validated,
+             pg_get_constraintdef(constraint_record.oid) AS definition
+      FROM pg_constraint constraint_record
+      JOIN pg_class table_record ON table_record.oid = constraint_record.conrelid
+      JOIN pg_namespace table_namespace ON table_namespace.oid = table_record.relnamespace
+      WHERE table_namespace.nspname = 'public'
+        AND table_record.relname = 'user_location_divisions'
+        AND constraint_record.contype <> 'n'
+      ORDER BY constraint_record.conname
+    `);
+    const validConstraints =
+      constraints.rows.length === expectedConstraints.size &&
+      constraints.rows.every((constraint) => {
+        const expected = expectedConstraints.get(constraint.constraint_name);
+        return (
+          expected !== undefined &&
+          constraint.constraint_type === expected.type &&
+          constraint.is_validated === true &&
+          (expected.onDelete === undefined || constraint.on_delete === expected.onDelete) &&
+          normalizeSchemaV12ConstraintDefinition(constraint.definition) ===
+            normalizeSchemaV12ConstraintDefinition(expected.definition)
+        );
+      });
+    if (!validConstraints) throw new Error("Schema migration v13 invariant verification failed.");
+
+    const expectedIndexes = new Map<
+      string,
+      {
+        first: string;
+        partial: boolean;
+        predicate?: string;
+        primary: boolean;
+        second?: string;
+        third?: string;
+        unique: boolean;
+      }
+    >([
+      [
+        "user_location_divisions_pkey",
+        { first: "id", partial: false, primary: true, unique: true },
+      ],
+      [
+        "user_location_divisions_user_location_division_unique",
+        {
+          first: "user_id",
+          partial: false,
+          primary: false,
+          second: "location_id",
+          third: "division_id",
+          unique: true,
+        },
+      ],
+      [
+        "user_location_divisions_active_location_division_user_idx",
+        {
+          first: "location_id",
+          partial: true,
+          predicate: "active",
+          primary: false,
+          second: "division_id",
+          third: "user_id",
+          unique: false,
+        },
+      ],
+    ]);
+    const indexes = await executor.query<SchemaV13IndexInvariantsRow>(`
+      SELECT index_relation.relname AS index_name,
+             index_relation.relkind AS index_kind,
+             access_method.amname AS access_method,
+             index_info.indisvalid AS is_valid,
+             index_info.indisready AS is_ready,
+             index_info.indisunique AS is_unique,
+             index_info.indisprimary AS is_primary,
+             index_info.indisexclusion AS is_exclusion,
+             index_info.indnkeyatts AS key_attribute_count,
+             index_info.indnatts AS indexed_attribute_count,
+             index_info.indpred IS NOT NULL AS is_partial,
+             index_info.indexprs IS NOT NULL AS has_expressions,
+             pg_get_expr(index_info.indpred, index_info.indrelid) AS predicate,
+             first_attribute.attname AS first_key,
+             second_attribute.attname AS second_key,
+             third_attribute.attname AS third_key
+      FROM pg_index index_info
+      JOIN pg_class index_relation ON index_relation.oid = index_info.indexrelid
+      JOIN pg_class table_relation ON table_relation.oid = index_info.indrelid
+      JOIN pg_namespace table_namespace ON table_namespace.oid = table_relation.relnamespace
+      JOIN pg_am access_method ON access_method.oid = index_relation.relam
+      LEFT JOIN pg_attribute first_attribute
+        ON first_attribute.attrelid = table_relation.oid
+       AND first_attribute.attnum = index_info.indkey[0]
+      LEFT JOIN pg_attribute second_attribute
+        ON second_attribute.attrelid = table_relation.oid
+       AND second_attribute.attnum = index_info.indkey[1]
+      LEFT JOIN pg_attribute third_attribute
+        ON third_attribute.attrelid = table_relation.oid
+       AND third_attribute.attnum = index_info.indkey[2]
+      WHERE table_namespace.nspname = 'public'
+        AND table_relation.relname = 'user_location_divisions'
+      ORDER BY index_relation.relname
+    `);
+    const validIndexes =
+      indexes.rows.length === expectedIndexes.size &&
+      indexes.rows.every((index) => {
+        const expected = expectedIndexes.get(index.index_name);
+        const expectedKeyCount = expected?.third ? 3 : expected?.second ? 2 : 1;
+        return (
+          expected !== undefined &&
+          index.index_kind === "i" &&
+          index.access_method === "btree" &&
+          index.is_valid === true &&
+          index.is_ready === true &&
+          index.is_unique === expected.unique &&
+          index.is_primary === expected.primary &&
+          index.is_exclusion === false &&
+          index.is_partial === expected.partial &&
+          index.has_expressions === false &&
+          Number(index.key_attribute_count) === expectedKeyCount &&
+          Number(index.indexed_attribute_count) === expectedKeyCount &&
+          index.first_key === expected.first &&
+          (expected.second === undefined
+            ? index.second_key === null
+            : index.second_key === expected.second) &&
+          (expected.third === undefined
+            ? index.third_key === null
+            : index.third_key === expected.third) &&
+          (expected.predicate === undefined
+            ? index.predicate === null
+            : normalizeSchemaV13IndexPredicate(index.predicate) === expected.predicate)
+        );
+      });
+    if (!validIndexes) throw new Error("Schema migration v13 invariant verification failed.");
+
+    if (verifyNoInitialMemberships) {
+      const memberships = await executor.query<CountRow>(
+        "SELECT count(*) AS count FROM public.user_location_divisions",
+      );
+      if (Number(memberships.rows[0]?.count ?? 0) !== 0) {
+        throw new Error("Schema migration v13 invariant verification failed.");
+      }
+    }
+
+    if (includePostgresSecurity) {
+      const security = await executor.query<SchemaV13SecurityInvariantsRow>(`
+        SELECT table_record.relrowsecurity AS rls_enabled,
+               table_record.relforcerowsecurity AS rls_forced,
+               (
+                 SELECT count(*)
+                 FROM pg_policy policy_record
+                 WHERE policy_record.polrelid = table_record.oid
+               ) AS policy_count,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE acl_record.grantee = 0::oid
+               ) AS public_privileges_absent,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM pg_roles role_record
+                 CROSS JOIN LATERAL aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE role_record.rolname = 'anon'
+                   AND acl_record.grantee = role_record.oid
+               ) AS anon_privileges_absent,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM pg_roles role_record
+                 CROSS JOIN LATERAL aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE role_record.rolname = 'authenticated'
+                   AND acl_record.grantee = role_record.oid
+               ) AS authenticated_privileges_absent
+        FROM pg_class table_record
+        JOIN pg_namespace table_namespace ON table_namespace.oid = table_record.relnamespace
+        WHERE table_namespace.nspname = 'public'
+          AND table_record.relname = 'user_location_divisions'
+      `);
+      const table = security.rows[0];
+      const validSecurity =
+        security.rows.length === 1 &&
+        table?.rls_enabled === true &&
+        table.rls_forced === false &&
+        Number(table.policy_count) === 0 &&
+        table.public_privileges_absent === true &&
+        table.anon_privileges_absent === true &&
+        table.authenticated_privileges_absent === true;
+      if (!validSecurity) throw new Error("Schema migration v13 invariant verification failed.");
+    }
+  }
+
+  private async verifySchemaMigrationV13Marker(executor: MigrationExecutor): Promise<void> {
+    const marker = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 13",
+    );
+    if (Number(marker.rows[0]?.count ?? 0) !== 1) {
+      throw new Error("Schema migration v13 invariant verification failed.");
     }
   }
 
