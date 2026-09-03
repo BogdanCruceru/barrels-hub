@@ -1,6 +1,37 @@
 import { describe, expect, it, vi } from "vitest";
-import type { DatabaseService } from "../database/database.service";
-import { OutboxService } from "./audit.service";
+import type { DatabaseService, DatabaseTransaction } from "../database/database.service";
+import { AuditService, OutboxService } from "./audit.service";
+
+const auditInput = {
+  action: "location.created",
+  actorId: "10000000-0000-4000-8000-000000000001",
+  metadata: { code: "HQ" },
+  resourceId: "20000000-0000-4000-8000-000000000001",
+  resourceType: "location",
+};
+
+describe("AuditService transaction support", () => {
+  it("uses the supplied transaction without calling the global database executor", async () => {
+    const databaseQuery = vi.fn();
+    const transactionQuery = vi.fn(async () => ({ rows: [] }) as never);
+    const database = { enabled: true, query: databaseQuery } as unknown as DatabaseService;
+    const transaction = { query: transactionQuery } as unknown as DatabaseTransaction;
+
+    await new AuditService(database).record(auditInput, transaction);
+
+    expect(transactionQuery).toHaveBeenCalledOnce();
+    expect(databaseQuery).not.toHaveBeenCalled();
+  });
+
+  it("preserves the existing database-backed caller behaviour", async () => {
+    const databaseQuery = vi.fn(async () => ({ rows: [] }) as never);
+    const database = { enabled: true, query: databaseQuery } as unknown as DatabaseService;
+
+    await new AuditService(database).record(auditInput);
+
+    expect(databaseQuery).toHaveBeenCalledOnce();
+  });
+});
 
 describe("OutboxService database timestamps", () => {
   it("uses database now() and returns the persisted occurred_at", async () => {
