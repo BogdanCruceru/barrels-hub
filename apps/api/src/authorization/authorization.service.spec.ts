@@ -227,3 +227,72 @@ describe("AuthorizationService organization catalog policy", () => {
     },
   );
 });
+
+describe("AuthorizationService reporting policy", () => {
+  const authorization = new AuthorizationService();
+
+  it("allows Executive Manager, including a multi-role principal", () => {
+    expect(() =>
+      authorization.assertCanAccessReports(principal({ roles: ["STAFF", "EXECUTIVE_MANAGER"] })),
+    ).not.toThrow();
+    expect(
+      authorization.getAuthorizedReportLocationIds(
+        principal({
+          locationIds: [locationId, locationId, otherLocationId],
+          roles: ["EXECUTIVE_MANAGER"],
+        }),
+      ),
+    ).toEqual([locationId, otherLocationId]);
+  });
+
+  it.each(roleCodes.filter((role) => role !== "EXECUTIVE_MANAGER"))(
+    "rejects the non-Executive role %s with reports_forbidden",
+    (role) => {
+      try {
+        authorization.assertCanAccessReports(principal({ roles: [role] }));
+        throw new Error("Expected reporting authorization to fail.");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ForbiddenException);
+        expect((error as ForbiddenException).getResponse()).toMatchObject({
+          error: "reports_forbidden",
+        });
+      }
+    },
+  );
+
+  it("uses all authorized locations when no filter is requested", () => {
+    expect(
+      authorization.getEffectiveReportLocationIds(
+        principal({ locationIds: [locationId, otherLocationId], roles: ["EXECUTIVE_MANAGER"] }),
+      ),
+    ).toEqual([locationId, otherLocationId]);
+  });
+
+  it("allows a requested subset and rejects any unauthorized location", () => {
+    const executive = principal({
+      locationIds: [locationId, otherLocationId],
+      roles: ["EXECUTIVE_MANAGER"],
+    });
+    expect(authorization.getEffectiveReportLocationIds(executive, [otherLocationId])).toEqual([
+      otherLocationId,
+    ]);
+
+    const unauthorizedLocationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03";
+    try {
+      authorization.getEffectiveReportLocationIds(executive, [locationId, unauthorizedLocationId]);
+      throw new Error("Expected report scope authorization to fail.");
+    } catch (error) {
+      expect(error).toBeInstanceOf(ForbiddenException);
+      expect((error as ForbiddenException).getResponse()).toMatchObject({
+        error: "report_scope_forbidden",
+      });
+    }
+  });
+
+  it("does not expand scope for a reporter or assignee relationship", () => {
+    const executive = principal({ locationIds: [locationId], roles: ["EXECUTIVE_MANAGER"] });
+    expect(() => authorization.getEffectiveReportLocationIds(executive, [otherLocationId])).toThrow(
+      ForbiddenException,
+    );
+  });
+});
