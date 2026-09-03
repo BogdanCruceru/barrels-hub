@@ -76,6 +76,26 @@ export interface AdminUserDto {
   updatedAt: string;
 }
 
+export const adminCreateUserMembershipSchema = z
+  .object({
+    divisionId: z.string().uuid(),
+    locationId: z.string().uuid(),
+  })
+  .strict();
+export type AdminCreateUserMembershipInput = z.infer<
+  typeof adminCreateUserMembershipSchema
+>;
+
+export interface AdminUserMembershipDto {
+  active: boolean;
+  createdAt: string;
+  divisionId: string;
+  id: string;
+  locationId: string;
+  updatedAt: string;
+  userId: string;
+}
+
 const adminOrganizationCodeSchema = z
   .string()
   .trim()
