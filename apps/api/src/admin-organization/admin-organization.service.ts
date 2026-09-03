@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import {
-  type AdminCreateDivisionInput,
-  type AdminCreateLocationInput,
   type AdminDivisionDto,
   type AdminLocationDto,
   type AdminUpdateDivisionInput,
   type AdminUpdateLocationInput,
   type AuthPrincipal,
   adminCreateDivisionSchema,
+  adminCreateLocationDivisionSchema,
   adminCreateLocationSchema,
   adminUpdateDivisionSchema,
   adminUpdateLocationSchema,
+  type LocationDivisionDto,
 } from "@barrels/contracts";
 import {
   BadRequestException,
@@ -25,6 +25,7 @@ import type { DatabaseTransaction } from "../database/database.service";
 import {
   AdminOrganizationRepository,
   CatalogCodeConflictError,
+  LocationDivisionPairConflictError,
 } from "./admin-organization.repository";
 
 type CatalogDto = AdminDivisionDto | AdminLocationDto;
@@ -160,6 +161,93 @@ export class AdminOrganizationService {
     return this.setActive("division", id, false, principal);
   }
 
+  async listLocationDivisions(principal: AuthPrincipal): Promise<LocationDivisionDto[]> {
+    this.authorization.assertCanAdministerOrganizationCatalog(principal);
+    return this.repository.listLocationDivisions();
+  }
+
+  async createLocationDivision(
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<LocationDivisionDto> {
+    this.authorization.assertCanAdministerOrganizationCatalog(principal);
+    const input = this.parseInput(adminCreateLocationDivisionSchema.safeParse(rawInput));
+
+    try {
+      return await this.repository.transaction(async (transaction) => {
+        const location = await this.repository.findLocationById(input.locationId, transaction);
+        if (!location) throw this.notFound("location");
+
+        const division = await this.repository.findDivisionById(input.divisionId, transaction);
+        if (!division) throw this.notFound("division");
+
+        if (!location.active) {
+          throw this.mappingParentInactive("location", location.id);
+        }
+        if (!division.active) {
+          throw this.mappingParentInactive("division", division.id);
+        }
+
+        const existing = await this.repository.findLocationDivisionByPair(
+          input.locationId,
+          input.divisionId,
+          transaction,
+        );
+        if (existing) throw this.existingMappingConflict(existing);
+
+        const saved = await this.repository.createLocationDivision(
+          { ...input, id: randomUUID() },
+          transaction,
+        );
+        await this.audit.record(
+          {
+            action: "location_division.created",
+            actorId: principal.userId,
+            metadata: {
+              active: true,
+              divisionCode: division.code,
+              divisionId: division.id,
+              locationCode: location.code,
+              locationId: location.id,
+            },
+            resourceId: saved.id,
+            resourceType: "location_division",
+          },
+          transaction,
+        );
+        return saved;
+      });
+    } catch (error) {
+      if (error instanceof LocationDivisionPairConflictError) {
+        const existing = await this.repository.findLocationDivisionByPair(
+          input.locationId,
+          input.divisionId,
+        );
+        if (existing) throw this.existingMappingConflict(existing);
+        throw this.mappingStateConflict(true);
+      }
+      throw error;
+    }
+  }
+
+  async activateLocationDivision(
+    id: string,
+    principal: AuthPrincipal,
+  ): Promise<LocationDivisionDto> {
+    this.authorization.assertCanAdministerOrganizationCatalog(principal);
+    this.assertUuid(id);
+    return this.setLocationDivisionActive(id, true, principal);
+  }
+
+  async deactivateLocationDivision(
+    id: string,
+    principal: AuthPrincipal,
+  ): Promise<LocationDivisionDto> {
+    this.authorization.assertCanAdministerOrganizationCatalog(principal);
+    this.assertUuid(id);
+    return this.setLocationDivisionActive(id, false, principal);
+  }
+
   private async updateName(
     kind: CatalogKind,
     id: string,
@@ -208,6 +296,51 @@ export class AdminOrganizationService {
           metadata: { active, code: saved.code, previousActive: current.active },
           resourceId: saved.id,
           resourceType: kind,
+        },
+        transaction,
+      );
+      return saved;
+    });
+  }
+
+  private async setLocationDivisionActive(
+    id: string,
+    active: boolean,
+    principal: AuthPrincipal,
+  ): Promise<LocationDivisionDto> {
+    return this.repository.transaction(async (transaction) => {
+      const current = await this.repository.findLocationDivisionById(id, transaction, true);
+      if (!current) throw this.locationDivisionNotFound();
+      if (current.active === active) throw this.mappingStateConflict(active);
+
+      const location = await this.repository.findLocationById(current.locationId, transaction);
+      if (!location) throw this.notFound("location");
+      const division = await this.repository.findDivisionById(current.divisionId, transaction);
+      if (!division) throw this.notFound("division");
+
+      if (active && !location.active) {
+        throw this.mappingParentInactive("location", location.id);
+      }
+      if (active && !division.active) {
+        throw this.mappingParentInactive("division", division.id);
+      }
+
+      const saved = await this.repository.setLocationDivisionActive(id, active, transaction);
+      if (!saved) throw this.locationDivisionNotFound();
+      await this.audit.record(
+        {
+          action: `location_division.${active ? "activated" : "deactivated"}`,
+          actorId: principal.userId,
+          metadata: {
+            active,
+            divisionCode: division.code,
+            divisionId: division.id,
+            locationCode: location.code,
+            locationId: location.id,
+            previousActive: current.active,
+          },
+          resourceId: saved.id,
+          resourceType: "location_division",
         },
         transaction,
       );
@@ -282,6 +415,37 @@ export class AdminOrganizationService {
     return new NotFoundException({
       error: `${kind}_not_found`,
       message: `${kind === "location" ? "Locația" : "Divizia"} nu există.`,
+    });
+  }
+
+  private locationDivisionNotFound(): NotFoundException {
+    return new NotFoundException({
+      error: "location_division_not_found",
+      message: "Asocierea dintre locație și divizie nu există.",
+    });
+  }
+
+  private mappingParentInactive(kind: CatalogKind, id: string): ConflictException {
+    return new ConflictException({
+      error: "mapping_parent_inactive",
+      [kind === "location" ? "locationId" : "divisionId"]: id,
+      message: `${kind === "location" ? "Locația" : "Divizia"} trebuie să fie activă.`,
+    });
+  }
+
+  private existingMappingConflict(existing: LocationDivisionDto): ConflictException {
+    if (existing.active) return this.mappingStateConflict(true);
+    return new ConflictException({
+      error: "mapping_inactive_exists",
+      existingMappingId: existing.id,
+      message: "Asocierea există deja, dar este inactivă.",
+    });
+  }
+
+  private mappingStateConflict(active: boolean): ConflictException {
+    return new ConflictException({
+      error: active ? "mapping_already_active" : "mapping_already_inactive",
+      message: `Asocierea este deja ${active ? "activă" : "inactivă"}.`,
     });
   }
 

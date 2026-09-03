@@ -1,4 +1,4 @@
-import type { AdminDivisionDto, AdminLocationDto } from "@barrels/contracts";
+import type { AdminDivisionDto, AdminLocationDto, LocationDivisionDto } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
@@ -9,6 +9,15 @@ interface CatalogRow extends QueryResultRow {
   created_at: Date | string;
   id: string;
   name: string;
+  updated_at: Date | string;
+}
+
+interface LocationDivisionRow extends QueryResultRow {
+  active: boolean;
+  created_at: Date | string;
+  division_id: string;
+  id: string;
+  location_id: string;
   updated_at: Date | string;
 }
 
@@ -30,6 +39,17 @@ function fromRow(row: CatalogRow): AdminLocationDto {
   };
 }
 
+function locationDivisionFromRow(row: LocationDivisionRow): LocationDivisionDto {
+  return {
+    active: row.active,
+    createdAt: iso(row.created_at),
+    divisionId: row.division_id,
+    id: row.id,
+    locationId: row.location_id,
+    updatedAt: iso(row.updated_at),
+  };
+}
+
 function postgresError(error: unknown): { code?: string; constraint?: string } | undefined {
   if (!error || typeof error !== "object") return undefined;
   return error as { code?: string; constraint?: string };
@@ -39,6 +59,13 @@ export class CatalogCodeConflictError extends Error {
   constructor(readonly kind: CatalogKind) {
     super(`${kind}_code_conflict`);
     this.name = "CatalogCodeConflictError";
+  }
+}
+
+export class LocationDivisionPairConflictError extends Error {
+  constructor() {
+    super("location_division_pair_conflict");
+    this.name = "LocationDivisionPairConflictError";
   }
 }
 
@@ -176,6 +203,89 @@ export class AdminOrganizationRepository {
     transaction: DatabaseTransaction,
   ): Promise<AdminDivisionDto | undefined> {
     return this.setActive("divisions", id, active, transaction);
+  }
+
+  async listLocationDivisions(): Promise<LocationDivisionDto[]> {
+    const result = await this.database.query<LocationDivisionRow>(
+      `SELECT id, location_id, division_id, active, created_at, updated_at
+       FROM location_divisions
+       ORDER BY location_id, division_id, id`,
+    );
+    return result.rows.map(locationDivisionFromRow);
+  }
+
+  async findLocationDivisionById(
+    id: string,
+    transaction?: DatabaseTransaction,
+    forUpdate = false,
+  ): Promise<LocationDivisionDto | undefined> {
+    const executor: QueryExecutor = transaction ?? this.database;
+    const result = await executor.query<LocationDivisionRow>(
+      `SELECT id, location_id, division_id, active, created_at, updated_at
+       FROM location_divisions
+       WHERE id = $1${forUpdate ? " FOR UPDATE" : ""}`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row ? locationDivisionFromRow(row) : undefined;
+  }
+
+  async findLocationDivisionByPair(
+    locationId: string,
+    divisionId: string,
+    transaction?: DatabaseTransaction,
+  ): Promise<LocationDivisionDto | undefined> {
+    const executor: QueryExecutor = transaction ?? this.database;
+    const result = await executor.query<LocationDivisionRow>(
+      `SELECT id, location_id, division_id, active, created_at, updated_at
+       FROM location_divisions
+       WHERE location_id = $1 AND division_id = $2`,
+      [locationId, divisionId],
+    );
+    const row = result.rows[0];
+    return row ? locationDivisionFromRow(row) : undefined;
+  }
+
+  async createLocationDivision(
+    input: { divisionId: string; id: string; locationId: string },
+    transaction: DatabaseTransaction,
+  ): Promise<LocationDivisionDto> {
+    try {
+      const result = await transaction.query<LocationDivisionRow>(
+        `INSERT INTO location_divisions (id, location_id, division_id)
+         VALUES ($1, $2, $3)
+         RETURNING id, location_id, division_id, active, created_at, updated_at`,
+        [input.id, input.locationId, input.divisionId],
+      );
+      const saved = result.rows[0];
+      if (!saved) throw new Error("Location-division insert returned no row.");
+      return locationDivisionFromRow(saved);
+    } catch (error) {
+      const databaseError = postgresError(error);
+      if (
+        databaseError?.code === "23505" &&
+        databaseError.constraint === "location_divisions_location_division_unique"
+      ) {
+        throw new LocationDivisionPairConflictError();
+      }
+      throw error;
+    }
+  }
+
+  async setLocationDivisionActive(
+    id: string,
+    active: boolean,
+    transaction: DatabaseTransaction,
+  ): Promise<LocationDivisionDto | undefined> {
+    const result = await transaction.query<LocationDivisionRow>(
+      `UPDATE location_divisions
+       SET active = $2, updated_at = now()
+       WHERE id = $1
+       RETURNING id, location_id, division_id, active, created_at, updated_at`,
+      [id, active],
+    );
+    const row = result.rows[0];
+    return row ? locationDivisionFromRow(row) : undefined;
   }
 
   private async findById(
