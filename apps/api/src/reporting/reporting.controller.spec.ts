@@ -1,6 +1,8 @@
 import type { AuthPrincipal, TaskReportPreviewDto } from "@barrels/contracts";
-import { RequestMethod } from "@nestjs/common";
+import { RequestMethod, StreamableFile } from "@nestjs/common";
 import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
+import { ExpressAdapter } from "@nestjs/platform-express";
+import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { ReportingController } from "./reporting.controller";
 import type { ReportingService } from "./reporting.service";
@@ -62,24 +64,49 @@ describe("ReportingController", () => {
     expect(reporting.preview).toHaveBeenCalledWith({ statuses: "BLOCKED" }, principal);
   });
 
-  it("sets the safe XLSX response headers and returns the generated Buffer", async () => {
+  it("returns the generated XLSX Buffer as a raw StreamableFile with safe headers", async () => {
     const { controller, reporting } = createController();
-    const buffer = Buffer.from("PK workbook");
+    const buffer = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x14, 0x00, 0x08, 0x00]);
     reporting.export.mockResolvedValue({
       buffer,
       filename: "barrel-hub-tasks-20260903-180000.xlsx",
       mime: TASK_REPORT_XLSX_MIME,
     });
-    const headers = new Map<string, string>();
-    const response = {
-      setHeader: vi.fn((name: string, value: string) => headers.set(name, value)),
-    };
 
-    await expect(controller.export({}, principal, response as never)).resolves.toBe(buffer);
-    expect(headers.get("Content-Type")).toBe(TASK_REPORT_XLSX_MIME);
-    expect(headers.get("Content-Disposition")).toBe(
-      'attachment; filename="barrel-hub-tasks-20260903-180000.xlsx"',
+    const result = await controller.export({}, principal);
+
+    expect(result).toBeInstanceOf(StreamableFile);
+    expect(result.getHeaders()).toEqual({
+      disposition: 'attachment; filename="barrel-hub-tasks-20260903-180000.xlsx"',
+      length: buffer.byteLength,
+      type: TASK_REPORT_XLSX_MIME,
+    });
+
+    const headers = new Map<string, string>();
+    const json = vi.fn();
+    const response = Object.assign(new PassThrough(), {
+      getHeader: (name: string) => headers.get(name),
+      json,
+      setHeader: (name: string, value: number | string) => headers.set(name, String(value)),
+    });
+    const chunks: Buffer[] = [];
+    response.on("data", (chunk) => chunks.push(Buffer.from(chunk)));
+    const finished = new Promise<void>((resolve, reject) => {
+      response.once("finish", resolve);
+      response.once("error", reject);
+    });
+
+    new ExpressAdapter().reply(response, result);
+    await finished;
+
+    expect(json).not.toHaveBeenCalled();
+    expect(Buffer.concat(chunks)).toEqual(buffer);
+    expect(headers).toEqual(
+      new Map([
+        ["Content-Type", TASK_REPORT_XLSX_MIME],
+        ["Content-Disposition", 'attachment; filename="barrel-hub-tasks-20260903-180000.xlsx"'],
+        ["Content-Length", String(buffer.byteLength)],
+      ]),
     );
-    expect(headers.get("Content-Length")).toBe(String(buffer.byteLength));
   });
 });
