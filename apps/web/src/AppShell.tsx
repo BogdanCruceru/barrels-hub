@@ -40,9 +40,7 @@ export function AppShell(): React.JSX.Element {
     useState<ManagerNotificationSummaryDto | null>(null);
   const [requestAttentionCount, setRequestAttentionCount] = useState(0);
   const inboxSignalCount =
-    (taskSummary?.assigned ?? 0) +
-    (notificationSummary?.unread ?? 0) +
-    requestAttentionCount;
+    (taskSummary?.assigned ?? 0) + (notificationSummary?.unread ?? 0) + requestAttentionCount;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Route changes deliberately refresh shell counters.
   useEffect(() => {
@@ -54,10 +52,7 @@ export function AppShell(): React.JSX.Element {
         () => undefined,
       );
       void listInbox(auth.token ?? "").then(
-        (requests) =>
-          setRequestAttentionCount(
-            requests.filter(requiresInboxAttention).length,
-          ),
+        (requests) => setRequestAttentionCount(requests.filter(requiresInboxAttention).length),
         () => undefined,
       );
     };
@@ -93,9 +88,14 @@ export function AppShell(): React.JSX.Element {
         </div>
         <div className="topbar-actions">
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
-            <NavLink className="ghost admin-link" to="/admin/users">
-              Administrare
-            </NavLink>
+            <nav aria-label="Administrare" className="admin-navigation">
+              <NavLink className="ghost admin-link" to="/admin/users">
+                Utilizatori
+              </NavLink>
+              <NavLink className="ghost admin-link" to="/admin/organization">
+                Organizare
+              </NavLink>
+            </nav>
           ) : null}
           <button className="ghost" onClick={() => void logout()} type="button">
             Ieșire

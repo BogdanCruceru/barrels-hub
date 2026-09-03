@@ -1,5 +1,12 @@
 import type {
+  AdminCreateDivisionInput,
+  AdminCreateLocationDivisionInput,
+  AdminCreateLocationInput,
   AdminCreateUserInput,
+  AdminDivisionDto,
+  AdminLocationDto,
+  AdminUpdateDivisionInput,
+  AdminUpdateLocationInput,
   AdminUpdateUserInput,
   AdminUserDto,
   AssignmentDecisionInput,
@@ -9,6 +16,7 @@ import type {
   DirectAssignmentInput,
   DirectoryUserDto,
   InitiateAttachmentResponseDto,
+  LocationDivisionDto,
   LoginInput,
   LoginResult,
   ManagerNotificationDto,
@@ -213,6 +221,130 @@ export function updateAdminUser(
   return request<AdminUserDto>(
     `/admin/users/${userId}`,
     authorized(token, { body: JSON.stringify(input), method: "PATCH" }),
+  );
+}
+
+export function listAdminLocations(token: string): Promise<AdminLocationDto[]> {
+  return request<AdminLocationDto[]>("/admin/locations", authorized(token));
+}
+
+export function createAdminLocation(
+  token: string,
+  input: AdminCreateLocationInput,
+): Promise<AdminLocationDto> {
+  return request<AdminLocationDto>(
+    "/admin/locations",
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function updateAdminLocation(
+  token: string,
+  locationId: string,
+  input: AdminUpdateLocationInput,
+): Promise<AdminLocationDto> {
+  return request<AdminLocationDto>(
+    `/admin/locations/${locationId}`,
+    authorized(token, { body: JSON.stringify(input), method: "PATCH" }),
+  );
+}
+
+export function activateAdminLocation(
+  token: string,
+  locationId: string,
+): Promise<AdminLocationDto> {
+  return request<AdminLocationDto>(
+    `/admin/locations/${locationId}/activate`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
+export function deactivateAdminLocation(
+  token: string,
+  locationId: string,
+): Promise<AdminLocationDto> {
+  return request<AdminLocationDto>(
+    `/admin/locations/${locationId}/deactivate`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
+export function listAdminDivisions(token: string): Promise<AdminDivisionDto[]> {
+  return request<AdminDivisionDto[]>("/admin/divisions", authorized(token));
+}
+
+export function createAdminDivision(
+  token: string,
+  input: AdminCreateDivisionInput,
+): Promise<AdminDivisionDto> {
+  return request<AdminDivisionDto>(
+    "/admin/divisions",
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function updateAdminDivision(
+  token: string,
+  divisionId: string,
+  input: AdminUpdateDivisionInput,
+): Promise<AdminDivisionDto> {
+  return request<AdminDivisionDto>(
+    `/admin/divisions/${divisionId}`,
+    authorized(token, { body: JSON.stringify(input), method: "PATCH" }),
+  );
+}
+
+export function activateAdminDivision(
+  token: string,
+  divisionId: string,
+): Promise<AdminDivisionDto> {
+  return request<AdminDivisionDto>(
+    `/admin/divisions/${divisionId}/activate`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
+export function deactivateAdminDivision(
+  token: string,
+  divisionId: string,
+): Promise<AdminDivisionDto> {
+  return request<AdminDivisionDto>(
+    `/admin/divisions/${divisionId}/deactivate`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
+export function listAdminLocationDivisions(token: string): Promise<LocationDivisionDto[]> {
+  return request<LocationDivisionDto[]>("/admin/location-divisions", authorized(token));
+}
+
+export function createAdminLocationDivision(
+  token: string,
+  input: AdminCreateLocationDivisionInput,
+): Promise<LocationDivisionDto> {
+  return request<LocationDivisionDto>(
+    "/admin/location-divisions",
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function activateAdminLocationDivision(
+  token: string,
+  mappingId: string,
+): Promise<LocationDivisionDto> {
+  return request<LocationDivisionDto>(
+    `/admin/location-divisions/${mappingId}/activate`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
+export function deactivateAdminLocationDivision(
+  token: string,
+  mappingId: string,
+): Promise<LocationDivisionDto> {
+  return request<LocationDivisionDto>(
+    `/admin/location-divisions/${mappingId}/deactivate`,
+    authorized(token, { method: "POST" }),
   );
 }
 

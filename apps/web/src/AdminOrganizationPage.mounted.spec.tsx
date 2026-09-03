@@ -1,0 +1,459 @@
+// @vitest-environment jsdom
+
+import type { AdminDivisionDto, AdminLocationDto, LocationDivisionDto } from "@barrels/contracts";
+import { createElement } from "react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { AdminOrganizationPage, organizationOperationalNotice } from "./AdminOrganizationPage";
+import { ApiError } from "./api";
+import {
+  dispatchClick,
+  dispatchEventInAct,
+  enableReactActEnvironment,
+  flushReact,
+  type MountedReact,
+  mountReact,
+} from "./test/mounted-react";
+
+const mocks = vi.hoisted(() => ({
+  activateAdminDivision: vi.fn(),
+  activateAdminLocation: vi.fn(),
+  activateAdminLocationDivision: vi.fn(),
+  createAdminDivision: vi.fn(),
+  createAdminLocation: vi.fn(),
+  createAdminLocationDivision: vi.fn(),
+  deactivateAdminDivision: vi.fn(),
+  deactivateAdminLocation: vi.fn(),
+  deactivateAdminLocationDivision: vi.fn(),
+  listAdminDivisions: vi.fn(),
+  listAdminLocationDivisions: vi.fn(),
+  listAdminLocations: vi.fn(),
+  updateAdminDivision: vi.fn(),
+  updateAdminLocation: vi.fn(),
+}));
+
+vi.mock("./api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./api")>()),
+  ...mocks,
+}));
+
+vi.mock("./auth", () => ({
+  useAuth: () => ({
+    principal: {
+      displayName: "Executive Test",
+      locationIds: [],
+      roles: ["EXECUTIVE_MANAGER"],
+      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+    },
+    status: "authenticated",
+    token: "header.current.signature",
+  }),
+}));
+
+const barrelsPub: AdminLocationDto = {
+  active: true,
+  code: "BP",
+  createdAt: "2026-09-01T00:00:00.000Z",
+  id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+  name: "Barrels Pub",
+  updatedAt: "2026-09-01T00:00:00.000Z",
+};
+const restaurantNava: AdminLocationDto = {
+  active: true,
+  code: "RN",
+  createdAt: "2026-09-01T00:00:00.000Z",
+  id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02",
+  name: "Restaurant Nava",
+  updatedAt: "2026-09-01T00:00:00.000Z",
+};
+const cornerPub: AdminLocationDto = {
+  active: false,
+  code: "CP",
+  createdAt: "2026-09-01T00:00:00.000Z",
+  id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03",
+  name: "Corner Pub",
+  updatedAt: "2026-09-01T00:00:00.000Z",
+};
+const locations: AdminLocationDto[] = [barrelsPub, restaurantNava, cornerPub];
+
+const operationsDivision: AdminDivisionDto = {
+  active: true,
+  code: "OPS",
+  createdAt: "2026-09-01T00:00:00.000Z",
+  id: "20000000-0000-4000-8000-000000000001",
+  name: "Operațiuni",
+  updatedAt: "2026-09-01T00:00:00.000Z",
+};
+const inactiveDivision: AdminDivisionDto = {
+  active: false,
+  code: "OLD",
+  createdAt: "2026-09-01T00:00:00.000Z",
+  id: "20000000-0000-4000-8000-000000000002",
+  name: "Divizie inactivă",
+  updatedAt: "2026-09-01T00:00:00.000Z",
+};
+const divisions: AdminDivisionDto[] = [operationsDivision, inactiveDivision];
+
+function mapping(
+  overrides: Pick<LocationDivisionDto, "active" | "id" | "locationId">,
+): LocationDivisionDto {
+  return {
+    ...overrides,
+    createdAt: "2026-09-01T00:00:00.000Z",
+    divisionId: operationsDivision.id,
+    updatedAt: "2026-09-01T00:00:00.000Z",
+  };
+}
+
+function button(container: HTMLElement, label: string): HTMLButtonElement {
+  const result = Array.from(container.querySelectorAll("button")).find(
+    (candidate) => candidate.textContent?.trim() === label,
+  );
+  if (!(result instanceof HTMLButtonElement)) throw new Error(`Button ${label} is missing.`);
+  return result;
+}
+
+function card(container: HTMLElement, heading: string): HTMLElement {
+  const title = Array.from(container.querySelectorAll("h3")).find(
+    (candidate) => candidate.textContent === heading,
+  );
+  const result = title?.closest("article");
+  if (!(result instanceof HTMLElement)) throw new Error(`Card ${heading} is missing.`);
+  return result;
+}
+
+function input(container: HTMLElement, label: string): HTMLInputElement {
+  const result = container.querySelector(`input[aria-label="${label}"]`);
+  if (!(result instanceof HTMLInputElement)) throw new Error(`Input ${label} is missing.`);
+  return result;
+}
+
+async function setInputValue(control: HTMLInputElement, value: string): Promise<void> {
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(control, value);
+  await dispatchEventInAct(control, new Event("input", { bubbles: true }));
+}
+
+async function submit(form: HTMLFormElement): Promise<void> {
+  await dispatchEventInAct(form, new Event("submit", { bubbles: true, cancelable: true }));
+  await settle();
+}
+
+async function settle(cycles = 6): Promise<void> {
+  for (let index = 0; index < cycles; index += 1) await flushReact();
+}
+
+describe("AdminOrganizationPage", () => {
+  let mounted: MountedReact | undefined;
+  let restoreActEnvironment: (() => void) | undefined;
+
+  beforeEach(() => {
+    restoreActEnvironment = enableReactActEnvironment();
+    for (const mock of Object.values(mocks)) mock.mockReset();
+    mocks.listAdminLocations.mockResolvedValue(locations);
+    mocks.listAdminDivisions.mockResolvedValue([]);
+    mocks.listAdminLocationDivisions.mockResolvedValue([]);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+  });
+
+  afterEach(async () => {
+    await mounted?.unmount();
+    mounted = undefined;
+    restoreActEnvironment?.();
+    vi.restoreAllMocks();
+  });
+
+  async function mountPage(): Promise<MountedReact> {
+    mounted = await mountReact(
+      createElement(MemoryRouter, null, createElement(AdminOrganizationPage)),
+    );
+    await settle();
+    return mounted;
+  }
+
+  it("renders the three catalog locations, lifecycle state, transition notice, and no delete action", async () => {
+    const page = await mountPage();
+
+    expect(page.container.textContent).toContain(organizationOperationalNotice);
+    expect(page.container.textContent).toContain("Barrels Pub");
+    expect(page.container.textContent).toContain("Restaurant Nava");
+    expect(page.container.textContent).toContain("Corner Pub");
+    expect(card(page.container, "Barrels Pub").textContent).toContain("Activă");
+    expect(card(page.container, "Corner Pub").textContent).toContain("Inactivă");
+    expect(page.container.textContent).not.toMatch(/șterge|delete/i);
+  });
+
+  it("normalizes a new location code and maps a known backend conflict safely", async () => {
+    const page = await mountPage();
+    mocks.createAdminLocation.mockRejectedValue(
+      new ApiError("raw backend message", 409, "location_code_conflict"),
+    );
+
+    await dispatchClick(button(page.container, "Adaugă locație"));
+    await setInputValue(input(page.container, "Cod locație"), " bp ");
+    await setInputValue(input(page.container, "Nume locație"), "Locație nouă");
+    const form = input(page.container, "Nume locație").closest("form");
+    if (!(form instanceof HTMLFormElement)) throw new Error("Location form is missing.");
+    await submit(form);
+
+    expect(mocks.createAdminLocation).toHaveBeenCalledWith("header.current.signature", {
+      code: "BP",
+      name: "Locație nouă",
+    });
+    expect(page.container.textContent).toContain("Există deja o locație cu acest cod.");
+    expect(page.container.textContent).not.toContain("raw backend message");
+  });
+
+  it("edits only the location name and handles deactivate/reactivate explicitly", async () => {
+    const page = await mountPage();
+    const updated = { ...barrelsPub, name: "Barrels Pub Central" };
+    mocks.updateAdminLocation.mockResolvedValue(updated);
+    mocks.deactivateAdminLocation.mockResolvedValue({ ...updated, active: false });
+    mocks.activateAdminLocation.mockResolvedValue({ ...cornerPub, active: true });
+
+    await dispatchClick(button(card(page.container, "Barrels Pub"), "Editează"));
+    const codeControl = input(page.container, "Cod locație");
+    expect(codeControl.readOnly).toBe(true);
+    await setInputValue(input(page.container, "Nume locație"), "Barrels Pub Central");
+    const form = input(page.container, "Nume locație").closest("form");
+    if (!(form instanceof HTMLFormElement)) throw new Error("Location form is missing.");
+    await submit(form);
+
+    expect(mocks.updateAdminLocation).toHaveBeenCalledWith(
+      "header.current.signature",
+      barrelsPub.id,
+      { name: "Barrels Pub Central" },
+    );
+    await dispatchClick(button(card(page.container, "Barrels Pub Central"), "Dezactivează"));
+    await settle();
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("Locația va rămâne în istoricul existent"),
+    );
+    expect(mocks.deactivateAdminLocation).toHaveBeenCalledWith(
+      "header.current.signature",
+      barrelsPub.id,
+    );
+
+    await dispatchClick(button(card(page.container, "Corner Pub"), "Reactivează"));
+    await settle();
+    expect(mocks.activateAdminLocation).toHaveBeenCalledWith(
+      "header.current.signature",
+      cornerPub.id,
+    );
+  });
+
+  it("refreshes a location after a stale lifecycle conflict", async () => {
+    const inactiveBarrelsPub = { ...barrelsPub, active: false };
+    mocks.listAdminLocations
+      .mockResolvedValueOnce(locations)
+      .mockResolvedValueOnce([inactiveBarrelsPub, restaurantNava, cornerPub]);
+    mocks.deactivateAdminLocation.mockRejectedValue(
+      new ApiError("raw stale response", 409, "catalog_state_conflict"),
+    );
+    const page = await mountPage();
+
+    await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+    await settle();
+
+    expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+    expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(2);
+    expect(card(page.container, "Barrels Pub").textContent).toContain("Inactivă");
+    expect(page.container.textContent).toContain(
+      "Starea catalogului s-a schimbat între timp. Catalogul a fost reîncărcat.",
+    );
+    expect(page.container.textContent).not.toContain("raw stale response");
+  });
+
+  it("refreshes a division after a stale lifecycle conflict", async () => {
+    const inactiveOperations = { ...operationsDivision, active: false };
+    mocks.listAdminDivisions
+      .mockResolvedValueOnce([operationsDivision])
+      .mockResolvedValueOnce([inactiveOperations]);
+    mocks.deactivateAdminDivision.mockRejectedValue(
+      new ApiError("raw stale response", 409, "catalog_state_conflict"),
+    );
+    const page = await mountPage();
+    await dispatchClick(button(page.container, "Divizii"));
+
+    await dispatchClick(button(card(page.container, "Operațiuni"), "Dezactivează"));
+    await settle();
+
+    expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(2);
+    expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(2);
+    expect(card(page.container, "Operațiuni").textContent).toContain("Inactivă");
+    expect(page.container.textContent).toContain(
+      "Starea catalogului s-a schimbat între timp. Catalogul a fost reîncărcat.",
+    );
+    expect(page.container.textContent).not.toContain("raw stale response");
+  });
+
+  it("removes a missing catalog entity after a lifecycle not-found response", async () => {
+    mocks.listAdminLocations
+      .mockResolvedValueOnce(locations)
+      .mockResolvedValueOnce([restaurantNava, cornerPub]);
+    mocks.deactivateAdminLocation.mockRejectedValue(
+      new ApiError("raw missing response", 404, "location_not_found"),
+    );
+    const page = await mountPage();
+
+    await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+    await settle();
+
+    expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+    expect(page.container.textContent).not.toContain("Barrels Pub");
+    expect(page.container.textContent).toContain(
+      "Locația nu mai este disponibilă. Catalogul a fost reîncărcat.",
+    );
+    expect(page.container.textContent).not.toContain("raw missing response");
+  });
+
+  it("shows the division empty state and supports create, name-only edit, and lifecycle", async () => {
+    mocks.listAdminDivisions.mockResolvedValue(divisions);
+    const page = await mountPage();
+    await dispatchClick(button(page.container, "Divizii"));
+
+    const updated = { ...operationsDivision, name: "Operațiuni Centrale" };
+    mocks.updateAdminDivision.mockResolvedValue(updated);
+    mocks.deactivateAdminDivision.mockResolvedValue({ ...updated, active: false });
+    mocks.activateAdminDivision.mockResolvedValue({ ...inactiveDivision, active: true });
+
+    await dispatchClick(button(card(page.container, "Operațiuni"), "Editează"));
+    expect(input(page.container, "Cod divizie").readOnly).toBe(true);
+    await setInputValue(input(page.container, "Nume divizie"), "Operațiuni Centrale");
+    const form = input(page.container, "Nume divizie").closest("form");
+    if (!(form instanceof HTMLFormElement)) throw new Error("Division form is missing.");
+    await submit(form);
+    expect(mocks.updateAdminDivision).toHaveBeenCalledWith(
+      "header.current.signature",
+      operationsDivision.id,
+      { name: "Operațiuni Centrale" },
+    );
+
+    await dispatchClick(button(card(page.container, "Operațiuni Centrale"), "Dezactivează"));
+    await settle();
+    await dispatchClick(button(card(page.container, "Divizie inactivă"), "Reactivează"));
+    await settle();
+    expect(mocks.deactivateAdminDivision).toHaveBeenCalledTimes(1);
+    expect(mocks.activateAdminDivision).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the division empty CTA and creates the first division", async () => {
+    const page = await mountPage();
+    await dispatchClick(button(page.container, "Divizii"));
+    expect(page.container.textContent).toContain("Nu există încă divizii.");
+
+    mocks.createAdminDivision.mockResolvedValue(operationsDivision);
+    await dispatchClick(button(page.container, "Adaugă prima divizie"));
+    await setInputValue(input(page.container, "Cod divizie"), " ops ");
+    await setInputValue(input(page.container, "Nume divizie"), "Operațiuni");
+    const form = input(page.container, "Nume divizie").closest("form");
+    if (!(form instanceof HTMLFormElement)) throw new Error("Division form is missing.");
+    await submit(form);
+
+    expect(mocks.createAdminDivision).toHaveBeenCalledWith("header.current.signature", {
+      code: "OPS",
+      name: "Operațiuni",
+    });
+    expect(page.container.textContent).toContain("Divizia a fost adăugată.");
+  });
+
+  it("creates, deactivates, and reactivates the same association while disabling inactive parents", async () => {
+    const inactiveLocation: AdminLocationDto = {
+      ...cornerPub,
+      code: "OFF",
+      id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a04",
+      name: "Locație inactivă",
+    };
+    const activeMapping = mapping({
+      active: true,
+      id: "40000000-0000-4000-8000-000000000001",
+      locationId: restaurantNava.id,
+    });
+    const inactiveMapping = mapping({
+      active: false,
+      id: "40000000-0000-4000-8000-000000000002",
+      locationId: cornerPub.id,
+    });
+    mocks.listAdminLocations.mockResolvedValue([
+      barrelsPub,
+      restaurantNava,
+      { ...cornerPub, active: true },
+      inactiveLocation,
+    ]);
+    mocks.listAdminDivisions.mockResolvedValue(divisions);
+    mocks.listAdminLocationDivisions.mockResolvedValue([activeMapping, inactiveMapping]);
+    mocks.createAdminLocationDivision.mockResolvedValue(
+      mapping({
+        active: true,
+        id: "40000000-0000-4000-8000-000000000003",
+        locationId: barrelsPub.id,
+      }),
+    );
+    mocks.deactivateAdminLocationDivision.mockResolvedValue({ ...activeMapping, active: false });
+    mocks.activateAdminLocationDivision.mockResolvedValue({ ...inactiveMapping, active: true });
+
+    const page = await mountPage();
+    await dispatchClick(button(page.container, "Divizii"));
+    const activeDivisionCard = card(page.container, "Operațiuni");
+
+    await dispatchClick(input(activeDivisionCard, "Barrels Pub pentru Operațiuni"));
+    await settle();
+    await dispatchClick(input(activeDivisionCard, "Restaurant Nava pentru Operațiuni"));
+    await settle();
+    await dispatchClick(input(activeDivisionCard, "Corner Pub pentru Operațiuni"));
+    await settle();
+
+    expect(mocks.createAdminLocationDivision).toHaveBeenCalledWith("header.current.signature", {
+      divisionId: operationsDivision.id,
+      locationId: barrelsPub.id,
+    });
+    expect(mocks.deactivateAdminLocationDivision).toHaveBeenCalledWith(
+      "header.current.signature",
+      activeMapping.id,
+    );
+    expect(mocks.activateAdminLocationDivision).toHaveBeenCalledWith(
+      "header.current.signature",
+      inactiveMapping.id,
+    );
+    expect(input(activeDivisionCard, "Locație inactivă pentru Operațiuni").disabled).toBe(true);
+    expect(
+      Array.from(
+        card(page.container, "Divizie inactivă").querySelectorAll('input[type="checkbox"]'),
+      ).every((control) => (control as HTMLInputElement).disabled),
+    ).toBe(true);
+  });
+
+  it("refetches stale association state and keeps the checkbox aligned with the backend", async () => {
+    mocks.listAdminDivisions.mockResolvedValue([operationsDivision]);
+    mocks.createAdminLocationDivision.mockRejectedValue(
+      new ApiError("raw stale response", 409, "mapping_inactive_exists"),
+    );
+    const page = await mountPage();
+    await dispatchClick(button(page.container, "Divizii"));
+    const control = input(card(page.container, "Operațiuni"), "Barrels Pub pentru Operațiuni");
+
+    await dispatchClick(control);
+    await settle();
+
+    expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+    expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(2);
+    expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(2);
+    expect(control.checked).toBe(false);
+    expect(page.container.textContent).toContain(
+      "Asocierea există deja, dar este inactivă. Catalogul a fost reîncărcat.",
+    );
+    expect(page.container.textContent).not.toContain("raw stale response");
+  });
+
+  it("shows an actionable load error and retries the three catalog reads", async () => {
+    mocks.listAdminLocations
+      .mockRejectedValueOnce(new Error("Catalog indisponibil."))
+      .mockResolvedValue(locations);
+    const page = await mountPage();
+    expect(page.container.textContent).toContain("Catalog indisponibil.");
+
+    await dispatchClick(button(page.container, "Încearcă din nou"));
+    await settle();
+    expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+    expect(page.container.textContent).toContain("Barrels Pub");
+  });
+});
