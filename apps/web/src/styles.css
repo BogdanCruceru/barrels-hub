@@ -1191,6 +1191,12 @@ textarea:focus {
   font-size: 0.82rem;
   font-weight: 800;
 }
+.fieldset-help {
+  margin: 0 0 12px;
+  color: #657069;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
 .choice-grid {
   display: grid;
   gap: 9px;
@@ -1218,6 +1224,106 @@ textarea:focus {
   align-items: center;
   gap: 10px;
   width: fit-content;
+}
+.membership-section {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  border: 1px solid #d5b17f;
+  border-radius: 18px;
+  padding: 16px;
+  background: #fffaf0;
+}
+.membership-section h3,
+.membership-section h4 {
+  margin: 0;
+}
+.membership-section .fieldset-help {
+  margin: 6px 0 0;
+}
+.membership-notice,
+.membership-warning {
+  margin: 0;
+  border-radius: 12px;
+  padding: 11px 12px;
+  color: #5c472e;
+  background: #fff0cf;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.membership-summary {
+  display: grid;
+  gap: 5px;
+  color: #48534d;
+  font-size: 0.82rem;
+}
+.membership-location-grid,
+.membership-choice-list,
+.membership-load-error {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.membership-location-card {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+  border: 1px solid #ddd5c9;
+  border-radius: 14px;
+  padding: 14px;
+  background: #fff;
+}
+.membership-location-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+.membership-location-heading h4 {
+  font-size: 0.98rem;
+}
+.membership-location-heading span {
+  color: #7a6b5d;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+.membership-choice {
+  display: flex;
+  grid-template-columns: none;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  border-radius: 10px;
+  padding: 10px;
+  background: #f4f0e8;
+  cursor: pointer;
+}
+.membership-choice > input {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 auto;
+  margin-top: 1px;
+  accent-color: #a05d20;
+}
+.membership-choice > span {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+.membership-choice small {
+  color: #657069;
+  font-size: 0.72rem;
+  line-height: 1.35;
+}
+.membership-choice .membership-unavailable {
+  color: #8a4b22;
+}
+.membership-choice.disabled {
+  cursor: not-allowed;
+  opacity: 0.72;
+}
+.membership-load-error {
+  justify-items: start;
 }
 .admin-user-list {
   display: grid;
@@ -1392,6 +1498,9 @@ textarea:focus {
   }
   .roles-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .membership-location-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .access-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));

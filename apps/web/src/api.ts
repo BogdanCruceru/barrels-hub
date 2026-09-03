@@ -3,12 +3,14 @@ import type {
   AdminCreateLocationDivisionInput,
   AdminCreateLocationInput,
   AdminCreateUserInput,
+  AdminCreateUserMembershipInput,
   AdminDivisionDto,
   AdminLocationDto,
   AdminUpdateDivisionInput,
   AdminUpdateLocationInput,
   AdminUpdateUserInput,
   AdminUserDto,
+  AdminUserMembershipDto,
   AssignmentDecisionInput,
   AttachmentDto,
   AuthPrincipal,
@@ -221,6 +223,46 @@ export function updateAdminUser(
   return request<AdminUserDto>(
     `/admin/users/${userId}`,
     authorized(token, { body: JSON.stringify(input), method: "PATCH" }),
+  );
+}
+
+export function listAdminUserMemberships(
+  token: string,
+  userId: string,
+): Promise<AdminUserMembershipDto[]> {
+  return request<AdminUserMembershipDto[]>(`/admin/users/${userId}/memberships`, authorized(token));
+}
+
+export function createAdminUserMembership(
+  token: string,
+  userId: string,
+  input: AdminCreateUserMembershipInput,
+): Promise<AdminUserMembershipDto> {
+  return request<AdminUserMembershipDto>(
+    `/admin/users/${userId}/memberships`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function activateAdminUserMembership(
+  token: string,
+  userId: string,
+  membershipId: string,
+): Promise<AdminUserMembershipDto> {
+  return request<AdminUserMembershipDto>(
+    `/admin/users/${userId}/memberships/${membershipId}/activate`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
+export function deactivateAdminUserMembership(
+  token: string,
+  userId: string,
+  membershipId: string,
+): Promise<AdminUserMembershipDto> {
+  return request<AdminUserMembershipDto>(
+    `/admin/users/${userId}/memberships/${membershipId}/deactivate`,
+    authorized(token, { method: "POST" }),
   );
 }
 
