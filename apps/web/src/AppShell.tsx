@@ -3,7 +3,7 @@ import type {
   TaskSummaryDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { getManagerNotificationSummary, getTaskSummary, listInbox } from "./api";
 import { useAuth } from "./auth";
@@ -35,6 +35,8 @@ export function AppShell(): React.JSX.Element {
   const auth = useAuth();
   const location = useLocation();
   const [logoutError, setLogoutError] = useState<string | null>(null);
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const adminMenuRef = useRef<HTMLDivElement>(null);
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
@@ -67,6 +69,24 @@ export function AppShell(): React.JSX.Element {
     };
   }, [auth.token, location.pathname]);
 
+  useEffect(() => {
+    if (!adminMenuOpen) return;
+    const closeOnOutsidePointer = (event: PointerEvent): void => {
+      if (event.target instanceof Node && !adminMenuRef.current?.contains(event.target)) {
+        setAdminMenuOpen(false);
+      }
+    };
+    const closeOnEscape = (event: KeyboardEvent): void => {
+      if (event.key === "Escape") setAdminMenuOpen(false);
+    };
+    document.addEventListener("pointerdown", closeOnOutsidePointer);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("pointerdown", closeOnOutsidePointer);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [adminMenuOpen]);
+
   const logout = async (): Promise<void> => {
     setLogoutError(null);
     try {
@@ -88,21 +108,85 @@ export function AppShell(): React.JSX.Element {
         </div>
         <div className="topbar-actions">
           {auth.principal?.roles.includes("EXECUTIVE_MANAGER") ? (
-            <nav aria-label="Administrare" className="admin-navigation">
-              <NavLink className="ghost admin-link" to="/admin/users">
-                Utilizatori
-              </NavLink>
-              <NavLink className="ghost admin-link" to="/admin/organization">
-                Organizare
-              </NavLink>
-              <NavLink className="ghost admin-link" to="/admin/reports">
-                Rapoarte
-              </NavLink>
-            </nav>
-          ) : null}
-          <button className="ghost" onClick={() => void logout()} type="button">
-            Ieșire
-          </button>
+            <>
+              <div className="desktop-admin-actions">
+                <nav aria-label="Administrare" className="admin-navigation">
+                  <NavLink className="ghost admin-link" to="/admin/users">
+                    Utilizatori
+                  </NavLink>
+                  <NavLink className="ghost admin-link" to="/admin/organization">
+                    Organizare
+                  </NavLink>
+                  <NavLink className="ghost admin-link" to="/admin/reports">
+                    Rapoarte
+                  </NavLink>
+                </nav>
+                <button className="ghost" onClick={() => void logout()} type="button">
+                  Ieșire
+                </button>
+              </div>
+              <div className="mobile-admin-menu" ref={adminMenuRef}>
+                <button
+                  aria-controls="mobile-admin-menu-items"
+                  aria-expanded={adminMenuOpen}
+                  aria-haspopup="menu"
+                  className="ghost mobile-admin-menu-trigger"
+                  onClick={() => setAdminMenuOpen((open) => !open)}
+                  type="button"
+                >
+                  Administrativ
+                </button>
+                {adminMenuOpen ? (
+                  <div
+                    aria-label="Meniu administrativ"
+                    className="mobile-admin-menu-items"
+                    id="mobile-admin-menu-items"
+                    role="menu"
+                  >
+                    <NavLink
+                      className="mobile-admin-menu-link"
+                      onClick={() => setAdminMenuOpen(false)}
+                      role="menuitem"
+                      to="/admin/users"
+                    >
+                      Utilizatori
+                    </NavLink>
+                    <NavLink
+                      className="mobile-admin-menu-link"
+                      onClick={() => setAdminMenuOpen(false)}
+                      role="menuitem"
+                      to="/admin/organization"
+                    >
+                      Organizare
+                    </NavLink>
+                    <NavLink
+                      className="mobile-admin-menu-link"
+                      onClick={() => setAdminMenuOpen(false)}
+                      role="menuitem"
+                      to="/admin/reports"
+                    >
+                      Rapoarte
+                    </NavLink>
+                    <button
+                      className="mobile-admin-menu-link"
+                      onClick={() => {
+                        setAdminMenuOpen(false);
+                        void logout();
+                      }}
+                      role="menuitem"
+                      type="button"
+                    >
+                      Ieșire
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            </>
+          ) : (
+            <button className="ghost" onClick={() => void logout()} type="button">
+              Ieșire
+            </button>
+          )}
         </div>
       </header>
       {logoutError ? (

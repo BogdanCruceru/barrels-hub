@@ -185,14 +185,16 @@ function ReportDesktopTable({ rows }: { rows: TaskReportRowDto[] }): React.JSX.E
             <th>Termen</th>
             <th>Întârziat</th>
             <th>Blocat</th>
-            <th>Detalii</th>
           </tr>
         </thead>
         <tbody>
           {rows.map((row) => (
             <tr key={row.taskId}>
               <td className="report-code">{row.taskCode}</td>
-              <td>{row.title}</td>
+              <td>
+                {row.title}
+                <ReportDetails row={row} />
+              </td>
               <td>{locationLabel(row)}</td>
               <td>
                 <span className={`report-status status-${row.status.toLowerCase()}`}>
@@ -206,9 +208,6 @@ function ReportDesktopTable({ rows }: { rows: TaskReportRowDto[] }): React.JSX.E
                 {row.overdue ? <span className="report-badge overdue">Întârziat</span> : null}
               </td>
               <td>{row.blocked ? <span className="report-badge blocked">Blocat</span> : null}</td>
-              <td>
-                <ReportDetails row={row} />
-              </td>
             </tr>
           ))}
         </tbody>
@@ -589,7 +588,10 @@ export function AdminReportsPage(): React.JSX.Element {
         </p>
       ) : null}
 
-      <section className="report-results" aria-label="Rezultate raport taskuri">
+      <section
+        className="report-results report-results-wide"
+        aria-label="Rezultate raport taskuri"
+      >
         {preview ? (
           <div className="report-result-heading">
             <strong>Rezultate: {preview.total}</strong>

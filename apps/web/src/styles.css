@@ -288,6 +288,15 @@ textarea:focus {
   align-items: center;
   gap: 7px;
 }
+.desktop-admin-actions {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.mobile-admin-menu {
+  position: relative;
+  display: none;
+}
 .logout-error {
   width: min(calc(100% - 32px), 900px);
   margin: 16px auto 0;
@@ -1652,6 +1661,9 @@ textarea:focus {
   font-weight: 800;
   cursor: pointer;
 }
+.report-table td > .report-details {
+  margin-top: 8px;
+}
 .report-details dl,
 .report-card-summary {
   display: grid;
@@ -1739,9 +1751,58 @@ textarea:focus {
   }
 }
 
+@media (min-width: 960px) {
+  .report-results-wide {
+    position: relative;
+    left: 50%;
+    width: min(1280px, calc(100vw - 48px));
+    transform: translateX(-50%);
+  }
+}
+
 @media (max-width: 719px) {
   .admin-page {
     padding-bottom: 80px;
+  }
+  .desktop-admin-actions {
+    display: none;
+  }
+  .mobile-admin-menu {
+    display: block;
+  }
+  .mobile-admin-menu-items {
+    position: absolute;
+    z-index: 40;
+    top: calc(100% + 8px);
+    right: 0;
+    width: min(220px, calc(100vw - 32px));
+    overflow: hidden;
+    border: 1px solid #5d6d65;
+    border-radius: 14px;
+    padding: 6px;
+    background: #fffdf8;
+    box-shadow: 0 16px 42px #06110b55;
+  }
+  .mobile-admin-menu-link {
+    display: flex;
+    align-items: center;
+    width: 100%;
+    min-height: 46px;
+    border: 0;
+    border-radius: 9px;
+    padding: 11px 12px;
+    color: #263b31;
+    background: transparent;
+    text-align: left;
+    font-weight: 800;
+    cursor: pointer;
+  }
+  .mobile-admin-menu-link:hover,
+  .mobile-admin-menu-link:focus-visible,
+  .mobile-admin-menu-link[aria-current="page"] {
+    outline: none;
+    color: #7d321f;
+    background: #f4e8d8;
   }
   .report-table-wrap {
     display: none;
