@@ -593,6 +593,7 @@ export interface TaskDto {
   managerDecision?: "CLOSED" | "REOPENED";
   reopenedAt?: string;
   reopenReason?: string;
+  responsibleDivisionId?: string | null;
   resolutionNotes?: string;
   resolvedAt?: string;
   seenAt?: string;

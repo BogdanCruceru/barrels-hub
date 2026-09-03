@@ -27,6 +27,7 @@ interface DatabaseV13Internals {
     includePostgresSecurity: boolean,
   ): Promise<void>;
   runSchemaMigrationV13(): Promise<void>;
+  runSchemaMigrationV14(): Promise<void>;
 }
 
 interface SentinelIds {
@@ -71,11 +72,14 @@ function internals(database: DatabaseService): DatabaseV13Internals {
 async function initializeAtV12(database: DatabaseService): Promise<void> {
   const service = internals(database);
   const original = service.runSchemaMigrationV13.bind(database);
+  const originalV14 = service.runSchemaMigrationV14.bind(database);
   service.runSchemaMigrationV13 = async () => undefined;
+  service.runSchemaMigrationV14 = async () => undefined;
   try {
     await database.onModuleInit();
   } finally {
     service.runSchemaMigrationV13 = original;
+    service.runSchemaMigrationV14 = originalV14;
   }
 }
 
@@ -249,13 +253,13 @@ async function expectMarkerPresentDriftRejected(
 }
 
 describe("DatabaseService schema v13 user memberships foundation", () => {
-  it("creates an empty membership table on clean start with ledger 1..13", async () => {
+  it("creates an empty membership table on clean start with ledger 1..14", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v13-clean-"));
     let database: DatabaseService | undefined;
     try {
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
       expect(await count(database, "user_location_divisions")).toBe(0);
       expect(await count(database, "users")).toBe(0);
       expect(await count(database, "locations")).toBe(3);
@@ -548,7 +552,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)("PostgreSQL v13 migration p
       first = postgresDatabase(created.connectionString);
       second = postgresDatabase(created.connectionString);
       await Promise.all([first.onModuleInit(), second.onModuleInit()]);
-      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]);
+      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
       expect(await count(first, "user_location_divisions")).toBe(0);
       expect(await readBusinessSentinels(first, ids)).toEqual(before);
       const marker = await first.query<{ applied_at: Date | string }>(

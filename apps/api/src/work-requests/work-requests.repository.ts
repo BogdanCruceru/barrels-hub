@@ -107,7 +107,8 @@ interface TaskRow {
   blocked_review_at: Date | string | null;
   due_at: string | null;
   location_id: string;
-  payload: Omit<TaskDto, "blockedReviewAt" | "dueAt">;
+  payload: Omit<TaskDto, "blockedReviewAt" | "dueAt" | "responsibleDivisionId">;
+  responsible_division_id: string | null;
   source_request_id: string;
 }
 
@@ -116,6 +117,7 @@ function taskFromRow(row: TaskRow): TaskDto {
     ...row.payload,
     assigneeId: row.assignee_id ?? row.payload.assigneeId,
     locationId: row.location_id ?? row.payload.locationId,
+    responsibleDivisionId: row.responsible_division_id ?? null,
     sourceRequestId: row.source_request_id ?? row.payload.sourceRequestId,
     blockedReviewAt: row.blocked_review_at
       ? new Date(row.blocked_review_at).toISOString()
@@ -124,8 +126,15 @@ function taskFromRow(row: TaskRow): TaskDto {
   return row.due_at ? { ...task, dueAt: new Date(row.due_at).toISOString() } : task;
 }
 
-function taskPayload(task: TaskDto): Omit<TaskDto, "blockedReviewAt" | "dueAt"> {
-  const { blockedReviewAt: _blockedReviewAt, dueAt: _dueAt, ...payload } = task;
+function taskPayload(
+  task: TaskDto,
+): Omit<TaskDto, "blockedReviewAt" | "dueAt" | "responsibleDivisionId"> {
+  const {
+    blockedReviewAt: _blockedReviewAt,
+    dueAt: _dueAt,
+    responsibleDivisionId: _responsibleDivisionId,
+    ...payload
+  } = task;
   return payload;
 }
 
@@ -213,6 +222,7 @@ function reassignedTask(
     dueAt,
     id: task.id,
     locationId: task.locationId,
+    responsibleDivisionId: task.responsibleDivisionId,
     sourceRequestCode: task.sourceRequestCode,
     sourceRequestId: task.sourceRequestId,
     status: "ASSIGNED",
@@ -383,7 +393,8 @@ export class WorkRequestsRepository {
   async findTaskById(id: string): Promise<TaskDto | undefined> {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
-        `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+        `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                responsible_division_id, source_request_id
          FROM tasks WHERE id = $1`,
         [id],
       );
@@ -396,7 +407,8 @@ export class WorkRequestsRepository {
   async listTasks(): Promise<TaskDto[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
-        `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+        `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                responsible_division_id, source_request_id
          FROM tasks ORDER BY created_at DESC`,
       );
       return result.rows.map(taskFromRow);
@@ -411,7 +423,8 @@ export class WorkRequestsRepository {
            (id, source_request_id, assignee_id, location_id, due_at, blocked_review_at,
             payload, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
-         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                   responsible_division_id, source_request_id`,
         [
           task.id,
           task.sourceRequestId,
@@ -436,7 +449,8 @@ export class WorkRequestsRepository {
         `UPDATE tasks
          SET payload = $2::jsonb, due_at = $3, blocked_review_at = $4, updated_at = $5
          WHERE id = $1
-         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                   responsible_division_id, source_request_id`,
         [
           task.id,
           JSON.stringify(taskPayload(task)),
@@ -515,7 +529,8 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
-          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                  responsible_division_id, source_request_id
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -548,7 +563,8 @@ export class WorkRequestsRepository {
           `UPDATE tasks
            SET payload = $2::jsonb, blocked_review_at = $3, updated_at = $4
            WHERE id = $1 AND updated_at = $5
-           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                     responsible_division_id, source_request_id`,
           [
             current.id,
             JSON.stringify(taskPayload(result.task)),
@@ -670,7 +686,8 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
-          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                  responsible_division_id, source_request_id
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -701,7 +718,8 @@ export class WorkRequestsRepository {
            WHERE id = $1 AND updated_at = $5 AND payload->>'status' = 'BLOCKED'
              AND payload->>'blockedAt' = $6
              AND blocked_review_at IS NOT DISTINCT FROM $7::timestamptz
-           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                     responsible_division_id, source_request_id`,
           [current.id, JSON.stringify(taskPayload(result.task)), result.task.blockedReviewAt,
             updatedAt, input.expectedTaskUpdatedAt, current.blockedAt,
             input.expectedBlockedReviewAt],
@@ -762,7 +780,8 @@ export class WorkRequestsRepository {
              AND updated_at = $6
              AND payload->>'status' = 'BLOCKED'
              AND $3::timestamptz > now()
-           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                     responsible_division_id, source_request_id`,
           [
             input.task.id,
             JSON.stringify(taskPayload(input.task)),
@@ -857,7 +876,8 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
-          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                  responsible_division_id, source_request_id
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -966,7 +986,8 @@ export class WorkRequestsRepository {
                AND assignee_id = $7
                AND due_at = $8
                AND payload->>'status' = 'IN_PROGRESS'
-             RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+             RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                       responsible_division_id, source_request_id`,
             [
               current.id,
               resultingTask.assigneeId,
@@ -1293,7 +1314,8 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
         const currentResult = await transaction.query<TaskRow>(
-          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                  responsible_division_id, source_request_id
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -1354,7 +1376,8 @@ export class WorkRequestsRepository {
            SET assignee_id = $2, payload = $3::jsonb, due_at = $4,
                blocked_review_at = NULL, updated_at = $5
            WHERE id = $1 AND updated_at = $6
-           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                     responsible_division_id, source_request_id`,
           [
             reassigned.id,
             reassigned.assigneeId,
@@ -1449,7 +1472,8 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
-          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                  responsible_division_id, source_request_id
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -1491,7 +1515,8 @@ export class WorkRequestsRepository {
         const update = await transaction.query<TaskRow>(
           `UPDATE tasks SET payload = $2::jsonb, blocked_review_at = NULL, updated_at = $3
            WHERE id = $1 AND updated_at = $4 AND payload->>'status' = 'BLOCKED'
-           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                     responsible_division_id, source_request_id`,
           [current.id, JSON.stringify(taskPayload(closed)), closedAt, input.expectedTaskUpdatedAt],
         );
         if (!update.rows[0]) throw new TaskAdminClosureConflictError();
@@ -1575,7 +1600,8 @@ export class WorkRequestsRepository {
          WHERE id = $1
            AND payload->>'status' = 'RESOLVED'
            AND payload->>'managerDecision' IS NULL
-         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id, source_request_id`,
+         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                   responsible_division_id, source_request_id`,
         [task.id, JSON.stringify(taskPayload(task)), task.dueAt ?? null, task.updatedAt],
       );
       const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
