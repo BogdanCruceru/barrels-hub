@@ -7,7 +7,7 @@ import type {
 } from "@barrels/contracts";
 import { Injectable, Optional } from "@nestjs/common";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 
 export interface ManagerNotificationRecord extends Omit<ManagerNotificationDto, "read" | "readAt"> {
   readAtByUserId: Record<string, string>;
@@ -238,6 +238,7 @@ export class WorkRequestsRepository {
   private readonly managerNotifications = new Map<string, ManagerNotificationRecord>();
   private readonly requests = new Map<string, WorkRequestDto>();
   private readonly tasks = new Map<string, TaskDto>();
+  private memoryTaskTransactionTail: Promise<void> = Promise.resolve();
   private requestSequence = 0;
   private taskSequence = 0;
 
@@ -390,18 +391,83 @@ export class WorkRequestsRepository {
     return structuredClone(request);
   }
 
-  async findTaskById(id: string): Promise<TaskDto | undefined> {
+  async findTaskById(
+    id: string,
+    transaction?: DatabaseTransaction,
+    forUpdate = false,
+  ): Promise<TaskDto | undefined> {
     if (this.database?.enabled) {
-      const result = await this.database.query<TaskRow>(
+      const executor = transaction ?? this.database;
+      const result = await executor.query<TaskRow>(
         `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
                 responsible_division_id, source_request_id
-         FROM tasks WHERE id = $1`,
+         FROM tasks WHERE id = $1${forUpdate ? " FOR UPDATE" : ""}`,
         [id],
       );
       return result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
     }
     const task = this.tasks.get(id);
     return task ? structuredClone(task) : undefined;
+  }
+
+  async withTaskForUpdate<Result>(
+    taskId: string,
+    work: (
+      task: TaskDto | undefined,
+      transaction: DatabaseTransaction | undefined,
+    ) => Promise<Result>,
+  ): Promise<Result> {
+    if (this.database?.enabled) {
+      return this.database.transaction(async (transaction) => {
+        const task = await this.findTaskById(taskId, transaction, true);
+        return work(task, transaction);
+      });
+    }
+
+    const previous = this.memoryTaskTransactionTail;
+    let release = (): void => undefined;
+    this.memoryTaskTransactionTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+
+    const snapshot = this.tasks.get(taskId);
+    try {
+      return await work(snapshot ? structuredClone(snapshot) : undefined, undefined);
+    } catch (error) {
+      if (snapshot) this.tasks.set(taskId, structuredClone(snapshot));
+      else this.tasks.delete(taskId);
+      throw error;
+    } finally {
+      release();
+    }
+  }
+
+  async setTaskResponsibleDivision(
+    taskId: string,
+    responsibleDivisionId: string,
+    transaction?: DatabaseTransaction,
+  ): Promise<TaskDto | undefined> {
+    if (this.database?.enabled) {
+      if (!transaction) {
+        throw new Error("Actualizarea diviziei responsabile necesită o tranzacție.");
+      }
+      const result = await transaction.query<TaskRow>(
+        `UPDATE tasks
+         SET responsible_division_id = $2
+         WHERE id = $1
+         RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                   responsible_division_id, source_request_id`,
+        [taskId, responsibleDivisionId],
+      );
+      return result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
+    }
+
+    const current = this.tasks.get(taskId);
+    if (!current) return undefined;
+    const saved: TaskDto = { ...current, responsibleDivisionId };
+    this.tasks.set(taskId, structuredClone(saved));
+    return structuredClone(saved);
   }
 
   async listTasks(): Promise<TaskDto[]> {

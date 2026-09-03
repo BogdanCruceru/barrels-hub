@@ -24,6 +24,15 @@ const operationalManagerRoles = new Set([
 
 @Injectable()
 export class AuthorizationService {
+  assertCanClassifyTaskResponsibleDivision(principal: AuthPrincipal): void {
+    if (!principal.roles.includes("EXECUTIVE_MANAGER")) {
+      throw new ForbiddenException({
+        error: "responsible_division_forbidden",
+        message: "Doar Executive Manager poate clasifica divizia responsabilă.",
+      });
+    }
+  }
+
   assertCanAccessReports(principal: AuthPrincipal): void {
     if (!principal.roles.includes("EXECUTIVE_MANAGER")) {
       throw new ForbiddenException({
