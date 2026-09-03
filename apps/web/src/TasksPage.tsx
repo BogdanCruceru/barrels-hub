@@ -1,4 +1,6 @@
 import type {
+  AdminTaskResponsibleDivisionOptionsDto,
+  AdminTaskResponsibleDivisionResultDto,
   AuthPrincipal,
   DirectoryUserDto,
   TaskDto,
@@ -13,11 +15,13 @@ import {
   adminCloseTask,
   ApiError,
   decideTaskResumePlan,
+  getTaskResponsibleDivisionOptions,
   getTaskResumePlan,
   listAssignableUsers,
   listTasks,
   reassignTask,
   scheduleTaskBlockageReview,
+  setTaskResponsibleDivision,
   transitionTask,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
@@ -121,6 +125,216 @@ function blockageReviewLabel(task: TaskDto, now: number): string | null {
 interface ResumePlanLoadError {
   cacheKey: string;
   message: string;
+}
+
+interface ResponsibleDivisionLoadState {
+  data?: AdminTaskResponsibleDivisionOptionsDto;
+  error?: string;
+  loading: boolean;
+}
+
+function canClassifyResponsibleDivision(
+  principal: AuthPrincipal | null | undefined,
+  task: TaskDto,
+): boolean {
+  return Boolean(
+    principal?.roles.includes("EXECUTIVE_MANAGER") && principal.locationIds.includes(task.locationId),
+  );
+}
+
+function responsibleDivisionLabel(
+  division: { active?: boolean; code: string; name: string },
+): string {
+  return `${division.code} — ${division.name}${division.active === false ? " · Inactivă" : ""}`;
+}
+
+function responsibleDivisionMutationError(caught: unknown): string {
+  if (caught instanceof ApiError && caught.status === 403) {
+    return "Nu ai permisiunea necesară pentru această modificare.";
+  }
+  if (
+    caught instanceof ApiError &&
+    (caught.status === 409 ||
+      [
+        "responsible_division_inactive",
+        "responsible_division_location_inactive",
+        "responsible_division_mapping_inactive",
+        "responsible_division_not_mapped_to_location",
+      ].includes(caught.stableCode ?? ""))
+  ) {
+    return "Divizia selectată nu mai este disponibilă pentru această locație. Reîncarcă opțiunile și încearcă din nou.";
+  }
+  return "Divizia responsabilă nu a putut fi actualizată. Încearcă din nou.";
+}
+
+interface ResponsibleDivisionPanelProps {
+  onClassified(result: AdminTaskResponsibleDivisionResultDto): void;
+  onRefresh(taskId: string): Promise<void>;
+  onRetry(taskId: string): void;
+  state: ResponsibleDivisionLoadState | undefined;
+  task: TaskDto;
+  token: string;
+}
+
+function ResponsibleDivisionPanel({
+  onClassified,
+  onRefresh,
+  onRetry,
+  state,
+  task,
+  token,
+}: ResponsibleDivisionPanelProps): React.JSX.Element {
+  const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
+  const [selectedDivisionId, setSelectedDivisionId] = useState("");
+  const [mutationError, setMutationError] = useState("");
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const data = state?.data;
+  const current = data?.currentResponsibleDivision;
+  const selected = data?.options.find((option) => option.divisionId === selectedDivisionId);
+  const unchanged = Boolean(current && selectedDivisionId === current.id);
+
+  function beginEditing(): void {
+    const currentIsSelectable = Boolean(
+      current && data?.options.some((option) => option.divisionId === current.id),
+    );
+    setSelectedDivisionId(currentIsSelectable && current ? current.id : "");
+    setMutationError("");
+    setConfirming(false);
+    setEditing(true);
+  }
+
+  function cancelEditing(): void {
+    setEditing(false);
+    setConfirming(false);
+    setSelectedDivisionId("");
+    setMutationError("");
+  }
+
+  async function save(): Promise<void> {
+    if (pendingRef.current || !selectedDivisionId || unchanged) return;
+    pendingRef.current = true;
+    setPending(true);
+    setMutationError("");
+    try {
+      const result = await setTaskResponsibleDivision(token, task.id, {
+        responsibleDivisionId: selectedDivisionId,
+      });
+      if (result.taskId !== task.id) throw new Error("Unexpected task response.");
+      onClassified(result);
+      setEditing(false);
+      setConfirming(false);
+      setSelectedDivisionId("");
+      await onRefresh(task.id);
+    } catch (caught) {
+      setMutationError(responsibleDivisionMutationError(caught));
+      setConfirming(false);
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  }
+
+  function requestSave(): void {
+    if (!selectedDivisionId || unchanged) return;
+    if (current) {
+      setConfirming(true);
+      return;
+    }
+    void save();
+  }
+
+  return (
+    <section className="responsible-division-panel" aria-label="Divizie responsabilă">
+      <div className="responsible-division-heading">
+        <div>
+          <h3>Divizie responsabilă</h3>
+          <p className="muted">Clasificare administrativă; starea taskului rămâne neschimbată.</p>
+        </div>
+        {data && data.options.length > 0 && !editing ? (
+          <button className="secondary compact" onClick={beginEditing} type="button">
+            {current ? "Schimbă divizia" : "Setează divizia"}
+          </button>
+        ) : null}
+      </div>
+
+      {!state || (state.loading && !data) ? <p className="muted">Se încarcă diviziile…</p> : null}
+      {state?.error && !data ? (
+        <div className="responsible-division-feedback">
+          <p className="error">{state.error}</p>
+          <button className="secondary compact" onClick={() => onRetry(task.id)} type="button">
+            Încearcă din nou
+          </button>
+        </div>
+      ) : null}
+      {data ? (
+        <>
+          <p className="responsible-division-current">
+            <strong>Valoare curentă:</strong>{" "}
+            {current ? responsibleDivisionLabel(current) : "Neatribuită"}
+          </p>
+          {state?.loading ? <p className="muted">Se actualizează opțiunile…</p> : null}
+          {state?.error ? <p className="error">{state.error}</p> : null}
+          {data.options.length === 0 ? (
+            <p className="muted">Nu există o divizie activă configurată pentru această locație.</p>
+          ) : null}
+        </>
+      ) : null}
+
+      {editing && data ? (
+        <div className="responsible-division-editor">
+          {!confirming ? (
+            <>
+              <label>
+                Divizie disponibilă
+                <select
+                  disabled={pending}
+                  onChange={(event) => setSelectedDivisionId(event.target.value)}
+                  value={selectedDivisionId}
+                >
+                  <option value="">Alege divizia</option>
+                  {data.options.map((option) => (
+                    <option key={option.divisionId} value={option.divisionId}>
+                      {responsibleDivisionLabel(option)}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="action-row responsible-division-actions">
+                <button
+                  className="primary compact"
+                  disabled={pending || !selectedDivisionId || unchanged}
+                  onClick={requestSave}
+                  type="button"
+                >
+                  Salvează
+                </button>
+                <button className="secondary compact" disabled={pending} onClick={cancelEditing} type="button">
+                  Anulează
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="responsible-division-confirmation" role="dialog" aria-label="Confirmă schimbarea diviziei responsabile">
+              <p>
+                Schimbi divizia responsabilă din „{current ? responsibleDivisionLabel(current) : "Neatribuită"}” în „{selected ? responsibleDivisionLabel(selected) : "divizia selectată"}”?
+              </p>
+              <div className="action-row responsible-division-actions">
+                <button className="primary compact" disabled={pending} onClick={() => void save()} type="button">
+                  Confirmă
+                </button>
+                <button className="secondary compact" disabled={pending} onClick={() => setConfirming(false)} type="button">
+                  Anulează
+                </button>
+              </div>
+            </div>
+          )}
+          {mutationError ? <p className="error" role="alert">{mutationError}</p> : null}
+        </div>
+      ) : null}
+    </section>
+  );
 }
 
 interface TaskActionsProps {
@@ -810,8 +1024,18 @@ export function TasksPage(): React.JSX.Element {
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const [resumePlans, setResumePlans] = useState<Record<string, TaskResumePlanDto>>({});
   const [resumePlanError, setResumePlanError] = useState<ResumePlanLoadError>();
+  const [responsibleDivisionStates, setResponsibleDivisionStates] = useState<
+    Record<string, ResponsibleDivisionLoadState>
+  >({});
+  const responsibleDivisionRequestVersions = useRef<Record<string, number>>({});
   const focusedTaskId = searchParams.get("taskId");
   const focusedTask = items.find((task) => task.id === focusedTaskId);
+  const focusedResponsibleDivisionState = focusedTask
+    ? responsibleDivisionStates[focusedTask.id]
+    : undefined;
+  const canClassifyFocusedTask = Boolean(
+    focusedTask && canClassifyResponsibleDivision(auth.principal, focusedTask),
+  );
 
   useEffect(() => {
     const intervalId = window.setInterval(() => setCurrentTime(Date.now()), 15_000);
@@ -875,6 +1099,54 @@ export function TasksPage(): React.JSX.Element {
     };
   }, [auth.principal, auth.token, focusedTask]);
 
+  const loadResponsibleDivision = useCallback(
+    async (taskId: string): Promise<void> => {
+      if (!auth.token) return;
+      const requestVersion = (responsibleDivisionRequestVersions.current[taskId] ?? 0) + 1;
+      responsibleDivisionRequestVersions.current[taskId] = requestVersion;
+      setResponsibleDivisionStates((current) => ({
+        ...current,
+        [taskId]: {
+          ...current[taskId],
+          error: undefined,
+          loading: true,
+        },
+      }));
+      try {
+        const data = await getTaskResponsibleDivisionOptions(auth.token, taskId);
+        if (data.taskId !== taskId) throw new Error("Unexpected task response.");
+        if (responsibleDivisionRequestVersions.current[taskId] !== requestVersion) return;
+        setResponsibleDivisionStates((current) => ({
+          ...current,
+          [taskId]: { data, loading: false },
+        }));
+      } catch (caught) {
+        if (responsibleDivisionRequestVersions.current[taskId] !== requestVersion) return;
+        const hideCachedData =
+          caught instanceof ApiError && (caught.status === 403 || caught.status === 404);
+        setResponsibleDivisionStates((current) => ({
+          ...current,
+          [taskId]: {
+            data: hideCachedData ? undefined : current[taskId]?.data,
+            error: "Diviziile disponibile nu au putut fi încărcate. Încearcă din nou.",
+            loading: false,
+          },
+        }));
+      }
+    },
+    [auth.token],
+  );
+
+  useEffect(() => {
+    if (!focusedTask || !canClassifyFocusedTask || focusedResponsibleDivisionState) return;
+    void loadResponsibleDivision(focusedTask.id);
+  }, [
+    canClassifyFocusedTask,
+    focusedResponsibleDivisionState,
+    focusedTask,
+    loadResponsibleDivision,
+  ]);
+
   useEffect(() => {
     if (loading || !focusedTaskId) return;
     const taskCard = document.getElementById(`task-${focusedTaskId}`);
@@ -902,6 +1174,35 @@ export function TasksPage(): React.JSX.Element {
     }));
     window.dispatchEvent(new Event("barrels:tasks-changed"));
     window.dispatchEvent(new Event("barrels:notifications-changed"));
+  }
+
+  function recordResponsibleDivision(result: AdminTaskResponsibleDivisionResultDto): void {
+    setItems((current) =>
+      current.map((task) =>
+        task.id === result.taskId
+          ? { ...task, responsibleDivisionId: result.responsibleDivisionId }
+          : task,
+      ),
+    );
+    setResponsibleDivisionStates((current) => {
+      const previous = current[result.taskId];
+      if (!previous?.data) return current;
+      return {
+        ...current,
+        [result.taskId]: {
+          data: {
+            ...previous.data,
+            currentResponsibleDivision: {
+              active: true,
+              code: result.responsibleDivisionCode,
+              id: result.responsibleDivisionId,
+              name: result.responsibleDivisionName,
+            },
+          },
+          loading: false,
+        },
+      };
+    });
   }
 
   async function refreshTaskAndResumePlan(taskId: string): Promise<void> {
@@ -970,6 +1271,10 @@ export function TasksPage(): React.JSX.Element {
             canReassign &&
             !resumePlanLocksReassignment &&
             (!resumePlanStateMayLockReassignment || Boolean(resumePlan));
+          const canClassifyTaskResponsibleDivision = canClassifyResponsibleDivision(
+            auth.principal,
+            task,
+          );
           return (
             <article
               className={`request-card task-card ${taskCardStatusClasses[task.status] ?? ""} ${
@@ -997,6 +1302,17 @@ export function TasksPage(): React.JSX.Element {
                       ? new Date(task.dueAt).toLocaleString("ro-RO")
                       : "Termen nestabilit"}
                   </p>
+                  {canClassifyTaskResponsibleDivision && auth.token ? (
+                    <ResponsibleDivisionPanel
+                      key={`responsible-division:${task.id}`}
+                      onClassified={recordResponsibleDivision}
+                      onRefresh={loadResponsibleDivision}
+                      onRetry={(taskId) => void loadResponsibleDivision(taskId)}
+                      state={responsibleDivisionStates[task.id]}
+                      task={task}
+                      token={auth.token}
+                    />
+                  ) : null}
                   {reviewLabel ? (
                     <p className={`decision-note blockage-review-state ${task.blockedReviewAt && Date.parse(task.blockedReviewAt) <= currentTime ? "due" : ""}`}>
                       <strong>Revizuire blocaj:</strong> {reviewLabel}

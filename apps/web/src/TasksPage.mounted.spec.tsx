@@ -26,6 +26,7 @@ import {
 const apiMocks = vi.hoisted(() => ({
   decideTaskResumePlan: vi.fn(),
   getAttachmentDownload: vi.fn(),
+  getTaskResponsibleDivisionOptions: vi.fn(),
   getTaskResumePlan: vi.fn(),
   getTaskSourceReportAttachmentDownload: vi.fn(),
   getMe: vi.fn(),
@@ -37,6 +38,7 @@ const apiMocks = vi.hoisted(() => ({
   listTasks: vi.fn(),
   reassignTask: vi.fn(),
   scheduleTaskBlockageReview: vi.fn(),
+  setTaskResponsibleDivision: vi.fn(),
   transitionTask: vi.fn(),
 }));
 
@@ -44,6 +46,7 @@ vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   decideTaskResumePlan: apiMocks.decideTaskResumePlan,
   getAttachmentDownload: apiMocks.getAttachmentDownload,
+  getTaskResponsibleDivisionOptions: apiMocks.getTaskResponsibleDivisionOptions,
   getTaskResumePlan: apiMocks.getTaskResumePlan,
   getTaskSourceReportAttachmentDownload: apiMocks.getTaskSourceReportAttachmentDownload,
   getMe: apiMocks.getMe,
@@ -55,6 +58,7 @@ vi.mock("./api", async (importOriginal) => ({
   listTasks: apiMocks.listTasks,
   reassignTask: apiMocks.reassignTask,
   scheduleTaskBlockageReview: apiMocks.scheduleTaskBlockageReview,
+  setTaskResponsibleDivision: apiMocks.setTaskResponsibleDivision,
   transitionTask: apiMocks.transitionTask,
 }));
 
@@ -185,6 +189,15 @@ describe("TasksPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.getTaskResponsibleDivisionOptions.mockImplementation(
+      (_token: string, currentTaskId: string) =>
+        Promise.resolve({
+          currentResponsibleDivision: null,
+          locationId,
+          options: [],
+          taskId: currentTaskId,
+        }),
+    );
     apiMocks.getTaskResumePlan.mockResolvedValue({ canDecide: false, state: "NONE" });
     apiMocks.listAssignableUsers.mockResolvedValue([]);
     apiMocks.listTaskAttachments.mockResolvedValue([]);
@@ -193,6 +206,15 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
     apiMocks.reassignTask.mockResolvedValue(task);
     apiMocks.scheduleTaskBlockageReview.mockResolvedValue(task);
+    apiMocks.setTaskResponsibleDivision.mockImplementation(
+      (_token: string, currentTaskId: string, input: { responsibleDivisionId: string }) =>
+        Promise.resolve({
+          responsibleDivisionCode: "OPS",
+          responsibleDivisionId: input.responsibleDivisionId,
+          responsibleDivisionName: "Operațiuni",
+          taskId: currentTaskId,
+        }),
+    );
     apiMocks.transitionTask.mockResolvedValue(task);
     apiMocks.getAttachmentDownload.mockImplementation((_token: string, attachmentId: string) =>
       Promise.resolve({

@@ -863,6 +863,46 @@ textarea:focus {
 .task-actions > .primary {
   width: fit-content;
 }
+.responsible-division-panel {
+  display: grid;
+  gap: 12px;
+  margin-top: 16px;
+  border: 1px solid #d7c6ae;
+  border-radius: 14px;
+  padding: 14px;
+  background: #faf4e9;
+}
+.responsible-division-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+}
+.responsible-division-heading h3 {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+.responsible-division-heading p,
+.responsible-division-current,
+.responsible-division-confirmation p {
+  margin: 0;
+}
+.responsible-division-current {
+  overflow-wrap: anywhere;
+}
+.responsible-division-feedback,
+.responsible-division-editor,
+.responsible-division-confirmation {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.responsible-division-editor label {
+  max-width: 560px;
+}
+.responsible-division-actions {
+  align-items: stretch;
+}
 .task-open-button {
   margin-top: 16px;
   border-color: #aaa59d;
@@ -1842,6 +1882,14 @@ textarea:focus {
 }
 
 @media (max-width: 560px) {
+  .responsible-division-heading {
+    flex-direction: column;
+  }
+  .responsible-division-heading > .secondary,
+  .responsible-division-actions,
+  .responsible-division-actions button {
+    width: 100%;
+  }
   .resume-plan-actions > .primary {
     width: 100%;
   }
