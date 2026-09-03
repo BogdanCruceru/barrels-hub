@@ -752,6 +752,30 @@ describe("WorkRequestsService", () => {
     });
   });
 
+  it.each([
+    ["an existing responsible division", crypto.randomUUID()],
+    ["a null responsible division", null],
+  ])("preserves %s during in-memory reassignment", async (_label, responsibleDivisionId) => {
+    const { identity, repository, service } = createService();
+    const { task } = await createAssignedTask(
+      service,
+      `reassign-responsible-division-${responsibleDivisionId ?? "null"}`,
+    );
+    await repository.updateTask({ ...task, responsibleDivisionId });
+    const assignee = await createAlternateAssignee(identity);
+
+    const reassigned = await service.reassignTask(
+      task.id,
+      { assigneeId: assignee.id, dueAt: new Date(Date.now() + 172_800_000).toISOString() },
+      executive,
+    );
+
+    expect(reassigned.responsibleDivisionId).toBe(responsibleDivisionId);
+    expect((await repository.findTaskById(task.id))?.responsibleDivisionId).toBe(
+      responsibleDivisionId,
+    );
+  });
+
   it("lets a Division Manager reassign a task", async () => {
     const { identity, service } = createService();
     const { task } = await createAssignedTask(service, "reassign-division");
@@ -2258,6 +2282,38 @@ describe("WorkRequestsService", () => {
     expect(
       (await outbox.list()).filter((event) => event.type === "task.resume_plan_confirmed"),
     ).toHaveLength(0);
+  });
+
+  it.each([
+    ["an existing responsible division", crypto.randomUUID()],
+    ["a null responsible division", null],
+  ])("preserves %s during an in-memory Resume Plan reassignment", async (
+    _label,
+    responsibleDivisionId,
+  ) => {
+    const { identity, repository, service } = createService();
+    const replacement = await createAlternateAssignee(identity);
+    const { plan, task } = await createAwaitingResumePlan(
+      service,
+      `resume-plan-responsible-division-${responsibleDivisionId ?? "null"}`,
+    );
+    await repository.updateTask({ ...task, responsibleDivisionId });
+
+    const result = await service.decideTaskResumePlan(
+      task.id,
+      {
+        assigneeId: replacement.id,
+        dueAt: task.dueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      },
+      executive,
+    );
+
+    expect(result.task.responsibleDivisionId).toBe(responsibleDivisionId);
+    expect((await repository.findTaskById(task.id))?.responsibleDivisionId).toBe(
+      responsibleDivisionId,
+    );
   });
 
   it("supersedes a decided plan after a later lifecycle change and rejects stale duplicates", async () => {

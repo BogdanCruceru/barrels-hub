@@ -652,6 +652,20 @@ export const POSTGRES_SCHEMA_V13_SECURITY_SQL = `
   $$;
 `;
 
+export const SCHEMA_MIGRATION_V14_SQL = `
+  ALTER TABLE public.tasks
+    ADD COLUMN responsible_division_id uuid NULL,
+    ADD CONSTRAINT tasks_responsible_division_id_fkey
+      FOREIGN KEY (responsible_division_id)
+      REFERENCES public.divisions(id) ON DELETE RESTRICT,
+    ADD CONSTRAINT tasks_location_responsible_division_fkey
+      FOREIGN KEY (location_id, responsible_division_id)
+      REFERENCES public.location_divisions(location_id, division_id) ON DELETE RESTRICT;
+`;
+
+export const POSTGRES_SCHEMA_V14_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v14'))";
+
 export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
   ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
@@ -909,6 +923,36 @@ interface SchemaV13SecurityInvariantsRow extends QueryResultRow {
   rls_forced: boolean;
 }
 
+interface SchemaV14ColumnInvariantsRow extends QueryResultRow {
+  column_default: string | null;
+  data_type: string;
+  is_nullable: string;
+}
+
+interface SchemaV14ConstraintInvariantsRow extends QueryResultRow {
+  constraint_name: string;
+  constraint_type: string;
+  definition: string;
+  is_validated: boolean;
+  match_type: string;
+  on_delete: string;
+}
+
+interface SchemaV14PartialStateRow extends QueryResultRow {
+  composite_fk_exists: boolean;
+  division_fk_exists: boolean;
+  responsible_division_column_exists: boolean;
+}
+
+interface SchemaV14SecurityInvariantsRow extends QueryResultRow {
+  anon_privileges_absent: boolean;
+  authenticated_privileges_absent: boolean;
+  policy_count: string | number;
+  public_privileges_absent: boolean;
+  rls_enabled: boolean;
+  rls_forced: boolean;
+}
+
 function normalizeSchemaV10Predicate(predicate: string | null | undefined): string {
   return (predicate ?? "")
     .toLowerCase()
@@ -1031,7 +1075,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV11();
     await this.runSchemaMigrationV12();
     await this.runSchemaMigrationV13();
-    this.logger.log(`${this.storage} conectat; schema v13 este pregatita.`);
+    await this.runSchemaMigrationV14();
+    this.logger.log(`${this.storage} conectat; schema v14 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -1527,6 +1572,46 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await executor.exec("BEGIN");
     try {
       await this.applySchemaMigrationV13(executor, false);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private async runSchemaMigrationV14(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V14_LOCK_SQL);
+        await this.applySchemaMigrationV14(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV14(executor, false);
       await executor.exec("COMMIT");
     } catch (error) {
       await executor.exec("ROLLBACK");
@@ -3129,6 +3214,227 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     );
     if (Number(marker.rows[0]?.count ?? 0) !== 1) {
       throw new Error("Schema migration v13 invariant verification failed.");
+    }
+  }
+
+  private async applySchemaMigrationV14(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+  ): Promise<void> {
+    const markerBefore = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 14",
+    );
+    const markerCount = Number(markerBefore.rows[0]?.count ?? 0);
+    if (markerCount !== 0 && markerCount !== 1) {
+      throw new Error("Schema migration v14 ledger invariant verification failed.");
+    }
+
+    const requiredLedger = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version BETWEEN 1 AND 13",
+    );
+    if (Number(requiredLedger.rows[0]?.count ?? 0) !== 13) {
+      throw new Error("Schema migration v14 ledger invariant verification failed.");
+    }
+
+    const alreadyApplied = markerCount === 1;
+    if (!alreadyApplied) {
+      const laterMigrations = await executor.query<ExistsRow>(
+        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version > 14) AS exists",
+      );
+      if (laterMigrations.rows[0]?.exists) {
+        throw new Error("Schema migration v14 ledger invariant verification failed.");
+      }
+
+      const partialState = await executor.query<SchemaV14PartialStateRow>(`
+        SELECT EXISTS (
+                 SELECT 1
+                 FROM information_schema.columns
+                 WHERE table_schema = 'public'
+                   AND table_name = 'tasks'
+                   AND column_name = 'responsible_division_id'
+               ) AS responsible_division_column_exists,
+               EXISTS (
+                 SELECT 1
+                 FROM pg_constraint
+                 WHERE conname = 'tasks_responsible_division_id_fkey'
+                   AND conrelid = 'public.tasks'::regclass
+               ) AS division_fk_exists,
+               EXISTS (
+                 SELECT 1
+                 FROM pg_constraint
+                 WHERE conname = 'tasks_location_responsible_division_fkey'
+                   AND conrelid = 'public.tasks'::regclass
+               ) AS composite_fk_exists
+      `);
+      const state = partialState.rows[0];
+      if (
+        state?.responsible_division_column_exists ||
+        state?.division_fk_exists ||
+        state?.composite_fk_exists
+      ) {
+        throw new Error("Schema migration v14 partial state detected.");
+      }
+
+      await executor.exec(SCHEMA_MIGRATION_V14_SQL);
+    }
+
+    await this.verifySchemaMigrationV14(executor, includePostgresSecurity, !alreadyApplied);
+
+    if (!alreadyApplied) {
+      await executor.exec("INSERT INTO schema_migrations (version) VALUES (14)");
+    }
+
+    await this.verifySchemaMigrationV14Marker(executor);
+  }
+
+  private async verifySchemaMigrationV14(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+    verifyNoInitialResponsibleDivisions: boolean,
+  ): Promise<void> {
+    const column = await executor.query<SchemaV14ColumnInvariantsRow>(`
+      SELECT data_type, is_nullable, column_default
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'tasks'
+        AND column_name = 'responsible_division_id'
+    `);
+    const responsibleDivision = column.rows[0];
+    if (
+      column.rows.length !== 1 ||
+      responsibleDivision?.data_type !== "uuid" ||
+      responsibleDivision.is_nullable !== "YES" ||
+      responsibleDivision.column_default !== null
+    ) {
+      throw new Error("Schema migration v14 invariant verification failed.");
+    }
+
+    const expectedConstraints = new Map<
+      string,
+      { definition: string; matchType: string; onDelete: string; type: string }
+    >([
+      [
+        "tasks_responsible_division_id_fkey",
+        {
+          definition:
+            "FOREIGN KEY (responsible_division_id) REFERENCES divisions(id) ON DELETE RESTRICT",
+          matchType: "s",
+          onDelete: "r",
+          type: "f",
+        },
+      ],
+      [
+        "tasks_location_responsible_division_fkey",
+        {
+          definition:
+            "FOREIGN KEY (location_id, responsible_division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT",
+          matchType: "s",
+          onDelete: "r",
+          type: "f",
+        },
+      ],
+    ]);
+    const constraints = await executor.query<SchemaV14ConstraintInvariantsRow>(`
+      SELECT constraint_record.conname AS constraint_name,
+             constraint_record.contype::text AS constraint_type,
+             constraint_record.confdeltype::text AS on_delete,
+             constraint_record.confmatchtype::text AS match_type,
+             constraint_record.convalidated AS is_validated,
+             pg_get_constraintdef(constraint_record.oid) AS definition
+      FROM pg_constraint constraint_record
+      JOIN pg_class table_record ON table_record.oid = constraint_record.conrelid
+      JOIN pg_namespace table_namespace ON table_namespace.oid = table_record.relnamespace
+      WHERE table_namespace.nspname = 'public'
+        AND table_record.relname = 'tasks'
+        AND constraint_record.conname IN (
+          'tasks_responsible_division_id_fkey',
+          'tasks_location_responsible_division_fkey'
+        )
+      ORDER BY constraint_record.conname
+    `);
+    const validConstraints =
+      constraints.rows.length === expectedConstraints.size &&
+      constraints.rows.every((constraint) => {
+        const expected = expectedConstraints.get(constraint.constraint_name);
+        return (
+          expected !== undefined &&
+          constraint.constraint_type === expected.type &&
+          constraint.on_delete === expected.onDelete &&
+          constraint.match_type === expected.matchType &&
+          constraint.is_validated === true &&
+          normalizeSchemaV12ConstraintDefinition(constraint.definition) ===
+            normalizeSchemaV12ConstraintDefinition(expected.definition)
+        );
+      });
+    if (!validConstraints) throw new Error("Schema migration v14 invariant verification failed.");
+
+    if (verifyNoInitialResponsibleDivisions) {
+      const populated = await executor.query<CountRow>(
+        "SELECT count(*) AS count FROM public.tasks WHERE responsible_division_id IS NOT NULL",
+      );
+      if (Number(populated.rows[0]?.count ?? 0) !== 0) {
+        throw new Error("Schema migration v14 invariant verification failed.");
+      }
+    }
+
+    if (includePostgresSecurity) {
+      const security = await executor.query<SchemaV14SecurityInvariantsRow>(`
+        SELECT table_record.relrowsecurity AS rls_enabled,
+               table_record.relforcerowsecurity AS rls_forced,
+               (
+                 SELECT count(*)
+                 FROM pg_policy policy_record
+                 WHERE policy_record.polrelid = table_record.oid
+               ) AS policy_count,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE acl_record.grantee = 0::oid
+               ) AS public_privileges_absent,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM pg_roles role_record
+                 CROSS JOIN LATERAL aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE role_record.rolname = 'anon'
+                   AND acl_record.grantee = role_record.oid
+               ) AS anon_privileges_absent,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM pg_roles role_record
+                 CROSS JOIN LATERAL aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE role_record.rolname = 'authenticated'
+                   AND acl_record.grantee = role_record.oid
+               ) AS authenticated_privileges_absent
+        FROM pg_class table_record
+        JOIN pg_namespace table_namespace ON table_namespace.oid = table_record.relnamespace
+        WHERE table_namespace.nspname = 'public'
+          AND table_record.relname = 'tasks'
+      `);
+      const table = security.rows[0];
+      const validSecurity =
+        security.rows.length === 1 &&
+        table?.rls_enabled === true &&
+        table.rls_forced === false &&
+        Number(table.policy_count) === 0 &&
+        table.public_privileges_absent === true &&
+        table.anon_privileges_absent === true &&
+        table.authenticated_privileges_absent === true;
+      if (!validSecurity) throw new Error("Schema migration v14 invariant verification failed.");
+    }
+  }
+
+  private async verifySchemaMigrationV14Marker(executor: MigrationExecutor): Promise<void> {
+    const marker = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 14",
+    );
+    if (Number(marker.rows[0]?.count ?? 0) !== 1) {
+      throw new Error("Schema migration v14 invariant verification failed.");
     }
   }
 
