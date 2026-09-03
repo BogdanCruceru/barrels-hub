@@ -1,4 +1,10 @@
-import type { AuthPrincipal, TaskDto, WorkRequestDto } from "@barrels/contracts";
+import {
+  type AuthPrincipal,
+  type TaskDto,
+  type WorkRequestDto,
+  roleCodes,
+} from "@barrels/contracts";
+import { ForbiddenException } from "@nestjs/common";
 import { describe, expect, it } from "vitest";
 import { AuthorizationService } from "./authorization.service";
 
@@ -189,6 +195,35 @@ describe("AuthorizationService request review policy", () => {
           submitted,
         ),
       ).toBe(false);
+    },
+  );
+});
+
+describe("AuthorizationService organization catalog policy", () => {
+  const authorization = new AuthorizationService();
+
+  it("allows an Executive Manager to administer the organization catalog", () => {
+    expect(() =>
+      authorization.assertCanAdministerOrganizationCatalog(
+        principal({ roles: ["EXECUTIVE_MANAGER"] }),
+      ),
+    ).not.toThrow();
+  });
+
+  it.each(roleCodes.filter((role) => role !== "EXECUTIVE_MANAGER"))(
+    "rejects the non-Executive role %s with the catalog error contract",
+    (role) => {
+      let caught: unknown;
+      try {
+        authorization.assertCanAdministerOrganizationCatalog(principal({ roles: [role] }));
+      } catch (error) {
+        caught = error;
+      }
+
+      expect(caught).toBeInstanceOf(ForbiddenException);
+      if (!(caught instanceof ForbiddenException)) return;
+      expect(caught.getStatus()).toBe(403);
+      expect(caught.getResponse()).toMatchObject({ error: "admin_organization_forbidden" });
     },
   );
 });

@@ -76,6 +76,62 @@ export interface AdminUserDto {
   updatedAt: string;
 }
 
+const adminOrganizationCodeSchema = z
+  .string()
+  .trim()
+  .toUpperCase()
+  .regex(/^[A-Z][A-Z0-9_]{0,63}$/);
+
+const adminOrganizationNameSchema = z.string().trim().min(1).max(160);
+
+export const adminCreateLocationSchema = z
+  .object({
+    code: adminOrganizationCodeSchema,
+    name: adminOrganizationNameSchema,
+  })
+  .strict();
+export type AdminCreateLocationInput = z.infer<typeof adminCreateLocationSchema>;
+
+export const adminUpdateLocationSchema = z
+  .object({
+    name: adminOrganizationNameSchema,
+  })
+  .strict();
+export type AdminUpdateLocationInput = z.infer<typeof adminUpdateLocationSchema>;
+
+export interface AdminLocationDto {
+  active: boolean;
+  code: string;
+  createdAt: string;
+  id: string;
+  name: string;
+  updatedAt: string;
+}
+
+export const adminCreateDivisionSchema = z
+  .object({
+    code: adminOrganizationCodeSchema,
+    name: adminOrganizationNameSchema,
+  })
+  .strict();
+export type AdminCreateDivisionInput = z.infer<typeof adminCreateDivisionSchema>;
+
+export const adminUpdateDivisionSchema = z
+  .object({
+    name: adminOrganizationNameSchema,
+  })
+  .strict();
+export type AdminUpdateDivisionInput = z.infer<typeof adminUpdateDivisionSchema>;
+
+export interface AdminDivisionDto {
+  active: boolean;
+  code: string;
+  createdAt: string;
+  id: string;
+  name: string;
+  updatedAt: string;
+}
+
 export const scopeKinds = [
   "OWN",
   "TEAM",

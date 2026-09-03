@@ -24,6 +24,15 @@ const operationalManagerRoles = new Set([
 
 @Injectable()
 export class AuthorizationService {
+  assertCanAdministerOrganizationCatalog(principal: AuthPrincipal): void {
+    if (!principal.roles.includes("EXECUTIVE_MANAGER")) {
+      throw new ForbiddenException({
+        error: "admin_organization_forbidden",
+        message: "Doar Executive Manager poate administra catalogul organizației.",
+      });
+    }
+  }
+
   assertCanAdministerUsers(principal: AuthPrincipal): void {
     if (!principal.roles.includes("EXECUTIVE_MANAGER")) {
       throw new ForbiddenException("Doar Executive Manager poate administra utilizatorii.");

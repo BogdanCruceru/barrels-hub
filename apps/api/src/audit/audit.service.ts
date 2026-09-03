@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Injectable, Optional } from "@nestjs/common";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 
 export interface AuditEvent {
   id: string;
@@ -48,10 +48,14 @@ export class AuditService {
 
   constructor(@Optional() private readonly database?: DatabaseService) {}
 
-  async record(event: Omit<AuditEvent, "id" | "occurredAt">): Promise<AuditEvent> {
+  async record(
+    event: Omit<AuditEvent, "id" | "occurredAt">,
+    transaction?: DatabaseTransaction,
+  ): Promise<AuditEvent> {
     const saved = { ...event, id: randomUUID(), occurredAt: new Date().toISOString() };
-    if (this.database?.enabled) {
-      await this.database.query(
+    const executor = transaction ?? (this.database?.enabled ? this.database : undefined);
+    if (executor) {
+      await executor.query(
         `INSERT INTO audit_events
            (id, actor_id, action, resource_id, resource_type, occurred_at, metadata)
          VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)`,
