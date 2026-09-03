@@ -1,7 +1,8 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule } from "@nestjs/config";
-import { AdminUsersModule } from "./admin-users/admin-users.module";
 import { AdminOrganizationModule } from "./admin-organization/admin-organization.module";
+import { AdminUserMembershipsModule } from "./admin-user-memberships/admin-user-memberships.module";
+import { AdminUsersModule } from "./admin-users/admin-users.module";
 import { AttachmentsModule } from "./attachments/attachments.module";
 import { AuditModule } from "./audit/audit.module";
 import { AuthModule } from "./auth/auth.module";
@@ -17,6 +18,7 @@ import { WorkRequestsModule } from "./work-requests/work-requests.module";
   imports: [
     ConfigModule.forRoot({ isGlobal: true }),
     DatabaseModule,
+    AdminUserMembershipsModule,
     AdminOrganizationModule,
     AttachmentsModule,
     AdminUsersModule,
