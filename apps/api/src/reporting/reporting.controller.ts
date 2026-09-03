@@ -3,8 +3,7 @@ import type {
   TaskReportAssigneeOptionDto,
   TaskReportPreviewDto,
 } from "@barrels/contracts";
-import { Controller, Get, Query, Res, UseGuards } from "@nestjs/common";
-import type { Response } from "express";
+import { Controller, Get, Query, StreamableFile, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { ReportingService } from "./reporting.service";
@@ -34,12 +33,12 @@ export class ReportingController {
   async export(
     @Query() query: Record<string, unknown>,
     @CurrentPrincipal() principal: AuthPrincipal,
-    @Res({ passthrough: true }) response: Response,
-  ): Promise<Buffer> {
+  ): Promise<StreamableFile> {
     const exported = await this.reporting.export(query, principal);
-    response.setHeader("Content-Type", exported.mime);
-    response.setHeader("Content-Disposition", `attachment; filename="${exported.filename}"`);
-    response.setHeader("Content-Length", String(exported.buffer.byteLength));
-    return exported.buffer;
+    return new StreamableFile(exported.buffer, {
+      disposition: `attachment; filename="${exported.filename}"`,
+      length: exported.buffer.byteLength,
+      type: exported.mime,
+    });
   }
 }
