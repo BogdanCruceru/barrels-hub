@@ -95,6 +95,9 @@ export function AppShell(): React.JSX.Element {
               <NavLink className="ghost admin-link" to="/admin/organization">
                 Organizare
               </NavLink>
+              <NavLink className="ghost admin-link" to="/admin/reports">
+                Rapoarte
+              </NavLink>
             </nav>
           ) : null}
           <button className="ghost" onClick={() => void logout()} type="button">

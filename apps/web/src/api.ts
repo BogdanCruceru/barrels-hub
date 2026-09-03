@@ -37,6 +37,11 @@ import type {
   TaskBlockageReviewInput,
   TaskDto,
   TaskReassignmentInput,
+  TaskReportAssigneeOptionDto,
+  TaskReportAssigneeOptionsQuery,
+  TaskReportExportQuery,
+  TaskReportPreviewDto,
+  TaskReportPreviewQuery,
   TaskResumePlanDecisionInput,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
@@ -98,6 +103,7 @@ async function request<T>(
   options: RequestInit = {},
   baseUrl = apiUrl,
   mayRenew = true,
+  decode: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>,
 ): Promise<T> {
   const requestUrl = `${baseUrl}${path}`;
   const response = await fetch(requestUrl, options);
@@ -132,7 +138,7 @@ async function request<T>(
       if (mayRenew && tokenRenewalHandler) {
         const renewedToken = await tokenRenewalHandler(rejectedToken);
         if (renewedToken) {
-          return request<T>(path, replaceBearer(options, renewedToken), baseUrl, false);
+          return request<T>(path, replaceBearer(options, renewedToken), baseUrl, false, decode);
         }
       }
       unauthorizedHandler?.(rejectedToken);
@@ -140,7 +146,7 @@ async function request<T>(
     throw new ApiError(message || "Cererea a eșuat.", response.status, stableCode);
   }
   if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+  return decode(response);
 }
 
 function authorized(token: string, options: RequestInit = {}): RequestInit {
@@ -392,6 +398,90 @@ export function deactivateAdminLocationDivision(
 
 export function listLocations(token: string): Promise<LocationDto[]> {
   return request<LocationDto[]>("/locations", authorized(token));
+}
+
+export interface TaskReportExportDownload {
+  blob: Blob;
+  filename: string;
+}
+
+function taskReportQuery(
+  query: TaskReportExportQuery | TaskReportPreviewQuery | TaskReportAssigneeOptionsQuery,
+): URLSearchParams {
+  const params = new URLSearchParams();
+  if ("dateField" in query) params.set("dateField", query.dateField);
+  if ("from" in query && query.from) params.set("from", query.from);
+  if (query.locationIds?.length) params.set("locationIds", query.locationIds.join(","));
+  if ("to" in query && query.to) params.set("to", query.to);
+  if ("statuses" in query && query.statuses?.length) {
+    params.set("statuses", query.statuses.join(","));
+  }
+  if ("assigneeId" in query && query.assigneeId) params.set("assigneeId", query.assigneeId);
+  if ("overdue" in query) params.set("overdue", query.overdue);
+  if ("blocked" in query) params.set("blocked", query.blocked);
+  if ("codePrefix" in query && query.codePrefix) params.set("codePrefix", query.codePrefix);
+  if ("page" in query) params.set("page", String(query.page));
+  if ("pageSize" in query) params.set("pageSize", String(query.pageSize));
+  return params;
+}
+
+function taskReportFilename(contentDisposition: string | null): string {
+  if (!contentDisposition) return "barrel-hub-taskuri.xlsx";
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition)?.[1];
+  const quoted = /filename="([^"]+)"/i.exec(contentDisposition)?.[1];
+  const plain = /filename=([^;\s]+)/i.exec(contentDisposition)?.[1];
+  let candidate = encoded ?? quoted ?? plain;
+  if (!candidate) return "barrel-hub-taskuri.xlsx";
+  try {
+    candidate = decodeURIComponent(candidate);
+  } catch {
+    return "barrel-hub-taskuri.xlsx";
+  }
+  const safe = Array.from(candidate)
+    .filter((character) => {
+      const codePoint = character.codePointAt(0) ?? 0;
+      return character !== "/" && character !== "\\" && codePoint >= 32 && codePoint !== 127;
+    })
+    .join("")
+    .trim();
+  return safe.toLowerCase().endsWith(".xlsx") ? safe : "barrel-hub-taskuri.xlsx";
+}
+
+export function getTaskReport(
+  token: string,
+  query: TaskReportPreviewQuery,
+): Promise<TaskReportPreviewDto> {
+  const params = taskReportQuery(query);
+  return request<TaskReportPreviewDto>(`/admin/reports/tasks?${params}`, authorized(token));
+}
+
+export function getTaskReportAssignees(
+  token: string,
+  query: TaskReportAssigneeOptionsQuery = {},
+): Promise<TaskReportAssigneeOptionDto[]> {
+  const params = taskReportQuery(query);
+  const suffix = params.size ? `?${params}` : "";
+  return request<TaskReportAssigneeOptionDto[]>(
+    `/admin/reports/tasks/assignees${suffix}`,
+    authorized(token),
+  );
+}
+
+export function exportTaskReport(
+  token: string,
+  query: TaskReportExportQuery,
+): Promise<TaskReportExportDownload> {
+  const params = taskReportQuery(query);
+  return request<TaskReportExportDownload>(
+    `/admin/reports/tasks/export?${params}`,
+    authorized(token),
+    apiUrl,
+    true,
+    async (response) => ({
+      blob: await response.blob(),
+      filename: taskReportFilename(response.headers.get("Content-Disposition")),
+    }),
+  );
 }
 
 export function listRequests(token: string): Promise<WorkRequestDto[]> {
