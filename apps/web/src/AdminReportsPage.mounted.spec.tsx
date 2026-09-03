@@ -222,6 +222,22 @@ describe("AdminReportsPage", () => {
     expect(page.container.textContent).toContain("Rezultate: 1");
     expect(page.container.textContent).toContain("03.09.2026");
     expect(page.container.textContent).toContain("Europe/Bucharest");
+    expect(page.container.querySelector(".report-results-wide")).not.toBeNull();
+    expect(
+      Array.from(page.container.querySelectorAll(".report-table th")).map((header) =>
+        header.textContent?.trim(),
+      ),
+    ).toEqual([
+      "Cod",
+      "Titlu",
+      "Locație",
+      "Status",
+      "Executant",
+      "Creat",
+      "Termen",
+      "Întârziat",
+      "Blocat",
+    ]);
     expect(page.container.querySelector(".report-table")?.textContent).toContain("TASK-20");
     expect(page.container.querySelector(".report-mobile-cards")?.textContent).toContain("TASK-20");
     expect(page.container.querySelector(".report-mobile-cards")?.textContent).toContain(

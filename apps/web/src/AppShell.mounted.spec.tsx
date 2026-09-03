@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import {
   dispatchClick,
+  dispatchEventInAct,
   enableReactActEnvironment,
   flushReact,
   type MountedReact,
@@ -98,8 +99,69 @@ describe("AppShell renewable logout failure UX", () => {
     ).toEqual(["/admin/users", "/admin/organization", "/admin/reports"]);
   });
 
+  it("provides the compact mobile admin menu and closes it after every existing action", async () => {
+    principal.roles = ["EXECUTIVE_MANAGER"];
+    mocks.logout.mockResolvedValue(undefined);
+    mounted = await mountReact(createElement(MemoryRouter, null, createElement(AppShell)));
+
+    const trigger = (): HTMLButtonElement => {
+      const result = Array.from(mounted?.container.querySelectorAll("button") ?? []).find(
+        (candidate) => candidate.textContent === "Administrativ",
+      );
+      if (!(result instanceof HTMLButtonElement)) throw new Error("Missing Administrativ button");
+      return result;
+    };
+    expect(trigger().getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger().getAttribute("aria-expanded")).toBe("false");
+
+    for (const [label, href] of [
+      ["Utilizatori", "/admin/users"],
+      ["Organizare", "/admin/organization"],
+      ["Rapoarte", "/admin/reports"],
+    ]) {
+      await dispatchClick(trigger());
+      const menu = mounted.container.querySelector('[role="menu"]');
+      expect(trigger().getAttribute("aria-expanded")).toBe("true");
+      const link = Array.from(menu?.querySelectorAll("a") ?? []).find(
+        (candidate) => candidate.textContent === label,
+      );
+      expect(link?.getAttribute("href")).toBe(href);
+      if (!link) throw new Error(`Missing ${label} menu link`);
+      await dispatchClick(link);
+      expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
+    }
+
+    await dispatchClick(trigger());
+    const logoutButton = Array.from(
+      mounted.container.querySelectorAll('[role="menu"] button'),
+    ).find((candidate) => candidate.textContent === "Ieșire");
+    if (!logoutButton) throw new Error("Missing mobile logout action");
+    await dispatchClick(logoutButton);
+    await flushReact();
+    expect(mocks.logout).toHaveBeenCalledTimes(1);
+    expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
+  });
+
+  it("closes the mobile admin menu on outside pointer and Escape", async () => {
+    principal.roles = ["EXECUTIVE_MANAGER"];
+    mounted = await mountReact(createElement(MemoryRouter, null, createElement(AppShell)));
+    const trigger = Array.from(mounted.container.querySelectorAll("button")).find(
+      (candidate) => candidate.textContent === "Administrativ",
+    );
+    if (!trigger) throw new Error("Missing Administrativ button");
+
+    await dispatchClick(trigger);
+    await dispatchEventInAct(document.body, new Event("pointerdown", { bubbles: true }));
+    expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
+
+    await dispatchClick(trigger);
+    await dispatchEventInAct(document, new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+    expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
+  });
+
   it("does not expose admin navigation to a non-Executive", async () => {
     mounted = await mountReact(createElement(MemoryRouter, null, createElement(AppShell)));
     expect(mounted.container.querySelector('nav[aria-label="Administrare"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain("Administrativ");
   });
 });
