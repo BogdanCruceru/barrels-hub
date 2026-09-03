@@ -41,6 +41,7 @@ function suppressV9(database: DatabaseService): void {
       runSchemaMigrationV9(): Promise<void>;
       runSchemaMigrationV10(): Promise<void>;
       runSchemaMigrationV11(): Promise<void>;
+      runSchemaMigrationV12(): Promise<void>;
     }
   ).runSchemaMigrationV9 = async () => undefined;
   (
@@ -53,6 +54,11 @@ function suppressV9(database: DatabaseService): void {
       runSchemaMigrationV11(): Promise<void>;
     }
   ).runSchemaMigrationV11 = async () => undefined;
+  (
+    database as unknown as {
+      runSchemaMigrationV12(): Promise<void>;
+    }
+  ).runSchemaMigrationV12 = async () => undefined;
 }
 
 function iso(value: Date | string): string {
@@ -80,7 +86,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
     expect(POSTGRES_SCHEMA_V3_LOCK_SQL).toContain("barrels-hub-schema-v3");
   });
 
-  it("creates exact ledger 1 through 11 and continues from legacy v3 through v11", async () => {
+  it("creates exact ledger 1 through 12 and continues from legacy v3 through v12", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "barrels-schema-v3-fresh-"));
     let database: DatabaseService | undefined;
     try {
@@ -91,7 +97,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
       expect(migrations.rows.map((migration) => migration.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
       ]);
 
       const columns = await database.query<{ column_name: string }>(
@@ -158,7 +164,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
       );
       expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
       expect(after.rows.map((migration) => migration.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
       ]);
       expect(after.rows.slice(0, 7).map((migration) => iso(migration.applied_at))).toEqual(
         before.rows.map((migration) => iso(migration.applied_at)),

@@ -510,6 +510,94 @@ export const POSTGRES_SCHEMA_V11_SECURITY_SQL = `
   $$;
 `;
 
+export const SCHEMA_MIGRATION_V12_SQL = `
+  CREATE TABLE public.locations (
+    id uuid NOT NULL PRIMARY KEY,
+    code text NOT NULL,
+    name text NOT NULL,
+    active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT locations_code_unique UNIQUE (code),
+    CONSTRAINT locations_code_canonical_check
+      CHECK (code ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+    CONSTRAINT locations_name_check
+      CHECK (name = btrim(name) AND char_length(name) >= 1 AND char_length(name) <= 160),
+    CONSTRAINT locations_updated_at_check CHECK (updated_at >= created_at)
+  );
+
+  CREATE TABLE public.divisions (
+    id uuid NOT NULL PRIMARY KEY,
+    code text NOT NULL,
+    name text NOT NULL,
+    active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT divisions_code_unique UNIQUE (code),
+    CONSTRAINT divisions_code_canonical_check
+      CHECK (code ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+    CONSTRAINT divisions_name_check
+      CHECK (name = btrim(name) AND char_length(name) >= 1 AND char_length(name) <= 160),
+    CONSTRAINT divisions_updated_at_check CHECK (updated_at >= created_at)
+  );
+
+  CREATE TABLE public.location_divisions (
+    id uuid NOT NULL PRIMARY KEY,
+    location_id uuid NOT NULL,
+    division_id uuid NOT NULL,
+    active boolean NOT NULL DEFAULT true,
+    created_at timestamptz NOT NULL DEFAULT now(),
+    updated_at timestamptz NOT NULL DEFAULT now(),
+    CONSTRAINT location_divisions_location_id_fkey
+      FOREIGN KEY (location_id) REFERENCES public.locations(id) ON DELETE RESTRICT,
+    CONSTRAINT location_divisions_division_id_fkey
+      FOREIGN KEY (division_id) REFERENCES public.divisions(id) ON DELETE RESTRICT,
+    CONSTRAINT location_divisions_location_division_unique UNIQUE (location_id, division_id),
+    CONSTRAINT location_divisions_updated_at_check CHECK (updated_at >= created_at)
+  );
+
+  CREATE INDEX location_divisions_division_location_idx
+    ON public.location_divisions (division_id, location_id);
+
+  INSERT INTO public.locations (id, code, name)
+  VALUES
+    ('80d56d4a-2165-4c0e-a0e9-d0bf50d69a01', 'BP', 'Barrels Pub'),
+    ('80d56d4a-2165-4c0e-a0e9-d0bf50d69a02', 'RN', 'Restaurant Nava'),
+    ('80d56d4a-2165-4c0e-a0e9-d0bf50d69a03', 'CP', 'Corner Pub');
+`;
+
+export const POSTGRES_SCHEMA_V12_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v12'))";
+
+export const POSTGRES_SCHEMA_V12_SECURITY_SQL = `
+  ALTER TABLE public.locations ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.divisions ENABLE ROW LEVEL SECURITY;
+  ALTER TABLE public.location_divisions ENABLE ROW LEVEL SECURITY;
+
+  REVOKE ALL PRIVILEGES ON TABLE
+    public.locations,
+    public.divisions,
+    public.location_divisions
+  FROM PUBLIC;
+
+  DO $$
+  DECLARE
+    client_role text;
+  BEGIN
+    FOR client_role IN
+      SELECT rolname
+      FROM pg_roles
+      WHERE rolname IN ('anon', 'authenticated')
+    LOOP
+      EXECUTE format(
+        'REVOKE ALL PRIVILEGES ON TABLE public.locations, public.divisions, public.location_divisions FROM %I',
+        client_role
+      );
+    END LOOP;
+  END
+  $$;
+`;
+
 export const POSTGRES_SCHEMA_V7_SECURITY_SQL = `
   ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
   ALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;
@@ -666,6 +754,64 @@ interface SchemaV11SecurityInvariantsRow extends QueryResultRow {
   table_name: string;
 }
 
+interface SchemaV12ColumnInvariantsRow extends QueryResultRow {
+  column_default: string | null;
+  column_name: string;
+  data_type: string;
+  is_nullable: string;
+  table_name: string;
+}
+
+interface SchemaV12ConstraintInvariantsRow extends QueryResultRow {
+  constraint_name: string;
+  constraint_type: string;
+  definition: string;
+  is_validated: boolean;
+  on_delete: string;
+  table_name: string;
+}
+
+interface SchemaV12IndexInvariantsRow extends QueryResultRow {
+  access_method: string;
+  first_key: string | null;
+  has_expressions: boolean;
+  index_kind: string;
+  index_name: string;
+  indexed_attribute_count: number;
+  is_exclusion: boolean;
+  is_partial: boolean;
+  is_primary: boolean;
+  is_ready: boolean;
+  is_unique: boolean;
+  is_valid: boolean;
+  key_attribute_count: number;
+  second_key: string | null;
+  table_name: string;
+}
+
+interface SchemaV12SecurityInvariantsRow extends QueryResultRow {
+  anon_privileges_absent: boolean;
+  authenticated_privileges_absent: boolean;
+  policy_count: string | number;
+  public_privileges_absent: boolean;
+  rls_enabled: boolean;
+  rls_forced: boolean;
+  table_name: string;
+}
+
+interface SchemaV12CatalogLocationRow extends QueryResultRow {
+  active: boolean;
+  code: string;
+  id: string;
+  name: string;
+}
+
+interface SchemaV12ObjectsRow extends QueryResultRow {
+  divisions: string | null;
+  location_divisions: string | null;
+  locations: string | null;
+}
+
 function normalizeSchemaV10Predicate(predicate: string | null | undefined): string {
   return (predicate ?? "")
     .toLowerCase()
@@ -710,6 +856,14 @@ function normalizeSchemaV11ConstraintDefinition(value: string | null | undefined
 function normalizeSchemaV11Default(value: string | null | undefined): string | null {
   if (value === null || value === undefined) return null;
   return value.toLowerCase().replace(/\s+/g, "");
+}
+
+function normalizeSchemaV12ConstraintDefinition(value: string | null | undefined): string {
+  return (value ?? "")
+    .toLowerCase()
+    .replace(/public\./g, "")
+    .replace(/::(?:integer|smallint|text)\b/g, "")
+    .replace(/["\s()]+/g, "");
 }
 
 export interface DatabaseTransaction {
@@ -771,7 +925,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV9();
     await this.runSchemaMigrationV10();
     await this.runSchemaMigrationV11();
-    this.logger.log(`${this.storage} conectat; schema v11 este pregatita.`);
+    await this.runSchemaMigrationV12();
+    this.logger.log(`${this.storage} conectat; schema v12 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -1187,6 +1342,46 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await executor.exec("BEGIN");
     try {
       await this.applySchemaMigrationV11(executor, false);
+      await executor.exec("COMMIT");
+    } catch (error) {
+      await executor.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  private async runSchemaMigrationV12(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V12_LOCK_SQL);
+        await this.applySchemaMigrationV12(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+
+    if (!this.pglite) return;
+    const executor: MigrationExecutor = {
+      exec: async (sql) => {
+        await this.pglite?.exec(sql);
+      },
+      query: async <Row extends QueryResultRow = QueryResultRow>(
+        text: string,
+        values: readonly unknown[] = [],
+      ) => {
+        const result = await this.pglite?.query<Row>(text, [...values] as never[]);
+        return { rows: result?.rows ?? [] };
+      },
+    };
+    await executor.exec("BEGIN");
+    try {
+      await this.applySchemaMigrationV12(executor, false);
       await executor.exec("COMMIT");
     } catch (error) {
       await executor.exec("ROLLBACK");
@@ -2001,6 +2196,450 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     );
     if (Number(marker.rows[0]?.count ?? 0) !== 1) {
       throw new Error("Schema migration v11 invariant verification failed.");
+    }
+  }
+
+  private async applySchemaMigrationV12(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+  ): Promise<void> {
+    const markerBefore = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 12",
+    );
+    const markerCount = Number(markerBefore.rows[0]?.count ?? 0);
+    if (markerCount !== 0 && markerCount !== 1) {
+      throw new Error("Schema migration v12 ledger invariant verification failed.");
+    }
+
+    const requiredLedger = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version BETWEEN 1 AND 11",
+    );
+    if (Number(requiredLedger.rows[0]?.count ?? 0) !== 11) {
+      throw new Error("Schema migration v12 ledger invariant verification failed.");
+    }
+
+    const alreadyApplied = markerCount === 1;
+    if (!alreadyApplied) {
+      const laterMigrations = await executor.query<ExistsRow>(
+        "SELECT EXISTS (SELECT 1 FROM schema_migrations WHERE version > 12) AS exists",
+      );
+      if (laterMigrations.rows[0]?.exists) {
+        throw new Error("Schema migration v12 ledger invariant verification failed.");
+      }
+
+      const objects = await executor.query<SchemaV12ObjectsRow>(`
+        SELECT to_regclass('public.locations')::text AS locations,
+               to_regclass('public.divisions')::text AS divisions,
+               to_regclass('public.location_divisions')::text AS location_divisions
+      `);
+      const state = objects.rows[0];
+      if (
+        state?.locations !== null ||
+        state.divisions !== null ||
+        state.location_divisions !== null
+      ) {
+        throw new Error("Schema migration v12 partial state detected.");
+      }
+
+      await executor.exec(SCHEMA_MIGRATION_V12_SQL);
+      if (includePostgresSecurity) await executor.exec(POSTGRES_SCHEMA_V12_SECURITY_SQL);
+    }
+
+    await this.verifySchemaMigrationV12(executor, includePostgresSecurity, !alreadyApplied);
+
+    if (!alreadyApplied) {
+      await executor.exec("INSERT INTO schema_migrations (version) VALUES (12)");
+    }
+
+    await this.verifySchemaMigrationV12Marker(executor);
+  }
+
+  private async verifySchemaMigrationV12(
+    executor: MigrationExecutor,
+    includePostgresSecurity: boolean,
+    verifyInitialLocationState: boolean,
+  ): Promise<void> {
+    const expectedColumns = new Map<
+      string,
+      { dataType: string; defaultValue: string | null; nullable: "NO" | "YES" }
+    >([
+      ["locations.id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["locations.code", { dataType: "text", defaultValue: null, nullable: "NO" }],
+      ["locations.name", { dataType: "text", defaultValue: null, nullable: "NO" }],
+      ["locations.active", { dataType: "boolean", defaultValue: "true", nullable: "NO" }],
+      [
+        "locations.created_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      [
+        "locations.updated_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      ["divisions.id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["divisions.code", { dataType: "text", defaultValue: null, nullable: "NO" }],
+      ["divisions.name", { dataType: "text", defaultValue: null, nullable: "NO" }],
+      ["divisions.active", { dataType: "boolean", defaultValue: "true", nullable: "NO" }],
+      [
+        "divisions.created_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      [
+        "divisions.updated_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      ["location_divisions.id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["location_divisions.location_id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["location_divisions.division_id", { dataType: "uuid", defaultValue: null, nullable: "NO" }],
+      ["location_divisions.active", { dataType: "boolean", defaultValue: "true", nullable: "NO" }],
+      [
+        "location_divisions.created_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+      [
+        "location_divisions.updated_at",
+        { dataType: "timestamp with time zone", defaultValue: "now()", nullable: "NO" },
+      ],
+    ]);
+    const columns = await executor.query<SchemaV12ColumnInvariantsRow>(`
+      SELECT table_name, column_name, data_type, is_nullable, column_default
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name IN ('locations', 'divisions', 'location_divisions')
+      ORDER BY table_name, ordinal_position
+    `);
+    const validColumns =
+      columns.rows.length === expectedColumns.size &&
+      columns.rows.every((column) => {
+        const expected = expectedColumns.get(`${column.table_name}.${column.column_name}`);
+        return (
+          expected !== undefined &&
+          column.data_type === expected.dataType &&
+          column.is_nullable === expected.nullable &&
+          normalizeSchemaV11Default(column.column_default) === expected.defaultValue
+        );
+      });
+    if (!validColumns) throw new Error("Schema migration v12 invariant verification failed.");
+
+    const expectedConstraints = new Map<
+      string,
+      { definition: string; onDelete?: string; table: string; type: string }
+    >([
+      ["locations_pkey", { definition: "PRIMARY KEY (id)", table: "locations", type: "p" }],
+      ["locations_code_unique", { definition: "UNIQUE (code)", table: "locations", type: "u" }],
+      [
+        "locations_code_canonical_check",
+        {
+          definition: "CHECK (code ~ '^[A-Z][A-Z0-9_]{0,63}$')",
+          table: "locations",
+          type: "c",
+        },
+      ],
+      [
+        "locations_name_check",
+        {
+          definition:
+            "CHECK (name = btrim(name) AND char_length(name) >= 1 AND char_length(name) <= 160)",
+          table: "locations",
+          type: "c",
+        },
+      ],
+      [
+        "locations_updated_at_check",
+        { definition: "CHECK (updated_at >= created_at)", table: "locations", type: "c" },
+      ],
+      ["divisions_pkey", { definition: "PRIMARY KEY (id)", table: "divisions", type: "p" }],
+      ["divisions_code_unique", { definition: "UNIQUE (code)", table: "divisions", type: "u" }],
+      [
+        "divisions_code_canonical_check",
+        {
+          definition: "CHECK (code ~ '^[A-Z][A-Z0-9_]{0,63}$')",
+          table: "divisions",
+          type: "c",
+        },
+      ],
+      [
+        "divisions_name_check",
+        {
+          definition:
+            "CHECK (name = btrim(name) AND char_length(name) >= 1 AND char_length(name) <= 160)",
+          table: "divisions",
+          type: "c",
+        },
+      ],
+      [
+        "divisions_updated_at_check",
+        { definition: "CHECK (updated_at >= created_at)", table: "divisions", type: "c" },
+      ],
+      [
+        "location_divisions_pkey",
+        { definition: "PRIMARY KEY (id)", table: "location_divisions", type: "p" },
+      ],
+      [
+        "location_divisions_location_id_fkey",
+        {
+          definition: "FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE RESTRICT",
+          onDelete: "r",
+          table: "location_divisions",
+          type: "f",
+        },
+      ],
+      [
+        "location_divisions_division_id_fkey",
+        {
+          definition: "FOREIGN KEY (division_id) REFERENCES divisions(id) ON DELETE RESTRICT",
+          onDelete: "r",
+          table: "location_divisions",
+          type: "f",
+        },
+      ],
+      [
+        "location_divisions_location_division_unique",
+        {
+          definition: "UNIQUE (location_id, division_id)",
+          table: "location_divisions",
+          type: "u",
+        },
+      ],
+      [
+        "location_divisions_updated_at_check",
+        {
+          definition: "CHECK (updated_at >= created_at)",
+          table: "location_divisions",
+          type: "c",
+        },
+      ],
+    ]);
+    const constraints = await executor.query<SchemaV12ConstraintInvariantsRow>(`
+      SELECT table_record.relname AS table_name,
+             constraint_record.conname AS constraint_name,
+             constraint_record.contype::text AS constraint_type,
+             constraint_record.confdeltype::text AS on_delete,
+             constraint_record.convalidated AS is_validated,
+             pg_get_constraintdef(constraint_record.oid) AS definition
+      FROM pg_constraint constraint_record
+      JOIN pg_class table_record ON table_record.oid = constraint_record.conrelid
+      JOIN pg_namespace table_namespace ON table_namespace.oid = table_record.relnamespace
+      WHERE table_namespace.nspname = 'public'
+        AND table_record.relname IN ('locations', 'divisions', 'location_divisions')
+        AND constraint_record.contype <> 'n'
+      ORDER BY table_record.relname, constraint_record.conname
+    `);
+    const validConstraints =
+      constraints.rows.length === expectedConstraints.size &&
+      constraints.rows.every((constraint) => {
+        const expected = expectedConstraints.get(constraint.constraint_name);
+        return (
+          expected !== undefined &&
+          constraint.table_name === expected.table &&
+          constraint.constraint_type === expected.type &&
+          constraint.is_validated === true &&
+          (expected.onDelete === undefined || constraint.on_delete === expected.onDelete) &&
+          normalizeSchemaV12ConstraintDefinition(constraint.definition) ===
+            normalizeSchemaV12ConstraintDefinition(expected.definition)
+        );
+      });
+    if (!validConstraints) throw new Error("Schema migration v12 invariant verification failed.");
+
+    const expectedIndexes = new Map<
+      string,
+      { first: string; primary: boolean; second?: string; table: string; unique: boolean }
+    >([
+      ["locations_pkey", { first: "id", primary: true, table: "locations", unique: true }],
+      [
+        "locations_code_unique",
+        { first: "code", primary: false, table: "locations", unique: true },
+      ],
+      ["divisions_pkey", { first: "id", primary: true, table: "divisions", unique: true }],
+      [
+        "divisions_code_unique",
+        { first: "code", primary: false, table: "divisions", unique: true },
+      ],
+      [
+        "location_divisions_pkey",
+        { first: "id", primary: true, table: "location_divisions", unique: true },
+      ],
+      [
+        "location_divisions_location_division_unique",
+        {
+          first: "location_id",
+          primary: false,
+          second: "division_id",
+          table: "location_divisions",
+          unique: true,
+        },
+      ],
+      [
+        "location_divisions_division_location_idx",
+        {
+          first: "division_id",
+          primary: false,
+          second: "location_id",
+          table: "location_divisions",
+          unique: false,
+        },
+      ],
+    ]);
+    const indexes = await executor.query<SchemaV12IndexInvariantsRow>(`
+      SELECT table_relation.relname AS table_name,
+             index_relation.relname AS index_name,
+             index_relation.relkind AS index_kind,
+             access_method.amname AS access_method,
+             index_info.indisvalid AS is_valid,
+             index_info.indisready AS is_ready,
+             index_info.indisunique AS is_unique,
+             index_info.indisprimary AS is_primary,
+             index_info.indisexclusion AS is_exclusion,
+             index_info.indnkeyatts AS key_attribute_count,
+             index_info.indnatts AS indexed_attribute_count,
+             index_info.indpred IS NOT NULL AS is_partial,
+             index_info.indexprs IS NOT NULL AS has_expressions,
+             first_attribute.attname AS first_key,
+             second_attribute.attname AS second_key
+      FROM pg_index index_info
+      JOIN pg_class index_relation ON index_relation.oid = index_info.indexrelid
+      JOIN pg_class table_relation ON table_relation.oid = index_info.indrelid
+      JOIN pg_namespace table_namespace ON table_namespace.oid = table_relation.relnamespace
+      JOIN pg_am access_method ON access_method.oid = index_relation.relam
+      LEFT JOIN pg_attribute first_attribute
+        ON first_attribute.attrelid = table_relation.oid
+       AND first_attribute.attnum = index_info.indkey[0]
+      LEFT JOIN pg_attribute second_attribute
+        ON second_attribute.attrelid = table_relation.oid
+       AND second_attribute.attnum = index_info.indkey[1]
+      WHERE table_namespace.nspname = 'public'
+        AND table_relation.relname IN ('locations', 'divisions', 'location_divisions')
+      ORDER BY index_relation.relname
+    `);
+    const validIndexes =
+      indexes.rows.length === expectedIndexes.size &&
+      indexes.rows.every((index) => {
+        const expected = expectedIndexes.get(index.index_name);
+        const expectedKeyCount = expected?.second ? 2 : 1;
+        return (
+          expected !== undefined &&
+          index.table_name === expected.table &&
+          index.index_kind === "i" &&
+          index.access_method === "btree" &&
+          index.is_valid === true &&
+          index.is_ready === true &&
+          index.is_unique === expected.unique &&
+          index.is_primary === expected.primary &&
+          index.is_exclusion === false &&
+          index.is_partial === false &&
+          index.has_expressions === false &&
+          Number(index.key_attribute_count) === expectedKeyCount &&
+          Number(index.indexed_attribute_count) === expectedKeyCount &&
+          index.first_key === expected.first &&
+          (expected.second === undefined
+            ? index.second_key === null
+            : index.second_key === expected.second)
+        );
+      });
+    if (!validIndexes) throw new Error("Schema migration v12 invariant verification failed.");
+
+    const canonicalLocations = await executor.query<SchemaV12CatalogLocationRow>(`
+      SELECT id, code, name, active
+      FROM public.locations
+      WHERE id IN (
+        '80d56d4a-2165-4c0e-a0e9-d0bf50d69a01',
+        '80d56d4a-2165-4c0e-a0e9-d0bf50d69a02',
+        '80d56d4a-2165-4c0e-a0e9-d0bf50d69a03'
+      ) OR code IN ('BP', 'RN', 'CP')
+      ORDER BY id
+    `);
+    const expectedLocations = [
+      {
+        code: "BP",
+        id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01",
+        name: "Barrels Pub",
+      },
+      {
+        code: "RN",
+        id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02",
+        name: "Restaurant Nava",
+      },
+      {
+        code: "CP",
+        id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03",
+        name: "Corner Pub",
+      },
+    ];
+    const validLocations =
+      canonicalLocations.rows.length === expectedLocations.length &&
+      canonicalLocations.rows.every((location, index) => {
+        const expected = expectedLocations[index];
+        return (
+          expected !== undefined &&
+          location.id === expected.id &&
+          location.code === expected.code &&
+          (!verifyInitialLocationState ||
+            (location.name === expected.name && location.active === true))
+        );
+      });
+    if (!validLocations) throw new Error("Schema migration v12 invariant verification failed.");
+
+    if (includePostgresSecurity) {
+      const security = await executor.query<SchemaV12SecurityInvariantsRow>(`
+        SELECT table_record.relname AS table_name,
+               table_record.relrowsecurity AS rls_enabled,
+               table_record.relforcerowsecurity AS rls_forced,
+               (
+                 SELECT count(*)
+                 FROM pg_policy policy_record
+                 WHERE policy_record.polrelid = table_record.oid
+               ) AS policy_count,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE acl_record.grantee = 0::oid
+               ) AS public_privileges_absent,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM pg_roles role_record
+                 CROSS JOIN LATERAL aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE role_record.rolname = 'anon'
+                   AND acl_record.grantee = role_record.oid
+               ) AS anon_privileges_absent,
+               NOT EXISTS (
+                 SELECT 1
+                 FROM pg_roles role_record
+                 CROSS JOIN LATERAL aclexplode(
+                   COALESCE(table_record.relacl, acldefault('r', table_record.relowner))
+                 ) AS acl_record
+                 WHERE role_record.rolname = 'authenticated'
+                   AND acl_record.grantee = role_record.oid
+               ) AS authenticated_privileges_absent
+        FROM pg_class table_record
+        JOIN pg_namespace table_namespace ON table_namespace.oid = table_record.relnamespace
+        WHERE table_namespace.nspname = 'public'
+          AND table_record.relname IN ('locations', 'divisions', 'location_divisions')
+        ORDER BY table_record.relname
+      `);
+      const validSecurity =
+        security.rows.length === 3 &&
+        security.rows.every(
+          (table) =>
+            table.rls_enabled === true &&
+            table.rls_forced === false &&
+            Number(table.policy_count) === 0 &&
+            table.public_privileges_absent === true &&
+            table.anon_privileges_absent === true &&
+            table.authenticated_privileges_absent === true,
+        );
+      if (!validSecurity) throw new Error("Schema migration v12 invariant verification failed.");
+    }
+  }
+
+  private async verifySchemaMigrationV12Marker(executor: MigrationExecutor): Promise<void> {
+    const marker = await executor.query<CountRow>(
+      "SELECT count(*) AS count FROM schema_migrations WHERE version = 12",
+    );
+    if (Number(marker.rows[0]?.count ?? 0) !== 1) {
+      throw new Error("Schema migration v12 invariant verification failed.");
     }
   }
 
