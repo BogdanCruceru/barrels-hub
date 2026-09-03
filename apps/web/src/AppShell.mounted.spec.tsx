@@ -83,18 +83,19 @@ describe("AppShell renewable logout failure UX", () => {
     );
   });
 
-  it("shows the two simple admin destinations only to an Executive Manager", async () => {
+  it("shows the admin destinations only to an Executive Manager", async () => {
     principal.roles = ["EXECUTIVE_MANAGER"];
     mounted = await mountReact(createElement(MemoryRouter, null, createElement(AppShell)));
 
     const adminNavigation = mounted.container.querySelector('nav[aria-label="Administrare"]');
     expect(adminNavigation?.textContent).toContain("Utilizatori");
     expect(adminNavigation?.textContent).toContain("Organizare");
+    expect(adminNavigation?.textContent).toContain("Rapoarte");
     expect(
       Array.from(adminNavigation?.querySelectorAll("a") ?? []).map((link) =>
         link.getAttribute("href"),
       ),
-    ).toEqual(["/admin/users", "/admin/organization"]);
+    ).toEqual(["/admin/users", "/admin/organization", "/admin/reports"]);
   });
 
   it("does not expose admin navigation to a non-Executive", async () => {
