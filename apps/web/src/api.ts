@@ -6,6 +6,9 @@ import type {
   AdminCreateUserMembershipInput,
   AdminDivisionDto,
   AdminLocationDto,
+  AdminSetTaskResponsibleDivisionInput,
+  AdminTaskResponsibleDivisionOptionsDto,
+  AdminTaskResponsibleDivisionResultDto,
   AdminUpdateDivisionInput,
   AdminUpdateLocationInput,
   AdminUpdateUserInput,
@@ -509,6 +512,27 @@ export function listAssignableUsers(
 
 export function listTasks(token: string): Promise<TaskDto[]> {
   return request<TaskDto[]>("/requests/tasks", authorized(token));
+}
+
+export function getTaskResponsibleDivisionOptions(
+  token: string,
+  taskId: string,
+): Promise<AdminTaskResponsibleDivisionOptionsDto> {
+  return request<AdminTaskResponsibleDivisionOptionsDto>(
+    `/admin/tasks/${taskId}/responsible-division-options`,
+    authorized(token),
+  );
+}
+
+export function setTaskResponsibleDivision(
+  token: string,
+  taskId: string,
+  input: AdminSetTaskResponsibleDivisionInput,
+): Promise<AdminTaskResponsibleDivisionResultDto> {
+  return request<AdminTaskResponsibleDivisionResultDto>(
+    `/admin/tasks/${taskId}/responsible-division`,
+    authorized(token, { body: JSON.stringify(input), method: "PATCH" }),
+  );
 }
 
 export function listTaskBlockageHistory(
