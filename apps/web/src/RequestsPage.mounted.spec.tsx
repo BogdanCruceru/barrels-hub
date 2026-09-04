@@ -33,6 +33,7 @@ const apiMocks = vi.hoisted(() => ({
   decideRequestReview: vi.fn(),
   getMe: vi.fn(),
   listAssignableUsers: vi.fn(),
+  listAssignmentDivisionOptions: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
   listRequestAttachments: vi.fn(),
@@ -50,6 +51,7 @@ vi.mock("./api", async (importOriginal) => ({
   decideRequestReview: apiMocks.decideRequestReview,
   getMe: apiMocks.getMe,
   listAssignableUsers: apiMocks.listAssignableUsers,
+  listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
   listRequestAttachments: apiMocks.listRequestAttachments,
@@ -62,6 +64,7 @@ vi.mock("./api", async (importOriginal) => ({
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
+const divisionId = "20000000-0000-4000-8000-000000000001";
 const principal: AuthPrincipal = {
   displayName: "Synthetic Manager",
   locationIds: [locationId],
@@ -166,6 +169,15 @@ function exactButton(container: ParentNode, label: string): HTMLButtonElement {
   return button;
 }
 
+function labelSelect(container: ParentNode, labelText: string): HTMLSelectElement {
+  const label = Array.from(container.querySelectorAll("label")).find(
+    (candidate) => candidate.childNodes[0]?.textContent?.trim() === labelText,
+  );
+  const select = label?.querySelector("select");
+  if (!(select instanceof HTMLSelectElement)) throw new Error(`${labelText} select is missing.`);
+  return select;
+}
+
 async function changeValue(
   element: HTMLInputElement | HTMLSelectElement,
   value: string,
@@ -209,6 +221,9 @@ describe("RequestsPage mounted attachment integration", () => {
     );
     apiMocks.listManagerNotifications.mockResolvedValue([]);
     apiMocks.listAssignableUsers.mockResolvedValue([assignee]);
+    apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
+      { code: "TECHNICAL", divisionId, name: "Întreținere / Tehnic" },
+    ]);
     apiMocks.listRequestAttachments.mockRejectedValue(
       new ApiError("Unavailable", 503, "attachments_unavailable"),
     );
@@ -279,7 +294,9 @@ describe("RequestsPage mounted attachment integration", () => {
         status: "PENDING",
       } as const;
       const item =
-        mode === "direct" ? assignmentRequest : { ...assignmentRequest, assignmentProposal: proposal };
+        mode === "direct"
+          ? assignmentRequest
+          : { ...assignmentRequest, assignmentProposal: proposal };
       apiMocks.listInbox.mockResolvedValue([item]);
       apiMocks.assignRequest.mockResolvedValue(item);
       apiMocks.decideAssignment.mockResolvedValue(item);
@@ -297,18 +314,14 @@ describe("RequestsPage mounted attachment integration", () => {
       const panel = mounted.container.querySelector(".assignment-panel");
       if (!(panel instanceof HTMLElement)) throw new Error("Assignment panel is missing.");
       const date = panel.querySelector('input[type="date"]');
-      const selects = panel.querySelectorAll("select");
       if (!(date instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
-      if (
-        !(selects[0] instanceof HTMLSelectElement) ||
-        !(selects[1] instanceof HTMLSelectElement) ||
-        !(selects[2] instanceof HTMLSelectElement)
-      ) {
-        throw new Error("Assignment controls are missing.");
-      }
-      const hour = selects[0];
-      const minute = selects[1];
-      const selectedAssignee = selects[2];
+      const hour = labelSelect(panel, "Ora");
+      const minute = labelSelect(panel, "Minute");
+      const selectedAssignee = labelSelect(
+        panel,
+        mode === "direct" ? "Atribuie responsabil" : "Alege alt responsabil",
+      );
+      const selectedDivision = labelSelect(panel, "Divizie responsabilă");
       expect(minute.value).toBe("00");
       expect(minute.required).toBe(false);
       const label =
@@ -318,6 +331,7 @@ describe("RequestsPage mounted attachment integration", () => {
             ? "Aprobă atribuirea"
             : "Schimbă și atribuie";
       if (mode !== "approve") await changeValue(selectedAssignee, assignee.id);
+      await changeValue(selectedDivision, divisionId);
       expect(exactButton(panel, label).disabled).toBe(true);
       await changeValue(date, "2020-09-03");
       expect(exactButton(panel, label).disabled).toBe(true);
@@ -332,14 +346,20 @@ describe("RequestsPage mounted attachment integration", () => {
         expect(apiMocks.assignRequest).toHaveBeenCalledWith("test-token", requestId, {
           assigneeId: assignee.id,
           dueAt,
+          responsibleDivisionId: divisionId,
         });
       } else {
         expect(apiMocks.decideAssignment).toHaveBeenCalledWith(
           "test-token",
           requestId,
           mode === "approve"
-            ? { action: "APPROVE", dueAt }
-            : { action: "CHANGE", assigneeId: assignee.id, dueAt },
+            ? { action: "APPROVE", dueAt, responsibleDivisionId: divisionId }
+            : {
+                action: "CHANGE",
+                assigneeId: assignee.id,
+                dueAt,
+                responsibleDivisionId: divisionId,
+              },
         );
       }
       expect(date.value).toBe("");

@@ -1,12 +1,19 @@
 import type {
   CreateWorkRequestInput,
   DirectoryUserDto,
+  TaskAssignmentDivisionOptionDto,
   WorkRequestDto,
   WorkRequestKind,
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { createRequest, listAssignableUsers, listLocations } from "./api";
+import {
+  ApiError,
+  createRequest,
+  listAssignableUsers,
+  listAssignmentDivisionOptions,
+  listLocations,
+} from "./api";
 import {
   type InitialRequestPhotoStatus,
   InitialRequestPhotoUploader,
@@ -42,6 +49,24 @@ const emptyPhotoStatus: InitialRequestPhotoStatus = {
   selected: 0,
   succeeded: 0,
 };
+
+const divisionOptionsLoadError =
+  "Diviziile disponibile nu au putut fi încărcate. Încearcă din nou.";
+const divisionUnavailableError =
+  "Divizia selectată nu mai este disponibilă pentru această locație. Reîncarcă opțiunile și încearcă din nou.";
+const divisionUnavailableCodes = new Set([
+  "responsible_division_inactive",
+  "responsible_division_location_inactive",
+  "responsible_division_mapping_inactive",
+  "responsible_division_not_mapped_to_location",
+]);
+
+function isDivisionUnavailableError(caught: unknown): boolean {
+  return (
+    caught instanceof ApiError &&
+    Boolean(caught.stableCode && divisionUnavailableCodes.has(caught.stableCode))
+  );
+}
 
 function createdRequestPath(request: WorkRequestDto, focus = false): string {
   const params = new URLSearchParams({ created: request.code });
@@ -91,6 +116,11 @@ export function CreateRequestPage(): React.JSX.Element {
   const [recommendedAssigneeId, setRecommendedAssigneeId] = useState("");
   const [recommendationReason, setRecommendationReason] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
+  const [divisionOptions, setDivisionOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
+  const [divisionOptionsError, setDivisionOptionsError] = useState("");
+  const [divisionOptionsLoading, setDivisionOptionsLoading] = useState(false);
+  const [divisionOptionsReloadKey, setDivisionOptionsReloadKey] = useState(0);
+  const [responsibleDivisionId, setResponsibleDivisionId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [dueHour, setDueHour] = useState("");
   const [dueMinute, setDueMinute] = useState("00");
@@ -162,6 +192,33 @@ export function CreateRequestPage(): React.JSX.Element {
   }, [auth.token, kind, locationId]);
 
   useEffect(() => {
+    void divisionOptionsReloadKey;
+    setDivisionOptions([]);
+    setResponsibleDivisionId("");
+    setDivisionOptionsError("");
+    if (!auth.token || !locationId || !isDirectProblemAssignment) {
+      setDivisionOptionsLoading(false);
+      return;
+    }
+
+    let active = true;
+    setDivisionOptionsLoading(true);
+    void listAssignmentDivisionOptions(auth.token, locationId)
+      .then((items) => {
+        if (active) setDivisionOptions(items);
+      })
+      .catch(() => {
+        if (active) setDivisionOptionsError(divisionOptionsLoadError);
+      })
+      .finally(() => {
+        if (active) setDivisionOptionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.token, divisionOptionsReloadKey, isDirectProblemAssignment, locationId]);
+
+  useEffect(() => {
     if (!createdRequest || successNavigationStarted.current) return;
     const noPhotos = photoStatus.selected === 0;
     const allPhotosAvailable =
@@ -175,6 +232,10 @@ export function CreateRequestPage(): React.JSX.Element {
     event.preventDefault();
     if (!auth.token || createdRequest) return;
     setError("");
+    if (isDirectProblemAssignment && !responsibleDivisionId) {
+      setError("Selectează divizia responsabilă.");
+      return;
+    }
     if (isDirectProblemAssignment && (!assigneeId || !dueAt)) {
       setError("Responsabilul și termenul valid, strict în viitor, sunt obligatorii.");
       return;
@@ -197,13 +258,20 @@ export function CreateRequestPage(): React.JSX.Element {
             ? recommendedAssigneeId
             : undefined,
         reportedSeverity: kind === "PROBLEM_REPORT" ? reportedSeverity : undefined,
+        responsibleDivisionId: isDirectProblemAssignment ? responsibleDivisionId : undefined,
         requestedDecision: kind === "APPROVAL_REQUEST" ? requestedDecision : undefined,
         title,
       };
       const created = await createRequest(auth.token, input, creationIdempotencyKey.current);
       setCreatedRequest(created);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Cererea nu a putut fi trimisă.");
+      if (isDivisionUnavailableError(caught)) {
+        setResponsibleDivisionId("");
+        setError(divisionUnavailableError);
+        setDivisionOptionsReloadKey((current) => current + 1);
+      } else {
+        setError(caught instanceof Error ? caught.message : "Cererea nu a putut fi trimisă.");
+      }
     } finally {
       setPending(false);
     }
@@ -229,7 +297,14 @@ export function CreateRequestPage(): React.JSX.Element {
           {locationsMessage ? (
             <span className={locationsError ? "error" : "muted"}>{locationsMessage}</span>
           ) : (
-            <select onChange={(event) => setLocationId(event.target.value)} value={locationId}>
+            <select
+              onChange={(event) => {
+                setResponsibleDivisionId("");
+                setDivisionOptions([]);
+                setLocationId(event.target.value);
+              }}
+              value={locationId}
+            >
               {locations.map((location) => (
                 <option key={location.id} value={location.id}>
                   {location.name}
@@ -270,6 +345,56 @@ export function CreateRequestPage(): React.JSX.Element {
                       </option>
                     ))}
                   </select>
+                </label>
+                <label>
+                  Divizie responsabilă
+                  <select
+                    disabled={
+                      pending ||
+                      divisionOptionsLoading ||
+                      Boolean(divisionOptionsError) ||
+                      divisionOptions.length === 0
+                    }
+                    onChange={(event) => setResponsibleDivisionId(event.target.value)}
+                    required
+                    value={responsibleDivisionId}
+                  >
+                    <option value="">Alege divizia</option>
+                    {divisionOptions.map((division) => (
+                      <option key={division.divisionId} value={division.divisionId}>
+                        {division.code} — {division.name}
+                      </option>
+                    ))}
+                  </select>
+                  {divisionOptionsLoading ? (
+                    <small className="helper">Se încarcă diviziile…</small>
+                  ) : null}
+                  {!divisionOptionsLoading && divisionOptionsError ? (
+                    <>
+                      <small className="error">{divisionOptionsError}</small>
+                      <button
+                        className="secondary compact"
+                        disabled={pending}
+                        onClick={() => setDivisionOptionsReloadKey((current) => current + 1)}
+                        type="button"
+                      >
+                        Reîncearcă
+                      </button>
+                    </>
+                  ) : null}
+                  {!divisionOptionsLoading &&
+                  !divisionOptionsError &&
+                  divisionOptions.length === 0 ? (
+                    <small className="muted">
+                      Nu există o divizie activă configurată pentru această locație.
+                    </small>
+                  ) : null}
+                  {!divisionOptionsLoading &&
+                  !divisionOptionsError &&
+                  divisionOptions.length > 0 &&
+                  !responsibleDivisionId ? (
+                    <small className="helper">Selectează divizia responsabilă.</small>
+                  ) : null}
                 </label>
                 <label>
                   Data termenului
@@ -422,7 +547,13 @@ export function CreateRequestPage(): React.JSX.Element {
             pending ||
             Boolean(createdRequest) ||
             !locationId ||
-            (isDirectProblemAssignment && (!assigneeId || !dueAt))
+            (isDirectProblemAssignment &&
+              (!assigneeId ||
+                !dueAt ||
+                !responsibleDivisionId ||
+                divisionOptionsLoading ||
+                Boolean(divisionOptionsError) ||
+                divisionOptions.length === 0))
           }
           type="submit"
         >
