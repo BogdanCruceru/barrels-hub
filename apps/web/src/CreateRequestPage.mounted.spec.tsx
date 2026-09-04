@@ -30,6 +30,7 @@ const apiMocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   initiateRequestAttachment: vi.fn(),
   listAssignableUsers: vi.fn(),
+  listAssignmentDivisionOptions: vi.fn(),
   listLocations: vi.fn(),
   listRequestAttachments: vi.fn(),
 }));
@@ -42,6 +43,7 @@ vi.mock("./api", async (importOriginal) => ({
   getMe: apiMocks.getMe,
   initiateRequestAttachment: apiMocks.initiateRequestAttachment,
   listAssignableUsers: apiMocks.listAssignableUsers,
+  listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
   listLocations: apiMocks.listLocations,
   listRequestAttachments: apiMocks.listRequestAttachments,
 }));
@@ -52,6 +54,7 @@ vi.mock("./attachments/attachment-upload", () => ({
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
+const divisionId = "20000000-0000-4000-8000-000000000001";
 const principal: AuthPrincipal = {
   displayName: "Synthetic Reporter",
   locationIds: [locationId],
@@ -184,6 +187,9 @@ describe("CreateRequestPage initial photo orchestration", () => {
     apiMocks.getMe.mockResolvedValue(principal);
     apiMocks.listLocations.mockResolvedValue([{ id: locationId, name: "Barrels Pub" }]);
     apiMocks.listAssignableUsers.mockResolvedValue([]);
+    apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
+      { code: "TECHNICAL", divisionId, name: "Întreținere / Tehnic" },
+    ]);
     apiMocks.listRequestAttachments.mockResolvedValue([]);
     uploadMocks.uploadFileToSignedUrl.mockResolvedValue(undefined);
     resetAttachmentFeatureAvailabilityForTests();
@@ -329,10 +335,12 @@ describe("CreateRequestPage initial photo orchestration", () => {
     const hour = findLabelSelect(mounted.container, "Ora");
     const minute = findLabelSelect(mounted.container, "Minute");
     const assigneeSelect = findLabelSelect(mounted.container, "Responsabil");
+    const divisionSelect = findLabelSelect(mounted.container, "Divizie responsabilă");
     expect(minute.value).toBe("00");
     expect(minute.required).toBe(false);
 
     await setSelectValue(assigneeSelect, assignee.id);
+    await setSelectValue(divisionSelect, divisionId);
     expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
     await setControlValue(date, "2020-09-03");
     expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
@@ -348,6 +356,7 @@ describe("CreateRequestPage initial photo orchestration", () => {
       expect.objectContaining({
         assigneeId: assignee.id,
         dueAt: new Date("2030-09-03T18:00").toISOString(),
+        responsibleDivisionId: divisionId,
       }),
       expect.any(String),
     );

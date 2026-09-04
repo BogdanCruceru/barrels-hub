@@ -3,18 +3,21 @@ import type {
   DirectoryUserDto,
   ManagerNotificationDto,
   ReviewDecisionInput,
+  TaskAssignmentDivisionOptionDto,
   TaskDto,
   WorkRequestDto,
   WorkRequestKind,
   WorkRequestStatus,
 } from "@barrels/contracts";
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
+  ApiError,
   assignRequest,
   decideAssignment,
   decideRequestReview,
   listAssignableUsers,
+  listAssignmentDivisionOptions,
   listInbox,
   listManagerNotifications,
   listRequests,
@@ -448,8 +451,30 @@ function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
 
 interface AssignmentActionsProps {
   item: WorkRequestDto;
+  loadDivisionOptions(
+    locationId: string,
+    refresh?: boolean,
+  ): Promise<TaskAssignmentDivisionOptionDto[]>;
   onUpdated(): void;
   token: string;
+}
+
+const divisionOptionsLoadError =
+  "Diviziile disponibile nu au putut fi încărcate. Încearcă din nou.";
+const divisionUnavailableError =
+  "Divizia selectată nu mai este disponibilă pentru această locație. Reîncarcă opțiunile și încearcă din nou.";
+const divisionUnavailableCodes = new Set([
+  "responsible_division_inactive",
+  "responsible_division_location_inactive",
+  "responsible_division_mapping_inactive",
+  "responsible_division_not_mapped_to_location",
+]);
+
+function isDivisionUnavailableError(caught: unknown): boolean {
+  return (
+    caught instanceof ApiError &&
+    Boolean(caught.stableCode && divisionUnavailableCodes.has(caught.stableCode))
+  );
 }
 
 function localDateInputValue(date = new Date()): string {
@@ -471,9 +496,19 @@ function toDueAtIso(dateValue: string, hourValue: string, minuteValue: string): 
   return date.toISOString();
 }
 
-function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): React.JSX.Element {
+function AssignmentActions({
+  item,
+  loadDivisionOptions,
+  onUpdated,
+  token,
+}: AssignmentActionsProps): React.JSX.Element {
   const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
   const [selectedAssigneeId, setSelectedAssigneeId] = useState("");
+  const [divisionOptions, setDivisionOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
+  const [divisionOptionsError, setDivisionOptionsError] = useState("");
+  const [divisionOptionsLoading, setDivisionOptionsLoading] = useState(true);
+  const [divisionOptionsReloadKey, setDivisionOptionsReloadKey] = useState(0);
+  const [responsibleDivisionId, setResponsibleDivisionId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [dueHour, setDueHour] = useState("");
   const [dueMinute, setDueMinute] = useState("00");
@@ -488,6 +523,28 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
     });
   }, [item.locationId, token]);
 
+  useEffect(() => {
+    void divisionOptionsReloadKey;
+    let active = true;
+    setDivisionOptions([]);
+    setResponsibleDivisionId("");
+    setDivisionOptionsError("");
+    setDivisionOptionsLoading(true);
+    void loadDivisionOptions(item.locationId, divisionOptionsReloadKey > 0)
+      .then((items) => {
+        if (active) setDivisionOptions(items);
+      })
+      .catch(() => {
+        if (active) setDivisionOptionsError(divisionOptionsLoadError);
+      })
+      .finally(() => {
+        if (active) setDivisionOptionsLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [divisionOptionsReloadKey, item.locationId, loadDivisionOptions]);
+
   async function act(action: () => Promise<unknown>): Promise<void> {
     setError("");
     setPending(true);
@@ -496,9 +553,16 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
       setDueDate("");
       setDueHour("");
       setDueMinute("00");
+      setResponsibleDivisionId("");
       onUpdated();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
+      if (isDivisionUnavailableError(caught)) {
+        setResponsibleDivisionId("");
+        setError(divisionUnavailableError);
+        setDivisionOptionsReloadKey((current) => current + 1);
+      } else {
+        setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
+      }
     } finally {
       setPending(false);
     }
@@ -520,6 +584,12 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
   const now = new Date();
   const today = localDateInputValue(now);
   const deadlineIsValid = Boolean(toDueAtIso(dueDate, dueHour, dueMinute));
+  const divisionIsValid = Boolean(
+    responsibleDivisionId &&
+      !divisionOptionsLoading &&
+      !divisionOptionsError &&
+      divisionOptions.length > 0,
+  );
   return (
     <div className="assignment-panel">
       {proposal?.status === "PENDING" ? (
@@ -532,11 +602,21 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
           <div className="action-row">
             <button
               className="primary compact"
-              disabled={pending || !deadlineIsValid}
+              disabled={pending || !deadlineIsValid || !divisionIsValid}
               onClick={() => {
                 const iso = dueAtForRequest();
                 if (!iso) return;
-                void act(() => decideAssignment(token, item.id, { action: "APPROVE", dueAt: iso }));
+                if (!responsibleDivisionId) {
+                  setError("Selectează divizia responsabilă.");
+                  return;
+                }
+                void act(() =>
+                  decideAssignment(token, item.id, {
+                    action: "APPROVE",
+                    dueAt: iso,
+                    responsibleDivisionId,
+                  }),
+                );
               }}
               type="button"
             >
@@ -555,6 +635,53 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
           type="date"
           value={dueDate}
         />
+      </label>
+
+      <label>
+        Divizie responsabilă
+        <select
+          disabled={
+            pending ||
+            divisionOptionsLoading ||
+            Boolean(divisionOptionsError) ||
+            divisionOptions.length === 0
+          }
+          onChange={(event) => setResponsibleDivisionId(event.target.value)}
+          required
+          value={responsibleDivisionId}
+        >
+          <option value="">Alege divizia</option>
+          {divisionOptions.map((division) => (
+            <option key={division.divisionId} value={division.divisionId}>
+              {division.code} — {division.name}
+            </option>
+          ))}
+        </select>
+        {divisionOptionsLoading ? <small className="helper">Se încarcă diviziile…</small> : null}
+        {!divisionOptionsLoading && divisionOptionsError ? (
+          <>
+            <small className="error">{divisionOptionsError}</small>
+            <button
+              className="secondary compact"
+              disabled={pending}
+              onClick={() => setDivisionOptionsReloadKey((current) => current + 1)}
+              type="button"
+            >
+              Reîncearcă
+            </button>
+          </>
+        ) : null}
+        {!divisionOptionsLoading && !divisionOptionsError && divisionOptions.length === 0 ? (
+          <small className="muted">
+            Nu există o divizie activă configurată pentru această locație.
+          </small>
+        ) : null}
+        {!divisionOptionsLoading &&
+        !divisionOptionsError &&
+        divisionOptions.length > 0 &&
+        !responsibleDivisionId ? (
+          <small className="helper">Selectează divizia responsabilă.</small>
+        ) : null}
       </label>
       <label>
         Ora
@@ -599,18 +726,27 @@ function AssignmentActions({ item, onUpdated, token }: AssignmentActionsProps): 
       </label>
       <button
         className="secondary compact"
-        disabled={pending || !selectedAssigneeId || !deadlineIsValid}
+        disabled={pending || !selectedAssigneeId || !deadlineIsValid || !divisionIsValid}
         onClick={() => {
           const iso = dueAtForRequest();
           if (!iso) return;
+          if (!responsibleDivisionId) {
+            setError("Selectează divizia responsabilă.");
+            return;
+          }
           void act(() =>
             proposal?.status === "PENDING"
               ? decideAssignment(token, item.id, {
                   action: "CHANGE",
                   assigneeId: selectedAssigneeId,
                   dueAt: iso,
+                  responsibleDivisionId,
                 })
-              : assignRequest(token, item.id, { assigneeId: selectedAssigneeId, dueAt: iso }),
+              : assignRequest(token, item.id, {
+                  assigneeId: selectedAssigneeId,
+                  dueAt: iso,
+                  responsibleDivisionId,
+                }),
           );
         }}
         type="button"
@@ -741,8 +877,30 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
   const [inboxReadFilter, setInboxReadFilter] = useState<InboxReadFilter>("ALL");
   const [inboxCategoryFilter, setInboxCategoryFilter] = useState<InboxCategoryFilter>("ALL");
+  const divisionOptionsCache = useRef(
+    new Map<string, Promise<TaskAssignmentDivisionOptionDto[]>>(),
+  );
   const focusedRequestId = searchParams.get("requestId");
   const focusedTaskId = searchParams.get("taskId");
+
+  const loadDivisionOptions = useCallback(
+    (locationId: string, refresh = false): Promise<TaskAssignmentDivisionOptionDto[]> => {
+      if (!auth.token) return Promise.reject(new Error("Sesiunea nu este disponibilă."));
+      const cacheKey = `${auth.token}:${locationId}`;
+      if (refresh) divisionOptionsCache.current.delete(cacheKey);
+      const cached = divisionOptionsCache.current.get(cacheKey);
+      if (cached) return cached;
+      const loading = listAssignmentDivisionOptions(auth.token, locationId).catch((caught) => {
+        if (divisionOptionsCache.current.get(cacheKey) === loading) {
+          divisionOptionsCache.current.delete(cacheKey);
+        }
+        throw caught;
+      });
+      divisionOptionsCache.current.set(cacheKey, loading);
+      return loading;
+    },
+    [auth.token],
+  );
 
   useEffect(() => {
     if (!auth.token) return;
@@ -1092,6 +1250,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                 ) : (
                   <AssignmentActions
                     item={item}
+                    key={item.id}
+                    loadDivisionOptions={loadDivisionOptions}
                     onUpdated={() => setRefreshKey((current) => current + 1)}
                     token={auth.token}
                   />
