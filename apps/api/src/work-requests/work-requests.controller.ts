@@ -3,6 +3,7 @@ import type {
   DirectoryUserDto,
   ManagerNotificationDto,
   ManagerNotificationSummaryDto,
+  TaskAssignmentDivisionOptionDto,
   TaskDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
@@ -44,6 +45,14 @@ export class WorkRequestsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<DirectoryUserDto[]> {
     return this.requests.listAssignableUsers(locationId, principal);
+  }
+
+  @Get("assignment-options/divisions")
+  assignmentDivisionOptions(
+    @Query("locationId") locationId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskAssignmentDivisionOptionDto[]> {
+    return this.requests.listAssignmentDivisionOptions(locationId, principal);
   }
 
   @Get("tasks")

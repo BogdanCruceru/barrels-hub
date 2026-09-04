@@ -12,6 +12,7 @@ import {
   type ReviewDecisionInput,
   reviewDecisionSchema,
   type TaskAdminClosureInput,
+  type TaskAssignmentDivisionOptionDto,
   type TaskBlockageReviewInput,
   type TaskDto,
   type TaskReassignmentInput,
@@ -44,8 +45,12 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { OrganizationService } from "../organization/organization.service";
-import type { ManagerNotificationRecord } from "./work-requests.repository";
+import {
+  AdminTaskResponsibleDivisionRepository,
+  type ResponsibleDivisionRecord,
+} from "./admin-task-responsible-division.repository";
 import { BlockageReviewConfig } from "./blockage-review.config";
+import type { ManagerNotificationRecord } from "./work-requests.repository";
 import {
   TaskAdminClosureConflictError,
   TaskBlockageReviewConflictError,
@@ -145,6 +150,8 @@ export class WorkRequestsService {
     private readonly repository: WorkRequestsRepository,
     private readonly identity: IdentityService,
     @Optional() private readonly blockageConfig?: BlockageReviewConfig,
+    @Optional()
+    private readonly responsibleDivisions?: AdminTaskResponsibleDivisionRepository,
   ) {}
 
   async create(
@@ -176,6 +183,7 @@ export class WorkRequestsService {
     const {
       assigneeId: requestedAssigneeId,
       dueAt: requestedDueAt,
+      responsibleDivisionId: requestedResponsibleDivisionId,
       ...requestInput
     } = input;
     const canAssignDirectly =
@@ -184,14 +192,23 @@ export class WorkRequestsService {
 
     if (
       input.kind !== "PROBLEM_REPORT" &&
-      (input.recommendedAssigneeId || requestedAssigneeId || requestedDueAt)
+      (input.recommendedAssigneeId ||
+        requestedAssigneeId ||
+        requestedDueAt ||
+        requestedResponsibleDivisionId)
     ) {
       throw new BadRequestException(
         "Responsabilul și termenul pot fi stabilite numai la raportarea unei probleme.",
       );
     }
 
-    let directAssignment: { assignee: DirectoryUserDto; dueAt: string } | undefined;
+    let directAssignment:
+      | {
+          assignee: DirectoryUserDto;
+          dueAt: string;
+          responsibleDivision?: ResponsibleDivisionRecord;
+        }
+      | undefined;
     let recommendedAssignee: DirectoryUserDto | undefined;
     if (canAssignDirectly) {
       if (input.recommendedAssigneeId || input.recommendationReason) {
@@ -206,9 +223,15 @@ export class WorkRequestsService {
       directAssignment = {
         assignee: await this.getAssignableUser(requestedAssigneeId, input.locationId),
         dueAt: requestedDueAt,
+        responsibleDivision: requestedResponsibleDivisionId
+          ? await this.validateResponsibleDivision(
+              input.locationId,
+              requestedResponsibleDivisionId,
+            )
+          : undefined,
       };
     } else {
-      if (requestedAssigneeId || requestedDueAt) {
+      if (requestedAssigneeId || requestedDueAt || requestedResponsibleDivisionId) {
         this.authorization.assertCanApproveAssignment(principal, input.locationId);
       }
       recommendedAssignee = input.recommendedAssigneeId
@@ -239,7 +262,7 @@ export class WorkRequestsService {
       };
     }
 
-    let saved = await this.repository.save(request, idempotencyKey);
+    const saved = await this.repository.save(request, idempotencyKey);
     if (saved.id !== request.id) return saved;
     await this.audit.record({
       action: "request.created",
@@ -260,6 +283,7 @@ export class WorkRequestsService {
         directAssignment.assignee,
         principal.userId,
         directAssignment.dueAt,
+        directAssignment.responsibleDivision,
       );
     }
 
@@ -453,6 +477,31 @@ export class WorkRequestsService {
     }
     this.authorization.assertCanCreateRequest(principal, locationId);
     return this.identity.listAssignableUsers(locationId);
+  }
+
+  async listAssignmentDivisionOptions(
+    locationId: string,
+    principal: AuthPrincipal,
+  ): Promise<TaskAssignmentDivisionOptionDto[]> {
+    if (!isUuid(locationId)) {
+      throw new BadRequestException({
+        error: "responsible_division_invalid",
+        fields: { locationId: ["Locația trebuie să fie un UUID valid."] },
+      });
+    }
+    this.authorization.assertCanApproveAssignment(principal, locationId);
+
+    const repository = this.getResponsibleDivisionRepository();
+    const location = await repository.findLocationById(locationId);
+    if (!location) throw this.invalidResponsibleDivision("Locația nu există.");
+    if (!location.active) throw this.responsibleDivisionLocationInactive();
+
+    return (await repository.listSelectableDivisions(locationId)).sort(
+      (left, right) =>
+        left.name.localeCompare(right.name, "ro") ||
+        left.code.localeCompare(right.code, "ro") ||
+        left.divisionId.localeCompare(right.divisionId),
+    );
   }
 
   async listTasks(principal: AuthPrincipal): Promise<TaskDto[]> {
@@ -1055,6 +1104,12 @@ export class WorkRequestsService {
     this.assertProblemCanBeAssigned(request);
     this.assertFutureDueAt(parsed.data.dueAt);
     const assignee = await this.getAssignableUser(parsed.data.assigneeId, request.locationId);
+    const responsibleDivision = parsed.data.responsibleDivisionId
+      ? await this.validateResponsibleDivision(
+          request.locationId,
+          parsed.data.responsibleDivisionId,
+        )
+      : undefined;
 
     if (request.assignmentProposal?.status === "PENDING") {
       request.assignmentProposal = {
@@ -1070,7 +1125,13 @@ export class WorkRequestsService {
       };
     }
 
-    return this.createAssignedTask(request, assignee, principal.userId, parsed.data.dueAt);
+    return this.createAssignedTask(
+      request,
+      assignee,
+      principal.userId,
+      parsed.data.dueAt,
+      responsibleDivision,
+    );
   }
 
   async decideAssignment(
@@ -1129,6 +1190,9 @@ export class WorkRequestsService {
       throw new BadRequestException("Responsabilul este obligatoriu.");
     }
     const assignee = await this.getAssignableUser(selectedAssigneeId, request.locationId);
+    const responsibleDivision = decision.responsibleDivisionId
+      ? await this.validateResponsibleDivision(request.locationId, decision.responsibleDivisionId)
+      : undefined;
     request.assignmentProposal = {
       ...proposal,
       decidedAt,
@@ -1139,7 +1203,13 @@ export class WorkRequestsService {
       status: decision.action === "CHANGE" ? "APPROVED_WITH_CHANGE" : "APPROVED",
     };
 
-    return this.createAssignedTask(request, assignee, principal.userId, decision.dueAt);
+    return this.createAssignedTask(
+      request,
+      assignee,
+      principal.userId,
+      decision.dueAt,
+      responsibleDivision,
+    );
   }
 
   private assertProblemCanBeAssigned(request: WorkRequestDto): void {
@@ -1596,6 +1666,7 @@ export class WorkRequestsService {
     assignee: DirectoryUserDto,
     actorId: string,
     dueAt: string,
+    responsibleDivision?: ResponsibleDivisionRecord,
   ): Promise<WorkRequestDto> {
     this.assertProblemCanBeAssigned(request);
     const now = new Date().toISOString();
@@ -1609,6 +1680,7 @@ export class WorkRequestsService {
       dueAt: new Date(dueAt).toISOString(),
       id: randomUUID(),
       locationId: request.locationId,
+      responsibleDivisionId: responsibleDivision?.id ?? null,
       sourceRequestCode: request.code,
       sourceRequestId: request.id,
       status: "ASSIGNED",
@@ -1630,6 +1702,12 @@ export class WorkRequestsService {
         assigneeId: assignee.id,
         assigneeName: assignee.displayName,
         dueAt: task.dueAt,
+        ...(responsibleDivision
+          ? {
+              responsibleDivisionCode: responsibleDivision.code,
+              responsibleDivisionId: responsibleDivision.id,
+            }
+          : {}),
         taskCode: task.code,
       },
       resourceId: task.id,
@@ -1646,6 +1724,58 @@ export class WorkRequestsService {
       type: "task.assigned",
     });
     return saved;
+  }
+
+  private async validateResponsibleDivision(
+    locationId: string,
+    divisionId: string,
+  ): Promise<ResponsibleDivisionRecord> {
+    const repository = this.getResponsibleDivisionRepository();
+    const location = await repository.findLocationById(locationId);
+    if (!location) throw this.invalidResponsibleDivision("Locația nu există.");
+    if (!location.active) throw this.responsibleDivisionLocationInactive();
+
+    const division = await repository.findDivisionById(divisionId);
+    if (!division) throw this.invalidResponsibleDivision("Divizia responsabilă nu există.");
+    if (!division.active) {
+      throw new ConflictException({
+        error: "responsible_division_inactive",
+        message: "Divizia responsabilă trebuie să fie activă.",
+      });
+    }
+
+    const mapping = await repository.findMapping(locationId, divisionId);
+    if (!mapping) {
+      throw new ConflictException({
+        error: "responsible_division_not_mapped_to_location",
+        message: "Divizia nu este asociată locației atribuirii.",
+      });
+    }
+    if (!mapping.active) {
+      throw new ConflictException({
+        error: "responsible_division_mapping_inactive",
+        message: "Asocierea dintre locație și divizie trebuie să fie activă.",
+      });
+    }
+    return division;
+  }
+
+  private getResponsibleDivisionRepository(): AdminTaskResponsibleDivisionRepository {
+    if (!this.responsibleDivisions) {
+      throw new Error("Repository-ul pentru divizii responsabile nu este configurat.");
+    }
+    return this.responsibleDivisions;
+  }
+
+  private invalidResponsibleDivision(message: string): BadRequestException {
+    return new BadRequestException({ error: "responsible_division_invalid", message });
+  }
+
+  private responsibleDivisionLocationInactive(): ConflictException {
+    return new ConflictException({
+      error: "responsible_division_location_inactive",
+      message: "Locația atribuirii trebuie să fie activă.",
+    });
   }
 
   private assertFutureDueAt(dueAt: string | undefined): asserts dueAt is string {
