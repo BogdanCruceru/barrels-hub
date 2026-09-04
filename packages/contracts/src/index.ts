@@ -191,6 +191,12 @@ export interface AdminTaskResponsibleDivisionOptionDto {
   name: string;
 }
 
+export interface TaskAssignmentDivisionOptionDto {
+  code: string;
+  divisionId: string;
+  name: string;
+}
+
 export interface AdminTaskResponsibleDivisionOptionsDto {
   currentResponsibleDivision: AdminTaskResponsibleDivisionCurrentDto | null;
   locationId: string;
@@ -533,6 +539,7 @@ export const createWorkRequestSchema = z
     recommendationReason: z.string().trim().max(1000).optional(),
     assigneeId: z.string().uuid().optional(),
     dueAt: z.string().datetime({ offset: true }).optional(),
+    responsibleDivisionId: z.string().uuid().optional(),
     requestedDecision: z.string().trim().min(3).max(2000).optional(),
     expectedBenefit: z.string().trim().min(3).max(2000).optional(),
   })
@@ -559,6 +566,7 @@ export type CreateWorkRequestInput = z.infer<typeof createWorkRequestSchema>;
 export const directAssignmentSchema = z.object({
   assigneeId: z.string().uuid(),
   dueAt: z.string().datetime({ offset: true }),
+  responsibleDivisionId: z.string().uuid().optional(),
 });
 export type DirectAssignmentInput = z.infer<typeof directAssignmentSchema>;
 
@@ -567,6 +575,7 @@ export const assignmentDecisionSchema = z.discriminatedUnion("action", [
     action: z.literal("APPROVE"),
     dueAt: z.string().datetime({ offset: true }),
     reason: z.string().trim().max(1000).optional(),
+    responsibleDivisionId: z.string().uuid().optional(),
   }),
   z
     .object({
@@ -574,11 +583,13 @@ export const assignmentDecisionSchema = z.discriminatedUnion("action", [
       assigneeId: z.string().uuid(),
       dueAt: z.string().datetime({ offset: true }),
       reason: z.string().trim().max(1000).optional(),
+      responsibleDivisionId: z.string().uuid().optional(),
     }),
   z
     .object({
       action: z.literal("REJECT"),
       reason: z.string().trim().min(1).max(1000),
+      responsibleDivisionId: z.never().optional(),
     }),
 ]);
 export type AssignmentDecisionInput = z.infer<typeof assignmentDecisionSchema>;

@@ -486,9 +486,9 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
         `INSERT INTO tasks
-           (id, source_request_id, assignee_id, location_id, due_at, blocked_review_at,
-            payload, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+           (id, source_request_id, assignee_id, location_id, responsible_division_id,
+            due_at, blocked_review_at, payload, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
          RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
                    responsible_division_id, source_request_id`,
         [
@@ -496,6 +496,7 @@ export class WorkRequestsRepository {
           task.sourceRequestId,
           task.assigneeId,
           task.locationId,
+          task.responsibleDivisionId ?? null,
           task.dueAt ?? null,
           task.blockedReviewAt,
           JSON.stringify(taskPayload(task)),
