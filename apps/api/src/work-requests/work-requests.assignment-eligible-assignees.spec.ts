@@ -8,7 +8,7 @@ import {
 } from "@nestjs/common";
 import { METHOD_METADATA, PATH_METADATA } from "@nestjs/common/constants";
 import { ConfigService } from "@nestjs/config";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -92,6 +92,7 @@ function catalog(locationActive = true): ResponsibleDivisionMemoryCatalog {
 
 interface Fixture {
   audit: AuditService;
+  outbox: OutboxService;
   eligibility: AssignmentEligibilityRepository;
   identity: IdentityService;
   repository: WorkRequestsRepository;
@@ -114,6 +115,7 @@ function fixture(locationActive = true): Fixture {
   const eligibility = new AssignmentEligibilityRepository(database);
   return {
     audit,
+    outbox,
     eligibility,
     identity,
     repository,
@@ -224,6 +226,105 @@ async function expectDomainConflict(operation: Promise<unknown>, code: string): 
   expect(error).toBeInstanceOf(ConflictException);
   expect((error as ConflictException).getResponse()).toMatchObject({ error: code });
 }
+
+describe("reassignment exact eligibility in memory", () => {
+  async function taskFor(current: Fixture, divisionId: string | null = diningDivisionId) {
+    const task = await createThroughPath(current, "direct-create", technicalUserId);
+    if (!task) throw new Error("Task fixture missing");
+    return current.repository.updateTask({ ...task, responsibleDivisionId: divisionId });
+  }
+
+  async function snapshot(current: Fixture, taskId: string) {
+    const task = await current.repository.findTaskById(taskId);
+    return {
+      task,
+      request: task && await current.repository.findById(task.sourceRequestId),
+      audit: await current.audit.list(),
+      outbox: await current.outbox.list(),
+    };
+  }
+
+  it.each([
+    ["wrong Division", membership(technicalUserId, locationId, technicalDivisionId)],
+    ["wrong Location", membership(technicalUserId, otherLocationId)],
+    ["inactive membership", membership(technicalUserId, locationId, diningDivisionId, false)],
+  ])("rejects %s atomically", async (_label, seededMembership) => {
+    const current = fixture();
+    const task = await taskFor(current);
+    current.eligibility.seedMemoryMemberships([seededMembership]);
+    expect(await current.identity.isAssignableToLocation(technicalUserId, locationId)).toBe(true);
+    const before = await snapshot(current, task.id);
+    await expectDomainConflict(current.service.reassignTask(task.id, { assigneeId: technicalUserId, dueAt }, executive), "assignee_not_eligible_for_division");
+    expect(await snapshot(current, task.id)).toEqual(before);
+  });
+
+  it.each([
+    ["inactive Division", inactiveDivisionId, true, "responsible_division_inactive"],
+    ["inactive mapping", inactiveMappingDivisionId, true, "responsible_division_mapping_inactive"],
+    ["inactive Location", diningDivisionId, false, "responsible_division_location_inactive"],
+  ] as const)("rejects %s", async (_label, divisionId, locationActive, code) => {
+    const current = fixture(locationActive);
+    const task = await taskFor(current, divisionId);
+    current.eligibility.seedMemoryMemberships([membership(technicalUserId, locationId, divisionId)]);
+    const before = await snapshot(current, task.id);
+    await expectDomainConflict(current.service.reassignTask(task.id, { assigneeId: technicalUserId, dueAt }, executive), code);
+    expect(await snapshot(current, task.id)).toEqual(before);
+  });
+
+  it("rejects NULL Division with 409 and no Task/request/audit/outbox changes", async () => {
+    const current = fixture();
+    const task = await taskFor(current, null);
+    current.eligibility.seedMemoryMemberships([membership(technicalUserId)]);
+    const before = await snapshot(current, task.id);
+    await expectDomainConflict(current.service.reassignTask(task.id, { assigneeId: technicalUserId, dueAt }, executive), "task_responsible_division_required");
+    expect(await snapshot(current, task.id)).toEqual(before);
+    expect((await current.audit.list()).filter((event) => event.action === "task.reassigned")).toEqual([]);
+    expect((await current.outbox.list()).filter((event) => event.type === "task.reassigned")).toEqual([]);
+  });
+
+  it.each([technicalUserId, executive.userId, divisionManager.userId])("allows exact eligible same/self assignment to %s", async (target) => {
+    const current = fixture();
+    const task = await taskFor(current);
+    current.eligibility.seedMemoryMemberships([membership(target)]);
+    const manager = target === divisionManager.userId ? divisionManager : executive;
+    const saved = await current.service.reassignTask(task.id, { assigneeId: target, dueAt }, manager);
+    expect(saved).toMatchObject({ assigneeId: target, responsibleDivisionId: diningDivisionId, dueAt, status: "ASSIGNED" });
+    expect((await current.audit.list()).filter((event) => event.action === "task.reassigned")).toHaveLength(1);
+    expect((await current.outbox.list()).filter((event) => event.type === "task.reassigned")).toMatchObject([{ payload: { newAssigneeId: target } }]);
+  });
+
+  it("uses current Division inside the serialized memory operation, not the earlier service read", async () => {
+    const current = fixture();
+    const task = await taskFor(current);
+    current.eligibility.seedMemoryMemberships([membership(technicalUserId)]);
+    const reassign = current.repository.reassignTask.bind(current.repository);
+    vi.spyOn(current.repository, "reassignTask").mockImplementationOnce(async (input) => {
+      await current.repository.withTaskForUpdate(task.id, (_task, transaction) =>
+        current.repository.setTaskResponsibleDivision(task.id, technicalDivisionId, transaction));
+      return reassign(input);
+    });
+    await expectDomainConflict(current.service.reassignTask(task.id, { assigneeId: technicalUserId, dueAt }, executive), "assignee_not_eligible_for_division");
+    expect(await current.repository.findTaskById(task.id)).toEqual({ ...task, responsibleDivisionId: technicalDivisionId });
+    expect((await current.audit.list()).some((event) => event.action === "task.reassigned")).toBe(false);
+  });
+
+  it.each([true, false])("does not overwrite a lifecycle mutation during async eligibility (eligible: %s)", async (eligible) => {
+    const current = fixture();
+    const task = await taskFor(current);
+    let transitioned = task;
+    vi.spyOn(current.eligibility, "hasActiveMembership").mockImplementationOnce(async () => {
+      transitioned = await current.service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, {
+        userId: technicalUserId, displayName: "Executant", roles: ["TECHNICAL"], locationIds: [locationId],
+      });
+      return eligible;
+    });
+    await expect(current.service.reassignTask(task.id, { assigneeId: technicalUserId, dueAt }, executive)).rejects.toBeInstanceOf(ConflictException);
+    expect(await current.repository.findTaskById(task.id)).toEqual(transitioned);
+    expect(transitioned.status).toBe("ACKNOWLEDGED");
+    expect((await current.audit.list()).some((event) => event.action === "task.reassigned")).toBe(false);
+    expect((await current.outbox.list()).some((event) => event.type === "task.reassigned")).toBe(false);
+  });
+});
 
 describe("assignment eligible assignee route", () => {
   it("exposes the dedicated GET route", () => {

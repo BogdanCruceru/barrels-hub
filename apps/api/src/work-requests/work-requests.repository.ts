@@ -64,6 +64,7 @@ export interface ReassignTaskPersistenceInput {
   expectedTaskUpdatedAt: string;
   taskId: string;
   updatedAt: string;
+  validateEligibility: (task: TaskDto, transaction?: DatabaseTransaction) => Promise<void>;
 }
 
 export interface BlockTaskPersistenceInput {
@@ -1471,6 +1472,10 @@ export class WorkRequestsRepository {
         const assignee = assigneeResult.rows[0];
         if (!assignee) throw new TaskReassignmentAssigneeError();
 
+        // Classification does not bump updatedAt: validate the row locked above,
+        // using this same transaction, before any reassignment write.
+        await input.validateEligibility(current, transaction);
+
         const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
           "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
           [current.sourceRequestId],
@@ -1559,32 +1564,52 @@ export class WorkRequestsRepository {
         return saved;
       });
     }
-    const current = this.tasks.get(input.taskId);
-    if (
-      !current ||
-      current.updatedAt !== input.expectedTaskUpdatedAt ||
-      !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(current.status)
-    ) {
-      throw new TaskReassignmentConflictError();
-    }
-    const notification = [...this.managerNotifications.values()]
-      .filter((candidate) => candidate.taskId === input.taskId && candidate.type === "TASK_RESUMED")
-      .sort(
-        (left, right) =>
-          right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
-      )[0];
-    if (hasCurrentResumePlanReassignmentLock(current, notification)) {
-      throw new TaskResumePlanLockedError();
-    }
-    const reassigned = reassignedTask(
-      current,
-      input.assigneeId,
-      input.assigneeName,
-      input.dueAt,
-      input.updatedAt,
-    );
-    this.tasks.set(reassigned.id, structuredClone(reassigned));
-    return structuredClone(reassigned);
+    const outcome = await this.withTaskForUpdate(input.taskId, async (current) => {
+      // No writes occur until all checks pass. Return failures out of the lock
+      // so its rollback cannot overwrite a concurrent in-memory lifecycle write.
+      try {
+        if (
+          !current ||
+          current.updatedAt !== input.expectedTaskUpdatedAt ||
+          !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(current.status)
+        ) {
+          throw new TaskReassignmentConflictError();
+        }
+        const assertResumePlanUnlocked = (): void => {
+          const notification = [...this.managerNotifications.values()]
+            .filter((candidate) => candidate.taskId === input.taskId && candidate.type === "TASK_RESUMED")
+            .sort(
+              (left, right) =>
+                right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id),
+            )[0];
+          if (hasCurrentResumePlanReassignmentLock(current, notification)) {
+            throw new TaskResumePlanLockedError();
+          }
+        };
+        assertResumePlanUnlocked();
+        const beforeValidation = this.tasks.get(input.taskId);
+        await input.validateEligibility(current);
+        if (this.tasks.get(input.taskId) !== beforeValidation) {
+          throw new TaskReassignmentConflictError();
+        }
+        // Confirmation can change only the notification while eligibility awaits.
+        // Re-read it synchronously; no await may separate this check from the write.
+        assertResumePlanUnlocked();
+        const reassigned = reassignedTask(
+          current,
+          input.assigneeId,
+          input.assigneeName,
+          input.dueAt,
+          input.updatedAt,
+        );
+        this.tasks.set(reassigned.id, structuredClone(reassigned));
+        return { task: structuredClone(reassigned) };
+      } catch (error) {
+        return { error };
+      }
+    });
+    if ("error" in outcome) throw outcome.error;
+    return outcome.task;
   }
 
   async adminCloseTask(input: AdminCloseTaskPersistenceInput): Promise<TaskDto> {

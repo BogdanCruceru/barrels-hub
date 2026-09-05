@@ -1,6 +1,6 @@
 import { Injectable, Optional } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 
 interface EligibleUserRow extends QueryResultRow {
   user_id: string;
@@ -62,9 +62,10 @@ export class AssignmentEligibilityRepository {
     userId: string,
     locationId: string,
     divisionId: string,
+    transaction?: DatabaseTransaction,
   ): Promise<boolean> {
     if (this.database?.enabled) {
-      const result = await this.database.query(
+      const result = await (transaction ?? this.database).query(
         `SELECT 1
          FROM user_location_divisions membership
          JOIN users app_user ON app_user.id = membership.user_id

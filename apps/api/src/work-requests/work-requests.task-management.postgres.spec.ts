@@ -12,6 +12,8 @@ import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
+import { AdminTaskResponsibleDivisionRepository } from "./admin-task-responsible-division.repository";
+import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import {
   TaskAdminClosureConflictError,
   TaskStateConflictError,
@@ -44,6 +46,9 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
       new OutboxService(database),
       currentRepository,
       new IdentityService(new ConfigService({ NODE_ENV: "test" }), database),
+      undefined,
+      new AdminTaskResponsibleDivisionRepository(database, currentRepository),
+      new AssignmentEligibilityRepository(database),
     );
   }
 
@@ -334,7 +339,7 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
     });
 
     it.each([false, true])(
-      "keeps generic reassignment compatible without memberships (Division set: %s)",
+      "rejects generic reassignment without memberships (Division set: %s)",
       async (withDivision) => {
         const { task, manager } = await fixture("ASSIGNED", withDivision);
         const userId = randomUUID();
@@ -343,20 +348,17 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
         VALUES ($1, 'Executant sintetic nou', $2, 'test:test', '["TECHNICAL"]'::jsonb, $3::jsonb, true, now(), now())`,
           [userId, `slice.a.${userId}`, JSON.stringify([task.locationId])],
         );
-        const reassigned = await serviceFor().reassignTask(
+        await expect(serviceFor().reassignTask(
           task.id,
           { assigneeId: userId, dueAt: task.dueAt },
           manager,
-        );
-        expect(reassigned).toMatchObject({
-          assigneeId: userId,
-          status: "ASSIGNED",
-          responsibleDivisionId: task.responsibleDivisionId,
-          locationCode: task.locationCode,
-          locationName: task.locationName,
-          responsibleDivisionCode: task.responsibleDivisionCode,
-          responsibleDivisionName: task.responsibleDivisionName,
+        )).rejects.toMatchObject({
+          status: 409,
+          response: { error: withDivision
+            ? "assignee_not_eligible_for_division"
+            : "task_responsible_division_required" },
         });
+        expect(await repository.findTaskById(task.id)).toEqual(task);
         const memberships = await database.query(
           "SELECT id FROM user_location_divisions WHERE user_id = $1",
           [userId],

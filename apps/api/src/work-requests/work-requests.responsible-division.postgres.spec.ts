@@ -191,6 +191,8 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
         );
         const ordinaryReplacement = await createAssignableUser(database, "ordinary");
         const reassigned = await repository.reassignTask({
+          // Isolates persistence from the separately tested assignment policy.
+          validateEligibility: async () => undefined,
           actorId: managerId,
           assigneeId: ordinaryReplacement.id,
           assigneeName: "Ignored service snapshot",
