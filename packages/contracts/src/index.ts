@@ -642,10 +642,15 @@ export interface TaskDto {
   dueAt?: string;
   id: string;
   locationId: string;
+  /** Current catalog labels: response-only, never persisted in the Task payload. */
+  readonly locationCode?: string | null;
+  readonly locationName?: string | null;
   managerDecision?: "CLOSED" | "REOPENED";
   reopenedAt?: string;
   reopenReason?: string;
   responsibleDivisionId?: string | null;
+  readonly responsibleDivisionCode?: string | null;
+  readonly responsibleDivisionName?: string | null;
   resolutionNotes?: string;
   resolvedAt?: string;
   seenAt?: string;

@@ -17,6 +17,7 @@ import {
   type ManagerNotificationRecord,
   TaskAdminClosureConflictError,
   TaskReassignmentConflictError,
+  TaskStateConflictError,
   WorkRequestsRepository,
 } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
@@ -956,6 +957,183 @@ describe("WorkRequestsService", () => {
     );
   });
 
+  it.each([executive, divisionManager])(
+    "lets $roles administratively close an ASSIGNED task without inventing resolution",
+    async (manager) => {
+      const { audit, outbox, repository, service } = createService();
+      const { request, task } = await createAssignedTask(service, "admin-close-assigned");
+      const before = await repository.updateTask({
+        ...task,
+        responsibleDivisionId: crypto.randomUUID(),
+        seenAt: task.createdAt,
+        acknowledgedAt: task.createdAt,
+        startedAt: task.createdAt,
+        blockedAt: task.createdAt,
+        blockReason: "Istoric păstrat, nu o nouă blocare.",
+      });
+      const closed = await service.adminCloseTask(
+        task.id, { closureReason: "  Nu mai este necesar.  " }, manager,
+      );
+      expect(closed).toEqual({
+        ...before, blockedReviewAt: null, status: "ADMIN_CLOSED",
+        closureReason: "Nu mai este necesar.", closedById: manager.userId,
+        closedAt: closed.updatedAt, updatedAt: closed.updatedAt,
+      });
+      expect(Date.parse(closed.updatedAt)).toBeGreaterThan(Date.parse(before.updatedAt));
+      for (const field of ["resolvedAt", "resolutionNotes", "verifiedAt", "verificationNote", "verifiedById"]) {
+        expect(closed).not.toHaveProperty(field);
+      }
+      expect(await repository.findById(request.id)).toMatchObject({
+        status: "CLOSED", administrativeClosureReason: "Nu mai este necesar.",
+        administrativelyClosedById: manager.userId, closedAt: closed.closedAt,
+        updatedAt: closed.updatedAt,
+        // Legacy Work Request metadata is not a Task verification.
+        verifiedById: manager.userId,
+      });
+      const events = (await audit.list()).filter((event) => event.action === "task.admin_closed");
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        actorId: manager.userId,
+        metadata: {
+          previousStatus: "ASSIGNED", assigneeId: before.assigneeId, dueAt: before.dueAt,
+          closureReason: closed.closureReason, closedAt: closed.closedAt,
+          sourceRequestId: request.id,
+        },
+      });
+      expect(await service.listManagerNotifications(manager)).toMatchObject([
+        { type: "TASK_ADMIN_CLOSED", taskId: task.id, taskStatus: "ADMIN_CLOSED" },
+      ]);
+      const notifications = (await repository.listManagerNotifications())
+        .filter((event) => event.type === "TASK_ADMIN_CLOSED");
+      expect(notifications).toHaveLength(1);
+      const outboxEvents = (await outbox.list()).filter((event) => event.type === "task.admin_closed");
+      expect(outboxEvents).toHaveLength(1);
+      expect(outboxEvents[0]?.payload).toMatchObject({
+        assigneeId: before.assigneeId, closedAt: closed.closedAt,
+        requestId: request.id, taskUpdatedAt: closed.updatedAt,
+      });
+      await expect(service.adminCloseTask(task.id, { closureReason: "Duplicat" }, manager))
+        .rejects.toBeInstanceOf(ConflictException);
+      expect((await audit.list()).filter((event) => event.action === "task.admin_closed")).toHaveLength(1);
+      expect((await outbox.list()).filter((event) => event.type === "task.admin_closed")).toHaveLength(1);
+    },
+  );
+
+  it.each([staff, locationManager, departmentManager, technical,
+    { ...executive, locationIds: [restaurantNava] }])(
+    "denies ASSIGNED administrative closure to $roles with location scope $locationIds",
+    async (principal) => {
+      const { service, repository, audit, outbox } = createService();
+      const { task, request } = await createAssignedTask(service, "admin-close-assigned-denied");
+      const before = await repository.findTaskById(task.id);
+      const sourceBefore = await repository.findById(request.id);
+      await expect(service.adminCloseTask(task.id, { closureReason: "Nepermis." }, principal))
+        .rejects.toBeInstanceOf(ForbiddenException);
+      expect(await repository.findTaskById(task.id)).toEqual(before);
+      expect(await repository.findById(request.id)).toEqual(sourceBefore);
+      expect((await audit.list()).filter((event) => event.action === "task.admin_closed")).toHaveLength(0);
+      expect((await outbox.list()).filter((event) => event.type === "task.admin_closed")).toHaveLength(0);
+    },
+  );
+
+  it.each(["ACKNOWLEDGED", "IN_PROGRESS", "RESOLVED", "ADMIN_CLOSED", "UNKNOWN"])(
+    "rejects administrative closure of %s in service and authoritative memory repository",
+    async (status) => {
+      const { service, repository } = createService();
+      const { task } = await createAssignedTask(service, "admin-close-unsupported");
+      const before = await repository.updateTask({ ...task, status: status as TaskDto["status"] });
+      await expect(service.adminCloseTask(task.id, { closureReason: "Nepermis." }, executive))
+        .rejects.toBeInstanceOf(ConflictException);
+      await expect(repository.adminCloseTask({
+        taskId: task.id, actorId: executive.userId, closureReason: "Nepermis.",
+        expectedTaskUpdatedAt: before.updatedAt,
+      })).rejects.toBeInstanceOf(TaskAdminClosureConflictError);
+      expect(await repository.findTaskById(task.id)).toEqual(before);
+    },
+  );
+
+  it.each([{}, { closureReason: "   " }, { closureReason: "x".repeat(2001) }])(
+    "rejects an invalid ASSIGNED administrative closure reason %#",
+    async (input) => {
+      const { service, repository } = createService();
+      const { task } = await createAssignedTask(service, "admin-close-invalid-reason");
+      await expect(service.adminCloseTask(task.id, input, executive))
+        .rejects.toMatchObject({ response: { error: "validation_failed", fields: { closureReason: expect.any(Array) } } });
+      expect(await repository.findTaskById(task.id)).toEqual(task);
+    },
+  );
+
+  it("rejects a stale ASSIGNED administrative close after the memory status changes", async () => {
+    const { repository, service, audit, outbox } = createService();
+    const { task } = await createAssignedTask(service, "admin-close-stale-assigned");
+    const close = repository.adminCloseTask.bind(repository);
+    vi.spyOn(repository, "adminCloseTask").mockImplementationOnce(async (input) => {
+      // Same timestamp proves the status guard, independently of version protection.
+      await repository.updateTask({ ...task, status: "IN_PROGRESS" });
+      return close(input);
+    });
+    await expect(service.adminCloseTask(task.id, { closureReason: "Stale" }, executive))
+      .rejects.toBeInstanceOf(ConflictException);
+    expect(await repository.findTaskById(task.id)).toMatchObject({ status: "IN_PROGRESS" });
+    expect((await audit.list()).filter((event) => event.action === "task.admin_closed")).toHaveLength(0);
+    expect((await outbox.list()).filter((event) => event.type === "task.admin_closed")).toHaveLength(0);
+  });
+
+  it.each(["ACKNOWLEDGE", "MARK_SEEN"] as const)(
+    "rejects stale lifecycle %s after memory admin-close without success side effects",
+    async (action) => {
+      const { repository, service, audit, outbox } = createService();
+      const { task, request } = await createAssignedTask(service, "memory-stale-lifecycle");
+      const write = repository.updateTask.bind(repository);
+      let closed: TaskDto | undefined;
+      let sourceAfterClose: Awaited<ReturnType<WorkRequestsRepository["findById"]>>;
+      vi.spyOn(repository, "updateTask").mockImplementationOnce(async (...args) => {
+        closed = await service.adminCloseTask(task.id, { closureReason: "Admin-close wins." }, executive);
+        sourceAfterClose = await repository.findById(request.id);
+        return write(...args);
+      });
+      await expect(service.transitionTask(task.id, { action }, technical)).rejects.toMatchObject({
+        status: 409, response: { error: "task_state_changed" },
+      });
+      expect(closed).toMatchObject({ status: "ADMIN_CLOSED", closureReason: "Admin-close wins." });
+      expect(await repository.findTaskById(task.id)).toEqual(closed);
+      expect(await repository.findById(request.id)).toEqual(sourceAfterClose);
+      expect((await audit.list()).filter((event) => event.action === `task.${action.toLowerCase()}`)).toHaveLength(0);
+      expect((await outbox.list()).filter((event) => event.type === `task.${action.toLowerCase()}`)).toHaveLength(0);
+      expect((await audit.list()).filter((event) => event.action === "task.admin_closed")).toHaveLength(1);
+      expect((await outbox.list()).filter((event) => event.type === "task.admin_closed")).toHaveLength(1);
+      expect((await repository.listManagerNotifications()).filter((event) => event.type === "TASK_ADMIN_CLOSED")).toHaveLength(1);
+    },
+  );
+
+  it.each(["version", "status"] as const)(
+    "rejects guarded lifecycle writes with a different source %s in memory",
+    async (mismatch) => {
+      const { repository, service } = createService();
+      const { task } = await createAssignedTask(service, "memory-lifecycle-cas");
+      const expected = {
+        status: mismatch === "status" ? "ACKNOWLEDGED" as const : task.status,
+        updatedAt: mismatch === "version"
+          ? new Date(Date.parse(task.updatedAt) + 1).toISOString() : task.updatedAt,
+      };
+      await expect(repository.updateTask({ ...task, seenAt: task.createdAt }, expected))
+        .rejects.toBeInstanceOf(TaskStateConflictError);
+      expect(await repository.findTaskById(task.id)).toEqual(task);
+    },
+  );
+
+  it("preserves fresh MARK_SEEN status semantics and no-op behavior in memory", async () => {
+    const { repository, service } = createService();
+    const { task } = await createAssignedTask(service, "mark-seen-closed-current");
+    const closed = await service.adminCloseTask(task.id, { closureReason: "Închis." }, executive);
+    const seen = await service.transitionTask(task.id, { action: "MARK_SEEN" }, technical);
+    expect(seen).toEqual({ ...closed, seenAt: seen.updatedAt, updatedAt: seen.updatedAt });
+    expect(Date.parse(seen.updatedAt)).toBeGreaterThan(Date.parse(closed.updatedAt));
+    const write = vi.spyOn(repository, "updateTask");
+    expect(await service.transitionTask(task.id, { action: "MARK_SEEN" }, technical)).toEqual(seen);
+    expect(write).not.toHaveBeenCalled();
+  });
+
   it("lets an Executive Manager administratively close a BLOCKED task", async () => {
     const { audit, outbox, service } = createService();
     const { request, task } = await createBlockedTask(service, "admin-close-executive");
@@ -1038,12 +1216,13 @@ describe("WorkRequestsService", () => {
     await expect(service.adminCloseTask(task.id, input, departmentManager)).rejects.toThrow();
   });
 
-  it("requires a BLOCKED task and a non-empty closure reason", async () => {
+  it("rejects an ACKNOWLEDGED task and requires a non-empty closure reason", async () => {
     const { service } = createService();
     const { task: assigned } = await createAssignedTask(service, "admin-close-state");
+    await service.transitionTask(assigned.id, { action: "ACKNOWLEDGE" }, technical);
 
     await expect(
-      service.adminCloseTask(assigned.id, { closureReason: "Nu este blocat." }, executive),
+      service.adminCloseTask(assigned.id, { closureReason: "Task deja preluat." }, executive),
     ).rejects.toThrow();
 
     const { service: blockedService } = createService();

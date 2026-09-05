@@ -18,6 +18,7 @@ export class TaskReassignmentConflictError extends Error {}
 export class TaskReassignmentAssigneeError extends Error {}
 export class TaskResumePlanLockedError extends Error {}
 export class TaskAdminClosureConflictError extends Error {}
+export class TaskStateConflictError extends Error {}
 export class TaskResumeConflictError extends Error {}
 export class TaskResumePlanConflictError extends Error {}
 export class TaskResumePlanDeadlineError extends Error {}
@@ -102,12 +103,32 @@ interface PayloadRow<T> {
   payload: T;
 }
 
+type TaskDisplayMetadata = Pick<
+  TaskDto,
+  "locationCode" | "locationName" | "responsibleDivisionCode" | "responsibleDivisionName"
+>;
+type TaskPayload = Omit<
+  TaskDto,
+  "blockedReviewAt" | "dueAt" | "responsibleDivisionId" | keyof TaskDisplayMetadata
+>;
+
+// A scalar LEFT JOIN projection also works in RETURNING and keeps FOR UPDATE
+// locking the Task only. Missing/inactive catalog rows must never hide a Task.
+const taskDisplayProjection = `(SELECT jsonb_build_object(
+  'locationCode', location.code, 'locationName', location.name,
+  'responsibleDivisionCode', division.code, 'responsibleDivisionName', division.name)
+  FROM (VALUES (1)) AS display_root(value)
+  LEFT JOIN locations location ON location.id = tasks.location_id
+  LEFT JOIN divisions division ON division.id = tasks.responsible_division_id
+) AS display_metadata`;
+
 interface TaskRow {
   assignee_id: string;
   blocked_review_at: Date | string | null;
   due_at: string | null;
   location_id: string;
-  payload: Omit<TaskDto, "blockedReviewAt" | "dueAt" | "responsibleDivisionId">;
+  payload: TaskPayload;
+  display_metadata?: TaskDisplayMetadata;
   responsible_division_id: string | null;
   source_request_id: string;
 }
@@ -117,7 +138,13 @@ function taskFromRow(row: TaskRow): TaskDto {
     ...row.payload,
     assigneeId: row.assignee_id ?? row.payload.assigneeId,
     locationId: row.location_id ?? row.payload.locationId,
+    locationCode: row.display_metadata?.locationCode ?? null,
+    locationName: row.display_metadata?.locationName ?? null,
     responsibleDivisionId: row.responsible_division_id ?? null,
+    responsibleDivisionCode: row.responsible_division_id
+      ? row.display_metadata?.responsibleDivisionCode ?? null : null,
+    responsibleDivisionName: row.responsible_division_id
+      ? row.display_metadata?.responsibleDivisionName ?? null : null,
     sourceRequestId: row.source_request_id ?? row.payload.sourceRequestId,
     blockedReviewAt: row.blocked_review_at
       ? new Date(row.blocked_review_at).toISOString()
@@ -126,13 +153,15 @@ function taskFromRow(row: TaskRow): TaskDto {
   return row.due_at ? { ...task, dueAt: new Date(row.due_at).toISOString() } : task;
 }
 
-function taskPayload(
-  task: TaskDto,
-): Omit<TaskDto, "blockedReviewAt" | "dueAt" | "responsibleDivisionId"> {
+function taskPayload(task: TaskDto): TaskPayload {
   const {
     blockedReviewAt: _blockedReviewAt,
     dueAt: _dueAt,
     responsibleDivisionId: _responsibleDivisionId,
+    locationCode: _locationCode,
+    locationName: _locationName,
+    responsibleDivisionCode: _responsibleDivisionCode,
+    responsibleDivisionName: _responsibleDivisionName,
     ...payload
   } = task;
   return payload;
@@ -400,7 +429,7 @@ export class WorkRequestsRepository {
       const executor = transaction ?? this.database;
       const result = await executor.query<TaskRow>(
         `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
-                responsible_division_id, source_request_id
+                responsible_division_id, source_request_id, ${taskDisplayProjection}
          FROM tasks WHERE id = $1${forUpdate ? " FOR UPDATE" : ""}`,
         [id],
       );
@@ -457,7 +486,7 @@ export class WorkRequestsRepository {
          SET responsible_division_id = $2
          WHERE id = $1
          RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                   responsible_division_id, source_request_id`,
+                   responsible_division_id, source_request_id, ${taskDisplayProjection}`,
         [taskId, responsibleDivisionId],
       );
       return result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
@@ -474,7 +503,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
         `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
-                responsible_division_id, source_request_id
+                responsible_division_id, source_request_id, ${taskDisplayProjection}
          FROM tasks ORDER BY created_at DESC`,
       );
       return result.rows.map(taskFromRow);
@@ -490,7 +519,7 @@ export class WorkRequestsRepository {
             due_at, blocked_review_at, payload, created_at, updated_at)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
          RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                   responsible_division_id, source_request_id`,
+                   responsible_division_id, source_request_id, ${taskDisplayProjection}`,
         [
           task.id,
           task.sourceRequestId,
@@ -510,25 +539,39 @@ export class WorkRequestsRepository {
     return structuredClone(task);
   }
 
-  async updateTask(task: TaskDto): Promise<TaskDto> {
+  // Lifecycle callers supply the source snapshot; the unguarded form remains
+  // available for existing fixture/setup callers, not stale lifecycle writes.
+  async updateTask(
+    task: TaskDto,
+    expected?: Pick<TaskDto, "updatedAt" | "status">,
+  ): Promise<TaskDto> {
     if (this.database?.enabled) {
       const result = await this.database.query<TaskRow>(
         `UPDATE tasks
          SET payload = $2::jsonb, due_at = $3, blocked_review_at = $4, updated_at = $5
-         WHERE id = $1
+         WHERE id = $1${expected ? " AND updated_at = $6 AND payload->>'status' = $7" : ""}
          RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                   responsible_division_id, source_request_id`,
+                   responsible_division_id, source_request_id, ${taskDisplayProjection}`,
         [
           task.id,
           JSON.stringify(taskPayload(task)),
           task.dueAt ?? null,
           task.blockedReviewAt,
           task.updatedAt,
+          ...(expected ? [expected.updatedAt, expected.status] : []),
         ],
       );
       const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
+      if (!saved && expected) throw new TaskStateConflictError();
       if (!saved) throw new Error(`Taskul ${task.id} nu exista in PostgreSQL.`);
       return saved;
+    }
+    if (expected) {
+      const current = this.tasks.get(task.id);
+      if (!current || !sameInstant(current.updatedAt, expected.updatedAt) ||
+        current.status !== expected.status) {
+        throw new TaskStateConflictError();
+      }
     }
     this.tasks.set(task.id, structuredClone(task));
     return structuredClone(task);
@@ -597,7 +640,7 @@ export class WorkRequestsRepository {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
           `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
-                  responsible_division_id, source_request_id
+                  responsible_division_id, source_request_id, ${taskDisplayProjection}
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -631,7 +674,7 @@ export class WorkRequestsRepository {
            SET payload = $2::jsonb, blocked_review_at = $3, updated_at = $4
            WHERE id = $1 AND updated_at = $5
            RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                     responsible_division_id, source_request_id`,
+                     responsible_division_id, source_request_id, ${taskDisplayProjection}`,
           [
             current.id,
             JSON.stringify(taskPayload(result.task)),
@@ -754,7 +797,7 @@ export class WorkRequestsRepository {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
           `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
-                  responsible_division_id, source_request_id
+                  responsible_division_id, source_request_id, ${taskDisplayProjection}
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -786,7 +829,7 @@ export class WorkRequestsRepository {
              AND payload->>'blockedAt' = $6
              AND blocked_review_at IS NOT DISTINCT FROM $7::timestamptz
            RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                     responsible_division_id, source_request_id`,
+                     responsible_division_id, source_request_id, ${taskDisplayProjection}`,
           [current.id, JSON.stringify(taskPayload(result.task)), result.task.blockedReviewAt,
             updatedAt, input.expectedTaskUpdatedAt, current.blockedAt,
             input.expectedBlockedReviewAt],
@@ -848,7 +891,7 @@ export class WorkRequestsRepository {
              AND payload->>'status' = 'BLOCKED'
              AND $3::timestamptz > now()
            RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                     responsible_division_id, source_request_id`,
+                     responsible_division_id, source_request_id, ${taskDisplayProjection}`,
           [
             input.task.id,
             JSON.stringify(taskPayload(input.task)),
@@ -944,7 +987,7 @@ export class WorkRequestsRepository {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
           `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
-                  responsible_division_id, source_request_id
+                  responsible_division_id, source_request_id, ${taskDisplayProjection}
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -1016,7 +1059,7 @@ export class WorkRequestsRepository {
         ).toISOString();
         const resultingTaskUpdatedAt =
           assigneeChanged || dueAtChanged ? decidedAt : current.updatedAt;
-        const resultingTask = assigneeChanged
+        let resultingTask = assigneeChanged
           ? reassignedTask(
               current,
               input.assigneeId,
@@ -1054,7 +1097,7 @@ export class WorkRequestsRepository {
                AND due_at = $8
                AND payload->>'status' = 'IN_PROGRESS'
              RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                       responsible_division_id, source_request_id`,
+                       responsible_division_id, source_request_id, ${taskDisplayProjection}`,
             [
               current.id,
               resultingTask.assigneeId,
@@ -1067,6 +1110,15 @@ export class WorkRequestsRepository {
             ],
           );
           if (!updateResult.rows[0]) throw new TaskResumePlanConflictError();
+          // Return the same canonical display projection as other Task mutations.
+          const display = updateResult.rows[0].display_metadata;
+          resultingTask = {
+            ...resultingTask,
+            locationCode: display?.locationCode ?? null,
+            locationName: display?.locationName ?? null,
+            responsibleDivisionCode: display?.responsibleDivisionCode ?? null,
+            responsibleDivisionName: display?.responsibleDivisionName ?? null,
+          };
         }
 
         if (updatedRequest) {
@@ -1382,7 +1434,7 @@ export class WorkRequestsRepository {
       return this.database.transaction(async (transaction) => {
         const currentResult = await transaction.query<TaskRow>(
           `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
-                  responsible_division_id, source_request_id
+                  responsible_division_id, source_request_id, ${taskDisplayProjection}
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
@@ -1444,7 +1496,7 @@ export class WorkRequestsRepository {
                blocked_review_at = NULL, updated_at = $5
            WHERE id = $1 AND updated_at = $6
            RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                     responsible_division_id, source_request_id`,
+                     responsible_division_id, source_request_id, ${taskDisplayProjection}`,
           [
             reassigned.id,
             reassigned.assigneeId,
@@ -1540,12 +1592,12 @@ export class WorkRequestsRepository {
       return this.database.transaction(async (transaction) => {
         const taskResult = await transaction.query<TaskRow>(
           `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
-                  responsible_division_id, source_request_id
+                  responsible_division_id, source_request_id, ${taskDisplayProjection}
            FROM tasks WHERE id = $1 FOR UPDATE`,
           [input.taskId],
         );
         const current = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
-        if (current?.status !== "BLOCKED" ||
+        if (!current || !["ASSIGNED", "BLOCKED"].includes(current.status) ||
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt)) {
           throw new TaskAdminClosureConflictError();
         }
@@ -1581,9 +1633,9 @@ export class WorkRequestsRepository {
         };
         const update = await transaction.query<TaskRow>(
           `UPDATE tasks SET payload = $2::jsonb, blocked_review_at = NULL, updated_at = $3
-           WHERE id = $1 AND updated_at = $4 AND payload->>'status' = 'BLOCKED'
+           WHERE id = $1 AND updated_at = $4 AND payload->>'status' IN ('ASSIGNED', 'BLOCKED')
            RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                     responsible_division_id, source_request_id`,
+                     responsible_division_id, source_request_id, ${taskDisplayProjection}`,
           [current.id, JSON.stringify(taskPayload(closed)), closedAt, input.expectedTaskUpdatedAt],
         );
         if (!update.rows[0]) throw new TaskAdminClosureConflictError();
@@ -1648,7 +1700,8 @@ export class WorkRequestsRepository {
       });
     }
     const current = this.tasks.get(input.taskId);
-    if (!current || current.updatedAt !== input.expectedTaskUpdatedAt || current.status !== "BLOCKED") {
+    if (!current || current.updatedAt !== input.expectedTaskUpdatedAt ||
+      !["ASSIGNED", "BLOCKED"].includes(current.status)) {
       throw new TaskAdminClosureConflictError();
     }
     const closedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
@@ -1668,7 +1721,7 @@ export class WorkRequestsRepository {
            AND payload->>'status' = 'RESOLVED'
            AND payload->>'managerDecision' IS NULL
          RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
-                   responsible_division_id, source_request_id`,
+                   responsible_division_id, source_request_id, ${taskDisplayProjection}`,
         [task.id, JSON.stringify(taskPayload(task)), task.dueAt ?? null, task.updatedAt],
       );
       const saved = result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
