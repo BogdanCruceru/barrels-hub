@@ -35,6 +35,7 @@ interface DatabaseV11Internals {
   runSchemaMigrationV12(): Promise<void>;
   runSchemaMigrationV13(): Promise<void>;
   runSchemaMigrationV14(): Promise<void>;
+  runSchemaMigrationV15(): Promise<void>;
 }
 
 interface FamilyInput {
@@ -93,10 +94,12 @@ async function initializeAtV10(database: DatabaseService): Promise<void> {
   const originalV12 = service.runSchemaMigrationV12.bind(database);
   const originalV13 = service.runSchemaMigrationV13.bind(database);
   const originalV14 = service.runSchemaMigrationV14.bind(database);
+  const originalV15 = service.runSchemaMigrationV15.bind(database);
   service.runSchemaMigrationV11 = async () => undefined;
   service.runSchemaMigrationV12 = async () => undefined;
   service.runSchemaMigrationV13 = async () => undefined;
   service.runSchemaMigrationV14 = async () => undefined;
+  service.runSchemaMigrationV15 = async () => undefined;
   try {
     await database.onModuleInit();
   } finally {
@@ -104,6 +107,7 @@ async function initializeAtV10(database: DatabaseService): Promise<void> {
     service.runSchemaMigrationV12 = originalV12;
     service.runSchemaMigrationV13 = originalV13;
     service.runSchemaMigrationV14 = originalV14;
+    service.runSchemaMigrationV15 = originalV15;
   }
 }
 
@@ -329,7 +333,7 @@ describe("DatabaseService schema v11 session foundation", () => {
         "SELECT version FROM schema_migrations ORDER BY version",
       );
       expect(ledger.rows.map((row) => row.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
       ]);
       const counts = await database.query<{ families: string | number; tokens: string | number }>(
         `SELECT (SELECT count(*) FROM auth_session_families) AS families,
@@ -829,7 +833,7 @@ describe.skipIf(!postgresTestTarget.allowed)("PostgreSQL v11 migration proof", (
         "SELECT version FROM schema_migrations ORDER BY version",
       );
       expect(ledger.rows.map((row) => row.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
       ]);
       const marker = await first.query<{ count: string | number }>(
         "SELECT count(*) AS count FROM schema_migrations WHERE version = 11",
