@@ -47,6 +47,7 @@ function normalizedFilters(query: TaskReportFilterQuery): TaskReportNormalizedFi
     from: query.from ?? null,
     locationIds: query.locationIds ?? [],
     overdue: query.overdue,
+    responsibleDivisionId: query.responsibleDivisionId ?? null,
     statuses: query.statuses ?? [],
     to: query.to ?? null,
   };
@@ -131,12 +132,22 @@ export class ReportingService {
     ]);
     const codesFor = (ids: readonly string[]): string[] =>
       ids.map((id) => locationCodes.get(id) ?? id);
+    let responsibleDivisionLabel = "Toate";
+    if (filters.responsibleDivisionId === "UNASSIGNED") {
+      responsibleDivisionLabel = "Neatribuită";
+    } else if (filters.responsibleDivisionId) {
+      const division = await this.repository.findDivisionLabelById(filters.responsibleDivisionId);
+      responsibleDivisionLabel = division
+        ? `${division.code} — ${division.name}`
+        : filters.responsibleDivisionId;
+    }
     const metadata: TaskReportWorkbookMetadata = {
       authorizedLocationCodes: codesFor(authorizedLocationIds),
       effectiveLocationCodes: codesFor(effectiveLocationIds),
       filters,
       generatedAt,
       requestedLocationCodes: codesFor(filters.locationIds),
+      responsibleDivisionLabel,
       rowCount: result.total,
       timezone: TASK_REPORT_TIMEZONE,
     };

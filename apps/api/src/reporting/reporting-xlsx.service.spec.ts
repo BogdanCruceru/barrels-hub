@@ -20,6 +20,7 @@ const filters: TaskReportNormalizedFilters = {
   from: null,
   locationIds: [],
   overdue: "ALL",
+  responsibleDivisionId: null,
   statuses: [],
   to: null,
 };
@@ -30,6 +31,7 @@ const metadata: TaskReportWorkbookMetadata = {
   filters,
   generatedAt: "2026-09-03T10:00:00.000Z",
   requestedLocationCodes: [],
+  responsibleDivisionLabel: "Toate",
   rowCount: 1,
   timezone: "Europe/Bucharest",
 };
@@ -56,6 +58,9 @@ const row: TaskReportRowDto = {
   reopenReason: null,
   resolutionNotes: null,
   resolvedAt: null,
+  responsibleDivisionId: null,
+  responsibleDivisionCode: null,
+  responsibleDivisionName: null,
   seenAt: "2026-09-03T08:00:30.000Z",
   sourceRequestCode: "REQ-1",
   sourceRequestId: "20000000-0000-4000-8000-000000000001",
@@ -86,6 +91,14 @@ describe("ReportingXlsxService", () => {
     expect(sheets.map((sheet) => sheet.sheet)).toEqual(TASK_REPORT_SHEET_NAMES);
     expect(sheets).toHaveLength(2);
     expect(sheets[0]?.data[0]?.map(value)).toEqual(TASK_REPORT_HEADERS);
+    expect(sheets[0]?.data[0]?.map(value)).toEqual([
+      "Cod task", "Cerere sursă", "Locație", "Divizie responsabilă", "Titlu", "Descriere",
+      "Status", "Executant", "Data creare", "Termen", "Întârziat", "Văzut la", "Preluat la",
+      "Început la", "Blocat", "Blocat la", "Motiv blocaj", "Reverificare blocaj", "Rezolvat la",
+      "Note rezolvare", "Verificat la", "Decizie manager", "Închis administrativ la",
+      "Motiv închidere", "Redeschis la", "Motiv redeschidere",
+    ]);
+    expect(sheets[0]?.data[1]).toHaveLength(26);
     expect(sheets[0]?.data).toHaveLength(2);
     expect(sheets[1]?.data.length).toBeGreaterThan(2);
   });
@@ -103,9 +116,9 @@ describe("ReportingXlsxService", () => {
   it("preserves diacritics while cleaning controls, normalizing line breaks, and neutralizing formulas", () => {
     const sheets = buildTaskReportWorkbookSheets([row], metadata);
     const dataRow = sheets[0]?.data[1] ?? [];
-    expect(value(dataRow[3])).toBe("'=SUM(A1:A2)");
-    expect(value(dataRow[4])).toBe("Întreținere\ncentrală");
-    expect(value(dataRow[6])).toBe("'+Executant");
+    expect(value(dataRow[4])).toBe("'=SUM(A1:A2)");
+    expect(value(dataRow[5])).toBe("Întreținere\ncentrală");
+    expect(value(dataRow[7])).toBe("'+Executant");
 
     expect(safeSpreadsheetText("  @command")).toBe("'  @command");
     expect(safeSpreadsheetText("-10")).toBe("'-10");
@@ -119,6 +132,59 @@ describe("ReportingXlsxService", () => {
     expect(safeSpreadsheetText(`=${"x".repeat(XLSX_MAX_CELL_CHARACTERS)}`)).toHaveLength(
       XLSX_MAX_CELL_CHARACTERS,
     );
+  });
+
+  it.each([
+    ["specific", "40000000-0000-4000-8000-000000000001", "TECHNICAL", "Întreținere / Tehnic", "TECHNICAL — Întreținere / Tehnic"],
+    ["inactive", "40000000-0000-4000-8000-000000000002", "FINANCE", "Contabilitate / Financiar", "FINANCE — Contabilitate / Financiar"],
+    ["unassigned", null, null, null, "Neatribuită"],
+    ["missing metadata", "40000000-0000-4000-8000-000000000003", null, null, "40000000-0000-4000-8000-000000000003"],
+  ])("renders %s Division in the report cell without invented names", (_name, id, code, name, expected) => {
+    const sheets = buildTaskReportWorkbookSheets([{
+      ...row,
+      responsibleDivisionId: id,
+      responsibleDivisionCode: code,
+      responsibleDivisionName: name,
+    }], metadata);
+    expect(sheets[0]?.data[1]?.[3]).toEqual({ type: String, value: expected });
+  });
+
+  it.each([
+    [null, "Toate"],
+    ["40000000-0000-4000-8000-000000000001", "TECHNICAL — Întreținere / Tehnic"],
+    ["UNASSIGNED", "Neatribuită"],
+    ["40000000-0000-4000-8000-000000000003", "40000000-0000-4000-8000-000000000003"],
+  ])("renders the Division filter %s in Filtre with no report rows", (responsibleDivisionId, label) => {
+    const sheets = buildTaskReportWorkbookSheets([], {
+      ...metadata,
+      filters: { ...filters, responsibleDivisionId },
+      responsibleDivisionLabel: label!,
+      rowCount: 0,
+    });
+    expect(sheets[0]?.data).toHaveLength(1);
+    const filterRow = sheets[1]?.data.find((cells) => value(cells[0]) === "Divizie responsabilă");
+    expect(filterRow?.[1]).toEqual({ type: String, value: label });
+  });
+
+  it("sanitizes new Division report and filter cells including formulas, controls and long text", () => {
+    const code = "  =TECHNICAL";
+    const name = `Întreținere\u0000\u0007\u007f\r\n${"x".repeat(XLSX_MAX_CELL_CHARACTERS)}`;
+    const label = `${code} — ${name}`;
+    const sheets = buildTaskReportWorkbookSheets([{
+      ...row,
+      responsibleDivisionId: "40000000-0000-4000-8000-000000000001",
+      responsibleDivisionCode: code,
+      responsibleDivisionName: name,
+    }], { ...metadata, responsibleDivisionLabel: label });
+    const reportCell = sheets[0]?.data[1]?.[3];
+    const filterCell = sheets[1]?.data.find((cells) => value(cells[0]) === "Divizie responsabilă")?.[1];
+    for (const cell of [reportCell, filterCell]) {
+      expect(cell?.type).toBe(String);
+      expect(cell?.value).toBe(safeSpreadsheetText(label));
+      expect(cell?.value.startsWith("'  =TECHNICAL — Întreținere\n")).toBe(true);
+      expect(cell?.value).not.toMatch(/[\u0000\u0007\u007f\r]/u);
+      expect(cell?.value).toHaveLength(XLSX_MAX_CELL_CHARACTERS);
+    }
   });
 
   it.each([

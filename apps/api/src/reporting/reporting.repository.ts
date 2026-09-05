@@ -82,6 +82,9 @@ interface TaskReportDatabaseRow extends QueryResultRow {
   reopen_reason: string | null;
   resolution_notes: string | null;
   resolved_at: string | null;
+  responsible_division_id: string | null;
+  responsible_division_code: string | null;
+  responsible_division_name: string | null;
   seen_at: string | null;
   source_request_code: string | null;
   source_request_id: string;
@@ -103,6 +106,12 @@ interface AssigneeOptionRow extends QueryResultRow {
 interface LocationCodeRow extends QueryResultRow {
   code: string;
   id: string;
+}
+
+interface DivisionLabelRow extends QueryResultRow {
+  id: string;
+  code: string;
+  name: string;
 }
 
 export interface TaskReportRepositoryQuery {
@@ -155,6 +164,11 @@ function buildWhere(query: TaskReportRepositoryQuery): BuiltWhere {
   }
   if (filters.assigneeId) {
     predicates.push(`tasks.assignee_id = ${add(filters.assigneeId)}::uuid`);
+  }
+  if (filters.responsibleDivisionId === "UNASSIGNED") {
+    predicates.push("tasks.responsible_division_id IS NULL");
+  } else if (filters.responsibleDivisionId) {
+    predicates.push(`tasks.responsible_division_id = ${add(filters.responsibleDivisionId)}::uuid`);
   }
   if (filters.codePrefix) {
     const parameter = add(escapeLikePrefix(filters.codePrefix));
@@ -217,6 +231,9 @@ function taskReportRow(row: TaskReportDatabaseRow): TaskReportRowDto {
     reopenReason: row.reopen_reason,
     resolutionNotes: row.resolution_notes,
     resolvedAt: nullablePayloadIso(row.resolved_at),
+    responsibleDivisionId: row.responsible_division_id,
+    responsibleDivisionCode: row.responsible_division_code,
+    responsibleDivisionName: row.responsible_division_name,
     seenAt: nullablePayloadIso(row.seen_at),
     sourceRequestCode: row.source_request_code ?? "",
     sourceRequestId: row.source_request_id,
@@ -256,6 +273,9 @@ export class ReportingRepository {
            tasks.location_id,
            locations.code AS location_code,
            locations.name AS location_name,
+           tasks.responsible_division_id,
+           divisions.code AS responsible_division_code,
+           divisions.name AS responsible_division_name,
            tasks.payload->>'code' AS task_code,
            tasks.payload->>'sourceRequestCode' AS source_request_code,
            tasks.payload->>'title' AS title,
@@ -283,6 +303,7 @@ export class ReportingRepository {
            tasks.payload->>'reopenReason' AS reopen_reason
          FROM tasks
          LEFT JOIN locations ON locations.id = tasks.location_id
+         LEFT JOIN divisions ON divisions.id = tasks.responsible_division_id
          WHERE ${where.sql}
          ORDER BY tasks.created_at DESC, tasks.id DESC
          ${paginationSql}`,
@@ -321,6 +342,15 @@ export class ReportingRepository {
       [[...effectiveLocationIds]],
     );
     return result.rows.map((row) => ({ active: row.active, id: row.id, name: row.name }));
+  }
+
+  async findDivisionLabelById(id: string): Promise<{ id: string; code: string; name: string } | null> {
+    const result = await this.database.query<DivisionLabelRow>(
+      `SELECT id, code, name FROM divisions WHERE id = $1::uuid`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row ? { id: row.id, code: row.code, name: row.name } : null;
   }
 
   async listLocationCodes(locationIds: readonly string[]): Promise<Map<string, string>> {

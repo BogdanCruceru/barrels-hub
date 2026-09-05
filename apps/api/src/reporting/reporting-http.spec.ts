@@ -27,6 +27,7 @@ const filters: TaskReportNormalizedFilters = {
   from: null,
   locationIds: [],
   overdue: "ALL",
+  responsibleDivisionId: null,
   statuses: [],
   to: null,
 };
@@ -37,6 +38,7 @@ const metadata: TaskReportWorkbookMetadata = {
   filters,
   generatedAt: "2026-09-03T10:00:00.000Z",
   requestedLocationCodes: [],
+  responsibleDivisionLabel: "Toate",
   rowCount: 0,
   timezone: "Europe/Bucharest",
 };

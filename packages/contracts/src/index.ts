@@ -324,6 +324,7 @@ const taskReportFilterFields = {
   from: taskReportDateSchema.optional(),
   locationIds: commaSeparatedLocationIdsSchema.optional(),
   overdue: z.enum(taskReportOverdueFilters).default("ALL"),
+  responsibleDivisionId: z.union([z.string().uuid(), z.literal("UNASSIGNED")]).optional(),
   statuses: commaSeparatedTaskStatusesSchema.optional(),
   to: taskReportDateSchema.optional(),
 };
@@ -673,6 +674,8 @@ export interface TaskReportNormalizedFilters {
   from: string | null;
   locationIds: string[];
   overdue: TaskReportOverdueFilter;
+  /** UUID, UNASSIGNED, or null for all Divisions (including unassigned Tasks). */
+  responsibleDivisionId: string | null;
   statuses: TaskStatus[];
   to: string | null;
 }
@@ -699,6 +702,9 @@ export interface TaskReportRowDto {
   reopenReason: string | null;
   resolutionNotes: string | null;
   resolvedAt: string | null;
+  readonly responsibleDivisionId: string | null;
+  readonly responsibleDivisionCode: string | null;
+  readonly responsibleDivisionName: string | null;
   seenAt: string | null;
   sourceRequestCode: string;
   sourceRequestId: string;
