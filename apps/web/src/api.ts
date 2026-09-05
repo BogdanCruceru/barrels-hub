@@ -3,6 +3,7 @@ import type {
   AdminCreateLocationDivisionInput,
   AdminCreateLocationInput,
   AdminCreateUserInput,
+  AdminCreateUserManagementScopeInput,
   AdminCreateUserMembershipInput,
   AdminDivisionDto,
   AdminLocationDto,
@@ -13,6 +14,7 @@ import type {
   AdminUpdateLocationInput,
   AdminUpdateUserInput,
   AdminUserDto,
+  AdminUserManagementScopeDto,
   AdminUserMembershipDto,
   AssignmentDecisionInput,
   AttachmentDto,
@@ -279,6 +281,49 @@ export function deactivateAdminUserMembership(
 
 export function listAdminLocations(token: string): Promise<AdminLocationDto[]> {
   return request<AdminLocationDto[]>("/admin/locations", authorized(token));
+}
+
+export function listAdminUserManagementScopes(
+  token: string,
+  userId: string,
+): Promise<AdminUserManagementScopeDto[]> {
+  return request<AdminUserManagementScopeDto[]>(
+    `/admin/users/${userId}/management-scopes`,
+    authorized(token),
+  );
+}
+
+export function createAdminUserManagementScope(
+  token: string,
+  userId: string,
+  input: AdminCreateUserManagementScopeInput,
+): Promise<AdminUserManagementScopeDto> {
+  return request<AdminUserManagementScopeDto>(
+    `/admin/users/${userId}/management-scopes`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function activateAdminUserManagementScope(
+  token: string,
+  userId: string,
+  scopeId: string,
+): Promise<AdminUserManagementScopeDto> {
+  return request<AdminUserManagementScopeDto>(
+    `/admin/users/${userId}/management-scopes/${scopeId}/activate`,
+    authorized(token, { method: "POST" }),
+  );
+}
+
+export function deactivateAdminUserManagementScope(
+  token: string,
+  userId: string,
+  scopeId: string,
+): Promise<AdminUserManagementScopeDto> {
+  return request<AdminUserManagementScopeDto>(
+    `/admin/users/${userId}/management-scopes/${scopeId}/deactivate`,
+    authorized(token, { method: "POST" }),
+  );
 }
 
 export function createAdminLocation(

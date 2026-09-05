@@ -1419,6 +1419,58 @@ textarea:focus {
 .membership-load-error {
   justify-items: start;
 }
+.management-scopes-section {
+  display: grid;
+  min-width: 0;
+  gap: 14px;
+  border: 1px solid #99b3a3;
+  border-radius: 18px;
+  padding: 16px;
+  background: #f3f8f4;
+}
+.management-scopes-section h3 {
+  margin: 0 0 6px;
+}
+.management-scopes-section .fieldset-help {
+  margin: 0;
+}
+.management-scope-list,
+.management-scope-fields,
+.management-scope-details {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+.management-scope-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-width: 0;
+  border: 1px solid #cedbd1;
+  border-radius: 14px;
+  padding: 14px;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.management-scope-details .user-status {
+  width: fit-content;
+}
+.management-scope-details small {
+  color: #657069;
+}
+.management-scope-fields select {
+  min-width: 0;
+  width: 100%;
+}
+.management-scope-create > button {
+  margin-top: 14px;
+}
+.management-scopes-section button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
 .admin-user-list {
   display: grid;
   gap: 12px;
@@ -1827,6 +1879,9 @@ textarea:focus {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
   .membership-location-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .management-scope-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .access-summary {

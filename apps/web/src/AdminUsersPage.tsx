@@ -25,6 +25,7 @@ import {
   listLocations,
   updateAdminUser,
 } from "./api";
+import { AdminUserManagementScopes } from "./AdminUserManagementScopes";
 import { useAuth } from "./auth";
 
 const roleLabels: Record<RoleCode, string> = {
@@ -874,6 +875,21 @@ export function AdminUsersPage(): React.JSX.Element {
           {membershipActionError ? <p className="error">{membershipActionError}</p> : null}
           {membershipActionSuccess ? <p className="success">{membershipActionSuccess}</p> : null}
         </section>
+      ) : null}
+
+      {editing && auth.token ? (
+        <AdminUserManagementScopes
+          key={`${editing.id}:${editorRevision.current}:${auth.token}`}
+          token={auth.token}
+          user={editing}
+          contextDirty={
+            form.active !== editing.active ||
+            [...form.roles].sort().join() !== [...editing.roles].sort().join() ||
+            [...form.locationIds].sort().join() !== [...editing.locationIds].sort().join()
+          }
+          userPending={pending}
+          refreshUser={() => refreshEditingUser(editing.id, editorRevision.current)}
+        />
       ) : null}
 
       <label className="status-choice">
