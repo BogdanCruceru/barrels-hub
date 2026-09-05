@@ -24,6 +24,7 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  adminCloseTask: vi.fn(),
   decideTaskResumePlan: vi.fn(),
   getAttachmentDownload: vi.fn(),
   getTaskResponsibleDivisionOptions: vi.fn(),
@@ -32,6 +33,7 @@ const apiMocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   initiateTaskAttachment: vi.fn(),
   listAssignableUsers: vi.fn(),
+  listAssignmentEligibleAssignees: vi.fn(),
   listTaskAttachments: vi.fn(),
   listTaskBlockageHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
@@ -44,6 +46,7 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  adminCloseTask: apiMocks.adminCloseTask,
   decideTaskResumePlan: apiMocks.decideTaskResumePlan,
   getAttachmentDownload: apiMocks.getAttachmentDownload,
   getTaskResponsibleDivisionOptions: apiMocks.getTaskResponsibleDivisionOptions,
@@ -52,6 +55,7 @@ vi.mock("./api", async (importOriginal) => ({
   getMe: apiMocks.getMe,
   initiateTaskAttachment: apiMocks.initiateTaskAttachment,
   listAssignableUsers: apiMocks.listAssignableUsers,
+  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listTaskAttachments: apiMocks.listTaskAttachments,
   listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
@@ -64,6 +68,7 @@ vi.mock("./api", async (importOriginal) => ({
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const taskId = "0fe92e90-19c9-4117-a386-eaaae80ecad8";
+const technicalId = "20000000-0000-4000-8000-000000000003";
 const principal: AuthPrincipal = {
   displayName: "Synthetic Staff",
   locationIds: [locationId],
@@ -80,6 +85,11 @@ const task: TaskDto = {
   dueAt: "2030-08-23T00:00:00.000Z",
   id: taskId,
   locationId,
+  locationCode: "BP",
+  locationName: "Barrels Pub",
+  responsibleDivisionId: technicalId,
+  responsibleDivisionCode: "TECHNICAL",
+  responsibleDivisionName: "Întreținere / Tehnic",
   seenAt: "2026-08-23T00:00:00.000Z",
   sourceRequestCode: "BR-TEST-001",
   sourceRequestId: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
@@ -200,6 +210,8 @@ describe("TasksPage mounted attachment integration", () => {
     );
     apiMocks.getTaskResumePlan.mockResolvedValue({ canDecide: false, state: "NONE" });
     apiMocks.listAssignableUsers.mockResolvedValue([]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([]);
+    apiMocks.adminCloseTask.mockResolvedValue({ ...task, status: "ADMIN_CLOSED" });
     apiMocks.listTaskAttachments.mockResolvedValue([]);
     apiMocks.listTasks.mockResolvedValue([task]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
@@ -271,6 +283,261 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
     return taskCard(mounted.container, currentTaskId);
   }
+
+  it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "STAFF"] as const)(
+    "shows canonical Task context independently of %s classification permission",
+    async (role) => {
+      const currentTask = { ...task, locationCode: "RN", locationName: "Restaurant Nava" };
+      const mounted = await mountTasks({ ...principal, roles: [role] }, [currentTask]);
+      const card = await openMountedTask(mounted);
+      const context = card.querySelector(".task-context");
+      expect(Array.from(context!.querySelectorAll("dt"), (element) => element.textContent)).toEqual([
+        "Locație", "Divizie responsabilă", "Responsabil", "Termen",
+      ]);
+      expect(context?.textContent).toContain("RN — Restaurant Nava");
+      expect(context?.textContent).toContain("TECHNICAL — Întreținere / Tehnic");
+      expect(context?.querySelector("button, select")).toBeNull();
+      expect(Boolean(card.querySelector(".responsible-division-panel"))).toBe(role === "EXECUTIVE_MANAGER");
+      if (role !== "EXECUTIVE_MANAGER") {
+        expect(apiMocks.getTaskResponsibleDivisionOptions).not.toHaveBeenCalled();
+      }
+    },
+  );
+
+  it("shows unset Division and a safe Location ID fallback without inventing labels", async () => {
+    const mounted = await mountTasks(principal, [{
+      ...task, locationCode: null, locationName: null, responsibleDivisionId: null,
+      responsibleDivisionCode: null, responsibleDivisionName: null,
+    }]);
+    const card = await openMountedTask(mounted);
+    expect(card.querySelector(".task-context")?.textContent).toContain(locationId);
+    expect(card.querySelector(".task-context")?.textContent).toContain("Nesetată");
+    expect(card.querySelector(".task-context")?.textContent).not.toContain("Barrels Pub");
+    expect(apiMocks.getTaskResponsibleDivisionOptions).not.toHaveBeenCalled();
+  });
+
+  it("uses only exact Location + Division eligibility and permits returned manager/self choices", async () => {
+    const manager: AuthPrincipal = { ...principal, roles: ["DIVISION_MANAGER"] };
+    const eligible = [
+      { userId: manager.userId, displayName: "Eligible manager/self" },
+      { userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106", displayName: "Eligible operator" },
+    ] as const;
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue(eligible);
+    apiMocks.listAssignableUsers.mockResolvedValue([
+      { id: "generic-only", displayName: "Generic location user", roles: ["STAFF"], locationIds: [locationId] },
+    ]);
+    apiMocks.reassignTask.mockResolvedValue({ ...task, assigneeName: eligible[0].displayName });
+    const mounted = await mountTasks(manager);
+    const form = actionForm(await openMountedTask(mounted), "Reatribuie taskul");
+    const select = form.querySelector("select")!;
+    expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenCalledWith("test-token", locationId, technicalId);
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+    expect(Array.from(select.options, (option) => option.value)).toEqual(["", ...eligible.map((user) => user.userId)]);
+    expect(form.textContent).not.toContain("Generic location user");
+    expect(form.textContent).not.toContain("Divizie disponibilă");
+    await changeValue(select, manager.userId);
+    await dispatchClick(exactButton(form, "Reatribuie"));
+    await flushReact();
+    expect(apiMocks.reassignTask).toHaveBeenCalledExactlyOnceWith("test-token", taskId, {
+      assigneeId: manager.userId, dueAt: task.dueAt,
+    });
+  });
+
+  it("blocks NULL Division reassignment without eligible or generic traffic", async () => {
+    const mounted = await mountTasks({ ...principal, roles: ["DIVISION_MANAGER"] }, [{
+      ...task, responsibleDivisionId: null,
+    }]);
+    const card = await openMountedTask(mounted);
+    const form = actionForm(card, "Reatribuie taskul");
+    expect(form.textContent).toContain("Setează mai întâi Divizia responsabilă");
+    expect(form.textContent).toContain("utilizator autorizat");
+    expect(form.querySelector("select")?.disabled).toBe(true);
+    expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    await dispatchClick(exactButton(form, "Reatribuie"));
+    expect(apiMocks.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+    expect(apiMocks.reassignTask).not.toHaveBeenCalled();
+    expect(card.querySelector(".responsible-division-panel")).toBeNull();
+  });
+
+  it("shows loading then empty eligibility without falling back", async () => {
+    const response = deferred<[]>();
+    apiMocks.listAssignmentEligibleAssignees.mockReturnValue(response.promise);
+    const mounted = await mountTasks({ ...principal, roles: ["DIVISION_MANAGER"] });
+    const form = actionForm(await openMountedTask(mounted), "Reatribuie taskul");
+    expect(form.textContent).toContain("Se încarcă executanții eligibili");
+    expect(form.querySelector("select")?.disabled).toBe(true);
+    response.resolve([]);
+    await flushReact();
+    expect(form.textContent).toContain("Nu există executanți eligibili pentru această locație și divizie.");
+    expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+  });
+
+  it("shows a safe eligible-list error and retries the exact context without fallback", async () => {
+    const eligible = { userId: principal.userId, displayName: "Eligible retry user" };
+    apiMocks.listAssignmentEligibleAssignees
+      .mockRejectedValueOnce(new Error("SQL private failure"))
+      .mockResolvedValueOnce([eligible]);
+    const mounted = await mountTasks({ ...principal, roles: ["DIVISION_MANAGER"] });
+    const form = actionForm(await openMountedTask(mounted), "Reatribuie taskul");
+    expect(form.querySelector('[role="alert"]')?.textContent).toContain("nu au putut fi încărcați");
+    expect(form.textContent).not.toContain("SQL");
+    expect(form.querySelector("select")?.value).toBe("");
+    expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    await dispatchClick(exactButton(form, "Încearcă din nou"));
+    await flushReact();
+    expect(form.textContent).toContain(eligible.displayName);
+    expect(form.querySelector("select")?.value).toBe("");
+    expect(apiMocks.listAssignmentEligibleAssignees.mock.calls).toEqual([
+      ["test-token", locationId, technicalId], ["test-token", locationId, technicalId],
+    ]);
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+  });
+
+  it("isolates eligibility and selection across Tasks with different Locations", async () => {
+    const secondTask = {
+      ...task, id: "ba7fc747-7a9e-456b-924c-a1d7652fb48c", code: "BT-TEST-002",
+      locationId: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02",
+    };
+    const first = deferred<{ userId: string; displayName: string }[]>();
+    const second = deferred<{ userId: string; displayName: string }[]>();
+    apiMocks.listAssignmentEligibleAssignees
+      .mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
+      .mockResolvedValue([{ userId: principal.userId, displayName: "Current A" }]);
+    const mounted = await mountTasks({
+      ...principal, roles: ["DIVISION_MANAGER"], locationIds: [locationId, secondTask.locationId],
+    }, [task, secondTask]);
+    await openMountedTask(mounted);
+    const secondCard = await openMountedTask(mounted, secondTask.id);
+    const secondForm = actionForm(secondCard, "Reatribuie taskul");
+    second.resolve([{ userId: principal.userId, displayName: "Current B" }]);
+    await flushReact();
+    await changeValue(secondForm.querySelector("select")!, principal.userId);
+    first.resolve([{ userId: "stale-a", displayName: "Stale A" }]);
+    await flushReact();
+    expect(secondForm.textContent).toContain("Current B");
+    expect(secondForm.textContent).not.toContain("Stale A");
+    expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenNthCalledWith(
+      2, "test-token", secondTask.locationId, technicalId,
+    );
+    const firstForm = actionForm(await openMountedTask(mounted), "Reatribuie taskul");
+    expect(firstForm.querySelector("select")?.value).toBe("");
+    expect(firstForm.textContent).not.toContain("Current B");
+    expect(exactButton(firstForm, "Reatribuie").disabled).toBe(true);
+  });
+
+  it.each([
+    ["ASSIGNED", true], ["BLOCKED", true], ["ACKNOWLEDGED", false],
+    ["IN_PROGRESS", false], ["RESOLVED", false], ["ADMIN_CLOSED", false],
+  ] as const)("admin-close visibility for %s is %s", async (status, visible) => {
+    const mounted = await mountTasks({ ...principal, roles: ["EXECUTIVE_MANAGER"] }, [{ ...task, status }]);
+    const card = await openMountedTask(mounted);
+    expect(Boolean(card.querySelector(".admin-close-actions"))).toBe(visible);
+    if (visible) expect(exactButton(card, "Închide administrativ").disabled).toBe(false);
+    expect(apiMocks.adminCloseTask).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["EXECUTIVE_MANAGER", true], ["DIVISION_MANAGER", true], ["LOCATION_MANAGER", false],
+    ["DEPARTMENT_MANAGER", false], ["STAFF", false], ["TECHNICAL", false],
+  ] as const)("preserves %s management authority without membership-based grants", async (role, allowed) => {
+    const mounted = await mountTasks({ ...principal, roles: [role] }, [{ ...task, status: "ASSIGNED" }]);
+    const card = await openMountedTask(mounted);
+    expect(Boolean(card.querySelector(".admin-close-actions"))).toBe(allowed);
+    expect(Boolean(card.querySelector(".task-reassignment-actions"))).toBe(allowed);
+  });
+
+  it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"] as const)(
+    "denies %s management controls outside authorized Locations", async (role) => {
+      const mounted = await mountTasks({ ...principal, roles: [role], locationIds: [] }, [{ ...task, status: "ASSIGNED" }]);
+      const card = await openMountedTask(mounted);
+      expect(card.querySelector(".admin-close-actions, .task-reassignment-actions")).toBeNull();
+      expect(apiMocks.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
+    },
+  );
+
+  it("requires a trimmed 1..2000 character close reason and cancels without submitting", async () => {
+    const mounted = await mountTasks({ ...principal, roles: ["DIVISION_MANAGER"] }, [{ ...task, status: "ASSIGNED" }]);
+    const card = await openMountedTask(mounted);
+    const form = card.querySelector<HTMLElement>(".admin-close-actions")!;
+    expect(form.querySelector("textarea")).toBeNull();
+    await dispatchClick(exactButton(form, "Închide administrativ"));
+    expect(form.textContent).toContain("fără a-l marca drept rezolvat");
+    const reason = form.querySelector("textarea")!;
+    expect(reason.maxLength).toBe(2000);
+    const submit = exactButton(form, "Confirmă închiderea");
+    expect(submit.disabled).toBe(true);
+    for (const invalid of ["   \n ", "x".repeat(2001)]) {
+      await changeValue(reason, invalid);
+      expect(submit.disabled).toBe(true);
+      await dispatchClick(submit);
+    }
+    await changeValue(reason, "x".repeat(2000));
+    expect(submit.disabled).toBe(false);
+    await dispatchClick(exactButton(form, "Anulează"));
+    expect(form.querySelector("textarea")).toBeNull();
+    await dispatchClick(exactButton(form, "Închide administrativ"));
+    expect(form.querySelector("textarea")?.value).toBe("");
+    expect(exactButton(form, "Confirmă închiderea").disabled).toBe(true);
+    expect(apiMocks.adminCloseTask).not.toHaveBeenCalled();
+  });
+
+  it.each(["ASSIGNED", "BLOCKED"] as const)(
+    "submits %s admin-close once and applies the returned terminal Task without RESOLVED semantics", async (status) => {
+      const response = deferred<TaskDto>();
+      apiMocks.adminCloseTask.mockReturnValue(response.promise);
+      const mounted = await mountTasks({ ...principal, roles: ["DIVISION_MANAGER"] }, [{ ...task, status }]);
+      const card = await openMountedTask(mounted);
+      const form = card.querySelector<HTMLElement>(".admin-close-actions")!;
+      await dispatchClick(exactButton(form, "Închide administrativ"));
+      await changeValue(form.querySelector("textarea")!, "  Motiv sintetic  ");
+      const submit = exactButton(form, "Confirmă închiderea");
+      await dispatchClick(submit);
+      expect(submit.disabled).toBe(true);
+      expect(exactButton(form, "Anulează").disabled).toBe(true);
+      expect(form.querySelector("textarea")?.disabled).toBe(true);
+      await dispatchClick(submit);
+      expect(apiMocks.adminCloseTask).toHaveBeenCalledExactlyOnceWith("test-token", taskId, {
+        closureReason: "Motiv sintetic",
+      });
+      response.resolve({ ...task, status: "ADMIN_CLOSED", closureReason: "Motiv confirmat de server" });
+      await flushReact();
+      expect(card.querySelector(".task-status")?.textContent).toBe("Închis");
+      expect(card.textContent).toContain("Motiv confirmat de server");
+      expect(card.querySelector(".admin-close-actions, .task-reassignment-actions")).toBeNull();
+      const labels = Array.from(card.querySelectorAll("button"), (button) => button.textContent?.trim());
+      expect(labels).not.toContain("Preia taskul");
+      expect(labels).not.toContain("Începe lucrul");
+      expect(card.querySelector(".task-status")?.textContent).not.toBe("Rezolvat");
+      expect(apiMocks.transitionTask).not.toHaveBeenCalled();
+      expect(apiMocks.reassignTask).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [409, "Taskul a fost modificat între timp"],
+    [403, "Nu ai permisiunea"],
+    [404, "Taskul nu mai este disponibil"],
+    [400, "Verifică datele introduse"],
+    [500, "Taskul nu a putut fi închis"],
+  ] as const)("shows safe admin-close %s errors without fabricating success", async (status, message) => {
+    apiMocks.adminCloseTask.mockRejectedValue(new ApiError("SQL updated_at internal stack", status));
+    const mounted = await mountTasks({ ...principal, roles: ["DIVISION_MANAGER"] }, [{ ...task, status: "ASSIGNED" }]);
+    const card = await openMountedTask(mounted);
+    const form = card.querySelector<HTMLElement>(".admin-close-actions")!;
+    await dispatchClick(exactButton(form, "Închide administrativ"));
+    await changeValue(form.querySelector("textarea")!, "Motiv sintetic");
+    await dispatchClick(exactButton(form, "Confirmă închiderea"));
+    await flushReact();
+    expect(form.querySelector('[role="alert"]')?.textContent).toContain(message);
+    expect(form.textContent).not.toContain("SQL");
+    expect(form.textContent).not.toContain("updated_at");
+    expect(form.textContent).not.toContain("internal stack");
+    expect(card.querySelector(".task-status")?.textContent).toBe("Așteaptă preluarea");
+    expect(exactButton(form, "Confirmă închiderea").disabled).toBe(false);
+    expect(form.querySelector("textarea")?.value).toBe("Motiv sintetic");
+  });
 
   it("opens only the selected task and keeps photos inside its details", async () => {
     const secondTask = {
@@ -413,7 +680,7 @@ describe("TasksPage mounted attachment integration", () => {
     mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
     let card = taskCard(mounted.container);
     expect(card.textContent).toContain("Reatribuie taskul");
-    expect(card.textContent).toContain("Închide task blocat");
+    expect(card.textContent).toContain("Închide administrativ");
     await dispatchClick(exactButton(card, "Reia lucrul"));
     const resumeForm = card.querySelector(".task-action-section .task-blockage-form");
     if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
@@ -899,7 +1166,9 @@ describe("TasksPage mounted attachment integration", () => {
     } as const;
     const taskWithoutDeadline: TaskDto = { ...task, dueAt: undefined };
     const dueAt = new Date("2030-09-03T18:00").toISOString();
-    apiMocks.listAssignableUsers.mockResolvedValue([replacement]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([
+      { userId: replacement.id, displayName: replacement.displayName },
+    ]);
     apiMocks.reassignTask.mockResolvedValue({
       ...taskWithoutDeadline,
       assigneeId: replacement.id,
@@ -954,7 +1223,9 @@ describe("TasksPage mounted attachment integration", () => {
     } as const;
     const dueAt = new Date("2030-09-03T18:13").toISOString();
     const currentTask: TaskDto = { ...task, dueAt };
-    apiMocks.listAssignableUsers.mockResolvedValue([replacement]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([
+      { userId: replacement.id, displayName: replacement.displayName },
+    ]);
     apiMocks.reassignTask.mockResolvedValue({
       ...currentTask,
       assigneeId: replacement.id,
@@ -1000,7 +1271,9 @@ describe("TasksPage mounted attachment integration", () => {
       roles: ["TECHNICAL"],
     } as const;
     const overdueTask: TaskDto = { ...task, dueAt: new Date("2020-09-03T18:13").toISOString() };
-    apiMocks.listAssignableUsers.mockResolvedValue([replacement]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([
+      { userId: replacement.id, displayName: replacement.displayName },
+    ]);
     const mounted = await mountTasks(manager, [overdueTask], `/tasks?taskId=${taskId}`);
     const form = actionForm(taskCard(mounted.container), "Reatribuie taskul");
     const date = form.querySelector('input[type="date"]');
