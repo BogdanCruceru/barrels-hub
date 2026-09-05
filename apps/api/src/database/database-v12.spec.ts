@@ -30,6 +30,7 @@ interface DatabaseV12Internals {
   runSchemaMigrationV13(): Promise<void>;
   runSchemaMigrationV14(): Promise<void>;
   runSchemaMigrationV15(): Promise<void>;
+  runSchemaMigrationV16(): Promise<void>;
 }
 
 interface BusinessSentinelRow extends QueryResultRow {
@@ -88,10 +89,12 @@ async function initializeAtV11(database: DatabaseService): Promise<void> {
   const originalV13 = service.runSchemaMigrationV13.bind(database);
   const originalV14 = service.runSchemaMigrationV14.bind(database);
   const originalV15 = service.runSchemaMigrationV15.bind(database);
+  const originalV16 = service.runSchemaMigrationV16.bind(database);
   service.runSchemaMigrationV12 = async () => undefined;
   service.runSchemaMigrationV13 = async () => undefined;
   service.runSchemaMigrationV14 = async () => undefined;
   service.runSchemaMigrationV15 = async () => undefined;
+  service.runSchemaMigrationV16 = async () => undefined;
   try {
     await database.onModuleInit();
   } finally {
@@ -99,6 +102,7 @@ async function initializeAtV11(database: DatabaseService): Promise<void> {
     service.runSchemaMigrationV13 = originalV13;
     service.runSchemaMigrationV14 = originalV14;
     service.runSchemaMigrationV15 = originalV15;
+    service.runSchemaMigrationV16 = originalV16;
   }
 }
 
@@ -235,7 +239,7 @@ describe("DatabaseService schema v12 locations and divisions foundation", () => 
     try {
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       expect(await catalogLocations(database)).toEqual(canonicalLocations);
       expect(await count(database, "divisions")).toBe(0);
       expect(await count(database, "location_divisions")).toBe(0);
@@ -538,7 +542,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)("PostgreSQL v12 migration p
       first = postgresDatabase(created.connectionString);
       second = postgresDatabase(created.connectionString);
       await Promise.all([first.onModuleInit(), second.onModuleInit()]);
-      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       expect(await readBusinessSentinels(first)).toEqual(before);
       expect(await catalogLocations(first)).toEqual(canonicalLocations);
       expect(await count(first, "divisions")).toBe(0);

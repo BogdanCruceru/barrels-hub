@@ -76,6 +76,11 @@ function suppressV9(database: DatabaseService): void {
       runSchemaMigrationV15(): Promise<void>;
     }
   ).runSchemaMigrationV15 = async () => undefined;
+  (
+    database as unknown as {
+      runSchemaMigrationV16(): Promise<void>;
+    }
+  ).runSchemaMigrationV16 = async () => undefined;
 }
 
 function iso(value: Date | string): string {
@@ -114,7 +119,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
         "SELECT version, applied_at FROM schema_migrations ORDER BY version",
       );
       expect(migrations.rows.map((migration) => migration.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
       ]);
 
       const columns = await database.query<{ column_name: string }>(
@@ -181,7 +186,7 @@ describe("DatabaseService schema v3 canonical bootstrap", () => {
       );
       expect(before.rows.map((migration) => migration.version)).toEqual([1, 2, 3, 4, 5, 6, 7]);
       expect(after.rows.map((migration) => migration.version)).toEqual([
-        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
       ]);
       expect(after.rows.slice(0, 7).map((migration) => iso(migration.applied_at))).toEqual(
         before.rows.map((migration) => iso(migration.applied_at)),

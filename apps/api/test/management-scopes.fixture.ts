@@ -50,6 +50,9 @@ export async function scopeTestDatabase(engine: ScopeTestEngine, version: 14 | 1
   const handles: DatabaseService[] = [];
   const make = () => {
     const database = new DatabaseService(new ConfigService(config));
+    // This fixture deliberately exercises the historical v14/v15 boundary.
+    (database as unknown as { runSchemaMigrationV16(): Promise<void> }).runSchemaMigrationV16 =
+      async () => undefined;
     // DatabaseService shutdown is not idempotent; the harness owns each handle once.
     const shutdown = database.onApplicationShutdown.bind(database);
     let closed = false;
