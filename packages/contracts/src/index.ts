@@ -197,6 +197,11 @@ export interface TaskAssignmentDivisionOptionDto {
   name: string;
 }
 
+export interface TaskAssignmentAssigneeOptionDto {
+  displayName: string;
+  userId: string;
+}
+
 export interface AdminTaskResponsibleDivisionOptionsDto {
   currentResponsibleDivision: AdminTaskResponsibleDivisionCurrentDto | null;
   locationId: string;

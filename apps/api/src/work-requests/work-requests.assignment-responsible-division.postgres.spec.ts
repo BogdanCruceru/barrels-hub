@@ -10,6 +10,7 @@ import { AuthorizationService } from "../authorization/authorization.service";
 import { DatabaseService } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
 import { AdminTaskResponsibleDivisionRepository } from "./admin-task-responsible-division.repository";
+import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
 
@@ -77,6 +78,18 @@ async function createDivision(
   return { code, id };
 }
 
+async function createMembership(
+  database: DatabaseService,
+  userId: string,
+  divisionId: string,
+): Promise<void> {
+  await database.query(
+    `INSERT INTO user_location_divisions (id, user_id, location_id, division_id)
+     VALUES ($1, $2, $3, $4)`,
+    [randomUUID(), userId, locationId, divisionId],
+  );
+}
+
 function serviceFixture(database: DatabaseService): {
   audit: AuditService;
   outbox: OutboxService;
@@ -100,6 +113,7 @@ function serviceFixture(database: DatabaseService): {
       new IdentityService(config, database),
       undefined,
       new AdminTaskResponsibleDivisionRepository(database, repository),
+      new AssignmentEligibilityRepository(database),
     ),
   };
 }
@@ -137,6 +151,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
         const manager = await createUser(database, ["EXECUTIVE_MANAGER"]);
         const assignee = await createUser(database, ["TECHNICAL"]);
         const division = await createDivision(database);
+        await createMembership(database, assignee.id, division.id);
         const current = serviceFixture(database);
 
         const selectedRequest = await current.service.create(
