@@ -22,6 +22,7 @@ import {
   AdminTaskResponsibleDivisionRepository,
   type ResponsibleDivisionMemoryCatalog,
 } from "./admin-task-responsible-division.repository";
+import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import { WorkRequestsController } from "./work-requests.controller";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
@@ -109,6 +110,17 @@ function fixture(locationActive = true): Fixture {
   const repository = new WorkRequestsRepository(database);
   const responsibleDivisions = new AdminTaskResponsibleDivisionRepository(database, repository);
   responsibleDivisions.seedMemoryCatalog(catalog(locationActive));
+  const assignmentEligibility = new AssignmentEligibilityRepository(database);
+  assignmentEligibility.seedMemoryMemberships(
+    [technicalUserId, executive.userId].flatMap((userId) =>
+      [alphaDivisionId, betaDivisionId].map((divisionId) => ({
+        active: true,
+        divisionId,
+        locationId,
+        userId,
+      })),
+    ),
+  );
   return {
     audit,
     outbox,
@@ -122,6 +134,7 @@ function fixture(locationActive = true): Fixture {
       new IdentityService(config),
       undefined,
       responsibleDivisions,
+      assignmentEligibility,
     ),
   };
 }
