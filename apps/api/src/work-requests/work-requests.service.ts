@@ -45,6 +45,7 @@ import {
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import type { DatabaseTransaction } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
 import {
@@ -158,6 +159,8 @@ export class WorkRequestsService {
     private readonly responsibleDivisions?: AdminTaskResponsibleDivisionRepository,
     @Optional()
     private readonly assignmentEligibility?: AssignmentEligibilityRepository,
+    @Optional()
+    private readonly taskWriteScopes: TaskManagementScopeAuthorization = new TaskManagementScopeAuthorization(authorization),
   ) {}
 
   async create(
@@ -639,6 +642,7 @@ export class WorkRequestsService {
 
     try {
       const result = await this.repository.decideResumePlan({
+        authorizeTaskWrite: (current, transaction) => this.taskWriteScopes.assertCanWrite(principal, current, transaction),
         actorId: principal.userId,
         actorName: principal.displayName,
         assigneeId: assignee.id,
@@ -846,6 +850,7 @@ export class WorkRequestsService {
     let saved: TaskDto;
     try {
       saved = await this.repository.reassignTask({
+        authorizeTaskWrite: (current, transaction) => this.taskWriteScopes.assertCanWrite(principal, current, transaction),
         actorId: principal.userId,
         assigneeId: assignee.id,
         assigneeName: assignee.displayName,
@@ -959,6 +964,7 @@ export class WorkRequestsService {
     let saved: TaskDto;
     try {
       saved = await this.repository.adminCloseTask({
+        authorizeTaskWrite: (current, transaction) => this.taskWriteScopes.assertCanWrite(principal, current, transaction),
         actorId: principal.userId,
         closureReason: input.closureReason,
         expectedTaskUpdatedAt: task.updatedAt,
@@ -1371,6 +1377,7 @@ export class WorkRequestsService {
     }
     try {
       const result = await this.repository.scheduleBlockageReview({
+        authorizeTaskWrite: (current, transaction) => this.taskWriteScopes.assertCanWrite(principal, current, transaction),
         actorId: principal.userId,
         actorName: principal.displayName,
         expectedBlockedAt: new Date(input.expectedBlockedAt).toISOString(),

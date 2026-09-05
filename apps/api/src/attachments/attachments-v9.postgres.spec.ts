@@ -597,6 +597,8 @@ describe.skipIf(!postgresAdminUrl)("Attachments v9 PostgreSQL backend", () => {
     await held.acquired;
     const tasks = new WorkRequestsRepository(database);
     const reassigned = tasks.reassignTask({
+      // Persistence fixture: authorization is exercised by the service integration suites.
+      authorizeTaskWrite: () => undefined,
       // This storage-lock regression isolates eligibility from attachment ordering.
       validateEligibility: async () => undefined,
       actorId: assignee.userId,

@@ -159,7 +159,7 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
     const key = `initial-rollback-${stage.replaceAll(" ", "-")}`;
     const { request, task } = activeEntities(key);
     await repository.save(request, `${key}-${randomUUID()}`);
-    await repository.saveTask(task);
+    const beforeTask = await repository.saveTask(task);
     await expect(
       repositoryFailingAfter(marker).blockTask({
         actorId: assigneeId,
@@ -169,7 +169,7 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
         taskId: task.id,
       }),
     ).rejects.toThrow(`injected_after_${marker}`);
-    expect(await repository.findTaskById(task.id)).toEqual(task);
+    expect(await repository.findTaskById(task.id)).toEqual(beforeTask);
     expect(await repository.findById(request.id)).toEqual(request);
     expect(await count("audit_events", "resource_id", task.id)).toBe(0);
     expect(await count("manager_notifications", "task_id", task.id)).toBe(0);
@@ -180,6 +180,8 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
     const { task } = await prepareBlocked("schedule-single-winner");
     const reviewAt = new Date(Date.now() + 4 * 60 * 60 * 1_000).toISOString();
     const input = {
+      // Persistence fixture: authorization is exercised by the service integration suites.
+      authorizeTaskWrite: () => undefined,
       actorId: managerId,
       actorName: "Manager test",
       expectedBlockedAt: task.blockedAt ?? "",
@@ -216,6 +218,8 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
     async (field) => {
       const { task } = await prepareBlocked(`stale-${field}`);
       const input = {
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         actorId: managerId,
         actorName: "Manager test",
         expectedBlockedAt: task.blockedAt ?? "",
@@ -253,6 +257,8 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
     const reviewAt = new Date(Date.now() + 4 * 60 * 60 * 1_000).toISOString();
     await expect(
       repository.scheduleBlockageReview({
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         actorId: managerId,
         actorName: "Manager test",
         expectedBlockedAt: legacy.blockedAt ?? "",
@@ -273,6 +279,8 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
     };
     await expect(
       repository.scheduleBlockageReview({
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         actorId: managerId,
         actorName: "Manager test",
         expectedBlockedAt: task.blockedAt ?? "",
@@ -301,6 +309,8 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
     };
     await expect(
       repositoryFailingAfter("INSERT INTO outbox_events").scheduleBlockageReview({
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         actorId: managerId,
         actorName: "Manager test",
         expectedBlockedAt: task.blockedAt ?? "",
@@ -402,6 +412,8 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
   it("clears the canonical schedule as part of atomic administrative closure", async () => {
     const { request, task } = await prepareBlocked("admin-close");
     const closed = await repository.adminCloseTask({
+      // Persistence fixture: authorization is exercised by the service integration suites.
+      authorizeTaskWrite: () => undefined,
       actorId: managerId,
       closureReason: "Închidere justificată pentru test.",
       expectedTaskUpdatedAt: task.updatedAt,
@@ -425,6 +437,8 @@ describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
     };
     await expect(
       repositoryFailingAfter("INSERT INTO outbox_events").adminCloseTask({
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         actorId: managerId,
         closureReason: "Închidere injectată pentru test.",
         expectedTaskUpdatedAt: task.updatedAt,
