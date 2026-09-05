@@ -8,6 +8,9 @@ const locationA = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const locationB = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02";
 const assigneeA = "10000000-0000-4000-8000-000000000001";
 const assigneeB = "10000000-0000-4000-8000-000000000002";
+const divisionA = "40000000-0000-4000-8000-000000000001";
+const divisionB = "40000000-0000-4000-8000-000000000002";
+const missingDivision = "40000000-0000-4000-8000-000000000003";
 const generatedAt = "2026-09-03T10:00:00.000Z";
 
 let databases: PGlite[] = [];
@@ -23,6 +26,7 @@ function filters(
     from: null,
     locationIds: [],
     overdue: "ALL",
+    responsibleDivisionId: null,
     statuses: [],
     to: null,
     ...overrides,
@@ -43,11 +47,18 @@ async function harness(): Promise<{ database: PGlite; repository: ReportingRepos
       display_name text NOT NULL,
       active boolean NOT NULL
     );
+    CREATE TABLE divisions (
+      id uuid PRIMARY KEY,
+      code text NOT NULL,
+      name text NOT NULL,
+      active boolean NOT NULL
+    );
     CREATE TABLE tasks (
       id uuid PRIMARY KEY,
       source_request_id uuid NOT NULL,
       assignee_id uuid NOT NULL,
       location_id uuid NOT NULL,
+      responsible_division_id uuid NULL REFERENCES divisions(id),
       payload jsonb NOT NULL,
       created_at timestamptz NOT NULL,
       updated_at timestamptz NOT NULL,
@@ -97,6 +108,7 @@ interface SeedTask {
   dueAt?: string | null;
   id: string;
   locationId?: string;
+  responsibleDivisionId?: string | null;
   payload?: Record<string, unknown>;
   sourceRequestCode?: string;
   status?: TaskStatus;
@@ -123,8 +135,8 @@ async function seedTask(database: PGlite, input: SeedTask): Promise<void> {
   };
   await database.query(
     `INSERT INTO tasks
-       (id, source_request_id, assignee_id, location_id, payload, created_at, updated_at, due_at, blocked_review_at)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6, $7, $8)`,
+       (id, source_request_id, assignee_id, location_id, payload, created_at, updated_at, due_at, blocked_review_at, responsible_division_id)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $6, $7, $8, $9)`,
     [
       input.id,
       sourceRequestId,
@@ -134,7 +146,17 @@ async function seedTask(database: PGlite, input: SeedTask): Promise<void> {
       input.createdAt,
       input.dueAt ?? null,
       input.blockedReviewAt ?? null,
+      input.responsibleDivisionId ?? null,
     ],
+  );
+}
+
+async function seedDivisions(database: PGlite): Promise<void> {
+  await database.query(
+    `INSERT INTO divisions (id, code, name, active) VALUES
+       ($1, 'TECHNICAL', 'Întreținere / Tehnic', true),
+       ($2, 'FINANCE', 'Contabilitate / Financiar', false)`,
+    [divisionA, divisionB],
   );
 }
 
@@ -144,6 +166,155 @@ afterEach(async () => {
 });
 
 describe("ReportingRepository SQL filters", () => {
+  it.each([
+    ["ALL", null, ["NULL", "B", "A"]],
+    ["SPECIFIC", divisionA, ["A"]],
+    ["UNASSIGNED", "UNASSIGNED", ["NULL"]],
+  ] as const)("applies canonical Division %s to rows and count", async (_name, divisionFilter, codes) => {
+    const { database, repository } = await harness();
+    await seedDivisions(database);
+    for (const [index, responsibleDivisionId] of [divisionA, divisionB, null].entries()) {
+      await seedTask(database, {
+        code: ["A", "B", "NULL"][index]!,
+        createdAt: "2026-09-03T09:00:00.000Z",
+        id: `30000000-0000-4000-8000-00000000000${index + 1}`,
+        // Deliberately contradictory payload: the column, not the snapshot, is authoritative.
+        payload: { responsibleDivisionId: divisionB, responsibleDivisionName: "Wrong snapshot" },
+        responsibleDivisionId,
+      });
+    }
+
+    const result = await repository.findTasks({
+      effectiveLocationIds: [locationA],
+      filters: filters({ responsibleDivisionId: divisionFilter }),
+      generatedAt,
+    });
+    expect(result.total).toBe(codes.length);
+    expect(result.items.map((item) => item.taskCode)).toEqual(codes);
+    for (const item of result.items) {
+      const expected = item.taskCode === "A"
+        ? [divisionA, "TECHNICAL", "Întreținere / Tehnic"]
+        : item.taskCode === "B"
+          ? [divisionB, "FINANCE", "Contabilitate / Financiar"]
+          : [null, null, null];
+      expect([item.responsibleDivisionId, item.responsibleDivisionCode, item.responsibleDivisionName])
+        .toEqual(expected);
+    }
+  });
+
+  it("intersects Division with Location, status, assignee and date range without near-miss leaks", async () => {
+    const { database, repository } = await harness();
+    await seedDivisions(database);
+    const variants: Array<Partial<SeedTask>> = [
+      {},
+      { locationId: locationB },
+      { responsibleDivisionId: divisionB },
+      { responsibleDivisionId: null },
+      { status: "RESOLVED" },
+      { assigneeId: assigneeB },
+      { createdAt: "2026-09-02T10:00:00.000Z" },
+      { createdAt: "2026-09-03T21:00:00.000Z" },
+    ];
+    for (const [index, overrides] of variants.entries()) {
+      await seedTask(database, {
+        assigneeId: assigneeA,
+        code: `TASK-${index}`,
+        createdAt: "2026-09-03T09:00:00.000Z",
+        id: `30000000-0000-4000-8000-00000000000${index + 1}`,
+        responsibleDivisionId: divisionA,
+        status: "ASSIGNED",
+        ...overrides,
+      });
+    }
+    const result = await repository.findTasks({
+      effectiveLocationIds: [locationA],
+      filters: filters({
+        assigneeId: assigneeA,
+        from: "2026-09-03",
+        locationIds: [locationA],
+        responsibleDivisionId: divisionA,
+        statuses: ["ASSIGNED"],
+        to: "2026-09-03",
+      }),
+      generatedAt,
+    });
+    expect(result.total).toBe(1);
+    expect(result.items.map((item) => item.taskCode)).toEqual(["TASK-0"]);
+  });
+
+  it("reports inactive Divisions and looks up canonical labels without memberships or mappings", async () => {
+    const { database, repository } = await harness();
+    await seedDivisions(database);
+    await seedTask(database, {
+      code: "INACTIVE-DIVISION",
+      createdAt: "2026-09-03T09:00:00.000Z",
+      id: "30000000-0000-4000-8000-000000000001",
+      responsibleDivisionId: divisionB,
+    });
+    const result = await repository.findTasks({
+      effectiveLocationIds: [locationA],
+      filters: filters({ responsibleDivisionId: divisionB }),
+      generatedAt,
+    });
+    expect(result.total).toBe(1);
+    expect(result.items[0]).toMatchObject({
+      responsibleDivisionId: divisionB,
+      responsibleDivisionCode: "FINANCE",
+      responsibleDivisionName: "Contabilitate / Financiar",
+    });
+    await expect(repository.findDivisionLabelById(divisionB)).resolves.toEqual({
+      id: divisionB, code: "FINANCE", name: "Contabilitate / Financiar",
+    });
+    // Division A has no matching Tasks: label lookup must not depend on report rows.
+    await expect(repository.findDivisionLabelById(divisionA)).resolves.toEqual({
+      id: divisionA, code: "TECHNICAL", name: "Întreținere / Tehnic",
+    });
+  });
+
+  it("returns zero rows and no label for a valid nonexistent Division UUID", async () => {
+    const { database, repository } = await harness();
+    await seedDivisions(database);
+    await seedTask(database, {
+      code: "OTHER-DIVISION",
+      createdAt: "2026-09-03T09:00:00.000Z",
+      id: "30000000-0000-4000-8000-000000000001",
+      responsibleDivisionId: divisionA,
+    });
+    await expect(repository.findTasks({
+      effectiveLocationIds: [locationA],
+      filters: filters({ responsibleDivisionId: missingDivision }),
+      generatedAt,
+    })).resolves.toEqual({ items: [], total: 0 });
+    await expect(repository.findDivisionLabelById(missingDivision)).resolves.toBeNull();
+  });
+
+  it("keeps Division count, page order and export rows identical without join multiplication", async () => {
+    const { database, repository } = await harness();
+    await seedDivisions(database);
+    for (let index = 1; index <= 5; index += 1) {
+      await seedTask(database, {
+        code: `TASK-${index}`,
+        createdAt: index === 1 ? "2026-09-03T10:00:00.000Z" : "2026-09-03T09:00:00.000Z",
+        id: `30000000-0000-4000-8000-00000000000${index}`,
+        responsibleDivisionId: index <= 3 ? divisionA : index === 4 ? divisionB : null,
+      });
+    }
+    const query = {
+      effectiveLocationIds: [locationA],
+      filters: filters({ responsibleDivisionId: divisionA }),
+      generatedAt,
+    };
+    const first = await repository.findTasks({ ...query, page: 1, pageSize: 2 });
+    const second = await repository.findTasks({ ...query, page: 2, pageSize: 2 });
+    const exported = await repository.findTasks({ ...query, maxRows: 10_000 });
+    expect([first.total, second.total, exported.total]).toEqual([3, 3, 3]);
+    expect(first.items.map((item) => item.taskCode)).toEqual(["TASK-1", "TASK-3"]);
+    expect(second.items.map((item) => item.taskCode)).toEqual(["TASK-2"]);
+    expect(exported.items).toEqual([...first.items, ...second.items]);
+    const emptyPage = await repository.findTasks({ ...query, page: 3, pageSize: 2 });
+    expect(emptyPage).toEqual({ items: [], total: 3 });
+  });
+
   it("maps every allowlisted lifecycle date field, including adminClosedAt to closedAt", async () => {
     const { database, repository } = await harness();
     const lifecycleAt = "2026-08-20T10:30:00.000Z";

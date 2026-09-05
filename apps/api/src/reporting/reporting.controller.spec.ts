@@ -50,6 +50,7 @@ describe("ReportingController", () => {
         from: null,
         locationIds: [],
         overdue: "ALL",
+        responsibleDivisionId: null,
         statuses: [],
         to: null,
       },

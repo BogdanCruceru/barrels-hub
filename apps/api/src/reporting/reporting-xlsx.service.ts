@@ -38,6 +38,7 @@ export interface TaskReportWorkbookMetadata {
   filters: TaskReportNormalizedFilters;
   generatedAt: string;
   requestedLocationCodes: string[];
+  responsibleDivisionLabel: string;
   rowCount: number;
   timezone: "Europe/Bucharest";
 }
@@ -86,10 +87,19 @@ function taskLocation(row: TaskReportRowDto): string {
   return row.locationCode ?? row.locationName ?? row.locationId;
 }
 
+function taskResponsibleDivision(row: TaskReportRowDto): string {
+  if (!row.responsibleDivisionId) return "Neatribuită";
+  if (row.responsibleDivisionCode && row.responsibleDivisionName) {
+    return `${row.responsibleDivisionCode} — ${row.responsibleDivisionName}`;
+  }
+  return row.responsibleDivisionCode ?? row.responsibleDivisionName ?? row.responsibleDivisionId;
+}
+
 export const TASK_REPORT_HEADERS = [
   "Cod task",
   "Cerere sursă",
   "Locație",
+  "Divizie responsabilă",
   "Titlu",
   "Descriere",
   "Status",
@@ -124,6 +134,7 @@ function reportSheet(rows: readonly TaskReportRowDto[]): XlsxSheetData {
       textCell(row.taskCode),
       textCell(row.sourceRequestCode),
       textCell(taskLocation(row)),
+      textCell(taskResponsibleDivision(row)),
       textCell(row.title),
       textCell(row.description),
       textCell(row.status),
@@ -167,6 +178,7 @@ function filterSheet(metadata: TaskReportWorkbookMetadata): XlsxSheetData {
     ],
     ["Locații autorizate", metadata.authorizedLocationCodes.join(", ")],
     ["Locații efective", metadata.effectiveLocationCodes.join(", ")],
+    ["Divizie responsabilă", metadata.responsibleDivisionLabel],
     ["statuses", filters.statuses.length > 0 ? filters.statuses.join(", ") : "ALL"],
     ["assignee ID", filters.assigneeId ?? ""],
     ["overdue", filters.overdue],
