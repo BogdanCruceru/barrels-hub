@@ -29,6 +29,7 @@ interface DatabaseV9Internals {
   runSchemaMigrationV13(): Promise<void>;
   runSchemaMigrationV14(): Promise<void>;
   runSchemaMigrationV15(): Promise<void>;
+  runSchemaMigrationV16(): Promise<void>;
 }
 
 interface TestEntities {
@@ -156,6 +157,7 @@ function suppressV9(database: DatabaseService): () => void {
   const originalV13 = service.runSchemaMigrationV13.bind(database);
   const originalV14 = service.runSchemaMigrationV14.bind(database);
   const originalV15 = service.runSchemaMigrationV15.bind(database);
+  const originalV16 = service.runSchemaMigrationV16.bind(database);
   service.runSchemaMigrationV9 = async () => undefined;
   service.runSchemaMigrationV10 = async () => undefined;
   service.runSchemaMigrationV11 = async () => undefined;
@@ -163,6 +165,7 @@ function suppressV9(database: DatabaseService): () => void {
   service.runSchemaMigrationV13 = async () => undefined;
   service.runSchemaMigrationV14 = async () => undefined;
   service.runSchemaMigrationV15 = async () => undefined;
+  service.runSchemaMigrationV16 = async () => undefined;
   return () => {
     service.runSchemaMigrationV9 = original;
     service.runSchemaMigrationV10 = originalV10;
@@ -171,6 +174,7 @@ function suppressV9(database: DatabaseService): () => void {
     service.runSchemaMigrationV13 = originalV13;
     service.runSchemaMigrationV14 = originalV14;
     service.runSchemaMigrationV15 = originalV15;
+    service.runSchemaMigrationV16 = originalV16;
   };
 }
 
@@ -326,7 +330,7 @@ describe("DatabaseService schema v9 blockage evidence", () => {
     try {
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       expect(await columnCount(database)).toBe(2);
       const columns = await database.query<{
         column_name: string;
@@ -371,7 +375,7 @@ describe("DatabaseService schema v9 blockage evidence", () => {
 
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       const rows = await database.query<AttachmentSemanticRow>(
         `SELECT id, work_request_id, task_id, attachment_role, attachment_purpose,
                 blockage_started_at, caption, status
@@ -724,7 +728,7 @@ describe.skipIf(!postgresTestTarget.allowed)("PostgreSQL v9 migration proof", ()
     const database = postgresDatabase(created.connectionString);
     try {
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       const rls = await database.query<{ relforcerowsecurity: boolean; relrowsecurity: boolean }>(
         `SELECT relrowsecurity, relforcerowsecurity
          FROM pg_class
@@ -879,7 +883,7 @@ describe.skipIf(!postgresTestTarget.allowed)("PostgreSQL v9 migration proof", ()
 
       database = postgresDatabase(created.connectionString);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       const legacyAfter = await legacyAttachmentSnapshots(database, ids);
       expect(legacyAfter).toHaveLength(3);
       for (const role of ["REPORT", "PROGRESS", "RESOLUTION"] as const) {
@@ -930,7 +934,7 @@ describe.skipIf(!postgresTestTarget.allowed)("PostgreSQL v9 migration proof", ()
         "SELECT count(*) AS count FROM schema_migrations WHERE version = 9",
       );
       expect(Number(marker.rows[0]?.count ?? 0)).toBe(1);
-      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       expect(await columnCount(first)).toBe(2);
     } finally {
       await closeAndDropPostgresTestDatabase(created, [preparation, first, second]);
@@ -972,7 +976,7 @@ describe.skipIf(!postgresTestTarget.allowed)("PostgreSQL v9 migration proof", ()
       database = postgresDatabase(created.connectionString);
       suppressV9(database);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       const entities = await insertEntities(database);
       const repository = new AttachmentsRepository(database);
       for (const role of ["REPORT", "PROGRESS", "RESOLUTION"] as const) {

@@ -28,6 +28,7 @@ interface DatabaseV14Internals {
   ): Promise<void>;
   runSchemaMigrationV14(): Promise<void>;
   runSchemaMigrationV15(): Promise<void>;
+  runSchemaMigrationV16(): Promise<void>;
 }
 
 interface TaskSentinel {
@@ -74,13 +75,16 @@ async function initializeAtV13(database: DatabaseService): Promise<void> {
   const service = internals(database);
   const original = service.runSchemaMigrationV14.bind(database);
   const originalV15 = service.runSchemaMigrationV15.bind(database);
+  const originalV16 = service.runSchemaMigrationV16.bind(database);
   service.runSchemaMigrationV14 = async () => undefined;
   service.runSchemaMigrationV15 = async () => undefined;
+  service.runSchemaMigrationV16 = async () => undefined;
   try {
     await database.onModuleInit();
   } finally {
     service.runSchemaMigrationV14 = original;
     service.runSchemaMigrationV15 = originalV15;
+    service.runSchemaMigrationV16 = originalV16;
   }
 }
 
@@ -219,7 +223,7 @@ async function expectMarkerPresentDriftRejected(mutationSql: string | string[]):
     await expect(database.onModuleInit()).rejects.toThrow(
       "Schema migration v14 invariant verification failed",
     );
-    expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+    expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
   } finally {
     await close(database);
     rmSync(dataDir, { force: true, recursive: true });
@@ -233,7 +237,7 @@ describe("DatabaseService schema v14 responsible division foundation", () => {
     try {
       database = pgliteDatabase(dataDir);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       const column = await database.query<{
         column_default: string | null;
         data_type: string;
@@ -534,7 +538,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)("PostgreSQL v14 migration p
     try {
       database = postgresDatabase(created.connectionString);
       await database.onModuleInit();
-      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(database)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       const invariants = await database.query<{
         policy_count: string | number;
         relation_index_count: string | number;
@@ -596,7 +600,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)("PostgreSQL v14 migration p
       first = postgresDatabase(created.connectionString);
       second = postgresDatabase(created.connectionString);
       await Promise.all([first.onModuleInit(), second.onModuleInit()]);
-      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]);
+      expect(await ledger(first)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]);
       expect(await taskSnapshot(first, sentinel.taskId)).toEqual(before);
       const marker = await first.query<{ applied_at: Date | string }>(
         "SELECT applied_at FROM schema_migrations WHERE version = 14",

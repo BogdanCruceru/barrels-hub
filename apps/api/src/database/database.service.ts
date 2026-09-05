@@ -652,6 +652,54 @@ export const POSTGRES_SCHEMA_V13_SECURITY_SQL = `
   $$;
 `;
 
+// Phase A: dormant relational metadata only. No request/task payload is rewritten.
+const v16RequestColumns = [
+  ["source_task_id", "uuid"], ["approval_location_id", "uuid"],
+  ["approval_authority_type", "text"], ["approval_division_id", "uuid"],
+  ["fulfillment_division_id", "uuid"], ["blocks_completion", "boolean"],
+  ["approval_decided_by_id", "uuid"], ["approval_decided_at", "timestamp with time zone"],
+  ["approval_decision_reason", "text"], ["supersedes_approval_id", "uuid"],
+] as const;
+const v16Constraints = [
+  ["tasks", "tasks_v16_id_location_unique", "UNIQUE (id, location_id)"],
+  ["work_requests", "work_requests_v16_id_location_unique", "UNIQUE (id, approval_location_id)"],
+  ["work_requests", "work_requests_v16_source_task_fk", "FOREIGN KEY (source_task_id) REFERENCES tasks(id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_location_fk", "FOREIGN KEY (approval_location_id) REFERENCES locations(id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_approval_division_fk", "FOREIGN KEY (approval_division_id) REFERENCES divisions(id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_fulfillment_division_fk", "FOREIGN KEY (fulfillment_division_id) REFERENCES divisions(id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_decided_by_fk", "FOREIGN KEY (approval_decided_by_id) REFERENCES users(id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_supersedes_fk", "FOREIGN KEY (supersedes_approval_id) REFERENCES work_requests(id) ON DELETE RESTRICT"],
+  ["tasks", "tasks_v16_fulfillment_fk", "FOREIGN KEY (fulfillment_approval_id) REFERENCES work_requests(id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_parent_location_fk", "FOREIGN KEY (source_task_id, approval_location_id) REFERENCES tasks(id, location_id) ON DELETE RESTRICT"],
+  ["tasks", "tasks_v16_fulfillment_location_fk", "FOREIGN KEY (fulfillment_approval_id, location_id) REFERENCES work_requests(id, approval_location_id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_approval_mapping_fk", "FOREIGN KEY (approval_location_id, approval_division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_fulfillment_mapping_fk", "FOREIGN KEY (approval_location_id, fulfillment_division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT"],
+  ["work_requests", "work_requests_v16_authority_check", "CHECK ((approval_authority_type IS NULL AND approval_division_id IS NULL) OR (approval_authority_type IS NOT NULL AND ((approval_authority_type = 'EXECUTIVE' AND approval_division_id IS NULL) OR (approval_authority_type = 'DIVISION' AND approval_division_id IS NOT NULL))))"],
+  ["work_requests", "work_requests_v16_link_location_check", "CHECK (source_task_id IS NULL OR approval_location_id IS NOT NULL)"],
+  ["work_requests", "work_requests_v16_blocking_check", "CHECK (NOT blocks_completion OR source_task_id IS NOT NULL)"],
+  ["work_requests", "work_requests_v16_decision_check", "CHECK ((approval_decided_by_id IS NULL) = (approval_decided_at IS NULL))"],
+  ["work_requests", "work_requests_v16_supersedes_check", "CHECK (supersedes_approval_id IS NULL OR supersedes_approval_id <> id)"],
+  ["tasks", "tasks_v16_fulfillment_identity_check", "CHECK (fulfillment_approval_id IS NULL OR fulfillment_approval_id = source_request_id)"],
+] as const;
+// Only parent/gate lookup and identity indexes are needed before runtime routing exists.
+const v16Indexes = [
+  ["work_requests", "work_requests_v16_source_task_idx", "source_task_id", "source_task_id IS NOT NULL", false],
+  ["work_requests", "work_requests_v16_blocking_idx", "source_task_id", "blocks_completion AND source_task_id IS NOT NULL", false],
+  ["work_requests", "work_requests_v16_supersedes_unique", "supersedes_approval_id", "supersedes_approval_id IS NOT NULL", true],
+  ["tasks", "tasks_v16_fulfillment_unique", "fulfillment_approval_id", "fulfillment_approval_id IS NOT NULL", true],
+] as const;
+export const POSTGRES_SCHEMA_V16_LOCK_SQL =
+  "SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v16'))";
+export const SCHEMA_MIGRATION_V16_SQL = [
+  ...v16RequestColumns.map(([name, type]) =>
+    `ALTER TABLE public.work_requests ADD COLUMN ${name} ${type} ${name === "blocks_completion" ? "NOT NULL DEFAULT false" : "NULL"};`),
+  "ALTER TABLE public.tasks ADD COLUMN fulfillment_approval_id uuid NULL;",
+  ...v16Constraints.map(([table, name, definition]) =>
+    `ALTER TABLE public.${table} ADD CONSTRAINT ${name} ${definition};`),
+  ...v16Indexes.map(([table, name, column, predicate, unique]) =>
+    `CREATE ${unique ? "UNIQUE " : ""}INDEX ${name} ON public.${table} (${column}) WHERE ${predicate};`),
+].join("\n");
+
 export const SCHEMA_MIGRATION_V15_SQL = `
   CREATE TABLE public.user_management_scopes (
     id uuid NOT NULL PRIMARY KEY,
@@ -1133,7 +1181,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV13();
     await this.runSchemaMigrationV14();
     await this.runSchemaMigrationV15();
-    this.logger.log(`${this.storage} conectat; schema v15 este pregatita.`);
+    await this.runSchemaMigrationV16();
+    this.logger.log(`${this.storage} conectat; schema v16 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
@@ -1435,6 +1484,86 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     if (!this.pglite) return;
     await this.pgliteTransaction((executor) => this.applySchemaMigrationV13(executor, false));
+  }
+
+  private async runSchemaMigrationV16(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V16_LOCK_SQL);
+        await this.applySchemaMigrationV16(this.postgresMigrationExecutor(client));
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+    } else if (this.pglite) {
+      await this.pgliteTransaction((executor) => this.applySchemaMigrationV16(executor));
+    }
+  }
+
+  private async applySchemaMigrationV16(executor: MigrationExecutor): Promise<void> {
+    const ledger = await executor.query<{ version: number }>(
+      "SELECT version FROM schema_migrations ORDER BY version",
+    );
+    const versions = ledger.rows.map((row) => row.version);
+    const applied = versions.includes(16);
+    if (versions.slice(0, 15).some((version, index) => version !== index + 1) ||
+        versions.length < 15 || (!applied && versions.length !== 15)) {
+      throw new Error("Schema migration v16 ledger invariant verification failed.");
+    }
+    if (!applied) await executor.exec(SCHEMA_MIGRATION_V16_SQL);
+    await this.verifySchemaMigrationV16(executor);
+    if (!applied) await executor.exec("INSERT INTO schema_migrations (version) VALUES (16)");
+  }
+
+  private async verifySchemaMigrationV16(executor: MigrationExecutor): Promise<void> {
+    const fail = () => { throw new Error("Schema migration v16 invariant verification failed."); };
+    const columns = await executor.query<{
+      table_name: string; column_name: string; data_type: string;
+      is_nullable: string; column_default: string | null;
+    }>(`SELECT table_name, column_name, data_type, is_nullable, column_default
+        FROM information_schema.columns WHERE table_schema = 'public'
+        AND table_name IN ('work_requests', 'tasks')`);
+    const expectedColumns = [
+      ...v16RequestColumns.map(([name, type]) => ["work_requests", name, type]),
+      ["tasks", "fulfillment_approval_id", "uuid"],
+    ];
+    for (const [table, name, type] of expectedColumns) {
+      const column = columns.rows.find((row) => row.table_name === table && row.column_name === name);
+      const blocking = name === "blocks_completion";
+      if (!column || column.data_type !== type || column.is_nullable !== (blocking ? "NO" : "YES") ||
+          column.column_default !== (blocking ? "false" : null)) fail();
+    }
+    const constraints = await executor.query<{
+      table_name: string; conname: string; convalidated: boolean; definition: string;
+    }>(`SELECT c.relname AS table_name, k.conname, k.convalidated, pg_get_constraintdef(k.oid) AS definition
+        FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+        JOIN pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'public' AND c.relname IN ('tasks', 'work_requests')`);
+    for (const [table, name, definition] of v16Constraints) {
+      const actual = constraints.rows.find((row) => row.table_name === table && row.conname === name);
+      if (!actual?.convalidated || normalizeSchemaV12ConstraintDefinition(actual.definition) !==
+          normalizeSchemaV12ConstraintDefinition(definition)) fail();
+    }
+    const indexes = await executor.query<{
+      name: string; table_name: string; indisunique: boolean; indisvalid: boolean;
+      indisready: boolean; indnatts: number; indnkeyatts: number; key: string; predicate: string;
+    }>(`SELECT i.relname AS name, t.relname AS table_name, x.indisunique, x.indisvalid,
+        x.indisready, x.indnatts, x.indnkeyatts, pg_get_indexdef(x.indexrelid, 1, true) AS key,
+        pg_get_expr(x.indpred, x.indrelid) AS predicate
+        FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
+        JOIN pg_class t ON t.oid = x.indrelid JOIN pg_namespace n ON n.oid = t.relnamespace
+        WHERE n.nspname = 'public' AND t.relname IN ('tasks', 'work_requests')`);
+    for (const [table, name, key, predicate, unique] of v16Indexes) {
+      const actual = indexes.rows.find((row) => row.name === name && row.table_name === table);
+      if (!actual || !actual.indisvalid || !actual.indisready || actual.indisunique !== unique ||
+          actual.indnatts !== 1 || actual.indnkeyatts !== 1 || actual.key !== key || normalizeSchemaV12ConstraintDefinition(actual.predicate) !==
+          normalizeSchemaV12ConstraintDefinition(predicate)) fail();
+    }
   }
 
   private async runSchemaMigrationV15(): Promise<void> {
