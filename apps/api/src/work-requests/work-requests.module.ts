@@ -6,15 +6,18 @@ import { AdminTaskResponsibleDivisionRepository } from "./admin-task-responsible
 import { AdminTaskResponsibleDivisionService } from "./admin-task-responsible-division.service";
 import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import { BlockageReviewConfig } from "./blockage-review.config";
+import { LinkedApprovalsController } from "./linked-approvals.controller";
+import { LinkedApprovalsService } from "./linked-approvals.service";
 import { WorkRequestsController } from "./work-requests.controller";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
 
 @Module({
-  controllers: [AdminTaskResponsibleDivisionController, WorkRequestsController],
+  controllers: [AdminTaskResponsibleDivisionController, LinkedApprovalsController, WorkRequestsController],
   exports: [WorkRequestsRepository],
   imports: [AuthModule, OrganizationModule],
   providers: [
+    LinkedApprovalsService,
     AdminTaskResponsibleDivisionRepository,
     AdminTaskResponsibleDivisionService,
     AssignmentEligibilityRepository,
