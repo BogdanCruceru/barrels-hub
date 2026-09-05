@@ -286,7 +286,8 @@ describe("reassignment exact eligibility in memory", () => {
     const current = fixture();
     const task = await taskFor(current);
     current.eligibility.seedMemoryMemberships([membership(target)]);
-    const manager = target === divisionManager.userId ? divisionManager : executive;
+    // This fixture proves assignee eligibility, not DM authority (canonical scopes require DB).
+    const manager = executive;
     const saved = await current.service.reassignTask(task.id, { assigneeId: target, dueAt }, manager);
     expect(saved).toMatchObject({ assigneeId: target, responsibleDivisionId: diningDivisionId, dueAt, status: "ASSIGNED" });
     expect((await current.audit.list()).filter((event) => event.action === "task.reassigned")).toHaveLength(1);

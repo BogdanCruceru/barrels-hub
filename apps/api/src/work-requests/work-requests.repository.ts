@@ -38,7 +38,11 @@ export interface ResumeTaskPersistenceInput {
   task: TaskDto;
 }
 
-export interface ResumePlanDecisionPersistenceInput {
+interface AuthorizedTaskWrite {
+  authorizeTaskWrite: (task: TaskDto, transaction?: DatabaseTransaction) => void | Promise<void>;
+}
+
+export interface ResumePlanDecisionPersistenceInput extends AuthorizedTaskWrite {
   actorId: string;
   actorName: string;
   assigneeId: string;
@@ -56,7 +60,7 @@ export interface ResumePlanDecisionPersistenceResult {
   task: TaskDto;
 }
 
-export interface ReassignTaskPersistenceInput {
+export interface ReassignTaskPersistenceInput extends AuthorizedTaskWrite {
   actorId: string;
   assigneeId: string;
   assigneeName: string;
@@ -82,7 +86,7 @@ export interface TaskMutationPersistenceResult {
   task: TaskDto;
 }
 
-export interface BlockageReviewPersistenceInput {
+export interface BlockageReviewPersistenceInput extends AuthorizedTaskWrite {
   actorId: string;
   actorName: string;
   expectedBlockedAt: string;
@@ -93,7 +97,7 @@ export interface BlockageReviewPersistenceInput {
   taskId: string;
 }
 
-export interface AdminCloseTaskPersistenceInput {
+export interface AdminCloseTaskPersistenceInput extends AuthorizedTaskWrite {
   actorId: string;
   closureReason: string;
   expectedTaskUpdatedAt: string;
@@ -809,6 +813,7 @@ export class WorkRequestsRepository {
           !sameInstant(current.blockedAt, input.expectedBlockedAt) ||
           !sameNullableInstant(current.blockedReviewAt, input.expectedBlockedReviewAt)
         ) throw new TaskBlockageReviewConflictError();
+        await input.authorizeTaskWrite(current, transaction);
         const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
           "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
           [current.sourceRequestId],
@@ -868,6 +873,12 @@ export class WorkRequestsRepository {
       !sameInstant(current.blockedAt, input.expectedBlockedAt) ||
       !sameNullableInstant(current.blockedReviewAt, input.expectedBlockedReviewAt)) {
       throw new TaskBlockageReviewConflictError();
+    }
+    const authorized = input.authorizeTaskWrite(current);
+    if (authorized) {
+      await authorized;
+      if (this.tasks.get(input.taskId) !== current || this.requests.get(request.id) !== request)
+        throw new TaskBlockageReviewConflictError();
     }
     const updatedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
     if (Date.parse(input.reviewAt) <= Date.parse(updatedAt)) throw new TaskBlockageReviewDeadlineError();
@@ -994,6 +1005,7 @@ export class WorkRequestsRepository {
         );
         const current = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
         if (!current) throw new TaskResumePlanConflictError();
+        await input.authorizeTaskWrite(current, transaction);
 
         const notificationResult = await transaction.query<PayloadRow<ManagerNotificationRecord>>(
           `SELECT payload FROM manager_notifications
@@ -1279,6 +1291,13 @@ export class WorkRequestsRepository {
     }
 
     const current = this.tasks.get(input.taskId);
+    if (current) {
+      const authorized = input.authorizeTaskWrite(current);
+      if (authorized) {
+        await authorized;
+        if (this.tasks.get(input.taskId) !== current) throw new TaskResumePlanConflictError();
+      }
+    }
     const notification = [...this.managerNotifications.values()]
       .filter((candidate) => candidate.taskId === input.taskId && candidate.type === "TASK_RESUMED")
       .sort(
@@ -1448,6 +1467,8 @@ export class WorkRequestsRepository {
           throw new TaskReassignmentConflictError();
         }
 
+        await input.authorizeTaskWrite(current, transaction);
+
         const notificationResult = await transaction.query<PayloadRow<ManagerNotificationRecord>>(
           `SELECT payload FROM manager_notifications
            WHERE task_id = $1 AND notification_type = 'TASK_RESUMED'
@@ -1588,6 +1609,8 @@ export class WorkRequestsRepository {
         };
         assertResumePlanUnlocked();
         const beforeValidation = this.tasks.get(input.taskId);
+        const authorized = input.authorizeTaskWrite(current);
+        if (authorized) await authorized;
         await input.validateEligibility(current);
         if (this.tasks.get(input.taskId) !== beforeValidation) {
           throw new TaskReassignmentConflictError();
@@ -1626,6 +1649,7 @@ export class WorkRequestsRepository {
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt)) {
           throw new TaskAdminClosureConflictError();
         }
+        await input.authorizeTaskWrite(current, transaction);
         const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
           "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
           [current.sourceRequestId],
@@ -1728,6 +1752,11 @@ export class WorkRequestsRepository {
     if (!current || current.updatedAt !== input.expectedTaskUpdatedAt ||
       !["ASSIGNED", "BLOCKED"].includes(current.status)) {
       throw new TaskAdminClosureConflictError();
+    }
+    const authorized = input.authorizeTaskWrite(current);
+    if (authorized) {
+      await authorized;
+      if (this.tasks.get(input.taskId) !== current) throw new TaskAdminClosureConflictError();
     }
     const closedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
     const closed: TaskDto = { ...current, blockedReviewAt: null, closedAt,

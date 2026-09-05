@@ -191,6 +191,8 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
         );
         const ordinaryReplacement = await createAssignableUser(database, "ordinary");
         const reassigned = await repository.reassignTask({
+          // Persistence fixture: authorization is exercised by the service integration suites.
+          authorizeTaskWrite: () => undefined,
           // Isolates persistence from the separately tested assignment policy.
           validateEligibility: async () => undefined,
           actorId: managerId,
@@ -219,6 +221,8 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
         const resumed = await repository.resumeTask(resume);
         const resumeReplacement = await createAssignableUser(database, "resume-plan");
         const decision = await repository.decideResumePlan({
+          // Persistence fixture: authorization is exercised by the service integration suites.
+          authorizeTaskWrite: () => undefined,
           actorId: managerId,
           actorName: "Manager test",
           assigneeId: resumeReplacement.id,

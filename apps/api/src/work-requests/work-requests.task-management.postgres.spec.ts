@@ -394,6 +394,8 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
         resumePlanSnapshot: { assigneeId: task.assigneeId, taskUpdatedAt: task.updatedAt },
       });
       const result = await repository.decideResumePlan({
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         taskId: task.id,
         actorId: manager.userId,
         actorName: manager.displayName,
@@ -663,6 +665,8 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
         const before = await snapshot(task);
         await expect(
           repository.adminCloseTask({
+            // Persistence fixture: authorization is exercised by the service integration suites.
+            authorizeTaskWrite: () => undefined,
             actorId: manager.userId,
             taskId: task.id,
             closureReason: "Nepermis.",

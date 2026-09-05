@@ -154,6 +154,8 @@ function reassignmentInput(
   assignee: { displayName: string; id: string },
 ): ReassignTaskPersistenceInput {
   return {
+    // Persistence fixture: authorization is exercised by the service integration suites.
+    authorizeTaskWrite: () => undefined,
     // Persistence/rollback tests isolate the service's eligibility callback.
     validateEligibility: async () => undefined,
     actorId: managerId,
@@ -199,6 +201,8 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
     const { notification, task } = await prepare("deadline-single-winner");
     const dueAt = new Date(Date.now() + 259_200_000).toISOString();
     const input = {
+      // Persistence fixture: authorization is exercised by the service integration suites.
+      authorizeTaskWrite: () => undefined,
       actorId: managerId,
       actorName: "Manager test",
       assigneeId,
@@ -225,6 +229,8 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
   it("commits one unchanged confirmation source and rejects a duplicate without extra rows", async () => {
     const { notification, request, task } = await prepare("confirmation-single-winner");
     const input = {
+      // Persistence fixture: authorization is exercised by the service integration suites.
+      authorizeTaskWrite: () => undefined,
       actorId: managerId,
       actorName: "Manager test",
       assigneeId,
@@ -275,6 +281,8 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
   it("blocks stale-version reassignment after unchanged confirmation commits", async () => {
     const { notification, task } = await prepare("confirmation-reassign-race");
     await repository.decideResumePlan({
+      // Persistence fixture: authorization is exercised by the service integration suites.
+      authorizeTaskWrite: () => undefined,
       actorId: managerId,
       actorName: "Manager test",
       assigneeId,
@@ -288,6 +296,8 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
 
     await expect(
       repository.reassignTask({
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         validateEligibility: async () => undefined,
         actorId: managerId,
         assigneeId: randomUUID(),
@@ -330,6 +340,8 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
 
     await expect(
       failingRepository.decideResumePlan({
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         actorId: managerId,
         actorName: "Manager test",
         assigneeId,
@@ -365,6 +377,8 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
     };
     await repository.saveManagerNotification(newerNotification);
     const base = {
+      // Persistence fixture: the service integration suites exercise authorization.
+      authorizeTaskWrite: () => undefined,
       actorId: managerId,
       actorName: "Manager test",
       assigneeId,
@@ -412,6 +426,8 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
     );
 
     const result = await repository.decideResumePlan({
+      // Persistence fixture: authorization is exercised by the service integration suites.
+      authorizeTaskWrite: () => undefined,
       actorId: managerId,
       actorName: "Manager test",
       assigneeId: replacementId,

@@ -276,6 +276,40 @@ function managerNotification(
   };
 }
 
+describe("Phase 3A memory-mode fail closed", () => {
+  it.each(["reassign", "admin-close", "resume-plan", "blockage-review"] as const)(
+    "%s refuses DM without canonical scopes and leaves every mutation sink unchanged",
+    async (action) => {
+      const current = createService(true);
+      const { service, repository, audit, outbox } = current;
+      const prepared = action === "resume-plan"
+        ? await createAwaitingResumePlan(service, `scope-${action}`)
+        : action === "blockage-review"
+          ? await createBlockedTask(service, `scope-${action}`)
+          : await createAssignedTask(service, `scope-${action}`);
+      const task = prepared.task;
+      const snapshot = async () => ({
+        task: await repository.findTaskById(task.id), request: await repository.findById(task.sourceRequestId),
+        audit: await audit.list(), outbox: await outbox.list(), notifications: await repository.listManagerNotifications(),
+      });
+      const before = await snapshot();
+      const plan = action === "resume-plan" ? await service.getTaskResumePlan(task.id, executive) : undefined;
+      const operation = action === "reassign"
+        ? service.reassignTask(task.id, { assigneeId: technicalUserId, dueAt }, divisionManager)
+        : action === "admin-close"
+          ? service.adminCloseTask(task.id, { closureReason: "Synthetic reason" }, divisionManager)
+          : action === "resume-plan"
+            ? service.decideTaskResumePlan(task.id, { assigneeId: task.assigneeId, dueAt: task.dueAt,
+              expectedTaskUpdatedAt: task.updatedAt, resumeNotificationId: plan?.resumeNotificationId }, divisionManager)
+            : service.scheduleTaskBlockageReview(task.id, { reviewAt: dueAt,
+              expectedBlockedAt: task.blockedAt, expectedBlockedReviewAt: task.blockedReviewAt,
+              expectedTaskUpdatedAt: task.updatedAt }, divisionManager);
+      await expect(operation).rejects.toMatchObject({ status: 403, response: { error: "management_scope_forbidden" } });
+      expect(await snapshot()).toEqual(before);
+    },
+  );
+});
+
 describe("WorkRequestsService", () => {
   it("deduplicates repeated submissions", async () => {
     const { audit, outbox, service } = createService();
@@ -717,7 +751,8 @@ describe("WorkRequestsService", () => {
 
     const task = await repository.findTaskById(taskPayload.id);
 
-    expect(task).toEqual({ ...taskPayload, responsibleDivisionId: null });
+    expect(task).toEqual({ ...taskPayload, responsibleDivisionId: null,
+      locationCode: null, locationName: null, responsibleDivisionCode: null, responsibleDivisionName: null });
     expect(task).not.toHaveProperty("dueAt");
   });
 
@@ -812,15 +847,17 @@ describe("WorkRequestsService", () => {
     );
   });
 
-  it("lets a Division Manager reassign a task", async () => {
+  it("denies memory-mode DM reassignment without a canonical scope, preserving Executive", async () => {
     const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-division");
     const assignee = await createAlternateAssignee(identity);
 
+    await expect(service.reassignTask(task.id, { assigneeId: assignee.id, dueAt }, divisionManager))
+      .rejects.toMatchObject({ status: 403, response: { error: "management_scope_forbidden" } });
     const reassigned = await service.reassignTask(
       task.id,
       { assigneeId: assignee.id, dueAt },
-      divisionManager,
+      executive,
     );
 
     expect(reassigned.assigneeId).toBe(assignee.id);
@@ -992,7 +1029,7 @@ describe("WorkRequestsService", () => {
   });
 
   it.each([executive, divisionManager])(
-    "lets $roles administratively close an ASSIGNED task without inventing resolution",
+    "preserves Executive ASSIGNED closure and fails closed for $roles without canonical scopes",
     async (manager) => {
       const { audit, outbox, repository, service } = createService();
       const { request, task } = await createAssignedTask(service, "admin-close-assigned");
@@ -1005,6 +1042,18 @@ describe("WorkRequestsService", () => {
         blockedAt: task.createdAt,
         blockReason: "Istoric păstrat, nu o nouă blocare.",
       });
+      if (!manager.roles.includes("EXECUTIVE_MANAGER")) {
+        const beforeRequest = await repository.findById(request.id);
+        const beforeAudit = await audit.list();
+        const beforeOutbox = await outbox.list();
+        await expect(service.adminCloseTask(task.id, { closureReason: "Nepermis." }, manager))
+          .rejects.toMatchObject({ status: 403, response: { error: "management_scope_forbidden" } });
+        expect(await repository.findTaskById(task.id)).toEqual(before);
+        expect(await repository.findById(request.id)).toEqual(beforeRequest);
+        expect(await audit.list()).toEqual(beforeAudit);
+        expect(await outbox.list()).toEqual(beforeOutbox);
+        return;
+      }
       const closed = await service.adminCloseTask(
         task.id, { closureReason: "  Nu mai este necesar.  " }, manager,
       );
@@ -1079,6 +1128,8 @@ describe("WorkRequestsService", () => {
       await expect(service.adminCloseTask(task.id, { closureReason: "Nepermis." }, executive))
         .rejects.toBeInstanceOf(ConflictException);
       await expect(repository.adminCloseTask({
+        // Persistence fixture: authorization is exercised by the service integration suites.
+        authorizeTaskWrite: () => undefined,
         taskId: task.id, actorId: executive.userId, closureReason: "Nepermis.",
         expectedTaskUpdatedAt: before.updatedAt,
       })).rejects.toBeInstanceOf(TaskAdminClosureConflictError);
@@ -1224,18 +1275,20 @@ describe("WorkRequestsService", () => {
     expect(outboxEvent?.payload).toMatchObject({ closureReason, requestId: request.id });
   });
 
-  it("lets a Division Manager administratively close a BLOCKED task", async () => {
+  it("denies memory-mode DM BLOCKED closure without a canonical scope, preserving Executive", async () => {
     const { service } = createService();
     const { task } = await createBlockedTask(service, "admin-close-division");
 
+    await expect(service.adminCloseTask(task.id, { closureReason: "Lucrarea a fost anulată." }, divisionManager))
+      .rejects.toMatchObject({ status: 403, response: { error: "management_scope_forbidden" } });
     const closed = await service.adminCloseTask(
       task.id,
       { closureReason: "Lucrarea a fost anulată." },
-      divisionManager,
+      executive,
     );
 
     expect(closed).toMatchObject({
-      closedById: divisionManager.userId,
+      closedById: executive.userId,
       status: "ADMIN_CLOSED",
     });
   });
@@ -1590,6 +1643,8 @@ describe("WorkRequestsService", () => {
     } as unknown as DatabaseService);
 
     await repository.reassignTask({
+      // Persistence fixture: authorization is exercised by the service integration suites.
+      authorizeTaskWrite: () => undefined,
       // Storage serialization test; service eligibility is tested through real fixtures.
       validateEligibility: async () => undefined,
       actorId: executive.userId,
@@ -1825,15 +1880,14 @@ describe("WorkRequestsService", () => {
   it.each([
     ["Executive Manager", executive],
     ["Division Manager", divisionManager],
-  ] as const)("allows %s to schedule a future blocked review", async (_label, principal) => {
+  ] as const)("enforces memory-mode authority for %s scheduling a future blocked review", async (_label, principal) => {
     const { service } = createService();
     const { task } = await createBlockedTask(
       service,
       `blocked-review-${principal.roles[0]?.toLowerCase()}`,
     );
     const reviewAt = new Date(Date.now() + 4 * 60 * 60 * 1_000).toISOString();
-    await expect(
-      service.scheduleTaskBlockageReview(
+    const operation = service.scheduleTaskBlockageReview(
         task.id,
         {
           expectedBlockedAt: task.blockedAt,
@@ -1843,8 +1897,12 @@ describe("WorkRequestsService", () => {
           reviewAt,
         },
         principal,
-      ),
-    ).resolves.toMatchObject({ blockedReviewAt: reviewAt, status: "BLOCKED" });
+      );
+    if (principal.roles.includes("EXECUTIVE_MANAGER")) {
+      await expect(operation).resolves.toMatchObject({ blockedReviewAt: reviewAt, status: "BLOCKED" });
+    } else {
+      await expect(operation).rejects.toMatchObject({ status: 403, response: { error: "management_scope_forbidden" } });
+    }
   });
 
   it.each([
@@ -2556,6 +2614,10 @@ describe("WorkRequestsService", () => {
     const desiredDueAt = changeDueAt
       ? new Date(Date.now() + 345_600_000).toISOString()
       : task.dueAt;
+    await expect(service.decideTaskResumePlan(task.id, {
+      assigneeId: replacement.id, dueAt: desiredDueAt, expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+      resumeNotificationId: plan.resumeNotificationId,
+    }, divisionManager)).rejects.toMatchObject({ status: 403, response: { error: "management_scope_forbidden" } });
     const result = await service.decideTaskResumePlan(
       task.id,
       {
@@ -2564,7 +2626,7 @@ describe("WorkRequestsService", () => {
         expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
         resumeNotificationId: plan.resumeNotificationId,
       },
-      divisionManager,
+      executive,
     );
 
     expect(result.task).toMatchObject({
