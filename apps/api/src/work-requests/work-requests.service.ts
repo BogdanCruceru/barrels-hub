@@ -45,6 +45,7 @@ import {
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import type { DatabaseTransaction } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
 import {
   AdminTaskResponsibleDivisionRepository,
@@ -837,7 +838,8 @@ export class WorkRequestsService {
 
     const input: TaskReassignmentInput = parsed.data;
     this.assertFutureDueAt(input.dueAt);
-    const assignee = await this.getAssignableUser(input.assigneeId, task.locationId);
+    const assignee = await this.identity.findDirectoryUser(input.assigneeId);
+    if (!assignee) throw new BadRequestException("Responsabilul nu există.");
     const now = new Date().toISOString();
     const dueAt = new Date(input.dueAt).toISOString();
 
@@ -851,6 +853,31 @@ export class WorkRequestsService {
         expectedTaskUpdatedAt: task.updatedAt,
         taskId: task.id,
         updatedAt: now,
+        validateEligibility: async (current, transaction) => {
+          this.authorization.assertCanApproveAssignment(principal, current.locationId);
+          if (!current.responsibleDivisionId) {
+            throw new ConflictException({
+              error: "task_responsible_division_required",
+              message: "Selectează divizia responsabilă a taskului înainte de reatribuire.",
+            });
+          }
+          await this.validateResponsibleDivision(
+            current.locationId,
+            current.responsibleDivisionId,
+            transaction,
+          );
+          // PostgreSQL already revalidates/locks the user in the repository.
+          // Memory mode must apply the same legacy rules, using current context.
+          if (!transaction) await this.getAssignableUser(assignee.id, current.locationId);
+          if (!(await this.getAssignmentEligibilityRepository().hasActiveMembership(
+            assignee.id,
+            current.locationId,
+            current.responsibleDivisionId,
+            transaction,
+          ))) {
+            throw this.assigneeNotEligibleForDivision();
+          }
+        },
       });
     } catch (error) {
       if (error instanceof TaskResumePlanLockedError) {
@@ -1783,13 +1810,14 @@ export class WorkRequestsService {
   private async validateResponsibleDivision(
     locationId: string,
     divisionId: string,
+    transaction?: DatabaseTransaction,
   ): Promise<ResponsibleDivisionRecord> {
     const repository = this.getResponsibleDivisionRepository();
-    const location = await repository.findLocationById(locationId);
+    const location = await repository.findLocationById(locationId, transaction);
     if (!location) throw this.invalidResponsibleDivision("Locația nu există.");
     if (!location.active) throw this.responsibleDivisionLocationInactive();
 
-    const division = await repository.findDivisionById(divisionId);
+    const division = await repository.findDivisionById(divisionId, transaction);
     if (!division) throw this.invalidResponsibleDivision("Divizia responsabilă nu există.");
     if (!division.active) {
       throw new ConflictException({
@@ -1798,7 +1826,7 @@ export class WorkRequestsService {
       });
     }
 
-    const mapping = await repository.findMapping(locationId, divisionId);
+    const mapping = await repository.findMapping(locationId, divisionId, transaction);
     if (!mapping) {
       throw new ConflictException({
         error: "responsible_division_not_mapped_to_location",
@@ -1874,12 +1902,16 @@ export class WorkRequestsService {
         responsibleDivision.id,
       ))
     ) {
-      throw new ConflictException({
-        error: "assignee_not_eligible_for_division",
-        message: "Responsabilul selectat nu este eligibil pentru locația și divizia alese.",
-      });
+      throw this.assigneeNotEligibleForDivision();
     }
     return { assignee, responsibleDivision };
+  }
+
+  private assigneeNotEligibleForDivision(): ConflictException {
+    return new ConflictException({
+      error: "assignee_not_eligible_for_division",
+      message: "Responsabilul selectat nu este eligibil pentru locația și divizia alese.",
+    });
   }
 
   private async getRequestForAssignment(id: string): Promise<WorkRequestDto> {

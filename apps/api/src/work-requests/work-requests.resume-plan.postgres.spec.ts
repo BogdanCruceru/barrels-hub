@@ -154,6 +154,8 @@ function reassignmentInput(
   assignee: { displayName: string; id: string },
 ): ReassignTaskPersistenceInput {
   return {
+    // Persistence/rollback tests isolate the service's eligibility callback.
+    validateEligibility: async () => undefined,
     actorId: managerId,
     assigneeId: assignee.id,
     assigneeName: "Ignored service snapshot",
@@ -286,6 +288,7 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
 
     await expect(
       repository.reassignTask({
+        validateEligibility: async () => undefined,
         actorId: managerId,
         assigneeId: randomUUID(),
         assigneeName: "Operator concurent",

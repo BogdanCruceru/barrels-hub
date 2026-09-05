@@ -13,6 +13,8 @@ import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import type { DatabaseService, DatabaseTransaction } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
+import { AdminTaskResponsibleDivisionRepository } from "./admin-task-responsible-division.repository";
+import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import {
   type ManagerNotificationRecord,
   TaskAdminClosureConflictError,
@@ -25,9 +27,11 @@ import { WorkRequestsService } from "./work-requests.service";
 const barrelsPub = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const restaurantNava = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02";
 const technicalUserId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106";
+const reassignmentDivisionId = "91000000-0000-4000-8000-000000000012";
 
-function createService(): {
+function createService(reassignment = false): {
   audit: AuditService;
+  eligibility: AssignmentEligibilityRepository;
   identity: IdentityService;
   outbox: OutboxService;
   repository: WorkRequestsRepository;
@@ -39,8 +43,27 @@ function createService(): {
   );
   const outbox = new OutboxService();
   const repository = new WorkRequestsRepository();
+  const responsibleDivisions = new AdminTaskResponsibleDivisionRepository(
+    { enabled: false } as DatabaseService,
+    repository,
+  );
+  const eligibility = new AssignmentEligibilityRepository();
+  if (reassignment) {
+    // Lifecycle fixtures are eligible; exact eligibility is exercised separately.
+    responsibleDivisions.seedMemoryCatalog({
+      locations: [{ id: barrelsPub, active: true }],
+      divisions: [{ id: reassignmentDivisionId, code: "TECHNICAL", name: "Tehnic", active: true }],
+      mappings: [{ locationId: barrelsPub, divisionId: reassignmentDivisionId, active: true }],
+    });
+    vi.spyOn(eligibility, "hasActiveMembership").mockResolvedValue(true);
+    const saveTask = repository.saveTask.bind(repository);
+    vi.spyOn(repository, "saveTask").mockImplementation((task) =>
+      saveTask({ ...task, responsibleDivisionId: reassignmentDivisionId }),
+    );
+  }
   return {
     audit,
+    eligibility,
     identity,
     outbox,
     repository,
@@ -51,6 +74,9 @@ function createService(): {
       outbox,
       repository,
       identity,
+      undefined,
+      responsibleDivisions,
+      eligibility,
     ),
   };
 }
@@ -734,7 +760,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("lets an Executive Manager reassign an ASSIGNED task", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-executive");
     const assignee = await createAlternateAssignee(identity);
     const newDueAt = new Date(Date.now() + 172_800_000).toISOString();
@@ -755,10 +781,10 @@ describe("WorkRequestsService", () => {
   });
 
   it.each([
-    ["an existing responsible division", crypto.randomUUID()],
+    ["an existing responsible division", reassignmentDivisionId],
     ["a null responsible division", null],
   ])("preserves %s during in-memory reassignment", async (_label, responsibleDivisionId) => {
-    const { identity, repository, service } = createService();
+    const { identity, repository, service } = createService(true);
     const { task } = await createAssignedTask(
       service,
       `reassign-responsible-division-${responsibleDivisionId ?? "null"}`,
@@ -766,12 +792,20 @@ describe("WorkRequestsService", () => {
     await repository.updateTask({ ...task, responsibleDivisionId });
     const assignee = await createAlternateAssignee(identity);
 
-    const reassigned = await service.reassignTask(
+    const operation = service.reassignTask(
       task.id,
       { assigneeId: assignee.id, dueAt: new Date(Date.now() + 172_800_000).toISOString() },
       executive,
     );
-
+    if (!responsibleDivisionId) {
+      await expect(operation).rejects.toMatchObject({
+        response: { error: "task_responsible_division_required" },
+        status: 409,
+      });
+      expect((await repository.findTaskById(task.id))?.responsibleDivisionId).toBeNull();
+      return;
+    }
+    const reassigned = await operation;
     expect(reassigned.responsibleDivisionId).toBe(responsibleDivisionId);
     expect((await repository.findTaskById(task.id))?.responsibleDivisionId).toBe(
       responsibleDivisionId,
@@ -779,7 +813,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("lets a Division Manager reassign a task", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-division");
     const assignee = await createAlternateAssignee(identity);
 
@@ -793,7 +827,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("rejects reassignment by Location Manager or staff", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-permissions");
     const assignee = await createAlternateAssignee(identity);
     const input = { assigneeId: assignee.id, dueAt };
@@ -803,7 +837,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("rejects an inactive new assignee", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-inactive");
     const assignee = await createAlternateAssignee(identity, { active: false });
 
@@ -813,7 +847,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("rejects an EXTERNAL_PARTNER new assignee", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-external");
     const assignee = await createAlternateAssignee(identity, { roles: ["EXTERNAL_PARTNER"] });
 
@@ -823,7 +857,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("rejects a new assignee from another location", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-location");
     const assignee = await createAlternateAssignee(identity, { locationId: restaurantNava });
 
@@ -833,7 +867,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("requires a future dueAt for reassignment", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-deadline");
     const assignee = await createAlternateAssignee(identity);
 
@@ -850,7 +884,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("rejects reassignment of a RESOLVED task", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-resolved");
     const assignee = await createAlternateAssignee(identity);
     await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
@@ -863,7 +897,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("resets current operational state when reassigning an IN_PROGRESS task", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-progress");
     const assignee = await createAlternateAssignee(identity);
     await service.transitionTask(task.id, { action: "MARK_SEEN" }, technical);
@@ -883,7 +917,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("preserves the previous block reason in audit when reassigning a BLOCKED task", async () => {
-    const { audit, identity, service } = createService();
+    const { audit, identity, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-blocked");
     const assignee = await createAlternateAssignee(identity);
     await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
@@ -907,7 +941,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("lets an Executive Manager reassign a task to the same assignee", async () => {
-    const { audit, service } = createService();
+    const { audit, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-same-assignee");
     await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, technical);
     await service.transitionTask(task.id, { action: "START" }, technical);
@@ -937,7 +971,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("does not record a successful reassignment audit when the guarded update conflicts", async () => {
-    const { audit, identity, repository, service } = createService();
+    const { audit, identity, repository, service } = createService(true);
     const { task } = await createAssignedTask(service, "reassign-conflict");
     const assignee = await createAlternateAssignee(identity);
     vi.spyOn(repository, "reassignTask").mockRejectedValueOnce(new TaskReassignmentConflictError());
@@ -1556,6 +1590,8 @@ describe("WorkRequestsService", () => {
     } as unknown as DatabaseService);
 
     await repository.reassignTask({
+      // Storage serialization test; service eligibility is tested through real fixtures.
+      validateEligibility: async () => undefined,
       actorId: executive.userId,
       assigneeId: task.assigneeId,
       assigneeName: task.assigneeName,
@@ -1836,8 +1872,95 @@ describe("WorkRequestsService", () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
   });
 
+  it("rejects reassignment when Resume Plan is confirmed during pending eligibility without changing Task", async () => {
+    const { audit, eligibility, identity, outbox, repository, service } = createService(true);
+    const { plan, request, task } = await createAwaitingResumePlan(
+      service,
+      "reassign-resume-confirmed-during-eligibility",
+    );
+    const replacement = await createAlternateAssignee(identity);
+    expect(plan.state).toBe("AWAITING");
+    expect((await repository.findLatestTaskResumeNotification(task.id))?.resumePlanDecision)
+      .toBeUndefined();
+
+    // Use actual exact membership eligibility; only pause its completion.
+    vi.mocked(eligibility.hasActiveMembership).mockRestore();
+    eligibility.seedMemoryMemberships([{
+      userId: replacement.id,
+      locationId: task.locationId,
+      divisionId: reassignmentDivisionId,
+      active: true,
+    }]);
+    const checkMembership = eligibility.hasActiveMembership.bind(eligibility);
+    expect(await identity.isAssignableToLocation(replacement.id, task.locationId)).toBe(true);
+    expect(await checkMembership(replacement.id, task.locationId, reassignmentDivisionId)).toBe(true);
+
+    let markEligibilityStarted!: () => void;
+    let releaseEligibility!: () => void;
+    const eligibilityStarted = new Promise<void>((resolve) => { markEligibilityStarted = resolve; });
+    const eligibilityReleased = new Promise<void>((resolve) => { releaseEligibility = resolve; });
+    const validation = vi.spyOn(eligibility, "hasActiveMembership").mockImplementationOnce(
+      async (...args) => {
+        markEligibilityStarted();
+        await eligibilityReleased;
+        return checkMembership(...args);
+      },
+    );
+    const taskBefore = await repository.findTaskById(task.id);
+    const requestBefore = await repository.findById(request.id);
+    const pending = service.reassignTask(task.id, {
+      assigneeId: replacement.id,
+      dueAt: new Date(Date.now() + 259_200_000).toISOString(),
+    }, executive);
+    const settled = pending.then(() => undefined, () => undefined);
+
+    try {
+      await Promise.race([
+        eligibilityStarted,
+        settled.then(() => { throw new Error("Reassignment did not reach pending eligibility."); }),
+      ]);
+      const confirmed = await service.decideTaskResumePlan(task.id, {
+        assigneeId: task.assigneeId,
+        dueAt: task.dueAt,
+        expectedTaskUpdatedAt: plan.snapshot?.taskUpdatedAt,
+        resumeNotificationId: plan.resumeNotificationId,
+      }, executive);
+      expect(confirmed.resumePlan.state).toBe("CONFIRMED");
+      expect(confirmed.task).toEqual(taskBefore);
+      expect(await repository.findTaskById(task.id)).toEqual(taskBefore);
+      expect(await repository.findById(request.id)).toEqual(requestBefore);
+      const confirmedAudit = await audit.list();
+      const confirmedOutbox = await outbox.list();
+      const confirmedNotification = await repository.findLatestTaskResumeNotification(task.id);
+      expect(confirmedAudit.filter((event) => event.action === "task.resume_plan_decided"))
+        .toHaveLength(1);
+      expect(confirmedOutbox.filter((event) => event.type === "task.resume_plan_confirmed"))
+        .toHaveLength(1);
+
+      releaseEligibility();
+      await expectResumePlanLocked(pending);
+      expect(validation).toHaveBeenCalledExactlyOnceWith(
+        replacement.id, task.locationId, reassignmentDivisionId, undefined,
+      );
+      expect(await validation.mock.results[0]?.value).toBe(true);
+      expect(await repository.findTaskById(task.id)).toEqual(taskBefore);
+      expect(await repository.findById(request.id)).toEqual(requestBefore);
+      expect(await audit.list()).toEqual(confirmedAudit);
+      expect(await outbox.list()).toEqual(confirmedOutbox);
+      expect((await audit.list()).filter((event) => event.action === "task.reassigned"))
+        .toHaveLength(0);
+      expect((await outbox.list()).filter((event) => event.type === "task.reassigned"))
+        .toHaveLength(0);
+      expect(await repository.findLatestTaskResumeNotification(task.id)).toEqual(confirmedNotification);
+      expect((await service.getTaskResumePlan(task.id, executive)).state).toBe("CONFIRMED");
+    } finally {
+      releaseEligibility();
+      await settled;
+    }
+  });
+
   it("rejects ordinary reassignment for a current CONFIRMED resume plan without writes", async () => {
-    const { audit, identity, outbox, repository, service } = createService();
+    const { audit, identity, outbox, repository, service } = createService(true);
     const { plan, request, task } = await createAwaitingResumePlan(
       service,
       "reassign-resume-confirmed",
@@ -1876,7 +1999,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("rejects ordinary reassignment for a current deadline-only MODIFIED resume plan", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { plan, task } = await createAwaitingResumePlan(
       service,
       "reassign-resume-modified-deadline",
@@ -1908,7 +2031,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("rejects ordinary reassignment while an assignee-change MODIFIED plan remains current", async () => {
-    const { identity, service } = createService();
+    const { identity, service } = createService(true);
     const { plan, task } = await createAwaitingResumePlan(
       service,
       "reassign-resume-modified-assignee",
@@ -1943,7 +2066,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("restores ordinary reassignment after a confirmed resume plan becomes SUPERSEDED", async () => {
-    const { identity, repository, service } = createService();
+    const { identity, repository, service } = createService(true);
     const { plan, task } = await createAwaitingResumePlan(
       service,
       "reassign-resume-superseded",
@@ -1982,7 +2105,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("does not let legacy or malformed resume notifications create a reassignment lock", async () => {
-    const { identity, repository, service } = createService();
+    const { identity, repository, service } = createService(true);
     const replacement = await createAlternateAssignee(identity);
     const cases = [
       { key: "reassign-resume-legacy", malformed: false },
@@ -2034,7 +2157,7 @@ describe("WorkRequestsService", () => {
   });
 
   it("preserves authorization ordering for reassignment of a current confirmed plan", async () => {
-    const { identity, repository, service } = createService();
+    const { identity, repository, service } = createService(true);
     const { plan, task } = await createAwaitingResumePlan(
       service,
       "reassign-resume-authorization",
