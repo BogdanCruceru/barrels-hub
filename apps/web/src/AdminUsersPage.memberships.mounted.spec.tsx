@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   listAdminLocationDivisions: vi.fn(),
   listAdminLocations: vi.fn(),
   listAdminUserMemberships: vi.fn(),
+  listAdminUserManagementScopes: vi.fn(),
   listAdminUsers: vi.fn(),
   listLocations: vi.fn(),
   updateAdminUser: vi.fn(),
@@ -219,6 +220,7 @@ describe("AdminUsersPage memberships", () => {
     mocks.listAdminDivisions.mockResolvedValue([food, beverages]);
     mocks.listAdminLocationDivisions.mockResolvedValue([foodMapping, beveragesMapping]);
     mocks.listAdminUserMemberships.mockResolvedValue([]);
+    mocks.listAdminUserManagementScopes.mockResolvedValue([]);
   });
 
   afterEach(async () => {
@@ -249,7 +251,8 @@ describe("AdminUsersPage memberships", () => {
     await openEditor(page);
 
     expect(mocks.listAdminUserMemberships).toHaveBeenCalledWith("header.current.signature", userId);
-    expect(mocks.listAdminLocations).toHaveBeenCalledTimes(1);
+    // Memberships and management scopes independently load their read-only catalogs.
+    expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
     expect(page.container.textContent).toContain("Roluri");
     expect(page.container.textContent).toContain("Locații — acces actual");
     expect(page.container.textContent).toContain("Apartenențe organizaționale");
@@ -495,9 +498,10 @@ describe("AdminUsersPage memberships", () => {
     await settle();
 
     expect(mocks.listAdminUserMemberships).toHaveBeenCalledTimes(2);
-    expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
-    expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(2);
-    expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(2);
+    // Initial reads for both independent sections, then the membership conflict refresh.
+    expect(mocks.listAdminLocations).toHaveBeenCalledTimes(3);
+    expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(3);
+    expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(3);
     expect(checkbox(page.container, "Bucătărie / Food la Barrels Pub").checked).toBe(false);
     expect(page.container.textContent).toContain(
       "Apartenența era deja inactivă. Datele au fost reîncărcate.",
