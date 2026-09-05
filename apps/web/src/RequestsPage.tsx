@@ -1,8 +1,8 @@
 import type {
   AuthPrincipal,
-  DirectoryUserDto,
   ManagerNotificationDto,
   ReviewDecisionInput,
+  TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
   WorkRequestDto,
@@ -16,8 +16,8 @@ import {
   assignRequest,
   decideAssignment,
   decideRequestReview,
-  listAssignableUsers,
   listAssignmentDivisionOptions,
+  listAssignmentEligibleAssignees,
   listInbox,
   listManagerNotifications,
   listRequests,
@@ -461,6 +461,12 @@ interface AssignmentActionsProps {
 
 const divisionOptionsLoadError =
   "Diviziile disponibile nu au putut fi încărcate. Încearcă din nou.";
+const eligibleAssigneesLoadError =
+  "Executanții eligibili nu au putut fi încărcați. Încearcă din nou.";
+const assigneeUnavailableError =
+  "Executantul selectat nu mai este eligibil pentru această divizie. Reîncarcă lista și alege din nou.";
+const proposedAssigneeIneligibleError =
+  "Executantul propus nu este eligibil pentru divizia selectată. Folosește «Modifică» pentru a alege alt executant.";
 const divisionUnavailableError =
   "Divizia selectată nu mai este disponibilă pentru această locație. Reîncarcă opțiunile și încearcă din nou.";
 const divisionUnavailableCodes = new Set([
@@ -502,8 +508,13 @@ function AssignmentActions({
   onUpdated,
   token,
 }: AssignmentActionsProps): React.JSX.Element {
-  const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
+  const [assignees, setAssignees] = useState<TaskAssignmentAssigneeOptionDto[]>([]);
+  const [assigneesContext, setAssigneesContext] = useState("");
+  const [assigneesLoading, setAssigneesLoading] = useState(false);
+  const [assigneesError, setAssigneesError] = useState("");
+  const [assigneesReloadKey, setAssigneesReloadKey] = useState(0);
   const [selectedAssigneeId, setSelectedAssigneeId] = useState("");
+  const [changingAssignee, setChangingAssignee] = useState(false);
   const [divisionOptions, setDivisionOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
   const [divisionOptionsError, setDivisionOptionsError] = useState("");
   const [divisionOptionsLoading, setDivisionOptionsLoading] = useState(true);
@@ -515,19 +526,35 @@ function AssignmentActions({
   const [rejectionReason, setRejectionReason] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
-
-  useEffect(() => {
-    void listAssignableUsers(token, item.locationId).then((users) => {
-      setAssignees(users);
-      setSelectedAssigneeId("");
-    });
-  }, [item.locationId, token]);
+  const mutationInFlight = useRef(false);
+  const proposal = item.assignmentProposal;
+  const approvingProposal = proposal?.status === "PENDING" && !changingAssignee;
+  const divisionIsValid = Boolean(
+    responsibleDivisionId &&
+      !divisionOptionsLoading &&
+      !divisionOptionsError &&
+      divisionOptions.some((division) => division.divisionId === responsibleDivisionId),
+  );
+  const eligibleContext = divisionIsValid
+    ? `${token}:${item.id}:${item.locationId}:${responsibleDivisionId}`
+    : "";
+  const assigneesReady = Boolean(
+    eligibleContext &&
+      assigneesContext === eligibleContext &&
+      !assigneesLoading &&
+      !assigneesError,
+  );
+  const proposedAssigneeIsEligible =
+    assigneesReady && assignees.some((user) => user.userId === proposal?.proposedAssigneeId);
+  const selectedAssigneeIsEligible =
+    assigneesReady && assignees.some((user) => user.userId === selectedAssigneeId);
 
   useEffect(() => {
     void divisionOptionsReloadKey;
     let active = true;
     setDivisionOptions([]);
     setResponsibleDivisionId("");
+    setSelectedAssigneeId("");
     setDivisionOptionsError("");
     setDivisionOptionsLoading(true);
     void loadDivisionOptions(item.locationId, divisionOptionsReloadKey > 0)
@@ -543,9 +570,47 @@ function AssignmentActions({
     return () => {
       active = false;
     };
-  }, [divisionOptionsReloadKey, item.locationId, loadDivisionOptions]);
+  }, [divisionOptionsReloadKey, item.id, item.locationId, loadDivisionOptions]);
+
+  useEffect(() => {
+    void assigneesReloadKey;
+    setSelectedAssigneeId("");
+    setAssignees([]);
+    setAssigneesContext("");
+    setAssigneesError("");
+    if (!eligibleContext) {
+      setAssigneesLoading(false);
+      return;
+    }
+    let active = true;
+    setAssigneesLoading(true);
+    void listAssignmentEligibleAssignees(token, item.locationId, responsibleDivisionId)
+      .then((users) => {
+        if (!active) return;
+        setAssignees(users);
+        setAssigneesContext(eligibleContext);
+      })
+      .catch(() => {
+        if (active) setAssigneesError(eligibleAssigneesLoadError);
+      })
+      .finally(() => {
+        if (active) setAssigneesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [assigneesReloadKey, eligibleContext, item.locationId, responsibleDivisionId, token]);
+
+  function clearAssignee(): void {
+    setSelectedAssigneeId("");
+    setAssignees([]);
+    setAssigneesContext("");
+    setAssigneesError("");
+  }
 
   async function act(action: () => Promise<unknown>): Promise<void> {
+    if (mutationInFlight.current) return;
+    mutationInFlight.current = true;
     setError("");
     setPending(true);
     try {
@@ -554,16 +619,24 @@ function AssignmentActions({
       setDueHour("");
       setDueMinute("00");
       setResponsibleDivisionId("");
+      clearAssignee();
       onUpdated();
     } catch (caught) {
       if (isDivisionUnavailableError(caught)) {
+        clearAssignee();
         setResponsibleDivisionId("");
+        setDivisionOptions([]);
         setError(divisionUnavailableError);
         setDivisionOptionsReloadKey((current) => current + 1);
+      } else if (caught instanceof ApiError && caught.stableCode === "assignee_not_eligible_for_division") {
+        clearAssignee();
+        setError(assigneeUnavailableError);
+        setAssigneesReloadKey((current) => current + 1);
       } else {
         setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
       }
     } finally {
+      mutationInFlight.current = false;
       setPending(false);
     }
   }
@@ -574,69 +647,57 @@ function AssignmentActions({
     void act(() => decideAssignment(token, item.id, { action: "REJECT", reason: rejectionReason }));
   }
 
-  function dueAtForRequest(): string | undefined {
+  function submitAssignment(): void {
+    if (mutationInFlight.current) return;
+    setError("");
+    if (!divisionIsValid) {
+      setError("Selectează divizia responsabilă.");
+      return;
+    }
+    if (!assigneesReady) {
+      setError(assigneesError || "Așteaptă încărcarea executanților eligibili.");
+      return;
+    }
+    if (approvingProposal && !proposedAssigneeIsEligible) {
+      setError(proposedAssigneeIneligibleError);
+      return;
+    }
+    if (!approvingProposal && !selectedAssigneeIsEligible) {
+      setError("Selectează executantul.");
+      return;
+    }
     const iso = toDueAtIso(dueDate, dueHour, dueMinute);
-    if (!iso) setError("Data și ora termenului sunt obligatorii și trebuie să fie în viitor.");
-    return iso;
+    if (!iso) {
+      setError("Data și ora termenului sunt obligatorii și trebuie să fie în viitor.");
+      return;
+    }
+    void act(() =>
+      approvingProposal
+        ? decideAssignment(token, item.id, {
+            action: "APPROVE",
+            dueAt: iso,
+            responsibleDivisionId,
+          })
+        : proposal?.status === "PENDING"
+          ? decideAssignment(token, item.id, {
+              action: "CHANGE",
+              assigneeId: selectedAssigneeId,
+              dueAt: iso,
+              responsibleDivisionId,
+            })
+          : assignRequest(token, item.id, {
+              assigneeId: selectedAssigneeId,
+              dueAt: iso,
+              responsibleDivisionId,
+            }),
+    );
   }
 
-  const proposal = item.assignmentProposal;
   const now = new Date();
   const today = localDateInputValue(now);
   const deadlineIsValid = Boolean(toDueAtIso(dueDate, dueHour, dueMinute));
-  const divisionIsValid = Boolean(
-    responsibleDivisionId &&
-      !divisionOptionsLoading &&
-      !divisionOptionsError &&
-      divisionOptions.length > 0,
-  );
   return (
     <div className="assignment-panel">
-      {proposal?.status === "PENDING" ? (
-        <>
-          <div className="proposal-summary">
-            <span>Responsabil recomandat</span>
-            <strong>{proposal.proposedAssigneeName}</strong>
-            {proposal.reason ? <p>Motiv: {proposal.reason}</p> : null}
-          </div>
-          <div className="action-row">
-            <button
-              className="primary compact"
-              disabled={pending || !deadlineIsValid || !divisionIsValid}
-              onClick={() => {
-                const iso = dueAtForRequest();
-                if (!iso) return;
-                if (!responsibleDivisionId) {
-                  setError("Selectează divizia responsabilă.");
-                  return;
-                }
-                void act(() =>
-                  decideAssignment(token, item.id, {
-                    action: "APPROVE",
-                    dueAt: iso,
-                    responsibleDivisionId,
-                  }),
-                );
-              }}
-              type="button"
-            >
-              Aprobă atribuirea
-            </button>
-          </div>
-        </>
-      ) : null}
-
-      <label>
-        Data termenului
-        <input
-          min={today}
-          onChange={(event) => setDueDate(event.target.value)}
-          required
-          type="date"
-          value={dueDate}
-        />
-      </label>
-
       <label>
         Divizie responsabilă
         <select
@@ -646,7 +707,11 @@ function AssignmentActions({
             Boolean(divisionOptionsError) ||
             divisionOptions.length === 0
           }
-          onChange={(event) => setResponsibleDivisionId(event.target.value)}
+          onChange={(event) => {
+            clearAssignee();
+            setError("");
+            setResponsibleDivisionId(event.target.value);
+          }}
           required
           value={responsibleDivisionId}
         >
@@ -683,6 +748,87 @@ function AssignmentActions({
           <small className="helper">Selectează divizia responsabilă.</small>
         ) : null}
       </label>
+      {proposal?.status === "PENDING" ? (
+        <div className="proposal-summary">
+          <span>Executant propus · {approvingProposal ? "Aprobare" : "Modificare"}</span>
+          <strong>{proposal.proposedAssigneeName}</strong>
+          {proposal.reason ? <p>Motiv: {proposal.reason}</p> : null}
+          {approvingProposal && assigneesReady && !proposedAssigneeIsEligible ? (
+            <p className="error">{proposedAssigneeIneligibleError}</p>
+          ) : null}
+          <button
+            className="secondary compact"
+            disabled={pending}
+            onClick={() => {
+              setSelectedAssigneeId("");
+              setError("");
+              setChangingAssignee((current) => !current);
+            }}
+            type="button"
+          >
+            {changingAssignee ? "Păstrează recomandarea" : "Modifică"}
+          </button>
+        </div>
+      ) : null}
+      {!approvingProposal ? (
+        <label>
+          {proposal?.status === "PENDING" ? "Alt executant eligibil" : "Executant"}
+          <select
+            disabled={pending || !assigneesReady || assignees.length === 0}
+            onChange={(event) => setSelectedAssigneeId(event.target.value)}
+            required
+            value={selectedAssigneeId}
+          >
+            <option value="">
+              {!divisionIsValid
+                ? "Selectează mai întâi divizia"
+                : assigneesLoading
+                  ? "Se încarcă executanții..."
+                  : "Selectează executantul"}
+            </option>
+            {assigneesReady ? assignees.map((assignee) => (
+              <option key={assignee.userId} value={assignee.userId}>
+                {assignee.displayName}
+              </option>
+            )) : null}
+          </select>
+        </label>
+      ) : null}
+      {approvingProposal && !divisionIsValid ? (
+        <small className="helper">Selectează mai întâi divizia.</small>
+      ) : null}
+      {assigneesLoading ? <small className="helper">Se încarcă executanții...</small> : null}
+      {assigneesError ? (
+        <>
+          <small className="error">{assigneesError}</small>
+          <button
+            className="secondary compact"
+            disabled={pending}
+            onClick={() => {
+              clearAssignee();
+              setAssigneesReloadKey((current) => current + 1);
+            }}
+            type="button"
+          >
+            Reîncarcă executanții
+          </button>
+        </>
+      ) : null}
+      {assigneesReady && assignees.length === 0 ? (
+        <small className="muted">
+          Nu există utilizatori eligibili configurați pentru această divizie.
+        </small>
+      ) : null}
+      <label>
+        Data termenului
+        <input
+          min={today}
+          onChange={(event) => setDueDate(event.target.value)}
+          required
+          type="date"
+          value={dueDate}
+        />
+      </label>
       <label>
         Ora
         <select onChange={(event) => setDueHour(event.target.value)} required value={dueHour}>
@@ -706,52 +852,22 @@ function AssignmentActions({
         </select>
       </label>
 
-      <label>
-        {proposal?.status === "PENDING" ? "Alege alt responsabil" : "Atribuie responsabil"}
-        <select
-          onChange={(event) => setSelectedAssigneeId(event.target.value)}
-          value={selectedAssigneeId}
-        >
-          <option value="">
-            {proposal?.status === "PENDING"
-              ? "Păstrează responsabilul recomandat"
-              : "Selectează responsabilul"}
-          </option>
-          {assignees.map((assignee) => (
-            <option key={assignee.id} value={assignee.id}>
-              {assignee.displayName}
-            </option>
-          ))}
-        </select>
-      </label>
       <button
-        className="secondary compact"
-        disabled={pending || !selectedAssigneeId || !deadlineIsValid || !divisionIsValid}
-        onClick={() => {
-          const iso = dueAtForRequest();
-          if (!iso) return;
-          if (!responsibleDivisionId) {
-            setError("Selectează divizia responsabilă.");
-            return;
-          }
-          void act(() =>
-            proposal?.status === "PENDING"
-              ? decideAssignment(token, item.id, {
-                  action: "CHANGE",
-                  assigneeId: selectedAssigneeId,
-                  dueAt: iso,
-                  responsibleDivisionId,
-                })
-              : assignRequest(token, item.id, {
-                  assigneeId: selectedAssigneeId,
-                  dueAt: iso,
-                  responsibleDivisionId,
-                }),
-          );
-        }}
+        className={approvingProposal ? "primary compact" : "secondary compact"}
+        disabled={
+          pending ||
+          !deadlineIsValid ||
+          !divisionIsValid ||
+          !(approvingProposal ? proposedAssigneeIsEligible : selectedAssigneeIsEligible)
+        }
+        onClick={submitAssignment}
         type="button"
       >
-        {proposal?.status === "PENDING" ? "Schimbă și atribuie" : "Atribuie direct"}
+        {approvingProposal
+          ? "Aprobă atribuirea"
+          : proposal?.status === "PENDING"
+            ? "Schimbă și atribuie"
+            : "Atribuie direct"}
       </button>
 
       {proposal?.status === "PENDING" ? (

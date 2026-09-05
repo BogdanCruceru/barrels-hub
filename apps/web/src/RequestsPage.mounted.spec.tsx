@@ -34,6 +34,7 @@ const apiMocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
+  listAssignmentEligibleAssignees: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
   listRequestAttachments: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock("./api", async (importOriginal) => ({
   getMe: apiMocks.getMe,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
+  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
   listRequestAttachments: apiMocks.listRequestAttachments,
@@ -221,6 +223,9 @@ describe("RequestsPage mounted attachment integration", () => {
     );
     apiMocks.listManagerNotifications.mockResolvedValue([]);
     apiMocks.listAssignableUsers.mockResolvedValue([assignee]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([
+      { displayName: assignee.displayName, userId: assignee.id },
+    ]);
     apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
       { code: "TECHNICAL", divisionId, name: "Întreținere / Tehnic" },
     ]);
@@ -262,6 +267,10 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).toContain("Inbox management");
     expect(mounted.container.textContent).toContain(request.title);
     expect(mounted.container.textContent).toContain("Atribuie direct");
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+    expect(apiMocks.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
+    await changeValue(labelSelect(mounted.container, "Divizie responsabilă"), divisionId);
+    await flushReact();
     expect(mounted.container.textContent).toContain(assignee.displayName);
     expect(apiMocks.listRequestAttachments).not.toHaveBeenCalled();
 
@@ -317,10 +326,6 @@ describe("RequestsPage mounted attachment integration", () => {
       if (!(date instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
       const hour = labelSelect(panel, "Ora");
       const minute = labelSelect(panel, "Minute");
-      const selectedAssignee = labelSelect(
-        panel,
-        mode === "direct" ? "Atribuie responsabil" : "Alege alt responsabil",
-      );
       const selectedDivision = labelSelect(panel, "Divizie responsabilă");
       expect(minute.value).toBe("00");
       expect(minute.required).toBe(false);
@@ -330,8 +335,15 @@ describe("RequestsPage mounted attachment integration", () => {
           : mode === "approve"
             ? "Aprobă atribuirea"
             : "Schimbă și atribuie";
-      if (mode !== "approve") await changeValue(selectedAssignee, assignee.id);
       await changeValue(selectedDivision, divisionId);
+      await flushReact();
+      if (mode === "change") await dispatchClick(exactButton(panel, "Modifică"));
+      if (mode !== "approve") {
+        await changeValue(
+          labelSelect(panel, mode === "direct" ? "Executant" : "Alt executant eligibil"),
+          assignee.id,
+        );
+      }
       expect(exactButton(panel, label).disabled).toBe(true);
       await changeValue(date, "2020-09-03");
       expect(exactButton(panel, label).disabled).toBe(true);

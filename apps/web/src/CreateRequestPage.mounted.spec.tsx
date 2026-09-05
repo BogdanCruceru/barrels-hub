@@ -31,6 +31,7 @@ const apiMocks = vi.hoisted(() => ({
   initiateRequestAttachment: vi.fn(),
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
+  listAssignmentEligibleAssignees: vi.fn(),
   listLocations: vi.fn(),
   listRequestAttachments: vi.fn(),
 }));
@@ -44,6 +45,7 @@ vi.mock("./api", async (importOriginal) => ({
   initiateRequestAttachment: apiMocks.initiateRequestAttachment,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
+  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listLocations: apiMocks.listLocations,
   listRequestAttachments: apiMocks.listRequestAttachments,
 }));
@@ -187,6 +189,7 @@ describe("CreateRequestPage initial photo orchestration", () => {
     apiMocks.getMe.mockResolvedValue(principal);
     apiMocks.listLocations.mockResolvedValue([{ id: locationId, name: "Barrels Pub" }]);
     apiMocks.listAssignableUsers.mockResolvedValue([]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([]);
     apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
       { code: "TECHNICAL", divisionId, name: "Întreținere / Tehnic" },
     ]);
@@ -326,7 +329,9 @@ describe("CreateRequestPage initial photo orchestration", () => {
     } as const;
     saveStoredAuthSession(localStorage, { principal: manager, token: "test-token" });
     apiMocks.getMe.mockResolvedValue(manager);
-    apiMocks.listAssignableUsers.mockResolvedValue([assignee]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([
+      { displayName: assignee.displayName, userId: assignee.id },
+    ]);
     apiMocks.createRequest.mockResolvedValue(createdRequest("PROBLEM_REPORT"));
     const mounted = await mountPage("PROBLEM_REPORT");
     await fillValidForm(mounted.container, "PROBLEM_REPORT");
@@ -334,13 +339,14 @@ describe("CreateRequestPage initial photo orchestration", () => {
     const date = findLabelControl(mounted.container, "Data termenului");
     const hour = findLabelSelect(mounted.container, "Ora");
     const minute = findLabelSelect(mounted.container, "Minute");
-    const assigneeSelect = findLabelSelect(mounted.container, "Responsabil");
+    const assigneeSelect = findLabelSelect(mounted.container, "Executant");
     const divisionSelect = findLabelSelect(mounted.container, "Divizie responsabilă");
     expect(minute.value).toBe("00");
     expect(minute.required).toBe(false);
 
-    await setSelectValue(assigneeSelect, assignee.id);
     await setSelectValue(divisionSelect, divisionId);
+    await settleReact(2);
+    await setSelectValue(assigneeSelect, assignee.id);
     expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
     await setControlValue(date, "2020-09-03");
     expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
