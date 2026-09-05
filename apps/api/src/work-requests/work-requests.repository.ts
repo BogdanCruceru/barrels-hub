@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
+  CreateLinkedApprovalInput,
+  LinkedApprovalDto,
   ManagerNotificationDto,
   TaskDto,
   TaskResumePlanDecisionDto,
@@ -8,6 +10,43 @@ import type {
 import { Injectable, Optional } from "@nestjs/common";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import { assertLinkedApprovalRetry, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
+
+const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN payload - 'sourceTaskId'
+  ELSE payload || jsonb_build_object('sourceTaskId', source_task_id, 'locationId', approval_location_id,
+    'reporterId', reporter_id, 'id', id) END AS payload`;
+
+const linkedApprovalProjection = `SELECT wr.payload, wr.id, wr.source_task_id, wr.approval_location_id,
+  wr.approval_authority_type, wr.blocks_completion, wr.created_at,
+  wr.approval_decided_by_id, wr.approval_decided_at, wr.approval_decision_reason, wr.supersedes_approval_id,
+  jsonb_build_object('id', reporter.id, 'displayName', reporter.display_name) AS reporter,
+  CASE WHEN ad.id IS NULL THEN NULL ELSE jsonb_build_object('id',ad.id,'code',ad.code,'name',ad.name) END AS approval_division,
+  CASE WHEN fd.id IS NULL THEN NULL ELSE jsonb_build_object('id',fd.id,'code',fd.code,'name',fd.name) END AS fulfillment_division,
+  (SELECT jsonb_build_object('id',ft.id,'code',ft.payload->>'code','status',ft.payload->>'status',
+    'managerDecision',ft.payload->>'managerDecision') FROM tasks ft
+    WHERE ft.fulfillment_approval_id=wr.id AND ft.source_request_id=wr.id AND ft.location_id=wr.approval_location_id) AS fulfillment_task
+  FROM work_requests wr JOIN users reporter ON reporter.id=wr.reporter_id
+  LEFT JOIN divisions ad ON ad.id=wr.approval_division_id
+  LEFT JOIN divisions fd ON fd.id=wr.fulfillment_division_id`;
+
+interface LinkedApprovalRow {
+  payload: WorkRequestDto; id: string; source_task_id: string; approval_location_id: string;
+  approval_authority_type: LinkedApprovalDto['approvalAuthorityType']; blocks_completion: boolean; created_at: Date | string;
+  approval_decided_by_id: string | null; approval_decided_at: Date | string | null; approval_decision_reason: string | null;
+  supersedes_approval_id: string | null; reporter: LinkedApprovalDto['reporter'];
+  approval_division: LinkedApprovalDto['approvalDivision']; fulfillment_division: LinkedApprovalDto['fulfillmentDivision'];
+  fulfillment_task: LinkedApprovalDto['fulfillmentTask'];
+}
+function linkedApprovalFromRow(row: LinkedApprovalRow): LinkedApprovalDto {
+  return { id: row.id, code: row.payload.code, sourceTaskId: row.source_task_id, locationId: row.approval_location_id,
+    title: row.payload.title, description: row.payload.description, requestedDecision: row.payload.requestedDecision ?? '',
+    status: row.payload.status, approvalAuthorityType: row.approval_authority_type, blocksCompletion: row.blocks_completion,
+    approvalDivision: row.approval_division, fulfillmentDivision: row.fulfillment_division,
+    reporter: row.reporter, createdAt: new Date(row.created_at).toISOString(), decidedById: row.approval_decided_by_id,
+    decidedAt: row.approval_decided_at ? new Date(row.approval_decided_at).toISOString() : null,
+    decisionReason: row.approval_decision_reason, supersedesApprovalId: row.supersedes_approval_id,
+    fulfillmentTask: row.fulfillment_task };
+}
 
 export interface ManagerNotificationRecord extends Omit<ManagerNotificationDto, "read" | "readAt"> {
   readAtByUserId: Record<string, string>;
@@ -271,6 +310,7 @@ export class WorkRequestsRepository {
   private readonly idempotency = new Map<string, string>();
   private readonly managerNotifications = new Map<string, ManagerNotificationRecord>();
   private readonly requests = new Map<string, WorkRequestDto>();
+  private readonly linkedApprovals = new Map<string, LinkedApprovalDto>();
   private readonly tasks = new Map<string, TaskDto>();
   private memoryTaskTransactionTail: Promise<void> = Promise.resolve();
   private requestSequence = 0;
@@ -285,7 +325,7 @@ export class WorkRequestsRepository {
   async findById(id: string): Promise<WorkRequestDto | undefined> {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
-        "SELECT payload FROM work_requests WHERE id = $1",
+        `SELECT ${requestReadProjection} FROM work_requests WHERE id = $1`,
         [id],
       );
       return result.rows[0]?.payload;
@@ -297,7 +337,7 @@ export class WorkRequestsRepository {
   async findByIdempotency(actorId: string, key: string): Promise<WorkRequestDto | undefined> {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
-        "SELECT payload FROM work_requests WHERE reporter_id = $1 AND idempotency_key = $2",
+        `SELECT ${requestReadProjection} FROM work_requests WHERE reporter_id = $1 AND idempotency_key = $2`,
         [actorId, key],
       );
       return result.rows[0]?.payload;
@@ -309,7 +349,7 @@ export class WorkRequestsRepository {
   async list(): Promise<WorkRequestDto[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
-        "SELECT payload FROM work_requests ORDER BY created_at DESC",
+        `SELECT ${requestReadProjection} FROM work_requests ORDER BY created_at DESC`,
       );
       return result.rows.map((row) => row.payload);
     }
@@ -365,6 +405,7 @@ export class WorkRequestsRepository {
     request: WorkRequestDto,
     expectedUpdatedAt: string,
   ): Promise<WorkRequestDto> {
+    await this.assertLegacyApprovalMutation(request.id);
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
         `UPDATE work_requests
@@ -372,6 +413,7 @@ export class WorkRequestsRepository {
          WHERE id = $1
            AND updated_at = $4
            AND payload->>'status' = 'SUBMITTED'
+           AND source_task_id IS NULL
            AND payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')
          RETURNING payload`,
         [request.id, JSON.stringify(request), request.updatedAt, expectedUpdatedAt],
@@ -397,6 +439,7 @@ export class WorkRequestsRepository {
     request: WorkRequestDto,
     expectedUpdatedAt: string,
   ): Promise<WorkRequestDto> {
+    await this.assertLegacyApprovalMutation(request.id);
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
         `UPDATE work_requests
@@ -404,6 +447,7 @@ export class WorkRequestsRepository {
          WHERE id = $1
            AND updated_at = $4
            AND payload->>'status' = 'IN_REVIEW'
+           AND source_task_id IS NULL
            AND payload->>'kind' IN ('APPROVAL_REQUEST', 'SUGGESTION')
          RETURNING payload`,
         [request.id, JSON.stringify(request), request.updatedAt, expectedUpdatedAt],
@@ -423,6 +467,92 @@ export class WorkRequestsRepository {
     }
     this.requests.set(request.id, structuredClone(request));
     return structuredClone(request);
+  }
+
+  async assertLegacyApprovalMutation(id: string): Promise<void> {
+    const linked = this.database?.enabled
+      ? (await this.database.query("SELECT id FROM work_requests WHERE id=$1 AND source_task_id IS NOT NULL", [id])).rows.length > 0
+      : this.linkedApprovals.has(id);
+    if (linked) throw linkedApprovalConflict("linked_approval_decision_not_available");
+  }
+
+  async isFulfillmentTask(id: string, transaction?: DatabaseTransaction): Promise<boolean> {
+    if (!this.database?.enabled) return [...this.linkedApprovals.values()].some(a => a.fulfillmentTask?.id === id);
+    return (await (transaction ?? this.database).query(
+      "SELECT id FROM tasks WHERE id=$1 AND fulfillment_approval_id IS NOT NULL", [id])).rows.length > 0;
+  }
+
+  async listLinkedApprovals(taskId: string, transaction?: DatabaseTransaction): Promise<LinkedApprovalDto[]> {
+    if (!this.database?.enabled) return [...this.linkedApprovals.values()]
+      .filter(a => a.sourceTaskId === taskId).map(a => structuredClone(a));
+    const result = await (transaction ?? this.database).query<LinkedApprovalRow>(
+      `${linkedApprovalProjection} WHERE wr.source_task_id=$1 ORDER BY wr.created_at,wr.id`, [taskId]);
+    return result.rows.map(linkedApprovalFromRow);
+  }
+
+  async linkedApprovalRetry(actorId: string, key: string, taskId: string, input: CreateLinkedApprovalInput,
+    transaction?: DatabaseTransaction): Promise<LinkedApprovalDto | undefined> {
+    let existing: LinkedApprovalDto | undefined;
+    if (this.database?.enabled) {
+      const executor = transaction ?? this.database;
+      const row = (await executor.query<{id:string}>(
+        "SELECT id FROM work_requests WHERE reporter_id=$1 AND idempotency_key=$2", [actorId,key])).rows[0];
+      if (!row) return undefined;
+      const linked = (await executor.query<LinkedApprovalRow>(
+        `${linkedApprovalProjection} WHERE wr.id=$1 AND wr.source_task_id IS NOT NULL`, [row.id])).rows[0];
+      if (linked) existing = linkedApprovalFromRow(linked);
+    } else {
+      const id = this.idempotency.get(`${actorId}:${key}`);
+      if (!id) return undefined;
+      existing = this.linkedApprovals.get(id);
+    }
+    if (!existing) throw linkedApprovalConflict("idempotency_conflict");
+    assertLinkedApprovalRetry(existing, taskId, input);
+    return structuredClone(existing);
+  }
+
+  async insertLinkedApproval(request: WorkRequestDto, dto: LinkedApprovalDto, input: CreateLinkedApprovalInput,
+    key: string, audit: (transaction?: DatabaseTransaction) => Promise<unknown>, transaction?: DatabaseTransaction): Promise<LinkedApprovalDto> {
+    if (this.database?.enabled) {
+      if (!transaction) throw new Error("Linked approval requires parent transaction");
+      const inserted = await transaction.query(`INSERT INTO work_requests
+        (id,reporter_id,idempotency_key,payload,created_at,updated_at,source_task_id,approval_location_id,
+          approval_authority_type,approval_division_id,fulfillment_division_id,blocks_completion)
+        VALUES ($1,$2,$3,$4::jsonb,$5,$5,$6,$7,$8,$9,$10,$11)
+        ON CONFLICT (reporter_id,idempotency_key) DO NOTHING RETURNING id`,
+      [request.id,request.reporterId,key,JSON.stringify(request),request.createdAt,dto.sourceTaskId,dto.locationId,
+        input.approvalAuthorityType,input.approvalDivisionId,input.fulfillmentDivisionId,input.blocksCompletion]);
+      if (!inserted.rows.length) {
+        const existing = await this.linkedApprovalRetry(request.reporterId,key,dto.sourceTaskId,input,transaction);
+        if (!existing) throw linkedApprovalConflict("idempotency_conflict");
+        return existing;
+      }
+      await audit(transaction);
+      return (await this.listLinkedApprovals(dto.sourceTaskId,transaction)).find(a => a.id === request.id)!;
+    }
+    // The caller holds the memory parent lock. Publish maps only after audit succeeds.
+    await audit();
+    this.requests.set(request.id, structuredClone({...request,sourceTaskId:dto.sourceTaskId}));
+    this.idempotency.set(`${request.reporterId}:${key}`,request.id);
+    this.linkedApprovals.set(request.id,structuredClone(dto));
+    return structuredClone(dto);
+  }
+
+  async assertCompletionGate(taskId: string, transaction?: DatabaseTransaction): Promise<void> {
+    if (this.database?.enabled) {
+      if (!transaction) throw new Error("Completion gate requires parent transaction");
+      const blocked = await transaction.query(`SELECT wr.id FROM work_requests wr
+        WHERE wr.source_task_id=$1 AND wr.blocks_completion=true AND
+          (wr.payload->>'status' IS DISTINCT FROM 'APPROVED' OR
+           (wr.fulfillment_division_id IS NOT NULL AND NOT EXISTS (
+             SELECT 1 FROM tasks ft WHERE ft.fulfillment_approval_id=wr.id
+               AND ft.source_request_id=wr.id AND ft.location_id=wr.approval_location_id
+               AND ft.payload->>'status'='RESOLVED' AND ft.payload->>'managerDecision'='CLOSED')))
+        LIMIT 1`, [taskId]);
+      if (blocked.rows.length) throw linkedApprovalConflict("task_approval_gate_blocked");
+    } else if ([...this.linkedApprovals.values()].some(a => a.sourceTaskId === taskId && !linkedApprovalSatisfied(a))) {
+      throw linkedApprovalConflict("task_approval_gate_blocked");
+    }
   }
 
   async findTaskById(
@@ -450,7 +580,10 @@ export class WorkRequestsRepository {
       task: TaskDto | undefined,
       transaction: DatabaseTransaction | undefined,
     ) => Promise<Result>,
+    rollbackTaskOnError = true,
   ): Promise<Result> {
+    // Shared lock order: authoritative parent Task -> linked approvals -> fulfillment Task.
+    // Create and every completion gate hold this lock through their write/commit.
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
         const task = await this.findTaskById(taskId, transaction, true);
@@ -469,8 +602,12 @@ export class WorkRequestsRepository {
     try {
       return await work(snapshot ? structuredClone(snapshot) : undefined, undefined);
     } catch (error) {
-      if (snapshot) this.tasks.set(taskId, structuredClone(snapshot));
-      else this.tasks.delete(taskId);
+      // Commit-once callbacks opt out: they publish only after all checks, so
+      // restoring an old snapshot could overwrite a concurrent CAS winner.
+      if (rollbackTaskOnError) {
+        if (snapshot) this.tasks.set(taskId, structuredClone(snapshot));
+        else this.tasks.delete(taskId);
+      }
       throw error;
     } finally {
       release();
@@ -550,8 +687,20 @@ export class WorkRequestsRepository {
     task: TaskDto,
     expected?: Pick<TaskDto, "updatedAt" | "status">,
   ): Promise<TaskDto> {
+    if (task.status === "RESOLVED" || task.status === "ADMIN_CLOSED") {
+      return this.withTaskForUpdate(task.id, async (current, transaction) => {
+        // Metadata-only writes on already-terminal tasks are not completion attempts.
+        if (current?.status !== task.status) await this.assertCompletionGate(task.id, transaction);
+        return this.writeTask(task, expected, transaction);
+      }, false);
+    }
+    return this.writeTask(task, expected);
+  }
+
+  private async writeTask(task: TaskDto, expected?: Pick<TaskDto, "updatedAt" | "status">,
+    transaction?: DatabaseTransaction): Promise<TaskDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<TaskRow>(
+      const result = await (transaction ?? this.database).query<TaskRow>(
         `UPDATE tasks
          SET payload = $2::jsonb, due_at = $3, blocked_review_at = $4, updated_at = $5
          WHERE id = $1${expected ? " AND updated_at = $6 AND payload->>'status' = $7" : ""}
@@ -1638,18 +1787,13 @@ export class WorkRequestsRepository {
   async adminCloseTask(input: AdminCloseTaskPersistenceInput): Promise<TaskDto> {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
-        const taskResult = await transaction.query<TaskRow>(
-          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
-                  responsible_division_id, source_request_id, ${taskDisplayProjection}
-           FROM tasks WHERE id = $1 FOR UPDATE`,
-          [input.taskId],
-        );
-        const current = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
+        const current = await this.findTaskById(input.taskId, transaction, true);
         if (!current || !["ASSIGNED", "BLOCKED"].includes(current.status) ||
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt)) {
           throw new TaskAdminClosureConflictError();
         }
         await input.authorizeTaskWrite(current, transaction);
+        await this.assertCompletionGate(current.id, transaction);
         const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
           "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
           [current.sourceRequestId],
@@ -1748,6 +1892,7 @@ export class WorkRequestsRepository {
         return taskFromRow(update.rows[0]);
       });
     }
+    return this.withTaskForUpdate(input.taskId, async () => {
     const current = this.tasks.get(input.taskId);
     if (!current || current.updatedAt !== input.expectedTaskUpdatedAt ||
       !["ASSIGNED", "BLOCKED"].includes(current.status)) {
@@ -1759,16 +1904,26 @@ export class WorkRequestsRepository {
       if (this.tasks.get(input.taskId) !== current) throw new TaskAdminClosureConflictError();
     }
     const closedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
+    await this.assertCompletionGate(current.id);
+    if (this.tasks.get(input.taskId) !== current) throw new TaskAdminClosureConflictError();
     const closed: TaskDto = { ...current, blockedReviewAt: null, closedAt,
       closedById: input.actorId, closureReason: input.closureReason,
       status: "ADMIN_CLOSED", updatedAt: closedAt };
     this.tasks.set(current.id, structuredClone(closed));
     return structuredClone(closed);
+    }, false);
   }
 
   async updateTaskAfterResolution(task: TaskDto): Promise<TaskDto> {
+    return this.withTaskForUpdate(task.id, async (_current, transaction) => {
+      if (task.managerDecision === "CLOSED") await this.assertCompletionGate(task.id, transaction);
+      return this.writeTaskAfterResolution(task, transaction);
+    }, false);
+  }
+
+  private async writeTaskAfterResolution(task: TaskDto, transaction?: DatabaseTransaction): Promise<TaskDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<TaskRow>(
+      const result = await (transaction ?? this.database).query<TaskRow>(
         `UPDATE tasks
          SET payload = $2::jsonb, due_at = $3, updated_at = $4
          WHERE id = $1
@@ -1896,10 +2051,12 @@ export class WorkRequestsRepository {
     notification.readAtByUserId[userId] = readAt;
   }
 
-  async nextRequestCode(): Promise<string> {
+  async nextRequestCode(transaction?: DatabaseTransaction): Promise<string> {
     if (!this.database?.enabled) this.requestSequence += 1;
     const value = this.database?.enabled
-      ? await this.database.nextSequence("work_request_code_seq")
+      ? transaction
+        ? Number((await transaction.query<{value:string}>("SELECT nextval('work_request_code_seq') AS value")).rows[0]!.value)
+        : await this.database.nextSequence("work_request_code_seq")
       : this.requestSequence;
     return `BH-${new Date().getUTCFullYear()}-${String(value).padStart(4, "0")}`;
   }

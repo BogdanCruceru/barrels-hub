@@ -86,6 +86,9 @@ export class AuthorizationService {
   }
 
   canReadRequest(principal: AuthPrincipal, request: WorkRequestDto): boolean {
+    // Linked approvals have explicit parent-scoped routes. Generic request/attachment
+    // access stays personal, never the legacy all-managers-in-location fallback.
+    if (request.sourceTaskId) return request.reporterId === principal.userId && principal.locationIds.includes(request.locationId);
     if (request.reporterId === principal.userId) return true;
     if (request.assignmentProposal?.finalAssigneeId === principal.userId) return true;
     if (!principal.locationIds.includes(request.locationId)) return false;

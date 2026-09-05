@@ -329,6 +329,7 @@ export class WorkRequestsService {
 
   async listInbox(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
     return (await this.repository.list())
+      .filter(request => !request.sourceTaskId)
       .filter(
         (request) =>
           isReporterDecision(request, principal.userId) ||
@@ -342,6 +343,7 @@ export class WorkRequestsService {
   }
 
   async takeForReview(id: string, principal: AuthPrincipal): Promise<WorkRequestDto> {
+    await this.repository.assertLegacyApprovalMutation(id);
     const request = await this.repository.findById(id);
     if (!request) throw new NotFoundException("Cererea nu a fost găsită.");
 
@@ -388,6 +390,7 @@ export class WorkRequestsService {
     rawInput: unknown,
     principal: AuthPrincipal,
   ): Promise<WorkRequestDto> {
+    await this.repository.assertLegacyApprovalMutation(id);
     const parsed = reviewDecisionSchema.safeParse(rawInput);
     if (!parsed.success) {
       throw new BadRequestException({

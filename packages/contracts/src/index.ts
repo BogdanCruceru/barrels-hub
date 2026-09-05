@@ -595,6 +595,42 @@ export const createWorkRequestSchema = z
 
 export type CreateWorkRequestInput = z.infer<typeof createWorkRequestSchema>;
 
+export const createLinkedApprovalSchema = z.object({
+  title: z.string().trim().min(3).max(160),
+  description: z.string().trim().min(3).max(5000),
+  requestedDecision: z.string().trim().min(3).max(2000),
+  approvalAuthorityType: z.enum(["EXECUTIVE", "DIVISION"]),
+  approvalDivisionId: z.string().uuid().nullable().optional().transform(value => value ?? null),
+  fulfillmentDivisionId: z.string().uuid().nullable().optional().transform(value => value ?? null),
+  blocksCompletion: z.boolean(),
+}).strict().superRefine((value, context) => {
+  if ((value.approvalAuthorityType === "DIVISION") !== (value.approvalDivisionId !== null)) {
+    context.addIssue({ code: "custom", path: ["approvalDivisionId"], message: "Divizia este obligatorie numai pentru autoritatea DIVISION." });
+  }
+});
+export type CreateLinkedApprovalInput = z.infer<typeof createLinkedApprovalSchema>;
+export interface LinkedApprovalDto {
+  id: string;
+  code: string;
+  sourceTaskId: string;
+  locationId: string;
+  title: string;
+  description: string;
+  requestedDecision: string;
+  status: WorkRequestStatus;
+  blocksCompletion: boolean;
+  approvalAuthorityType: "EXECUTIVE" | "DIVISION";
+  approvalDivision: { id: string; code: string; name: string } | null;
+  fulfillmentDivision: { id: string; code: string; name: string } | null;
+  createdAt: string;
+  reporter: { id: string; displayName: string };
+  decidedById: string | null;
+  decidedAt: string | null;
+  decisionReason: string | null;
+  supersedesApprovalId: string | null;
+  fulfillmentTask: { id: string; code: string; status: TaskStatus; managerDecision: string | null } | null;
+}
+
 export const directAssignmentSchema = z.object({
   assigneeId: z.string().uuid(),
   dueAt: z.string().datetime({ offset: true }),
@@ -863,6 +899,8 @@ export interface ManagerNotificationSummaryDto {
 }
 
 export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt"> {
+  /** Server projection of the v16 relation; never accepted by create input. */
+  sourceTaskId?: string;
   administrativeClosureReason?: string;
   administrativelyClosedById?: string;
   assignedTaskId?: string;
