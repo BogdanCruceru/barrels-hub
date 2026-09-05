@@ -23,6 +23,7 @@ const apiMocks = vi.hoisted(() => ({
   getMe: vi.fn(),
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
+  listAssignmentEligibleAssignees: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
   listTasks: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("./api", async (importOriginal) => ({
   getMe: apiMocks.getMe,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
+  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
   listTasks: apiMocks.listTasks,
@@ -138,6 +140,9 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
     saveStoredAuthSession(localStorage, { principal: manager, token: "test-token" });
     apiMocks.getMe.mockResolvedValue(manager);
     apiMocks.listAssignableUsers.mockResolvedValue([assignee]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([
+      { displayName: assignee.displayName, userId: assigneeId },
+    ]);
     apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
       { code: "TECHNICAL", divisionId: divisionA, name: "Întreținere / Tehnic" },
     ]);
@@ -170,6 +175,349 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
     for (let index = 0; index < 6; index += 1) await flushReact();
     return mounted;
   }
+
+  function panelFor(container: HTMLElement, id = requestA): HTMLElement {
+    const panel = container.querySelector(`#request-${id} .assignment-panel`);
+    if (!(panel instanceof HTMLElement)) throw new Error("Assignment panel is missing.");
+    return panel;
+  }
+
+  async function fillDeadline(panel: HTMLElement): Promise<void> {
+    const date = panel.querySelector('input[type="date"]');
+    if (!(date instanceof HTMLInputElement)) throw new Error("Deadline is missing.");
+    await changeValue(date, "2030-09-03");
+    await changeValue(labelSelect(panel, "Ora"), "18");
+  }
+
+  function twoDivisions(): void {
+    apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
+      { code: "DINING", divisionId: divisionA, name: "Sala de mese" },
+      { code: "TECHNICAL", divisionId: divisionB, name: "Întreținere / Tehnic" },
+    ]);
+  }
+
+  it("loads eligible users only after Division and submits the exact request-scoped direct pair", async () => {
+    const item = assignmentRequest(requestA, locationA);
+    apiMocks.assignRequest.mockResolvedValue(item);
+    const { container } = await mountPage([item]);
+    const panel = panelFor(container);
+    expect(apiMocks.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+    expect(labelSelect(panel, "Executant").disabled).toBe(true);
+    const labels = Array.from(panel.querySelectorAll("label"), (label) =>
+      label.childNodes[0]?.textContent?.trim(),
+    );
+    expect(labels.indexOf("Divizie responsabilă")).toBeLessThan(labels.indexOf("Executant"));
+    expect(labels.indexOf("Executant")).toBeLessThan(labels.indexOf("Data termenului"));
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenCalledWith(
+      "test-token",
+      locationA,
+      divisionA,
+    );
+    await changeValue(labelSelect(panel, "Executant"), assigneeId);
+    await fillDeadline(panel);
+    await dispatchClick(exactButton(panel, "Atribuie direct"));
+    await flushReact();
+    expect(apiMocks.assignRequest).toHaveBeenCalledWith("test-token", requestA, {
+      assigneeId,
+      responsibleDivisionId: divisionA,
+      dueAt: new Date("2030-09-03T18:00").toISOString(),
+    });
+  });
+
+  it("APPROVE keeps the proposed assignee read-only and never sends assigneeId", async () => {
+    const item = pendingProposal(assignmentRequest(requestA, locationA));
+    apiMocks.decideAssignment.mockResolvedValue(item);
+    const { container } = await mountPage([item]);
+    const panel = panelFor(container);
+    expect(
+      Array.from(panel.querySelectorAll("select option")).some(
+        (option) => (option as HTMLOptionElement).value === assigneeId,
+      ),
+    ).toBe(false);
+    expect(panel.querySelector(".proposal-summary")?.textContent).toContain(assignee.displayName);
+    await fillDeadline(panel);
+    expect(exactButton(panel, "Aprobă atribuirea").disabled).toBe(true);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    expect(exactButton(panel, "Aprobă atribuirea").disabled).toBe(false);
+    await dispatchClick(exactButton(panel, "Aprobă atribuirea"));
+    await flushReact();
+    expect(apiMocks.decideAssignment).toHaveBeenCalledTimes(1);
+    expect(apiMocks.decideAssignment).toHaveBeenCalledWith("test-token", requestA, {
+      action: "APPROVE",
+      responsibleDivisionId: divisionA,
+      dueAt: new Date("2030-09-03T18:00").toISOString(),
+    });
+    expect(apiMocks.decideAssignment.mock.calls[0]?.[2]).not.toHaveProperty("assigneeId");
+  });
+
+  it("blocks APPROVE with zero submit when the proposed assignee is not eligible", async () => {
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([
+      { userId: manager.userId, displayName: manager.displayName },
+    ]);
+    const { container } = await mountPage([
+      pendingProposal(assignmentRequest(requestA, locationA)),
+    ]);
+    const panel = panelFor(container);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    await fillDeadline(panel);
+    expect(panel.textContent).toContain(
+      "Executantul propus nu este eligibil pentru divizia selectată. Folosește «Modifică» pentru a alege alt executant.",
+    );
+    expect(exactButton(panel, "Aprobă atribuirea").disabled).toBe(true);
+    await dispatchClick(exactButton(panel, "Aprobă atribuirea"));
+    expect(apiMocks.decideAssignment).not.toHaveBeenCalled();
+    expect(apiMocks.assignRequest).not.toHaveBeenCalled();
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+  });
+
+  it("recalculates proposed-assignee eligibility when Division changes and ignores the late old list", async () => {
+    twoDivisions();
+    const old = deferred<Array<{ userId: string; displayName: string }>>();
+    const current = deferred<Array<{ userId: string; displayName: string }>>();
+    apiMocks.listAssignmentEligibleAssignees.mockImplementation(
+      (_token: string, _location: string, division: string) =>
+        division === divisionA ? old.promise : current.promise,
+    );
+    const { container } = await mountPage([
+      pendingProposal(assignmentRequest(requestA, locationA)),
+    ]);
+    const panel = panelFor(container);
+    await fillDeadline(panel);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionB);
+    expect(exactButton(panel, "Aprobă atribuirea").disabled).toBe(true);
+    current.resolve([{ userId: manager.userId, displayName: manager.displayName }]);
+    await flushReact();
+    old.resolve([{ userId: assigneeId, displayName: assignee.displayName }]);
+    await flushReact();
+    expect(exactButton(panel, "Aprobă atribuirea").disabled).toBe(true);
+    expect(panel.textContent).toContain("Executantul propus nu este eligibil");
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    expect(exactButton(panel, "Aprobă atribuirea").disabled).toBe(false);
+    expect(panel.textContent).not.toContain("Executantul propus nu este eligibil");
+    expect(apiMocks.decideAssignment).not.toHaveBeenCalled();
+  });
+
+  it("CHANGE selects a different eligible assignee and submits only the final Division pair", async () => {
+    twoDivisions();
+    const item = pendingProposal(assignmentRequest(requestA, locationA));
+    apiMocks.decideAssignment.mockResolvedValue(item);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([
+      { userId: manager.userId, displayName: manager.displayName },
+    ]);
+    const { container } = await mountPage([item]);
+    const panel = panelFor(container);
+    await dispatchClick(exactButton(panel, "Modifică"));
+    const labels = Array.from(panel.querySelectorAll("label"), (label) => label.textContent);
+    expect(labels.findIndex((label) => label?.includes("Divizie responsabilă"))).toBeLessThan(
+      labels.findIndex((label) => label?.includes("Alt executant eligibil")),
+    );
+    expect(labels.findIndex((label) => label?.includes("Alt executant eligibil"))).toBeLessThan(
+      labels.findIndex((label) => label?.includes("Data termenului")),
+    );
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    await changeValue(labelSelect(panel, "Alt executant eligibil"), manager.userId);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionB);
+    expect(labelSelect(panel, "Alt executant eligibil").value).toBe("");
+    await fillDeadline(panel);
+    expect(exactButton(panel, "Schimbă și atribuie").disabled).toBe(true);
+    await changeValue(labelSelect(panel, "Alt executant eligibil"), manager.userId);
+    expect(labelSelect(panel, "Divizie responsabilă").value).toBe(divisionB);
+    await dispatchClick(exactButton(panel, "Schimbă și atribuie"));
+    await flushReact();
+    expect(apiMocks.decideAssignment).toHaveBeenCalledWith("test-token", requestA, {
+      action: "CHANGE",
+      assigneeId: manager.userId,
+      responsibleDivisionId: divisionB,
+      dueAt: new Date("2030-09-03T18:00").toISOString(),
+    });
+    expect(apiMocks.listAssignmentEligibleAssignees.mock.calls).toEqual([
+      ["test-token", locationA, divisionA],
+      ["test-token", locationA, divisionB],
+    ]);
+  });
+
+  it("direct assignment clears its assignee on Division change and never reuses old options", async () => {
+    twoDivisions();
+    const next = deferred<Array<{ userId: string; displayName: string }>>();
+    apiMocks.listAssignmentEligibleAssignees
+      .mockResolvedValueOnce([{ userId: assigneeId, displayName: "Dining operator" }])
+      .mockReturnValueOnce(next.promise);
+    const { container } = await mountPage([assignmentRequest(requestA, locationA)]);
+    const panel = panelFor(container);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    await changeValue(labelSelect(panel, "Executant"), assigneeId);
+    await fillDeadline(panel);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionB);
+    expect(labelSelect(panel, "Executant").value).toBe("");
+    expect(labelSelect(panel, "Executant").disabled).toBe(true);
+    expect(panel.textContent).not.toContain("Dining operator");
+    expect(exactButton(panel, "Atribuie direct").disabled).toBe(true);
+    next.resolve([{ userId: assigneeId, displayName: "Technical operator" }]);
+    await flushReact();
+    expect(labelSelect(panel, "Executant").value).toBe("");
+    expect(panel.textContent).toContain("Technical operator");
+    expect(apiMocks.assignRequest).not.toHaveBeenCalled();
+  });
+
+  it("isolates eligible options between Request cards and discards an old Division response", async () => {
+    twoDivisions();
+    const old = deferred<Array<{ userId: string; displayName: string }>>();
+    const current = deferred<Array<{ userId: string; displayName: string }>>();
+    const other = deferred<Array<{ userId: string; displayName: string }>>();
+    apiMocks.listAssignmentEligibleAssignees.mockImplementation(
+      (_token: string, location: string, division: string) =>
+        location === locationB
+          ? other.promise
+          : division === divisionA
+            ? old.promise
+            : current.promise,
+    );
+    const { container } = await mountPage([
+      assignmentRequest(requestA, locationA),
+      assignmentRequest(requestB, locationB),
+    ]);
+    const firstPanel = panelFor(container);
+    const secondPanel = panelFor(container, requestB);
+    await changeValue(labelSelect(firstPanel, "Divizie responsabilă"), divisionA);
+    await changeValue(labelSelect(secondPanel, "Divizie responsabilă"), divisionA);
+    await changeValue(labelSelect(firstPanel, "Divizie responsabilă"), divisionB);
+    other.resolve([{ userId: assigneeId, displayName: "Other Request" }]);
+    current.resolve([{ userId: manager.userId, displayName: "Current Request" }]);
+    await flushReact();
+    old.resolve([{ userId: assigneeId, displayName: "Stale Request" }]);
+    await flushReact();
+    expect(firstPanel.textContent).toContain("Current Request");
+    expect(firstPanel.textContent).not.toContain("Other Request");
+    expect(firstPanel.textContent).not.toContain("Stale Request");
+    expect(secondPanel.textContent).toContain("Other Request");
+    expect(secondPanel.textContent).not.toContain("Current Request");
+    expect(secondPanel.textContent).not.toContain("Stale Request");
+    expect(apiMocks.listAssignmentEligibleAssignees.mock.calls).toEqual([
+      ["test-token", locationA, divisionA],
+      ["test-token", locationB, divisionA],
+      ["test-token", locationA, divisionB],
+    ]);
+  });
+
+  it.each(["direct", "approve", "change"] as const)(
+    "blocks %s on an empty eligible list with no fallback",
+    async (mode) => {
+      apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([]);
+      const item = assignmentRequest(requestA, locationA);
+      const { container } = await mountPage([mode === "direct" ? item : pendingProposal(item)]);
+      const panel = panelFor(container);
+      if (mode === "change") await dispatchClick(exactButton(panel, "Modifică"));
+      await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+      await fillDeadline(panel);
+      expect(panel.textContent).toContain(
+        "Nu există utilizatori eligibili configurați pentru această divizie.",
+      );
+      const button = exactButton(
+        panel,
+        mode === "direct"
+          ? "Atribuie direct"
+          : mode === "approve"
+            ? "Aprobă atribuirea"
+            : "Schimbă și atribuie",
+      );
+      expect(button.disabled).toBe(true);
+      await dispatchClick(button);
+      expect(apiMocks.assignRequest).not.toHaveBeenCalled();
+      expect(apiMocks.decideAssignment).not.toHaveBeenCalled();
+      expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+    },
+  );
+
+  it("safely retries a failed eligible load in the current Request scope", async () => {
+    apiMocks.listAssignmentEligibleAssignees
+      .mockRejectedValueOnce(new Error("raw private detail"))
+      .mockResolvedValueOnce([{ userId: assigneeId, displayName: assignee.displayName }]);
+    const { container } = await mountPage([assignmentRequest(requestB, locationB)]);
+    const panel = panelFor(container, requestB);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    expect(panel.textContent).toContain(
+      "Executanții eligibili nu au putut fi încărcați. Încearcă din nou.",
+    );
+    expect(panel.textContent).not.toContain("raw private detail");
+    expect(exactButton(panel, "Atribuie direct").disabled).toBe(true);
+    await dispatchClick(exactButton(panel, "Reîncarcă executanții"));
+    await flushReact();
+    expect(apiMocks.listAssignmentEligibleAssignees.mock.calls).toEqual([
+      ["test-token", locationB, divisionA],
+      ["test-token", locationB, divisionA],
+    ]);
+    expect(labelSelect(panel, "Executant").value).toBe("");
+    expect(panel.textContent).toContain(assignee.displayName);
+  });
+
+  it.each(["direct", "approve", "change"] as const)(
+    "handles a backend %s eligibility conflict, clears stale state and keeps Division",
+    async (mode) => {
+      const error = new ApiError("raw conflict", 409, "assignee_not_eligible_for_division");
+      apiMocks.assignRequest.mockRejectedValue(error);
+      apiMocks.decideAssignment.mockRejectedValue(error);
+      apiMocks.listAssignmentEligibleAssignees
+        .mockResolvedValueOnce([{ userId: assigneeId, displayName: assignee.displayName }])
+        .mockResolvedValueOnce([]);
+      const item = assignmentRequest(requestA, locationA);
+      const { container } = await mountPage([mode === "direct" ? item : pendingProposal(item)]);
+      const panel = panelFor(container);
+      if (mode === "change") await dispatchClick(exactButton(panel, "Modifică"));
+      await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+      if (mode !== "approve")
+        await changeValue(
+          labelSelect(panel, mode === "direct" ? "Executant" : "Alt executant eligibil"),
+          assigneeId,
+        );
+      await fillDeadline(panel);
+      const buttonLabel =
+        mode === "direct"
+          ? "Atribuie direct"
+          : mode === "approve"
+            ? "Aprobă atribuirea"
+            : "Schimbă și atribuie";
+      await dispatchClick(exactButton(panel, buttonLabel));
+      await flushReact();
+      expect(panel.textContent).toContain(
+        "Executantul selectat nu mai este eligibil pentru această divizie. Reîncarcă lista și alege din nou.",
+      );
+      expect(panel.textContent).not.toContain("raw conflict");
+      expect(labelSelect(panel, "Divizie responsabilă").value).toBe(divisionA);
+      if (mode !== "approve")
+        expect(
+          labelSelect(panel, mode === "direct" ? "Executant" : "Alt executant eligibil").value,
+        ).toBe("");
+      expect(exactButton(panel, buttonLabel).disabled).toBe(true);
+      expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenCalledTimes(2);
+      expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenLastCalledWith(
+        "test-token",
+        locationA,
+        divisionA,
+      );
+      expect(apiMocks.listInbox).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("keeps duplicate submit and all assignment controls blocked during a mutation", async () => {
+    const item = pendingProposal(assignmentRequest(requestA, locationA));
+    const saving = deferred<WorkRequestDto>();
+    apiMocks.decideAssignment.mockReturnValue(saving.promise);
+    const { container } = await mountPage([item]);
+    const panel = panelFor(container);
+    await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
+    await fillDeadline(panel);
+    await dispatchClick(exactButton(panel, "Aprobă atribuirea"));
+    expect(exactButton(panel, "Aprobă atribuirea").disabled).toBe(true);
+    expect(exactButton(panel, "Modifică").disabled).toBe(true);
+    expect(labelSelect(panel, "Divizie responsabilă").disabled).toBe(true);
+    await dispatchClick(exactButton(panel, "Aprobă atribuirea"));
+    expect(apiMocks.decideAssignment).toHaveBeenCalledTimes(1);
+    saving.resolve(item);
+    await flushReact();
+  });
 
   it("caches options by Location while preserving Division Manager assignment access", async () => {
     const divisionManager: AuthPrincipal = { ...manager, roles: ["DIVISION_MANAGER"] };
@@ -235,6 +583,8 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
     expect(JSON.stringify(apiMocks.decideAssignment.mock.calls[0]?.[2])).not.toContain(
       "responsibleDivisionId",
     );
+    expect(apiMocks.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
   });
 
   it("blocks empty and failed option states with safe messages", async () => {
@@ -264,7 +614,7 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
     const date = panel.querySelector('input[type="date"]');
     if (!(date instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
     await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
-    await changeValue(labelSelect(panel, "Atribuie responsabil"), assigneeId);
+    await changeValue(labelSelect(panel, "Executant"), assigneeId);
     await changeValue(date, "2030-09-03");
     await changeValue(labelSelect(panel, "Ora"), "18");
     await dispatchClick(exactButton(panel, "Atribuie direct"));

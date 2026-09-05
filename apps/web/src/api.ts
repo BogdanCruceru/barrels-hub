@@ -35,6 +35,7 @@ import type {
   ReviewDecisionInput,
   SignedDownloadResponseDto,
   TaskAdminClosureInput,
+  TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskAttachmentInitiationInput,
   TaskBlockageEpisodeDto,
@@ -518,6 +519,18 @@ export function listAssignmentDivisionOptions(
   const params = new URLSearchParams({ locationId });
   return request<TaskAssignmentDivisionOptionDto[]>(
     `/requests/assignment-options/divisions?${params}`,
+    authorized(token),
+  );
+}
+
+export function listAssignmentEligibleAssignees(
+  token: string,
+  locationId: string,
+  responsibleDivisionId: string,
+): Promise<TaskAssignmentAssigneeOptionDto[]> {
+  const params = new URLSearchParams({ locationId, responsibleDivisionId });
+  return request<TaskAssignmentAssigneeOptionDto[]>(
+    `/requests/assignment-options/assignees?${params}`,
     authorized(token),
   );
 }

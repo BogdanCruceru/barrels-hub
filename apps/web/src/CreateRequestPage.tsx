@@ -1,6 +1,7 @@
 import type {
   CreateWorkRequestInput,
   DirectoryUserDto,
+  TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   WorkRequestDto,
   WorkRequestKind,
@@ -12,6 +13,7 @@ import {
   createRequest,
   listAssignableUsers,
   listAssignmentDivisionOptions,
+  listAssignmentEligibleAssignees,
   listLocations,
 } from "./api";
 import {
@@ -52,6 +54,10 @@ const emptyPhotoStatus: InitialRequestPhotoStatus = {
 
 const divisionOptionsLoadError =
   "Diviziile disponibile nu au putut fi încărcate. Încearcă din nou.";
+const eligibleAssigneesLoadError =
+  "Executanții eligibili nu au putut fi încărcați. Încearcă din nou.";
+const assigneeUnavailableError =
+  "Executantul selectat nu mai este eligibil pentru această divizie. Reîncarcă lista și alege din nou.";
 const divisionUnavailableError =
   "Divizia selectată nu mai este disponibilă pentru această locație. Reîncarcă opțiunile și încearcă din nou.";
 const divisionUnavailableCodes = new Set([
@@ -116,6 +122,11 @@ export function CreateRequestPage(): React.JSX.Element {
   const [recommendedAssigneeId, setRecommendedAssigneeId] = useState("");
   const [recommendationReason, setRecommendationReason] = useState("");
   const [assigneeId, setAssigneeId] = useState("");
+  const [eligibleAssignees, setEligibleAssignees] = useState<TaskAssignmentAssigneeOptionDto[]>([]);
+  const [eligibleAssigneesContext, setEligibleAssigneesContext] = useState("");
+  const [eligibleAssigneesLoading, setEligibleAssigneesLoading] = useState(false);
+  const [eligibleAssigneesError, setEligibleAssigneesError] = useState("");
+  const [eligibleAssigneesReloadKey, setEligibleAssigneesReloadKey] = useState(0);
   const [divisionOptions, setDivisionOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
   const [divisionOptionsError, setDivisionOptionsError] = useState("");
   const [divisionOptionsLoading, setDivisionOptionsLoading] = useState(false);
@@ -128,6 +139,7 @@ export function CreateRequestPage(): React.JSX.Element {
   const [expectedBenefit, setExpectedBenefit] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const submissionInFlight = useRef(false);
   const [createdRequest, setCreatedRequest] = useState<WorkRequestDto>();
   const [photoStatus, setPhotoStatus] = useState<InitialRequestPhotoStatus>(emptyPhotoStatus);
   const creationIdempotencyKey = useRef(crypto.randomUUID());
@@ -138,6 +150,24 @@ export function CreateRequestPage(): React.JSX.Element {
     ),
   );
   const isDirectProblemAssignment = kind === "PROBLEM_REPORT" && canAssignDirectly;
+  const divisionIsValid = Boolean(
+    isDirectProblemAssignment &&
+      locationId &&
+      !divisionOptionsLoading &&
+      !divisionOptionsError &&
+      divisionOptions.some((division) => division.divisionId === responsibleDivisionId),
+  );
+  const eligibleContext = divisionIsValid
+    ? `${auth.token}:${locationId}:${responsibleDivisionId}`
+    : "";
+  const eligibleAssigneesReady = Boolean(
+    eligibleContext &&
+      eligibleAssigneesContext === eligibleContext &&
+      !eligibleAssigneesLoading &&
+      !eligibleAssigneesError,
+  );
+  const assigneeIsValid =
+    eligibleAssigneesReady && eligibleAssignees.some((user) => user.userId === assigneeId);
   const dueAt = isDirectProblemAssignment
     ? toDueAtIso(dueDate, dueHour, dueMinute)
     : undefined;
@@ -179,22 +209,27 @@ export function CreateRequestPage(): React.JSX.Element {
   }, [auth.token]);
 
   useEffect(() => {
-    if (!auth.token || !locationId || kind !== "PROBLEM_REPORT") {
-      setAssignees([]);
-      setRecommendedAssigneeId("");
-      return;
-    }
-    void listAssignableUsers(auth.token, locationId).then((items) => {
-      setAssignees(items);
-      setRecommendedAssigneeId("");
-      setAssigneeId("");
-    });
-  }, [auth.token, kind, locationId]);
+    setAssignees([]);
+    setRecommendedAssigneeId("");
+    if (!auth.token || !locationId || kind !== "PROBLEM_REPORT" || canAssignDirectly) return;
+    let active = true;
+    void listAssignableUsers(auth.token, locationId)
+      .then((items) => {
+        if (active) setAssignees(items);
+      })
+      .catch(() => {
+        if (active) setAssignees([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.token, canAssignDirectly, kind, locationId]);
 
   useEffect(() => {
     void divisionOptionsReloadKey;
     setDivisionOptions([]);
     setResponsibleDivisionId("");
+    setAssigneeId("");
     setDivisionOptionsError("");
     if (!auth.token || !locationId || !isDirectProblemAssignment) {
       setDivisionOptionsLoading(false);
@@ -219,6 +254,42 @@ export function CreateRequestPage(): React.JSX.Element {
   }, [auth.token, divisionOptionsReloadKey, isDirectProblemAssignment, locationId]);
 
   useEffect(() => {
+    void eligibleAssigneesReloadKey;
+    setAssigneeId("");
+    setEligibleAssignees([]);
+    setEligibleAssigneesContext("");
+    setEligibleAssigneesError("");
+    if (!auth.token || !eligibleContext) {
+      setEligibleAssigneesLoading(false);
+      return;
+    }
+    let active = true;
+    setEligibleAssigneesLoading(true);
+    void listAssignmentEligibleAssignees(auth.token, locationId, responsibleDivisionId)
+      .then((items) => {
+        if (!active) return;
+        setEligibleAssignees(items);
+        setEligibleAssigneesContext(eligibleContext);
+      })
+      .catch(() => {
+        if (active) setEligibleAssigneesError(eligibleAssigneesLoadError);
+      })
+      .finally(() => {
+        if (active) setEligibleAssigneesLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [auth.token, eligibleAssigneesReloadKey, eligibleContext, locationId, responsibleDivisionId]);
+
+  function clearAssignee(): void {
+    setAssigneeId("");
+    setEligibleAssignees([]);
+    setEligibleAssigneesContext("");
+    setEligibleAssigneesError("");
+  }
+
+  useEffect(() => {
     if (!createdRequest || successNavigationStarted.current) return;
     const noPhotos = photoStatus.selected === 0;
     const allPhotosAvailable =
@@ -230,16 +301,22 @@ export function CreateRequestPage(): React.JSX.Element {
 
   async function submit(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (!auth.token || createdRequest) return;
+    if (!auth.token || createdRequest || submissionInFlight.current) return;
     setError("");
-    if (isDirectProblemAssignment && !responsibleDivisionId) {
+    if (!locationId || locationsLoading || locationsError) return;
+    if (isDirectProblemAssignment && !divisionIsValid) {
       setError("Selectează divizia responsabilă.");
       return;
     }
-    if (isDirectProblemAssignment && (!assigneeId || !dueAt)) {
+    if (isDirectProblemAssignment && !assigneeIsValid) {
+      setError("Selectează executantul.");
+      return;
+    }
+    if (isDirectProblemAssignment && !dueAt) {
       setError("Responsabilul și termenul valid, strict în viitor, sunt obligatorii.");
       return;
     }
+    submissionInFlight.current = true;
     setPending(true);
     try {
       const input: CreateWorkRequestInput = {
@@ -266,13 +343,20 @@ export function CreateRequestPage(): React.JSX.Element {
       setCreatedRequest(created);
     } catch (caught) {
       if (isDivisionUnavailableError(caught)) {
+        clearAssignee();
         setResponsibleDivisionId("");
+        setDivisionOptions([]);
         setError(divisionUnavailableError);
         setDivisionOptionsReloadKey((current) => current + 1);
+      } else if (caught instanceof ApiError && caught.stableCode === "assignee_not_eligible_for_division") {
+        clearAssignee();
+        setError(assigneeUnavailableError);
+        setEligibleAssigneesReloadKey((current) => current + 1);
       } else {
         setError(caught instanceof Error ? caught.message : "Cererea nu a putut fi trimisă.");
       }
     } finally {
+      submissionInFlight.current = false;
       setPending(false);
     }
   }
@@ -284,7 +368,16 @@ export function CreateRequestPage(): React.JSX.Element {
       <form onSubmit={(event) => void submit(event)}>
         <label>
           Tipul cererii
-          <select onChange={(event) => setKind(event.target.value as WorkRequestKind)} value={kind}>
+          <select
+            disabled={pending || Boolean(createdRequest)}
+            onChange={(event) => {
+              clearAssignee();
+              setResponsibleDivisionId("");
+              setDivisionOptions([]);
+              setKind(event.target.value as WorkRequestKind);
+            }}
+            value={kind}
+          >
             {Object.entries(labels).map(([value, label]) => (
               <option key={value} value={value}>
                 {label}
@@ -298,7 +391,9 @@ export function CreateRequestPage(): React.JSX.Element {
             <span className={locationsError ? "error" : "muted"}>{locationsMessage}</span>
           ) : (
             <select
+              disabled={pending || Boolean(createdRequest)}
               onChange={(event) => {
+                clearAssignee();
                 setResponsibleDivisionId("");
                 setDivisionOptions([]);
                 setLocationId(event.target.value);
@@ -332,21 +427,6 @@ export function CreateRequestPage(): React.JSX.Element {
             {isDirectProblemAssignment ? (
               <>
                 <label>
-                  Responsabil
-                  <select
-                    onChange={(event) => setAssigneeId(event.target.value)}
-                    required
-                    value={assigneeId}
-                  >
-                    <option value="">Selectează responsabilul</option>
-                    {assignees.map((assignee) => (
-                      <option key={assignee.id} value={assignee.id}>
-                        {assignee.displayName}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
                   Divizie responsabilă
                   <select
                     disabled={
@@ -355,7 +435,11 @@ export function CreateRequestPage(): React.JSX.Element {
                       Boolean(divisionOptionsError) ||
                       divisionOptions.length === 0
                     }
-                    onChange={(event) => setResponsibleDivisionId(event.target.value)}
+                    onChange={(event) => {
+                      clearAssignee();
+                      setError("");
+                      setResponsibleDivisionId(event.target.value);
+                    }}
                     required
                     value={responsibleDivisionId}
                   >
@@ -394,6 +478,49 @@ export function CreateRequestPage(): React.JSX.Element {
                   divisionOptions.length > 0 &&
                   !responsibleDivisionId ? (
                     <small className="helper">Selectează divizia responsabilă.</small>
+                  ) : null}
+                </label>
+                <label>
+                  Executant
+                  <select
+                    disabled={pending || !eligibleAssigneesReady || eligibleAssignees.length === 0}
+                    onChange={(event) => setAssigneeId(event.target.value)}
+                    required
+                    value={assigneeId}
+                  >
+                    <option value="">
+                      {!divisionIsValid
+                        ? "Selectează mai întâi divizia"
+                        : eligibleAssigneesLoading
+                          ? "Se încarcă executanții..."
+                          : "Selectează executantul"}
+                    </option>
+                    {eligibleAssigneesReady ? eligibleAssignees.map((assignee) => (
+                      <option key={assignee.userId} value={assignee.userId}>
+                        {assignee.displayName}
+                      </option>
+                    )) : null}
+                  </select>
+                  {eligibleAssigneesError ? (
+                    <>
+                      <small className="error">{eligibleAssigneesError}</small>
+                      <button
+                        className="secondary compact"
+                        disabled={pending}
+                        onClick={() => {
+                          clearAssignee();
+                          setEligibleAssigneesReloadKey((current) => current + 1);
+                        }}
+                        type="button"
+                      >
+                        Reîncarcă executanții
+                      </button>
+                    </>
+                  ) : null}
+                  {eligibleAssigneesReady && eligibleAssignees.length === 0 ? (
+                    <small className="muted">
+                      Nu există utilizatori eligibili configurați pentru această divizie.
+                    </small>
                   ) : null}
                 </label>
                 <label>
@@ -548,12 +675,7 @@ export function CreateRequestPage(): React.JSX.Element {
             Boolean(createdRequest) ||
             !locationId ||
             (isDirectProblemAssignment &&
-              (!assigneeId ||
-                !dueAt ||
-                !responsibleDivisionId ||
-                divisionOptionsLoading ||
-                Boolean(divisionOptionsError) ||
-                divisionOptions.length === 0))
+              (!assigneeIsValid || !dueAt || !divisionIsValid))
           }
           type="submit"
         >
