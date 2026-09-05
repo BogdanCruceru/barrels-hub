@@ -422,6 +422,9 @@ function taskReportQuery(
     params.set("statuses", query.statuses.join(","));
   }
   if ("assigneeId" in query && query.assigneeId) params.set("assigneeId", query.assigneeId);
+  if ("responsibleDivisionId" in query && query.responsibleDivisionId) {
+    params.set("responsibleDivisionId", query.responsibleDivisionId);
+  }
   if ("overdue" in query) params.set("overdue", query.overdue);
   if ("blocked" in query) params.set("blocked", query.blocked);
   if ("codePrefix" in query && query.codePrefix) params.set("codePrefix", query.codePrefix);

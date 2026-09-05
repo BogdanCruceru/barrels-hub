@@ -1,4 +1,5 @@
 import type {
+  AdminDivisionDto,
   AdminLocationDto,
   TaskReportAssigneeOptionDto,
   TaskReportBlockedFilter,
@@ -15,6 +16,7 @@ import {
   exportTaskReport,
   getTaskReport,
   getTaskReportAssignees,
+  listAdminDivisions,
   listAdminLocations,
 } from "./api";
 import { useAuth } from "./auth";
@@ -51,6 +53,7 @@ export interface TaskReportDraftFilters {
   from: string;
   locationIds: string[];
   overdue: TaskReportOverdueFilter;
+  responsibleDivisionId: string;
   statuses: TaskStatus[];
   to: string;
 }
@@ -64,6 +67,7 @@ export function defaultTaskReportFilters(): TaskReportDraftFilters {
     from: "",
     locationIds: [],
     overdue: "ALL",
+    responsibleDivisionId: "",
     statuses: [],
     to: "",
   };
@@ -79,6 +83,9 @@ export function normalizeTaskReportFilters(filters: TaskReportDraftFilters): Tas
     ...(codePrefix ? { codePrefix } : {}),
     ...(filters.from ? { from: filters.from } : {}),
     ...(filters.locationIds.length ? { locationIds: [...filters.locationIds] } : {}),
+    ...(filters.responsibleDivisionId
+      ? { responsibleDivisionId: filters.responsibleDivisionId }
+      : {}),
     ...(filters.statuses.length ? { statuses: [...filters.statuses] } : {}),
     ...(filters.to ? { to: filters.to } : {}),
   };
@@ -115,6 +122,14 @@ function formatRomaniaTimestamp(value: string | null): string {
 function locationLabel(row: TaskReportRowDto): string {
   if (row.locationCode && row.locationName) return `${row.locationCode} — ${row.locationName}`;
   return row.locationCode ?? row.locationName ?? "Locație indisponibilă";
+}
+
+function responsibleDivisionLabel(row: TaskReportRowDto): string {
+  if (row.responsibleDivisionId === null) return "Neatribuită";
+  if (row.responsibleDivisionCode && row.responsibleDivisionName) {
+    return `${row.responsibleDivisionCode} — ${row.responsibleDivisionName}`;
+  }
+  return "Divizie indisponibilă";
 }
 
 function ReportBadges({ row }: { row: TaskReportRowDto }): React.JSX.Element | null {
@@ -195,7 +210,13 @@ function ReportDesktopTable({ rows }: { rows: TaskReportRowDto[] }): React.JSX.E
                 {row.title}
                 <ReportDetails row={row} />
               </td>
-              <td>{locationLabel(row)}</td>
+              <td className="report-location-cell">
+                {locationLabel(row)}
+                <dl className="report-row-division">
+                  <dt>Divizie responsabilă</dt>
+                  <dd>{responsibleDivisionLabel(row)}</dd>
+                </dl>
+              </td>
               <td>
                 <span className={`report-status status-${row.status.toLowerCase()}`}>
                   {statusLabels[row.status]}
@@ -234,6 +255,10 @@ function ReportMobileCards({ rows }: { rows: TaskReportRowDto[] }): React.JSX.El
               <dd>{locationLabel(row)}</dd>
             </div>
             <div>
+              <dt>Divizie responsabilă</dt>
+              <dd>{responsibleDivisionLabel(row)}</dd>
+            </div>
+            <div>
               <dt>Executant</dt>
               <dd>{row.assigneeName}</dd>
             </div>
@@ -268,6 +293,9 @@ export function AdminReportsPage(): React.JSX.Element {
   const [locations, setLocations] = useState<AdminLocationDto[]>([]);
   const [assignees, setAssignees] = useState<TaskReportAssigneeOptionDto[]>([]);
   const [optionError, setOptionError] = useState("");
+  const [divisions, setDivisions] = useState<AdminDivisionDto[]>([]);
+  const [divisionsLoading, setDivisionsLoading] = useState(true);
+  const [divisionError, setDivisionError] = useState("");
 
   const authorizedLocations = useMemo(() => {
     const ids = new Set(auth.principal?.locationIds ?? []);
@@ -291,6 +319,29 @@ export function AdminReportsPage(): React.JSX.Element {
       },
       () => {
         if (!cancelled) setOptionError("Opțiunile de filtrare nu au putut fi încărcate.");
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [auth.token]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setDivisions([]);
+    setDivisionError("");
+    setDivisionsLoading(Boolean(auth.token));
+    if (!auth.token) return;
+    void listAdminDivisions(auth.token).then(
+      (nextDivisions) => {
+        if (cancelled) return;
+        setDivisions(nextDivisions);
+        setDivisionsLoading(false);
+      },
+      () => {
+        if (cancelled) return;
+        setDivisionError("Catalogul diviziilor nu a putut fi încărcat. Încearcă din nou mai târziu.");
+        setDivisionsLoading(false);
       },
     );
     return () => {
@@ -406,10 +457,6 @@ export function AdminReportsPage(): React.JSX.Element {
         </button>
       </div>
 
-      <p className="organization-notice report-division-note">
-        Filtrarea pe divizie va fi disponibilă după introducerea diviziei responsabile pe task.
-      </p>
-
       <form className="report-filters" onSubmit={applyFilters}>
         <div className="section-heading">
           <div>
@@ -481,6 +528,38 @@ export function AdminReportsPage(): React.JSX.Element {
             <p className="fieldset-help">Nu există locații disponibile în aria ta de acces.</p>
           )}
         </fieldset>
+
+        <label className="report-division-filter">
+          Divizie responsabilă
+          <select
+            aria-label="Divizie responsabilă"
+            aria-describedby={divisionError ? "report-division-error" : undefined}
+            disabled={divisionsLoading}
+            onChange={(event) => setDraft({ ...draft, responsibleDivisionId: event.target.value })}
+            value={draft.responsibleDivisionId}
+          >
+            <option value="">Toate</option>
+            {divisions.map((division) => (
+              <option key={division.id} value={division.id}>
+                {division.code} — {division.name}
+                {!division.active ? " (Inactivă)" : ""}
+              </option>
+            ))}
+            {draft.responsibleDivisionId &&
+            draft.responsibleDivisionId !== "UNASSIGNED" &&
+            !divisions.some((division) => division.id === draft.responsibleDivisionId) ? (
+              <option disabled value={draft.responsibleDivisionId}>
+                Divizie indisponibilă
+              </option>
+            ) : null}
+            <option value="UNASSIGNED">Neatribuită</option>
+          </select>
+          {divisionError ? (
+            <span className="error" id="report-division-error" role="alert">
+              {divisionError}
+            </span>
+          ) : null}
+        </label>
 
         <details className="report-advanced-filters">
           <summary>Filtre avansate</summary>

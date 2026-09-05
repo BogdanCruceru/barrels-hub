@@ -14,6 +14,44 @@ function jsonResponse(body: unknown): Response {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Task Reporting API client", () => {
+  it.each([
+    ["ALL", "", null],
+    ["SPECIFIC", "50000000-0000-4000-8000-000000000001", "50000000-0000-4000-8000-000000000001"],
+    ["UNASSIGNED", "UNASSIGNED", "UNASSIGNED"],
+  ])("shares preview/export filter serialization for Division %s", async (_mode, divisionId, expected) => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(jsonResponse({ items: [], total: 0 }))
+      .mockResolvedValueOnce(new Response(new Uint8Array([80, 75, 3, 4]), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const query: TaskReportExportQuery = {
+      assigneeId: "20000000-0000-4000-8000-000000000001",
+      blocked: "BLOCKED",
+      codePrefix: "TASK-20",
+      dateField: "dueAt",
+      from: "2026-08-01",
+      locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
+      overdue: "OVERDUE",
+      responsibleDivisionId: divisionId ?? "",
+      statuses: ["BLOCKED"],
+      to: "2026-09-03",
+    };
+
+    await getTaskReport(token, { ...query, page: 2, pageSize: 50 });
+    await exportTaskReport(token, query);
+
+    const previewParams = new URL(String(fetchMock.mock.calls[0]?.[0])).searchParams;
+    const exportParams = new URL(String(fetchMock.mock.calls[1]?.[0])).searchParams;
+    expect(previewParams.get("responsibleDivisionId")).toBe(expected);
+    expect(exportParams.get("responsibleDivisionId")).toBe(expected);
+    expect(exportParams.has("page")).toBe(false);
+    expect(exportParams.has("pageSize")).toBe(false);
+    previewParams.delete("page");
+    previewParams.delete("pageSize");
+    expect(previewParams.toString()).toBe(exportParams.toString());
+    expect(previewParams.get("locationIds")).toBe(query.locationIds?.[0]);
+    expect(previewParams.get("assigneeId")).toBe(query.assigneeId);
+  });
+
   it("serializes every preview filter in the backend format and authenticates the request", async () => {
     const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ items: [], total: 0 }));
     vi.stubGlobal("fetch", fetchMock);
