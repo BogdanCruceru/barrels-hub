@@ -93,6 +93,11 @@ function suppressV9(database: DatabaseService): void {
       runSchemaMigrationV14(): Promise<void>;
     }
   ).runSchemaMigrationV14 = async () => undefined;
+  (
+    database as unknown as {
+      runSchemaMigrationV15(): Promise<void>;
+    }
+  ).runSchemaMigrationV15 = async () => undefined;
 }
 
 async function insertEntities(database: DatabaseService): Promise<TestEntities> {
@@ -281,7 +286,7 @@ describe("DatabaseService v7 to v8 upgrade and rollback", () => {
       "SELECT version, applied_at FROM schema_migrations ORDER BY version",
     );
     expect(after.rows.map((migration) => migration.version)).toEqual([
-      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14,
+      1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
     ]);
     expect(new Date(after.rows[2]?.applied_at ?? "").toISOString()).toBe(
       new Date(v3Before.rows[0]?.applied_at ?? "").toISOString(),

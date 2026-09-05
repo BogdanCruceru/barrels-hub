@@ -76,6 +76,32 @@ export interface AdminUserDto {
   updatedAt: string;
 }
 
+// Phase 1 configuration only: these records do not grant operational authority.
+export const adminCreateUserManagementScopeSchema = z
+  .object({
+    locationId: z.uuid(),
+    divisionId: z.uuid().nullable(),
+  })
+  .strict();
+
+export type AdminCreateUserManagementScopeInput = z.infer<
+  typeof adminCreateUserManagementScopeSchema
+>;
+
+export interface AdminUserManagementScopeDto {
+  id: string;
+  userId: string;
+  locationId: string;
+  locationCode: string;
+  locationName: string;
+  divisionId: string | null;
+  divisionCode: string | null;
+  divisionName: string | null;
+  active: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export const adminCreateUserMembershipSchema = z
   .object({
     divisionId: z.string().uuid(),
