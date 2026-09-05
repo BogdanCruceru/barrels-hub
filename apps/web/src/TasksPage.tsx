@@ -3,6 +3,7 @@ import type {
   AdminTaskResponsibleDivisionResultDto,
   AuthPrincipal,
   DirectoryUserDto,
+  TaskAssignmentAssigneeOptionDto,
   TaskDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
@@ -18,6 +19,7 @@ import {
   getTaskResponsibleDivisionOptions,
   getTaskResumePlan,
   listAssignableUsers,
+  listAssignmentEligibleAssignees,
   listTasks,
   reassignTask,
   scheduleTaskBlockageReview,
@@ -547,8 +549,33 @@ function TaskActions({
   );
 }
 
+function taskManagementError(caught: unknown, fallback: string): string {
+  if (caught instanceof ApiError) {
+    if (caught.status === 409 || caught.stableCode === "task_state_changed") {
+      return "Taskul a fost modificat între timp. Reîncarcă pagina și încearcă din nou.";
+    }
+    if (caught.status === 403) return "Nu ai permisiunea necesară pentru această operație.";
+    if (caught.status === 404) return "Taskul nu mai este disponibil. Reîncarcă pagina.";
+    if (caught.status === 400) return "Verifică datele introduse și încearcă din nou.";
+  }
+  return fallback;
+}
+
 function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
-  const [assignees, setAssignees] = useState<DirectoryUserDto[]>([]);
+  const eligibilityKey = JSON.stringify([
+    token,
+    task.id,
+    task.locationId,
+    task.responsibleDivisionId,
+    task.assigneeId,
+    task.dueAt,
+  ]);
+  const [eligibility, setEligibility] = useState<{
+    key: string;
+    status: "loading" | "ready" | "error";
+    users: TaskAssignmentAssigneeOptionDto[];
+  }>();
+  const [retryVersion, setRetryVersion] = useState(0);
   const [assigneeId, setAssigneeId] = useState("");
   const [dueDate, setDueDate] = useState("");
   const [dueHour, setDueHour] = useState("");
@@ -556,12 +583,36 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const [error, setError] = useState("");
   const [success, setSuccess] = useState(false);
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const activeContext = useRef<string | null>(eligibilityKey);
+  activeContext.current = eligibilityKey;
 
   useEffect(() => {
-    void listAssignableUsers(token, task.locationId).then((users) => {
-      setAssignees(users);
-      setAssigneeId("");
-    });
+    activeContext.current = eligibilityKey;
+    return () => {
+      activeContext.current = null;
+    };
+  }, [eligibilityKey]);
+
+  useEffect(() => {
+    let active = true;
+    setAssigneeId("");
+    setEligibility({ key: eligibilityKey, status: "loading", users: [] });
+    if (task.responsibleDivisionId) {
+      void listAssignmentEligibleAssignees(token, task.locationId, task.responsibleDivisionId)
+        .then((users) => {
+          if (active) setEligibility({ key: eligibilityKey, status: "ready", users });
+        })
+        .catch(() => {
+          if (active) setEligibility({ key: eligibilityKey, status: "error", users: [] });
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [eligibilityKey, retryVersion, task.locationId, task.responsibleDivisionId, token]);
+
+  useEffect(() => {
     setDueDate("");
     setDueHour("");
     setDueMinute("00");
@@ -572,44 +623,87 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
     setDueDate(localDateInputValue(currentDueAt));
     setDueHour(String(currentDueAt.getHours()).padStart(2, "0"));
     setDueMinute(minute);
-  }, [task.assigneeId, task.dueAt, task.locationId, token]);
+  }, [task.id, task.assigneeId, task.dueAt, task.locationId, token]);
 
   useEffect(() => {
     setError("");
     setSuccess(false);
-  }, [task.id]);
+  }, [task.id, task.locationId, task.responsibleDivisionId, token]);
 
+  const currentEligibility = eligibility?.key === eligibilityKey ? eligibility : undefined;
+  const hasDivision = Boolean(task.responsibleDivisionId);
+  const ready = hasDivision && currentEligibility?.status === "ready";
+  const assignees = ready ? currentEligibility.users : [];
+  const selectedIsEligible = assignees.some((user) => user.userId === assigneeId);
+  const controlsDisabled = pending || !ready || assignees.length === 0;
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
   const minuteOptions =
     dueMinute && !deadlineMinutes.includes(dueMinute)
       ? [...deadlineMinutes, dueMinute].sort((left, right) => Number(left) - Number(right))
       : deadlineMinutes;
   async function submit(): Promise<void> {
-    if (!assigneeId || !dueAt) return;
+    if (pendingRef.current || !selectedIsEligible || !dueAt) return;
+    pendingRef.current = true;
     setError("");
     setSuccess(false);
     setPending(true);
     try {
       const updated = await reassignTask(token, task.id, { assigneeId, dueAt });
+      if (activeContext.current !== eligibilityKey) return;
       onUpdated(updated);
       setSuccess(true);
       window.dispatchEvent(new Event("barrels:tasks-changed"));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Taskul nu a putut fi reatribuit.");
+      if (activeContext.current === eligibilityKey) {
+        setError(taskManagementError(caught, "Taskul nu a putut fi reatribuit. Încearcă din nou."));
+      }
     } finally {
-      setPending(false);
+      pendingRef.current = false;
+      if (activeContext.current !== null) setPending(false);
     }
   }
 
   return (
-    <div className="task-actions">
+    <div className="task-actions task-reassignment-actions">
       <h3>Reatribuie taskul</h3>
+      {!hasDivision ? (
+        <p className="muted">
+          Setează mai întâi Divizia responsabilă pentru a putea reatribui taskul.
+          Aceasta trebuie setată de un utilizator autorizat.
+        </p>
+      ) : !currentEligibility || currentEligibility.status === "loading" ? (
+        <p className="muted" role="status">Se încarcă executanții eligibili…</p>
+      ) : currentEligibility.status === "error" ? (
+        <div>
+          <p className="error" role="alert">
+            Executanții eligibili nu au putut fi încărcați. Încearcă din nou.
+          </p>
+          <button
+            className="secondary compact"
+            disabled={pending}
+            onClick={() => {
+              setAssigneeId("");
+              setEligibility({ key: eligibilityKey, status: "loading", users: [] });
+              setRetryVersion((current) => current + 1);
+            }}
+            type="button"
+          >
+            Încearcă din nou
+          </button>
+        </div>
+      ) : assignees.length === 0 ? (
+        <p className="muted">Nu există executanți eligibili pentru această locație și divizie.</p>
+      ) : null}
       <label>
         Executant nou
-        <select onChange={(event) => setAssigneeId(event.target.value)} value={assigneeId}>
+        <select
+          disabled={controlsDisabled}
+          onChange={(event) => setAssigneeId(event.target.value)}
+          value={selectedIsEligible ? assigneeId : ""}
+        >
           <option value="">Selectează executantul</option>
           {assignees.map((assignee) => (
-            <option key={assignee.id} value={assignee.id}>
+            <option key={assignee.userId} value={assignee.userId}>
               {assignee.displayName}
             </option>
           ))}
@@ -618,6 +712,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       <label>
         Data termenului
         <input
+          disabled={controlsDisabled}
           min={localDateInputValue(new Date())}
           onChange={(event) => setDueDate(event.target.value)}
           type="date"
@@ -626,7 +721,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       </label>
       <label>
         Ora
-        <select onChange={(event) => setDueHour(event.target.value)} value={dueHour}>
+        <select disabled={controlsDisabled} onChange={(event) => setDueHour(event.target.value)} value={dueHour}>
           <option value="">Selectează ora</option>
           {deadlineHours.map((hour) => (
             <option key={hour} value={hour}>
@@ -637,7 +732,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       </label>
       <label>
         Minute
-        <select onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
+        <select disabled={controlsDisabled} onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
           <option value="">Selectează minutele</option>
           {minuteOptions.map((minute) => (
             <option key={minute} value={minute}>
@@ -648,7 +743,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       </label>
       <button
         className="secondary compact"
-        disabled={pending || !assigneeId || !dueAt}
+        disabled={pending || !selectedIsEligible || !dueAt}
         onClick={() => void submit()}
         type="button"
       >
@@ -865,49 +960,88 @@ function ResumePlanActions({
 }
 
 function AdminCloseActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+  const [confirming, setConfirming] = useState(false);
   const [closureReason, setClosureReason] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const reason = closureReason.trim();
+  const validReason = reason.length > 0 && reason.length <= 2000;
 
   async function submit(): Promise<void> {
-    if (!closureReason.trim()) return;
+    if (pendingRef.current || !confirming || !validReason) return;
+    pendingRef.current = true;
     setError("");
     setPending(true);
     try {
       const updated = await adminCloseTask(token, task.id, {
-        closureReason: closureReason.trim(),
+        closureReason: reason,
       });
+      if (!mounted.current) return;
       onUpdated(updated);
       window.dispatchEvent(new Event("barrels:tasks-changed"));
       window.dispatchEvent(new Event("barrels:notifications-changed"));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Taskul nu a putut fi închis.");
+      if (mounted.current) {
+        setError(taskManagementError(caught, "Taskul nu a putut fi închis. Încearcă din nou."));
+      }
     } finally {
-      setPending(false);
+      pendingRef.current = false;
+      if (mounted.current) setPending(false);
     }
   }
 
   return (
-    <div className="task-actions">
-      <h3>Închide task blocat</h3>
-      <label>
-        Motivul închiderii
-        <textarea
-          maxLength={2000}
-          onChange={(event) => setClosureReason(event.target.value)}
-          rows={3}
-          value={closureReason}
-        />
-      </label>
-      <button
-        className="danger compact"
-        disabled={pending || !closureReason.trim()}
-        onClick={() => void submit()}
-        type="button"
-      >
-        Închide task blocat
-      </button>
-      {error ? <p className="error">{error}</p> : null}
+    <div className="task-actions admin-close-actions">
+      {!confirming ? (
+        <button className="danger compact" onClick={() => setConfirming(true)} type="button">
+          Închide administrativ
+        </button>
+      ) : (
+        <div className="admin-close-confirmation" role="group" aria-label="Confirmare închidere administrativă">
+          <p>Închiderea administrativă oprește acest task fără a-l marca drept rezolvat.</p>
+          <label>
+            Motivul închiderii
+            <textarea
+              disabled={pending}
+              maxLength={2000}
+              onChange={(event) => setClosureReason(event.target.value)}
+              rows={3}
+              value={closureReason}
+            />
+          </label>
+          <div className="action-row">
+            <button
+              className="danger compact"
+              disabled={pending || !validReason}
+              onClick={() => void submit()}
+              type="button"
+            >
+              Confirmă închiderea
+            </button>
+            <button
+              className="secondary compact"
+              disabled={pending}
+              onClick={() => {
+                setConfirming(false);
+                setClosureReason("");
+                setError("");
+              }}
+              type="button"
+            >
+              Anulează
+            </button>
+          </div>
+          {error ? <p className="error" role="alert">{error}</p> : null}
+        </div>
+      )}
     </div>
   );
 }
@@ -1180,7 +1314,12 @@ export function TasksPage(): React.JSX.Element {
     setItems((current) =>
       current.map((task) =>
         task.id === result.taskId
-          ? { ...task, responsibleDivisionId: result.responsibleDivisionId }
+          ? {
+              ...task,
+              responsibleDivisionId: result.responsibleDivisionId,
+              responsibleDivisionCode: result.responsibleDivisionCode,
+              responsibleDivisionName: result.responsibleDivisionName,
+            }
           : task,
       ),
     );
@@ -1248,7 +1387,7 @@ export function TasksPage(): React.JSX.Element {
           );
           const canReassign =
             canManageAssignment && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED";
-          const canAdminClose = canManageAssignment && task.status === "BLOCKED";
+          const canAdminClose = canManageAssignment && ["ASSIGNED", "BLOCKED"].includes(task.status);
           const canKeepBlocked =
             canManageAssignment &&
             task.status === "BLOCKED" &&
@@ -1294,14 +1433,37 @@ export function TasksPage(): React.JSX.Element {
               <h2>{task.title}</h2>
               {isOpen ? (
                 <>
+                  <dl className="task-context" aria-label="Contextul taskului">
+                    <div>
+                      <dt>Locație</dt>
+                      <dd>
+                        {[task.locationCode, task.locationName].filter(Boolean).join(" — ") ||
+                          task.locationId || "Locație indisponibilă"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Divizie responsabilă</dt>
+                      <dd>
+                        {task.responsibleDivisionId
+                          ? [task.responsibleDivisionCode, task.responsibleDivisionName]
+                              .filter(Boolean).join(" — ") || "Divizie indisponibilă"
+                          : "Nesetată"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>Responsabil</dt>
+                      <dd>{task.assigneeName}</dd>
+                    </div>
+                    <div>
+                      <dt>{task.status === "BLOCKED" ? "Termen de execuție" : "Termen"}</dt>
+                      <dd>
+                        {task.dueAt
+                          ? new Date(task.dueAt).toLocaleString("ro-RO")
+                          : "Termen nestabilit"}
+                      </dd>
+                    </div>
+                  </dl>
                   <p>{task.description}</p>
-                  <p className="decision-note">Responsabil: {task.assigneeName}</p>
-                  <p className="decision-note">
-                    {task.status === "BLOCKED" ? "Termen de execuție:" : "Termen:"}{" "}
-                    {task.dueAt
-                      ? new Date(task.dueAt).toLocaleString("ro-RO")
-                      : "Termen nestabilit"}
-                  </p>
                   {canClassifyTaskResponsibleDivision && auth.token ? (
                     <ResponsibleDivisionPanel
                       key={`responsible-division:${task.id}`}
@@ -1438,10 +1600,10 @@ export function TasksPage(): React.JSX.Element {
                 />
               ) : null}
               {isOpen && canShowOrdinaryReassignment && auth.token ? (
-                <ReassignmentActions onUpdated={updateTask} task={task} token={auth.token} />
+                <ReassignmentActions key={`reassign:${task.id}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
               {isOpen && canAdminClose && auth.token ? (
-                <AdminCloseActions onUpdated={updateTask} task={task} token={auth.token} />
+                <AdminCloseActions key={`admin-close:${task.id}:${task.status}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
               {isOpen && canKeepBlocked && auth.token ? (
                 <KeepBlockedActions

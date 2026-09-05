@@ -863,6 +863,51 @@ textarea:focus {
 .task-actions > .primary {
   width: fit-content;
 }
+.task-context {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px 20px;
+  margin: 14px 0;
+}
+.task-context dt {
+  color: #58645d;
+  font-size: 0.82rem;
+}
+.task-context dd {
+  margin: 3px 0 0;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.task-card,
+.task-context > div,
+.task-reassignment-actions,
+.admin-close-actions,
+.admin-close-confirmation label,
+.task-reassignment-actions label {
+  min-width: 0;
+}
+.task-reassignment-actions input,
+.task-reassignment-actions select,
+.admin-close-actions textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+.admin-close-confirmation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
+.admin-close-confirmation p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.admin-close-actions > button {
+  justify-self: start;
+}
+.admin-close-confirmation .action-row {
+  flex-wrap: wrap;
+}
 .responsible-division-panel {
   display: grid;
   gap: 12px;
@@ -1753,6 +1798,9 @@ textarea:focus {
 }
 
 @media (min-width: 720px) {
+  .task-context {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   .admin-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -1882,6 +1930,9 @@ textarea:focus {
 }
 
 @media (max-width: 560px) {
+  .admin-close-confirmation .action-row button {
+    width: 100%;
+  }
   .responsible-division-heading {
     flex-direction: column;
   }

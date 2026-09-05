@@ -31,6 +31,7 @@ const apiMocks = vi.hoisted(() => ({
   getTaskSourceReportAttachmentDownload: vi.fn(),
   initiateTaskAttachment: vi.fn(),
   listAssignableUsers: vi.fn(),
+  listAssignmentEligibleAssignees: vi.fn(),
   listTaskAttachments: vi.fn(),
   listTaskBlockageHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock("./api", async (importOriginal) => ({
   getTaskSourceReportAttachmentDownload: apiMocks.getTaskSourceReportAttachmentDownload,
   initiateTaskAttachment: apiMocks.initiateTaskAttachment,
   listAssignableUsers: apiMocks.listAssignableUsers,
+  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listTaskAttachments: apiMocks.listTaskAttachments,
   listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
@@ -158,6 +160,7 @@ describe("TasksPage Responsible Division classification", () => {
     );
     apiMocks.getTaskResumePlan.mockResolvedValue({ canDecide: false, state: "NONE" });
     apiMocks.listAssignableUsers.mockResolvedValue([]);
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([]);
     apiMocks.listTaskAttachments.mockResolvedValue([]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
@@ -222,6 +225,99 @@ describe("TasksPage Responsible Division classification", () => {
     await flushReact();
     return taskCard(mounted.container, currentTaskId);
   }
+
+  function prepareFoodClassification(): TaskDto {
+    apiMocks.getTaskResponsibleDivisionOptions
+      .mockResolvedValueOnce(optionsFor(taskId, {
+        currentResponsibleDivision: { active: true, code: foodOption.code, id: foodId, name: foodOption.name },
+      }))
+      .mockResolvedValue(optionsFor(taskId, {
+        currentResponsibleDivision: { active: true, code: barOption.code, id: barId, name: barOption.name },
+      }));
+    return {
+      ...baseTask, responsibleDivisionId: foodId,
+      responsibleDivisionCode: foodOption.code, responsibleDivisionName: foodOption.name,
+    };
+  }
+
+  async function classifyBar(card: HTMLElement): Promise<void> {
+    const panel = divisionPanel(card);
+    await dispatchClick(exactButton(panel, "Schimbă divizia"));
+    await changeSelect(panel.querySelector("select")!, barId);
+    await dispatchClick(exactButton(panel, "Salvează"));
+    await dispatchClick(exactButton(panel, "Confirmă"));
+    await flushReact();
+    await flushReact();
+  }
+
+  it("updates canonical read-only labels and ignores late Division A eligibility on the same Task", async () => {
+    const currentTask = prepareFoodClassification();
+    const first = deferred<{ userId: string; displayName: string }[]>();
+    const second = deferred<{ userId: string; displayName: string }[]>();
+    apiMocks.listAssignmentEligibleAssignees.mockImplementation(
+      (_token: string, _location: string, divisionId: string) =>
+        divisionId === foodId ? first.promise : second.promise,
+    );
+    const mounted = await mountTasks(executive, [currentTask]);
+    const card = await openTask(mounted);
+    const form = card.querySelector<HTMLElement>(".task-reassignment-actions")!;
+    expect(card.querySelector(".task-context")?.textContent).toContain("FOOD — Bucătărie / Food");
+    expect(form.textContent).toContain("Se încarcă executanții eligibili");
+    await classifyBar(card);
+    expect(card.querySelector(".task-context")?.textContent).toContain("BAR — Bar & Beverages");
+    expect(card.querySelector(".task-reassignment-actions")).toBe(form);
+    expect(apiMocks.listAssignmentEligibleAssignees.mock.calls).toEqual([
+      ["test-token", locationId, foodId], ["test-token", locationId, barId],
+    ]);
+    second.resolve([{ userId: "bar-user", displayName: "Current Division B user" }]);
+    await flushReact();
+    await changeSelect(form.querySelector("select")!, "bar-user");
+    expect(exactButton(form, "Reatribuie").disabled).toBe(false);
+    first.resolve([{ userId: "food-user", displayName: "Stale Division A user" }]);
+    await flushReact();
+    expect(form.textContent).toContain("Current Division B user");
+    expect(form.textContent).not.toContain("Stale Division A user");
+    expect(form.querySelector("select")?.value).toBe("bar-user");
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+    expect(apiMocks.reassignTask).not.toHaveBeenCalled();
+  });
+
+  it("clears the selected A user on Division change and error, preserves due input, and retries B unselected", async () => {
+    const currentTask = prepareFoodClassification();
+    const commonUser = { userId: executive.userId, displayName: "Eligible in A and B" };
+    apiMocks.listAssignmentEligibleAssignees
+      .mockResolvedValueOnce([commonUser])
+      .mockRejectedValueOnce(new Error("private backend failure"))
+      .mockResolvedValueOnce([commonUser]);
+    const mounted = await mountTasks(executive, [currentTask]);
+    const card = await openTask(mounted);
+    const form = card.querySelector<HTMLElement>(".task-reassignment-actions")!;
+    const select = form.querySelector("select")!;
+    await changeSelect(select, commonUser.userId);
+    const date = form.querySelector<HTMLInputElement>('input[type="date"]')!;
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(date, "2031-09-03");
+    await dispatchEventInAct(date, new Event("change", { bubbles: true }));
+    await flushReact();
+    expect(exactButton(form, "Reatribuie").disabled).toBe(false);
+    await classifyBar(card);
+    expect(card.querySelector(".task-reassignment-actions")).toBe(form);
+    expect(select.value).toBe("");
+    expect(select.disabled).toBe(true);
+    expect(form.textContent).not.toContain(commonUser.displayName);
+    expect(form.querySelector('[role="alert"]')?.textContent).toContain("nu au putut fi încărcați");
+    expect(form.textContent).not.toContain("private backend");
+    expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    await dispatchClick(exactButton(form, "Reatribuie"));
+    await dispatchClick(exactButton(form, "Încearcă din nou"));
+    await flushReact();
+    expect(form.textContent).toContain(commonUser.displayName);
+    expect(select.value).toBe("");
+    expect(date.value).toBe("2031-09-03");
+    expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenLastCalledWith("test-token", locationId, barId);
+    expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+    expect(apiMocks.reassignTask).not.toHaveBeenCalled();
+  });
 
   it("loads options lazily only for the Task opened by an Executive", async () => {
     const secondTask = { ...baseTask, code: "BT-TEST-002", id: secondTaskId };
@@ -319,6 +415,10 @@ describe("TasksPage Responsible Division classification", () => {
     expect(apiMocks.getTaskResponsibleDivisionOptions).toHaveBeenCalledTimes(2);
     expect(divisionPanel(card).textContent).toContain("FOOD — Bucătărie / Food");
     expect(card.querySelector(".task-status")?.textContent).toBe("Așteaptă preluarea");
+    expect(card.querySelector(".task-context")?.textContent).toContain("FOOD — Bucătărie / Food");
+    expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenCalledExactlyOnceWith(
+      "test-token", locationId, foodId,
+    );
   });
 
   it("requires confirmation for A to B, supports cancel, and avoids same-value traffic", async () => {
