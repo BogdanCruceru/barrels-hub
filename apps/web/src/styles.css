@@ -1592,8 +1592,10 @@ textarea:focus {
   max-width: 600px;
   line-height: 1.5;
 }
-.report-division-note {
-  font-size: 0.86rem;
+.report-division-filter,
+.report-division-filter select {
+  min-width: 0;
+  max-width: 100%;
 }
 .report-filters {
   gap: 18px;
@@ -1702,6 +1704,14 @@ textarea:focus {
 .report-table tbody tr:last-child td {
   border-bottom: 0;
 }
+.report-location-cell {
+  overflow-wrap: anywhere;
+}
+.report-row-division {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0 0;
+}
 .report-code {
   color: #7d321f;
   font-weight: 800;
@@ -1761,9 +1771,11 @@ textarea:focus {
 .report-details dl > div,
 .report-card-summary > div {
   display: grid;
+  min-width: 0;
   gap: 2px;
 }
 .report-details dt,
+.report-row-division dt,
 .report-card-summary dt {
   color: #7a6b5d;
   font-size: 0.68rem;
@@ -1771,9 +1783,13 @@ textarea:focus {
   text-transform: uppercase;
 }
 .report-details dd,
+.report-row-division dd,
 .report-card-summary dd {
   margin: 0;
   white-space: pre-wrap;
+}
+.report-card-summary dd {
+  overflow-wrap: anywhere;
 }
 .report-mobile-cards {
   display: none;
