@@ -64,6 +64,7 @@ import {
   TaskResumePlanConflictError,
   TaskResumePlanDeadlineError,
   TaskResumePlanLockedError,
+  TaskStateConflictError,
   TaskVerificationConflictError,
   WorkRequestReviewConflictError,
   WorkRequestReviewDecisionConflictError,
@@ -764,7 +765,7 @@ export class WorkRequestsService {
     const now = timestampAfter(task.updatedAt);
     if (transition.action === "MARK_SEEN") {
       if (task.seenAt) return task;
-      return this.repository.updateTask({ ...task, seenAt: now, updatedAt: now });
+      return this.persistTaskTransition({ ...task, seenAt: now, updatedAt: now }, task);
     }
 
     const overdue = isTaskOverdue(task, Date.parse(now));
@@ -775,7 +776,7 @@ export class WorkRequestsService {
     }
 
     const updated = this.applyTaskTransition(task, transition, now, overdue);
-    const saved = await this.repository.updateTask(updated);
+    const saved = await this.persistTaskTransition(updated, task);
     const request = await this.repository.findById(task.sourceRequestId);
     if (request) {
       const requestStatus =
@@ -921,8 +922,8 @@ export class WorkRequestsService {
     const task = await this.repository.findTaskById(taskId);
     if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
     this.authorization.assertCanApproveAssignment(principal, task.locationId);
-    if (task.status !== "BLOCKED") {
-      throw new ConflictException("Numai un task blocat poate fi închis administrativ.");
+    if (!["ASSIGNED", "BLOCKED"].includes(task.status)) {
+      throw new ConflictException("Numai un task nepreluat sau blocat poate fi închis administrativ.");
     }
     const request = await this.repository.findById(task.sourceRequestId);
     if (!request) throw new NotFoundException("Problema sursă nu a fost găsită.");
@@ -1640,6 +1641,23 @@ export class WorkRequestsService {
       if (notification.taskId === taskId && notification.type === "TASK_RESOLVED") {
         await this.repository.markManagerNotificationRead(notification.id, userId, readAt);
       }
+    }
+  }
+
+  private async persistTaskTransition(updated: TaskDto, expected: TaskDto): Promise<TaskDto> {
+    try {
+      return await this.repository.updateTask(updated, {
+        updatedAt: expected.updatedAt,
+        status: expected.status,
+      });
+    } catch (error) {
+      if (error instanceof TaskStateConflictError) {
+        throw new ConflictException({
+          error: "task_state_changed",
+          message: "Taskul a fost modificat între timp. Reîncarcă și încearcă din nou.",
+        });
+      }
+      throw error;
     }
   }
 
