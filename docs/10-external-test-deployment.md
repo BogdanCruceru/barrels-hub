@@ -1,5 +1,7 @@
 # Publicare pentru testare externă
 
+> Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
+
 ## Arhitectura aleasă
 
 Pentru testarea externă, Barrels Hub folosește trei servicii cu responsabilități separate:

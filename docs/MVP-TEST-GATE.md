@@ -1,0 +1,152 @@
+# Reproducible MVP technical gate
+
+Run from `C:\Dev\barrels-hub` with the repository-pinned pnpm version (`packageManager`), compatible Node (Docker uses Node 22), installed lockfile dependencies, and local Docker. Commands below are **future gate instructions**, not full suites executed in Slice 3. No live database, object storage, push credentials or production `.env` belongs in the test process.
+
+Baseline evidence: [current state](PROJECT-CURRENT-STATE.md). A green run with skipped PostgreSQL groups is not the accepted full gate. Record SHA, tool versions, environment setup, exact commands, counts/skips and exit codes. Do not fix unrelated baseline debt silently or retry until a failure disappears.
+
+## Fresh disposable PostgreSQL setup
+
+Use a separate PowerShell process with no live API/DB/provider credentials. Never use `DATABASE_URL` or compose's persistent developer DB as a test target. [PostgresTestHarness](../apps/api/test/postgres-test-harness.ts) requires test-named roots; cluster role bootstrap also requires the explicit marker. Its generated child DB cleanup is not permission to reuse a live cluster.
+
+Each full API run needs **two new containers**: a shared test root and a separate fresh role-bootstrap cluster. The [cross-root regression](../apps/api/test/postgres-test-harness.spec.ts) deliberately races role creation across distinct DB roots in one cluster. It cannot be faithfully reproduced by pointing the role variable at the shared migration cluster or reusing a previous role-bootstrap cluster.
+
+Provision once per full run (and anew for Run 2). This creates only disposable local resources, publishes trust-authenticated PostgreSQL on loopback, and has no password to store. Never apply trust authentication to live/remote services.
+
+The helper resolves the effective context (including `DOCKER_CONTEXT`), rejects `DOCKER_HOST`, and parses the endpoint before any container is created. `npipe:` alone is not local proof: its server must be exactly `.`; alternate local Docker Desktop pipe names are allowed. Unix endpoints must be hostless filesystem sockets. TCP/HTTP/SSH and remote named pipes fail closed. Metadata warnings also fail closed rather than accepting a fallback context. The commands below pin the validated host; remove routing/TLS overrides **only in this separate operator process**, and retain the same endpoint through cleanup. Do not change it mid-run.
+
+```powershell
+$dockerEndpoint = node scripts/disposable-restore-drill.cjs --check-local-docker
+if ($LASTEXITCODE -ne 0 -or -not $dockerEndpoint) { throw 'Verified local Docker endpoint required' }
+foreach ($routingName in 'DOCKER_CONTEXT','DOCKER_HOST','DOCKER_TLS','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH') {
+  Remove-Item "Env:$routingName" -ErrorAction SilentlyContinue
+}
+docker --host $dockerEndpoint image inspect postgres:17-alpine | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Provision the approved image separately first' }
+$gateRun = [guid]::NewGuid().ToString('N')
+$gateMain = docker --host $dockerEndpoint run -d --name "bh-gate-main-$gateRun" --label "barrels.test-gate=$gateRun" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=bh103_gate_test -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine postgres -c bh103.disposable_cluster=on
+if ($LASTEXITCODE -ne 0 -or $gateMain -notmatch '^[a-f0-9]{64}$') { throw 'Main container creation failed' }
+$gateRoles = docker --host $dockerEndpoint run -d --name "bh-gate-roles-$gateRun" --label "barrels.test-gate=$gateRun" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=bh103_roles_test -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine postgres -c bh103.disposable_cluster=on
+if ($LASTEXITCODE -ne 0 -or $gateRoles -notmatch '^[a-f0-9]{64}$') { throw 'Role container creation failed; clean owned main container below' }
+```
+
+Before setting URLs, check both containers. Use explicit TCP loopback, not the image's temporary initialization Unix socket. `pg_isready` is only server readiness; `SELECT 1` must also succeed with the exact DB/user. If still starting, repeat these readiness commands only within a 30-second budget; do not start tests until both succeed. Authentication, missing DB, Docker execution or SQL errors are not permission for generic retries. If startup fails, stop and clean owned resources. The restore helper implements its own bounded version of this gate.
+
+```powershell
+docker --host $dockerEndpoint exec $gateMain pg_isready -h 127.0.0.1 -p 5432 -U postgres -d bh103_gate_test -t 1
+if ($LASTEXITCODE -ne 0) { throw 'Main not ready' }
+docker --host $dockerEndpoint exec $gateMain psql -X --no-password -h 127.0.0.1 -p 5432 -U postgres -d bh103_gate_test -v ON_ERROR_STOP=1 -Atc 'SELECT 1'
+if ($LASTEXITCODE -ne 0) { throw 'Main database connection failed' }
+docker --host $dockerEndpoint exec $gateRoles pg_isready -h 127.0.0.1 -p 5432 -U postgres -d bh103_roles_test -t 1
+if ($LASTEXITCODE -ne 0) { throw 'Role cluster not ready' }
+docker --host $dockerEndpoint exec $gateRoles psql -X --no-password -h 127.0.0.1 -p 5432 -U postgres -d bh103_roles_test -v ON_ERROR_STOP=1 -Atc 'SELECT 1'
+if ($LASTEXITCODE -ne 0) { throw 'Role database connection failed' }
+foreach ($gateId in @($gateMain,$gateRoles)) {
+  $gateInfo = (docker --host $dockerEndpoint inspect $gateId | ConvertFrom-Json)[0]
+  if ($LASTEXITCODE -ne 0 -or $gateInfo.Config.Labels.'barrels.test-gate' -ne $gateRun) { throw 'Ownership mismatch' }
+  $gateBinding = $gateInfo.NetworkSettings.Ports.'5432/tcp'[0]
+  if ($gateBinding.HostIp -ne '127.0.0.1' -or $gateBinding.HostPort -notmatch '^\d+$') { throw 'Not a local isolated binding' }
+  if ($gateId -eq $gateMain) { $mainPort = $gateBinding.HostPort } else { $rolesPort = $gateBinding.HostPort }
+}
+$mainRoot = "postgresql://postgres@127.0.0.1:${mainPort}/bh103_gate_test"
+$roleRoot = "postgresql://postgres@127.0.0.1:${rolesPort}/bh103_roles_test"
+$gateVariables = @(
+  'BH103_POSTGRES_URL','BH103_V9_POSTGRES_URL','BH103_CLEAN_START_POSTGRES_URL',
+  'BH103_V12_POSTGRES_URL','BH103_V13_POSTGRES_URL','BH103_V14_POSTGRES_URL',
+  'BH103_V15_POSTGRES_URL','BH103_V16_POSTGRES_URL','BH103_ADMIN_ATOMIC_POSTGRES_URL',
+  'BH103_LINKED_APPROVALS_POSTGRES_URL','BH103_REQUEST_REPORT_POSTGRES_URL',
+  'BH103_TASK_READ_POSTGRES_URL','BH104_REQUEST_AUTH_POSTGRES_URL'
+)
+foreach ($gateName in $gateVariables) { [Environment]::SetEnvironmentVariable($gateName,$mainRoot,'Process') }
+$env:BH103_ROLE_BOOTSTRAP_POSTGRES_URL = $roleRoot
+Remove-Item Env:BH103_V11_ALLOW_REMOTE_POSTGRES_TEST -ErrorAction SilentlyContinue
+```
+
+The URLs above are synthesized credential-free loopback targets, not copied environment values. Do not print an inherited environment. Child DBs/roles are created by the harness; never weaken role or target checks to make tests run.
+
+## Full API — two fresh runs
+
+```powershell
+pnpm --filter @barrels/api test --maxWorkers=2
+if ($LASTEXITCODE -ne 0) { throw 'API gate failed; preserve failure and clean disposable resources' }
+```
+
+Run 1 → record results → cleanup below → provision **new main and role containers/ports** → run the same command for Run 2 → record results → cleanup again. Do not run the role-bootstrap focused test first and then reuse that cluster for a full run. At the Slice 2 base both runs were 2122 passed / 0 failed / 2 external-fixture skips. A changed future test count requires explanation, not matching a stale number by skipping tests.
+
+Always clean after success **or failure**, while the owning `$gateRun` and returned IDs are retained. If interrupted, inspect the exact run label and names first; never use global Docker prune.
+
+```powershell
+foreach ($gateId in @($gateMain,$gateRoles)) {
+  if (-not $gateId) { continue }
+  if ($gateId -notmatch '^[a-f0-9]{64}$') { throw 'Invalid owned container ID; inspect manually' }
+  $gateInfo = (docker --host $dockerEndpoint inspect $gateId | ConvertFrom-Json)[0]
+  if ($LASTEXITCODE -ne 0 -or $gateInfo.Config.Labels.'barrels.test-gate' -ne $gateRun) { throw 'Do not remove an unverified container' }
+  docker --host $dockerEndpoint stop $gateId
+  if ($LASTEXITCODE -ne 0) { throw 'Stop failed; inspect owned container' }
+  docker --host $dockerEndpoint rm $gateId
+  if ($LASTEXITCODE -ne 0) { throw 'Cleanup failed' }
+}
+foreach ($gateName in $gateVariables) { [Environment]::SetEnvironmentVariable($gateName,$null,'Process') }
+Remove-Item Env:BH103_ROLE_BOOTSTRAP_POSTGRES_URL -ErrorAction SilentlyContinue
+```
+
+## Focused API checks
+
+Use the same disposable setup where PostgreSQL groups are selected, with a fresh dedicated role cluster whenever selecting the harness spec. These are exact Vitest file/directory selectors relative to `apps/api`; choose relevant groups, not every command after every documentation edit.
+
+```powershell
+# Harness and schema security; do not reuse its role cluster for another invocation.
+pnpm --filter @barrels/api test test/postgres-test-harness.spec.ts src/database/database-v15.spec.ts src/database/database-v16.spec.ts --maxWorkers=2
+
+# Slice 2 five-suite regression group; alternate order is a separate invocation.
+pnpm --filter @barrels/api test src/auth/session.postgres.spec.ts src/attachments/attachments-v9.postgres.spec.ts src/work-requests/work-requests.task-management.postgres.spec.ts src/attachments/attachment-processing.postgres.spec.ts src/database/database-v16.spec.ts --maxWorkers=2
+pnpm --filter @barrels/api test src/auth/session.postgres.spec.ts src/attachments/attachments-v9.postgres.spec.ts src/work-requests/work-requests.task-management.postgres.spec.ts src/attachments/attachment-processing.postgres.spec.ts src/database/database-v16.spec.ts --maxWorkers=1 --sequence.shuffle.files --sequence.seed=1703
+
+# Authorization, BOLA, assignments, management scopes, linked decisions/gates/races.
+pnpm --filter @barrels/api test src/authorization src/admin-user-management-scopes src/work-requests src/attachments/attachments-v9.postgres.spec.ts src/admin-users/admin-users.atomicity.spec.ts --maxWorkers=2
+
+# Task + Request reporting, HTTP authorization/binary response, XLSX sanitization/limits.
+pnpm --filter @barrels/api test src/reporting --maxWorkers=2
+```
+
+Check each exit code before continuing, preserve failed assertions, inspect skipped groups. API `test` already builds contracts before `vitest run`; it does not run a live HTTP deployment. Real HTTP regression tests boot isolated test applications. Reporting tests are not permission to export operational data.
+
+## Web and type/build gate
+
+```powershell
+pnpm --filter @barrels/contracts typecheck
+pnpm --filter @barrels/contracts build
+pnpm --filter @barrels/api typecheck
+pnpm --filter @barrels/api build
+pnpm --filter @barrels/web test
+pnpm --filter @barrels/web typecheck
+pnpm --filter @barrels/web build
+git diff --check
+```
+
+Run individually and require exit zero for each. Root `pnpm test` expands to recursive package tests, including API; do not substitute it for the isolated two-run procedure. Root `pnpm typecheck`/`pnpm build` are recursive equivalents for all packages. Contracts' test script is informational, not an extra test suite. Do not run `pnpm format` during a verification-only step: it writes files.
+
+Focused reporting Web example: `pnpm --filter @barrels/web test src/AdminReportsPage.mounted.spec.tsx src/AdminRequestReportsPage.mounted.spec.tsx src/api.reporting.spec.ts src/api.request-reporting.spec.ts`. Use current filenames and real API-path tests when reviewing access refresh/stale-response behavior.
+
+## Two unchanged HEIC skips
+
+[Sharp adapter tests](../apps/api/src/attachments/sharp-image-processor.adapter.spec.ts) conditionally skip two external-fixture cases unless **both** `BH103_HEIC_SAMPLE_PATH` and `BH103_IPHONE_HEIC_PATH` exist. One decodes/normalizes the expected 1440×960 sample; the other reads the expected 5712×4284 iPhone fixture and rejects it above 20 MP. They need the matching approved fixtures and HEIC-capable Sharp/libvips, not arbitrary private photos. Do not download personal media or fabricate fixture success. These two known skips are not failures; extra DB/security skips invalidate the full gate.
+
+## Docker packaging and exclusion gate
+
+From root, with approved local Docker and no live credentials:
+
+```powershell
+# Retain the validated $dockerEndpoint and isolated process from preflight above.
+docker --host $dockerEndpoint build -f Dockerfile.api -t barrels-api:gate .
+docker --host $dockerEndpoint build -f Dockerfile.web -t barrels-web:gate .
+```
+
+Require exit zero separately. These create local images only, never a deployment. A hosted Web build additionally needs reviewed public build-time URL/auth-mode configuration; a successful default build does not verify routing on Railway.
+
+Review [.dockerignore](../.dockerignore) before any build: excludes local environment files, credentials, dumps, data, generated output and private keys while retaining distributable templates. For a sentinel exclusion check use a **new scratch context outside the repo** containing a copy of `.dockerignore`, synthetic sentinel files under excluded paths (`.env`, `data/`, `backups/`, `.aws/`, a `*.key`), and a harmless allowed source marker plus `.env.example`/`.env.template`. Use a scratch Dockerfile with `FROM scratch` and `COPY . /context`; export its local build result and verify excluded sentinels absent and allowed markers/templates present. Never copy real secrets as probes; never alter repository Dockerfiles or introduce sentinels into live application folders. Clean only that owned scratch directory/image. The prior Slice 1 sentinel proof is accepted history, not a check rerun here.
+
+## Slice 3 validation boundary
+
+Docs/path/secret review + `git diff --check`; helper syntax/help + [real synthetic restore drill](BACKUP-RESTORE.md#executed-synthetic-drill--2026-09-06). Contracts/API builds were used only to execute the actual migration path. Full API/Web gates, Docker application builds, live health and functional E2E were **not rerun** for documentation. Restore drill resources are independent of the test-gate containers above.
+
+Targeted helper regressions: `node --test scripts/disposable-restore-drill.spec.cjs`. These use built-in Node facilities, simulated subprocess failures and empty temporary directories only; no database dump, live connection or application suite. Run them plus syntax/help before the single synthetic drill when changing its safety guards.
