@@ -22,6 +22,15 @@ export class PushRecipientResolver {
   ) {}
 
   async resolve(source: LifecycleOutboxEvent, snapshot: StoredTaskSnapshot): Promise<string[]> {
+    const candidates = await this.resolveTaskCandidates(source, snapshot);
+    const readable: string[] = [];
+    for (const userId of candidates) {
+      if (await this.repository.canReadTask(userId, snapshot.task.id)) readable.push(userId);
+    }
+    return readable;
+  }
+
+  private async resolveTaskCandidates(source: LifecycleOutboxEvent, snapshot: StoredTaskSnapshot): Promise<string[]> {
     if (
       source.type === "task.assigned" ||
       source.type === "task.reassigned" ||

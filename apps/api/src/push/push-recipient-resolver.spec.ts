@@ -74,6 +74,7 @@ function requestSnapshot(
 
 function createResolver(managers: PushRecipient[] = []) {
   const repository = {
+    canReadTask: vi.fn(async () => true),
     findActiveUser: vi.fn(
       async (userId: string) => managers.find((user) => user.id === userId && user.active) ?? null,
     ),

@@ -563,20 +563,12 @@ export class WorkRequestsService {
   }
 
   async listTasks(principal: AuthPrincipal): Promise<TaskDto[]> {
-    const visibleTasks: TaskDto[] = [];
-    for (const task of await this.repository.listTasks()) {
-      if (task.assigneeId === principal.userId) {
-        visibleTasks.push(task);
-        continue;
-      }
-      const request = await this.repository.findById(task.sourceRequestId);
-      if (request && this.authorization.canReadRequest(principal, request)) visibleTasks.push(task);
-    }
+    const visibleTasks = await this.repository.listReadableTasks(principal);
     return visibleTasks.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
   }
 
   async getTaskSummary(principal: AuthPrincipal): Promise<TaskSummaryDto> {
-    const allTasks = await this.repository.listTasks();
+    const allTasks = await this.listTasks(principal);
     const ownTasks = allTasks.filter(
       (task) => task.assigneeId === principal.userId,
     );
@@ -585,8 +577,7 @@ export class WorkRequestsService {
     for (const task of allTasks) {
       if (task.status !== "BLOCKED" ||
         !this.authorization.canReceiveTaskNotifications(principal, task.locationId)) continue;
-      const request = await this.repository.findById(task.sourceRequestId);
-      if (request && this.authorization.canReadRequest(principal, request)) managerBlocked.push(task);
+      managerBlocked.push(task);
     }
     return {
       active: ownTasks.filter(
@@ -608,7 +599,7 @@ export class WorkRequestsService {
 
   async getTaskResumePlan(taskId: string, principal: AuthPrincipal): Promise<TaskResumePlanDto> {
     const task = await this.repository.findTaskById(taskId);
-    if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
+    if (!task || !(await this.repository.canReadTask(principal, task))) throw new NotFoundException("Taskul nu a fost găsit.");
     if (!this.authorization.canReceiveTaskNotifications(principal, task.locationId)) {
       throw new ForbiddenException("Nu poți consulta planul de reluare pentru acest task.");
     }
@@ -706,9 +697,10 @@ export class WorkRequestsService {
   }
 
   async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
+    const readable = new Set((await this.listTasks(principal)).map(task => task.id));
     const records = this.latestManagerNotificationPerTask(
       (await this.repository.listManagerNotifications()).filter((notification) =>
-        this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
+        readable.has(notification.taskId) && this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
       ),
     );
     return Promise.all(
@@ -741,8 +733,10 @@ export class WorkRequestsService {
     principal: AuthPrincipal,
   ): Promise<ManagerNotificationDto> {
     const notification = await this.repository.findManagerNotification(notificationId);
+    const task = notification ? await this.repository.findTaskById(notification.taskId) : undefined;
     if (
       !notification ||
+      !task || !(await this.repository.canReadTask(principal, task)) ||
       !this.authorization.canReceiveTaskNotifications(principal, notification.locationId)
     ) {
       throw new NotFoundException("Notificarea nu a fost găsită.");

@@ -49,6 +49,15 @@ vi.mock("./auth", () => ({
 }));
 
 describe("AppShell renewable logout failure UX", () => {
+  it("clears cached Task notification badges after revalidation failure", async () => {
+    mocks.getManagerNotificationSummary.mockResolvedValue({ unread: 3 });
+    mounted = await mountReact(createElement(MemoryRouter,null,createElement(AppShell)));
+    await flushReact();
+    expect(mounted.container.querySelector(".notification-badge")?.textContent).toBe("3");
+    mocks.getManagerNotificationSummary.mockRejectedValue(new Error("Access unavailable"));
+    await dispatchEventInAct(window,new Event("focus")); await flushReact();
+    expect(mounted.container.querySelector(".notification-badge")).toBeNull();
+  });
   let mounted: MountedReact | undefined;
   let restoreActEnvironment: (() => void) | undefined;
 

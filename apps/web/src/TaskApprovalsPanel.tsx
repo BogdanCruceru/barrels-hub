@@ -95,12 +95,17 @@ function ApprovalPanel({ task, token, principal }: Props) {
       const rows = await listTaskApprovals(token, task.id);
       if (alive.current && request === sequence.current) setApprovals(rows);
     } catch (caught) {
-      if (alive.current && request === sequence.current)
+      if (alive.current && request === sequence.current) {
+        if (caught instanceof ApiError && [401, 403, 404].includes(caught.status)) {
+          setApprovals([]);
+          setOpenForm(null);
+        }
         setError(
           afterMutation
             ? "Operația a reușit, dar lista nu a putut fi reîncărcată. Reîncearcă actualizarea."
             : safeError(caught),
         );
+      }
     } finally {
       if (alive.current && request === sequence.current) setLoading(false);
     }

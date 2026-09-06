@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { getManagerNotificationSummary, getTaskSummary, listInbox } from "./api";
 import { useAuth } from "./auth";
+import { watchTaskAccess } from "./task-access-refresh";
 
 function requiresInboxAttention(request: WorkRequestDto): boolean {
   if (request.sourceTaskId && ["SUBMITTED", "IN_REVIEW"].includes(request.status)) return true;
@@ -51,12 +52,21 @@ export function AppShell(): React.JSX.Element {
     let active = true;
     let requestSequence = 0;
     setRequestAttentionCount(0);
+    const invalidate = (): void => {
+      ++requestSequence;
+      setTaskSummary(null);
+      setNotificationSummary(null);
+    };
+    invalidate();
     const load = (): void => {
       const currentRequest = ++requestSequence;
-      void getTaskSummary(auth.token ?? "").then(setTaskSummary, () => undefined);
+      void getTaskSummary(auth.token ?? "").then(
+        value => { if (active && currentRequest === requestSequence) setTaskSummary(value); },
+        () => { if (active && currentRequest === requestSequence) setTaskSummary(null); },
+      );
       void getManagerNotificationSummary(auth.token ?? "").then(
-        setNotificationSummary,
-        () => undefined,
+        value => { if (active && currentRequest === requestSequence) setNotificationSummary(value); },
+        () => { if (active && currentRequest === requestSequence) setNotificationSummary(null); },
       );
       void listInbox(auth.token ?? "").then(
         (requests) => { if (active && currentRequest === requestSequence) setRequestAttentionCount(requests.filter(requiresInboxAttention).length); },
@@ -64,13 +74,11 @@ export function AppShell(): React.JSX.Element {
       );
     };
     load();
-    const intervalId = window.setInterval(load, 15_000);
-    window.addEventListener("barrels:tasks-changed", load);
+    const stop = watchTaskAccess(load);
     window.addEventListener("barrels:notifications-changed", load);
     return () => {
       active = false;
-      window.clearInterval(intervalId);
-      window.removeEventListener("barrels:tasks-changed", load);
+      stop();
       window.removeEventListener("barrels:notifications-changed", load);
     };
   }, [auth.token, location.pathname]);

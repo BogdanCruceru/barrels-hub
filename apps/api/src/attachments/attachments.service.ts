@@ -200,7 +200,7 @@ export class AttachmentsService {
     const sourceRequest = await this.workRequests.findById(task.sourceRequestId);
     if (
       !sourceRequest ||
-      !this.authorization.canReadTaskAttachment(principal, task, sourceRequest)
+      !(await this.workRequests.canReadTask(principal, task))
     ) {
       throw this.notFound("target_not_found");
     }
@@ -219,7 +219,7 @@ export class AttachmentsService {
     if (
       !task ||
       !sourceRequest ||
-      !this.authorization.canReadTaskAttachment(principal, task, sourceRequest)
+      !(await this.workRequests.canReadTask(principal, task))
     ) {
       throw this.notFound("target_not_found");
     }
@@ -549,7 +549,7 @@ export class AttachmentsService {
     principal: AuthPrincipal,
   ): Promise<{ sourceRequest: WorkRequestDto; task: TaskDto }> {
     const task = await this.workRequests.findTaskById(taskId);
-    if (!task || !this.authorization.canReadTaskSourceReport(principal, task)) {
+    if (!task || !(await this.workRequests.canReadTask(principal, task)) || !this.authorization.canReadTaskSourceReport(principal, task)) {
       throw this.notFound("target_not_found");
     }
     const sourceRequest = task.sourceRequestId
@@ -589,7 +589,7 @@ export class AttachmentsService {
     if (
       !task ||
       !sourceRequest ||
-      !this.authorization.canReadTaskAttachment(principal, task, sourceRequest)
+      !(await this.workRequests.canReadTask(principal, task))
     ) {
       throw this.notFound("attachment_not_found");
     }

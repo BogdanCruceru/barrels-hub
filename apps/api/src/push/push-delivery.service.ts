@@ -863,7 +863,11 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
 
     const context = await this.repository.loadDeliveryContext(claim, this.workerId);
     if (!context) return;
-    const cancellation = revalidationFailure(context, this.authorization);
+    // Approval events keep their independent authority. Task events must still be
+    // readable now, not merely when queued (scope/role/location/Division may change).
+    const taskReadDenied = "taskId" in context.event &&
+      !(await this.repository.canReadTask(context.event.recipientUserId, context.event.taskId));
+    const cancellation = taskReadDenied ? "TASK_READ_FORBIDDEN" : revalidationFailure(context, this.authorization);
     if (cancellation || !context.subscription) {
       await this.repository.cancelDelivery(
         claim.deliveryId,
