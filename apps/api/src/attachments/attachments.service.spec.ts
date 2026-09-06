@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { canReadMemoryTask } from "../authorization/task-read.policy";
+import { memoryRequestAccess } from "../authorization/independent-request.policy";
 import type { WorkRequestsRepository } from "../work-requests/work-requests.repository";
 import type { AttachmentRuntime } from "./attachment-runtime.provider";
 import type {
@@ -107,6 +108,7 @@ describe("AttachmentsService", () => {
     writeNormalized: MockFunction;
   }
   interface WorkRequestMocks {
+    canReadRequest: MockFunction;
     canReadTask: MockFunction;
     findById: ReturnType<typeof vi.fn<(id: string) => Promise<WorkRequestDto | undefined>>>;
     findTaskById: MockFunction;
@@ -138,6 +140,7 @@ describe("AttachmentsService", () => {
       writeNormalized: vi.fn(),
     };
     workRequests = {
+      canReadRequest: vi.fn(async (actor: AuthPrincipal, parent: WorkRequestDto) => memoryRequestAccess(actor, parent)),
       canReadTask: vi.fn(async (actor: AuthPrincipal, current: TaskDto) =>
         canReadMemoryTask(actor, current, await workRequests.findById(current.sourceRequestId), false)),
       findById: vi.fn(),

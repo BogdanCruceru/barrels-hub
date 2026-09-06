@@ -91,15 +91,9 @@ export class PushRecipientResolver {
     if (source.type === "request.review_decided" || source.type === "request.fulfillment_completed") {
       const reporter = await this.repository.findActiveUser(request.reporterId);
       if (!reporter?.active || reporter.id !== request.reporterId) return [];
-      const canRead = this.authorization.canReadRequest(
-        {
-          displayName: "Push recipient",
-          locationIds: reporter.locationIds,
-          roles: reporter.roles,
-          userId: reporter.id,
-        },
-        request,
-      );
+      const canRead = request.sourceTaskId
+        ? reporter.locationIds.includes(request.locationId)
+        : await this.repository.canAccessIndependentRequest(request.id, reporter.id, true);
       return canRead ? [reporter.id] : [];
     }
     const candidates = await this.repository.listActiveUsersForLocation(request.locationId);
@@ -110,20 +104,13 @@ export class PushRecipientResolver {
       }
       return eligible;
     }
-    return candidates
-      .filter((manager) => {
-        if (!manager.active) return false;
-        const principal = {
-          displayName: "Push recipient",
-          locationIds: manager.locationIds,
-          roles: manager.roles,
-          userId: manager.id,
-        };
-        return request.kind === "PROBLEM_REPORT"
-          ? this.authorization.canApproveAssignment(principal, request.locationId)
-          : this.authorization.canReviewRequest(principal, request.locationId);
-      })
-      .map((manager) => manager.id);
+    const eligible: string[] = [];
+    for (const candidate of candidates) {
+      if (candidate.active && await this.repository.canAccessIndependentRequest(request.id, candidate.id)) {
+        eligible.push(candidate.id);
+      }
+    }
+    return eligible;
   }
 
   private canVerifyResolution(manager: PushRecipient, snapshot: StoredTaskSnapshot): boolean {

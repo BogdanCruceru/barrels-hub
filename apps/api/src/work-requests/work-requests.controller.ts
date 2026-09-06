@@ -48,6 +48,11 @@ export class WorkRequestsController {
     return this.requests.listAssignableUsers(locationId, principal);
   }
 
+  @Get("management-locations")
+  managementLocations(@CurrentPrincipal() principal: AuthPrincipal): Promise<string[]> {
+    return this.requests.managementLocations(principal);
+  }
+
   @Get("assignment-options/divisions")
   assignmentDivisionOptions(
     @Query("locationId") locationId: string,
@@ -70,8 +75,20 @@ export class WorkRequestsController {
   }
 
   @Get("tasks")
+  // Task option routes above retain their Phase 3A/linked fulfillment semantics.
   tasks(@CurrentPrincipal() principal: AuthPrincipal): Promise<TaskDto[]> {
     return this.requests.listTasks(principal);
+  }
+
+  @Get("request-assignment-options/divisions")
+  requestDivisions(@Query("locationId") locationId: string, @CurrentPrincipal() principal: AuthPrincipal) {
+    return this.requests.listAssignmentDivisionOptions(locationId, principal, true);
+  }
+
+  @Get("request-assignment-options/assignees")
+  requestAssignees(@Query("locationId") locationId: string,
+    @Query("responsibleDivisionId") divisionId: string, @CurrentPrincipal() principal: AuthPrincipal) {
+    return this.requests.listAssignmentAssigneeOptions(locationId, divisionId, principal, true);
   }
 
   @Get("task-summary")

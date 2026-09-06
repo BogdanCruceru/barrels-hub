@@ -116,10 +116,10 @@ export class OutboxService {
 
   constructor(@Optional() private readonly database?: DatabaseService) {}
 
-  async append(event: Omit<OutboxEvent, "id" | "occurredAt">): Promise<OutboxEvent> {
+  async append(event: Omit<OutboxEvent, "id" | "occurredAt">, transaction?: DatabaseTransaction): Promise<OutboxEvent> {
     let saved = { ...event, id: randomUUID(), occurredAt: new Date().toISOString() };
     if (this.database?.enabled) {
-      const result = await this.database.query<OccurredAtRow>(
+      const result = await (transaction ?? this.database).query<OccurredAtRow>(
         `INSERT INTO outbox_events
            (id, aggregate_id, event_type, occurred_at, payload)
          VALUES ($1, $2, $3, now(), $4::jsonb)

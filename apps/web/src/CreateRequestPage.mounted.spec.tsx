@@ -32,6 +32,7 @@ const apiMocks = vi.hoisted(() => ({
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
   listAssignmentEligibleAssignees: vi.fn(),
+  listRequestManagementLocations: vi.fn(),
   listLocations: vi.fn(),
   listRequestAttachments: vi.fn(),
 }));
@@ -44,8 +45,9 @@ vi.mock("./api", async (importOriginal) => ({
   getMe: apiMocks.getMe,
   initiateRequestAttachment: apiMocks.initiateRequestAttachment,
   listAssignableUsers: apiMocks.listAssignableUsers,
-  listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
-  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
+  listRequestAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
+  listRequestAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
+  listRequestManagementLocations: apiMocks.listRequestManagementLocations,
   listLocations: apiMocks.listLocations,
   listRequestAttachments: apiMocks.listRequestAttachments,
 }));
@@ -187,6 +189,10 @@ describe("CreateRequestPage initial photo orchestration", () => {
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     uploadMocks.uploadFileToSignedUrl.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.listRequestManagementLocations.mockImplementation(async () => {
+      const actor = await apiMocks.getMe();
+      return actor.roles.includes("EXECUTIVE_MANAGER") ? actor.locationIds : [];
+    });
     apiMocks.listLocations.mockResolvedValue([{ id: locationId, name: "Barrels Pub" }]);
     apiMocks.listAssignableUsers.mockResolvedValue([]);
     apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([]);

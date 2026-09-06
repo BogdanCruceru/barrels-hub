@@ -35,8 +35,8 @@ vi.mock("./api", async (importOriginal) => ({
   decideAssignment: apiMocks.decideAssignment,
   getMe: apiMocks.getMe,
   listAssignableUsers: apiMocks.listAssignableUsers,
-  listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
-  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
+  listRequestAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
+  listRequestAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
   listTasks: apiMocks.listTasks,
@@ -519,8 +519,8 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
     await flushReact();
   });
 
-  it("caches options by Location while preserving Division Manager assignment access", async () => {
-    const divisionManager: AuthPrincipal = { ...manager, roles: ["DIVISION_MANAGER"] };
+  it("caches options by Location for server-authorized scoped Location Manager", async () => {
+    const divisionManager: AuthPrincipal = { ...manager, roles: ["LOCATION_MANAGER"] };
     const mounted = await mountPage(
       [assignmentRequest(requestA, locationA), assignmentRequest(requestB, locationA)],
       divisionManager,

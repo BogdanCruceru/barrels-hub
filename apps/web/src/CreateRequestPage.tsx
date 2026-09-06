@@ -12,8 +12,9 @@ import {
   ApiError,
   createRequest,
   listAssignableUsers,
-  listAssignmentDivisionOptions,
-  listAssignmentEligibleAssignees,
+  listRequestAssignmentDivisionOptions as listAssignmentDivisionOptions,
+  listRequestAssignmentEligibleAssignees as listAssignmentEligibleAssignees,
+  listRequestManagementLocations,
   listLocations,
 } from "./api";
 import {
@@ -144,11 +145,23 @@ export function CreateRequestPage(): React.JSX.Element {
   const [photoStatus, setPhotoStatus] = useState<InitialRequestPhotoStatus>(emptyPhotoStatus);
   const creationIdempotencyKey = useRef(crypto.randomUUID());
   const successNavigationStarted = useRef(false);
-  const canAssignDirectly = Boolean(
-    auth.principal?.roles.some(
-      (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
-    ),
-  );
+  const [managementLocations, setManagementLocations] = useState<string[]>([]);
+  const [managementLoading, setManagementLoading] = useState(true);
+  const [managementError, setManagementError] = useState("");
+  const canAssignDirectly = managementLocations.includes(locationId);
+  useEffect(() => {
+    let active = true;
+    setManagementLocations([]);
+    setManagementLoading(true);
+    setManagementError("");
+    if (!auth.token) { setManagementLoading(false); return; }
+    void listRequestManagementLocations(auth.token).then(rows => {
+      if (active) setManagementLocations(rows);
+    }).catch(() => {
+      if (active) setManagementError("Autoritatea de atribuire nu a putut fi verificată. Reîncarcă pagina.");
+    }).finally(() => { if (active) setManagementLoading(false); });
+    return () => { active = false; };
+  }, [auth.token]);
   const isDirectProblemAssignment = kind === "PROBLEM_REPORT" && canAssignDirectly;
   const divisionIsValid = Boolean(
     isDirectProblemAssignment &&
@@ -304,6 +317,7 @@ export function CreateRequestPage(): React.JSX.Element {
     if (!auth.token || createdRequest || submissionInFlight.current) return;
     setError("");
     if (!locationId || locationsLoading || locationsError) return;
+    if (kind === "PROBLEM_REPORT" && (managementLoading || managementError)) return;
     if (isDirectProblemAssignment && !divisionIsValid) {
       setError("Selectează divizia responsabilă.");
       return;
@@ -668,10 +682,12 @@ export function CreateRequestPage(): React.JSX.Element {
             </button>
           </div>
         ) : null}
+        {kind === "PROBLEM_REPORT" && managementError ? <p className="error">{managementError}</p> : null}
         <button
           className="primary"
           disabled={
             pending ||
+            (kind === "PROBLEM_REPORT" && (managementLoading || Boolean(managementError))) ||
             Boolean(createdRequest) ||
             !locationId ||
             (isDirectProblemAssignment &&

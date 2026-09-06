@@ -8,14 +8,15 @@ import type {
   TaskResumePlanDecisionDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { Injectable, Optional } from "@nestjs/common";
+import { ConflictException, Injectable, Optional } from "@nestjs/common";
 import { IdentityService } from "../auth/identity.service";
 import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
+import { independentRequestAccess, memoryRequestAccess, requestLocationAccess } from "../authorization/independent-request.policy";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import { assertLinkedApprovalRetry, canDecideLinkedApproval, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
 
-const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN payload - 'sourceTaskId'
+const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN (payload - 'sourceTaskId') || jsonb_build_object('id',id,'reporterId',reporter_id)
   ELSE payload || jsonb_build_object('sourceTaskId', source_task_id, 'locationId', approval_location_id,
     'reporterId', reporter_id, 'id', id) END AS payload`;
 
@@ -371,6 +372,91 @@ export class WorkRequestsRepository {
     return Boolean(this.database?.enabled);
   }
 
+  async withIndependentAssignment(
+    expected: WorkRequestDto,
+    work: (current: WorkRequestDto, transaction: DatabaseTransaction) => Promise<WorkRequestDto>,
+    creationKey?: string,
+  ): Promise<WorkRequestDto> {
+    if (!this.database?.enabled) throw new Error("Persistent assignment requires a database.");
+    return this.database.transaction(async transaction => {
+      if (creationKey !== undefined) {
+        const inserted = await transaction.query(`INSERT INTO work_requests
+          (id,reporter_id,idempotency_key,payload,created_at,updated_at)
+          VALUES($1,$2,$3,$4::jsonb,$5,$6)
+          ON CONFLICT(reporter_id,idempotency_key) DO NOTHING RETURNING id`,
+        [expected.id,expected.reporterId,creationKey,JSON.stringify(expected),expected.createdAt,expected.updatedAt]);
+        if (!inserted.rows.length) {
+          // The winning creation transaction has committed. Caller reauthorizes replay
+          // after this read-only transaction; never replay a linked row as independent.
+          const replay = await transaction.query<PayloadRow<WorkRequestDto>>(
+            `SELECT ${requestReadProjection} FROM work_requests WHERE reporter_id=$1 AND idempotency_key=$2`,
+            [expected.reporterId, creationKey]);
+          if (!replay.rows[0]) throw new ConflictException({ error: "idempotency_conflict" });
+          return replay.rows[0].payload;
+        }
+      }
+      const locked = await transaction.query<PayloadRow<WorkRequestDto>>(
+        `SELECT ${requestReadProjection} FROM work_requests WHERE id=$1 FOR UPDATE`, [expected.id]);
+      const current = locked.rows[0]?.payload;
+      if (!current || current.sourceTaskId || current.kind !== "PROBLEM_REPORT" ||
+        current.locationId !== expected.locationId || current.updatedAt !== expected.updatedAt ||
+        current.assignedTaskId || !["AWAITING_TRIAGE", "AWAITING_ASSIGNMENT_APPROVAL"].includes(current.status)) {
+        throw new ConflictException({ error: "request_assignment_conflict" });
+      }
+      return work(current, transaction);
+    });
+  }
+
+  async lockIndependentAssignmentContext(transaction: DatabaseTransaction, actorId: string,
+    locationId: string, assigneeId?: string, divisionId?: string): Promise<void> {
+    // Request first, then users in UUID order. Scope/membership admin mutations also
+    // lock their target user before child rows; holding BOTH users avoids lock inversion
+    // with reactivation. Catalog mutations never acquire a user/Request lock afterward.
+    await transaction.query("SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+      [[...new Set([actorId, ...(assigneeId ? [assigneeId] : [])])].sort()]);
+    await transaction.query("SELECT id FROM locations WHERE id=$1 FOR SHARE", [locationId]);
+    if (divisionId) {
+      await transaction.query("SELECT id FROM divisions WHERE id=$1 FOR SHARE", [divisionId]);
+      await transaction.query("SELECT id FROM location_divisions WHERE location_id=$1 AND division_id=$2 FOR SHARE", [locationId, divisionId]);
+      if (assigneeId) await transaction.query(`SELECT id FROM user_location_divisions
+        WHERE user_id=$1 AND location_id=$2 AND division_id=$3 ORDER BY id FOR SHARE`, [assigneeId, locationId, divisionId]);
+    }
+    await transaction.query(`SELECT id FROM user_management_scopes
+      WHERE user_id=$1 AND location_id=$2 AND division_id IS NULL ORDER BY id FOR SHARE`, [actorId, locationId]);
+    // Validation runs in subsequent statements after all locks. Under READ COMMITTED
+    // it observes any revocation that committed while we waited, not a stale pre-check.
+  }
+
+  private async requestActor(principal: AuthPrincipal): Promise<AuthPrincipal | null> {
+    if (!this.identity) return principal;
+    const user = await this.identity.findDirectoryUser(principal.userId);
+    return user ? { ...user, userId: user.id } : null;
+  }
+
+  async canAccessRequestLocation(principal: AuthPrincipal, locationId: string, management = false): Promise<boolean> {
+    if (this.database?.enabled) return requestLocationAccess(this.database, principal.userId, locationId, management);
+    const actor = await this.requestActor(principal);
+    return Boolean(actor?.locationIds.includes(locationId) && (!management || actor.roles.includes("EXECUTIVE_MANAGER")));
+  }
+
+  async canAccessIndependentRequest(principal: AuthPrincipal, request: WorkRequestDto,
+    purpose: "read" | "manage" | "personal" = "read"): Promise<boolean> {
+    if (this.database?.enabled) return independentRequestAccess(this.database, principal.userId, request.id, purpose);
+    const current = this.requests.get(request.id);
+    return Boolean(current && memoryRequestAccess(await this.requestActor(principal), current, purpose));
+  }
+
+  async canReadRequest(principal: AuthPrincipal, request: WorkRequestDto): Promise<boolean> {
+    if (!request.sourceTaskId) return this.canAccessIndependentRequest(principal, request);
+    // Linked generic reads remain reporter-only, not independent managerial reads.
+    return request.reporterId === principal.userId && this.canAccessRequestLocation(principal, request.locationId);
+  }
+
+  async canReadRequestPersonally(principal: AuthPrincipal, request: WorkRequestDto): Promise<boolean> {
+    return request.sourceTaskId ? request.reporterId === principal.userId && this.canAccessRequestLocation(principal, request.locationId)
+      : this.canAccessIndependentRequest(principal, request, "personal");
+  }
+
   async findById(id: string): Promise<WorkRequestDto | undefined> {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
@@ -433,9 +519,9 @@ export class WorkRequestsRepository {
     return structuredClone(request);
   }
 
-  async update(request: WorkRequestDto): Promise<WorkRequestDto> {
+  async update(request: WorkRequestDto, transaction?: DatabaseTransaction): Promise<WorkRequestDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<WorkRequestDto>>(
+      const result = await (transaction ?? this.database).query<PayloadRow<WorkRequestDto>>(
         `UPDATE work_requests
          SET ${sourceRequestSyncSet}
          WHERE id = $1
@@ -798,9 +884,9 @@ export class WorkRequestsRepository {
     return [...this.tasks.values()].map((task) => structuredClone(task));
   }
 
-  async saveTask(task: TaskDto): Promise<TaskDto> {
+  async saveTask(task: TaskDto, transaction?: DatabaseTransaction): Promise<TaskDto> {
     if (this.database?.enabled) {
-      const result = await this.database.query<TaskRow>(
+      const result = await (transaction ?? this.database).query<TaskRow>(
         `INSERT INTO tasks
            (id, source_request_id, assignee_id, location_id, responsible_division_id,
             due_at, blocked_review_at, payload, created_at, updated_at)

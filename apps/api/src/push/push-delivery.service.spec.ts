@@ -40,6 +40,50 @@ const databaseNow = "2026-08-17T10:10:00.000Z";
 const dueAt = "2026-08-17T10:05:00.000Z";
 
 describe("Phase D linked notification revalidation",()=>{
+  it.each(["scope revoked", "role revoked", "location revoked", "personal access revoked"])("independent delivery suppresses %s before provider call", async () => {
+    const context = validRequestContext("APPROVAL_REQUEST");
+    context.independentAuthorityAllowed = false;
+    const harness = deliveryHarness({ context });
+    await harness.service.runOnce();
+    expect(harness.sender.send).not.toHaveBeenCalled();
+    expect(harness.repository.cancelDelivery).toHaveBeenCalled();
+  });
+  it("dispatches fulfillment_completed through canonical Request and delivers once across repeated runs", async () => {
+    const source: LifecycleOutboxEvent = { id: eventId, aggregateId: requestId, occurredAt: stateTime,
+      type: "request.fulfillment_completed", payload: { taskId } };
+    const context = validDecisionContext("APPROVAL_REQUEST", "APPROVED");
+    context.request!.request.sourceTaskId = taskId;
+    context.request!.request.fulfillmentCompletedAt = stateTime;
+    context.event = derivePushPayload(source, otherUserId)!.payload;
+    const harness = deliveryHarness({ context });
+    harness.repository.listLifecycleEventsAfterCutover.mockResolvedValueOnce([source]);
+    harness.repository.findRequest.mockResolvedValue(context.request);
+    harness.recipients.resolveRequest.mockResolvedValue([otherUserId, otherUserId]);
+    harness.repository.claimDeliveries.mockResolvedValueOnce([harness.claim]).mockResolvedValue([]);
+    await harness.service.runOnce();
+    await harness.service.runOnce();
+    expect(harness.repository.findRequest).toHaveBeenCalledWith(requestId);
+    expect(harness.repository.findTask).not.toHaveBeenCalled();
+    expect(harness.recipients.resolveRequest).toHaveBeenCalledWith(source, context.request);
+    expect(harness.recipients.resolve).not.toHaveBeenCalled();
+    expect(harness.repository.insertDerivedEvent).toHaveBeenCalledTimes(1);
+    expect(harness.repository.markLifecycleEventProcessed).toHaveBeenCalledTimes(1);
+    expect(harness.sender.send).toHaveBeenCalledTimes(1);
+    expect(harness.sender.send.mock.calls[0]?.[1]).toMatchObject({ type: "APPROVAL_FULFILLMENT_COMPLETED" });
+    expect(harness.repository.markDeliverySent).toHaveBeenCalledTimes(1);
+  });
+  it("dispatcher never derives fulfillment delivery without verified completion marker", async () => {
+    const harness = deliveryHarness();
+    const source: LifecycleOutboxEvent = { id: eventId, aggregateId: requestId, occurredAt: stateTime,
+      type: "request.fulfillment_completed", payload: { taskId } };
+    harness.repository.listLifecycleEventsAfterCutover.mockResolvedValueOnce([source]);
+    harness.repository.findRequest.mockResolvedValue(validDecisionContext("APPROVAL_REQUEST", "APPROVED").request);
+    harness.repository.claimDeliveries.mockResolvedValue([]);
+    await harness.service.runOnce();
+    expect(harness.recipients.resolveRequest).not.toHaveBeenCalled();
+    expect(harness.repository.insertDerivedEvent).not.toHaveBeenCalled();
+    expect(harness.sender.send).not.toHaveBeenCalled();
+  });
   it.each(["scope revoked", "location removed", "role changed", "Task reclassified"])("queued Task push is suppressed: %s", async () => {
     const harness = deliveryHarness();
     harness.repository.canReadTask.mockResolvedValue(false);
@@ -313,6 +357,7 @@ function validDecisionContext(
   if (!derived) throw new Error(`Cannot derive decision payload for ${kind}/${decision}.`);
   const request = requestSnapshot(kind, decision);
   return {
+    independentAuthorityAllowed: true,
     attemptCount: 1,
     databaseNow,
     deliveryId: "delivery-id",
@@ -358,6 +403,7 @@ function validRequestContext(
   const derived = derivePushPayload(requestSource(kind), recipientId);
   if (!derived) throw new Error(`Cannot derive request payload for ${kind}.`);
   return {
+    independentAuthorityAllowed: true,
     attemptCount: 1,
     databaseNow,
     deliveryId: "delivery-id",
@@ -597,6 +643,7 @@ describe("push delivery revalidation", () => {
     const unauthorized = validRequestContext("PROBLEM_REPORT");
     if (!unauthorized.recipient) throw new Error("Missing test recipient.");
     unauthorized.recipient.roles = ["LOCATION_MANAGER"];
+    unauthorized.independentAuthorityAllowed = false; // no current location-wide scope
     expect(revalidationFailure(unauthorized, authorization)).toBe("REQUEST_REVIEW_STATE_CHANGED");
 
     const crossLocation = validRequestContext("PROBLEM_REPORT");

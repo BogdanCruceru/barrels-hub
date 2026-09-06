@@ -8,7 +8,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import {
@@ -54,8 +54,8 @@ vi.mock("./api", async (importOriginal) => ({
   decideTaskApproval: apiMocks.decideTaskApproval,
   getMe: apiMocks.getMe,
   listAssignableUsers: apiMocks.listAssignableUsers,
-  listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
-  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
+  listRequestAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
+  listRequestAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
   listRequestAttachments: apiMocks.listRequestAttachments,
@@ -76,6 +76,7 @@ const principal: AuthPrincipal = {
   userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
 };
 const request: WorkRequestDto = {
+  canManageIndependent: true,
   code: "BR-TEST-001",
   createdAt: "2026-08-23T00:00:00.000Z",
   description: "Synthetic request for mounted UI verification.",
@@ -196,6 +197,80 @@ async function changeValue(
 }
 
 describe("RequestsPage mounted attachment integration", () => {
+  function CurrentAddress(): React.JSX.Element {
+    return createElement("output", { "data-address": true }, useLocation().search);
+  }
+  async function mountRequestRead() {
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: [`/requests?requestId=${request.id}`] },
+      createElement(AuthProvider, null, createElement(RequestsPage), createElement(CurrentAddress))));
+    mountedRoots.push(mounted); await flushReact(); await flushReact();
+    return mounted;
+  }
+  it("authoritative revocation removes cached detail, attachment panel and deep link", async () => {
+    apiMocks.listRequestAttachments.mockResolvedValue([]);
+    markAttachmentFeatureAvailable();
+    const mounted = await mountRequestRead();
+    await dispatchClick(photoButton(mounted.container)); await flushReact();
+    expect(mounted.container.textContent).toContain(request.description);
+    expect(apiMocks.listRequestAttachments).toHaveBeenCalled();
+    apiMocks.listRequests.mockResolvedValue([]);
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    expect(mounted.container.textContent).not.toContain(request.title);
+    expect(mounted.container.textContent).not.toContain(request.description);
+    expect(mounted.container.querySelector("[data-address]")?.textContent).not.toContain("requestId");
+    expect(mounted.container.querySelector(`#request-${request.id}`)).toBeNull();
+    expect(mounted.container.textContent).not.toContain("Fotografii sugestie");
+  });
+  it("transport failure preserves readable cached detail and deep link", async () => {
+    const mounted = await mountRequestRead();
+    apiMocks.listRequests.mockRejectedValue(new Error("Synthetic network failure"));
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    expect(mounted.container.textContent).toContain(request.title);
+    expect(mounted.container.textContent).toContain(request.description);
+    expect(mounted.container.querySelector("[data-address]")?.textContent).toContain(request.id);
+    expect(mounted.container.textContent).toContain("Synthetic network failure");
+  });
+  it("purpose-specific decision 403 is local and never proves Request read revocation", async () => {
+    const reviewed = { ...request, status: "IN_REVIEW" as const };
+    apiMocks.listRequests.mockResolvedValue([reviewed]);
+    apiMocks.decideRequestReview.mockRejectedValue(new ApiError("Synthetic action denied", 403, "request_management_forbidden"));
+    const mounted = await mountRequestRead();
+    await dispatchClick(exactButton(mounted.container, "Acceptă")); await flushReact();
+    expect(apiMocks.decideRequestReview).toHaveBeenCalledTimes(1);
+    expect(mounted.container.textContent).toContain("Synthetic action denied");
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    expect(mounted.container.textContent).toContain(request.title);
+    expect(mounted.container.querySelector("[data-address]")?.textContent).toContain(request.id);
+  });
+  it("role alone never renders independent review buttons without the server capability", async () => {
+    apiMocks.listRequests.mockResolvedValue([{ ...request, status: "IN_REVIEW", canManageIndependent: false }]);
+    const mounted = await mountRequestRead();
+    expect(mounted.container.textContent).toContain(request.title);
+    expect(Array.from(mounted.container.querySelectorAll("button")).some(button => button.textContent === "Acceptă")).toBe(false);
+  });
+  it("coalesces refresh hints without a request storm and does not restore revoked cards", async () => {
+    let resolve!: (rows: WorkRequestDto[]) => void;
+    const mounted = await mountRequestRead();
+    const pending = new Promise<WorkRequestDto[]>(done => { resolve = done; });
+    apiMocks.listRequests.mockReturnValueOnce(pending).mockResolvedValue([]);
+    const before = apiMocks.listRequests.mock.calls.length;
+    for (let i = 0; i < 5; i++) await dispatchEventInAct(window, new Event("focus"));
+    expect(apiMocks.listRequests).toHaveBeenCalledTimes(before + 1);
+    resolve([request]); await flushReact(); await flushReact();
+    expect(mounted.container.textContent).not.toContain(request.title);
+    expect(apiMocks.listRequests).toHaveBeenCalledTimes(before + 2);
+  });
+  it("late response from the previous page cannot populate a new Request context", async () => {
+    let resolve!: (rows: WorkRequestDto[]) => void;
+    apiMocks.listRequests.mockReturnValueOnce(new Promise<WorkRequestDto[]>(done => { resolve = done; }));
+    const old = await mountRequestRead();
+    await old.unmount(); mountedRoots.splice(mountedRoots.indexOf(old), 1);
+    apiMocks.listRequests.mockResolvedValue([]);
+    const current = await mountRequestRead();
+    resolve([request]); await flushReact();
+    expect(current.container.textContent).not.toContain(request.title);
+    expect(current.container.querySelector("[data-address]")?.textContent).not.toContain(request.id);
+  });
   it("revoked Task notifications disappear on focus without changing approval/request Inbox", async () => {
     apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification]);
     const mounted = await mountReact(createElement(MemoryRouter,{initialEntries:["/inbox"]},

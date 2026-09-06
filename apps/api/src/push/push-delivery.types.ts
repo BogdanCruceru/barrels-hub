@@ -162,6 +162,7 @@ export interface ClaimedPushDelivery {
 }
 
 export interface PushDeliveryContext extends ClaimedPushDelivery {
+  independentAuthorityAllowed?: boolean;
   linkedAuthorityAllowed?: boolean;
   databaseNow: string;
   recipient: PushRecipient | null;

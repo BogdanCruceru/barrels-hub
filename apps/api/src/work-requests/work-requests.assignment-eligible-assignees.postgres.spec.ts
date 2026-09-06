@@ -260,13 +260,13 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
       }
     }, 120_000);
 
-    it("enforces exact eligibility on all creation paths and keeps the legacy path", async () => {
+    it("enforces exact eligibility on all creation paths and rejects Division omission", async () => {
       const created = await postgresTestHarness.createDatabase("bh103_elig_paths");
       let database: DatabaseService | undefined;
       try {
         database = postgresDatabase(created.connectionString);
         await database.onModuleInit();
-        const manager = await createUser(database, ["DIVISION_MANAGER"]);
+        const manager = await createUser(database, ["EXECUTIVE_MANAGER"]);
         const reporter = await createUser(database, ["STAFF"]);
         const eligible = await createUser(database, ["TECHNICAL"]);
         const noMembership = await createUser(database, ["TECHNICAL"]);
@@ -324,10 +324,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
             reporter.principal,
             noMembership.id,
           ),
-        ).resolves.toMatchObject({
-          assigneeId: noMembership.id,
-          responsibleDivisionId: null,
-        });
+        ).rejects.toBeInstanceOf(BadRequestException);
       } finally {
         await postgresTestHarness.closeAndDrop(created, [database]);
       }
