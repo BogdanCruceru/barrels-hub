@@ -4,3 +4,46 @@ node_modules
 **/dist
 **/coverage
 *.log
+
+# Local configuration; deliberately retain distributable templates.
+**/.env
+**/.env.*
+!**/.env.example
+!**/.env.template
+**/.npmrc
+**/.pnpm-store
+**/.codex
+**/.agents
+
+# Local data, database copies and temporary artifacts (not application SQL source).
+**/data
+**/backup
+**/backups
+**/dumps
+**/tmp
+**/temp
+**/*.dump
+**/*.backup
+**/*.bak
+**/dump.sql
+**/backup.sql
+**/*.dump.sql
+**/*.backup.sql
+**/*.sql.gz
+**/*.sql.zip
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.tmp
+**/*.tsbuildinfo
+
+# Local credential stores and private keys.
+**/.ssh
+**/.aws
+**/.credentials
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
