@@ -24,6 +24,7 @@ export const taskPushNotificationBodies: Record<TaskPushNotificationType, string
 };
 export const requestPushNotificationTitles: Record<RequestPushNotificationType, string> = {
   APPROVAL_REQUEST_APPROVED: "Decizie pentru cererea ta",
+  APPROVAL_FULFILLMENT_COMPLETED: "Acțiune finalizată",
   APPROVAL_REQUEST_REJECTED: "Decizie pentru cererea ta",
   APPROVAL_REQUEST_SUBMITTED: "Cerere nouă de aprobare",
   PROBLEM_REPORT_SUBMITTED: "Problemă nouă",
@@ -33,6 +34,7 @@ export const requestPushNotificationTitles: Record<RequestPushNotificationType, 
 };
 export const requestPushNotificationBodies: Record<RequestPushNotificationType, string> = {
   APPROVAL_REQUEST_APPROVED: "Cererea ta de aprobare a fost aprobată.",
+  APPROVAL_FULFILLMENT_COMPLETED: "Acțiunea pentru aprobarea ta a fost finalizată și verificată.",
   APPROVAL_REQUEST_REJECTED: "Cererea ta de aprobare a fost respinsă.",
   APPROVAL_REQUEST_SUBMITTED: "Ai o cerere nouă care necesită atenție.",
   PROBLEM_REPORT_SUBMITTED: "Ai o problemă nouă care necesită atenție.",

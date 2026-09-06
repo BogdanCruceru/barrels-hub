@@ -15,12 +15,14 @@ import {
   getTaskApprovalOptions,
   listAssignmentEligibleAssignees,
   listTaskApprovals,
+  supersedeTaskApproval,
 } from "./api";
 
 export const approvalGateWarning =
   "Taskul nu poate fi finalizat până când aprobările obligatorii sunt soluționate.";
 
 export function approvalSatisfied(approval: LinkedApprovalDto): boolean {
+  if (approval.supersededByApprovalId) return true;
   return (
     approval.status === "APPROVED" &&
     (!approval.fulfillmentDivision ||
@@ -30,6 +32,8 @@ export function approvalSatisfied(approval: LinkedApprovalDto): boolean {
 }
 
 export function approvalProgress(approval: LinkedApprovalDto): string {
+  if (approval.supersededByApprovalId) return "Respinsă — înlocuită";
+  if (approval.supersedesApprovalId && ["SUBMITTED", "IN_REVIEW"].includes(approval.status)) return "Revizie curentă — În așteptare";
   if (approval.status === "REJECTED")
     return approval.blocksCompletion ? "Respinsă — blochează finalizarea" : "Respinsă";
   if (approval.status !== "APPROVED") return "În așteptare";
@@ -54,7 +58,7 @@ function safeError(error: unknown): string {
 
 type Props = { task: TaskDto; token: string; principal: AuthPrincipal };
 type DecisionMode = "APPROVE" | "REJECT";
-type OpenForm = "create" | { approvalKey: string; mode: DecisionMode } | null;
+type OpenForm = "create" | { approvalKey: string; mode: DecisionMode | "REVISE" } | null;
 
 function approvalKey(approval: LinkedApprovalDto): string {
   return `${approval.id}:${approval.locationId}:${approval.fulfillmentDivision?.id ?? "none"}`;
@@ -106,7 +110,8 @@ function ApprovalPanel({ task, token, principal }: Props) {
   }, [task.updatedAt]);
   function saved(dto: LinkedApprovalDto) {
     if (!alive.current) return;
-    setApprovals((rows) => [...rows.filter((row) => row.id !== dto.id), dto]);
+    setApprovals((rows) => [...rows.filter((row) => row.id !== dto.id).map(row =>
+      row.id === dto.supersedesApprovalId ? { ...row, supersededByApprovalId: dto.id } : row), dto]);
     setOpenForm(null);
     setFormPending(false);
     void load(true);
@@ -186,6 +191,12 @@ function ApprovalPanel({ task, token, principal }: Props) {
             {approvalProgress(approval)}
           </p>
           <div className="approval-buttons">
+            {canRequest && approval.status === "REJECTED" && !approval.supersededByApprovalId && (
+              <button type="button" className="secondary compact" disabled={formPending}
+                onClick={() => setOpenForm({ approvalKey: approvalKey(approval), mode: "REVISE" })}>
+                Revizuiește solicitarea
+              </button>
+            )}
             <button
               type="button"
               className="secondary compact"
@@ -253,9 +264,15 @@ function ApprovalPanel({ task, token, principal }: Props) {
               )}
             </div>
           )}
+          {canRequest && approval.status === "REJECTED" && !approval.supersededByApprovalId &&
+            typeof openForm === "object" && openForm?.mode === "REVISE" && openForm.approvalKey === approvalKey(approval) && (
+              <RevisionForm key={approvalKey(approval)} approval={approval} token={token}
+                onSaved={saved} onCancel={() => setOpenForm(null)} onPendingChange={setFormPending} />
+            )}
           {manager &&
             ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
             typeof openForm === "object" &&
+            openForm?.mode !== "REVISE" &&
             openForm?.approvalKey === approvalKey(approval) && (
               <DecisionForm
                 key={`${approvalKey(approval)}:${openForm.mode}`}
@@ -290,6 +307,75 @@ function ApprovalPanel({ task, token, principal }: Props) {
       )}
     </section>
   );
+}
+
+function RevisionForm({ approval, token, onSaved, onCancel, onPendingChange }: {
+  approval: LinkedApprovalDto; token: string; onSaved(dto: LinkedApprovalDto): void;
+  onCancel(): void; onPendingChange(pending: boolean): void;
+}) {
+  const [title, setTitle] = useState(approval.title);
+  const [description, setDescription] = useState(approval.description);
+  const [requestedDecision, setRequestedDecision] = useState(approval.requestedDecision);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const alive = useRef(true);
+  const submitting = useRef(false);
+  const retry = useRef<{ payload: string; key: string } | null>(null);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; onPendingChange(false); }; }, []);
+  const valid = title.trim().length >= 3 && title.trim().length <= 160 &&
+    description.trim().length >= 3 && description.trim().length <= 5000 &&
+    requestedDecision.trim().length >= 3 && requestedDecision.trim().length <= 2000;
+  return <form className="approval-form" aria-label="Revizuire aprobare" onSubmit={async event => {
+    event.preventDefault();
+    if (!valid || submitting.current) return;
+    const input = { title: title.trim(), description: description.trim(), requestedDecision: requestedDecision.trim() };
+    const payload = JSON.stringify(input);
+    if (retry.current?.payload !== payload) retry.current = { payload, key: crypto.randomUUID() };
+    submitting.current = true; setPending(true); onPendingChange(true); setError("");
+    try {
+      const dto = await supersedeTaskApproval(token, approval.sourceTaskId, approval.id, input, retry.current.key);
+      if (alive.current) onSaved(dto);
+    } catch (caught) { if (alive.current) setError(safeError(caught)); }
+    finally { if (alive.current) { submitting.current = false; setPending(false); onPendingChange(false); } }
+  }}>
+    <p>Rutare moștenită, nemodificabilă: {approval.approvalAuthorityType === "EXECUTIVE" ? "Executive" :
+      `${approval.approvalDivision?.code} — ${approval.approvalDivision?.name}`}.
+      {" "}Acțiune: {approval.fulfillmentDivision ? `${approval.fulfillmentDivision.code} — ${approval.fulfillmentDivision.name}` : "Fără acțiune ulterioară"}.
+      {" "}{approval.blocksCompletion ? "Necesară pentru finalizare" : "Opțională"}.
+    </p>
+    <fieldset className="approval-form-grid" disabled={pending}>
+      <legend>Revizuiește solicitarea</legend>
+      <label>Titlu<input maxLength={160} value={title} onChange={e => setTitle(e.target.value)} /></label>
+      <label>Descriere<textarea maxLength={5000} value={description} onChange={e => setDescription(e.target.value)} /></label>
+      <label>Ce trebuie aprobat<textarea maxLength={2000} value={requestedDecision} onChange={e => setRequestedDecision(e.target.value)} /></label>
+      <div className="approval-buttons">
+        <button type="submit" className="primary compact" disabled={!valid || pending}>Trimite revizia</button>
+        <button type="button" className="secondary compact" onClick={onCancel}>Anulează</button>
+      </div>
+    </fieldset>
+    {error && <p role="alert">{error}</p>}
+  </form>;
+}
+
+// Inbox exposes only the individual approval authorized by the backend; it does not
+// require broader access to the parent Task or its other approvals.
+export function LinkedApprovalInboxActions({ approval, token, onSaved }: {
+  approval: LinkedApprovalDto; token: string; onSaved(dto: LinkedApprovalDto): void;
+}) {
+  const [mode, setMode] = useState<DecisionMode | null>(null);
+  const [pending, setPending] = useState(false);
+  return <section className="task-approvals" aria-label="Decizie aprobare linked">
+    <p>{approvalProgress(approval)}</p>
+    <p>Autoritate: {approval.approvalDivision?.name ?? "Executive"}</p>
+    {approval.fulfillmentDivision && <p>Acțiune: {approval.fulfillmentDivision.name}</p>}
+    {["SUBMITTED", "IN_REVIEW"].includes(approval.status) && (mode ?
+      <DecisionForm key={`${approvalKey(approval)}:${mode}`} approval={approval} token={token} mode={mode}
+        onSaved={dto => { setMode(null); onSaved(dto); }} onCancel={() => setMode(null)} onPendingChange={setPending} /> :
+      <div className="approval-buttons">
+        <button className="primary compact" disabled={pending} onClick={() => setMode("APPROVE")}>Aprobă</button>
+        <button className="danger compact" disabled={pending} onClick={() => setMode("REJECT")}>Respinge</button>
+      </div>)}
+  </section>;
 }
 
 function CreateForm({
@@ -498,7 +584,7 @@ function CreateForm({
   );
 }
 
-function DecisionForm({
+export function DecisionForm({
   approval,
   token,
   mode,

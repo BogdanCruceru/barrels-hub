@@ -251,7 +251,7 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
     const generic = await repo.findById(approval.id);
     expect(new AuthorizationService().canReadRequest(f.executive, generic!)).toBe(false);
     expect(new AuthorizationService().canReadRequest(f.assignee, generic!)).toBe(true);
-    expect((await work.listInbox(f.executive)).some(r => r.id === approval.id)).toBe(false);
+    expect((await work.listInbox(f.executive)).some(r => r.id === approval.id)).toBe(true);
     expect(await snapshot(f)).toEqual(before);
   });
 

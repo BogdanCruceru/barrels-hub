@@ -596,6 +596,13 @@ export function listTaskApprovals(token: string, taskId: string): Promise<Linked
   return request(`/requests/tasks/${taskId}/approvals`, authorized(token));
 }
 
+export function supersedeTaskApproval(token: string, taskId: string, approvalId: string,
+  input: Pick<CreateLinkedApprovalInput, "title" | "description" | "requestedDecision">, key: string): Promise<LinkedApprovalDto> {
+  return request(`/requests/tasks/${taskId}/approvals/${approvalId}/supersede`, authorized(token, {
+    method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": key },
+  }));
+}
+
 export function getTaskApprovalOptions(token: string, taskId: string): Promise<TaskAssignmentDivisionOptionDto[]> {
   return request(`/requests/tasks/${taskId}/approvals/options`, authorized(token));
 }

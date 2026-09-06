@@ -119,6 +119,8 @@ function requestNotificationUrl(requestId: string): string {
 
 function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
   switch (source.type) {
+    case "request.fulfillment_completed":
+      return { kind: "REQUEST_DECISION", decision: "FULFILLED", requestKind: "APPROVAL_REQUEST" };
     case "task.assigned":
       return assignmentExpected(source.payload.assigneeId, source.payload.taskUpdatedAt);
     case "task.reassigned":
@@ -240,6 +242,8 @@ function requestMatchesExpectedState(
     );
   }
   if (expected.kind === "REQUEST_DECISION") {
+    if (expected.decision === "FULFILLED") return Boolean(request.sourceTaskId && request.kind === "APPROVAL_REQUEST" &&
+      request.status === "APPROVED" && request.fulfillmentCompletedAt);
     return request.kind === expected.requestKind && request.status === expected.decision;
   }
   return false;
@@ -274,6 +278,11 @@ export function derivePushPayload(
     expected.kind === "REQUEST_DECISION"
   ) {
     if (expected.kind === "REQUEST_DECISION") {
+      if (expected.decision === "FULFILLED") return {
+        eventType: "push.request.fulfillment_completed",
+        payload: { expected, recipientUserId, requestId: source.aggregateId, sourceEventId: source.id,
+          type: "APPROVAL_FULFILLMENT_COMPLETED", url: requestNotificationUrl(source.aggregateId), v: 1 },
+      };
       const approved = expected.decision === "APPROVED" || expected.decision === "ACCEPTED";
       const approval = expected.requestKind === "APPROVAL_REQUEST";
       return {
@@ -394,7 +403,7 @@ function validExpected(value: unknown): value is PushExpectedState {
     case "REQUEST_DECISION":
       return Boolean(
         value.requestKind === "APPROVAL_REQUEST"
-          ? value.decision === "APPROVED" || value.decision === "REJECTED"
+          ? value.decision === "APPROVED" || value.decision === "REJECTED" || value.decision === "FULFILLED"
           : value.requestKind === "SUGGESTION" &&
               (value.decision === "ACCEPTED" || value.decision === "REJECTED"),
       );
@@ -429,7 +438,7 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
     const expectedType =
       value.expected.kind === "REQUEST_DECISION"
         ? value.expected.requestKind === "APPROVAL_REQUEST"
-          ? value.expected.decision === "APPROVED"
+          ? value.expected.decision === "FULFILLED" ? "APPROVAL_FULFILLMENT_COMPLETED" : value.expected.decision === "APPROVED"
             ? "APPROVAL_REQUEST_APPROVED"
             : "APPROVAL_REQUEST_REJECTED"
           : value.expected.decision === "ACCEPTED"
@@ -565,7 +574,8 @@ export function revalidationFailure(
         : expected.kind === "PROBLEM_ATTENTION"
           ? authorization.canApproveAssignment(principal, request.locationId)
           : expected.kind === "REQUEST_REVIEW" &&
-            authorization.canReviewRequest(principal, request.locationId);
+            (request.sourceTaskId ? context.linkedAuthorityAllowed === true :
+              authorization.canReviewRequest(principal, request.locationId));
     return authorized ? null : "REQUEST_REVIEW_STATE_CHANGED";
   }
 

@@ -22,10 +22,64 @@ const api = vi.hoisted(() => ({
   listTaskApprovals: vi.fn(),
   getTaskApprovalOptions: vi.fn(),
   createTaskApproval: vi.fn(),
+  supersedeTaskApproval: vi.fn(),
   decideTaskApproval: vi.fn(),
   listAssignmentEligibleAssignees: vi.fn(),
 }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), ...api }));
+describe("Phase D revision UX", () => {
+  it("current rejection opens one compact prefilled form with inherited read-only routing", async()=>{
+    api.listTaskApprovals.mockResolvedValue([{...approval,status:"REJECTED",fulfillmentDivision:division}]);
+    await render();await dispatchClick(button("Revizuiește solicitarea"));
+    expect(control<HTMLInputElement>("Titlu").value).toBe(approval.title);
+    expect(control<HTMLTextAreaElement>("Descriere").value).toBe(approval.description);
+    expect(control<HTMLTextAreaElement>("Ce trebuie aprobat").value).toBe(approval.requestedDecision);
+    const form=mounted.container.querySelector('form[aria-label="Revizuire aprobare"]')!;
+    expect(form.querySelectorAll("select,input[type=checkbox]")).toHaveLength(0);
+    expect(form.querySelectorAll("input,textarea")).toHaveLength(3);
+    expect(form.textContent).toContain("Executive");expect(form.textContent).toContain(division.name);
+    expect(form.querySelector(".approval-form-grid")).not.toBeNull();
+    await dispatchClick(button("Anulează"));expect(mounted.container.querySelector("form")).toBeNull();
+  });
+  it("submits only editable fields, reloads and preserves history even if refresh fails", async()=>{
+    api.listTaskApprovals.mockResolvedValue([{...approval,status:"REJECTED"}]);
+    await render();await dispatchClick(button("Revizuiește solicitarea"));await fill("Titlu","Revised title");
+    api.listTaskApprovals.mockRejectedValue(new Error("Offline"));
+    await submit();await flushReact();
+    expect(api.supersedeTaskApproval).toHaveBeenCalledWith("test",task.id,approval.id,
+      {title:"Revised title",description:approval.description,requestedDecision:approval.requestedDecision},expect.any(String));
+    expect(api.listTaskApprovals).toHaveBeenCalledTimes(2);
+    expect(mounted.container.textContent).toContain("Respinsă — înlocuită");
+    expect(mounted.container.textContent).toContain("Revizie curentă — În așteptare");
+    expect(mounted.container.textContent).toContain("Operația a reușit");
+    expect([...mounted.container.querySelectorAll("button")].some(b=>b.textContent==="Revizuiește solicitarea")).toBe(false);
+  });
+  it("historical rejection is not a blocking obligation and has no revision action",async()=>{
+    api.listTaskApprovals.mockResolvedValue([{...approval,status:"REJECTED",supersededByApprovalId:"next"},
+      {...approval,id:"next",status:"APPROVED",supersedesApprovalId:approval.id}]);
+    await render();expect(mounted.container.textContent).toContain("0 blocante");
+    expect(mounted.container.textContent).not.toContain("Revizuiește solicitarea");
+    expect(mounted.container.textContent).not.toContain("Taskul nu poate fi finalizat");
+  });
+  it("double submit is suppressed and Task switch ignores stale revision response",async()=>{
+    const pending=deferred<LinkedApprovalDto>();api.supersedeTaskApproval.mockReturnValue(pending.promise);
+    api.listTaskApprovals.mockResolvedValue([{...approval,status:"REJECTED"}]);await render();
+    await dispatchClick(button("Revizuiește solicitarea"));await submit();await submit();
+    expect(api.supersedeTaskApproval).toHaveBeenCalledTimes(1);
+    api.listTaskApprovals.mockResolvedValue([]);
+    await mounted.rerender(<TaskApprovalsPanel task={{...task,id:"task-b"}} principal={principal} token="test" />);
+    await runInAct(()=>pending.resolve({...approval,id:"revision",supersedesApprovalId:approval.id}));
+    expect(mounted.container.textContent).not.toContain("BH-A");expect(api.listTaskApprovals).toHaveBeenCalledTimes(2);
+  });
+  it("retry retains idempotency for identical input and conflict never invents a successor",async()=>{
+    api.listTaskApprovals.mockResolvedValue([{...approval,status:"REJECTED"}]);
+    api.supersedeTaskApproval.mockRejectedValue(new Error("Offline"));await render();
+    await dispatchClick(button("Revizuiește solicitarea"));await submit();await submit();
+    expect(api.supersedeTaskApproval.mock.calls[0]?.[4]).toBe(api.supersedeTaskApproval.mock.calls[1]?.[4]);
+    expect(mounted.container.textContent).not.toContain("Respinsă — înlocuită");
+  });
+});
+
 const principal: AuthPrincipal = {
   userId: "actor",
   displayName: "Actor",
@@ -79,6 +133,7 @@ beforeEach(() => {
     { divisionId: division.id, code: division.code, name: division.name },
   ]);
   api.createTaskApproval.mockResolvedValue(approval);
+  api.supersedeTaskApproval.mockResolvedValue({ ...approval, id: "revision", supersedesApprovalId: approval.id });
   api.decideTaskApproval.mockResolvedValue({ ...approval, status: "APPROVED" });
   api.listAssignmentEligibleAssignees.mockResolvedValue([
     { userId: "actor", displayName: "Actor", roles: ["EXECUTIVE_MANAGER"] },

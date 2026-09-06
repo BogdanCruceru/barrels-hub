@@ -143,6 +143,7 @@ describe("generic task push payload", () => {
 
 describe("request review push payload", () => {
   it.each([
+    ["APPROVAL_FULFILLMENT_COMPLETED", "Acțiune finalizată", "Acțiunea pentru aprobarea ta a fost finalizată și verificată."],
     [
       "APPROVAL_REQUEST_APPROVED",
       "Decizie pentru cererea ta",

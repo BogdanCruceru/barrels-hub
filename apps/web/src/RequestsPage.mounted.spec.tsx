@@ -31,6 +31,7 @@ const apiMocks = vi.hoisted(() => ({
   assignRequest: vi.fn(),
   decideAssignment: vi.fn(),
   decideRequestReview: vi.fn(),
+  decideTaskApproval: vi.fn(),
   getMe: vi.fn(),
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
@@ -50,6 +51,7 @@ vi.mock("./api", async (importOriginal) => ({
   assignRequest: apiMocks.assignRequest,
   decideAssignment: apiMocks.decideAssignment,
   decideRequestReview: apiMocks.decideRequestReview,
+  decideTaskApproval: apiMocks.decideTaskApproval,
   getMe: apiMocks.getMe,
   listAssignableUsers: apiMocks.listAssignableUsers,
   listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
@@ -289,6 +291,26 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(buttonLabels).not.toContain("Încarcă fotografie");
     expect(buttonLabels).not.toContain("Șterge fotografia");
     expect(buttonLabels).not.toContain("Anulează fotografia");
+  });
+
+  it("linked approver can decide in Inbox without broad Task access or legacy review actions",async()=>{
+    const linked={id:requestId,code:request.code,title:request.title,description:request.description,requestedDecision:"Synthetic decision",
+      sourceTaskId:assignedTask.id,locationId,status:"SUBMITTED" as const,approvalAuthorityType:"EXECUTIVE" as const,
+      approvalDivision:null,fulfillmentDivision:null,blocksCompletion:true,reporter:{id:request.reporterId,displayName:"Synthetic reporter"},
+      createdAt:request.createdAt,decidedById:null,decidedAt:null,decisionReason:null,supersedesApprovalId:null,fulfillmentTask:null};
+    apiMocks.listInbox.mockResolvedValue([{...request,kind:"APPROVAL_REQUEST",sourceTaskId:assignedTask.id,linkedApproval:linked}]);
+    apiMocks.listTasks.mockResolvedValue([]);apiMocks.decideTaskApproval.mockResolvedValue({...linked,status:"APPROVED"});
+    const mounted=await mountReact(createElement(MemoryRouter,{initialEntries:["/inbox"]},createElement(AuthProvider,null,createElement(RequestsPage,{inbox:true}))));
+    mountedRoots.push(mounted);await flushReact();await flushReact();
+    expect(mounted.container.querySelector('[aria-label="Decizie aprobare linked"]')).not.toBeNull();
+    expect(mounted.container.textContent).not.toContain("Preia");
+    expect(apiMocks.listRequestAttachments).not.toHaveBeenCalled();
+    await dispatchClick(exactButton(mounted.container,"Aprobă"));
+    apiMocks.listInbox.mockResolvedValue([]);
+    await dispatchEventInAct(mounted.container.querySelector('form[aria-label="Decizie aprobare"]')!,new Event("submit",{bubbles:true,cancelable:true}));
+    await flushReact();expect(apiMocks.decideTaskApproval).toHaveBeenCalledWith("test-token",assignedTask.id,requestId,{decision:"APPROVE"});
+    expect(apiMocks.takeRequestForReview).not.toHaveBeenCalled();expect(apiMocks.decideRequestReview).not.toHaveBeenCalled();
+    expect(apiMocks.listInbox).toHaveBeenCalledTimes(2);
   });
 
   it.each(["direct", "approve", "change"] as const)(

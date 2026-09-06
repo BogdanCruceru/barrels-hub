@@ -79,7 +79,7 @@ export class PushRecipientResolver {
     snapshot: StoredRequestSnapshot,
   ): Promise<string[]> {
     const { request } = snapshot;
-    if (source.type === "request.review_decided") {
+    if (source.type === "request.review_decided" || source.type === "request.fulfillment_completed") {
       const reporter = await this.repository.findActiveUser(request.reporterId);
       if (!reporter?.active || reporter.id !== request.reporterId) return [];
       const canRead = this.authorization.canReadRequest(
@@ -94,6 +94,13 @@ export class PushRecipientResolver {
       return canRead ? [reporter.id] : [];
     }
     const candidates = await this.repository.listActiveUsersForLocation(request.locationId);
+    if (request.sourceTaskId) {
+      const eligible: string[] = [];
+      for (const candidate of candidates) {
+        if (candidate.active && await this.repository.canDecideLinked(request.id, candidate.id)) eligible.push(candidate.id);
+      }
+      return eligible;
+    }
     return candidates
       .filter((manager) => {
         if (!manager.active) return false;

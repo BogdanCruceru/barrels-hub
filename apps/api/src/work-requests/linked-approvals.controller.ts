@@ -24,6 +24,17 @@ export class LinkedApprovalsController {
     return this.approvals.list(taskId, principal);
   }
 
+  @Post(":approvalId/supersede")
+  supersede(
+    @Param("taskId") taskId: string,
+    @Param("approvalId") approvalId: string,
+    @Body() input: unknown,
+    @Headers("idempotency-key") key: string | undefined,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<LinkedApprovalDto> {
+    return this.approvals.supersede(taskId, approvalId, input, key, principal);
+  }
+
   @Get("options")
   options(@Param("taskId") taskId: string, @CurrentPrincipal() principal: AuthPrincipal) {
     return this.approvals.options(taskId, principal);
