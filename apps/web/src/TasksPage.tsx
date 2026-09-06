@@ -34,6 +34,7 @@ import {
   canViewSourceReportForTask,
 } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
+import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 
 const statusLabels: Record<TaskStatus, string> = {
   ACKNOWLEDGED: "Preluat",
@@ -551,6 +552,7 @@ function TaskActions({
 
 function taskManagementError(caught: unknown, fallback: string): string {
   if (caught instanceof ApiError) {
+    if (caught.stableCode === "task_approval_gate_blocked") return approvalGateWarning;
     if (caught.status === 409 || caught.stableCode === "task_state_changed") {
       return "Taskul a fost modificat între timp. Reîncarcă pagina și încearcă din nou.";
     }
@@ -1539,6 +1541,9 @@ export function TasksPage(): React.JSX.Element {
                 >
                   Deschide taskul
                 </button>
+              ) : null}
+              {isOpen && auth.token && auth.principal ? (
+                <TaskApprovalsPanel task={task} token={auth.token} principal={auth.principal} />
               ) : null}
               {isOpen && auth.token ? (
                 <AttachmentPanel

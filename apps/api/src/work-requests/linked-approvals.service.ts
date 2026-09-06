@@ -102,6 +102,25 @@ export class LinkedApprovalsService {
     }, false);
   }
 
+  async options(taskId: string, principal: AuthPrincipal) {
+    this.assertId(taskId);
+    return this.repository.withTaskForUpdate(taskId, async (task, transaction) => {
+      await this.assertAccess(task, principal, transaction);
+      if (!task) throw new NotFoundException();
+      if (!["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status)) {
+        throw linkedApprovalConflict("linked_approval_parent_terminal");
+      }
+      if (await this.repository.isFulfillmentTask(taskId, transaction)) {
+        throw linkedApprovalConflict("linked_approval_recursive_parent");
+      }
+      if (!(await this.catalog.findLocationById(task.locationId, transaction))?.active) {
+        throw linkedApprovalConflict("linked_approval_location_inactive");
+      }
+      return (await this.catalog.listSelectableDivisions(task.locationId, transaction))
+        .sort((a, b) => a.name.localeCompare(b.name, "ro") || a.divisionId.localeCompare(b.divisionId));
+    }, false);
+  }
+
   async decide(taskId: string, approvalId: string, rawInput: unknown, principal: AuthPrincipal): Promise<LinkedApprovalDto> {
     this.assertId(taskId);
     this.assertId(approvalId);

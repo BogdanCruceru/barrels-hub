@@ -98,6 +98,46 @@ describe("Phase C memory atomicity and lifecycle", () => {
 });
 
 describe("Linked approvals — focused memory/service contract", () => {
+  it("options uses CREATE access for current Staff assignee, returning only active mapped division fields", async () => {
+    const f = await fixture();
+    const inactive = randomUUID(); const unmapped = randomUUID(); const disabledMapping = randomUUID();
+    f.catalog.seedMemoryCatalog({ locations: [{ id: f.task.locationId, active: true }],
+      divisions: [
+        { id: f.divisionId, code: "ACTIVE", name: "Active", active: true },
+        { id: inactive, code: "OFF", name: "Inactive", active: false },
+        { id: unmapped, code: "OTHER", name: "Unmapped", active: true },
+        { id: disabledMapping, code: "MAPPING_OFF", name: "Disabled mapping", active: true },
+      ], mappings: [{ locationId: f.task.locationId, divisionId: f.divisionId, active: true },
+        { locationId: f.task.locationId, divisionId: inactive, active: true },
+        { locationId: f.task.locationId, divisionId: disabledMapping, active: false }] });
+    const controller = new LinkedApprovalsController(f.linked);
+    expect(Reflect.getMetadata(PATH_METADATA, controller.options)).toBe("options");
+    expect(Reflect.getMetadata(METHOD_METADATA, controller.options)).toBe(RequestMethod.GET);
+    expect(await controller.options(f.task.id, f.actor)).toEqual([{ divisionId: f.divisionId, code: "ACTIVE", name: "Active" }]);
+    expect(await f.audit.list()).toEqual([]); expect(await f.outbox.list()).toEqual([]);
+  });
+  it("options denies BOLA, unauthorized reporter, missing Task and invalid ID", async () => {
+    const f = await fixture();
+    await expect(f.linked.options(f.task.id, { ...f.actor, locationIds: [] })).rejects.toMatchObject({ status: 404 });
+    await expect(f.linked.options(f.task.id, { ...f.executive, roles: ["TECHNICAL"] })).rejects.toMatchObject({ status: 403 });
+    await expect(f.linked.options(randomUUID(), f.actor)).rejects.toMatchObject({ status: 404 });
+    await expect(f.linked.options("invalid", f.actor)).rejects.toMatchObject({ status: 400 });
+    expect(await f.audit.list()).toEqual([]);
+  });
+  it("options allows Executive and fails closed for DM without exact scope", async () => {
+    const f = await fixture();
+    expect(await f.linked.options(f.task.id, f.executive)).toHaveLength(1);
+    await expect(f.linked.options(f.task.id, { ...f.executive, roles: ["DIVISION_MANAGER"] })).rejects.toMatchObject({ status: 403 });
+  });
+  it("options rejects terminal, inactive location and fulfillment parents like CREATE", async () => {
+    const f = await fixture("RESOLVED");
+    await expect(f.linked.options(f.task.id, f.actor)).rejects.toMatchObject({ status: 409 });
+    await f.repository.saveTask({ ...f.task, status: "ASSIGNED" });
+    vi.spyOn(f.catalog, "findLocationById").mockResolvedValue({ id: f.task.locationId, active: false });
+    await expect(f.linked.options(f.task.id, f.actor)).rejects.toMatchObject({ response: { error: "linked_approval_location_inactive" } });
+    vi.spyOn(f.repository, "isFulfillmentTask").mockResolvedValue(true);
+    await expect(f.linked.options(f.task.id, f.actor)).rejects.toMatchObject({ response: { error: "linked_approval_recursive_parent" } });
+  });
   it("mounts only authenticated POST and GET, delegating canonical route taskId", async () => {
     const f = await fixture();
     const controller = new LinkedApprovalsController(f.linked);

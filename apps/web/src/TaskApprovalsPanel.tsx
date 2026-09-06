@@ -1,0 +1,588 @@
+import type {
+  AuthPrincipal,
+  CreateLinkedApprovalInput,
+  LinkedApprovalDecisionInput,
+  LinkedApprovalDto,
+  TaskAssignmentAssigneeOptionDto,
+  TaskAssignmentDivisionOptionDto,
+  TaskDto,
+} from "@barrels/contracts";
+import { useEffect, useRef, useState } from "react";
+import {
+  ApiError,
+  createTaskApproval,
+  decideTaskApproval,
+  getTaskApprovalOptions,
+  listAssignmentEligibleAssignees,
+  listTaskApprovals,
+} from "./api";
+
+export const approvalGateWarning =
+  "Taskul nu poate fi finalizat până când aprobările obligatorii sunt soluționate.";
+
+export function approvalSatisfied(approval: LinkedApprovalDto): boolean {
+  return (
+    approval.status === "APPROVED" &&
+    (!approval.fulfillmentDivision ||
+      (approval.fulfillmentTask?.status === "RESOLVED" &&
+        approval.fulfillmentTask.managerDecision === "CLOSED"))
+  );
+}
+
+export function approvalProgress(approval: LinkedApprovalDto): string {
+  if (approval.status === "REJECTED")
+    return approval.blocksCompletion ? "Respinsă — blochează finalizarea" : "Respinsă";
+  if (approval.status !== "APPROVED") return "În așteptare";
+  if (!approval.fulfillmentDivision) return "Aprobată — condiție îndeplinită";
+  if (approval.fulfillmentTask?.status === "ADMIN_CLOSED") return "Neîndeplinită";
+  if (approvalSatisfied(approval)) return "Îndeplinită";
+  if (approval.fulfillmentTask?.status === "RESOLVED") return "În așteptarea verificării";
+  return "Aprobată — acțiune în curs";
+}
+
+function safeError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return "Nu ai permisiunea necesară pentru această aprobare.";
+    if (error.status === 404) return "Taskul sau aprobarea nu mai este disponibilă.";
+    if (error.status === 409)
+      return "Starea sau opțiunile aprobării s-au schimbat. Reîncarcă lista și verifică selecția.";
+    if (error.status === 400)
+      return "Verifică datele introduse, executantul și termenul în viitor.";
+  }
+  return "Cererea nu a putut fi finalizată. Încearcă din nou.";
+}
+
+type Props = { task: TaskDto; token: string; principal: AuthPrincipal };
+
+// Keyed boundary discards all forms, pending callbacks and lists when the actor or Task changes.
+export function TaskApprovalsPanel(props: Props) {
+  return (
+    <ApprovalPanel key={`${props.task.id}:${props.token}:${props.principal.userId}`} {...props} />
+  );
+}
+
+function ApprovalPanel({ task, token, principal }: Props) {
+  const [approvals, setApprovals] = useState<LinkedApprovalDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
+  const alive = useRef(true);
+  const sequence = useRef(0);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      sequence.current++;
+    };
+  }, []);
+  async function load(afterMutation = false) {
+    const request = ++sequence.current;
+    setLoading(true);
+    setError("");
+    try {
+      const rows = await listTaskApprovals(token, task.id);
+      if (alive.current && request === sequence.current) setApprovals(rows);
+    } catch (caught) {
+      if (alive.current && request === sequence.current)
+        setError(
+          afterMutation
+            ? "Operația a reușit, dar lista nu a putut fi reîncărcată. Reîncearcă actualizarea."
+            : safeError(caught),
+        );
+    } finally {
+      if (alive.current && request === sequence.current) setLoading(false);
+    }
+  }
+  useEffect(() => {
+    void load();
+  }, [task.updatedAt]);
+  function saved(dto: LinkedApprovalDto) {
+    if (!alive.current) return;
+    setApprovals((rows) => [...rows.filter((row) => row.id !== dto.id), dto]);
+    setCreating(false);
+    void load(true);
+  }
+  const manager = principal.roles.some(
+    (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
+  );
+  const canRequest =
+    principal.locationIds.includes(task.locationId) &&
+    (task.assigneeId === principal.userId || manager) &&
+    ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
+  return (
+    <section className="task-approvals" aria-label="Aprobări">
+      <h3>Aprobări</h3>
+      {loading && <p role="status">Se încarcă aprobările…</p>}
+      {error && <p role="alert">{error}</p>}
+      <button
+        type="button"
+        className="secondary compact"
+        disabled={loading}
+        onClick={() => void load()}
+      >
+        Reîncarcă aprobările
+      </button>
+      {!loading && !error && approvals.length === 0 && <p>Nu există aprobări pentru acest task.</p>}
+      {approvals.some((a) => a.blocksCompletion && !approvalSatisfied(a)) && (
+        <p role="alert">{approvalGateWarning}</p>
+      )}
+      {approvals.map((approval) => (
+        <article className="approval-card" key={approval.id}>
+          <h4>
+            {approval.code} — {approval.title}
+          </h4>
+          <p>Status: {approval.status}</p>
+          <p>{approvalProgress(approval)}</p>
+          <p>
+            Solicitat de: {approval.reporter.displayName} ·{" "}
+            {new Date(approval.createdAt).toLocaleString("ro-RO")}
+          </p>
+          <p>
+            Autoritate:{" "}
+            {approval.approvalAuthorityType === "EXECUTIVE"
+              ? "Executive"
+              : `Divizie: ${approval.approvalDivision?.code} — ${approval.approvalDivision?.name}`}
+          </p>
+          <p>{approval.description}</p>
+          <p>Ce trebuie aprobat: {approval.requestedDecision}</p>
+          <p>Necesară pentru finalizarea taskului: {approval.blocksCompletion ? "DA" : "NU"}</p>
+          {approval.fulfillmentDivision && (
+            <p>
+              Divizie de executare: {approval.fulfillmentDivision.code} —{" "}
+              {approval.fulfillmentDivision.name}
+            </p>
+          )}
+          {approval.decidedById && (
+            <p>
+              Decizie de: {approval.decidedById}
+              {approval.decidedAt && ` · ${new Date(approval.decidedAt).toLocaleString("ro-RO")}`}
+            </p>
+          )}
+          {approval.decisionReason && <p>Motiv: {approval.decisionReason}</p>}
+          {approval.fulfillmentTask && (
+            <p>
+              Task de executare: {approval.fulfillmentTask.code} · {approval.fulfillmentTask.status}
+              {approval.fulfillmentTask.managerDecision &&
+                ` · ${approval.fulfillmentTask.managerDecision}`}
+            </p>
+          )}
+          {manager && ["SUBMITTED", "IN_REVIEW"].includes(approval.status) && (
+            <DecisionForm
+              key={`${approval.id}:${approval.locationId}:${approval.fulfillmentDivision?.id ?? "none"}`}
+              approval={approval}
+              token={token}
+              onSaved={saved}
+            />
+          )}
+        </article>
+      ))}
+      {canRequest && !creating && (
+        <button type="button" onClick={() => setCreating(true)}>
+          Solicită aprobare
+        </button>
+      )}
+      {canRequest && creating && (
+        <CreateForm
+          taskId={task.id}
+          token={token}
+          onSaved={saved}
+          onCancel={() => setCreating(false)}
+        />
+      )}
+    </section>
+  );
+}
+
+function CreateForm({
+  taskId,
+  token,
+  onSaved,
+  onCancel,
+}: {
+  taskId: string;
+  token: string;
+  onSaved(dto: LinkedApprovalDto): void;
+  onCancel(): void;
+}) {
+  const [options, setOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [optionsError, setOptionsError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [requestedDecision, setRequestedDecision] = useState("");
+  const [authority, setAuthority] = useState<"EXECUTIVE" | "DIVISION">("EXECUTIVE");
+  const [division, setDivision] = useState("");
+  const [fulfillment, setFulfillment] = useState("");
+  const [blocking, setBlocking] = useState(true);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const busy = useRef(false);
+  const alive = useRef(true);
+  const submission = useRef<{ payload: string; key: string } | null>(null);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    let current = true;
+    setLoading(true);
+    setOptionsError("");
+    setOptions([]);
+    void getTaskApprovalOptions(token, taskId)
+      .then((rows) => {
+        if (current) setOptions(rows);
+      })
+      .catch((caught) => {
+        if (current) setOptionsError(safeError(caught));
+      })
+      .finally(() => {
+        if (current) setLoading(false);
+      });
+    return () => {
+      current = false;
+    };
+  }, [token, taskId, retry]);
+  const valid =
+    !loading &&
+    !optionsError &&
+    title.trim().length >= 3 &&
+    description.trim().length >= 3 &&
+    requestedDecision.trim().length >= 3 &&
+    (authority === "EXECUTIVE" || options.some((o) => o.divisionId === division)) &&
+    (!fulfillment || options.some((o) => o.divisionId === fulfillment));
+  async function submit() {
+    if (!valid || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError("");
+    const input: CreateLinkedApprovalInput = {
+      title: title.trim(),
+      description: description.trim(),
+      requestedDecision: requestedDecision.trim(),
+      approvalAuthorityType: authority,
+      approvalDivisionId: authority === "DIVISION" ? division : null,
+      fulfillmentDivisionId: fulfillment || null,
+      blocksCompletion: blocking,
+    };
+    const payload = JSON.stringify(input);
+    if (submission.current?.payload !== payload)
+      submission.current = { payload, key: crypto.randomUUID() };
+    try {
+      const dto = await createTaskApproval(token, taskId, input, submission.current.key);
+      if (alive.current) onSaved(dto);
+    } catch (caught) {
+      if (alive.current) setError(safeError(caught));
+    } finally {
+      busy.current = false;
+      if (alive.current) setPending(false);
+    }
+  }
+  return (
+    <form
+      className="approval-form"
+      aria-label="Solicită aprobare"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      {loading && <p role="status">Se încarcă diviziile…</p>}
+      {optionsError && (
+        <>
+          <p role="alert">{optionsError}</p>
+          <button type="button" onClick={() => setRetry((v) => v + 1)}>
+            Reîncarcă diviziile
+          </button>
+        </>
+      )}
+      <fieldset disabled={pending}>
+        <label>
+          Titlu
+          <input
+            value={title}
+            required
+            minLength={3}
+            maxLength={160}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </label>
+        <label>
+          Descriere
+          <textarea
+            value={description}
+            required
+            minLength={3}
+            maxLength={5000}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </label>
+        <label>
+          Ce trebuie aprobat
+          <input
+            value={requestedDecision}
+            required
+            minLength={3}
+            maxLength={2000}
+            onChange={(e) => setRequestedDecision(e.target.value)}
+          />
+        </label>
+        <label>
+          Cine aprobă
+          <select
+            value={authority}
+            onChange={(e) => {
+              setAuthority(e.target.value === "DIVISION" ? "DIVISION" : "EXECUTIVE");
+              setDivision("");
+            }}
+          >
+            <option value="EXECUTIVE">Executive</option>
+            <option value="DIVISION">Manager de divizie</option>
+          </select>
+        </label>
+        {authority === "DIVISION" && (
+          <label>
+            Divizia care aprobă
+            <select value={division} onChange={(e) => setDivision(e.target.value)} required>
+              <option value="">Selectează divizia</option>
+              {options.map((o) => (
+                <option key={o.divisionId} value={o.divisionId}>
+                  {o.code} — {o.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          După aprobare necesită acțiune într-o Divizie?
+          <select value={fulfillment} onChange={(e) => setFulfillment(e.target.value)}>
+            <option value="">Fără acțiune ulterioară</option>
+            {options.map((o) => (
+              <option key={o.divisionId} value={o.divisionId}>
+                {o.code} — {o.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="approval-checkbox">
+          <input
+            type="checkbox"
+            checked={blocking}
+            onChange={(e) => setBlocking(e.target.checked)}
+          />
+          Necesară pentru finalizarea taskului
+        </label>
+        <div className="approval-buttons">
+          <button type="submit" disabled={!valid || pending}>
+            {pending ? "Se trimite…" : "Trimite aprobarea"}
+          </button>
+          <button type="button" className="secondary" onClick={onCancel}>
+            Anulează
+          </button>
+        </div>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
+
+function DecisionForm({
+  approval,
+  token,
+  onSaved,
+}: {
+  approval: LinkedApprovalDto;
+  token: string;
+  onSaved(dto: LinkedApprovalDto): void;
+}) {
+  const [mode, setMode] = useState<"APPROVE" | "REJECT" | null>(null);
+  const [reason, setReason] = useState("");
+  const [assignee, setAssignee] = useState("");
+  const [date, setDate] = useState("");
+  const [hour, setHour] = useState("");
+  const [minute, setMinute] = useState("00");
+  const [users, setUsers] = useState<TaskAssignmentAssigneeOptionDto[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const busy = useRef(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const needsTask = mode === "APPROVE" && Boolean(approval.fulfillmentDivision);
+  useEffect(() => {
+    let current = true;
+    setUsers([]);
+    setAssignee("");
+    setLoadError("");
+    setLoading(needsTask);
+    if (needsTask && approval.fulfillmentDivision) {
+      void listAssignmentEligibleAssignees(
+        token,
+        approval.locationId,
+        approval.fulfillmentDivision.id,
+      )
+        .then((rows) => {
+          if (current) setUsers(rows);
+        })
+        .catch((caught) => {
+          if (current) setLoadError(safeError(caught));
+        })
+        .finally(() => {
+          if (current) setLoading(false);
+        });
+    }
+    return () => {
+      current = false;
+    };
+  }, [needsTask, approval.locationId, approval.fulfillmentDivision?.id, token, retry]);
+  const due = date && hour && minute ? new Date(`${date}T${hour}:${minute}`) : undefined;
+  const validDue =
+    due && Number.isFinite(due.getTime()) && due.getTime() > Date.now()
+      ? due.toISOString()
+      : undefined;
+  const valid =
+    mode &&
+    (mode !== "REJECT" || reason.trim()) &&
+    (!needsTask ||
+      (!loading && !loadError && users.some((u) => u.userId === assignee) && validDue));
+  async function submit() {
+    if (!valid || !mode || busy.current) return;
+    if (needsTask && (!validDue || Date.parse(validDue) <= Date.now())) {
+      setError("Alege un termen în viitor.");
+      return;
+    }
+    busy.current = true;
+    setPending(true);
+    setError("");
+    const input: LinkedApprovalDecisionInput = {
+      decision: mode,
+      ...(reason.trim() ? { decisionReason: reason.trim() } : {}),
+      ...(needsTask ? { fulfillmentAssigneeId: assignee, fulfillmentDueAt: validDue } : {}),
+    };
+    try {
+      const dto = await decideTaskApproval(token, approval.sourceTaskId, approval.id, input);
+      if (alive.current) {
+        setMode(null);
+        onSaved(dto);
+      }
+    } catch (caught) {
+      if (alive.current) setError(safeError(caught));
+    } finally {
+      busy.current = false;
+      if (alive.current) setPending(false);
+    }
+  }
+  if (!mode)
+    return (
+      <div className="approval-buttons">
+        <button type="button" onClick={() => setMode("APPROVE")}>
+          Aprobă
+        </button>
+        <button type="button" className="secondary" onClick={() => setMode("REJECT")}>
+          Respinge
+        </button>
+      </div>
+    );
+  return (
+    <form
+      className="approval-form"
+      aria-label="Decizie aprobare"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <fieldset disabled={pending}>
+        <legend>{mode === "REJECT" ? "Respinge aprobarea" : "Aprobă solicitarea"}</legend>
+        <label>
+          Motivul deciziei{mode === "REJECT" ? " (obligatoriu)" : " (opțional)"}
+          <textarea
+            required={mode === "REJECT"}
+            maxLength={2000}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
+        {needsTask && (
+          <>
+            {loading && <p role="status">Se încarcă executanții eligibili…</p>}
+            {loadError && (
+              <>
+                <p role="alert">{loadError}</p>
+                <button type="button" onClick={() => setRetry((v) => v + 1)}>
+                  Reîncarcă executanții
+                </button>
+              </>
+            )}
+            {!loading && !loadError && users.length === 0 && (
+              <p>Nu există executanți eligibili pentru această divizie.</p>
+            )}
+            <label>
+              Executant
+              <select
+                value={assignee}
+                disabled={loading || Boolean(loadError)}
+                onChange={(e) => setAssignee(e.target.value)}
+                required
+              >
+                <option value="">Selectează executantul</option>
+                {users.map((u) => (
+                  <option key={u.userId} value={u.userId}>
+                    {u.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Data termenului
+              <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
+            </label>
+            <label>
+              Ora
+              <select required value={hour} onChange={(e) => setHour(e.target.value)}>
+                <option value="">Selectează ora</option>
+                {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Minute
+              <select value={minute} onChange={(e) => setMinute(e.target.value)}>
+                {Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")).map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+          </>
+        )}
+        <div className="approval-buttons">
+          <button type="submit" disabled={!valid || pending}>
+            {pending ? "Se salvează…" : "Confirmă decizia"}
+          </button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              setMode(null);
+              setReason("");
+              setError("");
+            }}
+          >
+            Anulează
+          </button>
+        </div>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+    </form>
+  );
+}
