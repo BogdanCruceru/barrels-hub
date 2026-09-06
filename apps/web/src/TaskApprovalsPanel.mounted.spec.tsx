@@ -142,6 +142,133 @@ function deferred<T>() {
 }
 
 describe("Task approvals UI", () => {
+  it("starts compact with collapsed details and no create/decision/date controls", async () => {
+    api.listTaskApprovals.mockResolvedValue([{ ...approval, fulfillmentDivision: division }]);
+    await render();
+    expect(mounted.container.querySelector("form")).toBeNull();
+    expect(mounted.container.querySelector('input[type="date"]')).toBeNull();
+    expect(mounted.container.querySelector(".approval-status")?.textContent).toContain(
+      "În așteptare",
+    );
+    expect(mounted.container.textContent).toContain("1 în așteptare · 1 blocante");
+    expect(mounted.container.textContent).toContain("Acțiune după aprobare: FOOD");
+    expect(button("Detalii").getAttribute("aria-expanded")).toBe("false");
+    expect(mounted.container.textContent).not.toContain("Ce trebuie aprobat: Decision");
+    expect(api.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
+    expect(api.getTaskApprovalOptions).not.toHaveBeenCalled();
+    await dispatchClick(button("Detalii"));
+    expect(button("Detalii").getAttribute("aria-expanded")).toBe("true");
+    expect(mounted.container.textContent).toContain("Ce trebuie aprobat: Decision");
+    expect(mounted.container.querySelector(".approval-details")?.id).toBe(
+      button("Detalii").getAttribute("aria-controls"),
+    );
+    await dispatchClick(button("Detalii"));
+    expect(mounted.container.querySelector(".approval-details")).toBeNull();
+    expect(mounted.container.querySelector("form")).toBeNull();
+  });
+  it("cancel approve resets all temporary fields without a mutation; reject has only reason", async () => {
+    api.listTaskApprovals.mockResolvedValue([{ ...approval, fulfillmentDivision: division }]);
+    await render();
+    await dispatchClick(button("Aprobă"));
+    expect(mounted.container.querySelector(".approval-fulfillment-fields")).not.toBeNull();
+    await fill("Executant", "actor");
+    await fill("Data termenului", "2099-01-01");
+    await fill("Ora", "10");
+    await fill("Minute", "35");
+    await fill("Motivul deciziei", "Temporary reason");
+    await dispatchClick(button("Anulează"));
+    expect(mounted.container.querySelector("form")).toBeNull();
+    await dispatchClick(button("Aprobă"));
+    expect(control("Executant").value).toBe("");
+    expect(control("Data termenului").value).toBe("");
+    expect(control("Ora").value).toBe("");
+    expect(control("Minute").value).toBe("00");
+    expect(control("Motivul deciziei").value).toBe("");
+    await dispatchClick(button("Anulează"));
+    await dispatchClick(button("Respinge"));
+    expect(mounted.container.querySelectorAll("form label")).toHaveLength(1);
+    expect(control<HTMLTextAreaElement>("Motivul deciziei").required).toBe(true);
+    expect(mounted.container.querySelector("select, input")).toBeNull();
+    expect(button("Confirmă respingerea").disabled).toBe(true);
+    expect(api.decideTaskApproval).not.toHaveBeenCalled();
+  });
+  it("create cancel resets fields and only one relevant form can be open across approvals", async () => {
+    api.listTaskApprovals.mockResolvedValue([
+      approval,
+      { ...approval, id: "second", code: "BH-B" },
+    ]);
+    await render();
+    await openCreate();
+    await fill("Cine aprobă", "DIVISION");
+    await fill("Divizia care aprobă", division.id);
+    await dispatchClick(button("Anulează"));
+    expect(mounted.container.querySelector("form")).toBeNull();
+    await dispatchClick(button("Solicită aprobare"));
+    expect(control("Titlu").value).toBe("");
+    expect(control("Cine aprobă").value).toBe("EXECUTIVE");
+    await dispatchClick(button("Aprobă"));
+    expect(mounted.container.querySelectorAll("form")).toHaveLength(1);
+    expect(mounted.container.querySelector('form[aria-label="Solicită aprobare"]')).toBeNull();
+    await dispatchClick(button("Respinge")); // second approval
+    expect(mounted.container.querySelectorAll("form")).toHaveLength(1);
+    expect(mounted.container.querySelector("form")?.closest("article")?.textContent).toContain(
+      "BH-B",
+    );
+    expect(button("Confirmă respingerea")).toBeDefined();
+    await dispatchClick(button("Solicită aprobare"));
+    expect(mounted.container.querySelectorAll("form")).toHaveLength(1);
+    expect(mounted.container.querySelector('form[aria-label="Decizie aprobare"]')).toBeNull();
+    expect(api.createTaskApproval).not.toHaveBeenCalled();
+    expect(api.decideTaskApproval).not.toHaveBeenCalled();
+  });
+  it("pending decision cannot be cancelled or replaced by another form; success closes and reloads", async () => {
+    api.listTaskApprovals.mockResolvedValue([
+      approval,
+      { ...approval, id: "second", code: "BH-B" },
+    ]);
+    await render();
+    await dispatchClick(button("Aprobă"));
+    const pending = deferred<LinkedApprovalDto>();
+    api.decideTaskApproval.mockReturnValueOnce(pending.promise);
+    await submit();
+    expect(button("Solicită aprobare").disabled).toBe(true);
+    expect(button("Aprobă").disabled).toBe(true);
+    expect(button("Respinge").disabled).toBe(true);
+    expect(button("Anulează").matches(":disabled")).toBe(true);
+    await submit();
+    expect(api.decideTaskApproval).toHaveBeenCalledTimes(1);
+    api.listTaskApprovals.mockResolvedValue([{ ...approval, status: "APPROVED" }]);
+    await runInAct(() => pending.resolve({ ...approval, status: "APPROVED" }));
+    expect(mounted.container.querySelector("form")).toBeNull();
+    expect(api.listTaskApprovals).toHaveBeenCalledTimes(2);
+    expect(button("Solicită aprobare").disabled).toBe(false);
+  });
+  it("cancelled eligible response cannot populate a reopened approve panel", async () => {
+    api.listTaskApprovals.mockResolvedValue([{ ...approval, fulfillmentDivision: division }]);
+    const old = deferred<TaskAssignmentAssigneeOptionDto[]>();
+    api.listAssignmentEligibleAssignees.mockReturnValueOnce(old.promise);
+    await render();
+    await dispatchClick(button("Aprobă"));
+    await dispatchClick(button("Anulează"));
+    await dispatchClick(button("Aprobă"));
+    await runInAct(() => old.resolve([{ userId: "old", displayName: "STALE" }]));
+    expect(mounted.container.textContent).not.toContain("STALE");
+    expect(control<HTMLSelectElement>("Executant").options).toHaveLength(2);
+    expect(api.decideTaskApproval).not.toHaveBeenCalled();
+  });
+  it("stale create options after Task switch cannot populate the next Task form", async () => {
+    const old = deferred<{ divisionId: string; code: string; name: string }[]>();
+    api.getTaskApprovalOptions.mockReturnValueOnce(old.promise);
+    await render();
+    await dispatchClick(button("Solicită aprobare"));
+    await mounted.rerender(
+      <TaskApprovalsPanel task={{ ...task, id: "task-b" }} principal={principal} token="test" />,
+    );
+    await dispatchClick(button("Solicită aprobare"));
+    await runInAct(() => old.resolve([{ divisionId: "old", code: "OLD", name: "STALE" }]));
+    expect(mounted.container.textContent).not.toContain("STALE");
+    expect(api.getTaskApprovalOptions).toHaveBeenLastCalledWith("test", "task-b");
+  });
   it("renders section, empty state and no editable canonical Location or source Task", async () => {
     await render({ ...principal, roles: ["TECHNICAL"] });
     await openCreate();
@@ -256,7 +383,11 @@ describe("Task approvals UI", () => {
       await render();
       expect(mounted.container.textContent).toContain(label);
       expect(mounted.container.textContent?.includes("Taskul nu poate fi finalizat")).toBe(blocked);
-      if (childStatus) expect(mounted.container.textContent).toContain("BT-CHILD");
+      if (childStatus) {
+        expect(mounted.container.textContent).not.toContain("BT-CHILD");
+        await dispatchClick(button("Detalii"));
+        expect(mounted.container.textContent).toContain("BT-CHILD");
+      }
     },
   );
   it("shows canonical approved state, decision metadata and verified fulfillment; nonblocking rejection doesn't claim gate", async () => {
@@ -278,6 +409,8 @@ describe("Task approvals UI", () => {
     await render();
     expect(mounted.container.textContent).toContain("Status: APPROVED");
     expect(mounted.container.textContent).toContain("Îndeplinită");
+    expect(mounted.container.textContent).not.toContain("Approved reason");
+    await dispatchClick(button("Detalii"));
     expect(mounted.container.textContent).toContain("Approved reason");
     expect(mounted.container.textContent).not.toContain("Taskul nu poate fi finalizat");
     expect(approvalProgress({ ...approval, status: "REJECTED", blocksCompletion: false })).toBe(
@@ -324,7 +457,7 @@ describe("Task approvals UI", () => {
       "location",
       "division",
     );
-    expect(button("Confirmă decizia").disabled).toBe(true);
+    expect(button("Confirmă aprobarea").disabled).toBe(true);
     await fill("Executant", "actor");
     await fill("Data termenului", "2099-01-01");
     await fill("Ora", "10");
@@ -341,7 +474,7 @@ describe("Task approvals UI", () => {
     api.listAssignmentEligibleAssignees.mockRejectedValue(new Error("private"));
     await render();
     await dispatchClick(button("Aprobă"));
-    expect(button("Confirmă decizia").disabled).toBe(true);
+    expect(button("Confirmă aprobarea").disabled).toBe(true);
     await submit();
     expect(api.decideTaskApproval).not.toHaveBeenCalled();
     await dispatchClick(button("Anulează"));
