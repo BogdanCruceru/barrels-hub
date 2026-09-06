@@ -1,6 +1,6 @@
 import type { AdminUpdateUserInput, AuthPrincipal } from "@barrels/contracts";
 import { ConfigService } from "@nestjs/config";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AuditService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -46,6 +46,113 @@ function createService(): {
 }
 
 describe("AdminUsersService", () => {
+  it("preserves concurrent memory login lock counters and queues other user mutations", async () => {
+    const { audit, identity, service } = createService();
+    const original = await identity.createUser({
+      active: true,
+      displayName: "Synthetic",
+      employeeCode: "atomic.memory",
+      roles: ["STAFF"],
+      locationIds: [barrelsPub],
+      secret: "4826",
+    });
+    let release!: () => void, entered!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const waiting = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const record = audit.record.bind(audit);
+    vi.spyOn(audit, "record").mockImplementation(async (event, transaction) => {
+      entered();
+      await gate;
+      return record(event, transaction);
+    });
+    const update = service.update(
+      original.id,
+      { ...original, displayName: "Updated synthetic" },
+      executive,
+    );
+    await waiting;
+    try {
+      for (let attempt = 0; attempt < 4; attempt++)
+        await identity.authenticate("atomic.memory", "9999");
+      expect(await identity.findAdminUser(original.id)).toEqual(original);
+    } finally {
+      release();
+    }
+    const other = identity.createUser({
+      active: true,
+      displayName: "Other",
+      employeeCode: "atomic.other",
+      roles: ["STAFF"],
+      locationIds: [barrelsPub],
+      secret: "4826",
+    });
+    await update;
+    expect(await identity.findAdminUser((await other).id)).toBeDefined();
+    await identity.authenticate("atomic.memory", "9999");
+    expect(await identity.authenticate("atomic.memory", "4826")).toBeNull();
+    expect(await audit.list()).toHaveLength(1);
+  });
+
+  it("does not publish a memory create while audit is pending or after its failure", async () => {
+    const { audit, identity, service } = createService();
+    const before = await identity.listAdminUsers();
+    vi.spyOn(audit, "record").mockImplementation(async () => {
+      expect(await identity.listAdminUsers()).toEqual(before);
+      throw new Error("test_only_audit_failure");
+    });
+    await expect(
+      service.create(
+        {
+          active: true,
+          displayName: "Synthetic",
+          employeeCode: "atomic.memory",
+          roles: ["STAFF"],
+          locationIds: [barrelsPub],
+          secret: "4826",
+        },
+        executive,
+      ),
+    ).rejects.toThrow("test_only_audit_failure");
+    expect(await identity.listAdminUsers()).toEqual(before);
+    expect(await audit.list()).toHaveLength(0);
+  });
+
+  it("keeps the original memory user on late audit failure, including authorization and secret", async () => {
+    const { audit, identity, service } = createService();
+    const original = await identity.createUser({
+      active: true,
+      displayName: "Synthetic",
+      employeeCode: "atomic.memory",
+      roles: ["STAFF"],
+      locationIds: [barrelsPub],
+      secret: "4826",
+    });
+    vi.spyOn(audit, "record").mockImplementation(async () => {
+      expect(await identity.findAdminUser(original.id)).toEqual(original);
+      throw new Error("test_only_audit_failure");
+    });
+    await expect(
+      service.update(
+        original.id,
+        {
+          ...original,
+          active: false,
+          roles: ["LOCATION_MANAGER"],
+          locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a02"],
+          secret: "9517",
+        },
+        executive,
+      ),
+    ).rejects.toThrow("test_only_audit_failure");
+    expect(await identity.findAdminUser(original.id)).toEqual(original);
+    expect(await identity.authenticate("atomic.memory", "4826")).not.toBeNull();
+    expect(await audit.list()).toHaveLength(0);
+  });
+
   it("lets an Executive Manager create and list an account", async () => {
     const { audit, service } = createService();
     const created = await service.create(

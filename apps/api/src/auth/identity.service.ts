@@ -12,7 +12,7 @@ import {
 import { ConflictException, Injectable, OnModuleInit, Optional } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import type { QueryResultRow } from "pg";
-import { DatabaseService } from "../database/database.service";
+import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 
 interface UserRecord {
   active: boolean;
@@ -42,6 +42,11 @@ interface UserRow extends QueryResultRow {
   roles: RoleCode[];
   secret_hash: string;
   updated_at: Date | string;
+}
+
+export interface UserMutationContext {
+  readonly transaction?: DatabaseTransaction;
+  readonly memoryUsers?: UserRecord[];
 }
 
 function hashSecret(secret: string, salt = randomBytes(16).toString("hex")): string {
@@ -99,6 +104,7 @@ export function demoUsersEnabled(config: ConfigService): boolean {
 @Injectable()
 export class IdentityService implements OnModuleInit {
   private readonly users: UserRecord[];
+  private userMutationTail: Promise<void> = Promise.resolve();
 
   constructor(
     config: ConfigService,
@@ -200,14 +206,66 @@ export class IdentityService implements OnModuleInit {
       .sort((left, right) => left.displayName.localeCompare(right.displayName, "ro"));
   }
 
-  async findAdminUser(userId: string): Promise<AdminUserDto | undefined> {
+  async withUserMutation<T>(
+    userIds: string[],
+    work: (context: UserMutationContext) => Promise<T>,
+  ): Promise<T> {
+    if (this.database?.enabled) {
+      return this.database.transaction(async (transaction) => {
+        // Lock caller and target in the same order, including cross-user admin updates.
+        await transaction.query(
+          "SELECT id FROM users WHERE id = ANY($1::uuid[]) ORDER BY id FOR UPDATE",
+          [[...new Set(userIds)].sort()],
+        );
+        return work({ transaction });
+      });
+    }
+
+    const previous = this.userMutationTail;
+    let release!: () => void;
+    this.userMutationTail = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    await previous;
+    try {
+      // Publish only after audit succeeds. Reads never see an unaudited memory mutation.
+      const originals = [...this.users];
+      const memoryUsers = [...originals];
+      const result = await work({ memoryUsers });
+      for (let index = 0; index < memoryUsers.length; index++) {
+        const saved = memoryUsers[index];
+        const original = originals[index];
+        // Authentication can update lock counters while audit is pending. A metadata-only
+        // admin update must not discard those counters; an explicit secret reset still does.
+        if (saved && original && saved !== original && saved.secretHash === original.secretHash) {
+          saved.failedLoginAttempts = original.failedLoginAttempts;
+          saved.lockedUntil = original.lockedUntil;
+        }
+      }
+      this.users.splice(0, this.users.length, ...memoryUsers);
+      return result;
+    } finally {
+      release();
+    }
+  }
+
+  async findAdminUser(
+    userId: string,
+    context?: UserMutationContext,
+  ): Promise<AdminUserDto | undefined> {
     const user = this.database?.enabled
-      ? await this.findDatabaseUserById(userId)
-      : this.users.find((candidate) => candidate.id === userId);
+      ? await this.findDatabaseUserById(userId, context?.transaction)
+      : (context?.memoryUsers ?? this.users).find((candidate) => candidate.id === userId);
     return user ? this.toAdminUser(user) : undefined;
   }
 
-  async createUser(input: AdminCreateUserInput): Promise<AdminUserDto> {
+  async createUser(
+    input: AdminCreateUserInput,
+    context?: UserMutationContext,
+  ): Promise<AdminUserDto> {
+    if (!this.database?.enabled && !context) {
+      return this.withUserMutation([], (mutation) => this.createUser(input, mutation));
+    }
     const now = new Date().toISOString();
     const user: UserRecord = {
       active: input.active,
@@ -225,7 +283,7 @@ export class IdentityService implements OnModuleInit {
 
     if (this.database?.enabled) {
       try {
-        const result = await this.database.query<UserRow>(
+        const result = await (context?.transaction ?? this.database).query<UserRow>(
           `INSERT INTO users
              (id, display_name, email, employee_code, secret_hash, active, roles, location_ids,
               created_at, updated_at)
@@ -255,15 +313,26 @@ export class IdentityService implements OnModuleInit {
       }
     }
 
-    this.assertUniqueMemoryIdentifiers(user);
-    this.users.push(user);
+    const users = context?.memoryUsers ?? this.users;
+    this.assertUniqueMemoryIdentifiers(user, undefined, users);
+    users.push(user);
     return this.toAdminUser(user);
   }
 
-  async updateUser(userId: string, input: AdminUpdateUserInput): Promise<AdminUserDto | undefined> {
+  async updateUser(
+    userId: string,
+    input: AdminUpdateUserInput,
+    context?: UserMutationContext,
+  ): Promise<AdminUserDto | undefined> {
+    if (!this.database?.enabled && !context) {
+      return this.withUserMutation([userId], (mutation) =>
+        this.updateUser(userId, input, mutation),
+      );
+    }
+    const users = context?.memoryUsers ?? this.users;
     const current = this.database?.enabled
-      ? await this.findDatabaseUserById(userId)
-      : this.users.find((candidate) => candidate.id === userId);
+      ? await this.findDatabaseUserById(userId, context?.transaction)
+      : users.find((candidate) => candidate.id === userId);
     if (!current) return undefined;
 
     const updated: UserRecord = {
@@ -282,7 +351,7 @@ export class IdentityService implements OnModuleInit {
 
     if (this.database?.enabled) {
       try {
-        const result = await this.database.query<UserRow>(
+        const result = await (context?.transaction ?? this.database).query<UserRow>(
           `UPDATE users
            SET display_name = $2, email = $3, employee_code = $4, secret_hash = $5,
                active = $6, roles = $7::jsonb, location_ids = $8::jsonb, updated_at = $9,
@@ -313,9 +382,9 @@ export class IdentityService implements OnModuleInit {
       }
     }
 
-    this.assertUniqueMemoryIdentifiers(updated, userId);
-    const index = this.users.findIndex((candidate) => candidate.id === userId);
-    this.users[index] = updated;
+    this.assertUniqueMemoryIdentifiers(updated, userId, users);
+    const index = users.findIndex((candidate) => candidate.id === userId);
+    users[index] = updated;
     return this.toAdminUser(updated);
   }
 
@@ -385,10 +454,14 @@ export class IdentityService implements OnModuleInit {
     }
   }
 
-  private async findDatabaseUserById(userId: string): Promise<UserRecord | undefined> {
-    const result = await this.database?.query<UserRow>("SELECT * FROM users WHERE id = $1", [
-      userId,
-    ]);
+  private async findDatabaseUserById(
+    userId: string,
+    transaction?: DatabaseTransaction,
+  ): Promise<UserRecord | undefined> {
+    const result = await (transaction ?? this.database)?.query<UserRow>(
+      "SELECT * FROM users WHERE id = $1",
+      [userId],
+    );
     const row = result?.rows[0];
     return row ? this.fromRow(row) : undefined;
   }
@@ -438,8 +511,12 @@ export class IdentityService implements OnModuleInit {
     };
   }
 
-  private assertUniqueMemoryIdentifiers(user: UserRecord, ignoredId?: string): void {
-    const duplicate = this.users.some(
+  private assertUniqueMemoryIdentifiers(
+    user: UserRecord,
+    ignoredId?: string,
+    users = this.users,
+  ): void {
+    const duplicate = users.some(
       (candidate) =>
         candidate.id !== ignoredId &&
         ((user.email && candidate.email === user.email) ||
