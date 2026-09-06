@@ -24,6 +24,7 @@ const ledger = async (db: DatabaseService) =>
 const expectedLedger = Array.from({ length: 16 }, (_, i) => i + 1);
 
 async function fixture(engine: "pglite" | "postgres", version = 16) {
+  if (engine === "postgres") await harness.ensureDisposableClusterRoles();
   const directory = engine === "pglite" ? mkdtempSync(join(tmpdir(), "barrels-v16-test-")) : undefined;
   const created = engine === "postgres" ? await harness.createDatabase("bh103_v16_schema") : undefined;
   const config = created ? { DATA_STORE: "postgres", DATABASE_URL: created.connectionString }

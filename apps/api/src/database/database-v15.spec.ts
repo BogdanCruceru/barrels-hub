@@ -233,10 +233,7 @@ for (const engine of ["pglite", "postgres"] as const) {
 
         it("enables RLS, removes inherited default PUBLIC/anon/authenticated table and column grants, with no policies", async () => {
           const db = await start(14);
-          // Roles exist only in our local disposable PostgreSQL container.
-          await db.query(
-            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN CREATE ROLE anon NOLOGIN; END IF; IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN CREATE ROLE authenticated NOLOGIN; END IF; END $$",
-          );
+          await scopePostgresHarness.ensureDisposableClusterRoles();
           await db.query(
             "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO PUBLIC, anon, authenticated",
           );

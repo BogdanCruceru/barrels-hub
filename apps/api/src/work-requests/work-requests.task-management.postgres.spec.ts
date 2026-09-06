@@ -127,6 +127,18 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
       title: "Task test",
       updatedAt: createdAt,
     };
+    for (const actor of [manager, {
+      userId: task.assigneeId, displayName: task.assigneeName, roles: ["TECHNICAL"],
+      locationIds: [locationId],
+    }, {
+      userId: request.reporterId, displayName: "Reporter sintetic", roles: ["STAFF"],
+      locationIds: [locationId],
+    }]) {
+      await database.query(`INSERT INTO users
+        (id, display_name, employee_code, secret_hash, roles, location_ids, active, created_at, updated_at)
+        VALUES ($1::uuid, $2, $1::text, 'test-hash', $3::jsonb, $4::jsonb, true, $5, $5)`,
+        [actor.userId, actor.displayName, JSON.stringify(actor.roles), JSON.stringify(actor.locationIds), createdAt]);
+    }
     await repository.save(request, randomUUID());
     const saved = await repository.saveTask(task);
     return { divisionId, labels, manager, request, task: saved };
@@ -313,17 +325,20 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
       ]) {
         expect(rows[0]).not.toHaveProperty(field);
       }
-      // Existing assignee visibility still works without granting broader catalog access.
+      // Persisted access, not stale principal locationIds, controls assignee visibility.
       expect(
         (
           await service.listTasks({
             ...visible.manager,
             userId: visible.task.assigneeId,
-            roles: ["STAFF"],
+            roles: ["TECHNICAL"],
             locationIds: [],
           })
         ).map((task) => task.id),
       ).toEqual([visible.task.id]);
+      await database.query("UPDATE users SET location_ids = '[]'::jsonb WHERE id = $1", [visible.task.assigneeId]);
+      expect(await service.listTasks({ ...visible.manager, userId: visible.task.assigneeId,
+        roles: ["TECHNICAL"], locationIds: [visible.task.locationId] })).toEqual([]);
     });
 
     it("refreshes display after changing the canonical Division without touching updatedAt", async () => {

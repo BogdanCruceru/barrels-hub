@@ -4,6 +4,8 @@ import { Pool } from "pg";
 const POSTGRES_IDENTIFIER_MAX_BYTES = 63;
 const GENERATED_DATABASE_SEPARATOR = "_test_";
 const GENERATED_DATABASE_RANDOM_HEX_LENGTH = 32;
+const GENERATED_DATABASE_PREFIX_MAX_BYTES = POSTGRES_IDENTIFIER_MAX_BYTES
+  - GENERATED_DATABASE_SEPARATOR.length - GENERATED_DATABASE_RANDOM_HEX_LENGTH;
 
 export type PostgresTestTargetReason =
   | "allowed_local"
@@ -101,7 +103,8 @@ export class PostgresTestHarness {
     prefixRoot: string;
     sourceConnectionString: string | undefined;
   }) {
-    if (!/^bh103_[a-z0-9_]+$/u.test(options.prefixRoot)) {
+    if (!/^bh103_[a-z0-9_]+$/u.test(options.prefixRoot)
+      || Buffer.byteLength(options.prefixRoot, "utf8") > GENERATED_DATABASE_PREFIX_MAX_BYTES - 2) {
       throw new Error("postgres_test_prefix_invalid");
     }
     this.#allowRemote = options.allowRemote;
@@ -112,7 +115,9 @@ export class PostgresTestHarness {
 
   createDatabaseName(prefix: string, sourceName: string): string {
     this.#assertPrefix(prefix);
-    const databaseName = `${prefix}${GENERATED_DATABASE_SEPARATOR}${randomUUID().replaceAll("-", "")}`;
+    // Prefixes are ASCII-only; truncate the descriptive part, never the UUID entropy.
+    const boundedPrefix = prefix.slice(0, GENERATED_DATABASE_PREFIX_MAX_BYTES);
+    const databaseName = `${boundedPrefix}${GENERATED_DATABASE_SEPARATOR}${randomUUID().replaceAll("-", "")}`;
     if (
       databaseName === sourceName ||
       Buffer.byteLength(databaseName, "utf8") > POSTGRES_IDENTIFIER_MAX_BYTES ||
@@ -169,16 +174,58 @@ export class PostgresTestHarness {
   }
 
   #assertPrefix(prefix: string): void {
-    const generatedNameBytes = Buffer.byteLength(
-      `${prefix}${GENERATED_DATABASE_SEPARATOR}${"0".repeat(GENERATED_DATABASE_RANDOM_HEX_LENGTH)}`,
-      "utf8",
-    );
     if (
       !prefix.startsWith(`${this.#prefixRoot}_`) ||
-      !/^bh103_[a-z0-9_]+$/u.test(prefix) ||
-      generatedNameBytes > POSTGRES_IDENTIFIER_MAX_BYTES
+      prefix.length <= this.#prefixRoot.length + 1 ||
+      !/^bh103_[a-z0-9_]+$/u.test(prefix)
     ) {
       throw new Error("postgres_test_prefix_invalid");
+    }
+  }
+
+  async ensureDisposableClusterRoles(): Promise<void> {
+    const connectionString = this.#requireConnectionString();
+    if (classifyPostgresTestTarget(connectionString, false).reason !== "allowed_local") {
+      throw new Error("postgres_test_disposable_cluster_required");
+    }
+    // Advisory locks are database-local, but roles are cluster-wide. Every caller
+    // must use the same maintenance DB, regardless of its supplied test root DB.
+    // postgres exists in our disposable PostgreSQL containers. If it is absent
+    // or inaccessible, fail; never fall back to a per-root lock namespace.
+    const pool = new Pool({ connectionString: databaseUrl(connectionString, "postgres") });
+    try {
+      const client = await pool.connect();
+      try {
+        // Roles are cluster-wide. A test-named child DB alone is NOT sufficient.
+        // Start the dedicated container with: postgres -c bh103.disposable_cluster=on
+        const marker = await client.query<{ disposable: string | null }>(
+          "SELECT current_setting('bh103.disposable_cluster', true) AS disposable",
+        );
+        if (marker.rows[0]?.disposable !== "on") {
+          throw new Error("postgres_test_disposable_cluster_required");
+        }
+        await client.query("BEGIN");
+        try {
+          // This lock and CREATE ROLE both run in the canonical postgres DB.
+          await client.query("SELECT pg_advisory_xact_lock(103, 1600)");
+          await client.query(`DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+              CREATE ROLE anon NOLOGIN;
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+              CREATE ROLE authenticated NOLOGIN;
+            END IF;
+          END $$`);
+          await client.query("COMMIT");
+        } catch (error) {
+          await client.query("ROLLBACK");
+          throw error;
+        }
+      } finally {
+        client.release();
+      }
+    } finally {
+      await pool.end();
     }
   }
 

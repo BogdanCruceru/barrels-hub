@@ -2,8 +2,8 @@ import { randomUUID } from "node:crypto";
 import type { AuthPrincipal, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { HttpException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
@@ -14,30 +14,12 @@ import { AttachmentsRepository, type AttachmentTarget } from "./attachments.repo
 import { AttachmentsService } from "./attachments.service";
 import { FakeObjectStorageAdapter } from "./fake-object-storage.adapter";
 
-const postgresAdminUrl = process.env.BH103_V9_POSTGRES_URL;
+const harness = new PostgresTestHarness({ allowRemote: false, prefixRoot: "bh103_attachv9",
+  sourceConnectionString: process.env.BH103_V9_POSTGRES_URL });
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const otherLocationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02";
 const firstBlockedAt = "2026-08-23T10:00:00.000Z";
 const secondBlockedAt = "2026-08-23T11:00:00.000Z";
-
-function databaseUrl(databaseName: string): string {
-  if (!postgresAdminUrl) throw new Error("BH103_V9_POSTGRES_URL is required.");
-  const url = new URL(postgresAdminUrl);
-  url.pathname = `/${databaseName}`;
-  return url.toString();
-}
-
-async function createDatabaseUrl(): Promise<string> {
-  if (!postgresAdminUrl) throw new Error("BH103_V9_POSTGRES_URL is required.");
-  const databaseName = `bh103_v9_backend_${randomUUID().replaceAll("-", "")}`;
-  const admin = new Pool({ connectionString: postgresAdminUrl });
-  try {
-    await admin.query(`CREATE DATABASE "${databaseName}"`);
-  } finally {
-    await admin.end();
-  }
-  return databaseUrl(databaseName);
-}
 
 function httpCode(error: unknown): number | undefined {
   return error instanceof HttpException ? error.getStatus() : undefined;
@@ -62,7 +44,8 @@ async function expectPending(promise: Promise<unknown>): Promise<void> {
   expect(state).toBe("pending");
 }
 
-describe.skipIf(!postgresAdminUrl)("Attachments v9 PostgreSQL backend", () => {
+describe.skipIf(!harness.target.allowed)("Attachments v9 PostgreSQL backend", () => {
+  let created: CreatedPostgresTestDatabase;
   let assignee: AuthPrincipal;
   let assigneeId: string;
   let database: DatabaseService;
@@ -148,14 +131,15 @@ describe.skipIf(!postgresAdminUrl)("Attachments v9 PostgreSQL backend", () => {
   };
 
   beforeAll(async () => {
+    created = await harness.createDatabase("bh103_attachv9_backend");
     database = new DatabaseService(
-      new ConfigService({ DATABASE_URL: await createDatabaseUrl(), DATA_STORE: "postgres" }),
+      new ConfigService({ DATABASE_URL: created.connectionString, DATA_STORE: "postgres" }),
     );
     await database.onModuleInit();
     const ledger = await database.query<{ version: number }>(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    expect(ledger.rows.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(ledger.rows.map((row) => row.version)).toEqual(Array.from({ length: 16 }, (_, index) => index + 1));
 
     reporterId = randomUUID();
     assigneeId = randomUUID();
@@ -246,8 +230,8 @@ describe.skipIf(!postgresAdminUrl)("Attachments v9 PostgreSQL backend", () => {
   }, 60_000);
 
   afterAll(async () => {
-    await database?.onApplicationShutdown();
-  });
+    if (created) await harness.closeAndDrop(created, [database]);
+  }, 60_000);
 
   it("fences blockage evidence idempotency to the authoritative task episode", async () => {
     const input = {
