@@ -53,6 +53,12 @@ function safeError(error: unknown): string {
 }
 
 type Props = { task: TaskDto; token: string; principal: AuthPrincipal };
+type DecisionMode = "APPROVE" | "REJECT";
+type OpenForm = "create" | { approvalKey: string; mode: DecisionMode } | null;
+
+function approvalKey(approval: LinkedApprovalDto): string {
+  return `${approval.id}:${approval.locationId}:${approval.fulfillmentDivision?.id ?? "none"}`;
+}
 
 // Keyed boundary discards all forms, pending callbacks and lists when the actor or Task changes.
 export function TaskApprovalsPanel(props: Props) {
@@ -65,7 +71,9 @@ function ApprovalPanel({ task, token, principal }: Props) {
   const [approvals, setApprovals] = useState<LinkedApprovalDto[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [creating, setCreating] = useState(false);
+  const [openForm, setOpenForm] = useState<OpenForm>(null);
+  const [formPending, setFormPending] = useState(false);
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const alive = useRef(true);
   const sequence = useRef(0);
   useEffect(() => {
@@ -99,7 +107,8 @@ function ApprovalPanel({ task, token, principal }: Props) {
   function saved(dto: LinkedApprovalDto) {
     if (!alive.current) return;
     setApprovals((rows) => [...rows.filter((row) => row.id !== dto.id), dto]);
-    setCreating(false);
+    setOpenForm(null);
+    setFormPending(false);
     void load(true);
   }
   const manager = principal.roles.some(
@@ -111,29 +120,51 @@ function ApprovalPanel({ task, token, principal }: Props) {
     ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
   return (
     <section className="task-approvals" aria-label="Aprobări">
-      <h3>Aprobări</h3>
+      <div className="approval-heading">
+        <h3>Aprobări</h3>
+        <button
+          type="button"
+          className="secondary compact approval-refresh"
+          disabled={loading}
+          onClick={() => void load()}
+        >
+          Reîncarcă aprobările
+        </button>
+      </div>
+      {approvals.length > 0 && (
+        <p className="approval-summary">
+          {approvals.filter((a) => ["SUBMITTED", "IN_REVIEW"].includes(a.status)).length} în
+          așteptare
+          {" · "}
+          {approvals.filter((a) => a.blocksCompletion && !approvalSatisfied(a)).length} blocante
+        </p>
+      )}
       {loading && <p role="status">Se încarcă aprobările…</p>}
       {error && <p role="alert">{error}</p>}
-      <button
-        type="button"
-        className="secondary compact"
-        disabled={loading}
-        onClick={() => void load()}
-      >
-        Reîncarcă aprobările
-      </button>
       {!loading && !error && approvals.length === 0 && <p>Nu există aprobări pentru acest task.</p>}
       {approvals.some((a) => a.blocksCompletion && !approvalSatisfied(a)) && (
         <p role="alert">{approvalGateWarning}</p>
       )}
       {approvals.map((approval) => (
-        <article className="approval-card" key={approval.id}>
-          <h4>
-            {approval.code} — {approval.title}
-          </h4>
-          <p>Status: {approval.status}</p>
-          <p>{approvalProgress(approval)}</p>
-          <p>
+        <article
+          className="approval-card"
+          key={approval.id}
+          aria-label={`${approval.code} — ${approval.title}`}
+        >
+          <div className="approval-heading">
+            <h4>
+              {approval.code} — {approval.title}
+            </h4>
+            <span className={`approval-status approval-status-${approval.status.toLowerCase()}`}>
+              <span className="sr-only">Status: {approval.status}. </span>
+              {approval.status === "APPROVED"
+                ? "Aprobată"
+                : approval.status === "REJECTED"
+                  ? "Respinsă"
+                  : "În așteptare"}
+            </span>
+          </div>
+          <p className="approval-meta">
             Solicitat de: {approval.reporter.displayName} ·{" "}
             {new Date(approval.createdAt).toLocaleString("ro-RO")}
           </p>
@@ -143,50 +174,118 @@ function ApprovalPanel({ task, token, principal }: Props) {
               ? "Executive"
               : `Divizie: ${approval.approvalDivision?.code} — ${approval.approvalDivision?.name}`}
           </p>
-          <p>{approval.description}</p>
-          <p>Ce trebuie aprobat: {approval.requestedDecision}</p>
-          <p>Necesară pentru finalizarea taskului: {approval.blocksCompletion ? "DA" : "NU"}</p>
           {approval.fulfillmentDivision && (
             <p>
-              Divizie de executare: {approval.fulfillmentDivision.code} —{" "}
+              Acțiune după aprobare: {approval.fulfillmentDivision.code} —{" "}
               {approval.fulfillmentDivision.name}
             </p>
           )}
-          {approval.decidedById && (
-            <p>
-              Decizie de: {approval.decidedById}
-              {approval.decidedAt && ` · ${new Date(approval.decidedAt).toLocaleString("ro-RO")}`}
-            </p>
+          <p className="approval-progress">
+            {approval.blocksCompletion ? "Necesară pentru finalizare" : "Opțională"}
+            {" · "}
+            {approvalProgress(approval)}
+          </p>
+          <div className="approval-buttons">
+            <button
+              type="button"
+              className="secondary compact"
+              aria-expanded={expanded.has(approval.id)}
+              aria-controls={`approval-details-${approval.id}`}
+              onClick={() =>
+                setExpanded((current) => {
+                  const next = new Set(current);
+                  if (next.has(approval.id)) next.delete(approval.id);
+                  else next.add(approval.id);
+                  return next;
+                })
+              }
+            >
+              Detalii
+            </button>
+            {manager &&
+              ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
+              !(
+                typeof openForm === "object" && openForm?.approvalKey === approvalKey(approval)
+              ) && (
+                <>
+                  <button
+                    type="button"
+                    className="primary compact"
+                    disabled={formPending}
+                    onClick={() =>
+                      setOpenForm({ approvalKey: approvalKey(approval), mode: "APPROVE" })
+                    }
+                  >
+                    Aprobă
+                  </button>
+                  <button
+                    type="button"
+                    className="danger compact"
+                    disabled={formPending}
+                    onClick={() =>
+                      setOpenForm({ approvalKey: approvalKey(approval), mode: "REJECT" })
+                    }
+                  >
+                    Respinge
+                  </button>
+                </>
+              )}
+          </div>
+          {expanded.has(approval.id) && (
+            <div className="approval-details" id={`approval-details-${approval.id}`}>
+              <p>{approval.description}</p>
+              <p>Ce trebuie aprobat: {approval.requestedDecision}</p>
+              {approval.decidedById && (
+                <p>
+                  Decizie de: {approval.decidedById}
+                  {approval.decidedAt &&
+                    ` · ${new Date(approval.decidedAt).toLocaleString("ro-RO")}`}
+                </p>
+              )}
+              {approval.decisionReason && <p>Motiv: {approval.decisionReason}</p>}
+              {approval.fulfillmentTask && (
+                <p>
+                  Task de executare: {approval.fulfillmentTask.code} ·{" "}
+                  {approval.fulfillmentTask.status}
+                  {approval.fulfillmentTask.managerDecision &&
+                    ` · ${approval.fulfillmentTask.managerDecision}`}
+                </p>
+              )}
+            </div>
           )}
-          {approval.decisionReason && <p>Motiv: {approval.decisionReason}</p>}
-          {approval.fulfillmentTask && (
-            <p>
-              Task de executare: {approval.fulfillmentTask.code} · {approval.fulfillmentTask.status}
-              {approval.fulfillmentTask.managerDecision &&
-                ` · ${approval.fulfillmentTask.managerDecision}`}
-            </p>
-          )}
-          {manager && ["SUBMITTED", "IN_REVIEW"].includes(approval.status) && (
-            <DecisionForm
-              key={`${approval.id}:${approval.locationId}:${approval.fulfillmentDivision?.id ?? "none"}`}
-              approval={approval}
-              token={token}
-              onSaved={saved}
-            />
-          )}
+          {manager &&
+            ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
+            typeof openForm === "object" &&
+            openForm?.approvalKey === approvalKey(approval) && (
+              <DecisionForm
+                key={`${approvalKey(approval)}:${openForm.mode}`}
+                approval={approval}
+                token={token}
+                mode={openForm.mode}
+                onSaved={saved}
+                onCancel={() => setOpenForm(null)}
+                onPendingChange={setFormPending}
+              />
+            )}
         </article>
       ))}
-      {canRequest && !creating && (
-        <button type="button" onClick={() => setCreating(true)}>
+      {canRequest && openForm !== "create" && (
+        <button
+          type="button"
+          className="primary compact"
+          disabled={formPending}
+          onClick={() => setOpenForm("create")}
+        >
           Solicită aprobare
         </button>
       )}
-      {canRequest && creating && (
+      {canRequest && openForm === "create" && (
         <CreateForm
           taskId={task.id}
           token={token}
           onSaved={saved}
-          onCancel={() => setCreating(false)}
+          onCancel={() => setOpenForm(null)}
+          onPendingChange={setFormPending}
         />
       )}
     </section>
@@ -198,11 +297,13 @@ function CreateForm({
   token,
   onSaved,
   onCancel,
+  onPendingChange,
 }: {
   taskId: string;
   token: string;
   onSaved(dto: LinkedApprovalDto): void;
   onCancel(): void;
+  onPendingChange(pending: boolean): void;
 }) {
   const [options, setOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
   const [loading, setLoading] = useState(true);
@@ -224,8 +325,9 @@ function CreateForm({
     alive.current = true;
     return () => {
       alive.current = false;
+      onPendingChange(false);
     };
-  }, []);
+  }, [onPendingChange]);
   useEffect(() => {
     let current = true;
     setLoading(true);
@@ -257,6 +359,7 @@ function CreateForm({
     if (!valid || busy.current) return;
     busy.current = true;
     setPending(true);
+    onPendingChange(true);
     setError("");
     const input: CreateLinkedApprovalInput = {
       title: title.trim(),
@@ -277,7 +380,10 @@ function CreateForm({
       if (alive.current) setError(safeError(caught));
     } finally {
       busy.current = false;
-      if (alive.current) setPending(false);
+      if (alive.current) {
+        setPending(false);
+        onPendingChange(false);
+      }
     }
   }
   return (
@@ -293,7 +399,11 @@ function CreateForm({
       {optionsError && (
         <>
           <p role="alert">{optionsError}</p>
-          <button type="button" onClick={() => setRetry((v) => v + 1)}>
+          <button
+            type="button"
+            className="secondary compact"
+            onClick={() => setRetry((v) => v + 1)}
+          >
             Reîncarcă diviziile
           </button>
         </>
@@ -375,10 +485,10 @@ function CreateForm({
           Necesară pentru finalizarea taskului
         </label>
         <div className="approval-buttons">
-          <button type="submit" disabled={!valid || pending}>
+          <button type="submit" className="primary compact" disabled={!valid || pending}>
             {pending ? "Se trimite…" : "Trimite aprobarea"}
           </button>
-          <button type="button" className="secondary" onClick={onCancel}>
+          <button type="button" className="secondary compact" onClick={onCancel}>
             Anulează
           </button>
         </div>
@@ -391,13 +501,18 @@ function CreateForm({
 function DecisionForm({
   approval,
   token,
+  mode,
   onSaved,
+  onCancel,
+  onPendingChange,
 }: {
   approval: LinkedApprovalDto;
   token: string;
+  mode: DecisionMode;
   onSaved(dto: LinkedApprovalDto): void;
+  onCancel(): void;
+  onPendingChange(pending: boolean): void;
 }) {
-  const [mode, setMode] = useState<"APPROVE" | "REJECT" | null>(null);
   const [reason, setReason] = useState("");
   const [assignee, setAssignee] = useState("");
   const [date, setDate] = useState("");
@@ -415,8 +530,9 @@ function DecisionForm({
     alive.current = true;
     return () => {
       alive.current = false;
+      onPendingChange(false);
     };
-  }, []);
+  }, [onPendingChange]);
   const needsTask = mode === "APPROVE" && Boolean(approval.fulfillmentDivision);
   useEffect(() => {
     let current = true;
@@ -462,6 +578,7 @@ function DecisionForm({
     }
     busy.current = true;
     setPending(true);
+    onPendingChange(true);
     setError("");
     const input: LinkedApprovalDecisionInput = {
       decision: mode,
@@ -471,27 +588,18 @@ function DecisionForm({
     try {
       const dto = await decideTaskApproval(token, approval.sourceTaskId, approval.id, input);
       if (alive.current) {
-        setMode(null);
         onSaved(dto);
       }
     } catch (caught) {
       if (alive.current) setError(safeError(caught));
     } finally {
       busy.current = false;
-      if (alive.current) setPending(false);
+      if (alive.current) {
+        setPending(false);
+        onPendingChange(false);
+      }
     }
   }
-  if (!mode)
-    return (
-      <div className="approval-buttons">
-        <button type="button" onClick={() => setMode("APPROVE")}>
-          Aprobă
-        </button>
-        <button type="button" className="secondary" onClick={() => setMode("REJECT")}>
-          Respinge
-        </button>
-      </div>
-    );
   return (
     <form
       className="approval-form"
@@ -518,7 +626,11 @@ function DecisionForm({
             {loadError && (
               <>
                 <p role="alert">{loadError}</p>
-                <button type="button" onClick={() => setRetry((v) => v + 1)}>
+                <button
+                  type="button"
+                  className="secondary compact"
+                  onClick={() => setRetry((v) => v + 1)}
+                >
                   Reîncarcă executanții
                 </button>
               </>
@@ -526,58 +638,65 @@ function DecisionForm({
             {!loading && !loadError && users.length === 0 && (
               <p>Nu există executanți eligibili pentru această divizie.</p>
             )}
-            <label>
-              Executant
-              <select
-                value={assignee}
-                disabled={loading || Boolean(loadError)}
-                onChange={(e) => setAssignee(e.target.value)}
-                required
-              >
-                <option value="">Selectează executantul</option>
-                {users.map((u) => (
-                  <option key={u.userId} value={u.userId}>
-                    {u.displayName}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Data termenului
-              <input type="date" required value={date} onChange={(e) => setDate(e.target.value)} />
-            </label>
-            <label>
-              Ora
-              <select required value={hour} onChange={(e) => setHour(e.target.value)}>
-                <option value="">Selectează ora</option>
-                {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Minute
-              <select value={minute} onChange={(e) => setMinute(e.target.value)}>
-                {Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")).map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
+            <div className="approval-fulfillment-fields">
+              <label>
+                Executant
+                <select
+                  value={assignee}
+                  disabled={loading || Boolean(loadError)}
+                  onChange={(e) => setAssignee(e.target.value)}
+                  required
+                >
+                  <option value="">Selectează executantul</option>
+                  {users.map((u) => (
+                    <option key={u.userId} value={u.userId}>
+                      {u.displayName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Data termenului
+                <input
+                  type="date"
+                  required
+                  value={date}
+                  onChange={(e) => setDate(e.target.value)}
+                />
+              </label>
+              <label>
+                Ora
+                <select required value={hour} onChange={(e) => setHour(e.target.value)}>
+                  <option value="">Selectează ora</option>
+                  {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Minute
+                <select value={minute} onChange={(e) => setMinute(e.target.value)}>
+                  {Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")).map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
           </>
         )}
         <div className="approval-buttons">
-          <button type="submit" disabled={!valid || pending}>
-            {pending ? "Se salvează…" : "Confirmă decizia"}
-          </button>
           <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              setMode(null);
-              setReason("");
-              setError("");
-            }}
+            type="submit"
+            className={mode === "REJECT" ? "danger compact" : "primary compact"}
+            disabled={!valid || pending}
           >
+            {pending
+              ? "Se salvează…"
+              : mode === "REJECT"
+                ? "Confirmă respingerea"
+                : "Confirmă aprobarea"}
+          </button>
+          <button type="button" className="secondary compact" onClick={onCancel}>
             Anulează
           </button>
         </div>

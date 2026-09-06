@@ -2108,16 +2108,56 @@ textarea:focus {
   min-width: 0;
   margin-block: 16px;
   overflow-wrap: anywhere;
+  border-top: 1px solid #e4ddd2;
+  padding-top: 16px;
 }
 .approval-card, .approval-form fieldset {
   display: grid;
   gap: 10px;
   min-width: 0;
-  border: 1px solid #d5dce3;
-  border-radius: 10px;
-  padding: 12px;
+  border: 1px solid #ddd5c9;
+  border-radius: 14px;
+  padding: 14px;
   margin: 0;
 }
+.approval-card { background: #fffdf8; }
+.approval-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+.approval-heading h3, .approval-heading h4 { margin: 0; font-size: 1rem; }
+.approval-heading h4 { flex: 1 1 200px; }
+.approval-status {
+  border-radius: 999px;
+  padding: 5px 9px;
+  background: #fff0d6;
+  color: #7a3f00;
+  font-size: 0.76rem;
+  font-weight: 800;
+}
+.approval-status-approved { background: #e2eee8; color: #244536; }
+.approval-status-rejected { background: #fde7e3; color: #8a2419; }
+.approval-meta, .approval-summary { font-size: 0.8rem; }
+.approval-progress { font-size: 0.86rem; font-weight: 700; }
+.approval-details {
+  display: grid;
+  gap: 10px;
+  border-top: 1px solid #e4ddd2;
+  padding-top: 12px;
+}
+.approval-refresh.secondary {
+  border-color: transparent;
+  background: transparent;
+  font-size: 0.78rem;
+  padding: 8px 0;
+}
+.approval-form { width: 100%; }
+.approval-form fieldset { background: #f4f0e8; gap: 14px; }
+.approval-form legend { font-weight: 800; font-size: 0.9rem; padding: 0 6px; }
 .approval-form, .approval-form label { min-width: 0; }
 .approval-form label { display: grid; gap: 6px; }
 .approval-form input:not([type="checkbox"]), .approval-form select, .approval-form textarea {
@@ -2127,5 +2167,20 @@ textarea:focus {
   box-sizing: border-box;
 }
 .approval-form .approval-checkbox { display: flex; align-items: center; }
+.approval-checkbox input { width: 18px; height: 18px; flex: 0 0 auto; accent-color: #a05d20; }
+.approval-fulfillment-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+}
 .approval-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
-.approval-buttons button { white-space: normal; overflow-wrap: anywhere; }
+.approval-buttons button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.task-approvals button:disabled { opacity: 0.6; cursor: not-allowed; }
+@media (min-width: 720px) {
+  /* Use the existing 900px Task card width, without changing other pages. */
+  .approval-fulfillment-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .approval-form .approval-buttons > button { flex: 1 1 100%; }
+}
