@@ -16,6 +16,11 @@ const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN payload - '
   ELSE payload || jsonb_build_object('sourceTaskId', source_task_id, 'locationId', approval_location_id,
     'reporterId', reporter_id, 'id', id) END AS payload`;
 
+// Task lifecycle owns only Task progress for linked approvals. Decision metadata,
+// status and approval timestamps belong exclusively to the dedicated decision route.
+const sourceRequestSyncSet = `payload = CASE WHEN source_task_id IS NULL THEN $2::jsonb ELSE payload END,
+  updated_at = CASE WHEN source_task_id IS NULL THEN $3::timestamptz ELSE updated_at END`;
+
 const linkedApprovalProjection = `SELECT wr.payload, wr.id, wr.source_task_id, wr.approval_location_id,
   wr.approval_authority_type, wr.blocks_completion, wr.created_at,
   wr.approval_decided_by_id, wr.approval_decided_at, wr.approval_decision_reason, wr.supersedes_approval_id,
@@ -388,7 +393,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<WorkRequestDto>>(
         `UPDATE work_requests
-         SET payload = $2::jsonb, updated_at = $3
+         SET ${sourceRequestSyncSet}
          WHERE id = $1
          RETURNING payload`,
         [request.id, JSON.stringify(request), request.updatedAt],
@@ -397,6 +402,7 @@ export class WorkRequestsRepository {
       if (!saved) throw new Error(`Sesizarea ${request.id} nu exista in PostgreSQL.`);
       return saved;
     }
+    if (this.linkedApprovals.has(request.id)) return structuredClone(this.requests.get(request.id)!);
     this.requests.set(request.id, structuredClone(request));
     return structuredClone(request);
   }
@@ -484,10 +490,77 @@ export class WorkRequestsRepository {
 
   async listLinkedApprovals(taskId: string, transaction?: DatabaseTransaction): Promise<LinkedApprovalDto[]> {
     if (!this.database?.enabled) return [...this.linkedApprovals.values()]
-      .filter(a => a.sourceTaskId === taskId).map(a => structuredClone(a));
+      .filter(a => a.sourceTaskId === taskId).map(a => this.currentMemoryApproval(a));
     const result = await (transaction ?? this.database).query<LinkedApprovalRow>(
       `${linkedApprovalProjection} WHERE wr.source_task_id=$1 ORDER BY wr.created_at,wr.id`, [taskId]);
     return result.rows.map(linkedApprovalFromRow);
+  }
+
+  private currentMemoryApproval(approval: LinkedApprovalDto): LinkedApprovalDto {
+    const task = approval.fulfillmentTask && this.tasks.get(approval.fulfillmentTask.id);
+    return structuredClone({ ...approval, fulfillmentTask: task
+      ? { id: task.id, code: task.code, status: task.status, managerDecision: task.managerDecision ?? null }
+      : null });
+  }
+
+  async lockLinkedApproval(taskId: string, approvalId: string, transaction?: DatabaseTransaction): Promise<LinkedApprovalDto | undefined> {
+    if (this.database?.enabled) {
+      if (!transaction) throw new Error("Linked decision requires parent transaction");
+      const row = await transaction.query(`SELECT id FROM work_requests
+        WHERE id=$1 AND source_task_id=$2 AND payload->>'kind'='APPROVAL_REQUEST' FOR UPDATE`, [approvalId, taskId]);
+      if (!row.rows.length) return undefined;
+      return (await this.listLinkedApprovals(taskId, transaction)).find(a => a.id === approvalId);
+    }
+    const approval = this.linkedApprovals.get(approvalId);
+    return approval?.sourceTaskId === taskId && this.requests.get(approvalId)?.kind === "APPROVAL_REQUEST"
+      ? this.currentMemoryApproval(approval) : undefined;
+  }
+
+  async commitLinkedDecision(
+    approval: LinkedApprovalDto,
+    fulfillment: TaskDto | undefined,
+    audit: (transaction?: DatabaseTransaction) => Promise<void>,
+    transaction?: DatabaseTransaction,
+  ): Promise<LinkedApprovalDto> {
+    if (this.database?.enabled) {
+      if (!transaction) throw new Error("Linked decision requires parent transaction");
+      const patch = { status: approval.status, updatedAt: approval.decidedAt,
+        ...(fulfillment ? { assignedTaskId: fulfillment.id } : {}) };
+      const update = await transaction.query(`UPDATE work_requests
+        SET payload=payload || $3::jsonb, updated_at=$4,
+          approval_decided_by_id=$5, approval_decided_at=$4, approval_decision_reason=$6
+        WHERE id=$1 AND source_task_id=$2 AND payload->>'kind'='APPROVAL_REQUEST'
+          AND payload->>'status' IN ('SUBMITTED','IN_REVIEW') RETURNING id`,
+      [approval.id, approval.sourceTaskId, JSON.stringify(patch), approval.decidedAt, approval.decidedById, approval.decisionReason]);
+      if (update.rows.length !== 1) throw linkedApprovalConflict("linked_approval_already_decided");
+      if (fulfillment) {
+        const inserted = await transaction.query(`INSERT INTO tasks
+          (id,source_request_id,fulfillment_approval_id,assignee_id,location_id,responsible_division_id,
+            due_at,blocked_review_at,payload,created_at,updated_at)
+          VALUES ($1,$2,$2,$3,$4,$5,$6,NULL,$7::jsonb,$8,$8)
+          ON CONFLICT DO NOTHING RETURNING id`,
+        [fulfillment.id, approval.id, fulfillment.assigneeId, approval.locationId, approval.fulfillmentDivision!.id,
+          fulfillment.dueAt, JSON.stringify(taskPayload(fulfillment)), fulfillment.createdAt]);
+        if (inserted.rows.length !== 1) throw linkedApprovalConflict("linked_approval_fulfillment_conflict");
+      }
+      await audit(transaction);
+      return (await this.listLinkedApprovals(approval.sourceTaskId, transaction)).find(a => a.id === approval.id)!;
+    }
+    const current = this.linkedApprovals.get(approval.id);
+    const request = this.requests.get(approval.id);
+    if (!current || !request || !["SUBMITTED", "IN_REVIEW"].includes(current.status) || current.fulfillmentTask) {
+      throw linkedApprovalConflict("linked_approval_already_decided");
+    }
+    // Parent memory mutex held by caller. Prepare everything before the atomic audit batch.
+    const next = structuredClone(approval);
+    const nextRequest = structuredClone({ ...request, status: approval.status, updatedAt: approval.decidedAt!,
+      ...(fulfillment ? { assignedTaskId: fulfillment.id } : {}) });
+    const nextTask = fulfillment ? structuredClone(fulfillment) : undefined;
+    await audit();
+    this.requests.set(approval.id, nextRequest);
+    if (nextTask) this.tasks.set(nextTask.id, nextTask);
+    this.linkedApprovals.set(approval.id, next);
+    return this.currentMemoryApproval(next);
   }
 
   async linkedApprovalRetry(actorId: string, key: string, taskId: string, input: CreateLinkedApprovalInput,
@@ -550,7 +623,7 @@ export class WorkRequestsRepository {
                AND ft.payload->>'status'='RESOLVED' AND ft.payload->>'managerDecision'='CLOSED')))
         LIMIT 1`, [taskId]);
       if (blocked.rows.length) throw linkedApprovalConflict("task_approval_gate_blocked");
-    } else if ([...this.linkedApprovals.values()].some(a => a.sourceTaskId === taskId && !linkedApprovalSatisfied(a))) {
+    } else if ([...this.linkedApprovals.values()].some(a => a.sourceTaskId === taskId && !linkedApprovalSatisfied(this.currentMemoryApproval(a)))) {
       throw linkedApprovalConflict("task_approval_gate_blocked");
     }
   }
@@ -840,7 +913,7 @@ export class WorkRequestsRepository {
         if (!taskUpdate.rows[0]) throw new TaskVerificationConflictError();
         const updatedRequest: WorkRequestDto = { ...request, status: "WAITING", updatedAt: blockedAt };
         const requestUpdate = await transaction.query(
-          `UPDATE work_requests SET payload = $2::jsonb, updated_at = $3
+          `UPDATE work_requests SET ${sourceRequestSyncSet}
            WHERE id = $1 AND updated_at = $4 RETURNING id`,
           [request.id, JSON.stringify(updatedRequest), blockedAt, request.updatedAt],
         );
@@ -886,7 +959,9 @@ export class WorkRequestsRepository {
     ).toISOString();
     const result = await persist(current, request, blockedAt);
     this.tasks.set(result.task.id, structuredClone(result.task));
-    this.requests.set(request.id, { ...structuredClone(request), status: "WAITING", updatedAt: blockedAt });
+    if (!this.linkedApprovals.has(request.id)) {
+      this.requests.set(request.id, { ...structuredClone(request), status: "WAITING", updatedAt: blockedAt });
+    }
     this.managerNotifications.set(result.notification.id, structuredClone(result.notification));
     return structuredClone(result);
   }
@@ -1067,7 +1142,7 @@ export class WorkRequestsRepository {
 
         const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
           `UPDATE work_requests
-           SET payload = $2::jsonb, updated_at = $3
+           SET ${sourceRequestSyncSet}
            WHERE id = $1 AND updated_at = $4
            RETURNING payload`,
           [
@@ -1136,7 +1211,7 @@ export class WorkRequestsRepository {
       throw new TaskResumeConflictError();
     }
     this.tasks.set(input.task.id, structuredClone(input.task));
-    this.requests.set(input.request.id, structuredClone(input.request));
+    if (!this.linkedApprovals.has(input.request.id)) this.requests.set(input.request.id, structuredClone(input.request));
     this.managerNotifications.set(input.notification.id, structuredClone(input.notification));
     return structuredClone(input.task);
   }
@@ -1236,11 +1311,11 @@ export class WorkRequestsRepository {
         let updatedRequest: WorkRequestDto | undefined;
         if (assigneeChanged) {
           const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
-            "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
+            `SELECT ${requestReadProjection} FROM work_requests WHERE id = $1 FOR UPDATE`,
             [current.sourceRequestId],
           );
           const request = requestResult.rows[0]?.payload;
-          if (request?.status !== "IN_PROGRESS" || request.assignedTaskId !== current.id) {
+          if (!request || (request.status !== "IN_PROGRESS" && !(request.sourceTaskId && request.status === "APPROVED")) || request.assignedTaskId !== current.id) {
             throw new TaskResumePlanConflictError();
           }
           const requestUpdatedAt = new Date(
@@ -1286,9 +1361,9 @@ export class WorkRequestsRepository {
         if (updatedRequest) {
           const requestUpdate = await transaction.query(
             `UPDATE work_requests
-             SET payload = $2::jsonb, updated_at = $3
+             SET ${sourceRequestSyncSet}
              WHERE id = $1
-               AND payload->>'status' = 'IN_PROGRESS'
+               AND (payload->>'status' = 'IN_PROGRESS' OR (source_task_id IS NOT NULL AND payload->>'status' = 'APPROVED'))
                AND payload->>'assignedTaskId' = $4
              RETURNING id`,
             [
@@ -1496,7 +1571,7 @@ export class WorkRequestsRepository {
     let updatedRequest: WorkRequestDto | undefined;
     if (assigneeChanged) {
       const request = this.requests.get(current.sourceRequestId);
-      if (request?.status !== "IN_PROGRESS" || request.assignedTaskId !== current.id) {
+      if (!request || (request.status !== "IN_PROGRESS" && !(request.sourceTaskId && request.status === "APPROVED")) || request.assignedTaskId !== current.id) {
         throw new TaskResumePlanConflictError();
       }
       updatedRequest = { ...request, status: "ASSIGNED", updatedAt: decidedAt };
@@ -1588,7 +1663,7 @@ export class WorkRequestsRepository {
             type: "task.resume_plan_confirmed",
           };
     if (assigneeChanged || dueAtChanged) this.tasks.set(current.id, structuredClone(resultingTask));
-    if (updatedRequest) this.requests.set(updatedRequest.id, structuredClone(updatedRequest));
+    if (updatedRequest && !this.linkedApprovals.has(updatedRequest.id)) this.requests.set(updatedRequest.id, structuredClone(updatedRequest));
     this.managerNotifications.set(notification.id, structuredClone(updatedNotification));
     return {
       auditEvent,
@@ -1686,7 +1761,7 @@ export class WorkRequestsRepository {
 
         const requestUpdate = await transaction.query(
           `UPDATE work_requests
-           SET payload = $2::jsonb, updated_at = $3
+           SET ${sourceRequestSyncSet}
            WHERE id = $1
            RETURNING id`,
           [updatedRequest.id, JSON.stringify(updatedRequest), updatedRequest.updatedAt],
@@ -1833,7 +1908,7 @@ export class WorkRequestsRepository {
         );
         if (!update.rows[0]) throw new TaskAdminClosureConflictError();
         const requestUpdate = await transaction.query(
-          `UPDATE work_requests SET payload = $2::jsonb, updated_at = $3
+          `UPDATE work_requests SET ${sourceRequestSyncSet}
            WHERE id = $1 AND updated_at = $4 RETURNING id`,
           [request.id, JSON.stringify(updatedRequest), closedAt, request.updatedAt],
         );
@@ -2061,10 +2136,12 @@ export class WorkRequestsRepository {
     return `BH-${new Date().getUTCFullYear()}-${String(value).padStart(4, "0")}`;
   }
 
-  async nextTaskCode(): Promise<string> {
+  async nextTaskCode(transaction?: DatabaseTransaction): Promise<string> {
     if (!this.database?.enabled) this.taskSequence += 1;
     const value = this.database?.enabled
-      ? await this.database.nextSequence("task_code_seq")
+      ? transaction
+        ? Number((await transaction.query<{value:string}>("SELECT nextval('task_code_seq') AS value")).rows[0]!.value)
+        : await this.database.nextSequence("task_code_seq")
       : this.taskSequence;
     return `BT-${new Date().getUTCFullYear()}-${String(value).padStart(4, "0")}`;
   }

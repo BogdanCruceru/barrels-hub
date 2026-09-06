@@ -23,7 +23,8 @@ export class TaskManagementScopeAuthorization {
     return this.assertExactScope(principal.userId, currentTask.locationId, currentTask.responsibleDivisionId, transaction);
   }
 
-  private async assertExactScope(
+  // Reused by linked approval decisions, whose authority Division is not the parent Task Division.
+  async assertExactScope(
     userId: string,
     locationId: string,
     divisionId: string,

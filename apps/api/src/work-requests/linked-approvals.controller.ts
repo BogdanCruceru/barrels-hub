@@ -1,5 +1,5 @@
 import type { AuthPrincipal, LinkedApprovalDto } from "@barrels/contracts";
-import { Body, Controller, Get, Headers, Param, Post, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { LinkedApprovalsService } from "./linked-approvals.service";
@@ -22,5 +22,16 @@ export class LinkedApprovalsController {
   @Get()
   list(@Param("taskId") taskId: string, @CurrentPrincipal() principal: AuthPrincipal): Promise<LinkedApprovalDto[]> {
     return this.approvals.list(taskId, principal);
+  }
+
+  @Post(":approvalId/decision")
+  @HttpCode(HttpStatus.OK)
+  decide(
+    @Param("taskId") taskId: string,
+    @Param("approvalId") approvalId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<LinkedApprovalDto> {
+    return this.approvals.decide(taskId, approvalId, input, principal);
   }
 }

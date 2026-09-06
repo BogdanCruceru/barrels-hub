@@ -609,6 +609,20 @@ export const createLinkedApprovalSchema = z.object({
   }
 });
 export type CreateLinkedApprovalInput = z.infer<typeof createLinkedApprovalSchema>;
+export const linkedApprovalDecisionSchema = z.object({
+  decision: z.enum(["APPROVE", "REJECT"]),
+  decisionReason: z.string().trim().min(1).max(2000).optional(),
+  fulfillmentAssigneeId: z.string().uuid().optional(),
+  fulfillmentDueAt: z.string().datetime({ offset: true }).optional(),
+}).strict().superRefine((value, context) => {
+  if (value.decision === "REJECT") {
+    if (!value.decisionReason) context.addIssue({ code: "custom", path: ["decisionReason"], message: "Motivul respingerii este obligatoriu." });
+    if (value.fulfillmentAssigneeId !== undefined || value.fulfillmentDueAt !== undefined) {
+      context.addIssue({ code: "custom", path: ["fulfillmentAssigneeId"], message: "Respingerea nu creează un task de executare." });
+    }
+  }
+});
+export type LinkedApprovalDecisionInput = z.infer<typeof linkedApprovalDecisionSchema>;
 export interface LinkedApprovalDto {
   id: string;
   code: string;
