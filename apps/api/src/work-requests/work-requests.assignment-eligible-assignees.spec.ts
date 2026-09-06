@@ -229,9 +229,15 @@ async function expectDomainConflict(operation: Promise<unknown>, code: string): 
 
 describe("reassignment exact eligibility in memory", () => {
   async function taskFor(current: Fixture, divisionId: string | null = diningDivisionId) {
-    const task = await createThroughPath(current, "direct-create", technicalUserId);
-    if (!task) throw new Error("Task fixture missing");
-    return current.repository.updateTask({ ...task, responsibleDivisionId: divisionId });
+    // Historical Task fixture: do not use new Request assignment to manufacture NULL/inactive history.
+    const time = new Date().toISOString();
+    const request = await current.repository.save({ id: randomUUID(), code: `BR-${randomUUID()}`,
+      title: "Synthetic historical source", description: "Local fixture", kind: "PROBLEM_REPORT", status: "ASSIGNED",
+      locationId, reporterId: executive.userId, createdAt: time, updatedAt: time }, randomUUID());
+    return current.repository.saveTask({ id: randomUUID(), code: `BT-${randomUUID()}`, title: request.title,
+      description: request.description, locationId, responsibleDivisionId: divisionId, assigneeId: technicalUserId,
+      assigneeName: "Synthetic", sourceRequestId: request.id, sourceRequestCode: request.code, status: "ASSIGNED",
+      dueAt, blockedReviewAt: null, createdAt: time, updatedAt: time });
   }
 
   async function snapshot(current: Fixture, taskId: string) {
@@ -483,14 +489,12 @@ describe("new Task division eligibility validation in memory", () => {
   });
 
   it.each(assignmentPaths)(
-    "preserves legacy assignment through %s when Division is omitted",
+    "rejects new assignment through %s when Division is omitted",
     async (path) => {
       const current = fixture();
       current.eligibility.seedMemoryMemberships([]);
-      await expect(createThroughPath(current, path, technicalUserId)).resolves.toMatchObject({
-        assigneeId: technicalUserId,
-        responsibleDivisionId: null,
-      });
+      await expect(createThroughPath(current, path, technicalUserId)).rejects.toBeInstanceOf(BadRequestException);
+      expect(await current.repository.listTasks()).toEqual([]);
     },
   );
 });

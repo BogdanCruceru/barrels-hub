@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { AuthPrincipal } from "@barrels/contracts";
-import { ConflictException } from "@nestjs/common";
+import { BadRequestException, ConflictException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { describe, expect, it } from "vitest";
 import { PostgresTestHarness } from "../../test/postgres-test-harness";
@@ -142,7 +142,7 @@ async function expectConflict(operation: Promise<unknown>, code: string): Promis
 describe.skipIf(!postgresTestHarness.target.allowed)(
   "new Task responsible Division PostgreSQL assignment",
   () => {
-    it("persists the selected relational ID and keeps the old nullable flow intact", async () => {
+    it("persists the selected relational ID and rejects new nullable assignment", async () => {
       const created = await postgresTestHarness.createDatabase("bh103_rd_assign_insert");
       let database: DatabaseService | undefined;
       try {
@@ -203,20 +203,12 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
         );
         expect(requestRow.rows[0]?.payload).not.toHaveProperty("responsibleDivisionId");
 
-        const legacyRequest = await current.service.create(
+        await expect(current.service.create(
           directInput(assignee.id),
           randomUUID(),
           manager.principal,
-        );
-        const legacyTask = await current.repository.findTaskById(
-          legacyRequest.assignedTaskId ?? "",
-        );
-        expect(legacyTask?.responsibleDivisionId).toBeNull();
-        const legacyRow = await database.query<{ responsible_division_id: string | null }>(
-          "SELECT responsible_division_id FROM tasks WHERE id = $1",
-          [legacyTask?.id],
-        );
-        expect(legacyRow.rows).toEqual([{ responsible_division_id: null }]);
+        )).rejects.toBeInstanceOf(BadRequestException);
+        expect(await current.repository.listTasks()).toHaveLength(1);
       } finally {
         await postgresTestHarness.closeAndDrop(created, [database]);
       }
@@ -228,7 +220,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
       try {
         database = postgresDatabase(created.connectionString);
         await database.onModuleInit();
-        const manager = await createUser(database, ["DIVISION_MANAGER"]);
+        const manager = await createUser(database, ["EXECUTIVE_MANAGER"]);
         const reporter = await createUser(database, ["STAFF"]);
         const assignee = await createUser(database, ["TECHNICAL"]);
         const crossLocation = await createDivision(database, otherLocationId);

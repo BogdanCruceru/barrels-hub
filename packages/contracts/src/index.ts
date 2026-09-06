@@ -921,6 +921,8 @@ export interface ManagerNotificationSummaryDto {
 }
 
 export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt"> {
+  /** Server-computed UI hint, never an authorization grant or accepted input. */
+  canManageIndependent?: boolean;
   /** Server projection of the v16 relation; never accepted by create input. */
   sourceTaskId?: string;
   administrativeClosureReason?: string;

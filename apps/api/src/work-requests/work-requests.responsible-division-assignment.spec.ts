@@ -341,12 +341,18 @@ describe("new Task responsible Division assignment", () => {
   );
 
   it.each(assignmentPaths)(
-    "preserves backward compatibility through %s when Division is omitted",
+    "rejects %s without an explicit Division and creates no Task",
     async (path) => {
       const current = fixture();
-      const task = await createThroughPath(current, path);
-
-      expect(task.responsibleDivisionId).toBeNull();
+      await expect(createThroughPath(current, path)).rejects.toMatchObject({
+        response: { error: "responsible_division_required" },
+      });
+      expect(await current.repository.listTasks()).toHaveLength(0);
+      for (const request of await current.repository.list()) {
+        expect(request.assignedTaskId).toBeUndefined();
+      }
+      expect((await current.audit.list()).filter(event => event.action === "task.assigned")).toHaveLength(0);
+      expect((await current.outbox.list()).filter(event => event.type === "task.assigned")).toHaveLength(0);
     },
   );
 

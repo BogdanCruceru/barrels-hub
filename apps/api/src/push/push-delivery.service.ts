@@ -567,15 +567,13 @@ export function revalidationFailure(
     ) {
       return "REQUEST_REVIEW_STATE_CHANGED";
     }
-    const authorized =
-      expected.kind === "REQUEST_DECISION"
-        ? request.reporterId === parsed.recipientUserId &&
-          authorization.canReadRequest(principal, request)
-        : expected.kind === "PROBLEM_ATTENTION"
-          ? authorization.canApproveAssignment(principal, request.locationId)
-          : expected.kind === "REQUEST_REVIEW" &&
-            (request.sourceTaskId ? context.linkedAuthorityAllowed === true :
-              authorization.canReviewRequest(principal, request.locationId));
+    const authorized = !request.sourceTaskId
+      ? context.independentAuthorityAllowed === true && principal.locationIds.includes(request.locationId) &&
+        (expected.kind === "REQUEST_DECISION" ? request.reporterId === parsed.recipientUserId :
+          principal.roles.some(role => role === "EXECUTIVE_MANAGER" || role === "LOCATION_MANAGER"))
+      : expected.kind === "REQUEST_DECISION"
+        ? request.reporterId === parsed.recipientUserId && principal.locationIds.includes(request.locationId)
+        : expected.kind === "REQUEST_REVIEW" && context.linkedAuthorityAllowed === true;
     return authorized ? null : "REQUEST_REVIEW_STATE_CHANGED";
   }
 
@@ -795,7 +793,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       this.config.batchSize,
     );
     for (const source of sources) {
-      if (source.type === "request.created" || source.type === "request.review_decided") {
+      if (source.type === "request.created" || source.type === "request.review_decided" || source.type === "request.fulfillment_completed") {
         const request = await this.repository.findRequest(source.aggregateId);
         const expected = expectedState(source);
         if (request && expected && requestMatchesExpectedState(request.request, expected)) {

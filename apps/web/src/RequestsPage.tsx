@@ -16,8 +16,8 @@ import {
   assignRequest,
   decideAssignment,
   decideRequestReview,
-  listAssignmentDivisionOptions,
-  listAssignmentEligibleAssignees,
+  listRequestAssignmentDivisionOptions as listAssignmentDivisionOptions,
+  listRequestAssignmentEligibleAssignees as listAssignmentEligibleAssignees,
   listInbox,
   listManagerNotifications,
   listRequests,
@@ -32,6 +32,7 @@ import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
 import { canUploadReportForRequest } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
+import { watchRequestAccess } from "./request-access-refresh";
 import { LinkedApprovalInboxActions } from "./TaskApprovalsPanel";
 
 const kindLabels: Record<WorkRequestKind, string> = {
@@ -133,19 +134,12 @@ function requestStatusTone(status: WorkRequestStatus): RequestStatusTone {
   return "neutral";
 }
 
-const reviewManagerRoles = new Set([
-  "EXECUTIVE_MANAGER",
-  "DIVISION_MANAGER",
-  "LOCATION_MANAGER",
-  "DEPARTMENT_MANAGER",
-]);
-
 function canDecideReview(principal: AuthPrincipal, item: WorkRequestDto): boolean {
   return (
     item.status === "IN_REVIEW" &&
     (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION") &&
     principal.locationIds.includes(item.locationId) &&
-    principal.roles.some((role) => reviewManagerRoles.has(role))
+    item.canManageIndependent === true
   );
 }
 
@@ -1000,6 +994,16 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   );
   const focusedRequestId = searchParams.get("requestId");
   const focusedTaskId = searchParams.get("taskId");
+  const currentSearch = useRef(searchParams);
+  currentSearch.current = searchParams;
+  const replaceSearch = useRef(setSearchParams);
+  replaceSearch.current = setSearchParams;
+  // Object identity is a selection-context generation, not a polling counter.
+  const requestSelection = useRef({ focusedRequestId, expandedRequestId });
+  if (requestSelection.current.focusedRequestId !== focusedRequestId ||
+      requestSelection.current.expandedRequestId !== expandedRequestId) {
+    requestSelection.current = { focusedRequestId, expandedRequestId };
+  }
 
   const loadDivisionOptions = useCallback(
     (locationId: string, refresh = false): Promise<TaskAssignmentDivisionOptionDto[]> => {
@@ -1023,18 +1027,55 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   useEffect(() => {
     if (!auth.token) return;
     let active = true;
+    let inFlight = false;
+    let queued = false;
     setItems([]);
     setLoading(true);
     setError("");
     const loader = inbox ? listInbox : listRequests;
-    void loader(auth.token)
-      .then(rows => { if (active) setItems(rows); })
-      .catch((caught: unknown) =>
-        active && setError(caught instanceof Error ? caught.message : "Lista nu a putut fi încărcată."),
-      )
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
-  }, [auth.token, inbox, refreshKey]);
+    const token = auth.token;
+    const refresh = (): void => {
+      // Ordinary hints coalesce without invalidating a valid response in flight.
+      if (inFlight) { queued = true; return; }
+      inFlight = true;
+      const selection = requestSelection.current;
+      // Closing/clearing a selection leaves the global list applicable. Switching
+      // to another detail does not: refresh again before reconciling that detail.
+      const selectionChanged = (): boolean => selection !== requestSelection.current &&
+        Boolean(requestSelection.current.focusedRequestId || requestSelection.current.expandedRequestId);
+      void loader(token).then(rows => {
+        if (!active) return;
+        if (selectionChanged()) { queued = true; return; }
+        setItems(rows);
+        setError("");
+        divisionOptionsCache.current.clear();
+        const expanded = requestSelection.current.expandedRequestId;
+        const nextExpanded = expanded && rows.some(row => row.id === expanded) ? expanded : null;
+        const params = new URLSearchParams(currentSearch.current);
+        const focused = params.get("requestId");
+        if (focused && !rows.some(row => row.id === focused)) {
+          params.delete("requestId");
+          replaceSearch.current(params, { replace: true });
+        }
+        setExpandedRequestId(nextExpanded);
+      }).catch((caught: unknown) => {
+        if (!active) return;
+        if (selectionChanged()) { queued = true; return; }
+        setError(caught instanceof Error ? caught.message : "Lista nu a putut fi încărcată.");
+      }).finally(() => {
+        inFlight = false;
+        if (active) setLoading(false);
+        if (active && queued) { queued = false; refresh(); }
+      });
+    };
+    refresh();
+    const stop = watchRequestAccess(refresh);
+    return () => { active = false; stop(); };
+  }, [auth.token, auth.principal?.userId, inbox]);
+
+  useEffect(() => {
+    if (refreshKey) window.dispatchEvent(new Event("barrels:request-access-revalidate"));
+  }, [refreshKey]);
 
   useEffect(() => {
     if (loading || (inbox && inboxFeedLoading) || !focusedRequestId) return;
@@ -1293,7 +1334,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                 <LinkedApprovalInboxActions
                   key={`${auth.principal?.userId}:${auth.token}:${item.id}:${item.updatedAt}`}
                   approval={item.linkedApproval} token={auth.token}
-                  onSaved={() => { setRefreshKey(current => current + 1); window.dispatchEvent(new Event("barrels:notifications-changed")); }} />
+                  onSaved={() => { window.dispatchEvent(new Event("barrels:notifications-changed")); }} />
               )}
               {canExpand ? (
                 <button

@@ -579,6 +579,20 @@ export function listAssignmentDivisionOptions(
   );
 }
 
+export function listRequestManagementLocations(token: string): Promise<string[]> {
+  return request("/requests/management-locations", authorized(token));
+}
+
+export function listRequestAssignmentDivisionOptions(token: string, locationId: string): Promise<TaskAssignmentDivisionOptionDto[]> {
+  const params = new URLSearchParams({ locationId });
+  return request(`/requests/request-assignment-options/divisions?${params}`, authorized(token));
+}
+
+export function listRequestAssignmentEligibleAssignees(token: string, locationId: string, responsibleDivisionId: string): Promise<TaskAssignmentAssigneeOptionDto[]> {
+  const params = new URLSearchParams({ locationId, responsibleDivisionId });
+  return request(`/requests/request-assignment-options/assignees?${params}`, authorized(token));
+}
+
 export function listAssignmentEligibleAssignees(
   token: string,
   locationId: string,

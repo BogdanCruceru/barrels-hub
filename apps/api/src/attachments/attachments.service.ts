@@ -184,7 +184,7 @@ export class AttachmentsService {
     this.enabledRuntime();
     this.assertCanonicalId(requestId, "target_not_found");
     const request = await this.workRequests.findById(requestId);
-    if (!request || !this.authorization.canReadRequest(principal, request)) {
+    if (!request || !(await this.workRequests.canReadRequest(principal, request))) {
       throw this.notFound("target_not_found");
     }
     return (await this.attachments.listForRequest(requestId))
@@ -577,7 +577,7 @@ export class AttachmentsService {
   ): Promise<void> {
     if (attachment.workRequestId) {
       const request = await this.workRequests.findById(attachment.workRequestId);
-      if (!request || !this.authorization.canReadRequest(principal, request)) {
+      if (!request || !(await this.workRequests.canReadRequest(principal, request))) {
         throw this.notFound("attachment_not_found");
       }
       return;

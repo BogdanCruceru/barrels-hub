@@ -23,6 +23,7 @@ const apiMocks = vi.hoisted(() => ({
   listAssignableUsers: vi.fn(),
   listAssignmentDivisionOptions: vi.fn(),
   listAssignmentEligibleAssignees: vi.fn(),
+  listRequestManagementLocations: vi.fn(),
   listLocations: vi.fn(),
 }));
 
@@ -31,8 +32,9 @@ vi.mock("./api", async (importOriginal) => ({
   createRequest: apiMocks.createRequest,
   getMe: apiMocks.getMe,
   listAssignableUsers: apiMocks.listAssignableUsers,
-  listAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
-  listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
+  listRequestAssignmentDivisionOptions: apiMocks.listAssignmentDivisionOptions,
+  listRequestAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
+  listRequestManagementLocations: apiMocks.listRequestManagementLocations,
   listLocations: apiMocks.listLocations,
 }));
 
@@ -144,6 +146,10 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     saveStoredAuthSession(localStorage, { principal: manager, token: "test-token" });
     apiMocks.getMe.mockResolvedValue(manager);
+    apiMocks.listRequestManagementLocations.mockImplementation(async () => {
+      const actor = await apiMocks.getMe();
+      return actor.roles.includes("EXECUTIVE_MANAGER") ? actor.locationIds : [];
+    });
     apiMocks.listLocations.mockResolvedValue([
       { id: locationA, name: "Barrels Pub" },
       { id: locationB, name: "Restaurant Nava" },
@@ -443,10 +449,11 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     await flushReact();
   });
 
-  it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"] as const)(
+  it.each(["EXECUTIVE_MANAGER", "LOCATION_MANAGER"] as const)(
     "requires and submits an authoritative Division for %s direct assignment",
     async (role) => {
       const current = { ...manager, roles: [role] };
+      apiMocks.listRequestManagementLocations.mockResolvedValue(manager.locationIds);
       saveStoredAuthSession(localStorage, { principal: current, token: "test-token" });
       apiMocks.getMe.mockResolvedValue(current);
       const mounted = await mountPage();
@@ -475,7 +482,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     },
   );
 
-  it.each(["STAFF", "LOCATION_MANAGER"] as const)(
+  it.each(["STAFF", "LOCATION_MANAGER", "DIVISION_MANAGER"] as const)(
     "keeps the %s reporter flow unchanged and omits Division",
     async (role) => {
       const reporter = { ...manager, roles: [role] };

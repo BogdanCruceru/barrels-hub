@@ -74,6 +74,12 @@ function requestSnapshot(
 
 function createResolver(managers: PushRecipient[] = []) {
   const repository = {
+    // This unit fixture models explicit grants; canonical scope SQL is covered by PostgreSQL tests.
+    canAccessIndependentRequest: vi.fn(async (_requestId: string, userId: string, personal = false) => {
+      const user = managers.find(candidate => candidate.id === userId);
+      return Boolean(user?.active && user.locationIds.includes(locationId) &&
+        (personal || user.roles.includes("EXECUTIVE_MANAGER") || user.roles.includes("LOCATION_MANAGER")));
+    }),
     canReadTask: vi.fn(async () => true),
     findActiveUser: vi.fn(
       async (userId: string) => managers.find((user) => user.id === userId && user.active) ?? null,
@@ -112,7 +118,7 @@ describe("PushRecipientResolver", () => {
         source("request.created", { kind: "SUGGESTION", locationId }),
         requestSnapshot(),
       ),
-    ).resolves.toEqual(expectedIds);
+    ).resolves.toEqual([expectedIds[0], expectedIds[2]]);
   });
 
   it("routes PROBLEM_REPORT alerts through assignment approval authorization", async () => {
@@ -132,7 +138,7 @@ describe("PushRecipientResolver", () => {
         source("request.created", { kind: "PROBLEM_REPORT", locationId }),
         requestSnapshot("PROBLEM_REPORT"),
       ),
-    ).resolves.toEqual([executiveId, divisionId]);
+    ).resolves.toEqual([executiveId, "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103"]);
   });
 
   it("routes a final request decision only to its active original reporter", async () => {

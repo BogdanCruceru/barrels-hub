@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { RoleCode, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import { readableTaskIds } from "../authorization/task-read.policy";
+import { independentRequestAccess } from "../authorization/independent-request.policy";
 import { canDecideLinkedApproval } from "../work-requests/linked-approvals.policy";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
@@ -194,7 +195,7 @@ export class PushDeliveryRepository {
 
   async findRequest(requestId: string): Promise<StoredRequestSnapshot | null> {
     const result = await this.database.query<RequestRow>(
-      `SELECT CASE WHEN source_task_id IS NULL THEN payload - 'sourceTaskId'
+      `SELECT CASE WHEN source_task_id IS NULL THEN (payload - 'sourceTaskId') || jsonb_build_object('reporterId',reporter_id,'id',id)
          ELSE payload || jsonb_build_object('sourceTaskId',source_task_id,'locationId',approval_location_id,
            'reporterId',reporter_id,'id',id) END AS payload
        FROM work_requests
@@ -220,6 +221,10 @@ export class PushDeliveryRepository {
           roles: [...row.roles],
         }
       : null;
+  }
+
+  async canAccessIndependentRequest(requestId: string, userId: string, personal = false): Promise<boolean> {
+    return independentRequestAccess(this.database, userId, requestId, personal ? "personal" : "manage");
   }
 
   async listActiveUsersForLocation(locationId: string): Promise<PushRecipient[]> {
@@ -545,6 +550,9 @@ export class PushDeliveryRepository {
           }
         : null,
       request,
+      independentAuthorityAllowed: request && !request.request.sourceTaskId
+        ? await this.canAccessIndependentRequest(request.request.id, claim.event.recipientUserId,
+          claim.event.expected.kind === "REQUEST_DECISION") : undefined,
       linkedAuthorityAllowed: request?.request.sourceTaskId && claim.event.expected.kind === "REQUEST_REVIEW"
         ? await this.canDecideLinked(request.request.id, claim.event.recipientUserId) : undefined,
       subscription: subscription ? subscriptionFromRow(subscription) : null,
