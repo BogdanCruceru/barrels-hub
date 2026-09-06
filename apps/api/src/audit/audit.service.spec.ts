@@ -11,6 +11,24 @@ const auditInput = {
 };
 
 describe("AuditService transaction support", () => {
+  it("sends the complete decision audit batch through the caller transaction", async () => {
+    const databaseQuery = vi.fn();
+    const transactionQuery = vi.fn(async () => ({ rows: [] }) as never);
+    const database = { enabled: true, query: databaseQuery } as unknown as DatabaseService;
+    const transaction = { query: transactionQuery } as unknown as DatabaseTransaction;
+    await new AuditService(database).recordMany([auditInput, { ...auditInput, action: "task.assigned" }], transaction);
+    expect(transactionQuery).toHaveBeenCalledTimes(2);
+    expect(databaseQuery).not.toHaveBeenCalled();
+  });
+
+  it("does not publish a partial memory audit batch if preparation fails", async () => {
+    const audit = new AuditService();
+    await expect(audit.recordMany([auditInput, { ...auditInput, metadata: { uncloneable: () => undefined } }])).rejects.toBeDefined();
+    expect(await audit.list()).toEqual([]);
+    await audit.recordMany([auditInput, { ...auditInput, action: "task.assigned" }]);
+    expect((await audit.list()).map(event => event.action)).toEqual([auditInput.action, "task.assigned"]);
+  });
+
   it("uses the supplied transaction without calling the global database executor", async () => {
     const databaseQuery = vi.fn();
     const transactionQuery = vi.fn(async () => ({ rows: [] }) as never);

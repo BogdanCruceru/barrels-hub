@@ -13,6 +13,7 @@ import { TaskManagementScopeAuthorization } from "../authorization/task-manageme
 import type { DatabaseService } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
 import { AdminTaskResponsibleDivisionRepository } from "./admin-task-responsible-division.repository";
+import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import { LinkedApprovalsController } from "./linked-approvals.controller";
 import { linkedApprovalSatisfied } from "./linked-approvals.policy";
 import { LinkedApprovalsService } from "./linked-approvals.service";
@@ -44,8 +45,57 @@ async function fixture(status: TaskDto["status"] = "IN_PROGRESS") {
   const linked = new LinkedApprovalsService(repository, catalog, new TaskManagementScopeAuthorization(new AuthorizationService()), audit);
   const work = new WorkRequestsService(audit, new AuthorizationService(), new OrganizationService(), outbox, repository,
     new IdentityService(new ConfigService({ NODE_ENV: "test" })), undefined, catalog);
-  return { repository, audit, outbox, linked, work, task, request, actor, executive, divisionId };
+  return { repository, audit, outbox, linked, work, task, request, actor, executive, divisionId, catalog };
 }
+
+describe("Phase C memory atomicity and lifecycle", () => {
+  async function decisionFixture() {
+    const f = await fixture("ASSIGNED");
+    const identity = new IdentityService(new ConfigService({ NODE_ENV: "test" }));
+    vi.spyOn(identity, "isAssignableToLocation").mockResolvedValue(true);
+    vi.spyOn(identity, "findDirectoryUser").mockResolvedValue({ id: f.actor.userId, displayName: f.actor.displayName, roles: f.actor.roles, locationIds: f.actor.locationIds });
+    const eligibility = new AssignmentEligibilityRepository();
+    eligibility.seedMemoryMemberships([{ active: true, userId: f.actor.userId, locationId: f.task.locationId, divisionId: f.divisionId }]);
+    const service = new LinkedApprovalsService(f.repository, f.catalog, new TaskManagementScopeAuthorization(new AuthorizationService()), f.audit, eligibility, identity);
+    const approval = await service.create(f.task.id, { ...input, fulfillmentDivisionId: f.divisionId }, randomUUID(), f.executive);
+    const decide = () => service.decide(f.task.id, approval.id, { decision: "APPROVE", fulfillmentAssigneeId: f.actor.userId, fulfillmentDueAt: new Date(Date.now() + 86_400_000).toISOString() }, f.executive);
+    return { ...f, service, approval, decide };
+  }
+  it("concurrent decisions create one child and one atomic audit batch", async () => {
+    const f = await decisionFixture();
+    const results = await Promise.allSettled([f.decide(), f.decide()]);
+    expect(results.map(r => r.status)).toEqual(["fulfilled", "rejected"]);
+    expect(await f.repository.listTasks()).toHaveLength(2);
+    expect((await f.audit.list()).map(e => e.action)).toEqual(["task.approval_requested", "task.approval_approved", "task.assigned"]);
+    expect(await f.outbox.list()).toHaveLength(0);
+  });
+  it("failed audit batch publishes no decision or child", async () => {
+    const f = await decisionFixture();
+    const before = { tasks: await f.repository.listTasks(), requests: await f.repository.list(), audit: await f.audit.list() };
+    vi.spyOn(f.audit, "recordMany").mockRejectedValueOnce(new Error("Synthetic batch failure"));
+    await expect(f.decide()).rejects.toThrow("Synthetic batch failure");
+    expect({ tasks: await f.repository.listTasks(), requests: await f.repository.list(), audit: await f.audit.list() }).toEqual(before);
+    expect((await f.service.list(f.task.id, f.executive))[0]?.status).toBe("SUBMITTED");
+  });
+  it("dynamic child projection keeps memory gate blocked until verified, preserving approval", async () => {
+    const f = await decisionFixture(); const approved = await f.decide(); const id = approved.fulfillmentTask!.id;
+    const request = await f.repository.findById(approved.id);
+    for (const action of ["ACKNOWLEDGE", "START", "RESOLVE"] as const) {
+      await f.work.transitionTask(id, { action, ...(action === "RESOLVE" ? { note: "Synthetic resolution" } : {}) }, f.actor);
+      expect(await f.repository.findById(approved.id)).toEqual(request);
+      await expect(f.repository.assertCompletionGate(f.task.id)).rejects.toMatchObject({ status: 409 });
+    }
+    await f.work.verifyTaskResolution(id, { action: "CONFIRM_CLOSE", reason: "Synthetic verification" }, f.executive);
+    expect(await f.repository.findById(approved.id)).toEqual(request);
+    await f.repository.assertCompletionGate(f.task.id);
+    expect((await f.service.list(f.task.id, f.executive))[0]?.fulfillmentTask?.managerDecision).toBe("CLOSED");
+  });
+  it("memory Division authority fails closed without a canonical scope transaction", async () => {
+    const f = await fixture();
+    const approval = await f.linked.create(f.task.id, { ...input, approvalAuthorityType: "DIVISION", approvalDivisionId: f.divisionId }, randomUUID(), f.executive);
+    await expect(f.linked.decide(f.task.id, approval.id, { decision: "APPROVE" }, { ...f.executive, roles: ["DIVISION_MANAGER"] })).rejects.toMatchObject({ status: 403 });
+  });
+});
 
 describe("Linked approvals — focused memory/service contract", () => {
   it("mounts only authenticated POST and GET, delegating canonical route taskId", async () => {

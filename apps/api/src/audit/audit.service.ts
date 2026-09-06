@@ -92,6 +92,22 @@ export class AuditService {
     }
     return [...this.events];
   }
+
+  async recordMany(
+    events: Array<Omit<AuditEvent, "id" | "occurredAt">>,
+    transaction?: DatabaseTransaction,
+  ): Promise<void> {
+    if (transaction) {
+      for (const event of events) await this.record(event, transaction);
+    } else if (this.database?.enabled) {
+      await this.database.transaction(tx => this.recordMany(events, tx));
+    } else {
+      // Build the complete batch before publishing anything in memory mode.
+      const occurredAt = new Date().toISOString();
+      const saved = events.map(event => ({ ...structuredClone(event), id: randomUUID(), occurredAt }));
+      this.events.push(...saved);
+    }
+  }
 }
 
 @Injectable()
