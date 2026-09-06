@@ -1,4 +1,8 @@
 import type {
+  RequestReportExportQuery,
+  RequestReportQuery,
+  RequestReportPage,
+  RequestReporterOption,
   AdminCreateDivisionInput,
   AdminCreateLocationDivisionInput,
   AdminCreateLocationInput,
@@ -547,6 +551,57 @@ export function exportTaskReport(
 
 export function listRequests(token: string): Promise<WorkRequestDto[]> {
   return request<WorkRequestDto[]>("/requests", authorized(token));
+}
+
+function requestReportQuery(
+  query: RequestReportExportQuery | RequestReportQuery | { locationIds?: string[] },
+): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "" && (!Array.isArray(value) || value.length > 0)) {
+      params.set(key, Array.isArray(value) ? value.join(",") : String(value));
+    }
+  }
+  return params;
+}
+
+export function getRequestReport(
+  token: string,
+  query: RequestReportQuery,
+): Promise<RequestReportPage> {
+  return request<RequestReportPage>(
+    `/admin/reports/requests?${requestReportQuery(query)}`,
+    authorized(token),
+  );
+}
+
+export function getRequestReporters(
+  token: string,
+  query: { locationIds?: string[] } = {},
+): Promise<RequestReporterOption[]> {
+  return request<RequestReporterOption[]>(
+    `/admin/reports/requests/reporters?${requestReportQuery(query)}`,
+    authorized(token),
+  );
+}
+
+export function exportRequestReport(
+  token: string,
+  query: RequestReportExportQuery,
+): Promise<TaskReportExportDownload> {
+  return request<TaskReportExportDownload>(
+    `/admin/reports/requests/export?${requestReportQuery(query)}`,
+    authorized(token),
+    apiUrl,
+    true,
+    async (response) => ({
+      blob: await response.blob(),
+      filename:
+        /^attachment; filename="(barrel-hub-requests-[\w-]+\.xlsx)"$/i.exec(
+          response.headers.get("Content-Disposition") ?? "",
+        )?.[1] ?? "barrel-hub-requests.xlsx",
+    }),
+  );
 }
 
 export function listInbox(token: string): Promise<WorkRequestDto[]> {

@@ -389,6 +389,179 @@ export const taskReportAssigneeOptionsQuerySchema = z
   .strict();
 export type TaskReportAssigneeOptionsQuery = z.infer<typeof taskReportAssigneeOptionsQuerySchema>;
 
+export const requestReportTypes = [
+  "ALL",
+  "PROBLEM_REPORT",
+  "APPROVAL_REQUEST",
+  "SUGGESTION",
+] as const;
+export const requestReportLinkages = ["ALL", "INDEPENDENT", "LINKED"] as const;
+export const requestReportFulfillmentStates = [
+  "NONE",
+  "NOT_CREATED",
+  "IN_PROGRESS",
+  "AWAITING_VERIFICATION",
+  "VERIFIED_COMPLETE",
+  "ADMIN_CLOSED",
+] as const;
+export type RequestReportFulfillmentState = (typeof requestReportFulfillmentStates)[number];
+const requestReportFields = {
+  createdFrom: taskReportDateSchema.optional(),
+  createdTo: taskReportDateSchema.optional(),
+  locationIds: commaSeparatedLocationIdsSchema.optional(),
+  requestType: z.enum(requestReportTypes).default("ALL"),
+  requestStatus: z.enum(["ALL", ...workRequestStatuses]).default("ALL"),
+  reporterId: z.string().uuid().optional(),
+  approvalLinkage: z.enum(requestReportLinkages).default("ALL"),
+  sourceTaskCode: z.string().trim().min(1).max(80).optional(),
+  approvalAuthorityType: z.enum(["ALL", "EXECUTIVE", "DIVISION"]).default("ALL"),
+  approvalDivisionId: z.string().uuid().optional(),
+  fulfillmentDivisionId: z.string().uuid().optional(),
+  fulfillmentState: z.enum(["ALL", ...requestReportFulfillmentStates]).default("ALL"),
+};
+type RequestReportFilterShape = z.infer<z.ZodObject<typeof requestReportFields>>;
+function validateRequestReportFilters(
+  value: RequestReportFilterShape,
+  context: z.RefinementCtx,
+): void {
+  if (value.createdFrom && value.createdTo && value.createdFrom > value.createdTo) {
+    context.addIssue({
+      code: "custom",
+      path: ["createdFrom"],
+      message: "Intervalul de creare nu este valid.",
+    });
+  }
+  if (value.approvalLinkage !== "ALL" && value.requestType !== "APPROVAL_REQUEST") {
+    context.addIssue({
+      code: "custom",
+      path: ["approvalLinkage"],
+      message: "Selectează tipul Aprobări.",
+    });
+  }
+  const linkedFilters =
+    value.sourceTaskCode ||
+    value.approvalAuthorityType !== "ALL" ||
+    value.approvalDivisionId ||
+    value.fulfillmentDivisionId ||
+    value.fulfillmentState !== "ALL";
+  if (
+    linkedFilters &&
+    (value.requestType !== "APPROVAL_REQUEST" || value.approvalLinkage !== "LINKED")
+  ) {
+    context.addIssue({
+      code: "custom",
+      path: ["approvalLinkage"],
+      message: "Filtrele avansate necesită Aprobări legate de Task.",
+    });
+  }
+  if (value.approvalAuthorityType === "EXECUTIVE" && value.approvalDivisionId) {
+    context.addIssue({
+      code: "custom",
+      path: ["approvalDivisionId"],
+      message: "Autoritatea Executive nu are divizie de aprobare.",
+    });
+  }
+  if (value.fulfillmentState === "NONE" && value.fulfillmentDivisionId) {
+    context.addIssue({
+      code: "custom",
+      path: ["fulfillmentDivisionId"],
+      message: "Fără fulfillment nu poate selecta o divizie de fulfillment.",
+    });
+  }
+}
+export const requestReportExportQuerySchema = z
+  .object(requestReportFields)
+  .strict()
+  .superRefine(validateRequestReportFilters);
+export const requestReportQuerySchema = z
+  .object({
+    ...requestReportFields,
+    page: positiveIntegerQuerySchema.default(1),
+    pageSize: positiveIntegerQuerySchema.pipe(z.number().max(200)).default(50),
+  })
+  .strict()
+  .superRefine(validateRequestReportFilters);
+export const requestReporterOptionsQuerySchema = z
+  .object({ locationIds: commaSeparatedLocationIdsSchema.optional() })
+  .strict();
+export type RequestReportQuery = z.infer<typeof requestReportQuerySchema>;
+export type RequestReportExportQuery = z.infer<typeof requestReportExportQuerySchema>;
+export type RequestReporterOptionsQuery = z.infer<typeof requestReporterOptionsQuerySchema>;
+export type RequestReportNormalizedFilters = {
+  [Key in keyof RequestReportExportQuery]-?:
+    | Exclude<RequestReportExportQuery[Key], undefined>
+    | (undefined extends RequestReportExportQuery[Key] ? null : never);
+};
+export interface RequestReporterOption {
+  id: string;
+  displayName: string;
+}
+export interface RequestReportRow {
+  id: string;
+  code: string;
+  type: WorkRequestKind;
+  status: WorkRequestStatus;
+  title: string;
+  description: string;
+  createdAt: string;
+  updatedAt: string;
+  reporterId: string;
+  reporterName: string | null;
+  locationId: string;
+  locationCode: string | null;
+  locationName: string | null;
+  assignedTaskId: string | null;
+  assignedTaskCode: string | null;
+  assignedTaskResponsibleDivisionId: string | null;
+  assignedTaskResponsibleDivisionCode: string | null;
+  assignedTaskResponsibleDivisionName: string | null;
+  assignedTaskStatus: TaskStatus | null;
+  assignedTaskAssigneeId: string | null;
+  assignedTaskAssigneeName: string | null;
+  assignedTaskCreatedAt: string | null;
+  assignmentProposalStatus: AssignmentProposalStatus | null;
+  linked: boolean;
+  sourceTaskId: string | null;
+  sourceTaskCode: string | null;
+  sourceTaskResponsibleDivisionId: string | null;
+  sourceTaskResponsibleDivisionCode: string | null;
+  sourceTaskResponsibleDivisionName: string | null;
+  approvalAuthorityType: "EXECUTIVE" | "DIVISION" | null;
+  approvalDivisionId: string | null;
+  approvalDivisionCode: string | null;
+  approvalDivisionName: string | null;
+  requestedDecision: string | null;
+  blocksCompletion: boolean | null;
+  decision: "APPROVED" | "REJECTED" | "ACCEPTED" | null;
+  decisionActorId: string | null;
+  decisionActorName: string | null;
+  decisionAt: string | null;
+  decisionReason: string | null;
+  fulfillmentDivisionId: string | null;
+  fulfillmentDivisionCode: string | null;
+  fulfillmentDivisionName: string | null;
+  fulfillmentTaskId: string | null;
+  fulfillmentTaskCode: string | null;
+  fulfillmentTaskStatus: TaskStatus | null;
+  fulfillmentTaskManagerDecision: "CLOSED" | "REOPENED" | null;
+  fulfillmentState: RequestReportFulfillmentState | null;
+  supersedesApprovalId: string | null;
+  supersedesApprovalCode: string | null;
+  supersededByApprovalId: string | null;
+  supersededByApprovalCode: string | null;
+  isSuperseded: boolean;
+  expectedBenefit: string | null;
+}
+export interface RequestReportPage {
+  items: RequestReportRow[];
+  total: number;
+  page: number;
+  pageSize: number;
+  generatedAt: string;
+  timezone: "Europe/Bucharest";
+  normalizedFilters: RequestReportNormalizedFilters;
+}
+
 export const attachmentRoles = ["REPORT", "PROGRESS", "RESOLUTION"] as const;
 export type AttachmentRole = (typeof attachmentRoles)[number];
 

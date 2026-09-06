@@ -306,6 +306,37 @@ textarea:focus {
   color: #17231d;
   background: #efb367;
 }
+.report-tabs {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.report-tabs [aria-selected="true"] {
+  font-weight: 700;
+  text-decoration: underline;
+}
+.request-reports-page {
+  min-width: 0;
+}
+.request-reports-page .report-primary-filters > label {
+  min-width: 0;
+}
+.request-reports-page select,
+.request-reports-page input {
+  max-width: 100%;
+}
+.request-report-details {
+  overflow-wrap: anywhere;
+}
+.request-report-details dd {
+  margin: 0 0 12px;
+}
+.request-reports-page .report-card {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .content {
   width: min(100% - 32px, 900px);
   margin: 0 auto;
