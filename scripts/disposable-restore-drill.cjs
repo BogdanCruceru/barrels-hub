@@ -1,0 +1,414 @@
+#!/usr/bin/env node
+/* Synthetic-only restore proof. No target URL, dump path or live credentials accepted. */
+const assert = require('node:assert/strict');
+const { execFileSync, spawnSync } = require('node:child_process');
+const { randomUUID, createHash } = require('node:crypto');
+const { mkdtempSync, readFileSync, statSync, realpathSync, rmdirSync, rmSync } = require('node:fs');
+const { tmpdir } = require('node:os');
+const path = require('node:path');
+const { join, resolve } = path;
+const { createRequire } = require('node:module');
+
+function localDockerEndpoint(endpoint, platform = process.platform, socketStat = statSync, socketRealpath = realpathSync) {
+  if (typeof endpoint !== 'string' || /[\s\x00-\x1f\x7f%?#]/.test(endpoint)) throw new Error('Invalid Docker endpoint');
+  if (endpoint.startsWith('npipe:') && platform === 'win32') {
+    // URI path encodes a UNC pipe. Parse server/share/name, never just the scheme.
+    const address = endpoint.slice('npipe:'.length).replaceAll('\\', '/');
+    const prefix = address.startsWith('////') ? '////' : '//';
+    const parts = address.slice(prefix.length).split('/');
+    if (!address.startsWith(prefix) || parts.length !== 3 || parts[0] !== '.' ||
+        parts[1].toLowerCase() !== 'pipe' || !/^[A-Za-z0-9_-]+$/.test(parts[2])) {
+      throw new Error('Docker named-pipe server must be explicitly local');
+    }
+    return `npipe:////./pipe/${parts[2]}`;
+  }
+  if (endpoint.startsWith('unix:///') && platform !== 'win32') {
+    const socket = endpoint.slice('unix://'.length);
+    if (socket.startsWith('//') || socket.includes('\\') || !socketStat(socketRealpath(socket)).isSocket()) {
+      throw new Error('Docker Unix endpoint must be a local filesystem socket');
+    }
+    return `unix://${socketRealpath(socket)}`;
+  }
+  throw new Error('Only a verified local Docker pipe/socket is permitted');
+}
+
+function sanitize(message, environment = process.env) {
+  let result = String(message);
+  for (const [key, value] of Object.entries(environment)) {
+    if (value && /password|secret|token|credential|private.?key|api.?key|database_url/i.test(key)) {
+      result = result.split(value).join('[REDACTED]');
+    }
+  }
+  return result.replace(/-----BEGIN [\s\S]*?-----END [^-]+-----/g, '[REDACTED KEY]')
+    .replace(/[a-z][a-z0-9+.-]*:\/\/[^\s"'<>]+/gi, '[REDACTED URL]')
+    .replace(/\bBearer\s+\S+/gi, 'Bearer [REDACTED]')
+    .replace(/\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, '[REDACTED JWT]')
+    .replace(/((?:password|passwd|pwd|secret|token|api[_-]?key)\s*[=:]\s*)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1[REDACTED]')
+    .replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').slice(0, 2000);
+}
+
+// Do not echo arbitrary subprocess text: tools can print SQL, args or environment.
+// Preserve useful, allowlisted diagnostic categories without their sensitive suffixes.
+function outputDiagnostic(output) {
+  const text = String(output || '');
+  const categories = ['permission denied', 'access is denied', 'connection refused', 'no such file',
+    'does not exist', 'already exists', 'authentication failed', 'could not connect',
+    'could not open', 'error loading config file', 'timeout', 'timed out', 'no space left',
+    'constraint', 'syntax error', 'pg_dump: error', 'pg_restore: error', 'psql: error',
+    'connection to server', 'no response', 'rejecting connections',
+    'the database system is starting up', 'the database system is shutting down',
+    'the database system is in recovery mode', 'server closed the connection unexpectedly',
+    'terminating connection due to administrator command', 'could not receive data from server',
+    'connection reset by peer'];
+  const severities = ['FATAL', 'PANIC', 'ERROR', 'WARNING'].filter((value) => text.includes(`${value}:`));
+  return { present: Boolean(text), severities, categories: categories.filter((value) => text.toLowerCase().includes(value)),
+    rawOutput: text ? 'SUPPRESSED' : 'EMPTY' };
+}
+function dockerCommand(args, environment, stage, action, execute = spawnSync, timeoutMs = 120_000) {
+  try {
+    // Capture stderr on success too: unreadable Docker config can silently select default.
+    const output = execute('docker', args, { env: environment, encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs });
+    if (output.error || output.status !== 0 || (action.startsWith('context ') && output.stderr?.trim())) {
+      throw { ...output, code: output.error?.code };
+    }
+    return output.stdout.trim();
+  } catch (failure) {
+    const error = new Error(`Docker ${action} failed during ${stage}`);
+    error.diagnostic = { stage, executable: 'docker', action, exit: failure.status ?? null,
+      signal: failure.signal ?? null, code: failure.code ?? null,
+      stdout: outputDiagnostic(failure.stdout), stderr: outputDiagnostic(failure.stderr) };
+    throw error; // Raw child-process errors may include arguments; deliberately do not expose them.
+  }
+}
+function createLocalDocker(environment = process.env, execute = spawnSync, platform = process.platform) {
+  const snapshot = { ...environment };
+  const setting = (name) => Object.entries(snapshot).find(([key]) => key.toUpperCase() === name)?.[1];
+  if (setting('DOCKER_HOST')) throw new Error('DOCKER_HOST override prohibited; use a verified local Docker context');
+  const context = setting('DOCKER_CONTEXT') || dockerCommand(['context', 'show'], snapshot, 'preflight', 'context show', execute);
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(context)) throw new Error('Invalid Docker context name');
+  const endpoint = localDockerEndpoint(JSON.parse(dockerCommand(
+    ['context', 'inspect', context, '--format', '{{json .Endpoints.docker.Host}}'], snapshot, 'preflight', 'context inspect', execute)), platform);
+  // Pin host for ALL engine calls, including cleanup. Ignore later context/env changes.
+  for (const key of Object.keys(snapshot)) {
+    if (['DOCKER_HOST','DOCKER_CONTEXT','DOCKER_TLS_VERIFY','DOCKER_CERT_PATH','DOCKER_TLS'].includes(key.toUpperCase())) delete snapshot[key];
+  }
+  const runWithin = (stage, timeoutMs, ...args) => {
+    assert.ok(['image','run','inspect','exec','cp','stop','rm','ps'].includes(args[0]), 'Unexpected Docker action');
+    assert.ok(Number.isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= 120_000, 'Invalid Docker timeout');
+    const action = args[0] === 'exec' ? `exec ${args[2]}` : args[0];
+    return dockerCommand(['--host', endpoint, ...args], snapshot, stage, action, execute, timeoutMs);
+  };
+  return { endpoint, run: (stage, ...args) => runWithin(stage, 120_000, ...args), runWithin };
+}
+
+function assertOutsideRepository(repository, candidate, paths = path) {
+  const windows = paths === path.win32 || (paths === path && process.platform === 'win32');
+  const canonical = (value) => windows ? paths.resolve(value).toLowerCase() : paths.resolve(value);
+  const relative = paths.relative(canonical(repository), canonical(candidate));
+  assert.ok(relative && (paths.isAbsolute(relative) || relative === '..' || relative.startsWith(`..${paths.sep}`)),
+    'Temporary dump directory must be outside the repository');
+}
+function createOwnedTemp(repository, parent = tmpdir()) {
+  const root = realpathSync(repository);
+  const realParent = realpathSync(parent);
+  assertOutsideRepository(root, realParent); // Fail before even creating an empty child.
+  const created = mkdtempSync(join(realParent, 'barrels-s3-drill-'));
+  try {
+    const canonical = realpathSync(created);
+    assertOutsideRepository(root, canonical);
+    assert.equal(path.dirname(canonical), realParent);
+    const identity = statSync(canonical);
+    const validate = () => {
+      assert.equal(realpathSync(created), canonical, 'Owned temp path changed');
+      assertOutsideRepository(realpathSync(repository), realpathSync(created));
+      const current = statSync(created);
+      assert.equal(current.dev, identity.dev);
+      assert.equal(current.ino, identity.ino);
+    };
+    return { path: canonical, validate, remove: () => { validate(); rmSync(canonical, {recursive:true,force:false}); } };
+  } catch (error) {
+    // Only remove this empty mkdtemp result, never its parent or recursively on failure.
+    try { rmdirSync(created); } catch (cleanup) { throw new AggregateError([error, cleanup], 'Temp validation and cleanup failed', {cause:error}); }
+    throw error;
+  }
+}
+async function withCleanup(operation, cleanup) {
+  let primary;
+  let failed = false;
+  let result;
+  try { result = await operation(); } catch (error) { primary = error; failed = true; }
+  let cleanupErrors;
+  try { cleanupErrors = await cleanup(); } catch (error) { cleanupErrors = [error]; }
+  if (cleanupErrors.length) {
+    throw new AggregateError(failed ? [primary, ...cleanupErrors] : cleanupErrors,
+      failed ? 'Primary operation failed AND cleanup failed' : 'Cleanup failed', failed ? {cause:primary} : undefined);
+  }
+  if (failed) throw primary;
+  return result;
+}
+function errorReport(error) {
+  return { message: sanitize(error instanceof Error ? error.message : error),
+    ...(error?.diagnostic ? { diagnostic: error.diagnostic } : {}),
+    ...(error instanceof AggregateError ? { failures: error.errors.map(errorReport) }
+      : error?.cause ? { cause: errorReport(error.cause) } : {}) };
+}
+const repository = realpathSync(resolve(__dirname, '..'));
+const runId = randomUUID().replaceAll('-', '');
+const label = `barrels.restore-drill=${runId}`;
+const owned = [];
+const pools = [];
+let database;
+let directory;
+let localDocker;
+let stage = 'preflight';
+const image = 'postgres:17-alpine';
+function docker(...args) {
+  assert.ok(localDocker, 'Docker locality must be verified before engine operations');
+  return localDocker.run(stage, ...args);
+}
+function sql(container, databaseName, statement) {
+  return docker('exec', container.id, 'psql', '-X', '--no-password', '-h', '127.0.0.1', '-p', '5432',
+    '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', databaseName, '-Atc', statement);
+}
+async function waitForPostgres(container, {
+  run = (timeout, ...args) => localDocker.runWithin(stage, timeout, ...args),
+  now = Date.now, wait = (ms) => new Promise((done) => setTimeout(done, ms)),
+  timeoutMs = 30_000, intervalMs = 200,
+} = {}) {
+  const deadline = now() + timeoutMs;
+  let lastError;
+  const timeout = () => new Error('PostgreSQL final TCP/database readiness timed out', {cause:lastError});
+  const probe = (...args) => {
+    const remaining = deadline - now();
+    if (remaining <= 0) throw timeout();
+    return run(Math.min(remaining, 5_000), ...args);
+  };
+  while (now() < deadline) {
+    let check = 'pg_isready';
+    try {
+      // Image init uses a socket-only temporary server which is then stopped.
+      // TCP readiness excludes it; pg_isready alone does NOT prove DB/user access.
+      probe('exec', container.id, 'pg_isready', '-h', '127.0.0.1', '-p', '5432',
+        '-U', 'postgres', '-d', container.db, '-t', '1');
+      check = 'database connection';
+      const result = probe('exec', container.id, 'psql', '-X', '--no-password',
+        '-h', '127.0.0.1', '-p', '5432', '-U', 'postgres', '-d', container.db,
+        '-v', 'ON_ERROR_STOP=1', '-Atc', 'SELECT 1');
+      assert.equal(result, '1', 'Unexpected PostgreSQL readiness response');
+      return;
+    } catch (error) {
+      const diagnostic = error.diagnostic;
+      const categories = diagnostic?.stderr?.categories || [];
+      const readinessStatus = [...categories, ...(diagnostic?.stdout?.categories || [])]
+        .some((value) => ['no response', 'rejecting connections'].includes(value));
+      const fatalConfiguration = categories.some((value) => ['authentication failed', 'does not exist', 'permission denied'].includes(value));
+      const connectionStartup = categories.some((value) => ['connection refused', 'no such file',
+        'the database system is starting up', 'the database system is shutting down',
+        'the database system is in recovery mode', 'server closed the connection unexpectedly'].includes(value));
+      const retryable = diagnostic && !diagnostic.signal && !diagnostic.code && !fatalConfiguration &&
+        (check === 'pg_isready' ? [1,2].includes(diagnostic.exit) && readinessStatus : diagnostic.exit === 2 && connectionStartup);
+      if (!retryable) throw error;
+      lastError = error;
+    }
+    if (now() >= deadline) throw timeout();
+    await wait(Math.min(intervalMs, deadline - now()));
+  }
+  throw timeout();
+}
+async function provision(suffix) {
+  const name = `bh-s3-${suffix}-${runId.slice(0, 12)}`;
+  const db = `bh103_restore_${suffix}_test`;
+  const id = docker('run', '-d', '--name', name, '--label', label,
+    '-e', 'POSTGRES_HOST_AUTH_METHOD=trust', '-e', `POSTGRES_DB=${db}`,
+    '-p', '127.0.0.1::5432', '--tmpfs', '/var/lib/postgresql/data', image,
+    'postgres', '-c', 'bh103.disposable_cluster=on');
+  assert.match(id, /^[a-f0-9]{64}$/);
+  const container = { id, name, db };
+  owned.push(container);
+  const info = JSON.parse(docker('inspect', id))[0];
+  assert.equal(info.Config.Labels['barrels.restore-drill'], runId);
+  const port = info.NetworkSettings.Ports['5432/tcp'][0];
+  assert.equal(port.HostIp, '127.0.0.1');
+  assert.match(port.HostPort, /^\d+$/);
+  container.url = `postgresql://postgres@127.0.0.1:${port.HostPort}/${db}`;
+  await waitForPostgres(container);
+  // These provisioning statements are deliberately outside the readiness retry loop.
+  assert.equal(sql(container, db, "SELECT current_setting('bh103.disposable_cluster',true)"), 'on');
+  assert.equal(sql(container, db, "SELECT count(*) FROM pg_tables WHERE schemaname='public'"), '0');
+  sql(container, db, 'CREATE ROLE anon NOLOGIN; CREATE ROLE authenticated NOLOGIN;');
+  return container;
+}
+async function seed(db) {
+  const ids = Object.fromEntries(['location', 'division', 'mapping', 'manager', 'worker', 'membership', 'scope', 'request', 'parent', 'approval', 'successor', 'child'].map((key) => [key, randomUUID()]));
+  const stamp = '2026-01-01T00:00:00.000Z';
+  await db.transaction(async (tx) => {
+    await tx.query("INSERT INTO locations(id,code,name) VALUES($1,'DRILL','Synthetic restore location')", [ids.location]);
+    await tx.query("INSERT INTO divisions(id,code,name) VALUES($1,'DRILL_EXEC','Synthetic restore division')", [ids.division]);
+    await tx.query('INSERT INTO location_divisions(id,location_id,division_id) VALUES($1,$2,$3)', [ids.mapping, ids.location, ids.division]);
+    for (const [key, role] of [['manager','DIVISION_MANAGER'], ['worker','TECHNICAL']]) {
+      await tx.query(`INSERT INTO users(id,display_name,email,secret_hash,roles,location_ids,created_at,updated_at)
+        VALUES($1,$2,$3,'SYNTHETIC-NOT-A-LOGIN-HASH',$4::jsonb,$5::jsonb,$6,$6)`,
+        [ids[key], `Synthetic ${key}`, `${key}@example.invalid`, JSON.stringify([role]), JSON.stringify([ids.location]), stamp]);
+    }
+    await tx.query('INSERT INTO user_location_divisions(id,user_id,location_id,division_id) VALUES($1,$2,$3,$4)', [ids.membership,ids.worker,ids.location,ids.division]);
+    await tx.query('INSERT INTO user_management_scopes(id,user_id,location_id,division_id) VALUES($1,$2,$3,$4)', [ids.scope,ids.manager,ids.location,ids.division]);
+    async function request(key, kind, status) {
+      const code = `BH-DRILL-${await dbSequence(tx, 'work_request_code_seq')}`;
+      const payload = { id: ids[key], code, kind, status, reporterId: ids.manager, locationId: ids.location,
+        title: `Synthetic ${key}`, description: 'Synthetic restore proof only', createdAt: stamp, updatedAt: stamp };
+      await tx.query('INSERT INTO work_requests(id,reporter_id,idempotency_key,payload,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$5)', [ids[key],ids.manager,`drill-${key}`,payload,stamp]);
+    }
+    async function task(key, source, fulfillment) {
+      const payload = { id: ids[key], code: `BT-DRILL-${await dbSequence(tx, 'task_code_seq')}`, sourceRequestId: ids[source],
+        locationId: ids.location, responsibleDivisionId: ids.division, assigneeId: ids.worker, assigneeName: 'Synthetic worker',
+        title: `Synthetic ${key}`, status: fulfillment ? 'RESOLVED' : 'ASSIGNED',
+        ...(fulfillment ? { managerDecision: 'CLOSED' } : {}), createdAt: stamp, updatedAt: stamp };
+      await tx.query(`INSERT INTO tasks(id,source_request_id,assignee_id,location_id,responsible_division_id,fulfillment_approval_id,payload,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, [ids[key],ids[source],ids.worker,ids.location,ids.division,fulfillment ? ids[source] : null,payload,stamp]);
+    }
+    await request('request','PROBLEM_REPORT','ASSIGNED');
+    await task('parent','request',false);
+    for (const key of ['approval','successor']) {
+      await request(key,'APPROVAL_REQUEST',key === 'approval' ? 'REJECTED' : 'APPROVED');
+      await tx.query(`UPDATE work_requests SET source_task_id=$2,approval_location_id=$3,approval_authority_type='DIVISION',
+        approval_division_id=$4,fulfillment_division_id=$4,blocks_completion=true,approval_decided_by_id=$5,
+        approval_decided_at=$6,approval_decision_reason='Synthetic decision',supersedes_approval_id=$7 WHERE id=$1`,
+        [ids[key],ids.parent,ids.location,ids.division,ids.manager,stamp,key === 'successor' ? ids.approval : null]);
+    }
+    await task('child','successor',true);
+    for (const key of ['parent','child']) {
+      await tx.query(`INSERT INTO audit_events(id,actor_id,action,resource_id,resource_type,occurred_at,metadata)
+        VALUES($1,$2,'drill.synthetic',$3,'task',$4,'{"synthetic":true}')`, [randomUUID(),ids.manager,ids[key],stamp]);
+      await tx.query(`INSERT INTO outbox_events(id,aggregate_id,event_type,occurred_at,payload,deduplication_key)
+        VALUES($1,$2,'drill.synthetic',$3,'{"synthetic":true}',$4)`, [randomUUID(),ids[key],stamp,`drill-${key}`]);
+    }
+  });
+}
+async function dbSequence(tx, name) { return (await tx.query(`SELECT nextval('${name}') AS n`)).rows[0].n; }
+async function snapshot(pool) {
+  const tables = (await pool.query("SELECT tablename FROM pg_tables WHERE schemaname='public' ORDER BY tablename")).rows;
+  const counts = {};
+  const fingerprints = {};
+  for (const { tablename } of tables) {
+    assert.match(tablename, /^[a-z_]+$/);
+    const row = (await pool.query(`SELECT count(*)::int AS n, md5(coalesce(string_agg(j::text, '|' ORDER BY j::text),'')) AS hash FROM (SELECT to_jsonb(t) AS j FROM "${tablename}" t) x`)).rows[0];
+    counts[tablename] = row.n;
+    fingerprints[tablename] = row.hash;
+  }
+  const ledger = (await pool.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r) => r.version);
+  assert.deepEqual(ledger, Array.from({length:16},(_,i)=>i+1));
+  // NULL relacl means PostgreSQL's default owner-only ACL, not missing protection.
+  // Compare effective ACLs and additionally check actual client-role permissions.
+  const security = (await pool.query(`SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,
+    coalesce(c.relacl,acldefault('r',c.relowner))::text AS effective_acl FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind='r' ORDER BY c.relname`)).rows;
+  assert.equal(security.every((r)=>r.relrowsecurity),true);
+  const clientGrants = (await pool.query(`SELECT count(*)::int AS n FROM pg_class c
+    JOIN pg_namespace n ON n.oid=c.relnamespace CROSS JOIN (VALUES ('anon'),('authenticated')) roles(name)
+    WHERE n.nspname='public' AND c.relkind='r' AND (
+      has_table_privilege(roles.name,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+      OR has_any_column_privilege(roles.name,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))`)).rows[0].n;
+  assert.equal(clientGrants,0);
+  const constraints = (await pool.query(`SELECT c.conname,c.contype,c.convalidated,pg_get_constraintdef(c.oid) AS definition FROM pg_constraint c
+    JOIN pg_namespace n ON n.oid=c.connamespace WHERE n.nspname='public' ORDER BY c.conname`)).rows;
+  assert.equal(constraints.filter((c)=>!c.convalidated).length,0);
+  const policies = (await pool.query("SELECT * FROM pg_policies WHERE schemaname='public' ORDER BY tablename,policyname")).rows;
+  assert.equal(policies.length,0);
+  const defaultPrivileges = (await pool.query(`SELECT pg_get_userbyid(d.defaclrole) AS owner,
+    coalesce(n.nspname,'') AS schema,d.defaclobjtype,d.defaclacl::text FROM pg_default_acl d
+    LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace ORDER BY owner,schema,d.defaclobjtype`)).rows;
+  const sequences = {};
+  for (const name of ['task_code_seq','work_request_code_seq']) sequences[name] = (await pool.query(`SELECT last_value,is_called FROM ${name}`)).rows[0];
+  const orphan = (await pool.query(`SELECT count(*)::int AS n FROM tasks t LEFT JOIN work_requests r ON r.id=t.source_request_id
+    LEFT JOIN users u ON u.id=t.assignee_id LEFT JOIN location_divisions m ON m.location_id=t.location_id AND m.division_id=t.responsible_division_id
+    WHERE r.id IS NULL OR u.id IS NULL OR m.id IS NULL`)).rows[0].n;
+  assert.equal(orphan,0);
+  const linked = (await pool.query(`SELECT count(*)::int AS n FROM work_requests r JOIN tasks p ON p.id=r.source_task_id AND p.location_id=r.approval_location_id
+    JOIN users u ON u.id=r.approval_decided_by_id WHERE r.blocks_completion`)).rows[0].n;
+  assert.equal(linked,2);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM tasks t JOIN work_requests r ON r.id=t.fulfillment_approval_id AND t.source_request_id=r.id WHERE r.supersedes_approval_id IS NOT NULL')).rows[0].n,1);
+  return {ledger,counts,fingerprints,security,constraints,policies,defaultPrivileges,sequences};
+}
+async function main() {
+  localDocker = createLocalDocker();
+  const gitRoot = realpathSync(execFileSync('git', ['-C', repository, 'rev-parse', '--show-toplevel'], {encoding:'utf8'}).trim());
+  assert.equal(gitRoot, repository, 'Helper must reside in the real repository root');
+  docker('image','inspect',image); // No automatic pull or dependency installation.
+  const apiRequire = createRequire(join(repository, 'apps/api/package.json'));
+  apiRequire('reflect-metadata');
+  const { Pool } = apiRequire('pg');
+  const { ConfigService } = apiRequire('@nestjs/config');
+  const { DatabaseService } = apiRequire('./dist/database/database.service.js');
+  await withCleanup(async () => {
+    stage = 'temporary directory preflight';
+    directory = createOwnedTemp(repository);
+    stage = 'provision source';
+    const source = await provision('source');
+    stage = 'provision target';
+    const target = await provision('target');
+    assert.notEqual(source.id, target.id);
+    stage = 'source migration and synthetic seed';
+    database = new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:source.url}));
+    await database.onModuleInit(); // Real migration path only; no identity seed, server or workers.
+    await seed(database);
+    await database.onApplicationShutdown();
+    database = undefined;
+    const sourcePool = new Pool({connectionString:source.url}); pools.push(sourcePool);
+    const before = await snapshot(sourcePool);
+    assert.equal(before.counts.users,2); assert.equal(before.counts.locations,4); // Three v12 canonical seed rows + one synthetic.
+    assert.equal(before.counts.work_requests,3); assert.equal(before.counts.tasks,2);
+    console.log(JSON.stringify({phase:'source',version:sql(source,source.db,'SHOW server_version'),schema:16,counts:before.counts}));
+    stage = 'dump and archive validation';
+    directory.validate();
+    docker('exec',source.id,'pg_dump','-U','postgres','-d',source.db,'--format=custom','--file=/tmp/drill.dump');
+    directory.validate();
+    const archive = join(directory.path,`synthetic-${new Date().toISOString().replace(/[:.]/g,'-')}.dump`);
+    docker('cp',`${source.id}:/tmp/drill.dump`,archive);
+    assert.ok(statSync(archive).size > 0);
+    const toc = docker('exec',source.id,'pg_restore','--list','/tmp/drill.dump');
+    assert.ok(toc.includes('schema_migrations') && toc.includes('TABLE DATA') && toc.includes('FK CONSTRAINT'));
+    const digest = createHash('sha256').update(readFileSync(archive)).digest('hex');
+    stage = 'target restore and verification';
+    docker('cp',archive,`${target.id}:/tmp/drill.dump`);
+    assert.equal(sql(target,target.db,"SELECT count(*) FROM pg_tables WHERE schemaname='public'"),'0');
+    docker('exec',target.id,'pg_restore','-U','postgres','--dbname',target.db,'--no-owner','--exit-on-error','--single-transaction','/tmp/drill.dump');
+    const targetPool = new Pool({connectionString:target.url}); pools.push(targetPool);
+    const after = await snapshot(targetPool);
+    assert.deepEqual(after,before);
+    console.log(JSON.stringify({phase:'restored',schema:16,counts:after.counts,allTableFingerprintsMatch:true,
+      constraintsSecuritySequencesMatch:true,orphans:0,archiveBytes:statSync(archive).size,archiveSha256:digest,result:'PASS'}));
+  }, async () => {
+    stage = 'cleanup';
+    const closers = [...pools.map((p)=>()=>p.end()), ...(database ? [()=>database.onApplicationShutdown()] : [])];
+    const settled = await Promise.allSettled(closers.map((close)=>Promise.resolve().then(close)));
+    const cleanup = settled.filter((r)=>r.status === 'rejected').map((r)=>r.reason);
+    for (const container of owned.reverse()) {
+      try {
+        const info = JSON.parse(docker('inspect',container.id))[0];
+        assert.equal(info.Config.Labels['barrels.restore-drill'],runId);
+        assert.equal(info.Name,`/${container.name}`);
+        docker('stop',container.id);
+        docker('rm',container.id);
+      } catch (error) { cleanup.push(error); }
+    }
+    if (directory) {
+      try { directory.remove(); } catch (error) { cleanup.push(error); }
+    }
+    if (!cleanup.length) console.log('Disposable containers and temporary archive cleaned.');
+    return cleanup;
+  });
+}
+module.exports = { localDockerEndpoint, createLocalDocker, dockerCommand, sanitize, errorReport,
+  assertOutsideRepository, createOwnedTemp, withCleanup, waitForPostgres };
+if (require.main === module) {
+  const command = process.argv.slice(2);
+  const report = (error) => { console.error(JSON.stringify({result:'FAIL', ...errorReport(error)})); process.exitCode=1; };
+  if (command.length === 1 && command[0] === '--run-synthetic') main().catch(report);
+  else if (command.length === 1 && command[0] === '--check-local-docker') {
+    try { console.log(createLocalDocker().endpoint); } catch (error) { report(error); }
+  } else {
+    console.log('Usage: node scripts/disposable-restore-drill.cjs --run-synthetic | --check-local-docker | --help\nRequires verified local Docker, postgres:17-alpine image, installed dependencies and a fresh API build.\nCreates two owned ephemeral containers, bootstraps real schema, dumps/restores synthetic data, then removes both and the temporary dump. Accepts NO database URLs. Never runs AppModule/workers.\n--check-local-docker only validates and prints the local endpoint; creates no resources.');
+    process.exitCode = command.length === 0 || (command.length === 1 && command[0] === '--help') ? 0 : 1;
+  }
+}

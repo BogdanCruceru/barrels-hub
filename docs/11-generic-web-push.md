@@ -1,5 +1,7 @@
 # Generic Web Push
 
+> Referință de subsistem. Pentru starea curentă și autorizarea destinatarilor consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și [PERMISSIONS](PERMISSIONS.md). Rutarea largă pe roluri din etapele inițiale nu înlocuiește politicile canonice actuale pentru Taskuri, Cereri și aprobări linked. Activarea live se verifică separat.
+
 ## 1. Scop și condiții de utilizare
 
 Generic Web Push trimite notificări operaționale utilizatorilor Barrel Hub chiar dacă PWA nu este deschisă.

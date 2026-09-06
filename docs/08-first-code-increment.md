@@ -1,5 +1,7 @@
 # Primul increment de cod
 
+> Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
+
 ## Obiectiv
 
 Primul increment produce o aplicație rulabilă în care un utilizator autentificat creează o cerere de tip problemă, aprobare sau sugestie, iar un manager autorizat o vede în inboxul locației sale.

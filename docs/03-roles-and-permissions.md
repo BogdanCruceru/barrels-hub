@@ -1,5 +1,7 @@
 # Roluri și permisiuni
 
+> Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
+
 ## 1. Model de autorizare
 
 Accesul este determinat de:

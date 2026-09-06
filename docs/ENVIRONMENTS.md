@@ -1,0 +1,35 @@
+# Logical environment registry
+
+Never select a target using the word “production” alone. Verify project, service, database identity and explicit authorization together. No live variable values were inspected for this document.
+
+| Logical environment | Identity / purpose | Safety boundary |
+|---|---|---|
+| LOCAL | `C:\Dev\barrels-hub`; Web development server + API; PGlite default, optional local PostgreSQL | Developer/test data only. `compose.yaml` is a persistent local convenience service, **not automatically disposable**. |
+| DEVELOPMENT/TEST | Railway project `talented-wisdom`, environment named **`production`**, `@barrels/api`, `@barrels/web` | This is logically Development/Test, not Client Production. DB and object-store access still require task-specific authorization. |
+| CLIENT PRODUCTION | `https://hub.foodstation.ro`, separate active environment/database | PROTECTED. Explicit Client Production release/maintenance authorization required. Not accessed or runtime-validated by Slice 3. |
+
+Development/Test public addresses previously supplied in the approved project context: Web `https://barrelsweb-production.up.railway.app/`; API `https://barrelsapi-production.up.railway.app/api/v1`. They are health/navigation references, never restore destinations. Slice 3 performs no live HTTP or provider operations.
+
+## Local start
+
+From repository root with the declared Node/pnpm toolchain and installed dependencies:
+
+```powershell
+pnpm install --frozen-lockfile
+$env:NODE_ENV = 'development'
+pnpm dev
+```
+
+This is a local-only example, not an instruction to change Railway `NODE_ENV`. Demo users remain off unless explicitly enabled for local testing. Provision identities separately where appropriate; no production PINs or default credential values belong in this guide.
+
+Web defaults to port 5173; API to 3000 with `/api/v1`. `PORT` takes precedence over `API_PORT`. PGlite path is relative to the API process working directory; do not assume root `data/` when using pnpm's package working directory. PostgreSQL requires explicit data-store configuration and a protected connection string. See [variables](ENVIRONMENT-VARIABLES.md).
+
+## Disposable versus local persistent
+
+The [restore helper](../scripts/disposable-restore-drill.cjs) creates its own fresh local containers, labeled by run ID, with ephemeral data and loopback-only randomly assigned ports. It never adopts `compose.yaml`, `DATABASE_URL`, a supplied dump or a live DB URL. Local trust authentication is confined to that short-lived drill; do not copy it into live infrastructure.
+
+The test harness additionally requires test-named URLs; role bootstrap requires a local cluster explicitly marked `bh103.disposable_cluster=on`. A localhost tunnel is not proof that a real database is disposable. Only provision that marker on owned test clusters.
+
+## Deployment evidence
+
+At the Slice 3 base: user-confirmed API SUCCESS / PostgreSQL connected / v16 ready; Web SKIPPED for the test-only Slice 2 commit. See [current state](PROJECT-CURRENT-STATE.md). No Railway variables, watch paths, provider backup policies, live renewable-session flags or storage activation were re-read. Unknown live state must stay unknown, not inferred from repository defaults.
