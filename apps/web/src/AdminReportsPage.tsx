@@ -20,6 +20,7 @@ import {
   listAdminLocations,
 } from "./api";
 import { useAuth } from "./auth";
+import { AdminRequestReportsPage } from "./AdminRequestReportsPage";
 
 const PAGE_SIZE = 50;
 
@@ -280,6 +281,33 @@ function ReportMobileCards({ rows }: { rows: TaskReportRowDto[] }): React.JSX.El
 }
 
 export function AdminReportsPage(): React.JSX.Element {
+  const [tab, setTab] = useState<"tasks" | "requests">("tasks");
+  return (
+    <>
+      <div className="report-tabs" role="tablist" aria-label="Tip raport">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "tasks"}
+          onClick={() => setTab("tasks")}
+        >
+          Taskuri
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "requests"}
+          onClick={() => setTab("requests")}
+        >
+          Cereri
+        </button>
+      </div>
+      {tab === "tasks" ? <TaskReportsContent /> : <AdminRequestReportsPage />}
+    </>
+  );
+}
+
+function TaskReportsContent(): React.JSX.Element {
   const auth = useAuth();
   const [draft, setDraft] = useState<TaskReportDraftFilters>(defaultTaskReportFilters);
   const [applied, setApplied] = useState<TaskReportDraftFilters>(defaultTaskReportFilters);
