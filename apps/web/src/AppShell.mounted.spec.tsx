@@ -49,14 +49,15 @@ vi.mock("./auth", () => ({
 }));
 
 describe("AppShell renewable logout failure UX", () => {
-  it("clears cached Task notification badges after revalidation failure", async () => {
+  it("preserves cached notification badges after transient revalidation failure", async () => {
     mocks.getManagerNotificationSummary.mockResolvedValue({ unread: 3 });
     mounted = await mountReact(createElement(MemoryRouter,null,createElement(AppShell)));
     await flushReact();
     expect(mounted.container.querySelector(".notification-badge")?.textContent).toBe("3");
     mocks.getManagerNotificationSummary.mockRejectedValue(new Error("Access unavailable"));
     await dispatchEventInAct(window,new Event("focus")); await flushReact();
-    expect(mounted.container.querySelector(".notification-badge")).toBeNull();
+    expect(mounted.container.querySelector(".notification-badge")?.textContent).toBe("3");
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain("Se reîncearcă automat");
   });
   let mounted: MountedReact | undefined;
   let restoreActEnvironment: (() => void) | undefined;
@@ -177,8 +178,19 @@ describe("AppShell renewable logout failure UX", () => {
     expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
 
     await dispatchClick(trigger);
+    const menuLink = mounted.container.querySelector<HTMLAnchorElement>('[role="menu"] a');
+    menuLink?.focus();
+    expect(document.activeElement).toBe(menuLink);
     await dispatchEventInAct(document, new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
     expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    await dispatchClick(trigger);
+    const outsideLink = mounted.container.querySelector<HTMLAnchorElement>('.bottom-nav a');
+    outsideLink?.focus();
+    await dispatchEventInAct(document, new KeyboardEvent("keydown", { bubbles: true, key: "Escape" }));
+    expect(mounted.container.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(outsideLink);
   });
 
   it("does not expose admin navigation to a non-Executive", async () => {

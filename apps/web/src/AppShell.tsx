@@ -5,9 +5,11 @@ import type {
 } from "@barrels/contracts";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { getManagerNotificationSummary, getTaskSummary, listInbox } from "./api";
+import { ApiError, getManagerNotificationSummary, getTaskSummary, listInbox } from "./api";
 import { useAuth } from "./auth";
-import { watchTaskAccess } from "./task-access-refresh";
+
+type CounterKey = "tasks" | "notifications" | "inbox";
+type CounterSlot = { inFlight: boolean; pending: boolean };
 
 function requiresInboxAttention(request: WorkRequestDto): boolean {
   if (request.sourceTaskId && ["SUBMITTED", "IN_REVIEW"].includes(request.status)) return true;
@@ -39,49 +41,121 @@ export function AppShell(): React.JSX.Element {
   const [logoutError, setLogoutError] = useState<string | null>(null);
   const [adminMenuOpen, setAdminMenuOpen] = useState(false);
   const adminMenuRef = useRef<HTMLDivElement>(null);
+  const adminMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const refreshCounters = useRef<((key?: CounterKey, poll?: boolean) => void) | null>(null);
+  // Ownership lasts for this AppShell, not just one auth-context effect.
+  const counterSlots = useRef<Record<CounterKey, CounterSlot>>({
+    tasks: { inFlight: false, pending: false },
+    notifications: { inFlight: false, pending: false },
+    inbox: { inFlight: false, pending: false },
+  });
+  const previousPath = useRef(location.pathname);
+  const counterContext = JSON.stringify([
+    auth.token,
+    auth.principal?.userId,
+    [...new Set(auth.principal?.roles ?? [])].sort(),
+    [...new Set(auth.principal?.locationIds ?? [])].sort(),
+  ]);
+  const [loadedContext, setLoadedContext] = useState(counterContext);
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
   const [requestAttentionCount, setRequestAttentionCount] = useState(0);
-  const inboxSignalCount =
-    (taskSummary?.assigned ?? 0) + (notificationSummary?.unread ?? 0) + requestAttentionCount;
+  const [counterErrors, setCounterErrors] = useState<string[]>([]);
+  const currentCounters = loadedContext === counterContext && Boolean(auth.token);
+  const inboxSignalCount = currentCounters
+    ? (taskSummary?.assigned ?? 0) + (notificationSummary?.unread ?? 0) + requestAttentionCount
+    : 0;
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Route changes deliberately refresh shell counters.
   useEffect(() => {
-    if (!auth.token) return;
+    const token = auth.token;
     let active = true;
-    let requestSequence = 0;
+    setLoadedContext(counterContext);
+    setTaskSummary(null);
+    setNotificationSummary(null);
     setRequestAttentionCount(0);
-    const invalidate = (): void => {
-      ++requestSequence;
-      setTaskSummary(null);
-      setNotificationSummary(null);
+    setCounterErrors([]);
+    if (!token) return;
+
+    // Polls skip busy endpoints. Only meaningful events/context changes request
+    // one follow-up, which must use the latest context after the old read settles.
+    const singleFlight = <T,>(
+      key: CounterKey,
+      read: () => Promise<T>,
+      apply: (value: T) => void,
+      clear: () => void,
+    ): ((poll?: boolean) => void) => {
+      const slot = counterSlots.current[key];
+      const refresh = (poll = false): void => {
+        if (!active) return;
+        if (slot.inFlight) {
+          if (!poll) slot.pending = true;
+          return;
+        }
+        slot.inFlight = true;
+        void Promise.resolve().then(async () => {
+          try {
+            // StrictMode/teardown may cancel this scheduled read before it starts.
+            if (!active) return;
+            const value = await read();
+            if (!active) return;
+            apply(value);
+            setCounterErrors((errors) => errors.filter((error) => error !== key));
+          } catch (error: unknown) {
+            if (!active) return;
+            // An authoritative denial is not a transient transport failure.
+            if (error instanceof ApiError && [401, 403].includes(error.status)) clear();
+            setCounterErrors((errors) => errors.includes(key) ? errors : [...errors, key]);
+          } finally {
+            slot.inFlight = false;
+            if (slot.pending) {
+              slot.pending = false;
+              // Never call this old context's refresh closure from finally.
+              refreshCounters.current?.(key);
+            }
+          }
+        });
+      };
+      return refresh;
     };
-    invalidate();
-    const load = (): void => {
-      const currentRequest = ++requestSequence;
-      void getTaskSummary(auth.token ?? "").then(
-        value => { if (active && currentRequest === requestSequence) setTaskSummary(value); },
-        () => { if (active && currentRequest === requestSequence) setTaskSummary(null); },
-      );
-      void getManagerNotificationSummary(auth.token ?? "").then(
-        value => { if (active && currentRequest === requestSequence) setNotificationSummary(value); },
-        () => { if (active && currentRequest === requestSequence) setNotificationSummary(null); },
-      );
-      void listInbox(auth.token ?? "").then(
-        (requests) => { if (active && currentRequest === requestSequence) setRequestAttentionCount(requests.filter(requiresInboxAttention).length); },
-        () => { if (active && currentRequest === requestSequence) setRequestAttentionCount(0); },
-      );
+    const tasks = singleFlight("tasks", () => getTaskSummary(token), setTaskSummary, () => setTaskSummary(null));
+    const notifications = singleFlight("notifications", () => getManagerNotificationSummary(token), setNotificationSummary, () => setNotificationSummary(null));
+    const inbox = singleFlight("inbox", () => listInbox(token),
+      (requests) => setRequestAttentionCount(requests.filter(requiresInboxAttention).length),
+      () => setRequestAttentionCount(0));
+    const operations = { tasks, notifications, inbox };
+    const load = (key?: CounterKey, poll = false): void => {
+      if (key) operations[key](poll);
+      else { tasks(poll); notifications(poll); inbox(poll); }
     };
+    refreshCounters.current = load;
     load();
-    const stop = watchTaskAccess(load);
-    window.addEventListener("barrels:notifications-changed", load);
+    // Same refresh events as the Task-access watcher, but polls are deliberately
+    // separate: that watcher's single callback cannot distinguish trigger kinds.
+    const onRefresh = (): void => load();
+    const onVisible = (): void => {
+      if (document.visibilityState === "visible") load();
+    };
+    const timer = window.setInterval(() => load(undefined, true), 15_000);
+    const events = ["focus", "barrels:task-access-revalidate", "barrels:tasks-changed", "barrels:notifications-changed"];
+    for (const event of events) window.addEventListener(event, onRefresh);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
-      stop();
-      window.removeEventListener("barrels:notifications-changed", load);
+      refreshCounters.current = null;
+      // Discard old-context demand, but NEVER release an unsettled request's slot.
+      for (const slot of Object.values(counterSlots.current)) slot.pending = false;
+      window.clearInterval(timer);
+      for (const event of events) window.removeEventListener(event, onRefresh);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [auth.token, location.pathname]);
+  }, [auth.token, counterContext]);
+
+  useEffect(() => {
+    if (previousPath.current === location.pathname) return;
+    previousPath.current = location.pathname;
+    refreshCounters.current?.();
+  }, [location.pathname]);
 
   useEffect(() => {
     if (!adminMenuOpen) return;
@@ -91,7 +165,12 @@ export function AppShell(): React.JSX.Element {
       }
     };
     const closeOnEscape = (event: KeyboardEvent): void => {
-      if (event.key === "Escape") setAdminMenuOpen(false);
+      if (event.key === "Escape") {
+        setAdminMenuOpen(false);
+        if (adminMenuRef.current?.contains(document.activeElement)) {
+          adminMenuTriggerRef.current?.focus();
+        }
+      }
     };
     document.addEventListener("pointerdown", closeOnOutsidePointer);
     document.addEventListener("keydown", closeOnEscape);
@@ -145,6 +224,7 @@ export function AppShell(): React.JSX.Element {
                   aria-expanded={adminMenuOpen}
                   aria-haspopup="menu"
                   className="ghost mobile-admin-menu-trigger"
+                  ref={adminMenuTriggerRef}
                   onClick={() => setAdminMenuOpen((open) => !open)}
                   type="button"
                 >
@@ -209,6 +289,11 @@ export function AppShell(): React.JSX.Element {
         </p>
       ) : null}
       <main className="content">
+        {currentCounters && counterErrors.length > 0 ? (
+          <p className="muted" role="status">
+            Contoarele nu au putut fi actualizate. Se reîncearcă automat.
+          </p>
+        ) : null}
         <Outlet />
       </main>
       <nav className="bottom-nav" aria-label="Navigație principală">
@@ -217,7 +302,7 @@ export function AppShell(): React.JSX.Element {
         <NavLink to="/requests">Cereri</NavLink>
         <NavLink to="/tasks">
           Taskuri
-          {taskSummary?.active ? (
+          {currentCounters && taskSummary?.active ? (
             <span
               className={`task-badge ${taskSummary.overdue ? "overdue" : ""}`}
               title={
