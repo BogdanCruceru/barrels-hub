@@ -40,6 +40,19 @@ const databaseNow = "2026-08-17T10:10:00.000Z";
 const dueAt = "2026-08-17T10:05:00.000Z";
 
 describe("Phase D linked notification revalidation",()=>{
+  it.each(["scope revoked", "location removed", "role changed", "Task reclassified"])("queued Task push is suppressed: %s", async () => {
+    const harness = deliveryHarness();
+    harness.repository.canReadTask.mockResolvedValue(false);
+    await harness.service.runOnce();
+    expect(harness.sender.send).not.toHaveBeenCalled();
+    expect(harness.repository.cancelDelivery).toHaveBeenCalledWith(expect.any(String), expect.any(String), "TASK_READ_FORBIDDEN");
+  });
+  it("Task authorization dependency failure never sends a queued push", async () => {
+    const harness = deliveryHarness();
+    harness.repository.canReadTask.mockRejectedValue(new Error("Synthetic authorization unavailable"));
+    await harness.service.runOnce().catch(() => undefined);
+    expect(harness.sender.send).not.toHaveBeenCalled();
+  });
   it.each([false,undefined])("queued approval with current authority %s never reaches provider",async allowed=>{
     const context=validRequestContext("APPROVAL_REQUEST");
     context.request!.request.sourceTaskId=taskId;
@@ -401,6 +414,7 @@ function deliveryHarness(
     subscriptionId: context.subscriptionId,
   };
   const repository = {
+    canReadTask: vi.fn(async () => true),
     available: true,
     cancelDelivery: vi.fn(async () => undefined),
     claimDeliveries: vi.fn(async (): Promise<ClaimedPushDelivery[]> => [claim]),

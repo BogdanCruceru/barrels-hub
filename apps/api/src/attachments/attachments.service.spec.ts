@@ -3,6 +3,7 @@ import { HttpException, ServiceUnavailableException } from "@nestjs/common";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
+import { canReadMemoryTask } from "../authorization/task-read.policy";
 import type { WorkRequestsRepository } from "../work-requests/work-requests.repository";
 import type { AttachmentRuntime } from "./attachment-runtime.provider";
 import type {
@@ -106,7 +107,8 @@ describe("AttachmentsService", () => {
     writeNormalized: MockFunction;
   }
   interface WorkRequestMocks {
-    findById: MockFunction;
+    canReadTask: MockFunction;
+    findById: ReturnType<typeof vi.fn<(id: string) => Promise<WorkRequestDto | undefined>>>;
     findTaskById: MockFunction;
     listTaskBlockageNotifications: MockFunction;
   }
@@ -136,6 +138,8 @@ describe("AttachmentsService", () => {
       writeNormalized: vi.fn(),
     };
     workRequests = {
+      canReadTask: vi.fn(async (actor: AuthPrincipal, current: TaskDto) =>
+        canReadMemoryTask(actor, current, await workRequests.findById(current.sourceRequestId), false)),
       findById: vi.fn(),
       findTaskById: vi.fn(),
       listTaskBlockageNotifications: vi.fn(),
@@ -683,6 +687,10 @@ describe("AttachmentsService", () => {
       roles: ["LOCATION_MANAGER"],
       userId: "10000000-0000-4000-8000-000000000099",
     };
+
+    // This formatting test assumes a valid LM scope. Actual scope predicates,
+    // revocation and denial are exercised with real PostgreSQL separately.
+    workRequests.canReadTask.mockResolvedValueOnce(true);
 
     const episodes = await service(enabledRuntime()).listTaskBlockageHistory(taskId, manager);
 

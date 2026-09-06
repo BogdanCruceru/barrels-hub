@@ -9,6 +9,8 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { Injectable, Optional } from "@nestjs/common";
+import { IdentityService } from "../auth/identity.service";
+import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import { assertLinkedApprovalRetry, canDecideLinkedApproval, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
@@ -326,7 +328,44 @@ export class WorkRequestsRepository {
   private requestSequence = 0;
   private taskSequence = 0;
 
-  constructor(@Optional() private readonly database?: DatabaseService) {}
+  constructor(
+    @Optional() private readonly database?: DatabaseService,
+    @Optional() private readonly identity?: IdentityService,
+  ) {}
+
+  async filterReadableTasks(principal: AuthPrincipal, tasks: TaskDto[]): Promise<TaskDto[]> {
+    if (this.database?.enabled) {
+      const allowed = await readableTaskIds(this.database, principal.userId, tasks.map(task => task.id));
+      return tasks.filter(task => allowed.has(task.id));
+    }
+    // HTTP guards already resolve active identity. Re-resolve in the running memory
+    // application too; direct unit fixtures can supply their authenticated principal.
+    const user = this.identity ? await this.identity.findDirectoryUser(principal.userId) : undefined;
+    const actor = this.identity ? (user ? { ...user, userId: user.id } : null) : principal;
+    const visible: TaskDto[] = [];
+    for (const task of tasks) {
+      if (canReadMemoryTask(actor, task, await this.findById(task.sourceRequestId), await this.isFulfillmentTask(task.id))) {
+        visible.push(task);
+      }
+    }
+    return visible;
+  }
+
+  async canReadTask(principal: AuthPrincipal, task: TaskDto): Promise<boolean> {
+    return (await this.filterReadableTasks(principal, [task])).length === 1;
+  }
+
+  async listReadableTasks(principal: AuthPrincipal): Promise<TaskDto[]> {
+    if (!this.database?.enabled) return this.filterReadableTasks(principal, await this.listTasks());
+    // Projection and authorization share one database snapshot.
+    const result = await this.database.query<TaskRow>(
+      `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+              responsible_division_id, source_request_id, ${taskDisplayProjection}
+       FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ORDER BY created_at DESC`,
+      [principal.userId, null],
+    );
+    return result.rows.map(taskFromRow);
+  }
 
   get persistent(): boolean {
     return Boolean(this.database?.enabled);

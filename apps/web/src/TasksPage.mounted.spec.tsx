@@ -284,6 +284,39 @@ describe("TasksPage mounted attachment integration", () => {
     return taskCard(mounted.container, currentTaskId);
   }
 
+  it.each(["focus", "barrels:task-access-revalidate"])("removes cached list/detail on revoked access: %s", async event => {
+    const mounted = await mountTasks(principal, [task], `/tasks?taskId=${taskId}`);
+    expect(mounted.container.textContent).toContain(task.title);
+    apiMocks.listTasks.mockResolvedValue([]);
+    await dispatchEventInAct(window, new Event(event));
+    await flushReact();
+    expect(mounted.container.textContent).not.toContain(task.title);
+    expect(mounted.container.textContent).not.toContain(task.description);
+    expect(apiMocks.adminCloseTask).not.toHaveBeenCalled();
+  });
+
+  it("failed revalidation clears sensitive cached detail", async () => {
+    const mounted = await mountTasks(principal, [task], `/tasks?taskId=${taskId}`);
+    apiMocks.listTasks.mockRejectedValue(new ApiError("Task indisponibil", 403));
+    await dispatchEventInAct(window, new Event("focus"));
+    await flushReact();
+    expect(mounted.container.textContent).not.toContain(task.title);
+    expect(mounted.container.textContent).toContain("Task indisponibil");
+  });
+
+  it("out-of-order refresh cannot restore a Task after access was revoked", async () => {
+    const mounted = await mountTasks(principal, [task], `/tasks?taskId=${taskId}`);
+    let resolveOld!: (tasks: TaskDto[]) => void;
+    apiMocks.listTasks.mockImplementationOnce(() => new Promise<TaskDto[]>(resolve => { resolveOld = resolve; }));
+    await dispatchEventInAct(window, new Event("focus"));
+    apiMocks.listTasks.mockResolvedValue([]);
+    await dispatchEventInAct(window, new Event("barrels:task-access-revalidate"));
+    await flushReact();
+    resolveOld([task]);
+    await flushReact();
+    expect(mounted.container.textContent).not.toContain(task.title);
+  });
+
   it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "STAFF"] as const)(
     "shows canonical Task context independently of %s classification permission",
     async (role) => {
@@ -938,6 +971,136 @@ describe("TasksPage mounted attachment integration", () => {
     expect(confirm.disabled).toBe(true);
     expect(card.textContent).toContain("Termenul trebuie să fie în viitor înainte de confirmare.");
     expect(card.textContent).not.toContain("Reatribuie taskul");
+  });
+
+  async function prepareResumeRecovery(extraTasks: TaskDto[] = []) {
+    const manager: AuthPrincipal = { ...principal, userId: "synthetic-manager", roles: ["EXECUTIVE_MANAGER"] };
+    const resumedTask: TaskDto = { ...task, dueAt: "2030-08-23T10:07:00.000Z" };
+    const plan: TaskResumePlanDto = {
+      canDecide: true, state: "AWAITING", resumeNotificationId: "synthetic-notification",
+      snapshot: { assigneeId: resumedTask.assigneeId, assigneeName: resumedTask.assigneeName,
+        dueAt: resumedTask.dueAt!, resumedAt: resumedTask.updatedAt, taskUpdatedAt: resumedTask.updatedAt },
+    };
+    apiMocks.getTaskResumePlan.mockResolvedValue(plan);
+    apiMocks.decideTaskResumePlan.mockRejectedValue(new ApiError("Stale plan", 409));
+    const mounted = await mountTasks(manager, [resumedTask, ...extraTasks], `/tasks?taskId=${taskId}`);
+    return { mounted, resumedTask, plan, recover: async () => {
+      await dispatchClick(exactButton(taskCard(mounted.container), "Confirmă planul"));
+      await flushReact();
+    } };
+  }
+
+  it.each([403, 404, "network"] as const)("409 recovery keeps authorized Task when resume-plan fails: %s", async failure => {
+    const { mounted, resumedTask, recover } = await prepareResumeRecovery();
+    const card = taskCard(mounted.container);
+    const approvals = card.querySelector(".task-approvals");
+    const oldDenial = vi.fn();
+    window.addEventListener("barrels:task-access-denied", oldDenial);
+    try {
+      apiMocks.listTasks.mockResolvedValue([{ ...resumedTask }]);
+      apiMocks.getTaskResumePlan.mockRejectedValue(failure === "network" ? new Error("Offline") : new ApiError("Denied", failure));
+      await recover();
+      expect(taskCard(mounted.container)).toBe(card);
+      expect(card.textContent).toContain(resumedTask.title);
+      expect(card.textContent).toContain(resumedTask.description);
+      expect(card.querySelector(".task-approvals")).toBe(approvals);
+      expect(card.querySelector(".resume-plan-actions")).toBeNull();
+      expect(card.textContent).toContain(failure === "network" ? "Planul de reluare nu a putut fi încărcat" : "Planul de reluare nu este disponibil");
+      expect(apiMocks.listTasks).toHaveBeenCalledTimes(2);
+      expect(apiMocks.getTaskResumePlan).toHaveBeenCalledTimes(2);
+      expect(apiMocks.decideTaskResumePlan).toHaveBeenCalledTimes(1);
+      expect(oldDenial).not.toHaveBeenCalled();
+    } finally { window.removeEventListener("barrels:task-access-denied", oldDenial); }
+  });
+
+  it("409 recovery clears truly absent Task and skips resume-plan", async () => {
+    const { mounted, recover } = await prepareResumeRecovery();
+    apiMocks.listTasks.mockResolvedValue([]);
+    await recover();
+    expect(mounted.container.textContent).not.toContain(task.description);
+    expect(mounted.container.querySelector(".task-approvals")).toBeNull();
+    expect(mounted.container.querySelector(".resume-plan-actions")).toBeNull();
+    expect(apiMocks.getTaskResumePlan).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(["network", 503] as const)("409 recovery list failure %s preserves last confirmed Tasks", async failure => {
+    const { mounted, recover } = await prepareResumeRecovery();
+    const card = taskCard(mounted.container);
+    apiMocks.listTasks.mockRejectedValue(failure === "network" ? new Error("Offline") : new ApiError("Unavailable", failure));
+    await recover();
+    expect(taskCard(mounted.container)).toBe(card);
+    expect(card.textContent).toContain(task.description);
+    expect(mounted.container.textContent).toContain("Taskurile nu au putut fi reîncărcate");
+    expect(apiMocks.getTaskResumePlan).toHaveBeenCalledTimes(1);
+  });
+
+  it("background list transport failure preserves confirmed Task but never restores a removed Task", async () => {
+    const { mounted } = await prepareResumeRecovery();
+    apiMocks.listTasks.mockRejectedValue(new Error("Offline"));
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    expect(mounted.container.textContent).toContain(task.description);
+    apiMocks.listTasks.mockResolvedValue([]);
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    apiMocks.listTasks.mockRejectedValue(new Error("Offline again"));
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    expect(mounted.container.textContent).not.toContain(task.description);
+  });
+
+  it("older manual recovery list cannot undo a newer authoritative removal", async () => {
+    const { mounted, resumedTask, recover } = await prepareResumeRecovery();
+    const oldList = deferred<TaskDto[]>();
+    apiMocks.listTasks.mockImplementationOnce(() => oldList.promise);
+    await recover();
+    apiMocks.listTasks.mockResolvedValue([]);
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    oldList.resolve([resumedTask]); await flushReact();
+    expect(mounted.container.textContent).not.toContain(task.description);
+    expect(apiMocks.getTaskResumePlan).toHaveBeenCalledTimes(1);
+  });
+
+  it("older manual resume-plan cannot restore cache after authoritative removal", async () => {
+    const { mounted, resumedTask, plan, recover } = await prepareResumeRecovery();
+    const oldPlan = deferred<TaskResumePlanDto>();
+    apiMocks.listTasks.mockResolvedValue([{ ...resumedTask }]);
+    apiMocks.getTaskResumePlan.mockImplementationOnce(() => oldPlan.promise);
+    await recover();
+    expect(apiMocks.getTaskResumePlan).toHaveBeenCalledTimes(2);
+    apiMocks.listTasks.mockResolvedValue([]);
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    oldPlan.resolve(plan); await flushReact();
+    expect(mounted.container.textContent).not.toContain(task.description);
+    expect(mounted.container.querySelector(".resume-plan-actions")).toBeNull();
+    // A later independent grant must load fresh plan data, not resurrect this cache.
+    const freshPlan = deferred<TaskResumePlanDto>();
+    apiMocks.getTaskResumePlan.mockImplementationOnce(() => freshPlan.promise);
+    apiMocks.listTasks.mockResolvedValue([{ ...resumedTask }]);
+    await dispatchEventInAct(window, new Event("focus")); await flushReact();
+    expect(mounted.container.querySelector(".resume-plan-actions")).toBeNull();
+    freshPlan.resolve({ canDecide: false, state: "NONE" }); await flushReact();
+  });
+
+  it.each(["list", "plan"] as const)("switching A to B ignores A recovery %s", async phase => {
+    const taskB = { ...task, id: "synthetic-b", title: "Task B", description: "Detail B" };
+    const { mounted, resumedTask, plan, recover } = await prepareResumeRecovery([taskB]);
+    const oldList = deferred<TaskDto[]>();
+    const oldPlan = deferred<TaskResumePlanDto>();
+    if (phase === "list") apiMocks.listTasks.mockImplementationOnce(() => oldList.promise);
+    else {
+      apiMocks.listTasks.mockResolvedValue([{ ...resumedTask }, taskB]);
+      apiMocks.getTaskResumePlan.mockImplementationOnce(() => oldPlan.promise);
+    }
+    await recover();
+    apiMocks.getTaskResumePlan.mockResolvedValue({ canDecide: false, state: "NONE" });
+    await dispatchClick(exactButton(taskCard(mounted.container, taskB.id), "Deschide taskul"));
+    await flushReact();
+    const bCard = taskCard(mounted.container, taskB.id);
+    const bPanel = bCard.querySelector(".task-approvals");
+    if (phase === "list") oldList.resolve([resumedTask]); else oldPlan.resolve(plan);
+    await flushReact();
+    expect(taskCard(mounted.container, taskB.id)).toBe(bCard);
+    expect(bCard.querySelector(".task-approvals")).toBe(bPanel);
+    expect(bCard.textContent).toContain("Detail B");
+    expect(bCard.querySelector(".resume-plan-actions")).toBeNull();
   });
 
   it("refetches task and resume-plan state after a 409 without a duplicate submit", async () => {

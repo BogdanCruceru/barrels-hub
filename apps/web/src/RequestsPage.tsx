@@ -31,6 +31,7 @@ import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
 import { canUploadReportForRequest } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
+import { watchTaskAccess } from "./task-access-refresh";
 import { LinkedApprovalInboxActions } from "./TaskApprovalsPanel";
 
 const kindLabels: Record<WorkRequestKind, string> = {
@@ -1050,43 +1051,40 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     const token = auth.token;
     const userId = auth.principal.userId;
     let active = true;
-    const loadAssignedTasks = (): void => {
-      void listTasks(token).then(
-        (tasks) => {
-          if (active) {
-            setAssignedTasks(
-              tasks.filter((task) => task.assigneeId === userId && task.status === "ASSIGNED"),
-            );
-          }
-        },
-        () => undefined,
-      );
+    let sequence = 0;
+    const invalidate = (): void => {
+      ++sequence;
+      setAssignedTasks([]);
+      setManagerNotifications([]);
     };
-
+    invalidate();
+    const loadAssignedTasks = (): void => {
+      const version = ++sequence;
+      void Promise.all([listTasks(token), listManagerNotifications(token)])
+        .then(([tasks, notifications]) => {
+          if (!active || version !== sequence) return;
+          setAssignedTasks(
+            tasks.filter((task) => task.assigneeId === userId && task.status === "ASSIGNED"),
+          );
+          setManagerNotifications(notifications);
+        })
+        .catch((caught: unknown) => {
+          if (active && version === sequence) {
+            invalidate();
+            setError(caught instanceof Error ? caught.message : "Inboxul nu a putut fi încărcat.");
+          }
+        })
+        .finally(() => {
+          if (active) setInboxFeedLoading(false);
+        });
+    };
     setInboxFeedLoading(true);
-    void Promise.all([listTasks(token), listManagerNotifications(token)])
-      .then(([tasks, notifications]) => {
-        if (!active) return;
-        setAssignedTasks(
-          tasks.filter((task) => task.assigneeId === userId && task.status === "ASSIGNED"),
-        );
-        setManagerNotifications(notifications);
-      })
-      .catch((caught: unknown) => {
-        if (active) {
-          setError(caught instanceof Error ? caught.message : "Inboxul nu a putut fi încărcat.");
-        }
-      })
-      .finally(() => {
-        if (active) setInboxFeedLoading(false);
-      });
-
-    const intervalId = window.setInterval(loadAssignedTasks, 15_000);
-    window.addEventListener("barrels:tasks-changed", loadAssignedTasks);
+    loadAssignedTasks();
+    const stop = watchTaskAccess(loadAssignedTasks);
     return () => {
       active = false;
-      window.clearInterval(intervalId);
-      window.removeEventListener("barrels:tasks-changed", loadAssignedTasks);
+      ++sequence;
+      stop();
     };
   }, [auth.principal?.userId, auth.token, inbox]);
 

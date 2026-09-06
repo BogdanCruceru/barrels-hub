@@ -34,6 +34,7 @@ import {
   canViewSourceReportForTask,
 } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
+import { watchTaskAccess } from "./task-access-refresh";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 
 const statusLabels: Record<TaskStatus, string> = {
@@ -1154,6 +1155,7 @@ export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<TaskDto[]>([]);
+  const taskReadSequence = useRef(0);
   const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
@@ -1165,6 +1167,12 @@ export function TasksPage(): React.JSX.Element {
   >({});
   const responsibleDivisionRequestVersions = useRef<Record<string, number>>({});
   const focusedTaskId = searchParams.get("taskId");
+  const selectedTaskContext = useRef({ id: focusedTaskId });
+  const manualResumeTask = useRef<TaskDto | undefined>(undefined);
+  if (selectedTaskContext.current.id !== focusedTaskId) {
+    selectedTaskContext.current = { id: focusedTaskId };
+    manualResumeTask.current = undefined;
+  }
   const focusedTask = items.find((task) => task.id === focusedTaskId);
   const focusedResponsibleDivisionState = focusedTask
     ? responsibleDivisionStates[focusedTask.id]
@@ -1182,26 +1190,63 @@ export function TasksPage(): React.JSX.Element {
     if (!auth.token || !auth.principal) return;
     const token = auth.token;
     const userId = auth.principal.userId;
-    void listTasks(token)
-      .then(async (tasks) => {
-        const unseen = tasks.filter((task) => task.assigneeId === userId && !task.seenAt);
-        setNewTaskIds(new Set(unseen.map((task) => task.id)));
-        const markedById = new Map(
-          await Promise.all(
-            unseen.map(
-              async (task) =>
-                [task.id, await transitionTask(token, task.id, { action: "MARK_SEEN" })] as const,
+    let active = true;
+    const invalidate = (): void => {
+      ++taskReadSequence.current;
+      manualResumeTask.current = undefined;
+      setItems([]);
+      setResumePlans({});
+      setResponsibleDivisionStates({});
+    };
+    invalidate();
+    const load = (markSeen = false): void => {
+      const version = ++taskReadSequence.current;
+      void listTasks(token)
+        .then(async (tasks) => {
+          if (!active || version !== taskReadSequence.current) return;
+          const unseen = markSeen ? tasks.filter((task) => task.assigneeId === userId && !task.seenAt) : [];
+          setNewTaskIds(new Set(unseen.map((task) => task.id)));
+          const markedById = new Map(
+            await Promise.all(
+              unseen.map(
+                async (task) =>
+                  [task.id, await transitionTask(token, task.id, { action: "MARK_SEEN" })] as const,
+              ),
             ),
-          ),
-        );
-        setItems(tasks.map((task) => markedById.get(task.id) ?? task));
-        if (unseen.length) window.dispatchEvent(new Event("barrels:tasks-changed"));
-      })
-      .catch((caught: unknown) =>
-        setError(caught instanceof Error ? caught.message : "Taskurile nu au putut fi încărcate."),
-      )
-      .finally(() => setLoading(false));
+          );
+          if (!active || version !== taskReadSequence.current) return;
+          setItems(tasks.map((task) => markedById.get(task.id) ?? task));
+          setError("");
+          if (unseen.length) window.dispatchEvent(new Event("barrels:tasks-changed"));
+        })
+        .catch((caught: unknown) => {
+          if (!active || version !== taskReadSequence.current) return;
+          // Transport failure means unknown availability, not revoked visibility.
+          if (caught instanceof ApiError && [401, 403].includes(caught.status)) invalidate();
+          setError(caught instanceof Error ? caught.message : "Taskurile nu au putut fi încărcate.");
+        })
+        .finally(() => { if (active) setLoading(false); });
+    };
+    load(true);
+    // Local writes already apply their returned authoritative DTO. Do not race
+    // those updates by responding to this page's own tasks-changed signal.
+    const stop = watchTaskAccess(() => load(), false);
+    return () => { active = false; ++taskReadSequence.current; stop(); };
   }, [auth.principal, auth.token]);
+
+  // Authoritative list removal unmounts detail panels and discards their caches.
+  // Invalidate pending catalog reads too, so they cannot repopulate removed Tasks.
+  useEffect(() => {
+    const ids = new Set(items.map(task => task.id));
+    const planKeys = new Set(items.map(resumePlanCacheKey));
+    setResumePlans(current => Object.fromEntries(Object.entries(current).filter(([key]) => planKeys.has(key))));
+    setResponsibleDivisionStates(current => Object.fromEntries(Object.entries(current).filter(([id]) => ids.has(id))));
+    for (const id of Object.keys(responsibleDivisionRequestVersions.current)) {
+      if (!ids.has(id)) {
+        responsibleDivisionRequestVersions.current[id] = (responsibleDivisionRequestVersions.current[id] ?? 0) + 1;
+      }
+    }
+  }, [items]);
 
   useEffect(() => {
     if (
@@ -1213,6 +1258,9 @@ export function TasksPage(): React.JSX.Element {
       return;
     }
     let active = true;
+    // The 409 recovery owns this exact list result and its separate plan request.
+    // Avoid an additional effect-driven fetch (and competing error/success state).
+    if (manualResumeTask.current === focusedTask) return;
     const cacheKey = resumePlanCacheKey(focusedTask);
     setResumePlanError(undefined);
     void getTaskResumePlan(auth.token, focusedTask.id)
@@ -1221,13 +1269,7 @@ export function TasksPage(): React.JSX.Element {
       })
       .catch((caught: unknown) => {
         if (active) {
-          setResumePlanError({
-            cacheKey,
-            message:
-              caught instanceof Error
-                ? caught.message
-                : "Planul de reluare nu a putut fi încărcat.",
-          });
+          recordResumePlanFailure(focusedTask, caught);
         }
       });
     return () => {
@@ -1294,6 +1336,7 @@ export function TasksPage(): React.JSX.Element {
   }, [focusedTaskId, items, loading]);
 
   function updateTask(updated: TaskDto): void {
+    ++taskReadSequence.current;
     setItems((current) => current.map((task) => (task.id === updated.id ? updated : task)));
     setNewTaskIds((current) => {
       const next = new Set(current);
@@ -1313,6 +1356,7 @@ export function TasksPage(): React.JSX.Element {
   }
 
   function recordResponsibleDivision(result: AdminTaskResponsibleDivisionResultDto): void {
+    ++taskReadSequence.current;
     setItems((current) =>
       current.map((task) =>
         task.id === result.taskId
@@ -1346,14 +1390,45 @@ export function TasksPage(): React.JSX.Element {
     });
   }
 
+  function recordResumePlanFailure(task: TaskDto, caught: unknown): void {
+    const cacheKey = resumePlanCacheKey(task);
+    setResumePlans(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== cacheKey)));
+    setResumePlanError({ cacheKey, message: caught instanceof ApiError && [401, 403, 404].includes(caught.status)
+      ? "Planul de reluare nu este disponibil sau nu ai permisiunea necesară."
+      : "Planul de reluare nu a putut fi încărcat. Încearcă din nou." });
+  }
+
   async function refreshTaskAndResumePlan(taskId: string): Promise<void> {
     if (!auth.token) return;
-    const tasks = await listTasks(auth.token);
+    const selection = selectedTaskContext.current;
+    if (selection.id !== taskId) return;
+    const version = ++taskReadSequence.current;
+    const current = () => version === taskReadSequence.current && selection === selectedTaskContext.current;
+    let tasks: TaskDto[];
+    try {
+      tasks = await listTasks(auth.token);
+    } catch (caught) {
+      if (!current()) return;
+      if (caught instanceof ApiError && [401, 403].includes(caught.status)) {
+        setItems([]); setResumePlans({});
+      }
+      setError("Taskurile nu au putut fi reîncărcate. Încearcă din nou.");
+      return;
+    }
+    if (!current()) return;
+    const task = tasks.find(candidate => candidate.id === taskId);
+    manualResumeTask.current = task;
     setItems(tasks);
-    const task = tasks.find((candidate) => candidate.id === taskId);
+    setError("");
     if (!task || !canReadResumePlan(auth.principal, task)) return;
-    const plan = await getTaskResumePlan(auth.token, taskId);
-    setResumePlans((current) => ({ ...current, [resumePlanCacheKey(task)]: plan }));
+    setResumePlanError(undefined);
+    try {
+      const plan = await getTaskResumePlan(auth.token, taskId);
+      if (!current()) return;
+      setResumePlans((current) => ({ ...current, [resumePlanCacheKey(task)]: plan }));
+    } catch (caught) {
+      if (current()) recordResumePlanFailure(task, caught);
+    }
   }
 
   function openTask(taskId: string): void {
@@ -1364,7 +1439,17 @@ export function TasksPage(): React.JSX.Element {
 
   const refreshTasksAfterUploadPolicyError = useCallback(async (): Promise<void> => {
     if (!auth.token) return;
-    setItems(await listTasks(auth.token));
+    const version = ++taskReadSequence.current;
+    try {
+      const tasks = await listTasks(auth.token);
+      if (version === taskReadSequence.current) setItems(tasks);
+    } catch (caught) {
+      if (version === taskReadSequence.current) {
+        if (caught instanceof ApiError && [401, 403].includes(caught.status)) { setItems([]); setResumePlans({}); }
+        setError("Taskurile nu au putut fi reîncărcate. Încearcă din nou.");
+      }
+      throw caught;
+    }
   }, [auth.token]);
 
   return (

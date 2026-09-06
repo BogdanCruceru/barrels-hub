@@ -43,6 +43,20 @@ function createService(reassignment = false): {
   );
   const outbox = new OutboxService();
   const repository = new WorkRequestsRepository();
+  const saveNotification = repository.saveManagerNotification.bind(repository);
+  vi.spyOn(repository, "saveManagerNotification").mockImplementation(async notification => {
+    // Legacy notification-format fixtures used orphan Task IDs. Seed their
+    // canonical targets so filtering does not replace the deduplication assertions.
+    if (!(await repository.findTaskById(notification.taskId))) {
+      await repository.saveTask({ id: notification.taskId, code: notification.taskCode,
+        title: notification.title, description: "Synthetic notification target",
+        assigneeId: technicalUserId, assigneeName: notification.assigneeName,
+        locationId: notification.locationId, sourceRequestId: notification.requestId,
+        sourceRequestCode: notification.requestCode, status: "BLOCKED", blockedReviewAt: null,
+        createdAt: notification.createdAt, updatedAt: notification.createdAt });
+    }
+    return saveNotification(notification);
+  });
   const responsibleDivisions = new AdminTaskResponsibleDivisionRepository(
     { enabled: false } as DatabaseService,
     repository,
@@ -721,7 +735,9 @@ describe("WorkRequestsService", () => {
       { action: "APPROVE", dueAt },
       divisionManager,
     );
-    const task = (await service.listTasks(divisionManager))[0];
+    const task = (await service.listTasks(executive))[0];
+    // Assignment decision permission does not itself grant subsequent Task read.
+    expect(await service.listTasks(divisionManager)).toEqual([]);
 
     expect(approved.status).toBe("ASSIGNED");
     expect(task?.dueAt).toBe(dueAt);
@@ -2334,8 +2350,8 @@ describe("WorkRequestsService", () => {
       unread: 1,
     });
     expect(await service.getManagerNotificationSummary(locationManager)).toMatchObject({
-      resumed: 1,
-      unread: 1,
+      resumed: 0,
+      unread: 0,
     });
     expect((await repository.listManagerNotifications()).map(({ type }) => type)).toEqual([
       "TASK_BLOCKED",
@@ -2457,10 +2473,8 @@ describe("WorkRequestsService", () => {
       },
       state: "AWAITING",
     });
-    expect(await service.getTaskResumePlan(task.id, locationManager)).toMatchObject({
-      canDecide: false,
-      state: "AWAITING",
-    });
+    // No canonical LM scope store exists in this memory fixture: fail closed.
+    await expect(service.getTaskResumePlan(task.id, locationManager)).rejects.toMatchObject({ status: 404 });
     await expect(service.getTaskResumePlan(task.id, technical)).rejects.toThrow();
   });
 

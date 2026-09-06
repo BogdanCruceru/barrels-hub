@@ -118,6 +118,9 @@ async function request<T>(
   const requestUrl = `${baseUrl}${path}`;
   const response = await fetch(requestUrl, options);
   if (!response.ok) {
+    // Subresource/action denials are local: approvals, writes and attachments can
+    // require more permission than Task read. Only a Task-list revalidation can
+    // decide which cached Tasks must disappear; never infer it from this status.
     const error: unknown = await response.json().catch(() => ({ message: "Cererea a eșuat." }));
     const payload =
       typeof error === "object" && error !== null ? (error as Record<string, unknown>) : undefined;

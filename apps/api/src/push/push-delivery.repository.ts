@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RoleCode, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
+import { readableTaskIds } from "../authorization/task-read.policy";
 import { canDecideLinkedApproval } from "../work-requests/linked-approvals.policy";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
@@ -118,6 +119,10 @@ function subscriptionFromRow(row: SubscriptionRow): StoredPushSubscription {
 export class PushDeliveryRepository {
   constructor(private readonly database: DatabaseService) {}
 
+  async canReadTask(userId: string, taskId: string): Promise<boolean> {
+    return (await readableTaskIds(this.database, userId, [taskId])).has(taskId);
+  }
+
   get available(): boolean {
     return this.database.enabled;
   }
@@ -177,7 +182,9 @@ export class PushDeliveryRepository {
 
   async findTask(taskId: string): Promise<StoredTaskSnapshot | null> {
     const result = await this.database.query<TaskRow>(
-      `SELECT payload, due_at, blocked_review_at, updated_at
+      `SELECT payload || jsonb_build_object('id', id, 'locationId', location_id,
+                'responsibleDivisionId', responsible_division_id, 'assigneeId', assignee_id,
+                'sourceRequestId', source_request_id) AS payload, due_at, blocked_review_at, updated_at
        FROM tasks
        WHERE id = $1`,
       [taskId],

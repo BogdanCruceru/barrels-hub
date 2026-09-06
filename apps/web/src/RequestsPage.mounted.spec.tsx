@@ -196,6 +196,18 @@ async function changeValue(
 }
 
 describe("RequestsPage mounted attachment integration", () => {
+  it("revoked Task notifications disappear on focus without changing approval/request Inbox", async () => {
+    apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification]);
+    const mounted = await mountReact(createElement(MemoryRouter,{initialEntries:["/inbox"]},
+      createElement(AuthProvider,null,createElement(RequestsPage,{inbox:true}))));
+    mountedRoots.push(mounted); await flushReact(); await flushReact();
+    expect(mounted.container.textContent).toContain(operationalNotification.title);
+    apiMocks.listManagerNotifications.mockResolvedValue([]);
+    await dispatchEventInAct(window,new Event("focus")); await flushReact();
+    expect(mounted.container.textContent).not.toContain(operationalNotification.title);
+    expect(mounted.container.textContent).toContain(request.title);
+    expect(apiMocks.markManagerNotificationRead).not.toHaveBeenCalled();
+  });
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
   let errorSpy: ReturnType<typeof vi.spyOn>;
