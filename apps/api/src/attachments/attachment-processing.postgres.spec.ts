@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ConfigService } from "@nestjs/config";
-import { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { DatabaseService } from "../database/database.service";
 import { MAX_PROCESSING_ATTEMPTS } from "./attachment-processing.policy";
 import {
@@ -10,38 +10,25 @@ import {
   type CreateInitiatedAttachmentInput,
 } from "./attachments.repository";
 
-const databaseUrl = process.env.BH103_POSTGRES_URL;
+const harness = new PostgresTestHarness({ allowRemote: false, prefixRoot: "bh103_processing",
+  sourceConnectionString: process.env.BH103_POSTGRES_URL });
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 
-describe.skipIf(!databaseUrl)("Attachment processing PostgreSQL concurrency", () => {
-  const firstDatabase = new DatabaseService(
-    new ConfigService({ DATABASE_URL: databaseUrl, DATA_STORE: "postgres" }),
-  );
-  const secondDatabase = new DatabaseService(
-    new ConfigService({ DATABASE_URL: databaseUrl, DATA_STORE: "postgres" }),
-  );
-  const firstRepository = new AttachmentsRepository(firstDatabase);
-  const secondRepository = new AttachmentsRepository(secondDatabase);
+describe.skipIf(!harness.target.allowed)("Attachment processing PostgreSQL concurrency", () => {
+  let created: CreatedPostgresTestDatabase;
+  let firstDatabase: DatabaseService;
+  let secondDatabase: DatabaseService;
+  let firstRepository: AttachmentsRepository;
+  let secondRepository: AttachmentsRepository;
   let attachmentId: string;
 
   beforeAll(async () => {
-    const bootstrapPool = new Pool({ connectionString: databaseUrl });
-    try {
-      await bootstrapPool.query(`
-        DO $$
-        BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
-            CREATE ROLE anon NOLOGIN;
-          END IF;
-          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
-            CREATE ROLE authenticated NOLOGIN;
-          END IF;
-        END
-        $$;
-      `);
-    } finally {
-      await bootstrapPool.end();
-    }
+    created = await harness.createDatabase("bh103_processing_workers");
+    const config = new ConfigService({ DATABASE_URL: created.connectionString, DATA_STORE: "postgres" });
+    firstDatabase = new DatabaseService(config);
+    secondDatabase = new DatabaseService(config);
+    firstRepository = new AttachmentsRepository(firstDatabase);
+    secondRepository = new AttachmentsRepository(secondDatabase);
     await firstDatabase.onModuleInit();
     await secondDatabase.onModuleInit();
     const userId = randomUUID();
@@ -76,11 +63,8 @@ describe.skipIf(!databaseUrl)("Attachment processing PostgreSQL concurrency", ()
   }, 60_000);
 
   afterAll(async () => {
-    await Promise.all([
-      firstDatabase.onApplicationShutdown(),
-      secondDatabase.onApplicationShutdown(),
-    ]);
-  });
+    if (created) await harness.closeAndDrop(created, [firstDatabase, secondDatabase]);
+  }, 60_000);
 
   it("claims one attachment exactly once across two database connections", async () => {
     const claims = await Promise.all([
