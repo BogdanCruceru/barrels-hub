@@ -23,6 +23,7 @@ export const lifecyclePushEventTypes = [
   "task.admin_closed",
   "request.created",
   "request.review_decided",
+  "request.fulfillment_completed",
 ] as const;
 export type LifecyclePushEventType = (typeof lifecyclePushEventTypes)[number];
 
@@ -42,6 +43,7 @@ export const derivedPushEventTypes = [
   "push.task.admin_closed",
   "push.request.approval_submitted",
   "push.request.approval_approved",
+  "push.request.fulfillment_completed",
   "push.request.approval_rejected",
   "push.request.problem_submitted",
   "push.request.suggestion_accepted",
@@ -114,7 +116,7 @@ export type PushExpectedState =
       requestKind: "PROBLEM_REPORT";
     }
   | {
-      decision: "ACCEPTED" | "APPROVED" | "REJECTED";
+      decision: "ACCEPTED" | "APPROVED" | "REJECTED" | "FULFILLED";
       kind: "REQUEST_DECISION";
       requestKind: "APPROVAL_REQUEST" | "SUGGESTION";
     };
@@ -160,6 +162,7 @@ export interface ClaimedPushDelivery {
 }
 
 export interface PushDeliveryContext extends ClaimedPushDelivery {
+  linkedAuthorityAllowed?: boolean;
   databaseNow: string;
   recipient: PushRecipient | null;
   request: StoredRequestSnapshot | null;

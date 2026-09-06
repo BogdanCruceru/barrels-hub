@@ -9,6 +9,7 @@ import { getManagerNotificationSummary, getTaskSummary, listInbox } from "./api"
 import { useAuth } from "./auth";
 
 function requiresInboxAttention(request: WorkRequestDto): boolean {
+  if (request.sourceTaskId && ["SUBMITTED", "IN_REVIEW"].includes(request.status)) return true;
   if (
     !request.decisionReadAt &&
     ((request.kind === "APPROVAL_REQUEST" &&
@@ -47,15 +48,19 @@ export function AppShell(): React.JSX.Element {
   // biome-ignore lint/correctness/useExhaustiveDependencies: Route changes deliberately refresh shell counters.
   useEffect(() => {
     if (!auth.token) return;
+    let active = true;
+    let requestSequence = 0;
+    setRequestAttentionCount(0);
     const load = (): void => {
+      const currentRequest = ++requestSequence;
       void getTaskSummary(auth.token ?? "").then(setTaskSummary, () => undefined);
       void getManagerNotificationSummary(auth.token ?? "").then(
         setNotificationSummary,
         () => undefined,
       );
       void listInbox(auth.token ?? "").then(
-        (requests) => setRequestAttentionCount(requests.filter(requiresInboxAttention).length),
-        () => undefined,
+        (requests) => { if (active && currentRequest === requestSequence) setRequestAttentionCount(requests.filter(requiresInboxAttention).length); },
+        () => { if (active && currentRequest === requestSequence) setRequestAttentionCount(0); },
       );
     };
     load();
@@ -63,6 +68,7 @@ export function AppShell(): React.JSX.Element {
     window.addEventListener("barrels:tasks-changed", load);
     window.addEventListener("barrels:notifications-changed", load);
     return () => {
+      active = false;
       window.clearInterval(intervalId);
       window.removeEventListener("barrels:tasks-changed", load);
       window.removeEventListener("barrels:notifications-changed", load);

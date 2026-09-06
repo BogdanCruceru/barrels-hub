@@ -13,6 +13,10 @@ import { AuthorizationService } from "../authorization/authorization.service";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import { DatabaseService } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
+import { PushDeliveryRepository } from "../push/push-delivery.repository";
+import { PushRecipientResolver } from "../push/push-recipient-resolver";
+import { derivePushPayload, revalidationFailure } from "../push/push-delivery.service";
+import type { LifecycleOutboxEvent } from "../push/push-delivery.types";
 import { AdminTaskResponsibleDivisionRepository } from "./admin-task-responsible-division.repository";
 import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import { LinkedApprovalsController } from "./linked-approvals.controller";
@@ -115,6 +119,189 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     };
   }
   async function approvalRow(id: string) { return (await db.query("SELECT * FROM work_requests WHERE id=$1", [id])).rows[0]!; }
+
+  describe("Phase D supersession and scoped notifications", () => {
+    it.each(["APPROVE","REJECT"])("%s notification is personal to non-manager requester",async action=>{
+      const f=await fixture();const a=await linked.create(f.task.id,createInput,randomUUID(),f.assignee);
+      await decision(f,a.id,{decision:action,...(action==="REJECT"?{decisionReason:"Synthetic"}:{})});
+      const pushRepo=new PushDeliveryRepository(db);const resolver=new PushRecipientResolver(new AuthorizationService(),pushRepo);
+      expect(await resolver.resolveRequest(await source(a.id,"request.review_decided"),(await pushRepo.findRequest(a.id))!)).toEqual([f.assignee.userId]);
+      const inbox=await work.listInbox(f.assignee);expect(inbox.find(r=>r.id===a.id)?.decisionReadAt).toBeUndefined();
+      expect((await work.listInbox(f.dm)).some(r=>r.id===a.id)).toBe(false);
+      const seen=await work.markDecisionRead(a.id,f.assignee);expect(seen.decisionReadAt).toEqual(expect.any(String));
+      expect((await work.listInbox(f.assignee)).find(r=>r.id===a.id)?.decisionReadAt).toBe(seen.decisionReadAt);
+    });
+    it("fulfillment verification and personal event roll back together if event persistence fails",async()=>{
+      const f=await fixture();const a=await create(f,{fulfillmentDivisionId:f.fulfillmentDivisionId});
+      const approved=await decision(f,a.id,fulfillmentInput(f));const id=approved.fulfillmentTask!.id;
+      for(const action of ["ACKNOWLEDGE","START","RESOLVE"] as const)await work.transitionTask(id,{action,...(action==="RESOLVE"?{note:"Synthetic"}:{})},f.assignee);
+      const before=await snapshot(f);const spy=vi.spyOn(repo,"publishLinkedEvents").mockRejectedValueOnce(new Error("Synthetic delivery failure"));
+      await expect(work.verifyTaskResolution(id,{action:"CONFIRM_CLOSE",reason:"Synthetic"},f.executive)).rejects.toThrow("Synthetic delivery failure");
+      spy.mockRestore();expect(await snapshot(f)).toEqual(before);
+    });
+    it("decision, child, audit and personal/assignment events roll back together",async()=>{
+      const f=await fixture();const a=await create(f,{fulfillmentDivisionId:f.fulfillmentDivisionId});const before=await snapshot(f);
+      const spy=vi.spyOn(repo,"publishLinkedEvents").mockRejectedValueOnce(new Error("Synthetic event failure"));
+      await expect(decision(f,a.id,fulfillmentInput(f))).rejects.toThrow("Synthetic event failure");spy.mockRestore();
+      expect(await snapshot(f)).toEqual(before);
+    });
+    it("revocation removes Inbox and suppresses a genuinely queued push at delivery time", async()=>{
+      const f=await fixture();await scope(f,f.divisionId);
+      const a=await create(f,{approvalAuthorityType:"DIVISION",approvalDivisionId:f.divisionId});
+      const pushRepo=new PushDeliveryRepository(db);
+      const event=await source(a.id,"request.created");const derived=derivePushPayload(event,f.dm.userId)!;
+      const subId=randomUUID();const endpoint=`https://push.example.test/${subId}`;
+      await db.query(`INSERT INTO push_subscriptions(id,endpoint,user_id,payload,created_at,updated_at)
+        VALUES ($1,$2,$3,$4::jsonb,now(),now())`,[subId,endpoint,f.dm.userId,JSON.stringify({keys:{auth:"synthetic",p256dh:"synthetic"}})]);
+      await pushRepo.insertDerivedEvent(event,f.dm.userId,derived.eventType,derived.payload);
+      const outboxId=(await db.query<{id:string}>("SELECT id FROM outbox_events WHERE payload->>'sourceEventId'=$1",[event.id])).rows[0]!.id;
+      expect(await pushRepo.materializeDeliveries(outboxId,f.dm.userId)).toBe(1);
+      const worker=randomUUID();const claim=(await pushRepo.claimDeliveries(worker,100,90)).find(c=>c.outboxEventId===outboxId)!;
+      const before=await pushRepo.loadDeliveryContext(claim,worker);
+      expect(before?.linkedAuthorityAllowed).toBe(true);
+      expect(revalidationFailure(before!,new AuthorizationService())).toBeNull();
+      expect((await work.listInbox(f.dm)).map(r=>r.id)).toContain(a.id);
+      await db.query("UPDATE user_management_scopes SET active=false WHERE user_id=$1",[f.dm.userId]);
+      expect((await work.listInbox(f.dm)).map(r=>r.id)).not.toContain(a.id);
+      const after=await pushRepo.loadDeliveryContext(claim,worker);
+      expect(after?.linkedAuthorityAllowed).toBe(false);
+      const reason=revalidationFailure(after!,new AuthorizationService());
+      expect(reason).toBe("REQUEST_REVIEW_STATE_CHANGED");
+      await pushRepo.cancelDelivery(claim.deliveryId,worker,reason!);
+      expect((await db.query<{status:string}>("SELECT status FROM push_deliveries WHERE id=$1",[claim.deliveryId])).rows[0]?.status).toBe("CANCELLED");
+      await expect(decision(f,a.id,{decision:"REJECT",decisionReason:"Synthetic"},f.dm)).rejects.toMatchObject({status:403});
+    });
+    const revised = { title: "Synthetic revised title", description: "Synthetic revised description", requestedDecision: "Synthetic revised decision" };
+    const reject = (f: Fixture, id: string) => decision(f, id, { decision: "REJECT", decisionReason: "Synthetic reason" });
+    const supersede = (f: Fixture, id: string, key = randomUUID(), actor = f.assignee) => linked.supersede(f.task.id, id, revised, key, actor);
+    async function events(id: string) {
+      return (await db.query<{id:string;event_type:string;payload:Record<string,unknown>;occurred_at:Date}>(
+        "SELECT id,event_type,payload,occurred_at FROM outbox_events WHERE aggregate_id=$1 ORDER BY occurred_at,id", [id])).rows;
+    }
+    async function source(id: string, type: LifecycleOutboxEvent["type"]): Promise<LifecycleOutboxEvent> {
+      const event = (await events(id)).find(e => e.event_type === type)!;
+      return { aggregateId: id, id: event.id, occurredAt: event.occurred_at.toISOString(), payload: event.payload, type };
+    }
+    it("inherits all routing, preserves history, retries once and rejects conflicting keys/second successors", async () => {
+      const f = await fixture(); const a = await create(f, { fulfillmentDivisionId: f.fulfillmentDivisionId }); await reject(f,a.id);
+      const before = await approvalRow(a.id); const key = randomUUID();
+      const b = await supersede(f,a.id,key);
+      expect(b).toMatchObject({ ...revised, status: "SUBMITTED", sourceTaskId: f.task.id, locationId: f.locationId,
+        approvalAuthorityType: a.approvalAuthorityType, approvalDivision: a.approvalDivision,
+        fulfillmentDivision: a.fulfillmentDivision, blocksCompletion: a.blocksCompletion, supersedesApprovalId: a.id });
+      expect(await approvalRow(a.id)).toEqual(before);
+      expect((await supersede(f,a.id,key)).id).toBe(b.id);
+      await expect(supersede(f,a.id)).rejects.toMatchObject({ status:409 });
+      await expect(linked.supersede(f.task.id,a.id,{ ...revised,title:"Another title" },key,f.assignee)).rejects.toMatchObject({status:409});
+      expect((await linked.list(f.task.id,f.assignee)).find(row => row.id===a.id)?.supersededByApprovalId).toBe(b.id);
+      expect((await events(b.id)).map(e => e.event_type)).toEqual(["request.created"]);
+      expect((await audit.list()).filter(e => e.action==="task.approval_superseded" && e.resourceId===f.task.id))
+        .toMatchObject([{metadata:{parentTaskId:f.task.id,oldApprovalId:a.id,newApprovalId:b.id}}]);
+      await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+    });
+    it("inherits DIVISION authority and non-blocking semantics without rerouting", async () => {
+      const f = await fixture(); await scope(f,f.divisionId);
+      const a = await create(f,{approvalAuthorityType:"DIVISION",approvalDivisionId:f.divisionId,blocksCompletion:false});
+      await decision(f,a.id,{decision:"REJECT",decisionReason:"Synthetic"},f.dm);
+      const b = await supersede(f,a.id,randomUUID(),f.dm);
+      expect(b).toMatchObject({approvalAuthorityType:"DIVISION",approvalDivision:a.approvalDivision,blocksCompletion:false});
+      await expect(gate(f)).resolves.toBeUndefined();
+    });
+    it.each(["SUBMITTED","APPROVED"])("cannot revise %s", async status => {
+      const f = await fixture(); const a = await create(f); if(status==="APPROVED") await decision(f,a.id);
+      const before=await snapshot(f); await expect(supersede(f,a.id)).rejects.toMatchObject({status:409});
+      expect(await snapshot(f)).toEqual(before);
+    });
+    it.each(["independent","wrong-parent","wrong-location","reporter-only","unscoped-dm","reroute"])("supersession BOLA/contract rejects %s atomically", async kind => {
+      const f=await fixture(); const a=await create(f); await reject(f,a.id);
+      const before=await snapshot(f); let id=a.id; let parent=f.task.id; let actor=f.assignee;
+      if(kind==="independent") id=f.request.id;
+      if(kind==="wrong-parent") parent=(await fixture()).task.id;
+      if(kind==="wrong-location") actor={...actor,locationIds:[]};
+      if(kind==="reporter-only") actor={...f.executive,roles:["STAFF"]};
+      if(kind==="unscoped-dm") actor=f.dm;
+      await expect(linked.supersede(parent,id,kind==="reroute"?{...revised,blocksCompletion:false}:revised,randomUUID(),actor)).rejects.toBeDefined();
+      // The independent fixture above adds unrelated rows; compare this parent's data only.
+      expect((await repo.listLinkedApprovals(f.task.id)).map(r=>r.id)).toEqual([a.id]);
+      if(kind!=="wrong-parent") expect(await snapshot(f)).toEqual(before);
+    });
+    it("serializes two actual overlapping replacements to one successor", async () => {
+      const f=await fixture(); const a=await create(f); await reject(f,a.id);
+      const entered=barrier(), release=barrier(); const original=repo.lockLinkedApproval.bind(repo);
+      const spy=vi.spyOn(repo,"lockLinkedApproval").mockImplementationOnce(async(...args)=>{const row=await original(...args);entered.release();await release.promise;return row;});
+      const first=supersede(f,a.id); await entered.promise; const second=supersede(f,a.id); release.release();
+      const results=await Promise.allSettled([first,second]);spy.mockRestore();
+      expect(results.map(r=>r.status)).toEqual(["fulfilled","rejected"]);
+      expect((await repo.listLinkedApprovals(f.task.id)).filter(r=>r.supersedesApprovalId===a.id)).toHaveLength(1);
+    });
+    it.each(["audit","outbox"])("rolls back successor plus audit on %s failure", async failure => {
+      const f=await fixture();const a=await create(f);await reject(f,a.id);const before=await snapshot(f);
+      const spy=failure==="audit"?vi.spyOn(audit,"record").mockRejectedValueOnce(new Error("Synthetic atomic failure")):
+        vi.spyOn(repo,"publishLinkedEvents").mockRejectedValueOnce(new Error("Synthetic atomic failure"));
+      await expect(supersede(f,a.id)).rejects.toThrow("Synthetic atomic failure");spy.mockRestore();
+      expect(await snapshot(f)).toEqual(before);
+    });
+    it("gates leaves across successive revisions and independent chains", async()=>{
+      const f=await fixture(); const a=await create(f);await reject(f,a.id);
+      await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+      const b=await supersede(f,a.id);await decision(f,b.id);
+      await expect(gate(f)).resolves.toBeUndefined();
+      const c=await create(f);await reject(f,c.id);const d=await supersede(f,c.id);await reject(f,d.id);
+      await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+      const e=await supersede(f,d.id);await decision(f,e.id);await gate(f);
+      expect((await linked.list(f.task.id,f.executive)).filter(r=>!r.supersededByApprovalId)).toHaveLength(2);
+    });
+    it("revision fulfillment blocks until verified; emits one personal completion and normal assigned notification", async()=>{
+      const f=await fixture();const a=await create(f,{fulfillmentDivisionId:f.fulfillmentDivisionId});await reject(f,a.id);
+      const b=await supersede(f,a.id); const approved=await decision(f,b.id,fulfillmentInput(f));const child=approved.fulfillmentTask!.id;
+      const pushRepo=new PushDeliveryRepository(db);const resolver=new PushRecipientResolver(new AuthorizationService(),pushRepo);
+      const assigned=await source(child,"task.assigned");
+      expect(await resolver.resolve(assigned,(await pushRepo.findTask(child))!)).toEqual([f.assignee.userId]);
+      expect(derivePushPayload(assigned,f.assignee.userId)?.payload.type).toBe("TASK_ASSIGNED");
+      expect(await resolver.resolveRequest(await source(b.id,"request.review_decided"),(await pushRepo.findRequest(b.id))!)).toEqual([f.assignee.userId]);
+      for(const action of ["ACKNOWLEDGE","START","RESOLVE"] as const) await work.transitionTask(child,{action,...(action==="RESOLVE"?{note:"Synthetic"}:{})},f.assignee);
+      expect((await events(b.id)).filter(e=>e.event_type==="request.fulfillment_completed")).toHaveLength(0);
+      await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+      await work.markDecisionRead(b.id,f.assignee);
+      await work.verifyTaskResolution(child,{action:"CONFIRM_CLOSE",reason:"Synthetic verification"},f.executive);
+      await gate(f);
+      await expect(work.verifyTaskResolution(child,{action:"CONFIRM_CLOSE",reason:"Repeated"},f.executive)).rejects.toBeDefined();
+      const completion=await source(b.id,"request.fulfillment_completed");
+      expect((await events(b.id)).filter(e=>e.event_type===completion.type)).toHaveLength(1);
+      expect(await resolver.resolveRequest(completion,(await pushRepo.findRequest(b.id))!)).toEqual([f.assignee.userId]);
+      const dto=(await work.listInbox(f.assignee)).find(r=>r.id===b.id)!;
+      expect(dto).toMatchObject({status:"APPROVED",fulfillmentCompletedAt:expect.any(String)});expect(dto.decisionReadAt).toBeUndefined();
+      await work.listInbox(f.assignee);await repo.listLinkedApprovals(f.task.id);
+      expect((await events(b.id)).filter(e=>e.event_type===completion.type)).toHaveLength(1);
+    });
+    it.each(["exact","wrong-division","location-wide","membership","inactive","location-inactive","division-inactive","mapping-inactive"])("Inbox/push/decision parity for DM %s",async kind=>{
+      const f=await fixture();const a=await create(f,{approvalAuthorityType:"DIVISION",approvalDivisionId:f.divisionId});
+      if(kind==="membership") await db.query("INSERT INTO user_location_divisions(id,user_id,location_id,division_id) VALUES ($1,$2,$3,$4)",[randomUUID(),f.dm.userId,f.locationId,f.divisionId]);
+      else await scope(f,kind==="wrong-division"?f.fulfillmentDivisionId:kind==="location-wide"?null:f.divisionId);
+      if(kind==="inactive")await db.query("UPDATE user_management_scopes SET active=false WHERE user_id=$1",[f.dm.userId]);
+      if(kind==="location-inactive")await db.query("UPDATE locations SET active=false WHERE id=$1",[f.locationId]);
+      if(kind==="division-inactive")await db.query("UPDATE divisions SET active=false WHERE id=$1",[f.divisionId]);
+      if(kind==="mapping-inactive")await db.query("UPDATE location_divisions SET active=false WHERE location_id=$1 AND division_id=$2",[f.locationId,f.divisionId]);
+      const pushRepo=new PushDeliveryRepository(db);const resolver=new PushRecipientResolver(new AuthorizationService(),pushRepo);
+      const allowed=kind==="exact";
+      expect((await work.listInbox(f.dm)).some(r=>r.id===a.id)).toBe(allowed);
+      expect(await pushRepo.canDecideLinked(a.id,f.dm.userId)).toBe(allowed);
+      expect(await resolver.resolveRequest(await source(a.id,"request.created"),(await pushRepo.findRequest(a.id))!)).toEqual(allowed?[f.dm.userId]:[]);
+      if(allowed)expect((await decision(f,a.id,{decision:"REJECT",decisionReason:"Synthetic"},f.dm)).status).toBe("REJECTED");
+      else await expect(decision(f,a.id,{decision:"REJECT",decisionReason:"Synthetic"},f.dm)).rejects.toMatchObject({status:403});
+    });
+    it.each(["role","location","inactive"])("Executive recipients revalidate current %s",async change=>{
+      const f=await fixture();const a=await create(f);const pushRepo=new PushDeliveryRepository(db);const resolver=new PushRecipientResolver(new AuthorizationService(),pushRepo);
+      const event=await source(a.id,"request.created"), snapshot=(await pushRepo.findRequest(a.id))!;
+      expect(await resolver.resolveRequest(event,snapshot)).toEqual([f.executive.userId]);
+      if(change==="role")await db.query("UPDATE users SET roles='[\"LOCATION_MANAGER\"]' WHERE id=$1",[f.executive.userId]);
+      if(change==="location")await db.query("UPDATE users SET location_ids='[]' WHERE id=$1",[f.executive.userId]);
+      if(change==="inactive")await db.query("UPDATE users SET active=false WHERE id=$1",[f.executive.userId]);
+      expect(await resolver.resolveRequest(event,snapshot)).toEqual([]);
+      expect((await work.listInbox(f.executive)).some(r=>r.id===a.id)).toBe(false);
+      await expect(decision(f,a.id)).rejects.toMatchObject({status:403});
+    });
+  });
 
   it.each(["SUBMITTED", "IN_REVIEW"])("Executive approves %s without fulfillment and satisfies gate", async status => {
     const f = await fixture(); const a = await create(f);
@@ -242,7 +429,10 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     const after = await snapshot(f);
     expect(after.audit.slice(before.audit.length).map(e => e.action)).toEqual(["task.approval_approved", "task.assigned"]);
     expect(JSON.stringify(after.audit.slice(before.audit.length))).not.toContain(createInput.description);
-    expect(after.outbox).toEqual(before.outbox); expect(after.notifications).toEqual(before.notifications);
+    const newEvents=after.outbox.filter(e=>!before.outbox.some(old=>old.id===e.id));
+    expect(newEvents.map(e=>e.event_type).sort()).toEqual(["request.review_decided","task.assigned"]);
+    expect(after.outbox.filter(e=>before.outbox.some(old=>old.id===e.id))).toEqual(before.outbox);
+    expect(after.notifications).toEqual(before.notifications);
     await expect(gate(f)).rejects.toMatchObject(gateBlocked);
     const stable = await snapshot(f);
     await expect(decision(f, a.id, input)).rejects.toMatchObject({ status: 409 });
@@ -325,7 +515,7 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
       await expect(gate(f)).rejects.toMatchObject(gateBlocked);
     }
     await work.verifyTaskResolution(id, { action: "CONFIRM_CLOSE", reason: "Synthetic verification" }, f.executive);
-    expect(await approvalRow(a.id)).toEqual(approved); await gate(f);
+    expect(await approvalRow(a.id)).toEqual({ ...approved, payload: { ...approved.payload, fulfillmentCompletedAt: expect.any(String) } }); await gate(f);
     expect((await linked.list(f.task.id, f.executive))[0]?.fulfillmentTask).toMatchObject({ status: "RESOLVED", managerDecision: "CLOSED" });
   });
   it("preserves approval across block/resume/reassign/admin-close; admin-close never satisfies gate", async () => {

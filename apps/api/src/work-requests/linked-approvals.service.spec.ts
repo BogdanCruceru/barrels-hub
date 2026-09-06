@@ -86,7 +86,8 @@ describe("Phase C memory atomicity and lifecycle", () => {
       await expect(f.repository.assertCompletionGate(f.task.id)).rejects.toMatchObject({ status: 409 });
     }
     await f.work.verifyTaskResolution(id, { action: "CONFIRM_CLOSE", reason: "Synthetic verification" }, f.executive);
-    expect(await f.repository.findById(approved.id)).toEqual(request);
+    expect(await f.repository.findById(approved.id)).toEqual({ ...request, fulfillmentCompletedAt: expect.any(String) });
+    expect(f.repository.memoryLinkedEvents().filter(e => e.type === "request.fulfillment_completed")).toHaveLength(1);
     await f.repository.assertCompletionGate(f.task.id);
     expect((await f.service.list(f.task.id, f.executive))[0]?.fulfillmentTask?.managerDecision).toBe("CLOSED");
   });
@@ -98,6 +99,22 @@ describe("Phase C memory atomicity and lifecycle", () => {
 });
 
 describe("Linked approvals — focused memory/service contract", () => {
+  it("authenticated supersede route delegates exact parent/predecessor and forbids routing fields",async()=>{
+    const f=await fixture();const a=await f.linked.create(f.task.id,input,randomUUID(),f.actor);
+    await f.linked.decide(f.task.id,a.id,{decision:"REJECT",decisionReason:"Synthetic"},f.executive);
+    const controller=new LinkedApprovalsController(f.linked);
+    expect(Reflect.getMetadata(PATH_METADATA,controller.supersede)).toBe(":approvalId/supersede");
+    expect(Reflect.getMetadata(METHOD_METADATA,controller.supersede)).toBe(RequestMethod.POST);
+    const revision={title:"Revised title",description:"Revised description",requestedDecision:"Revised decision"};
+    await expect(controller.supersede(f.task.id,a.id,{...revision,approvalAuthorityType:"EXECUTIVE"},randomUUID(),f.actor)).rejects.toMatchObject({status:400});
+    const revisionKey=randomUUID();
+    const b=await controller.supersede(f.task.id,a.id,revision,revisionKey,f.actor);
+    expect(b).toMatchObject({...revision,supersedesApprovalId:a.id,status:"SUBMITTED"});
+    expect((await controller.list(f.task.id,f.actor)).find(row=>row.id===a.id)).toMatchObject({status:"REJECTED",supersededByApprovalId:b.id});
+    await f.linked.decide(f.task.id,b.id,{decision:"REJECT",decisionReason:"Synthetic"},f.executive);
+    const c=await controller.supersede(f.task.id,b.id,revision,randomUUID(),f.actor);
+    expect(await controller.supersede(f.task.id,a.id,revision,revisionKey,f.actor)).toMatchObject({id:b.id,supersededByApprovalId:c.id,status:"REJECTED"});
+  });
   it("options uses CREATE access for current Staff assignee, returning only active mapped division fields", async () => {
     const f = await fixture();
     const inactive = randomUUID(); const unmapped = randomUUID(); const disabledMapping = randomUUID();

@@ -38,6 +38,38 @@ const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const stateTime = "2026-08-17T10:00:00.000Z";
 const databaseNow = "2026-08-17T10:10:00.000Z";
 const dueAt = "2026-08-17T10:05:00.000Z";
+
+describe("Phase D linked notification revalidation",()=>{
+  it.each([false,undefined])("queued approval with current authority %s never reaches provider",async allowed=>{
+    const context=validRequestContext("APPROVAL_REQUEST");
+    context.request!.request.sourceTaskId=taskId;
+    context.recipient!.roles=["DIVISION_MANAGER"];
+    context.linkedAuthorityAllowed=allowed;
+    const harness=deliveryHarness({context});await harness.service.runOnce();
+    expect(harness.sender.send).not.toHaveBeenCalled();
+    expect(harness.repository.cancelDelivery).toHaveBeenCalledWith(context.deliveryId,expect.any(String),"REQUEST_REVIEW_STATE_CHANGED");
+  });
+  it("linked requester decisions need only reporter relationship and location, not managerial scope",()=>{
+    for(const decision of ["APPROVED","REJECTED"] as const){
+      const context=validDecisionContext("APPROVAL_REQUEST",decision);context.request!.request.sourceTaskId=taskId;
+      context.linkedAuthorityAllowed=false;
+      expect(revalidationFailure(context,new AuthorizationService())).toBeNull();
+    }
+  });
+  it("fulfillment-complete payload stays personal, validates completion marker and rejects wrong reporter",()=>{
+    const source:LifecycleOutboxEvent={id:eventId,aggregateId:requestId,occurredAt:stateTime,type:"request.fulfillment_completed",payload:{taskId}};
+    const derived=derivePushPayload(source,otherUserId)!;
+    expect(derived.payload.type).toBe("APPROVAL_FULFILLMENT_COMPLETED");
+    expect(parseDerivedPushPayload(derived.payload)).toEqual(derived.payload);
+    const context=validDecisionContext("APPROVAL_REQUEST","APPROVED");context.event=derived.payload;
+    context.request!.request.sourceTaskId=taskId;
+    expect(revalidationFailure(context,new AuthorizationService())).not.toBeNull();
+    context.request!.request.fulfillmentCompletedAt=stateTime;
+    expect(revalidationFailure(context,new AuthorizationService())).toBeNull();
+    context.request!.request.reporterId=recipientId;
+    expect(revalidationFailure(context,new AuthorizationService())).not.toBeNull();
+  });
+});
 const blockedReviewAt = "2026-08-17T10:15:00.000Z";
 
 const sourceCases: Array<{

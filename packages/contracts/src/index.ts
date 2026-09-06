@@ -609,6 +609,13 @@ export const createLinkedApprovalSchema = z.object({
   }
 });
 export type CreateLinkedApprovalInput = z.infer<typeof createLinkedApprovalSchema>;
+
+export const supersedeLinkedApprovalSchema = z.object({
+  title: z.string().trim().min(3).max(160),
+  description: z.string().trim().min(3).max(5000),
+  requestedDecision: z.string().trim().min(3).max(2000),
+}).strict();
+export type SupersedeLinkedApprovalInput = z.infer<typeof supersedeLinkedApprovalSchema>;
 export const linkedApprovalDecisionSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
   decisionReason: z.string().trim().min(1).max(2000).optional(),
@@ -642,6 +649,7 @@ export interface LinkedApprovalDto {
   decidedAt: string | null;
   decisionReason: string | null;
   supersedesApprovalId: string | null;
+  supersededByApprovalId?: string | null;
   fulfillmentTask: { id: string; code: string; status: TaskStatus; managerDecision: string | null } | null;
 }
 
@@ -923,6 +931,9 @@ export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId
   id: string;
   code: string;
   decisionReadAt?: string;
+  fulfillmentCompletedAt?: string;
+  /** Canonical projection provided only by the linked-approval Inbox policy. */
+  linkedApproval?: LinkedApprovalDto;
   status: WorkRequestStatus;
   reporterId: string;
   reopenedAt?: string;
@@ -1041,6 +1052,7 @@ export type TaskPushPayload =
 export const requestPushNotificationTypes = [
   "APPROVAL_REQUEST_SUBMITTED",
   "APPROVAL_REQUEST_APPROVED",
+  "APPROVAL_FULFILLMENT_COMPLETED",
   "APPROVAL_REQUEST_REJECTED",
   "PROBLEM_REPORT_SUBMITTED",
   "SUGGESTION_ACCEPTED",

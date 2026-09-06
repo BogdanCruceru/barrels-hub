@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { RoleCode, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
+import { canDecideLinkedApproval } from "../work-requests/linked-approvals.policy";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import {
@@ -186,7 +187,9 @@ export class PushDeliveryRepository {
 
   async findRequest(requestId: string): Promise<StoredRequestSnapshot | null> {
     const result = await this.database.query<RequestRow>(
-      `SELECT payload
+      `SELECT CASE WHEN source_task_id IS NULL THEN payload - 'sourceTaskId'
+         ELSE payload || jsonb_build_object('sourceTaskId',source_task_id,'locationId',approval_location_id,
+           'reporterId',reporter_id,'id',id) END AS payload
        FROM work_requests
        WHERE id = $1`,
       [requestId],
@@ -293,6 +296,10 @@ export class PushDeliveryRepository {
       created += inserted.rowCount ?? 0;
     }
     return created;
+  }
+
+  canDecideLinked(approvalId: string, userId: string): Promise<boolean> {
+    return canDecideLinkedApproval(this.database, approvalId, userId);
   }
 
   async scanBlockageReviewSources(): Promise<number> {
@@ -531,6 +538,8 @@ export class PushDeliveryRepository {
           }
         : null,
       request,
+      linkedAuthorityAllowed: request?.request.sourceTaskId && claim.event.expected.kind === "REQUEST_REVIEW"
+        ? await this.canDecideLinked(request.request.id, claim.event.recipientUserId) : undefined,
       subscription: subscription ? subscriptionFromRow(subscription) : null,
       task,
     };

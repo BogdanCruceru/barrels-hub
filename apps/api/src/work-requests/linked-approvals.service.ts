@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import {
   createLinkedApprovalSchema,
   linkedApprovalDecisionSchema,
+  supersedeLinkedApprovalSchema,
   type AuthPrincipal,
   type LinkedApprovalDto,
   type TaskDto,
@@ -9,7 +10,7 @@ import {
 } from "@barrels/contracts";
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from "@nestjs/common";
 import { isUUID } from "class-validator";
-import { AuditService } from "../audit/audit.service";
+import { AuditService, type OutboxEvent } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import type { DatabaseTransaction } from "../database/database.service";
@@ -35,20 +36,41 @@ export class LinkedApprovalsService {
     key: string | undefined,
     principal: AuthPrincipal,
   ): Promise<LinkedApprovalDto> {
+    return this.createOrRevise(taskId, rawInput, key, principal);
+  }
+
+  async supersede(taskId: string, approvalId: string, rawInput: unknown, key: string | undefined,
+    principal: AuthPrincipal): Promise<LinkedApprovalDto> {
+    this.assertId(approvalId);
+    return this.createOrRevise(taskId, rawInput, key, principal, approvalId);
+  }
+
+  private async createOrRevise(taskId: string, rawInput: unknown, key: string | undefined,
+    principal: AuthPrincipal, predecessorId?: string): Promise<LinkedApprovalDto> {
     this.assertId(taskId);
     if (!key?.trim() || key.length > 200) {
       throw new BadRequestException({ error: "idempotency_key_invalid" });
     }
-    const parsed = createLinkedApprovalSchema.safeParse(rawInput);
+    const parsed = (predecessorId ? supersedeLinkedApprovalSchema : createLinkedApprovalSchema).safeParse(rawInput);
     if (!parsed.success) {
       throw new BadRequestException({ error: "validation_failed", fields: parsed.error.flatten().fieldErrors });
     }
-    const input = parsed.data;
     return this.repository.withTaskForUpdate(taskId, async (task, transaction) => {
       await this.assertAccess(task, principal, transaction);
       if (!task) throw new NotFoundException();
-      const retry = await this.repository.linkedApprovalRetry(principal.userId, key, taskId, input, transaction);
+      const predecessor = predecessorId ? await this.repository.lockLinkedApproval(taskId, predecessorId, transaction) : undefined;
+      if (predecessorId && !predecessor) throw new NotFoundException();
+      const input = createLinkedApprovalSchema.parse(predecessor ? { ...parsed.data,
+        approvalAuthorityType: predecessor.approvalAuthorityType,
+        approvalDivisionId: predecessor.approvalDivision?.id ?? null,
+        fulfillmentDivisionId: predecessor.fulfillmentDivision?.id ?? null,
+        blocksCompletion: predecessor.blocksCompletion,
+      } : parsed.data);
+      const retry = await this.repository.linkedApprovalRetry(principal.userId, key, taskId, input, transaction, predecessorId ?? null);
       if (retry) return retry;
+      if (predecessor && (predecessor.status !== "REJECTED" || predecessor.supersededByApprovalId)) {
+        throw linkedApprovalConflict("linked_approval_supersession_conflict");
+      }
       if (!["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status)) {
         throw linkedApprovalConflict("linked_approval_parent_terminal");
       }
@@ -81,16 +103,19 @@ export class LinkedApprovalsService {
         approvalAuthorityType: input.approvalAuthorityType, approvalDivision, fulfillmentDivision,
         blocksCompletion: input.blocksCompletion, createdAt: now,
         reporter: { id: principal.userId, displayName: principal.displayName },
-        decidedById: null, decidedAt: null, decisionReason: null, supersedesApprovalId: null, fulfillmentTask: null,
+        decidedById: null, decidedAt: null, decisionReason: null, supersedesApprovalId: predecessorId ?? null,
+        supersededByApprovalId: null, fulfillmentTask: null,
       };
       return this.repository.insertLinkedApproval(request, dto, input, key, tx => this.audit.record({
-        action: "task.approval_requested", actorId: principal.userId, resourceId: taskId, resourceType: "task",
-        metadata: {
+        action: predecessorId ? "task.approval_superseded" : "task.approval_requested", actorId: principal.userId, resourceId: taskId, resourceType: "task",
+        metadata: predecessorId ? { parentTaskId: taskId, oldApprovalId: predecessorId, newApprovalId: request.id } : {
           taskId, approvalRequestId: request.id, approvalAuthorityType: input.approvalAuthorityType,
           approvalDivisionId: input.approvalDivisionId, fulfillmentDivisionId: input.fulfillmentDivisionId,
           blocksCompletion: input.blocksCompletion,
         },
-      }, tx), transaction);
+      }, tx), transaction, [this.event("request.created", request.id, {
+        kind: "APPROVAL_REQUEST", locationId: task.locationId,
+      })]);
     }, false);
   }
 
@@ -136,18 +161,7 @@ export class LinkedApprovalsService {
         if (!principal.roles.includes("DIVISION_MANAGER") || !transaction) throw forbidden();
         await this.scopes.assertExactScope(principal.userId, approval.locationId, divisionId, transaction);
       };
-      // Authority comes exclusively from the approval, never the parent Task Division.
-      if (approval.approvalAuthorityType === "EXECUTIVE") {
-        if (!principal.roles.includes("EXECUTIVE_MANAGER")) throw forbidden();
-        if (transaction) {
-          const actor = await transaction.query(`SELECT id FROM users WHERE id=$1 AND active=true
-            AND roles @> '["EXECUTIVE_MANAGER"]'::jsonb AND location_ids @> $2::jsonb`,
-          [principal.userId, JSON.stringify([approval.locationId])]);
-          if (!actor.rows.length) throw forbidden();
-        }
-      } else if (approval.approvalAuthorityType === "DIVISION" && approval.approvalDivision) {
-        await exactScope(approval.approvalDivision.id);
-      } else throw forbidden();
+      if (!(await this.repository.canDecideLinked(approvalId, principal, transaction))) throw forbidden();
       if (!["SUBMITTED", "IN_REVIEW"].includes(approval.status) || approval.fulfillmentTask) {
         throw linkedApprovalConflict("linked_approval_already_decided");
       }
@@ -193,9 +207,17 @@ export class LinkedApprovalsService {
           actorId: principal.userId, resourceId: taskId, resourceType: "task", metadata },
         ...(fulfillment ? [{ action: "task.assigned", actorId: principal.userId, resourceId: fulfillment.id,
           resourceType: "task", metadata: { ...metadata, assigneeId: fulfillment.assigneeId } }] : []),
-      ], tx), transaction);
-      // No decision notification/broad manager routing. Delivery is deferred to Phase D.
+      ], tx), transaction, [
+        this.event("request.review_decided", approval.id, { kind: "APPROVAL_REQUEST", locationId: approval.locationId,
+          decision: decided.status, reporterNotificationVersion: 1 }),
+        ...(fulfillment ? [this.event("task.assigned", fulfillment.id, { assigneeId: fulfillment.assigneeId,
+          taskUpdatedAt: fulfillment.updatedAt, requestId: approval.id })] : []),
+      ]);
     }, false);
+  }
+
+  private event(type: string, aggregateId: string, payload: Record<string, unknown>): OutboxEvent {
+    return { id: randomUUID(), occurredAt: new Date().toISOString(), type, aggregateId, payload };
   }
 
   private async memoryAssignee(userId: string, locationId: string) {

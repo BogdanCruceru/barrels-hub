@@ -4,11 +4,21 @@ import {
   decideTaskApproval,
   getTaskApprovalOptions,
   listTaskApprovals,
+  supersedeTaskApproval,
   adminCloseTask,
   ApiError,
 } from "./api";
 afterEach(() => vi.unstubAllGlobals());
 describe("Task approvals client", () => {
+  it("supersedes through the exact parent/predecessor route with stable key and only revision fields",async()=>{
+    const fetcher=vi.fn(async(_url: string, _init: RequestInit)=>new Response("{}"));vi.stubGlobal("fetch",fetcher);
+    const input={title:"Revised title",description:"Revised description",requestedDecision:"Revised decision"};
+    await supersedeTaskApproval("test","parent","predecessor",input,"revision-key");
+    expect(fetcher).toHaveBeenCalledWith("http://localhost:3000/api/v1/requests/tasks/parent/approvals/predecessor/supersede",
+      expect.objectContaining({method:"POST",body:JSON.stringify(input)}));
+    const init=fetcher.mock.calls[0]![1];
+    expect(new Headers(init.headers).get("Idempotency-Key")).toBe("revision-key");
+  });
   it("uses authenticated task-bound routes, canonical contract and stable idempotency key", async () => {
     const fetcher = vi
       .fn()

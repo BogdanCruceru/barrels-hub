@@ -31,6 +31,7 @@ import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
 import { canUploadReportForRequest } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
+import { LinkedApprovalInboxActions } from "./TaskApprovalsPanel";
 
 const kindLabels: Record<WorkRequestKind, string> = {
   APPROVAL_REQUEST: "Aprobare",
@@ -1020,15 +1021,18 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
 
   useEffect(() => {
     if (!auth.token) return;
+    let active = true;
+    setItems([]);
     setLoading(true);
     setError("");
     const loader = inbox ? listInbox : listRequests;
     void loader(auth.token)
-      .then(setItems)
+      .then(rows => { if (active) setItems(rows); })
       .catch((caught: unknown) =>
-        setError(caught instanceof Error ? caught.message : "Lista nu a putut fi încărcată."),
+        active && setError(caught instanceof Error ? caught.message : "Lista nu a putut fi încărcată."),
       )
-      .finally(() => setLoading(false));
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [auth.token, inbox, refreshKey]);
 
   useEffect(() => {
@@ -1286,6 +1290,13 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                 <span>{item.code}</span>
               </div>
               <h2>{item.title}</h2>
+              {item.fulfillmentCompletedAt && <p>Acțiunea pentru aprobare a fost finalizată și verificată.</p>}
+              {item.linkedApproval && auth.token && !reporterDecision && (
+                <LinkedApprovalInboxActions
+                  key={`${auth.principal?.userId}:${auth.token}:${item.id}:${item.updatedAt}`}
+                  approval={item.linkedApproval} token={auth.token}
+                  onSaved={() => { setRefreshKey(current => current + 1); window.dispatchEvent(new Event("barrels:notifications-changed")); }} />
+              )}
               {canExpand ? (
                 <button
                   aria-controls={detailsId}
@@ -1349,7 +1360,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   )}
                 </time>
               </div>
-              {auth.token ? (
+              {auth.token && !item.sourceTaskId ? (
                 <AttachmentPanel
                   allowRequestUpload={Boolean(
                     auth.principal && canUploadReportForRequest(auth.principal, item, inbox),
@@ -1360,7 +1371,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   token={auth.token}
                 />
               ) : null}
-              {inbox && auth.token && !reporterDecision ? (
+              {inbox && auth.token && !reporterDecision && !item.sourceTaskId ? (
                 awaitsInitialReview(item) ? (
                   <ReviewTakeoverAction item={item} token={auth.token} />
                 ) : (
@@ -1384,7 +1395,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   </button>
                 </div>
               ) : null}
-              {!inbox && auth.token && auth.principal && canDecideReview(auth.principal, item) ? (
+              {!inbox && auth.token && auth.principal && !item.sourceTaskId && canDecideReview(auth.principal, item) ? (
                 <ReviewDecisionActions
                   item={item}
                   onUpdated={(updated) =>

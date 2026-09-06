@@ -328,7 +328,19 @@ export class WorkRequestsService {
   }
 
   async listInbox(principal: AuthPrincipal): Promise<WorkRequestDto[]> {
-    return (await this.repository.list())
+    const requests = await this.repository.list();
+    const linked: WorkRequestDto[] = [];
+    for (const request of requests) {
+      if (!request.sourceTaskId) continue;
+      const personal = isReporterDecision(request, principal.userId) && principal.locationIds.includes(request.locationId);
+      const managerial = ["SUBMITTED", "IN_REVIEW"].includes(request.status) &&
+        await this.repository.canDecideLinked(request.id, principal);
+      if (personal || managerial) {
+        const approval = (await this.repository.listLinkedApprovals(request.sourceTaskId)).find(a => a.id === request.id);
+        if (approval) linked.push({ ...request, linkedApproval: approval });
+      }
+    }
+    return [...linked, ...requests
       .filter(request => !request.sourceTaskId)
       .filter(
         (request) =>
@@ -338,7 +350,7 @@ export class WorkRequestsService {
             : this.authorization.canApproveAssignment(principal, request.locationId) &&
               (request.status === "AWAITING_TRIAGE" ||
                 request.assignmentProposal?.status === "PENDING")),
-      )
+      )]
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
   }
 
@@ -470,6 +482,7 @@ export class WorkRequestsService {
       throw new NotFoundException("Decizia nu a fost găsită.");
     }
     if (request.decisionReadAt) return request;
+    if (request.sourceTaskId) return this.repository.markLinkedDecisionRead(request);
     return this.repository.update({
       ...request,
       decisionReadAt: new Date().toISOString(),

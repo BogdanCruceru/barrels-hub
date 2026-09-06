@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   CreateLinkedApprovalInput,
+  AuthPrincipal,
   LinkedApprovalDto,
   ManagerNotificationDto,
   TaskDto,
@@ -10,7 +11,7 @@ import type {
 import { Injectable, Optional } from "@nestjs/common";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
-import { assertLinkedApprovalRetry, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
+import { assertLinkedApprovalRetry, canDecideLinkedApproval, linkedApprovalConflict, linkedApprovalSatisfied } from "./linked-approvals.policy";
 
 const requestReadProjection = `CASE WHEN source_task_id IS NULL THEN payload - 'sourceTaskId'
   ELSE payload || jsonb_build_object('sourceTaskId', source_task_id, 'locationId', approval_location_id,
@@ -24,6 +25,7 @@ const sourceRequestSyncSet = `payload = CASE WHEN source_task_id IS NULL THEN $2
 const linkedApprovalProjection = `SELECT wr.payload, wr.id, wr.source_task_id, wr.approval_location_id,
   wr.approval_authority_type, wr.blocks_completion, wr.created_at,
   wr.approval_decided_by_id, wr.approval_decided_at, wr.approval_decision_reason, wr.supersedes_approval_id,
+  (SELECT successor.id FROM work_requests successor WHERE successor.supersedes_approval_id=wr.id) AS successor_id,
   jsonb_build_object('id', reporter.id, 'displayName', reporter.display_name) AS reporter,
   CASE WHEN ad.id IS NULL THEN NULL ELSE jsonb_build_object('id',ad.id,'code',ad.code,'name',ad.name) END AS approval_division,
   CASE WHEN fd.id IS NULL THEN NULL ELSE jsonb_build_object('id',fd.id,'code',fd.code,'name',fd.name) END AS fulfillment_division,
@@ -39,6 +41,7 @@ interface LinkedApprovalRow {
   approval_authority_type: LinkedApprovalDto['approvalAuthorityType']; blocks_completion: boolean; created_at: Date | string;
   approval_decided_by_id: string | null; approval_decided_at: Date | string | null; approval_decision_reason: string | null;
   supersedes_approval_id: string | null; reporter: LinkedApprovalDto['reporter'];
+  successor_id: string | null;
   approval_division: LinkedApprovalDto['approvalDivision']; fulfillment_division: LinkedApprovalDto['fulfillmentDivision'];
   fulfillment_task: LinkedApprovalDto['fulfillmentTask'];
 }
@@ -50,6 +53,7 @@ function linkedApprovalFromRow(row: LinkedApprovalRow): LinkedApprovalDto {
     reporter: row.reporter, createdAt: new Date(row.created_at).toISOString(), decidedById: row.approval_decided_by_id,
     decidedAt: row.approval_decided_at ? new Date(row.approval_decided_at).toISOString() : null,
     decisionReason: row.approval_decision_reason, supersedesApprovalId: row.supersedes_approval_id,
+    supersededByApprovalId: row.successor_id,
     fulfillmentTask: row.fulfillment_task };
 }
 
@@ -316,6 +320,7 @@ export class WorkRequestsRepository {
   private readonly managerNotifications = new Map<string, ManagerNotificationRecord>();
   private readonly requests = new Map<string, WorkRequestDto>();
   private readonly linkedApprovals = new Map<string, LinkedApprovalDto>();
+  private readonly linkedEvents: OutboxEvent[] = [];
   private readonly tasks = new Map<string, TaskDto>();
   private memoryTaskTransactionTail: Promise<void> = Promise.resolve();
   private requestSequence = 0;
@@ -498,10 +503,30 @@ export class WorkRequestsRepository {
 
   private currentMemoryApproval(approval: LinkedApprovalDto): LinkedApprovalDto {
     const task = approval.fulfillmentTask && this.tasks.get(approval.fulfillmentTask.id);
-    return structuredClone({ ...approval, fulfillmentTask: task
+    return structuredClone({ ...approval,
+      supersededByApprovalId: [...this.linkedApprovals.values()].find(a => a.supersedesApprovalId === approval.id)?.id ?? null,
+      fulfillmentTask: task
       ? { id: task.id, code: task.code, status: task.status, managerDecision: task.managerDecision ?? null }
       : null });
   }
+
+  async canDecideLinked(approvalId: string, principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<boolean> {
+    if (this.database?.enabled) return canDecideLinkedApproval(transaction ?? this.database, approvalId, principal.userId);
+    const approval = this.linkedApprovals.get(approvalId);
+    return Boolean(approval && approval.approvalAuthorityType === "EXECUTIVE" &&
+      principal.roles.includes("EXECUTIVE_MANAGER") && principal.locationIds.includes(approval.locationId));
+  }
+
+  async publishLinkedEvents(events: OutboxEvent[], transaction?: DatabaseTransaction): Promise<void> {
+    if (this.database?.enabled) {
+      if (!transaction) throw new Error("Linked events require mutation transaction");
+      for (const event of events) await transaction.query(`INSERT INTO outbox_events
+        (id,aggregate_id,event_type,occurred_at,payload) VALUES ($1,$2,$3,$4,$5::jsonb)`,
+        [event.id,event.aggregateId,event.type,event.occurredAt,JSON.stringify(event.payload)]);
+    } else this.linkedEvents.push(...structuredClone(events));
+  }
+
+  memoryLinkedEvents(): readonly OutboxEvent[] { return structuredClone(this.linkedEvents); }
 
   async lockLinkedApproval(taskId: string, approvalId: string, transaction?: DatabaseTransaction): Promise<LinkedApprovalDto | undefined> {
     if (this.database?.enabled) {
@@ -521,6 +546,7 @@ export class WorkRequestsRepository {
     fulfillment: TaskDto | undefined,
     audit: (transaction?: DatabaseTransaction) => Promise<void>,
     transaction?: DatabaseTransaction,
+    events: OutboxEvent[] = [],
   ): Promise<LinkedApprovalDto> {
     if (this.database?.enabled) {
       if (!transaction) throw new Error("Linked decision requires parent transaction");
@@ -544,6 +570,7 @@ export class WorkRequestsRepository {
         if (inserted.rows.length !== 1) throw linkedApprovalConflict("linked_approval_fulfillment_conflict");
       }
       await audit(transaction);
+      await this.publishLinkedEvents(events, transaction);
       return (await this.listLinkedApprovals(approval.sourceTaskId, transaction)).find(a => a.id === approval.id)!;
     }
     const current = this.linkedApprovals.get(approval.id);
@@ -557,6 +584,7 @@ export class WorkRequestsRepository {
       ...(fulfillment ? { assignedTaskId: fulfillment.id } : {}) });
     const nextTask = fulfillment ? structuredClone(fulfillment) : undefined;
     await audit();
+    await this.publishLinkedEvents(events);
     this.requests.set(approval.id, nextRequest);
     if (nextTask) this.tasks.set(nextTask.id, nextTask);
     this.linkedApprovals.set(approval.id, next);
@@ -564,7 +592,7 @@ export class WorkRequestsRepository {
   }
 
   async linkedApprovalRetry(actorId: string, key: string, taskId: string, input: CreateLinkedApprovalInput,
-    transaction?: DatabaseTransaction): Promise<LinkedApprovalDto | undefined> {
+    transaction?: DatabaseTransaction, predecessorId: string | null = null): Promise<LinkedApprovalDto | undefined> {
     let existing: LinkedApprovalDto | undefined;
     if (this.database?.enabled) {
       const executor = transaction ?? this.database;
@@ -577,34 +605,38 @@ export class WorkRequestsRepository {
     } else {
       const id = this.idempotency.get(`${actorId}:${key}`);
       if (!id) return undefined;
-      existing = this.linkedApprovals.get(id);
+      const approval = this.linkedApprovals.get(id);
+      existing = approval ? this.currentMemoryApproval(approval) : undefined;
     }
     if (!existing) throw linkedApprovalConflict("idempotency_conflict");
-    assertLinkedApprovalRetry(existing, taskId, input);
+    assertLinkedApprovalRetry(existing, taskId, input, predecessorId);
     return structuredClone(existing);
   }
 
   async insertLinkedApproval(request: WorkRequestDto, dto: LinkedApprovalDto, input: CreateLinkedApprovalInput,
-    key: string, audit: (transaction?: DatabaseTransaction) => Promise<unknown>, transaction?: DatabaseTransaction): Promise<LinkedApprovalDto> {
+    key: string, audit: (transaction?: DatabaseTransaction) => Promise<unknown>, transaction?: DatabaseTransaction,
+    events: OutboxEvent[] = []): Promise<LinkedApprovalDto> {
     if (this.database?.enabled) {
       if (!transaction) throw new Error("Linked approval requires parent transaction");
       const inserted = await transaction.query(`INSERT INTO work_requests
         (id,reporter_id,idempotency_key,payload,created_at,updated_at,source_task_id,approval_location_id,
-          approval_authority_type,approval_division_id,fulfillment_division_id,blocks_completion)
-        VALUES ($1,$2,$3,$4::jsonb,$5,$5,$6,$7,$8,$9,$10,$11)
+          approval_authority_type,approval_division_id,fulfillment_division_id,blocks_completion,supersedes_approval_id)
+        VALUES ($1,$2,$3,$4::jsonb,$5,$5,$6,$7,$8,$9,$10,$11,$12)
         ON CONFLICT (reporter_id,idempotency_key) DO NOTHING RETURNING id`,
       [request.id,request.reporterId,key,JSON.stringify(request),request.createdAt,dto.sourceTaskId,dto.locationId,
-        input.approvalAuthorityType,input.approvalDivisionId,input.fulfillmentDivisionId,input.blocksCompletion]);
+        input.approvalAuthorityType,input.approvalDivisionId,input.fulfillmentDivisionId,input.blocksCompletion,dto.supersedesApprovalId]);
       if (!inserted.rows.length) {
-        const existing = await this.linkedApprovalRetry(request.reporterId,key,dto.sourceTaskId,input,transaction);
+        const existing = await this.linkedApprovalRetry(request.reporterId,key,dto.sourceTaskId,input,transaction,dto.supersedesApprovalId);
         if (!existing) throw linkedApprovalConflict("idempotency_conflict");
         return existing;
       }
       await audit(transaction);
+      await this.publishLinkedEvents(events, transaction);
       return (await this.listLinkedApprovals(dto.sourceTaskId,transaction)).find(a => a.id === request.id)!;
     }
     // The caller holds the memory parent lock. Publish maps only after audit succeeds.
     await audit();
+    await this.publishLinkedEvents(events);
     this.requests.set(request.id, structuredClone({...request,sourceTaskId:dto.sourceTaskId}));
     this.idempotency.set(`${request.reporterId}:${key}`,request.id);
     this.linkedApprovals.set(request.id,structuredClone(dto));
@@ -616,6 +648,7 @@ export class WorkRequestsRepository {
       if (!transaction) throw new Error("Completion gate requires parent transaction");
       const blocked = await transaction.query(`SELECT wr.id FROM work_requests wr
         WHERE wr.source_task_id=$1 AND wr.blocks_completion=true AND
+          NOT EXISTS (SELECT 1 FROM work_requests successor WHERE successor.supersedes_approval_id=wr.id) AND
           (wr.payload->>'status' IS DISTINCT FROM 'APPROVED' OR
            (wr.fulfillment_division_id IS NOT NULL AND NOT EXISTS (
              SELECT 1 FROM tasks ft WHERE ft.fulfillment_approval_id=wr.id
@@ -1992,8 +2025,56 @@ export class WorkRequestsRepository {
   async updateTaskAfterResolution(task: TaskDto): Promise<TaskDto> {
     return this.withTaskForUpdate(task.id, async (_current, transaction) => {
       if (task.managerDecision === "CLOSED") await this.assertCompletionGate(task.id, transaction);
-      return this.writeTaskAfterResolution(task, transaction);
+      const saved = await this.writeTaskAfterResolution(task, transaction);
+      if (saved.status === "RESOLVED" && saved.managerDecision === "CLOSED") {
+        await this.fulfillmentCompleted(saved, transaction);
+      }
+      return saved;
     }, false);
+  }
+
+  private async fulfillmentCompleted(task: TaskDto, transaction?: DatabaseTransaction): Promise<void> {
+    let approvalId: string | undefined;
+    if (this.database?.enabled) {
+      if (!transaction) throw new Error("Fulfillment completion requires transaction");
+      // CAS and this marker/event share the Task transaction. The marker also deduplicates
+      // any future retry; neither reads nor restart paths publish completion.
+      const result = await transaction.query<{id:string}>(`UPDATE work_requests wr
+        SET payload=(wr.payload - 'decisionReadAt') || jsonb_build_object('fulfillmentCompletedAt',$2::text)
+        FROM tasks t WHERE t.id=$1 AND t.fulfillment_approval_id=wr.id AND t.source_request_id=wr.id
+          AND t.location_id=wr.approval_location_id AND wr.source_task_id IS NOT NULL
+          AND wr.payload->>'status'='APPROVED' AND NOT (wr.payload ? 'fulfillmentCompletedAt')
+        RETURNING wr.id`, [task.id,task.updatedAt]);
+      approvalId = result.rows[0]?.id;
+    } else {
+      const approval = [...this.linkedApprovals.values()].find(a => a.fulfillmentTask?.id === task.id);
+      const request = approval && this.requests.get(approval.id);
+      if (approval?.status === "APPROVED" && request && !request.fulfillmentCompletedAt) {
+        const { decisionReadAt: _read, ...unread } = request;
+        this.requests.set(approval.id, { ...unread, fulfillmentCompletedAt: task.updatedAt });
+        approvalId = approval.id;
+      }
+    }
+    if (approvalId) await this.publishLinkedEvents([{ id: randomUUID(), aggregateId: approvalId,
+      occurredAt: task.updatedAt, type: "request.fulfillment_completed", payload: { taskId: task.id } }], transaction);
+  }
+
+  async markLinkedDecisionRead(request: WorkRequestDto): Promise<WorkRequestDto> {
+    const now = new Date().toISOString();
+    if (this.database?.enabled) {
+      const result = await this.database.query<PayloadRow<WorkRequestDto>>(`UPDATE work_requests
+        SET payload=payload || jsonb_build_object('decisionReadAt',$3::text)
+        WHERE id=$1 AND reporter_id=$2 AND source_task_id IS NOT NULL
+          AND payload->>'status' IN ('APPROVED','REJECTED')
+          AND (payload->>'fulfillmentCompletedAt') IS NOT DISTINCT FROM $4
+        RETURNING ${requestReadProjection}`, [request.id,request.reporterId,now,request.fulfillmentCompletedAt ?? null]);
+      return result.rows[0]?.payload ?? (await this.findById(request.id)) ?? request;
+    }
+    const current = this.requests.get(request.id);
+    if (!current) return request;
+    const saved = { ...current, decisionReadAt: now };
+    this.requests.set(request.id,saved);
+    return structuredClone(saved);
   }
 
   private async writeTaskAfterResolution(task: TaskDto, transaction?: DatabaseTransaction): Promise<TaskDto> {
