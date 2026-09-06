@@ -12,7 +12,8 @@ As-built reference inspected on 2026-09-06. Actual repository and verified infra
 | Historical Slice 3 branch | `codex/mvp-stabilization-backup-docs` |
 | Slice 3 historical checkpoint | `8c7bd327ca9e4148142325e1cc46c2c7af8cb7a8` — completed, reviewed, committed and promoted |
 | Slice 4 historical checkpoint | `08493c4518f819e7cc790a67f67b0aa2f6530c52` — completed, reviewed, committed and promoted |
-| Current phase | Slice 5 — Final MVP Technical Gate; pending final verification |
+| Final technical gate candidate / historical gated SHA | `36119baf2c0777bcdad96d84a027e4ce3046f30c` — complete local gate executed on this exact candidate |
+| Current phase | Slice 5 COMPLETE — MVP TECHNICAL GATE PASS; operational sign-off pending |
 | Application schema | v16, ledger `public.schema_migrations` |
 
 The SHAs above are historical checkpoints, not evergreen “latest SHA” claims. Authoritative current repository state comes from Git: `git rev-parse HEAD`, `git rev-parse origin/feature/task-deadline`, `git status --short`, and `git rev-list --left-right --count HEAD...origin/feature/task-deadline`. Verify deployment source SHAs separately. Record each resulting promotion SHA in its release record; this document does not predict its own future commit SHA.
@@ -23,7 +24,7 @@ React/PWA Web, modular NestJS API, shared Zod/TypeScript contracts; persistent u
 
 Membership is assignment eligibility, not management authority. Roles, current user location access and active Management Scopes have distinct purposes. See [permissions](PERMISSIONS.md), not the original role matrix, for current behavior. API authorization is not replaced by hidden Web controls.
 
-Completed stabilization includes Task lifecycle and assignment/responsible divisions, Task and Work Request authorization, Inbox/push security, Admin User mutation + audit transaction safety, Docker context hardening, Slice 2 deterministic PostgreSQL test isolation, Slice 3 operational documentation/synthetic restore proof, and Slice 4 targeted AppShell UX stabilization. Implemented functionality is not a claim that Slice 5 or Product Owner acceptance has passed.
+Completed stabilization includes Task lifecycle and assignment/responsible divisions, Task and Work Request authorization, Inbox/push security, Admin User mutation + audit transaction safety, Docker context hardening, Slice 2 deterministic PostgreSQL test isolation, Slice 3 operational documentation/synthetic restore proof, Slice 4 targeted AppShell UX stabilization, and the Slice 5 final technical gate. Technical completion does not imply Product Owner acceptance or completed real backups.
 
 ## Environments and known deployment evidence
 
@@ -33,7 +34,15 @@ Completed stabilization includes Task lifecycle and assignment/responsible divis
 
 User-supplied verified evidence at the Slice 3 base: API deployment SUCCESS, build/startup PASS, PostgreSQL connected, schema v16 ready. Web SKIPPED for that SHA because no relevant Web runtime source changed. This work does not independently revalidate deployment or live variables. See [environment registry](ENVIRONMENTS.md).
 
-User-supplied historical Slice 4 Railway evidence for `08493c4518f819e7cc790a67f67b0aa2f6530c52`: Web SUCCESS, build PASS, Railway healthcheck `/` PASS; API SKIPPED because no API runtime source changed; existing API runtime SUCCESS. This is not final Slice 5 Railway verification, which remains required after the local technical gate. No Railway access is part of this documentation correction.
+### Accepted final Railway verification
+
+After the local Slice 5 gate, ChatGPT independently verified Railway Development/Test; the final PASS below is accepted evidence supplied for this close-out, not a new infrastructure check performed during this documentation edit.
+
+- Target: `talented-wisdom` / internally named `production` / `@barrels/api` and `@barrels/web`. This is Development/Test, **NOT Client Production**.
+- Final gated candidate `36119baf2c0777bcdad96d84a027e4ce3046f30c` differs from the Slice 4 runtime parent only in `docs/PROJECT-CURRENT-STATE.md`. Candidate Web **SKIPPED — correct**; candidate API **SKIPPED — correct**.
+- Approved Web runtime `08493c4518f819e7cc790a67f67b0aa2f6530c52`: deployment **SUCCESS**, build **PASS**, Railway healthcheck `/` **PASS**.
+- Current API runtime at verification: **SUCCESS**. Startup evidence: **PostgreSQL connected; schema v16 ready; Nest application successfully started**.
+- Material Railway startup/runtime findings: **NONE**. No candidate redeployment was required merely to match the documentation-only SHA. No Railway access or modification is part of this close-out.
 
 ## Technical validation baseline
 
@@ -41,15 +50,60 @@ Slice 2: two full API runs on distinct fresh disposable PostgreSQL resources, ea
 
 Slice 4 historical accepted evidence: polling focused **23/23 PASS**, existing AppShell mounted **7/7 PASS**, full Web **766 PASS / 0 FAIL**, Web typecheck PASS and Web build PASS. These and the Slice 2 results are earlier-slice evidence, NOT Slice 5 execution results.
 
-The first Slice 5 attempt stopped at documentation precheck before expensive tests. Slice 5 has NOT yet rerun full API twice, full Web, the focused security gate, reporting gate or Docker API/Web gate. Reproduction commands and required database setup: [MVP test gate](MVP-TEST-GATE.md). Product Owner browser/device testing is a separate acceptance step.
+The first Slice 5 attempt stopped at the documentation precheck; that historical blockage was resolved before the accepted final gate below. Reproduction commands and required database setup: [MVP test gate](MVP-TEST-GATE.md). Product Owner browser/device testing remains a separate acceptance step.
+
+### Accepted final Slice 5 local technical gate
+
+**FINAL TECHNICAL GATE CANDIDATE / HISTORICAL GATED SHA:** `36119baf2c0777bcdad96d84a027e4ce3046f30c`. These are results from the complete gate on that exact candidate, not inherited Slice 2/Slice 4 results and not tests rerun for this close-out. The future documentation commit will naturally have a newer SHA; Git remains authoritative for current HEAD.
+
+| Gate | Accepted result |
+|---|---|
+| Full API Run 1 | 91 files; 2122 passed; 0 failed; 2 skipped |
+| Full API Run 2 | 91 files; 2122 passed; 0 failed; 2 skipped |
+| PostgreSQL isolation / repeatability | Fresh distinct disposable resources for each run; same two pre-existing external-fixture HEIC skips; deterministic PASS; cleanup PASS |
+| Full Web | 55 files; 766 passed; 0 failed; 0 skipped |
+| Contracts | Typecheck/build PASS |
+| API | Typecheck PASS; build PASS |
+| Web | Typecheck PASS; build PASS |
+| Focused API security/reporting gate | 59 files; 1630 passed; 0 failed; 0 skipped |
+
+**Final security gate — all PASS:** authentication/session; scoped Task visibility; Task management writes / Management Scope enforcement; independent Work Request authorization; linked approvals; approval supersession; fulfillment/completion gate; attachment/download BOLA; push revalidation; Executive reporting authorization; Admin User real PostgreSQL atomic rollback.
+
+**Final reporting gate — all PASS:** Task reporting; Request reporting; filters; timezone/DST; 10,000 accepted / 10,001 rejected; XLSX; formula-injection protection for dangerous leading `=`, `+`, `-`, `@`. Focused reporting evidence: **138 tests in 9 API files**, included in the focused API gate above.
+
+**Final AppShell gate — all PASS:** single-flight; polling storm prevention; cross-context isolation; stale success; stale 401/403; semantic role/location context; recovery; unmount/StrictMode; Escape/focus. **30 focused AppShell tests PASS**.
+
+**Final Docker / secret gate:** local Docker confirmed; API image PASS; Web image PASS; `.dockerignore` PASS; sensitive build-context findings **NONE**; focused secret scan **NO SECRETS FOUND**. `VITE_AUTH_RENEWABLE_SESSIONS_MODE` is verified/documented public build configuration, not secret material: **NON-BLOCKING HEURISTIC WARNING**. No live variable values are recorded here.
+
+The isolated gate checkout had no source changes; disposable containers, gate images and worktree were cleaned after evidence collection. No live Development/Test database or Client Production access was part of the local gate.
 
 ## Remaining stabilization and recovery status
 
-- Slice 3: COMPLETE. Operational documentation and **synthetic disposable** database restore drill PASS: PostgreSQL 17.11, schema v16 → v16, all 17 table counts/fingerprints matched, relationships/orphans, sequences, RLS/ACL and audit/outbox PASS; disposable resources cleaned. This is not a real backup. See [backup/restore and drill evidence](BACKUP-RESTORE.md).
+- Slice 3: COMPLETE. Operational documentation and **synthetic disposable** database restore drill PASS: PostgreSQL 17.11, schema v16 → v16, real pg_dump / pg_restore, all 17 table counts/fingerprints matched, relationships/orphans, sequences, RLS/ACL and audit/outbox PASS; cleanup PASS. **SYNTHETIC RESTORE PROOF != REAL DEVELOPMENT/TEST BACKUP.** See [backup/restore and drill evidence](BACKUP-RESTORE.md).
 - Slice 4: COMPLETE. AppShell badge polling stabilized with per-endpoint and cross-context single-flight, no polling-only serialized request storm, stale success/error isolation, semantic role/location context normalization, transient-error state preservation, recovery, and StrictMode/unmount safety. Focused Escape/focus improvement completed; bottom navigation investigated, with no demonstrated code change required.
-- Slice 5: CURRENT / PENDING FINAL TECHNICAL GATE. First-attempt status: **PRECHECK BLOCKED ON STALE DOCUMENTATION**. A reviewed documentation correction is required before gate re-run. After this correction is committed/promoted, restart the final gate from the **new exact approved Git SHA**, not the historical Slice 4 SHA. Neither TECHNICALLY DONE nor MVP TECHNICAL GATE PASS is established.
+- Slice 5: **COMPLETE — MVP TECHNICAL GATE PASS**. Complete local gate and subsequent independent ChatGPT Railway verification PASS; final technical evidence is recorded above against the historical gated SHA.
 - OPERATIONAL SIGN-OFF PENDING: real Development/Test DB backup **NOT EXECUTED**; real Development/Test object/attachment backup **NOT EXECUTED**; Product Owner manual sign-off **PENDING**. Client Production backup **NOT EXECUTED / DO NOT ACCESS**.
 - Backup frequency, retention, RPO/RTO and object-backup automation remain explicit operational decisions, not completed capabilities.
+
+## Final technical verdict and classification
+
+**MVP TECHNICAL GATE PASS — DEVELOPMENT/TEST READY AS MVP STABLE CANDIDATE**
+
+- **TECHNICALLY DONE: YES.**
+- **OPERATIONAL SIGN-OFF PENDING: YES.** Real Development/Test DB backup **NOT EXECUTED**; real attachment/object backup **NOT EXECUTED**; Product Owner manual validation **PENDING**.
+- **Client Production (`https://hub.foodstation.ro`): NOT TOUCHED. No release performed.** Development/Test MVP technical completion does **not** authorize a Client Production release.
+
+Demonstrated non-blocking **POST-MVP** technical debt: main Web bundle code splitting; Vite future config-loader compatibility warning; PWA `inlineDynamicImports` deprecation. Caddyfile formatting cleanup is not added as a finding because it was not observed in the final local gate. No security or data-correctness defect is deferred under this classification.
+
+## Product Owner manual checklist
+
+**MANUAL PRODUCT OWNER SIGN-OFF — PENDING.** Prepare/execute separately with appropriate authorization; none of these checks is marked complete by the technical gate:
+
+- Login/logout; Inbox and badge updates; report a problem/request; assignment.
+- Task lifecycle; blockage; resume/reassign; linked approvals; completion/photos.
+- Task reports; Request reports; XLSX exports.
+- Admin Users; Locations; Divisions; memberships; Management Scopes.
+- Mobile final actions; bottom navigation; keyboard; zoom; safe-area behavior.
 
 ## Safe continuation
 
