@@ -24,6 +24,11 @@ export class LinkedApprovalsController {
     return this.approvals.list(taskId, principal);
   }
 
+  @Get("options")
+  options(@Param("taskId") taskId: string, @CurrentPrincipal() principal: AuthPrincipal) {
+    return this.approvals.options(taskId, principal);
+  }
+
   @Post(":approvalId/decision")
   @HttpCode(HttpStatus.OK)
   decide(

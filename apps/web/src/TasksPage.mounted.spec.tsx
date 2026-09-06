@@ -539,6 +539,19 @@ describe("TasksPage mounted attachment integration", () => {
     expect(form.querySelector("textarea")?.value).toBe("Motiv sintetic");
   });
 
+  it("admin-close gate error stays friendly without changing parent Task", async () => {
+    apiMocks.adminCloseTask.mockRejectedValue(new ApiError("Internal gate", 409, "task_approval_gate_blocked"));
+    const mounted = await mountTasks({ ...principal, roles: ["EXECUTIVE_MANAGER"] }, [{ ...task, status: "ASSIGNED" }]);
+    const card = await openMountedTask(mounted);
+    expect(card.querySelector('section[aria-label="Aprobări"]')).not.toBeNull();
+    const form = card.querySelector<HTMLElement>(".admin-close-actions")!;
+    await dispatchClick(exactButton(form, "Închide administrativ"));
+    await changeValue(form.querySelector("textarea")!, "Motiv sintetic");
+    await dispatchClick(exactButton(form, "Confirmă închiderea"));
+    expect(form.textContent).toContain("Taskul nu poate fi finalizat până când aprobările obligatorii sunt soluționate.");
+    expect(card.querySelector(".task-status")?.textContent).toBe("Așteaptă preluarea");
+  });
+
   it("opens only the selected task and keeps photos inside its details", async () => {
     const secondTask = {
       ...task,

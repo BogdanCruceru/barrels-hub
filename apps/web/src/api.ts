@@ -19,6 +19,9 @@ import type {
   AssignmentDecisionInput,
   AttachmentDto,
   AuthPrincipal,
+  CreateLinkedApprovalInput,
+  LinkedApprovalDecisionInput,
+  LinkedApprovalDto,
   CreateWorkRequestInput,
   DirectAssignmentInput,
   DirectoryUserDto,
@@ -150,7 +153,9 @@ async function request<T>(
       }
       unauthorizedHandler?.(rejectedToken);
     }
-    throw new ApiError(message || "Cererea a eșuat.", response.status, stableCode);
+    throw new ApiError(stableCode === "task_approval_gate_blocked"
+      ? "Taskul nu poate fi finalizat până când aprobările obligatorii sunt soluționate."
+      : message || "Cererea a eșuat.", response.status, stableCode);
   }
   if (response.status === 204) return undefined as T;
   return decode(response);
@@ -585,6 +590,26 @@ export function listAssignmentEligibleAssignees(
 
 export function listTasks(token: string): Promise<TaskDto[]> {
   return request<TaskDto[]>("/requests/tasks", authorized(token));
+}
+
+export function listTaskApprovals(token: string, taskId: string): Promise<LinkedApprovalDto[]> {
+  return request(`/requests/tasks/${taskId}/approvals`, authorized(token));
+}
+
+export function getTaskApprovalOptions(token: string, taskId: string): Promise<TaskAssignmentDivisionOptionDto[]> {
+  return request(`/requests/tasks/${taskId}/approvals/options`, authorized(token));
+}
+
+export function createTaskApproval(token: string, taskId: string, input: CreateLinkedApprovalInput, key: string): Promise<LinkedApprovalDto> {
+  return request(`/requests/tasks/${taskId}/approvals`, authorized(token, {
+    method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": key },
+  }));
+}
+
+export function decideTaskApproval(token: string, taskId: string, approvalId: string, input: LinkedApprovalDecisionInput): Promise<LinkedApprovalDto> {
+  return request(`/requests/tasks/${taskId}/approvals/${approvalId}/decision`, authorized(token, {
+    method: "POST", body: JSON.stringify(input),
+  }));
 }
 
 export function getTaskResponsibleDivisionOptions(
