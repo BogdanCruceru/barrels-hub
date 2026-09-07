@@ -11,7 +11,7 @@ import {
   requestReportFulfillmentStates,
   workRequestStatuses,
 } from "@barrels/contracts";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   exportRequestReport,
@@ -21,6 +21,12 @@ import {
   listAdminLocations,
 } from "./api";
 import { useAuth } from "./auth";
+import {
+  reportManagerDecisionLabel,
+  requestKindLabels,
+  requestStatusLabels,
+  taskReportStatusLabels,
+} from "./request-labels";
 import {
   hasActiveReportFilters,
   reportFilterKey,
@@ -38,9 +44,7 @@ const defaults = (): RequestReportExportQuery => ({
 });
 const types = {
   ALL: "Toate",
-  PROBLEM_REPORT: "Probleme",
-  APPROVAL_REQUEST: "Aprobări",
-  SUGGESTION: "Sugestii",
+  ...requestKindLabels,
 };
 export const fulfillmentLabels = {
   NONE: "Fără fulfillment",
@@ -70,17 +74,25 @@ function context(r: RequestReportRow): string {
       : "Fără Task atribuit";
   if (r.type === "SUGGESTION") return "Sugestie";
   return r.linked
-    ? `${r.sourceTaskCode ?? "Task părinte"} · ${r.approvalAuthorityType ?? ""}`
+    ? `${r.sourceTaskCode ?? "Task părinte"} · ${r.approvalAuthorityType === "DIVISION" ? "Divizie" : r.approvalAuthorityType === "EXECUTIVE" ? "Executive" : ""}`
     : "Independentă";
 }
 function Details({ row: r }: { row: RequestReportRow }) {
   const fields: Array<[string, string | null]> = [
     ["Descriere", r.description],
     ["Task atribuit", r.assignedTaskCode],
-    ["Status Task atribuit", r.assignedTaskStatus],
+    [
+      "Status Task atribuit",
+      r.assignedTaskStatus ? taskReportStatusLabels[r.assignedTaskStatus] : null,
+    ],
     ["Executant curent", r.assignedTaskAssigneeName],
     ["Task creat la", r.assignedTaskCreatedAt ? time(r.assignedTaskCreatedAt) : null],
-    ["Status propunere", r.assignmentProposalStatus],
+    [
+      "Status propunere",
+      r.assignmentProposalStatus === "APPROVED" || r.assignmentProposalStatus === "REJECTED"
+        ? requestStatusLabels[r.assignmentProposalStatus]
+        : r.assignmentProposalStatus,
+    ],
     [
       "Divizie Task părinte",
       r.sourceTaskId
@@ -90,14 +102,17 @@ function Details({ row: r }: { row: RequestReportRow }) {
     ],
     ["Divizie aprobare", catalogLabel(r.approvalDivisionCode, r.approvalDivisionName)],
     ["Ce trebuie aprobat", r.requestedDecision],
-    ["Decizie", r.decision],
+    ["Decizie", r.decision ? requestStatusLabels[r.decision] : null],
     ["Decis de", r.decisionActorName],
     ["Decis la", r.decisionAt ? time(r.decisionAt) : null],
     ["Motiv decizie", r.decisionReason],
     ["Divizie fulfillment", catalogLabel(r.fulfillmentDivisionCode, r.fulfillmentDivisionName)],
     ["Task fulfillment", r.fulfillmentTaskCode],
-    ["Status Task fulfillment", r.fulfillmentTaskStatus],
-    ["Decizie manager fulfillment", r.fulfillmentTaskManagerDecision],
+    [
+      "Status Task fulfillment",
+      r.fulfillmentTaskStatus ? taskReportStatusLabels[r.fulfillmentTaskStatus] : null,
+    ],
+    ["Decizie manager fulfillment", reportManagerDecisionLabel(r.fulfillmentTaskManagerDecision)],
     ["Stare fulfillment", r.fulfillmentState ? fulfillmentLabels[r.fulfillmentState] : null],
     [
       "Blochează finalizarea",
@@ -124,7 +139,7 @@ function Details({ row: r }: { row: RequestReportRow }) {
   );
 }
 
-export function AdminRequestReportsPage() {
+export function AdminRequestReportsPage({ headerActions }: { headerActions: ReactNode }) {
   const auth = useAuth();
   const [draft, setDraft] = useState(defaults);
   const [applied, setApplied] = useState<RequestReportExportQuery | null>(null);
@@ -241,6 +256,19 @@ export function AdminRequestReportsPage() {
       fulfillmentState: "ALL",
     }));
   }
+  function toggleLocation(locationId: string) {
+    setDraft((old) => {
+      const selected = old.locationIds ?? [];
+      const locationIds = selected.includes(locationId)
+        ? selected.filter((id) => id !== locationId)
+        : [...selected, locationId];
+      return {
+        ...old,
+        locationIds: locationIds.length ? locationIds : undefined,
+        reporterId: undefined,
+      };
+    });
+  }
   function changeLinkage(value: RequestReportExportQuery["approvalLinkage"]) {
     setDraft((old) => ({
       ...old,
@@ -314,7 +342,9 @@ export function AdminRequestReportsPage() {
     }
   }
   const linked = draft.requestType === "APPROVAL_REQUEST" && draft.approvalLinkage === "LINKED";
-  const authorizedLocations = locations.filter((l) => auth.principal?.locationIds.includes(l.id));
+  const authorizedLocations = locations
+    .filter((l) => auth.principal?.locationIds.includes(l.id))
+    .sort((a, b) => a.code.localeCompare(b.code) || a.name.localeCompare(b.name));
   const divisionOptions = divisions.map((d) => (
     <option key={d.id} value={d.id}>
       {d.code} — {d.name}
@@ -331,12 +361,15 @@ export function AdminRequestReportsPage() {
             Starea curentă și deciziile istorice persistate. Toate reviziile sunt incluse.
           </p>
         </div>
-        <button type="button" disabled={exporting || !canExport} onClick={() => void download()}>
-          {exporting ? "Se generează..." : "Exportă Excel"}
-        </button>
+        <div className="report-header-actions">{headerActions}</div>
       </div>
       <form className="report-filters" onSubmit={apply}>
-        <h2>Raport cereri</h2>
+        <div className="section-heading">
+          <div>
+            <p className="eyebrow">FILTRARE</p>
+            <h2>Raport cereri</h2>
+          </div>
+        </div>
         <div className="report-primary-filters">
           <label>
             Creat de la
@@ -354,28 +387,35 @@ export function AdminRequestReportsPage() {
               onChange={(e) => field("createdTo", e.target.value || undefined)}
             />
           </label>
-          <label>
-            Locații
-            <select
-              multiple
-              value={draft.locationIds ?? []}
-              onChange={(e) =>
-                setDraft((old) => ({
-                  ...old,
-                  locationIds: Array.from(e.target.selectedOptions, (o) => o.value),
-                  reporterId: undefined,
-                }))
-              }
-            >
+        </div>
+        <p className="fieldset-help report-timezone-help">
+          Perioada este interpretată în fusul orar Europe/Bucharest.
+        </p>
+        <fieldset className="access-fieldset report-location-fieldset">
+          <legend>Locații</legend>
+          {authorizedLocations.length ? (
+            <div className="choice-grid report-location-grid">
               {authorizedLocations.map((l) => (
-                <option key={l.id} value={l.id}>
-                  {l.code} — {l.name}
-                  {l.active ? "" : " (inactivă)"}
-                </option>
+                <label className="choice" key={l.id}>
+                  <input
+                    aria-label={`${l.code} — ${l.name}`}
+                    type="checkbox"
+                    checked={draft.locationIds?.includes(l.id) ?? false}
+                    onChange={() => toggleLocation(l.id)}
+                  />
+                  <span>
+                    {l.code} — {l.name}
+                    {!l.active ? <small>Inactivă</small> : null}
+                  </span>
+                </label>
               ))}
-            </select>
-            <small>Fără selecție: toate locațiile autorizate</small>
-          </label>
+            </div>
+          ) : (
+            <p className="fieldset-help">Nu există locații disponibile în aria ta de acces.</p>
+          )}
+          <p className="fieldset-help">Fără selecție: toate locațiile autorizate</p>
+        </fieldset>
+        <div className="report-primary-filters">
           <label>
             Tip
             <select
@@ -401,7 +441,9 @@ export function AdminRequestReportsPage() {
             >
               <option value="ALL">Toate</option>
               {workRequestStatuses.map((s) => (
-                <option key={s}>{s}</option>
+                <option key={s} value={s}>
+                  {requestStatusLabels[s]}
+                </option>
               ))}
             </select>
           </label>
@@ -436,7 +478,7 @@ export function AdminRequestReportsPage() {
           )}
         </div>
         {linked && (
-          <fieldset className="report-primary-filters">
+          <fieldset className="access-fieldset report-advanced-grid">
             <legend>Filtre aprobări legate de Task</legend>
             <label>
               Cod Task părinte (exact)
@@ -509,10 +551,22 @@ export function AdminRequestReportsPage() {
             </label>
           </fieldset>
         )}
-        <button type="submit">Aplică filtre</button>
-        <button type="button" onClick={reset}>
-          Resetează
-        </button>
+        <div className="report-filter-actions">
+          <button className="primary compact" type="submit">
+            Aplică filtre
+          </button>
+          <button className="secondary compact" type="button" onClick={reset}>
+            Resetează
+          </button>
+          <button
+            className="secondary compact"
+            type="button"
+            disabled={exporting || !canExport}
+            onClick={() => void download()}
+          >
+            {exporting ? "Se generează..." : "Exportă Excel"}
+          </button>
+        </div>
         {filterError && <p role="alert">{filterError}</p>}
       </form>
       {(optionError || reporterError) && (
@@ -530,7 +584,7 @@ export function AdminRequestReportsPage() {
       {loading && <p role="status">Se încarcă raportul de cereri...</p>}
       {error && <p role="alert">{error}</p>}
       {(error || optionError || reporterError) && (
-        <button type="button" onClick={() => setRetry((n) => n + 1)}>
+        <button className="secondary compact" type="button" onClick={() => setRetry((n) => n + 1)}>
           Reîncearcă
         </button>
       )}
@@ -569,7 +623,7 @@ export function AdminRequestReportsPage() {
                       <tr key={r.id}>
                         <td>{r.code}</td>
                         <td>{types[r.type]}</td>
-                        <td>{r.status}</td>
+                        <td>{requestStatusLabels[r.status]}</td>
                         <td>{catalogLabel(r.locationCode, r.locationName)}</td>
                         <td>{r.title}</td>
                         <td>{r.reporterName ?? "—"}</td>
@@ -587,7 +641,7 @@ export function AdminRequestReportsPage() {
                 {report.items.map((r) => (
                   <li className="report-card" key={r.id}>
                     <strong>
-                      {r.code} · {types[r.type]} · {r.status}
+                      {r.code} · {types[r.type]} · {requestStatusLabels[r.status]}
                     </strong>
                     <h3>{r.title}</h3>
                     <p>{catalogLabel(r.locationCode, r.locationName)}</p>
@@ -602,13 +656,19 @@ export function AdminRequestReportsPage() {
             </>
           )}
           <div className="report-pagination">
-            <button type="button" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+            <button
+              className="secondary compact"
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => p - 1)}
+            >
               Pagina anterioară
             </button>
             <span>
               Pagina {page} din {Math.max(1, Math.ceil(report.total / 50))}
             </span>
             <button
+              className="secondary compact"
               type="button"
               disabled={page * 50 >= report.total}
               onClick={() => setPage((p) => p + 1)}

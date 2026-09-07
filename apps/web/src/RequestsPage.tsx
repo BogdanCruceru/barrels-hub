@@ -35,32 +35,10 @@ import { watchTaskAccess } from "./task-access-refresh";
 import { watchRequestAccess } from "./request-access-refresh";
 import { LinkedApprovalInboxActions } from "./TaskApprovalsPanel";
 
-const kindLabels: Record<WorkRequestKind, string> = {
-  APPROVAL_REQUEST: "Aprobare",
-  PROBLEM_REPORT: "Problemă",
-  SUGGESTION: "Sugestie",
-};
-
-const statusLabels: Record<WorkRequestStatus, string> = {
-  ACCEPTED: "Acceptată",
-  APPROVED: "Aprobată",
-  ASSIGNED: "Atribuită",
-  AWAITING_ASSIGNMENT_APPROVAL: "Așteaptă aprobarea atribuirii",
-  AWAITING_TRIAGE: "În așteptarea triajului",
-  CANCELLED: "Anulată",
-  CLOSED: "Închisă",
-  IMPLEMENTED: "Implementată",
-  IN_PROGRESS: "În rezolvare",
-  IN_REVIEW: "În analiză",
-  NEW: "Nouă",
-  REJECTED: "Respinsă",
-  REOPENED: "Redeschisă",
-  RESOLVED: "Rezolvată",
-  SUBMITTED: "Trimisă",
-  TRIAGE: "În triere",
-  VERIFIED: "Verificată",
-  WAITING: "În așteptare",
-};
+import {
+  requestKindLabels as kindLabels,
+  requestStatusLabels as statusLabels,
+} from "./request-labels";
 
 type InboxCategory = "APPROVAL" | "SUGGESTION" | "TASK";
 type InboxCategoryFilter = "ALL" | InboxCategory;

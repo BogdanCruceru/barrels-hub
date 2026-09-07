@@ -10,7 +10,7 @@ import type {
   TaskReportRowDto,
   TaskStatus,
 } from "@barrels/contracts";
-import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   exportTaskReport,
@@ -21,6 +21,11 @@ import {
 } from "./api";
 import { useAuth } from "./auth";
 import { AdminRequestReportsPage } from "./AdminRequestReportsPage";
+import {
+  reportManagerDecisionLabel,
+  taskReportStatusLabels as statusLabels,
+  taskReportStatusOptions as statusOptions,
+} from "./request-labels";
 import {
   hasActiveReportFilters,
   reportFilterKey,
@@ -39,19 +44,6 @@ const dateFieldOptions: Array<{ label: string; value: TaskReportDateField }> = [
   { label: "Data închiderii administrative", value: "adminClosedAt" },
   { label: "Data redeschiderii", value: "reopenedAt" },
 ];
-
-const statusOptions: Array<{ label: string; value: TaskStatus }> = [
-  { label: "Atribuit", value: "ASSIGNED" },
-  { label: "Preluat", value: "ACKNOWLEDGED" },
-  { label: "În lucru", value: "IN_PROGRESS" },
-  { label: "Blocat", value: "BLOCKED" },
-  { label: "Rezolvat", value: "RESOLVED" },
-  { label: "Închis administrativ", value: "ADMIN_CLOSED" },
-];
-
-const statusLabels = Object.fromEntries(
-  statusOptions.map((option) => [option.value, option.label]),
-) as Record<TaskStatus, string>;
 
 export interface TaskReportDraftFilters {
   assigneeId: string;
@@ -151,12 +143,7 @@ function ReportBadges({ row }: { row: TaskReportRowDto }): React.JSX.Element | n
 }
 
 function ReportDetails({ row }: { row: TaskReportRowDto }): React.JSX.Element {
-  const managerDecision =
-    row.managerDecision === "CLOSED"
-      ? "Închis"
-      : row.managerDecision === "REOPENED"
-        ? "Redeschis"
-        : null;
+  const managerDecision = reportManagerDecisionLabel(row.managerDecision);
   const fields: Array<[string, string | null]> = [
     ["Cerere sursă", row.sourceRequestCode],
     ["Descriere", row.description],
@@ -289,32 +276,34 @@ function ReportMobileCards({ rows }: { rows: TaskReportRowDto[] }): React.JSX.El
 
 export function AdminReportsPage(): React.JSX.Element {
   const [tab, setTab] = useState<"tasks" | "requests">("tasks");
-  return (
-    <>
-      <div className="report-tabs" role="tablist" aria-label="Tip raport">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "tasks"}
-          onClick={() => setTab("tasks")}
-        >
-          Taskuri
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "requests"}
-          onClick={() => setTab("requests")}
-        >
-          Cereri
-        </button>
-      </div>
-      {tab === "tasks" ? <TaskReportsContent /> : <AdminRequestReportsPage />}
-    </>
+  const switcher = (
+    <div className="report-tabs" role="tablist" aria-label="Tip raport">
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === "tasks"}
+        onClick={() => setTab("tasks")}
+      >
+        Taskuri
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={tab === "requests"}
+        onClick={() => setTab("requests")}
+      >
+        Cereri
+      </button>
+    </div>
+  );
+  return tab === "tasks" ? (
+    <TaskReportsContent headerActions={switcher} />
+  ) : (
+    <AdminRequestReportsPage headerActions={switcher} />
   );
 }
 
-function TaskReportsContent(): React.JSX.Element {
+function TaskReportsContent({ headerActions }: { headerActions: ReactNode }): React.JSX.Element {
   const auth = useAuth();
   const [draft, setDraft] = useState<TaskReportDraftFilters>(defaultTaskReportFilters);
   const [applied, setApplied] = useState<TaskReportDraftFilters | null>(null);
@@ -515,14 +504,7 @@ function TaskReportsContent(): React.JSX.Element {
             Filtrează activitatea operațională și exportă rezultatele în Excel.
           </p>
         </div>
-        <button
-          className="primary compact"
-          disabled={exporting || !canExport}
-          onClick={() => void downloadExport()}
-          type="button"
-        >
-          {exporting ? "Se generează..." : "Exportă Excel"}
-        </button>
+        <div className="report-header-actions">{headerActions}</div>
       </div>
 
       <form className="report-filters" onSubmit={applyFilters}>
@@ -725,6 +707,14 @@ function TaskReportsContent(): React.JSX.Element {
           </button>
           <button className="secondary compact" onClick={resetFilters} type="button">
             Resetează
+          </button>
+          <button
+            className="secondary compact"
+            disabled={exporting || !canExport}
+            onClick={() => void downloadExport()}
+            type="button"
+          >
+            {exporting ? "Se generează..." : "Exportă Excel"}
           </button>
         </div>
       </form>

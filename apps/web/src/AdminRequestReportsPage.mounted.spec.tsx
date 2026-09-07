@@ -1,8 +1,11 @@
 // @vitest-environment jsdom
 import type { RequestReportPage, RequestReportRow } from "@barrels/contracts";
+import { workRequestStatuses } from "@barrels/contracts";
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminReportsPage } from "./AdminReportsPage";
 import { ApiError } from "./api";
+import { requestKindLabels, requestStatusLabels } from "./request-labels";
 import {
   dispatchClick,
   dispatchEventInAct,
@@ -18,6 +21,7 @@ const mocks = vi.hoisted(() => ({
   exportRequestReport: vi.fn(),
   listAdminLocations: vi.fn(),
   listAdminDivisions: vi.fn(),
+  listAdminUsers: vi.fn(),
   getTaskReport: vi.fn(),
   getTaskReportAssignees: vi.fn(),
 }));
@@ -27,11 +31,12 @@ vi.mock("./auth", () => ({
     token: "test-token",
     principal: {
       roles: ["EXECUTIVE_MANAGER"],
-      locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"],
+      locationIds: ["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01", "90000000-0000-4000-8000-000000000002"],
     },
   }),
 }));
 const location = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
+const newLocation = "90000000-0000-4000-8000-000000000002";
 const division = "20000000-0000-4000-8000-000000000001";
 function row(code: string): RequestReportRow {
   return {
@@ -151,6 +156,13 @@ async function set(text: string, value: string) {
     new Event(el instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }),
   );
 }
+function locationCheckbox(label = "BP — Barrels Pub") {
+  const checkbox = mounted!.container.querySelector(
+    `.report-location-grid input[aria-label="${label}"]`,
+  );
+  if (!(checkbox instanceof HTMLInputElement)) throw new Error(`Missing location ${label}`);
+  return checkbox;
+}
 async function settle() {
   for (let i = 0; i < 5; i++) await flushReact();
 }
@@ -192,11 +204,268 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 describe("Request Reporting mounted UI", () => {
+  it("keeps the active report switcher in either header and Export after Apply/Reset", async () => {
+    mounted = await mountReact(<AdminReportsPage />);
+    await settle();
+    for (const active of ["Taskuri", "Cereri", "Taskuri"]) {
+      await dispatchClick(button(active));
+      await settle();
+      const tabs = mounted.container.querySelectorAll(
+        ".report-page-heading .report-header-actions [role=tab]",
+      );
+      expect([...tabs].map((tab) => tab.textContent?.trim())).toEqual(["Taskuri", "Cereri"]);
+      expect([...tabs].map((tab) => tab.getAttribute("aria-selected"))).toEqual(
+        active === "Taskuri" ? ["true", "false"] : ["false", "true"],
+      );
+      expect(mounted.container.querySelectorAll("[role=tablist]")).toHaveLength(1);
+      expect(
+        [...mounted.container.querySelectorAll("form .report-filter-actions button")].map((b) =>
+          b.textContent?.trim(),
+        ),
+      ).toEqual(["Aplică filtre", "Resetează", "Exportă Excel"]);
+      expect(button("Aplică filtre").className).toBe("primary compact");
+      expect(button("Resetează").className).toBe("secondary compact");
+      expect(button("Exportă Excel").className).toBe("secondary compact");
+      expect(button("Exportă Excel").disabled).toBe(true);
+      expect(mounted.container.querySelector(".section-heading h2")?.textContent).toBe(
+        active === "Taskuri" ? "Raport taskuri" : "Raport cereri",
+      );
+    }
+    expect(mocks.getTaskReport).not.toHaveBeenCalled();
+    expect(mocks.getRequestReport).not.toHaveBeenCalled();
+  });
+
+  it("selects multiple dynamic locations with checkboxes and keeps empty selection as all authorized", async () => {
+    mocks.listAdminLocations.mockResolvedValue([
+      { id: location, code: "BP", name: "Barrels Pub", active: false },
+      { id: newLocation, code: "NOU", name: "Locație dinamică", active: true },
+      {
+        id: "90000000-0000-4000-8000-000000000003",
+        code: "EXT",
+        name: "În afara ariei",
+        active: true,
+      },
+    ]);
+    await open();
+    expect(mounted!.container.querySelector("select[multiple]")).toBeNull();
+    expect(
+      mounted!.container.querySelectorAll(".report-location-grid input[type=checkbox]"),
+    ).toHaveLength(2);
+    expect(mounted!.container.textContent).not.toContain("În afara ariei");
+    expect(locationCheckbox().closest("label")?.textContent).toContain("Inactivă");
+    await dispatchClick(locationCheckbox());
+    await dispatchClick(locationCheckbox("NOU — Locație dinamică"));
+    expect(locationCheckbox().checked).toBe(true);
+    expect(locationCheckbox("NOU — Locație dinamică").checked).toBe(true);
+    expect(mocks.getRequestReport).not.toHaveBeenCalled();
+    await dispatchClick(button("Aplică filtre"));
+    await settle();
+    expect(mocks.getRequestReport.mock.lastCall?.[1].locationIds).toEqual([location, newLocation]);
+    expect(button("Exportă Excel").disabled).toBe(false);
+    await dispatchClick(locationCheckbox());
+    expect(button("Exportă Excel").disabled).toBe(true);
+    await dispatchClick(button("Aplică filtre"));
+    await settle();
+    expect(mocks.getRequestReport.mock.lastCall?.[1].locationIds).toEqual([newLocation]);
+    await dispatchClick(locationCheckbox("NOU — Locație dinamică"));
+    await dispatchClick(button("Aplică filtre"));
+    expect(mocks.getRequestReport).toHaveBeenCalledTimes(2);
+    await set("Tip", "SUGGESTION");
+    await dispatchClick(button("Aplică filtre"));
+    await settle();
+    expect(mocks.getRequestReport.mock.lastCall?.[1].locationIds).toBeUndefined();
+    expect(mocks.getRequestReport.mock.lastCall?.[1].requestType).toBe("SUGGESTION");
+    await dispatchClick(button("Resetează"));
+    expect(button("Exportă Excel").disabled).toBe(true);
+    expect(
+      [
+        ...mounted!.container.querySelectorAll<HTMLInputElement>(".report-location-grid input"),
+      ].every((c) => !c.checked),
+    ).toBe(true);
+  });
+
+  it.each([
+    ["NEW", "Nouă"],
+    ["AWAITING_TRIAGE", "În așteptarea triajului"],
+    ["IN_PROGRESS", "În rezolvare"],
+    ["APPROVED", "Aprobată"],
+    ["REJECTED", "Respinsă"],
+    ["CLOSED", "Închisă"],
+  ] as const)(
+    "shows canonical Romanian status %s while sending its enum",
+    async (status, label) => {
+      const report = result();
+      report.items[0]!.status = status;
+      mocks.getRequestReport.mockResolvedValue(report);
+      await open();
+      const options = [...(control("Status cerere") as HTMLSelectElement).options];
+      expect(options.slice(1).map((o) => [o.value, o.textContent])).toEqual(
+        workRequestStatuses.map((s) => [s, requestStatusLabels[s]]),
+      );
+      expect(options.find((o) => o.value === status)?.textContent).toBe(label);
+      expect(
+        [...(control("Tip") as HTMLSelectElement).options]
+          .slice(1)
+          .map((o) => [o.value, o.textContent]),
+      ).toEqual(Object.entries(requestKindLabels));
+      await set("Status cerere", status);
+      await dispatchClick(button("Aplică filtre"));
+      await settle();
+      expect(mocks.getRequestReport.mock.lastCall?.[1].requestStatus).toBe(status);
+      expect(mounted!.container.querySelector("tbody tr td:nth-child(3)")?.textContent).toBe(label);
+      expect(
+        mounted!.container.querySelector(".report-mobile-cards strong")?.textContent,
+      ).toContain(label);
+    },
+  );
+
+  it.each([
+    ["REJECTED", "Respinsă"],
+    ["APPROVED", "Aprobată"],
+    ["ACCEPTED", "Acceptată"],
+  ] as const)(
+    "expands desktop/mobile details with canonical %s decision text",
+    async (decision, label) => {
+      const report = result();
+      report.items[0]!.decision = decision;
+      report.items[0]!.status = decision;
+      mocks.getRequestReport.mockResolvedValue(report);
+      await open();
+      await set("Status cerere", decision);
+      await dispatchClick(button("Aplică filtre"));
+      await settle();
+      expect(mocks.getRequestReport.mock.lastCall?.[1].requestStatus).toBe(decision);
+      expect(mounted!.container.querySelector("tbody tr td:nth-child(3)")?.textContent).toBe(label);
+      const details = mounted!.container.querySelectorAll<HTMLDetailsElement>(
+        ".report-table-wrap details, .report-mobile-cards details",
+      );
+      expect(details).toHaveLength(2);
+      for (const detail of details) {
+        expect(detail.open).toBe(false);
+        await dispatchClick(detail.querySelector("summary")!);
+        expect(detail.open).toBe(true);
+        const term = [...detail.querySelectorAll("dt")].find((dt) => dt.textContent === "Decizie");
+        expect(term?.nextElementSibling?.textContent).toBe(label);
+        expect(detail.textContent).not.toContain(decision);
+        expect(detail.textContent).not.toContain("ADMIN_CLOSED");
+        expect(detail.textContent).not.toContain("CLOSED");
+        expect(detail.textContent).toContain("Închis administrativ");
+      }
+    },
+  );
+
+  it("reuses existing linked Task and proposal labels and omits an absent Request decision", async () => {
+    const report = result();
+    Object.assign(report.items[0]!, {
+      decision: null,
+      status: "IN_PROGRESS",
+      assignedTaskStatus: "IN_PROGRESS",
+      assignmentProposalStatus: "REJECTED",
+      fulfillmentTaskManagerDecision: "REOPENED",
+    });
+    mocks.getRequestReport.mockResolvedValue(report);
+    await open();
+    await generate();
+    const detail = mounted!.container.querySelector<HTMLDetailsElement>(
+      ".report-table-wrap details",
+    )!;
+    await dispatchClick(detail.querySelector("summary")!);
+    expect(detail.open).toBe(true);
+    const fields = Object.fromEntries(
+      [...detail.querySelectorAll("dt")].map((dt) => [
+        dt.textContent,
+        dt.nextElementSibling?.textContent,
+      ]),
+    );
+    expect(fields).toMatchObject({
+      "Status Task atribuit": "În lucru",
+      "Status propunere": "Respinsă",
+      "Status Task fulfillment": "Închis administrativ",
+      "Decizie manager fulfillment": "Redeschis",
+    });
+    expect(fields).not.toHaveProperty("Decizie");
+    expect(detail.textContent).not.toMatch(/IN_PROGRESS|REJECTED|ADMIN_CLOSED|REOPENED/);
+    expect(mounted!.container.querySelector("tbody tr td:nth-child(3)")?.textContent).toBe(
+      "În rezolvare",
+    );
+  });
+
+  it("consumes only scoped reporter DTOs, retaining historical names and clearing selection on location change", async () => {
+    const historical = {
+      id: "10000000-0000-4000-8000-000000000001",
+      displayName: "Reporter istoric",
+    };
+    const current = { id: "10000000-0000-4000-8000-000000000002", displayName: "Reporter curent" };
+    mocks.getRequestReporters.mockResolvedValue([historical, current]);
+    mocks.listAdminUsers.mockResolvedValue([{ id: "non-reporter", displayName: "Fără cereri" }]);
+    await open();
+    expect(mocks.getRequestReporters).toHaveBeenLastCalledWith("test-token", {
+      locationIds: undefined,
+    });
+    expect(
+      [...(control("Raportat de") as HTMLSelectElement).options].map((o) => [
+        o.value,
+        o.textContent,
+      ]),
+    ).toEqual([
+      ["", "Toți"],
+      [historical.id, historical.displayName],
+      [current.id, current.displayName],
+    ]);
+    expect(control("Raportat de").textContent).not.toContain(historical.id);
+    await set("Raportat de", historical.id);
+    await dispatchClick(button("Aplică filtre"));
+    await settle();
+    expect(mocks.getRequestReport.mock.lastCall?.[1].reporterId).toBe(historical.id);
+    mocks.getRequestReporters.mockResolvedValueOnce([historical]);
+    await dispatchClick(locationCheckbox());
+    await settle();
+    expect(mocks.getRequestReporters).toHaveBeenLastCalledWith("test-token", {
+      locationIds: [location],
+    });
+    expect(control("Raportat de").value).toBe("");
+    expect(control("Raportat de").textContent).toBe("ToțiReporter istoric");
+    expect(mocks.listAdminUsers).not.toHaveBeenCalled();
+  });
+
+  it("uses shared filter cards, responsive grids and contained results with navigation clearance", async () => {
+    await open();
+    const form = mounted!.container.querySelector(".reports-page form.report-filters")!;
+    expect(form.querySelector(".section-heading .eyebrow")?.textContent).toBe("FILTRARE");
+    expect(form.querySelector(".report-timezone-help")?.textContent).toContain("Europe/Bucharest");
+    const locations = form.querySelector(".access-fieldset.report-location-fieldset")!;
+    expect(locations.parentElement).toBe(form);
+    expect(locations.querySelector(".choice-grid.report-location-grid")).not.toBeNull();
+    await set("Tip", "APPROVAL_REQUEST");
+    await set("Legătură aprobare", "LINKED");
+    expect(form.querySelector(".access-fieldset.report-advanced-grid legend")?.textContent).toBe(
+      "Filtre aprobări legate de Task",
+    );
+    await dispatchClick(button("Aplică filtre"));
+    await settle();
+    expect(mounted!.container.querySelector(".report-table-wrap > .report-table")).not.toBeNull();
+    const css = readFileSync("src/styles.css", "utf8");
+    expect(css).toMatch(/\.report-tabs\s*\{[^}]*border-radius:[^}]*background:/s);
+    expect(css).toMatch(/\.report-tabs \[aria-selected="true"\]\s*\{[^}]*background:\s*#efb367/s);
+    expect(css).toContain('.report-tabs [role="tab"]:focus-visible');
+    expect(css).toMatch(/\.report-header-actions\s*\{[^}]*margin-left:\s*auto/s);
+    expect(css).toMatch(
+      /@media \(min-width: 720px\)[\s\S]*\.report-primary-filters\s*\{[^}]*grid-template-columns:/,
+    );
+    expect(css).toMatch(
+      /@media \(max-width: 719px\)[\s\S]*\.report-header-actions,[\s\S]*\.report-filter-actions button\s*\{\s*width: 100%/,
+    );
+    expect(css).toMatch(/\.report-table-wrap\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*auto/s);
+    expect(css).toMatch(
+      /\.reports-page\s*\{[^}]*padding-bottom:\s*calc\(100px \+ env\(safe-area-inset-bottom\)\)/s,
+    );
+  });
+
   it.each(["location", "date", "division"])(
     "applies a %s filter and Reset clears the whole generated report",
     async (kind) => {
       await open();
-      if (kind === "location") await set("Locații", location);
+      if (kind === "location") await dispatchClick(locationCheckbox());
       if (kind === "date") await set("Creat de la", "2026-09-01");
       if (kind === "division") {
         await set("Tip", "APPROVAL_REQUEST");
@@ -222,7 +491,7 @@ describe("Request Reporting mounted UI", () => {
       await settle();
       expect(control("Tip").value).toBe("ALL");
       expect(control("Creat de la").value).toBe("");
-      expect((control("Locații") as HTMLSelectElement).selectedOptions).toHaveLength(0);
+      expect(locationCheckbox().checked).toBe(false);
       expect(mounted!.container.querySelector("tbody")).toBeNull();
       expect(mounted!.container.textContent).not.toContain("Rezultate:");
       expect(mounted!.container.textContent).not.toContain("Generat la");
@@ -401,11 +670,11 @@ describe("Request Reporting mounted UI", () => {
     expect(mounted!.container.textContent).not.toContain("REQ-old");
     const oldOptions = deferred<Array<{ id: string; displayName: string }>>();
     mocks.getRequestReporters.mockReturnValueOnce(oldOptions.promise);
-    await set("Locații", location);
+    await dispatchClick(locationCheckbox());
     mocks.getRequestReporters.mockResolvedValueOnce([
       { id: "current", displayName: "Current option" },
     ]);
-    await set("Locații", "");
+    await dispatchClick(locationCheckbox());
     await settle();
     oldOptions.resolve([{ id: "old", displayName: "Foreign stale option" }]);
     await settle();
