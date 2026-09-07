@@ -31,8 +31,37 @@ export const usernameSchema = z
 
 export const pinSchema = z.string().regex(/^\d{4}$/, "PIN-ul trebuie să conțină exact 4 cifre.");
 
+const accessMembershipSchema = z.object({
+  locationId: z.uuid().transform((id) => id.toLowerCase()),
+  divisionId: z.uuid().transform((id) => id.toLowerCase()),
+}).strict();
+const accessManagementScopeSchema = z.object({
+  locationId: z.uuid().transform((id) => id.toLowerCase()),
+  divisionId: z.uuid().transform((id) => id.toLowerCase()).nullable(),
+}).strict();
+
+// Explicit desired ACTIVE state for both complete relationship collections.
+// Omission preserves all relationships; two empty arrays deactivate all active rows.
+export const adminAccessConfigurationSchema = z.object({
+  memberships: z.array(accessMembershipSchema).max(500),
+  managementScopes: z.array(accessManagementScopeSchema).max(500),
+}).strict().superRefine((value, context) => {
+  for (const collection of ["memberships", "managementScopes"] as const) {
+    const seen = new Set<string>();
+    value[collection].forEach((pair, index) => {
+      const key = `${pair.locationId}:${pair.divisionId ?? "*"}`;
+      if (seen.has(key)) context.addIssue({
+        code: "custom", path: [collection, index], message: "Relația este duplicată.",
+      });
+      seen.add(key);
+    });
+  }
+});
+export type AdminAccessConfigurationInput = z.infer<typeof adminAccessConfigurationSchema>;
+
 export const adminCreateUserSchema = z
   .object({
+    accessConfiguration: adminAccessConfigurationSchema.optional(),
     active: z.boolean().default(true),
     displayName: z.string().trim().min(3).max(120),
     email: z.string().trim().email().max(200).optional(),
@@ -43,8 +72,12 @@ export const adminCreateUserSchema = z
   });
 export type AdminCreateUserInput = z.infer<typeof adminCreateUserSchema>;
 
+export const adminAccessStateTokenSchema = z.string().regex(/^v1:[a-f0-9]{64}$/);
+
 export const adminUpdateUserSchema = z
   .object({
+    accessConfiguration: adminAccessConfigurationSchema.optional(),
+    expectedAccessStateToken: adminAccessStateTokenSchema.optional(),
     active: z.boolean(),
     displayName: z.string().trim().min(3).max(120),
     email: z.string().trim().email().max(200).nullable().optional(),
@@ -54,6 +87,20 @@ export const adminUpdateUserSchema = z
     secret: pinSchema.optional(),
   })
   .superRefine((value, context) => {
+    if (value.accessConfiguration !== undefined && value.expectedAccessStateToken === undefined) {
+      context.addIssue({
+        code: "custom",
+        message: "Reîncarcă starea accesului înainte de salvare.",
+        path: ["expectedAccessStateToken"],
+      });
+    }
+    if (value.accessConfiguration === undefined && value.expectedAccessStateToken !== undefined) {
+      context.addIssue({
+        code: "custom",
+        message: "Tokenul de acces necesită configurația agregată a accesului.",
+        path: ["expectedAccessStateToken"],
+      });
+    }
     if (value.active && !value.employeeCode) {
       context.addIssue({
         code: "custom",
@@ -65,6 +112,13 @@ export const adminUpdateUserSchema = z
 export type AdminUpdateUserInput = z.infer<typeof adminUpdateUserSchema>;
 
 export interface AdminUserDto {
+  // Server-issued precondition for aggregate edits; never construct this in the client.
+  accessStateToken?: string;
+  // Returned by aggregate reads/mutations, including inactive history.
+  accessConfiguration?: {
+    memberships: AdminUserMembershipDto[];
+    managementScopes: AdminUserManagementScopeDto[];
+  };
   active: boolean;
   createdAt: string;
   displayName: string;
@@ -74,6 +128,11 @@ export interface AdminUserDto {
   locationIds: string[];
   roles: RoleCode[];
   updatedAt: string;
+}
+
+export interface AdminUserAccessStateDto extends AdminUserDto {
+  accessStateToken: string;
+  accessConfiguration: NonNullable<AdminUserDto["accessConfiguration"]>;
 }
 
 // Phase 1 configuration only: these records do not grant operational authority.

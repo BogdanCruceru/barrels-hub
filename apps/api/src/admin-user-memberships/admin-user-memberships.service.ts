@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   type AdminUserMembershipDto,
+  type AdminCreateUserMembershipInput,
   type AuthPrincipal,
   adminCreateUserMembershipSchema,
 } from "@barrels/contracts";
@@ -51,49 +52,9 @@ export class AdminUserMembershipsService {
     const input = parsed.data;
 
     try {
-      return await this.repository.transaction(async (transaction) => {
-        const user = await this.repository.findUserById(userId, transaction, true);
-        if (!user) throw this.userNotFound();
-        if (!user.active) throw this.userInactive();
-
-        const location = await this.repository.findLocationById(
-          input.locationId,
-          transaction,
-          true,
-        );
-        if (!location) throw this.locationNotFound();
-
-        const division = await this.repository.findDivisionById(
-          input.divisionId,
-          transaction,
-          true,
-        );
-        if (!division) throw this.divisionNotFound();
-        if (!location.active || !division.active) throw this.parentInactive();
-
-        const mapping = await this.repository.findLocationDivisionByPair(
-          input.locationId,
-          input.divisionId,
-          transaction,
-          true,
-        );
-        if (!mapping?.active) throw this.mappingUnavailable();
-
-        const existing = await this.repository.findByTriple(
-          userId,
-          input.locationId,
-          input.divisionId,
-          transaction,
-        );
-        if (existing) throw this.existingMembershipConflict(existing);
-
-        const saved = await this.repository.create(
-          { ...input, id: randomUUID(), userId },
-          transaction,
-        );
-        await this.recordAudit("created", saved, principal, transaction);
-        return saved;
-      });
+      return await this.repository.transaction((transaction) =>
+        this.createInTransaction(userId, input, principal, transaction),
+      );
     } catch (error) {
       if (error instanceof UserMembershipTripleConflictError) {
         const existing = await this.repository.findByTriple(
@@ -105,6 +66,28 @@ export class AdminUserMembershipsService {
       }
       throw error;
     }
+  }
+
+  // Internal composition only: caller owns authorization and transaction lifetime.
+  async createInTransaction(
+    userId: string,
+    input: AdminCreateUserMembershipInput,
+    principal: AuthPrincipal,
+    transaction: DatabaseTransaction,
+  ): Promise<AdminUserMembershipDto> {
+    await this.assertActiveInTransaction(userId, input, transaction);
+
+    const existing = await this.repository.findByTriple(
+      userId,
+      input.locationId,
+      input.divisionId,
+      transaction,
+    );
+    if (existing) throw this.existingMembershipConflict(existing);
+
+    const saved = await this.repository.create({ ...input, id: randomUUID(), userId }, transaction);
+    await this.recordAudit("created", saved, principal, transaction);
+    return saved;
   }
 
   async activate(
@@ -133,30 +116,52 @@ export class AdminUserMembershipsService {
     active: boolean,
     principal: AuthPrincipal,
   ): Promise<AdminUserMembershipDto> {
-    return this.repository.transaction(async (transaction) => {
-      const user = await this.repository.findUserById(userId, transaction, true);
-      if (!user) throw this.userNotFound();
+    return this.repository.transaction((transaction) =>
+      this.setActiveInTransaction(userId, membershipId, active, principal, transaction),
+    );
+  }
 
-      const current = await this.repository.findByIdForUpdate(membershipId, transaction);
-      if (!current || current.userId !== userId) throw this.membershipNotFound();
-      if (current.active === active) throw this.membershipStateConflict(active);
+  // Preserves standalone lifecycle conflicts, identity and audit semantics.
+  async setActiveInTransaction(
+    userId: string,
+    membershipId: string,
+    active: boolean,
+    principal: AuthPrincipal,
+    transaction: DatabaseTransaction,
+  ): Promise<AdminUserMembershipDto> {
+    const user = await this.repository.findUserById(userId, transaction, true);
+    if (!user) throw this.userNotFound();
 
-      if (active) {
-        if (!user.active) throw this.userInactive();
-        await this.assertActivationContext(current, transaction);
-      }
+    const current = await this.repository.findByIdForUpdate(membershipId, transaction);
+    if (!current || current.userId !== userId) throw this.membershipNotFound();
+    if (current.active === active) throw this.membershipStateConflict(active);
 
-      const saved = await this.repository.setActive(membershipId, active, transaction);
-      if (!saved) throw this.membershipNotFound();
-      await this.recordAudit(active ? "activated" : "deactivated", saved, principal, transaction, {
-        previousActive: current.active,
-      });
-      return saved;
+    if (active) {
+      if (!user.active) throw this.userInactive();
+      await this.assertActivationContext(current, transaction);
+    }
+
+    const saved = await this.repository.setActive(membershipId, active, transaction);
+    if (!saved) throw this.membershipNotFound();
+    await this.recordAudit(active ? "activated" : "deactivated", saved, principal, transaction, {
+      previousActive: current.active,
     });
+    return saved;
+  }
+
+  async assertActiveInTransaction(
+    userId: string,
+    input: AdminCreateUserMembershipInput,
+    transaction: DatabaseTransaction,
+  ): Promise<void> {
+    const user = await this.repository.findUserById(userId, transaction, true);
+    if (!user) throw this.userNotFound();
+    if (!user.active) throw this.userInactive();
+    await this.assertActivationContext(input, transaction);
   }
 
   private async assertActivationContext(
-    membership: AdminUserMembershipDto,
+    membership: AdminCreateUserMembershipInput,
     transaction: DatabaseTransaction,
   ): Promise<void> {
     const location = await this.repository.findLocationById(

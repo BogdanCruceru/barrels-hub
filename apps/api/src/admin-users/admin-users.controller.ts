@@ -1,4 +1,4 @@
-import type { AdminUserDto, AuthPrincipal } from "@barrels/contracts";
+import type { AdminUserAccessStateDto, AdminUserDto, AuthPrincipal } from "@barrels/contracts";
 import { Body, Controller, Get, Param, Patch, Post, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
@@ -20,6 +20,14 @@ export class AdminUsersController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<AdminUserDto> {
     return this.users.create(input, principal);
+  }
+
+  @Get(":userId/access-state")
+  accessState(
+    @Param("userId") userId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<AdminUserAccessStateDto> {
+    return this.users.accessState(userId, principal);
   }
 
   @Patch(":userId")

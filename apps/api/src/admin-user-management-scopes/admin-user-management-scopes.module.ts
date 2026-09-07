@@ -7,6 +7,7 @@ import { AdminUserManagementScopesService } from "./admin-user-management-scopes
 @Module({
   controllers: [AdminUserManagementScopesController],
   imports: [AuthModule],
+  exports: [AdminUserManagementScopesRepository, AdminUserManagementScopesService],
   providers: [AdminUserManagementScopesRepository, AdminUserManagementScopesService],
 })
 export class AdminUserManagementScopesModule {}

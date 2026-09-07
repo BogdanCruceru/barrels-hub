@@ -7,6 +7,7 @@ import { AdminUserMembershipsService } from "./admin-user-memberships.service";
 @Module({
   controllers: [AdminUserMembershipsController],
   imports: [AuthModule],
+  exports: [AdminUserMembershipsRepository, AdminUserMembershipsService],
   providers: [AdminUserMembershipsRepository, AdminUserMembershipsService],
 })
 export class AdminUserMembershipsModule {}

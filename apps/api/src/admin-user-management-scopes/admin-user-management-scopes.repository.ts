@@ -69,8 +69,11 @@ export class AdminUserManagementScopesRepository {
     return this.database.transaction(work);
   }
 
-  async listByUserId(userId: string): Promise<AdminUserManagementScopeDto[]> {
-    const result = await this.database.query<ScopeRow>(
+  async listByUserId(
+    userId: string,
+    transaction?: DatabaseTransaction,
+  ): Promise<AdminUserManagementScopeDto[]> {
+    const result = await (transaction ?? this.database).query<ScopeRow>(
       `${selectScope} WHERE scope.user_id = $1
        ORDER BY scope.location_id, scope.division_id NULLS FIRST, scope.id`,
       [userId],

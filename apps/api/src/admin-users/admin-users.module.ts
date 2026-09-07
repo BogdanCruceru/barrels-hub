@@ -3,10 +3,18 @@ import { AuthModule } from "../auth/auth.module";
 import { OrganizationModule } from "../organization/organization.module";
 import { AdminUsersController } from "./admin-users.controller";
 import { AdminUsersService } from "./admin-users.service";
+import { AdminUserAccessService } from "./admin-user-access.service";
+import { AdminUserMembershipsModule } from "../admin-user-memberships/admin-user-memberships.module";
+import { AdminUserManagementScopesModule } from "../admin-user-management-scopes/admin-user-management-scopes.module";
 
 @Module({
   controllers: [AdminUsersController],
-  imports: [AuthModule, OrganizationModule],
-  providers: [AdminUsersService],
+  imports: [
+    AuthModule,
+    OrganizationModule,
+    AdminUserMembershipsModule,
+    AdminUserManagementScopesModule,
+  ],
+  providers: [AdminUsersService, AdminUserAccessService],
 })
 export class AdminUsersModule {}
