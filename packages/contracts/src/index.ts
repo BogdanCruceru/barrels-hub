@@ -831,7 +831,7 @@ export const createLinkedApprovalSchema = z.object({
   title: z.string().trim().min(3).max(160),
   description: z.string().trim().min(3).max(5000),
   requestedDecision: z.string().trim().min(3).max(2000),
-  approvalAuthorityType: z.enum(["EXECUTIVE", "DIVISION"]),
+  approvalAuthorityType: z.enum(["EXECUTIVE", "DIVISION"]).default("EXECUTIVE"),
   approvalDivisionId: z.string().uuid().nullable().optional().transform(value => value ?? null),
   fulfillmentDivisionId: z.string().uuid().nullable().optional().transform(value => value ?? null),
   blocksCompletion: z.boolean(),
@@ -853,16 +853,19 @@ export const linkedApprovalDecisionSchema = z.object({
   decisionReason: z.string().trim().min(1).max(2000).optional(),
   fulfillmentAssigneeId: z.string().uuid().optional(),
   fulfillmentDueAt: z.string().datetime({ offset: true }).optional(),
+  fulfillmentDivisionId: z.string().uuid().nullable().optional(),
 }).strict().superRefine((value, context) => {
   if (value.decision === "REJECT") {
     if (!value.decisionReason) context.addIssue({ code: "custom", path: ["decisionReason"], message: "Motivul respingerii este obligatoriu." });
-    if (value.fulfillmentAssigneeId !== undefined || value.fulfillmentDueAt !== undefined) {
+    if (value.fulfillmentAssigneeId !== undefined || value.fulfillmentDueAt !== undefined || value.fulfillmentDivisionId !== undefined) {
       context.addIssue({ code: "custom", path: ["fulfillmentAssigneeId"], message: "Respingerea nu creează un task de executare." });
     }
   }
 });
 export type LinkedApprovalDecisionInput = z.infer<typeof linkedApprovalDecisionSchema>;
 export interface LinkedApprovalDto {
+  // Absent on historical lineages; persisted in existing request JSON, never backfilled.
+  linkedApprovalWorkflow?: "EXECUTIVE_FIRST";
   id: string;
   code: string;
   sourceTaskId: string;
@@ -1153,6 +1156,7 @@ export interface ManagerNotificationSummaryDto {
 }
 
 export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt"> {
+  linkedApprovalWorkflow?: "EXECUTIVE_FIRST";
   /** Server-computed UI hint, never an authorization grant or accepted input. */
   canManageIndependent?: boolean;
   /** Server projection of the v16 relation; never accepted by create input. */

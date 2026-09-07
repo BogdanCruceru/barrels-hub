@@ -1784,7 +1784,9 @@ describe("WorkRequestsService", () => {
         { action: "ACKNOWLEDGE" },
         technical,
       ),
-    ).rejects.toThrow("Raportează obligatoriu motivul blocajului");
+    ).resolves.toMatchObject({ status: "ACKNOWLEDGED", acknowledgedAt: expect.any(String) });
+    await expect(assignedContext.service.transitionTask(assigned.task.id, { action: "START" }, technical))
+      .rejects.toThrow("Raportează obligatoriu motivul blocajului");
     await expect(
       acknowledgedContext.service.transitionTask(
         acknowledged.task.id,

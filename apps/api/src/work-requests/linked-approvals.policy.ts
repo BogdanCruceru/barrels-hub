@@ -26,11 +26,16 @@ export function linkedApprovalConflict(error: string): ConflictException {
     ? "Taskul are aprobări blocante nesatisfăcute." : "Operația nu este disponibilă pentru această aprobare." });
 }
 
+// Server-owned policy boundary for NEW lineages. Stored legacy authority is never re-resolved.
+export function resolveLinkedApprovalAuthority(): Pick<CreateLinkedApprovalInput, "approvalAuthorityType" | "approvalDivisionId"> {
+  return { approvalAuthorityType: "EXECUTIVE", approvalDivisionId: null };
+}
+
 export function assertLinkedApprovalRetry(existing: LinkedApprovalDto, taskId: string, input: CreateLinkedApprovalInput, predecessorId: string | null = null): void {
   if (existing.supersedesApprovalId !== predecessorId || existing.sourceTaskId !== taskId || existing.title !== input.title || existing.description !== input.description ||
       existing.requestedDecision !== input.requestedDecision || existing.approvalAuthorityType !== input.approvalAuthorityType ||
       (existing.approvalDivision?.id ?? null) !== input.approvalDivisionId ||
-      (existing.fulfillmentDivision?.id ?? null) !== input.fulfillmentDivisionId || existing.blocksCompletion !== input.blocksCompletion) {
+      (existing.linkedApprovalWorkflow === "EXECUTIVE_FIRST" ? null : existing.fulfillmentDivision?.id ?? null) !== input.fulfillmentDivisionId || existing.blocksCompletion !== input.blocksCompletion) {
     throw linkedApprovalConflict("idempotency_conflict");
   }
 }

@@ -395,7 +395,7 @@ function TaskActions({
 
   return (
     <div className="task-actions">
-      {section === "primary" && task.status === "ASSIGNED" && !overdue ? (
+      {section === "primary" && !task.acknowledgedAt && ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status) ? (
         <button
           className="primary"
           disabled={pending}

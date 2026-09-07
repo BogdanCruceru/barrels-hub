@@ -1,3 +1,4 @@
+import { seedLegacyLinkedApproval } from "../../test/legacy-linked-approval-fixture";
 import "reflect-metadata";
 import { randomUUID } from "node:crypto";
 import { linkedApprovalDecisionSchema, type AuthPrincipal, type RoleCode, type TaskDto, type WorkRequestDto } from "@barrels/contracts";
@@ -60,13 +61,14 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
   let audit: AuditService;
   let linked: LinkedApprovalsService;
   let work: WorkRequestsService;
+  let catalog: AdminTaskResponsibleDivisionRepository;
   beforeAll(async () => {
     created = await harness.createDatabase("bh103_decision_behavior");
     db = new DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString }));
     await db.onModuleInit();
     repo = new WorkRequestsRepository(db);
     audit = new AuditService(db);
-    const catalog = new AdminTaskResponsibleDivisionRepository(db, repo);
+    catalog = new AdminTaskResponsibleDivisionRepository(db, repo);
     const eligibility = new AssignmentEligibilityRepository(db);
     const identity = new IdentityService(new ConfigService({ NODE_ENV: "test" }), db);
     linked = new LinkedApprovalsService(repo, catalog, new TaskManagementScopeAuthorization(new AuthorizationService()), audit, eligibility, identity);
@@ -105,7 +107,7 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     return { locationId, divisionId, fulfillmentDivisionId, executive, dm, assignee, request, task };
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
-  const create = (f: Fixture, extra: Record<string, unknown> = {}) => linked.create(f.task.id, { ...createInput, ...extra }, randomUUID(), f.executive);
+  const create = (f: Fixture, extra: Record<string, unknown> = {}) => seedLegacyLinkedApproval(repo, catalog, audit, f.task, f.executive, { ...createInput, ...extra });
   const decision = (f: Fixture, id: string, input: Record<string, unknown> = { decision: "APPROVE" }, actor = f.executive) => linked.decide(f.task.id, id, input, actor);
   const fulfillmentInput = (f: Fixture) => ({ decision: "APPROVE", fulfillmentAssigneeId: f.assignee.userId, fulfillmentDueAt: future() });
   const scope = (f: Fixture, divisionId: string | null) => db.query("INSERT INTO user_management_scopes(id,user_id,location_id,division_id) VALUES ($1,$2,$3,$4)", [randomUUID(), f.dm.userId, f.locationId, divisionId]);
@@ -120,9 +122,205 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
   }
   async function approvalRow(id: string) { return (await db.query("SELECT * FROM work_requests WHERE id=$1", [id])).rows[0]!; }
 
+  describe("Executive-first workflow on real PostgreSQL", () => {
+    const newApproval = async (f: Fixture, key = randomUUID()) => {
+      await work.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+      return linked.create(f.task.id, createInput, key, f.assignee);
+    };
+    const followUp = (f: Fixture) => ({ ...fulfillmentInput(f), fulfillmentDivisionId: f.fulfillmentDivisionId });
+
+    it.each(["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("requires actual current takeover in %s", async status => {
+      const f = await fixture();
+      await repo.updateTask({ ...f.task, status, acknowledgedAt: undefined });
+      const before = await snapshot(f);
+      await expect(linked.create(f.task.id, createInput, randomUUID(), f.assignee))
+        .rejects.toMatchObject({ response: { error: "linked_approval_takeover_required" } });
+      expect(await snapshot(f)).toEqual(before);
+      const taken = await work.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+      expect(taken.status).toBe(status === "ASSIGNED" ? "ACKNOWLEDGED" : status);
+      expect(taken.acknowledgedAt).toBeTruthy();
+      const approval = await linked.create(f.task.id, createInput, randomUUID(), f.assignee);
+      expect(approval).toMatchObject({ linkedApprovalWorkflow: "EXECUTIVE_FIRST", approvalAuthorityType: "EXECUTIVE",
+        approvalDivision: null, fulfillmentDivision: null });
+    });
+
+    it("explicit takeover of overdue blocked assignment preserves its blockage and deadline", async () => {
+      const f = await fixture();
+      const overdue = { ...f.task, dueAt: new Date(Date.now() - 60_000).toISOString() };
+      await repo.updateTask(overdue);
+      await work.transitionTask(f.task.id, { action: "BLOCK", note: "Overdue before takeover" }, f.assignee);
+      const blocked = (await repo.findTaskById(f.task.id))!;
+      expect(blocked.acknowledgedAt).toBeUndefined();
+      const taken = await work.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+      expect(taken).toMatchObject({ status: "BLOCKED", dueAt: overdue.dueAt, blockReason: blocked.blockReason, blockedAt: blocked.blockedAt });
+      expect(taken.acknowledgedAt).toBeTruthy();
+      await expect(linked.create(f.task.id, createInput, randomUUID(), f.assignee)).resolves.toMatchObject({ status: "SUBMITTED" });
+    });
+
+    it.each(["executive", "dm"] as const)("non-assignee %s cannot create despite decision/read authority", async role => {
+      const f = await fixture();
+      await scope(f, f.divisionId);
+      await work.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+      await expect(linked.create(f.task.id, createInput, randomUUID(), f[role])).rejects.toMatchObject({ status: 403 });
+      expect(await repo.listLinkedApprovals(f.task.id)).toEqual([]);
+    });
+
+    it.each(["authority", "approvalDivision", "fulfillment"])("rejects crafted creation %s without writes", async field => {
+      const f = await fixture();
+      await work.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+      const extra = field === "authority" ? { approvalAuthorityType: "DIVISION", approvalDivisionId: f.divisionId }
+        : field === "approvalDivision" ? { approvalDivisionId: f.divisionId } : { fulfillmentDivisionId: f.fulfillmentDivisionId };
+      const before = await snapshot(f);
+      await expect(linked.create(f.task.id, { ...createInput, ...extra }, randomUUID(), f.assignee)).rejects.toMatchObject({ status: 400 });
+      expect(await snapshot(f)).toEqual(before);
+    });
+
+    it("safe compatibility fields and omitted routing both resolve to Executive", async () => {
+      const f = await fixture();
+      await work.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+      const { approvalAuthorityType: _ignored, ...minimal } = createInput;
+      for (const input of [minimal, { ...createInput, approvalDivisionId: null, fulfillmentDivisionId: null }]) {
+        expect(await linked.create(f.task.id, input, randomUUID(), f.assignee)).toMatchObject({
+          approvalAuthorityType: "EXECUTIVE", approvalDivision: null, fulfillmentDivision: null });
+      }
+    });
+
+    it.each(["inactive", "location-revoked"])("creation rechecks canonical actor access after %s", async change => {
+      const f = await fixture();
+      await work.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+      if (change === "inactive") await db.query("UPDATE users SET active=false WHERE id=$1", [f.assignee.userId]);
+      else await db.query("UPDATE users SET location_ids='[]'::jsonb WHERE id=$1", [f.assignee.userId]);
+      const before = await snapshot(f);
+      await expect(linked.create(f.task.id, createInput, randomUUID(), f.assignee)).rejects.toMatchObject({ status: 403 });
+      expect(await snapshot(f)).toEqual(before);
+    });
+
+    it("reassignment clears takeover and rejects stale previous assignee", async () => {
+      const f = await fixture();
+      await newApproval(f);
+      await db.query("INSERT INTO user_location_divisions(id,user_id,location_id,division_id) VALUES ($1,$2,$3,$4)",
+        [randomUUID(), f.executive.userId, f.locationId, f.divisionId]);
+      const reassigned = await work.reassignTask(f.task.id, { assigneeId: f.executive.userId, dueAt: future() }, f.executive);
+      expect(reassigned.acknowledgedAt).toBeUndefined();
+      await expect(linked.create(f.task.id, createInput, randomUUID(), f.assignee)).rejects.toMatchObject({ status: 403 });
+      await expect(linked.create(f.task.id, createInput, randomUUID(), f.executive)).rejects.toMatchObject({ status: 409 });
+      await work.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.executive);
+      await expect(linked.create(f.task.id, createInput, randomUUID(), f.executive)).resolves.toMatchObject({ status: "SUBMITTED" });
+    });
+
+    it("no follow-up satisfies the gate and persists audit/events without a child", async () => {
+      const f = await fixture(); const a = await newApproval(f);
+      await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+      const approved = await decision(f, a.id, { decision: "APPROVE", fulfillmentDivisionId: null });
+      expect(approved).toMatchObject({ status: "APPROVED", fulfillmentDivision: null, fulfillmentTask: null });
+      await expect(gate(f)).resolves.toBeUndefined();
+      expect((await db.query("SELECT id FROM tasks WHERE fulfillment_approval_id=$1", [a.id])).rows).toHaveLength(0);
+      expect((await db.query("SELECT id FROM outbox_events WHERE aggregate_id=$1 AND event_type='request.review_decided'", [a.id])).rows).toHaveLength(1);
+      expect((await audit.list()).some(e => e.action === "task.approval_approved" && e.resourceId === f.task.id)).toBe(true);
+    });
+
+    it("decision-time follow-up retains original creation idempotency and blocks until verified CLOSED", async () => {
+      const f = await fixture(); const key = randomUUID(); const a = await newApproval(f, key);
+      const approved = await decision(f, a.id, followUp(f));
+      expect(approved.fulfillmentDivision?.id).toBe(f.fulfillmentDivisionId);
+      expect(await linked.create(f.task.id, createInput, key, f.assignee)).toEqual(approved);
+      expect(await repo.listLinkedApprovals(f.task.id)).toHaveLength(1);
+      const child = approved.fulfillmentTask!.id;
+      expect((await db.query("SELECT id FROM tasks WHERE fulfillment_approval_id=$1", [a.id])).rows).toHaveLength(1);
+      await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+      for (const action of ["ACKNOWLEDGE", "START", "RESOLVE"] as const) {
+        await work.transitionTask(child, { action, ...(action === "RESOLVE" ? { note: "Completed follow-up" } : {}) }, f.assignee);
+        await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+      }
+      await work.verifyTaskResolution(child, { action: "CONFIRM_CLOSE", reason: "Verified follow-up" }, f.executive);
+      await expect(gate(f)).resolves.toBeUndefined();
+      const events = await db.query("SELECT event_type FROM outbox_events WHERE aggregate_id=$1", [child]);
+      expect(events.rows.some(e => e.event_type === "task.assigned")).toBe(true);
+    });
+
+    it.each(["division", "inactive", "mapping", "wrong-location", "assignee", "past", "invalid-date"])("invalid follow-up %s rolls back all effects", async kind => {
+      const f = await fixture(); const a = await newApproval(f); const input = followUp(f);
+      if (kind === "division") input.fulfillmentDivisionId = randomUUID();
+      if (kind === "inactive") await db.query("UPDATE divisions SET active=false WHERE id=$1", [f.fulfillmentDivisionId]);
+      if (kind === "mapping") await db.query("UPDATE location_divisions SET active=false WHERE location_id=$1 AND division_id=$2", [f.locationId, f.fulfillmentDivisionId]);
+      if (kind === "wrong-location") input.fulfillmentDivisionId = (await fixture()).divisionId;
+      if (kind === "assignee") input.fulfillmentAssigneeId = f.executive.userId;
+      if (kind === "past") input.fulfillmentDueAt = new Date(Date.now() - 1_000).toISOString();
+      if (kind === "invalid-date") input.fulfillmentDueAt = "tomorrow";
+      const before = await snapshot(f);
+      await expect(decision(f, a.id, input)).rejects.toBeDefined();
+      expect(await snapshot(f)).toEqual(before);
+    });
+
+    it("decision options authorize the specific approval and selected location/division", async () => {
+      const f = await fixture(); const a = await newApproval(f);
+      await expect(linked.decisionOptions(f.task.id, a.id, undefined, f.assignee)).rejects.toMatchObject({ status: 403 });
+      await expect(linked.decisionOptions(f.task.id, a.id, undefined, f.dm)).rejects.toMatchObject({ status: 403 });
+      const options = await linked.decisionOptions(f.task.id, a.id, f.fulfillmentDivisionId, f.executive);
+      expect(options.divisions.map(d => d.divisionId)).toContain(f.fulfillmentDivisionId);
+      expect(options.assignees.map(u => u.userId)).toEqual([f.assignee.userId]);
+      await expect(linked.decisionOptions(f.task.id, a.id, (await fixture()).divisionId, f.executive)).rejects.toMatchObject({ status: 409 });
+    });
+
+    it.each(["audit", "outbox"])("new follow-up rolls back Division, decision and child on %s failure", async failure => {
+      const f = await fixture(); const a = await newApproval(f); const before = await snapshot(f);
+      const spy = failure === "audit" ? vi.spyOn(audit, "recordMany").mockRejectedValueOnce(new Error("Synthetic write failure"))
+        : vi.spyOn(repo, "publishLinkedEvents").mockRejectedValueOnce(new Error("Synthetic write failure"));
+      try { await expect(decision(f, a.id, followUp(f))).rejects.toThrow("Synthetic write failure"); }
+      finally { spy.mockRestore(); }
+      expect(await snapshot(f)).toEqual(before);
+    });
+
+    it("new decisions deny unauthorized actors and reject missing or mixed follow-up choices", async () => {
+      const f = await fixture(); const a = await newApproval(f); const before = await snapshot(f);
+      for (const actor of [f.assignee, f.dm]) {
+        await expect(decision(f, a.id, { decision: "APPROVE", fulfillmentDivisionId: null }, actor)).rejects.toMatchObject({ status: 403 });
+      }
+      for (const input of [{ decision: "APPROVE" }, { ...fulfillmentInput(f), fulfillmentDivisionId: null }]) {
+        await expect(decision(f, a.id, input)).rejects.toMatchObject({ status: 400 });
+      }
+      expect(await snapshot(f)).toEqual(before);
+    });
+
+    it("multiple Executives share one approval; overlapping decisions produce one child", async () => {
+      const f = await fixture(); const other = (await fixture()).executive;
+      other.locationIds = [f.locationId];
+      await db.query("UPDATE users SET location_ids=$2::jsonb WHERE id=$1", [other.userId, JSON.stringify(other.locationIds)]);
+      const a = await newApproval(f);
+      const pushRepo = new PushDeliveryRepository(db);
+      const resolver = new PushRecipientResolver(new AuthorizationService(), pushRepo);
+      const event = (await db.query("SELECT id,event_type,aggregate_id,payload FROM outbox_events WHERE aggregate_id=$1 AND event_type='request.created'", [a.id])).rows[0]!;
+      const recipients = await resolver.resolveRequest({ id: event.id, type: event.event_type, aggregateId: event.aggregate_id, payload: event.payload } as LifecycleOutboxEvent, (await pushRepo.findRequest(a.id))!);
+      expect(new Set(recipients)).toEqual(new Set([f.executive.userId, other.userId]));
+      const entered = barrier(), release = barrier(); const original = repo.lockLinkedApproval.bind(repo);
+      const spy = vi.spyOn(repo, "lockLinkedApproval").mockImplementationOnce(async (...args) => {
+        const row = await original(...args); entered.release(); await release.promise; return row;
+      });
+      const first = decision(f, a.id, followUp(f)); await entered.promise;
+      const second = decision(f, a.id, followUp(f), other); release.release();
+      const results = await Promise.allSettled([first, second]); spy.mockRestore();
+      expect(results.map(r => r.status)).toEqual(["fulfilled", "rejected"]);
+      expect((await db.query("SELECT id FROM tasks WHERE fulfillment_approval_id=$1", [a.id])).rows).toHaveLength(1);
+      expect(await repo.listLinkedApprovals(f.task.id)).toHaveLength(1);
+    });
+
+    it("new rejection/revision retains server routing and supersession while rejecting injected follow-up", async () => {
+      const f = await fixture(); const a = await newApproval(f);
+      await expect(decision(f, a.id, { ...followUp(f), decision: "REJECT", decisionReason: "No" })).rejects.toMatchObject({ status: 400 });
+      await decision(f, a.id, { decision: "REJECT", decisionReason: "Revise" });
+      await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+      const revision = { title: "Revised title", description: a.description, requestedDecision: a.requestedDecision };
+      await expect(linked.supersede(f.task.id, a.id, { ...revision, fulfillmentDivisionId: f.fulfillmentDivisionId }, randomUUID(), f.assignee)).rejects.toMatchObject({ status: 400 });
+      const next = await linked.supersede(f.task.id, a.id, revision, randomUUID(), f.assignee);
+      expect(next).toMatchObject({ linkedApprovalWorkflow: "EXECUTIVE_FIRST", approvalAuthorityType: "EXECUTIVE", approvalDivision: null, fulfillmentDivision: null });
+      await decision(f, next.id, { decision: "APPROVE", fulfillmentDivisionId: null });
+      await expect(gate(f)).resolves.toBeUndefined();
+    });
+  });
+
   describe("Phase D supersession and scoped notifications", () => {
     it.each(["APPROVE","REJECT"])("%s notification is personal to non-manager requester",async action=>{
-      const f=await fixture();const a=await linked.create(f.task.id,createInput,randomUUID(),f.assignee);
+      const f=await fixture();const a=await seedLegacyLinkedApproval(repo,catalog,audit,f.task,f.assignee,createInput);
       await decision(f,a.id,{decision:action,...(action==="REJECT"?{decisionReason:"Synthetic"}:{})});
       const pushRepo=new PushDeliveryRepository(db);const resolver=new PushRecipientResolver(new AuthorizationService(),pushRepo);
       expect(await resolver.resolveRequest(await source(a.id,"request.review_decided"),(await pushRepo.findRequest(a.id))!)).toEqual([f.assignee.userId]);

@@ -147,6 +147,7 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
     const input = { title: "Synthetic linked", description: "Local only", requestedDecision: "Synthetic permission",
       approvalAuthorityType: "EXECUTIVE", blocksCompletion: true };
     const key = randomUUID();
+    await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, f.personal);
     const approval = await linked.create(task.id, input, key, f.personal);
     expect((await linked.create(task.id, input, key, f.personal)).id).toBe(approval.id);
     await expect(service.create({ ...input, kind: "APPROVAL_REQUEST", locationId: f.location }, key, f.personal)).rejects.toThrow();
@@ -178,9 +179,10 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
       status: "ASSIGNED", blockedReviewAt: null, createdAt: f.request.createdAt, updatedAt: f.request.updatedAt });
     const linked = new LinkedApprovalsService(repo, new AdminTaskResponsibleDivisionRepository(db, repo),
       new TaskManagementScopeAuthorization(new AuthorizationService()), new AuditService(db));
+    await service.transitionTask(parent.id, { action: "ACKNOWLEDGE" }, f.personal);
     const approval = await linked.create(parent.id, { title: "Synthetic decision", description: "Local only",
       requestedDecision: "Permission", approvalAuthorityType: "EXECUTIVE", blocksCompletion: true }, randomUUID(), f.personal);
-    await linked.decide(parent.id, approval.id, { decision: "APPROVE" }, f.actor);
+    await linked.decide(parent.id, approval.id, { decision: "APPROVE", fulfillmentDivisionId: null }, f.actor);
     const seen = await service.markDecisionRead(approval.id, f.personal);
     expect(seen.status).toBe("APPROVED");
     expect(seen.decisionReadAt).toEqual(expect.any(String));
@@ -455,10 +457,10 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
     const linked = new LinkedApprovalsService(repo, new AdminTaskResponsibleDivisionRepository(db, repo),
       new TaskManagementScopeAuthorization(new AuthorizationService()), new AuditService(db),
       new AssignmentEligibilityRepository(db), new IdentityService(new ConfigService({ NODE_ENV: "test" }), db));
+    await service.transitionTask(parent.id, { action: "ACKNOWLEDGE" }, f.personal);
     const approval = await linked.create(parent.id, { title: "Synthetic fulfillment", description: "Local only",
-      requestedDecision: "Synthetic permission", approvalAuthorityType: "EXECUTIVE", blocksCompletion: true,
-      fulfillmentDivisionId: f.division }, randomUUID(), f.personal);
-    const approved = await linked.decide(parent.id, approval.id, { decision: "APPROVE", fulfillmentAssigneeId: f.reporter,
+      requestedDecision: "Synthetic permission", approvalAuthorityType: "EXECUTIVE", blocksCompletion: true }, randomUUID(), f.personal);
+    const approved = await linked.decide(parent.id, approval.id, { decision: "APPROVE", fulfillmentDivisionId: f.division, fulfillmentAssigneeId: f.reporter,
       fulfillmentDueAt: new Date(Date.now()+86400000).toISOString() }, f.actor);
     const child = approved.fulfillmentTask!.id;
     for (const action of ["ACKNOWLEDGE", "START", "RESOLVE"] as const) {

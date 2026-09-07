@@ -1,3 +1,4 @@
+import { seedLegacyLinkedApproval } from "../../test/legacy-linked-approval-fixture";
 import { randomUUID } from "node:crypto";
 import type { AuthPrincipal, RoleCode, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { ConfigService } from "@nestjs/config";
@@ -32,13 +33,14 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
   let audit: AuditService;
   let linked: LinkedApprovalsService;
   let work: WorkRequestsService;
+  let catalog: AdminTaskResponsibleDivisionRepository;
   beforeAll(async () => {
     created = await harness.createDatabase("bh103_linked_behavior");
     db = new DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString }));
     await db.onModuleInit();
     repo = new WorkRequestsRepository(db);
     audit = new AuditService(db);
-    const catalog = new AdminTaskResponsibleDivisionRepository(db, repo);
+    catalog = new AdminTaskResponsibleDivisionRepository(db, repo);
     linked = new LinkedApprovalsService(repo, catalog, new TaskManagementScopeAuthorization(new AuthorizationService()), audit);
     work = new WorkRequestsService(audit, new AuthorizationService(), new OrganizationService(), new OutboxService(db), repo,
       new IdentityService(new ConfigService({ NODE_ENV: "test" }), db), undefined, catalog);
@@ -67,7 +69,7 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
       description: "Disposable only", locationId, reporterId: reporter.userId, status: "IN_PROGRESS", createdAt: now, updatedAt: now };
     const task: TaskDto = { id: randomUUID(), code: `BT-${randomUUID()}`, title: request.title, description: request.description,
       sourceRequestId: request.id, sourceRequestCode: request.code, assigneeId: assignee.userId, assigneeName: "Canonical actor",
-      locationId, responsibleDivisionId: divisionId, status, createdAt: now, updatedAt: now,
+      locationId, responsibleDivisionId: divisionId, status, acknowledgedAt: status === "ASSIGNED" ? undefined : now, createdAt: now, updatedAt: now,
       dueAt: new Date(Date.now() + 86_400_000).toISOString(), blockedReviewAt: null };
     await repo.save(request, randomUUID());
     await repo.saveTask(task);
@@ -105,15 +107,21 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
     : action === "confirm" ? work.verifyTaskResolution(f.task.id, { action: "CONFIRM_CLOSE", reason: "Synthetic confirmation" }, f.executive)
       : work.adminCloseTask(f.task.id, { closureReason: "Synthetic closure" }, f.executive);
 
-  it.each(["assignee", "executive", "dm"] as const)("%s creates with canonical relation, safe audit, no routing", async role => {
+  it.each(["assignee", "executive", "dm"] as const)("%s creation obeys assignee-only Executive routing", async role => {
     const f = await fixture();
     if (role === "dm") await scope(f);
-    const result = await create(f, { approvalAuthorityType: "DIVISION", approvalDivisionId: f.divisionId }, f[role]);
+    if (role !== "assignee") {
+      const before = await snapshot(f);
+      await expect(create(f, {}, f[role])).rejects.toMatchObject({ status: 403 });
+      expect(await snapshot(f)).toEqual(before);
+      return;
+    }
+    const result = await create(f);
     expect(result).toMatchObject({ sourceTaskId: f.task.id, locationId: f.locationId, status: "SUBMITTED",
-      reporter: { id: f[role].userId, displayName: "Canonical actor" }, approvalDivision: { id: f.divisionId, name: "Canonical division" } });
+      reporter: { id: f[role].userId, displayName: "Canonical actor" }, approvalAuthorityType: "EXECUTIVE", approvalDivision: null, fulfillmentDivision: null, linkedApprovalWorkflow: "EXECUTIVE_FIRST" });
     expect(await linked.list(f.task.id, f[role])).toEqual([result]);
     const row = (await db.query("SELECT * FROM work_requests WHERE id=$1", [result.id])).rows[0]!;
-    expect(row).toMatchObject({ source_task_id: f.task.id, approval_location_id: f.locationId, approval_division_id: f.divisionId });
+    expect(row).toMatchObject({ source_task_id: f.task.id, approval_location_id: f.locationId, approval_division_id: null });
     expect(row.payload).not.toHaveProperty("sourceTaskId");
     expect(row.payload).not.toHaveProperty("approvalAuthorityType");
     const state = await snapshot(f);
@@ -152,7 +160,7 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
   });
   it("denies recursive fulfillment parent", async () => {
     const f = await fixture();
-    const approval = await create(f, { fulfillmentDivisionId: f.divisionId });
+    const approval = await seedLegacyLinkedApproval(repo, catalog, audit, f.task, f.assignee, { ...input, fulfillmentDivisionId: f.divisionId });
     const child = await futureFulfillment(f, approval.id, "IN_PROGRESS");
     await expect(linked.create(child.id, input, randomUUID(), f.assignee)).rejects.toMatchObject({ response: { error: "linked_approval_recursive_parent" } });
     expect(await linked.list(child.id, f.assignee)).toHaveLength(0);
@@ -167,13 +175,13 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
   });
   it.each(["location", "division", "mapping", "fulfillment", "cross-location"])("validates active canonical %s", async kind => {
     const f = await fixture();
-    const extra: Record<string, unknown> = { approvalAuthorityType: "DIVISION", approvalDivisionId: f.divisionId };
+    const extra: Record<string, unknown> = kind === "location" ? {} : { approvalAuthorityType: "DIVISION", approvalDivisionId: f.divisionId };
     if (kind === "location") await db.query("UPDATE locations SET active=false WHERE id=$1", [f.locationId]);
     if (kind === "division") await db.query("UPDATE divisions SET active=false WHERE id=$1", [f.divisionId]);
     if (kind === "mapping" || kind === "fulfillment") await db.query("UPDATE location_divisions SET active=false WHERE location_id=$1", [f.locationId]);
     if (kind === "fulfillment") Object.assign(extra, { approvalAuthorityType: "EXECUTIVE", approvalDivisionId: null, fulfillmentDivisionId: f.divisionId });
     if (kind === "cross-location") extra.approvalDivisionId = (await fixture()).divisionId;
-    await expect(create(f, extra)).rejects.toMatchObject({ status: 409 });
+    await expect(create(f, extra)).rejects.toMatchObject({ status: kind === "location" ? 409 : 400 });
     expect(await repo.listLinkedApprovals(f.task.id)).toHaveLength(0);
   });
   it("idempotency reuses one row and one audit; changed content and parent conflict", async () => {
@@ -226,14 +234,14 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
     await scope(f);
     await db.query("UPDATE tasks SET payload=payload || $2::jsonb WHERE id=$1", [f.task.id,
       JSON.stringify({ locationId: randomUUID(), responsibleDivisionId: randomUUID(), assigneeId: randomUUID() })]);
-    const approval = await create(f, {}, f.dm);
+    const approval = await create(f, {}, f.assignee);
     expect(approval.locationId).toBe(f.locationId);
     expect(approval.sourceTaskId).toBe(f.task.id);
   });
   it("list separates parents/independent approvals and reads canonical renamed labels", async () => {
     const f = await fixture();
     const other = await fixture();
-    const result = await create(f, { fulfillmentDivisionId: f.divisionId });
+    const result = await seedLegacyLinkedApproval(repo, catalog, audit, f.task, f.assignee, { ...input, fulfillmentDivisionId: f.divisionId });
     await create(other);
     await repo.save({ ...f.request, id: randomUUID(), kind: "APPROVAL_REQUEST", status: "SUBMITTED" }, randomUUID());
     await db.query("UPDATE divisions SET name='Historical renamed division',active=false WHERE id=$1", [f.divisionId]);
@@ -256,7 +264,7 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
   });
 
   it.each(["resolve", "confirm", "admin-close"] as const)("%s denial has zero task/source/audit/outbox/notification changes", async action => {
-    const f = await fixture(action === "admin-close" ? "ASSIGNED" : "IN_PROGRESS");
+    const f = await fixture(action === "admin-close" ? "BLOCKED" : "IN_PROGRESS");
     await create(f);
     if (action === "confirm") await db.query("UPDATE tasks SET payload=jsonb_set(payload,'{status}','\"RESOLVED\"') WHERE id=$1", [f.task.id]);
     const before = await snapshot(f);
@@ -279,14 +287,14 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
     await expect(complete(f, "resolve")).rejects.toMatchObject(blocked);
   });
   it.each(["confirm", "admin-close"] as const)("%s allows nonblocking pending approval", async action => {
-    const f = await fixture(action === "admin-close" ? "ASSIGNED" : "IN_PROGRESS");
+    const f = await fixture(action === "admin-close" ? "BLOCKED" : "IN_PROGRESS");
     await create(f, { blocksCompletion: false });
     if (action === "confirm") await complete(f, "resolve");
     expect(await complete(f, action)).toMatchObject(action === "confirm" ? { managerDecision: "CLOSED" } : { status: "ADMIN_CLOSED" });
   });
   it.each(["missing", "ASSIGNED", "RESOLVED", "CLOSED", "ADMIN_CLOSED"])("fulfillment state %s is evaluated canonically", async state => {
     const f = await fixture();
-    const approval = await create(f, { fulfillmentDivisionId: f.divisionId });
+    const approval = await seedLegacyLinkedApproval(repo, catalog, audit, f.task, f.assignee, { ...input, fulfillmentDivisionId: f.divisionId });
     await futureApproval(approval.id, "APPROVED");
     if (state !== "missing") await futureFulfillment(f, approval.id, state === "CLOSED" ? "RESOLVED" : state as TaskDto["status"], state === "CLOSED" ? "CLOSED" : undefined);
     if (state === "CLOSED") expect(await complete(f, "resolve")).toMatchObject({ status: "RESOLVED" });
@@ -298,7 +306,7 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
   });
 
   it.each(["resolve", "admin-close"] as const)("create-first vs %s: parent lock forces completion denial", async action => {
-    const f = await fixture(action === "admin-close" ? "ASSIGNED" : "IN_PROGRESS");
+    const f = await fixture(action === "admin-close" ? "BLOCKED" : "IN_PROGRESS");
     const acquired = barrier();
     const release = barrier();
     const attempted = barrier();
@@ -329,7 +337,7 @@ describe.skipIf(!harness.target.allowed)("Linked approvals Phase B — real disp
     } finally { release.release(); spy.mockRestore(); }
   });
   it.each(["resolve", "admin-close"] as const)("%s-first vs create: terminal parent forces create denial", async action => {
-    const f = await fixture(action === "admin-close" ? "ASSIGNED" : "IN_PROGRESS");
+    const f = await fixture(action === "admin-close" ? "BLOCKED" : "IN_PROGRESS");
     const acquired = barrier();
     const release = barrier();
     const attempted = barrier();
