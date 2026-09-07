@@ -4,7 +4,7 @@ import type { AdminDivisionDto, AdminLocationDto, LocationDivisionDto } from "@b
 import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AdminOrganizationPage, organizationOperationalNotice } from "./AdminOrganizationPage";
+import { AdminOrganizationPage } from "./AdminOrganizationPage";
 import { ApiError } from "./api";
 import {
   dispatchClick,
@@ -170,10 +170,11 @@ describe("AdminOrganizationPage", () => {
     return mounted;
   }
 
-  it("renders the three catalog locations, lifecycle state, transition notice, and no delete action", async () => {
+  it("renders catalog locations and lifecycle controls without an obsolete roadmap notice or delete action", async () => {
     const page = await mountPage();
 
-    expect(page.container.textContent).toContain(organizationOperationalNotice);
+    expect(page.container.textContent).not.toContain("etapa următoare");
+    expect(page.container.querySelector(".organization-notice")).toBeNull();
     expect(page.container.textContent).toContain("Barrels Pub");
     expect(page.container.textContent).toContain("Restaurant Nava");
     expect(page.container.textContent).toContain("Corner Pub");
@@ -223,12 +224,21 @@ describe("AdminOrganizationPage", () => {
       barrelsPub.id,
       { name: "Barrels Pub Central" },
     );
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
     await dispatchClick(button(card(page.container, "Barrels Pub Central"), "Dezactivează"));
     await settle();
     expect(window.confirm).toHaveBeenCalledWith(
-      expect.stringContaining("Locația va rămâne în istoricul existent"),
+      "Sigur vrei să dezactivezi această locație? Locația nu va mai putea fi folosită pentru configurări noi cât timp este inactivă. Datele și relațiile existente sunt păstrate.",
     );
-    expect(mocks.deactivateAdminLocation).toHaveBeenCalledWith(
+    const confirmation = vi.mocked(window.confirm).mock.lastCall?.[0];
+    expect(confirmation).not.toMatch(/etapa următoare|după conectarea|fluxurile operaționale/i);
+    expect(mocks.deactivateAdminLocation).not.toHaveBeenCalled();
+    expect(button(card(page.container, "Barrels Pub Central"), "Dezactivează")).toBeTruthy();
+
+    await dispatchClick(button(card(page.container, "Barrels Pub Central"), "Dezactivează"));
+    await settle();
+    expect(window.confirm).toHaveBeenCalledTimes(2);
+    expect(mocks.deactivateAdminLocation).toHaveBeenCalledExactlyOnceWith(
       "header.current.signature",
       barrelsPub.id,
     );

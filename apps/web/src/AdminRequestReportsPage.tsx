@@ -21,6 +21,13 @@ import {
   listAdminLocations,
 } from "./api";
 import { useAuth } from "./auth";
+import {
+  hasActiveReportFilters,
+  reportFilterKey,
+  reportInitialMessage,
+  reportFilterRequiredMessage,
+  reportDirtyMessage,
+} from "./report-filter-state";
 
 const defaults = (): RequestReportExportQuery => ({
   requestType: "ALL",
@@ -120,13 +127,13 @@ function Details({ row: r }: { row: RequestReportRow }) {
 export function AdminRequestReportsPage() {
   const auth = useAuth();
   const [draft, setDraft] = useState(defaults);
-  const [applied, setApplied] = useState(defaults);
+  const [applied, setApplied] = useState<RequestReportExportQuery | null>(null);
   const [page, setPage] = useState(1);
   const [report, setReport] = useState<RequestReportPage | null>(null);
   const [locations, setLocations] = useState<AdminLocationDto[]>([]);
   const [divisions, setDivisions] = useState<AdminDivisionDto[]>([]);
   const [reporters, setReporters] = useState<RequestReporterOption[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [filterError, setFilterError] = useState("");
   const [optionError, setOptionError] = useState("");
@@ -137,6 +144,8 @@ export function AdminRequestReportsPage() {
   // Retry is part of the load identity, not a report filter or an HTTP parameter.
   const loadContext = useMemo(() => ({ token: auth.token, retry }), [auth.token, retry]);
   const exportGeneration = useRef(0);
+  const dirty = applied !== null && reportFilterKey(draft) !== reportFilterKey(applied);
+  const canExport = Boolean(applied && report && !loading && !error && !dirty);
   useEffect(() => {
     exportGeneration.current += 1;
     setExporting(false);
@@ -191,7 +200,7 @@ export function AdminRequestReportsPage() {
     setReport(null);
     setError("");
     setLoading(true);
-    if (!loadContext.token) {
+    if (!loadContext.token || !applied || !hasActiveReportFilters(applied)) {
       setLoading(false);
       return;
     }
@@ -245,6 +254,10 @@ export function AdminRequestReportsPage() {
   }
   function apply(event: FormEvent) {
     event.preventDefault();
+    if (!hasActiveReportFilters(draft)) {
+      setFilterError(reportFilterRequiredMessage);
+      return;
+    }
     // Query schemas accept wire-format locations; keep one authoritative validation contract.
     const parsed = requestReportExportQuerySchema.safeParse({
       ...draft,
@@ -256,11 +269,27 @@ export function AdminRequestReportsPage() {
     }
     setFilterError("");
     setExportError("");
+    setReport(null);
+    setLoading(true);
+    exportGeneration.current += 1;
+    setExporting(false);
     setPage(1);
     setApplied(parsed.data);
   }
+  function reset() {
+    setDraft(defaults());
+    setApplied(null);
+    setPage(1);
+    setReport(null);
+    setLoading(false);
+    setFilterError("");
+    setError("");
+    setExportError("");
+    exportGeneration.current += 1;
+    setExporting(false);
+  }
   async function download() {
-    if (!auth.token || exporting) return;
+    if (!auth.token || exporting || !canExport || !applied) return;
     const generation = exportGeneration.current;
     setExporting(true);
     setExportError("");
@@ -302,7 +331,7 @@ export function AdminRequestReportsPage() {
             Starea curentă și deciziile istorice persistate. Toate reviziile sunt incluse.
           </p>
         </div>
-        <button type="button" disabled={exporting} onClick={() => void download()}>
+        <button type="button" disabled={exporting || !canExport} onClick={() => void download()}>
           {exporting ? "Se generează..." : "Exportă Excel"}
         </button>
       </div>
@@ -480,9 +509,9 @@ export function AdminRequestReportsPage() {
             </label>
           </fieldset>
         )}
-        <button type="submit">Aplică filtrele</button>
-        <button type="button" onClick={() => setDraft(defaults())}>
-          Resetează filtrele draft
+        <button type="submit">Aplică filtre</button>
+        <button type="button" onClick={reset}>
+          Resetează
         </button>
         {filterError && <p role="alert">{filterError}</p>}
       </form>
@@ -492,6 +521,12 @@ export function AdminRequestReportsPage() {
         </p>
       )}
       {exportError && <p role="alert">{exportError}</p>}
+      {!applied && (
+        <p className="empty" role="status">
+          {reportInitialMessage}
+        </p>
+      )}
+      {dirty && <p role="status">{reportDirtyMessage}</p>}
       {loading && <p role="status">Se încarcă raportul de cereri...</p>}
       {error && <p role="alert">{error}</p>}
       {(error || optionError || reporterError) && (
@@ -501,9 +536,14 @@ export function AdminRequestReportsPage() {
       )}
       {report && (
         <>
-          <p>{report.total} cereri · Europe/Bucharest</p>
+          <div className="report-result-heading">
+            <strong>Rezultate: {report.total}</strong>
+            <span>
+              Generat la {time(report.generatedAt)} · {report.timezone}
+            </span>
+          </div>
           {report.items.length === 0 ? (
-            <p>Nicio cerere pentru filtrele aplicate.</p>
+            <p>Nu există rezultate pentru filtrele selectate.</p>
           ) : (
             <>
               <div className="report-table-wrap">

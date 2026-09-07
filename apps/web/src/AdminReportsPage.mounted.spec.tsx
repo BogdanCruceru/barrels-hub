@@ -8,6 +8,7 @@ import type {
   TaskReportRowDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
+import { readFileSync } from "node:fs";
 import { MemoryRouter, Outlet } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
@@ -263,6 +264,93 @@ describe("AdminReportsPage", () => {
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
   }
 
+  async function generate(page: MountedReact) {
+    await setValue(control(page.container, "Cod task sau cerere"), "TASK-");
+    await dispatchClick(button(page.container, "Aplică filtre"));
+    await settle();
+  }
+  it("Reset ignores a pending result and preserves the not-generated state", async () => {
+    const pending = deferred<TaskReportPreviewDto>();
+    mocks.getTaskReport.mockReturnValueOnce(pending.promise);
+    const page = await mountPage();
+    await generate(page);
+    await dispatchClick(button(page.container, "Resetează"));
+    pending.resolve(preview());
+    await settle();
+    expect(page.container.querySelector("tbody")).toBeNull();
+    expect(page.container.textContent).not.toContain("Generat la");
+    expect(mocks.getTaskReport).toHaveBeenCalledOnce();
+    expect(button(page.container, "Exportă Excel").disabled).toBe(true);
+  });
+  it("contains the table in a local scroll wrapper and reserves space for fixed navigation", async () => {
+    const page = await mountPage();
+    await generate(page);
+    expect(
+      page.container.querySelector(".reports-page .report-table-wrap > .report-table"),
+    ).not.toBeNull();
+    const css = readFileSync("src/styles.css", "utf8");
+    expect(css).toMatch(/\.report-table-wrap\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*auto/s);
+    expect(css).toMatch(
+      /\.reports-page\s*\{[^}]*min-width:\s*0[^}]*max-width:\s*100%[^}]*padding-bottom:\s*calc\(100px \+ env\(safe-area-inset-bottom\)\)/s,
+    );
+    expect(css).not.toMatch(/\.report-results-wide\s*\{/);
+    expect(page.container.querySelectorAll(".report-table th")).toHaveLength(9);
+  });
+
+  it("starts not generated, loads metadata only, and rejects Apply/Export without a meaningful filter", async () => {
+    const page = await mountPage();
+    expect(mocks.listAdminLocations).toHaveBeenCalledOnce();
+    expect(mocks.getTaskReportAssignees).toHaveBeenCalledOnce();
+    expect(mocks.getTaskReport).not.toHaveBeenCalled();
+    expect(page.container.textContent).toContain("Selectează cel puțin un filtru și apasă");
+    expect(page.container.textContent).not.toContain("Rezultate:");
+    expect(page.container.textContent).not.toContain("Generat la");
+    expect(page.container.querySelector("tbody")).toBeNull();
+    await setValue(control(page.container, "Câmp dată"), "dueAt");
+    await setValue(control(page.container, "Cod task sau cerere"), "   ");
+    await dispatchClick(button(page.container, "Aplică filtre"));
+    expect(page.container.textContent).toContain(
+      "Selectează cel puțin un filtru pentru a genera raportul.",
+    );
+    expect(button(page.container, "Exportă Excel").disabled).toBe(true);
+    await dispatchClick(button(page.container, "Exportă Excel"));
+    expect(mocks.getTaskReport).not.toHaveBeenCalled();
+    expect(mocks.exportTaskReport).not.toHaveBeenCalled();
+  });
+
+  it.each(["location", "date", "division"])(
+    "generates only after applying a %s filter",
+    async (kind) => {
+      const page = await mountPage();
+      if (kind === "location") await toggle(control(page.container, "BP — Barrels Pub"));
+      if (kind === "date") await setValue(control(page.container, "De la"), "2026-09-01");
+      if (kind === "division")
+        await setValue(control(page.container, "Divizie responsabilă"), technicalId);
+      expect(mocks.getTaskReport).not.toHaveBeenCalled();
+      await dispatchClick(button(page.container, "Aplică filtre"));
+      await settle();
+      expect(mocks.getTaskReport).toHaveBeenCalledOnce();
+      expect(mocks.getTaskReport.mock.lastCall?.[1]).toMatchObject(
+        kind === "location"
+          ? { locationIds: [barrelsPubId] }
+          : kind === "date"
+            ? { from: "2026-09-01" }
+            : { responsibleDivisionId: technicalId },
+      );
+      expect(page.container.textContent).toContain("TASK-20");
+      expect(page.container.textContent).toContain("Rezultate: 1");
+      expect(page.container.textContent).toContain("Generat la");
+      expect(button(page.container, "Exportă Excel").disabled).toBe(false);
+      await dispatchClick(button(page.container, "Resetează"));
+      await settle();
+      expect(page.container.querySelector("tbody")).toBeNull();
+      expect(page.container.textContent).not.toContain("Rezultate:");
+      expect(page.container.textContent).not.toContain("Generat la");
+      expect(button(page.container, "Exportă Excel").disabled).toBe(true);
+      expect(mocks.getTaskReport).toHaveBeenCalledOnce();
+    },
+  );
+
   it("loads global active/inactive Division options without a Location or assignee cascade", async () => {
     const catalog = deferred<AdminDivisionDto[]>();
     mocks.listAdminDivisions.mockReturnValueOnce(catalog.promise);
@@ -274,22 +362,29 @@ describe("AdminReportsPage", () => {
     catalog.resolve(divisions);
     await settle();
     expect(select.disabled).toBe(false);
-    expect(Array.from(select.options).map((option) => [option.value, option.textContent, option.disabled]))
-      .toEqual([
-        ["", "Toate", false],
-        [technicalId, "TECHNICAL — Întreținere / Tehnic", false],
-        [marketingId, "MARKETING — Marketing (Inactivă)", false],
-        ["UNASSIGNED", "Neatribuită", false],
-      ]);
+    expect(
+      Array.from(select.options).map((option) => [
+        option.value,
+        option.textContent,
+        option.disabled,
+      ]),
+    ).toEqual([
+      ["", "Toate", false],
+      [technicalId, "TECHNICAL — Întreținere / Tehnic", false],
+      [marketingId, "MARKETING — Marketing (Inactivă)", false],
+      ["UNASSIGNED", "Neatribuită", false],
+    ]);
     await toggle(control(page.container, "BP — Barrels Pub"));
     await setValue(select, marketingId);
     await settle();
     expect(select.value).toBe(marketingId);
     expect(select.options).toHaveLength(4);
     expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(1);
-    expect(mocks.getTaskReportAssignees).toHaveBeenCalledExactlyOnceWith("header.current.signature");
+    expect(mocks.getTaskReportAssignees).toHaveBeenCalledExactlyOnceWith(
+      "header.current.signature",
+    );
     expect(control<HTMLSelectElement>(page.container, "Executant").options).toHaveLength(2);
-    expect(mocks.getTaskReport).toHaveBeenCalledTimes(1);
+    expect(mocks.getTaskReport).not.toHaveBeenCalled();
     expect(page.container.textContent).not.toContain("Filtrarea pe divizie va fi disponibilă");
   });
 
@@ -298,9 +393,11 @@ describe("AdminReportsPage", () => {
       Promise.resolve(preview({ page: query.page, total: 120 })),
     );
     const page = await mountPage();
+    await generate(page);
     await dispatchClick(button(page.container, "Următor"));
     await settle();
     expect(page.container.textContent).toContain("Pagina 2 din 3");
+    await setValue(control(page.container, "Cod task sau cerere"), "");
     await setValue(control(page.container, "Divizie responsabilă"), technicalId);
     expect(mocks.getTaskReport).toHaveBeenCalledTimes(2);
     expect(mocks.getTaskReport.mock.lastCall?.[1]).not.toHaveProperty("responsibleDivisionId");
@@ -308,17 +405,20 @@ describe("AdminReportsPage", () => {
     await dispatchClick(button(page.container, "Aplică filtre"));
     await settle();
     expect(mocks.getTaskReport).toHaveBeenLastCalledWith("header.current.signature", {
-      blocked: "ALL", dateField: "createdAt", overdue: "ALL",
-      page: 1, pageSize: 50, responsibleDivisionId: technicalId,
+      blocked: "ALL",
+      dateField: "createdAt",
+      overdue: "ALL",
+      page: 1,
+      pageSize: 50,
+      responsibleDivisionId: technicalId,
     });
     expect(page.container.textContent).toContain("Pagina 1 din 3");
 
     await dispatchClick(button(page.container, "Resetează"));
     await settle();
     expect(control<HTMLSelectElement>(page.container, "Divizie responsabilă").value).toBe("");
-    expect(mocks.getTaskReport).toHaveBeenLastCalledWith("header.current.signature", {
-      blocked: "ALL", dateField: "createdAt", overdue: "ALL", page: 1, pageSize: 50,
-    });
+    expect(mocks.getTaskReport).toHaveBeenCalledTimes(3);
+    expect(page.container.querySelector("tbody")).toBeNull();
   });
 
   it("exports the applied Division, never a newer draft, including inactive, UNASSIGNED, and Reset", async () => {
@@ -330,11 +430,11 @@ describe("AdminReportsPage", () => {
     await setValue(control(page.container, "Divizie responsabilă"), marketingId);
     await dispatchClick(button(page.container, "Exportă Excel"));
     await settle();
-    expect(mocks.getTaskReport).toHaveBeenCalledTimes(2);
+    expect(mocks.getTaskReport).toHaveBeenCalledTimes(1);
     expect(mocks.getTaskReport.mock.lastCall?.[1].responsibleDivisionId).toBe(technicalId);
-    expect(mocks.exportTaskReport).toHaveBeenLastCalledWith("header.current.signature", {
-      blocked: "ALL", dateField: "createdAt", overdue: "ALL", responsibleDivisionId: technicalId,
-    });
+    expect(mocks.exportTaskReport).not.toHaveBeenCalled();
+    expect(button(page.container, "Exportă Excel").disabled).toBe(true);
+    expect(page.container.textContent).toContain("Filtrele au fost modificate");
 
     for (const divisionId of [marketingId, "UNASSIGNED"]) {
       await setValue(control(page.container, "Divizie responsabilă"), divisionId);
@@ -344,20 +444,25 @@ describe("AdminReportsPage", () => {
       await dispatchClick(button(page.container, "Exportă Excel"));
       await settle();
       expect(mocks.exportTaskReport).toHaveBeenLastCalledWith("header.current.signature", {
-        blocked: "ALL", dateField: "createdAt", overdue: "ALL", responsibleDivisionId: divisionId,
+        blocked: "ALL",
+        dateField: "createdAt",
+        overdue: "ALL",
+        responsibleDivisionId: divisionId,
       });
     }
-    expect(page.container.querySelector(".report-location-cell dd")?.textContent).toBe("Neatribuită");
-    expect(page.container.querySelector(".report-card-summary > div:nth-child(2) dd")?.textContent)
-      .toBe("Neatribuită");
+    expect(page.container.querySelector(".report-location-cell dd")?.textContent).toBe(
+      "Neatribuită",
+    );
+    expect(
+      page.container.querySelector(".report-card-summary > div:nth-child(2) dd")?.textContent,
+    ).toBe("Neatribuită");
 
     await dispatchClick(button(page.container, "Resetează"));
     await settle();
     await dispatchClick(button(page.container, "Exportă Excel"));
     await settle();
-    expect(mocks.exportTaskReport).toHaveBeenLastCalledWith("header.current.signature", {
-      blocked: "ALL", dateField: "createdAt", overdue: "ALL",
-    });
+    expect(mocks.exportTaskReport).toHaveBeenCalledTimes(2);
+    expect(button(page.container, "Exportă Excel").disabled).toBe(true);
   });
 
   it.each([
@@ -366,28 +471,42 @@ describe("AdminReportsPage", () => {
     [null, null, null, "Neatribuită"],
     [technicalId, null, "Întreținere / Tehnic", "Divizie indisponibilă"],
     [technicalId, "TECHNICAL", null, "Divizie indisponibilă"],
-  ])("renders canonical Division %s inside Location and directly after Location on mobile", async (id, code, name, expected) => {
-    mocks.getTaskReport.mockResolvedValue(preview({ items: [{
-      ...reportRow, responsibleDivisionId: id, responsibleDivisionCode: code, responsibleDivisionName: name,
-    }] }));
-    const page = await mountPage();
-    const cells = page.container.querySelectorAll(".report-table tbody tr td");
-    const locationCell = cells[2];
-    if (!locationCell) throw new Error("Report Location cell is missing.");
-    expect(page.container.querySelectorAll(".report-table th")).toHaveLength(9);
-    expect(cells).toHaveLength(9);
-    expect(locationCell.textContent).toContain("BP — Barrels Pub");
-    expect(locationCell.querySelector("dt")?.textContent).toBe("Divizie responsabilă");
-    expect(locationCell.querySelector("dd")?.textContent).toBe(expected);
-    const summary = page.container.querySelector(".report-card-summary");
-    expect(Array.from(summary?.querySelectorAll("dt") ?? []).map((label) => label.textContent))
-      .toEqual(["Locație", "Divizie responsabilă", "Executant", "Creat", "Termen"]);
-    expect(summary?.querySelector("div:nth-child(2) dd")?.textContent).toBe(expected);
-    expect(summary?.closest("details")).toBeNull();
-    expect(locationCell.textContent).not.toContain("Inactivă");
-    expect(locationCell.textContent).not.toContain("null");
-    expect(locationCell.textContent).not.toContain("undefined");
-  });
+  ])(
+    "renders canonical Division %s inside Location and directly after Location on mobile",
+    async (id, code, name, expected) => {
+      mocks.getTaskReport.mockResolvedValue(
+        preview({
+          items: [
+            {
+              ...reportRow,
+              responsibleDivisionId: id,
+              responsibleDivisionCode: code,
+              responsibleDivisionName: name,
+            },
+          ],
+        }),
+      );
+      const page = await mountPage();
+      await generate(page);
+      const cells = page.container.querySelectorAll(".report-table tbody tr td");
+      const locationCell = cells[2];
+      if (!locationCell) throw new Error("Report Location cell is missing.");
+      expect(page.container.querySelectorAll(".report-table th")).toHaveLength(9);
+      expect(cells).toHaveLength(9);
+      expect(locationCell.textContent).toContain("BP — Barrels Pub");
+      expect(locationCell.querySelector("dt")?.textContent).toBe("Divizie responsabilă");
+      expect(locationCell.querySelector("dd")?.textContent).toBe(expected);
+      const summary = page.container.querySelector(".report-card-summary");
+      expect(
+        Array.from(summary?.querySelectorAll("dt") ?? []).map((label) => label.textContent),
+      ).toEqual(["Locație", "Divizie responsabilă", "Executant", "Creat", "Termen"]);
+      expect(summary?.querySelector("div:nth-child(2) dd")?.textContent).toBe(expected);
+      expect(summary?.closest("details")).toBeNull();
+      expect(locationCell.textContent).not.toContain("Inactivă");
+      expect(locationCell.textContent).not.toContain("null");
+      expect(locationCell.textContent).not.toContain("undefined");
+    },
+  );
 
   it("keeps zero results for a Location/Division intersection without broadening or resetting", async () => {
     stubDownload();
@@ -397,14 +516,19 @@ describe("AdminReportsPage", () => {
     await setValue(control(page.container, "Divizie responsabilă"), marketingId);
     await dispatchClick(button(page.container, "Aplică filtre"));
     await settle();
-    expect(page.container.textContent).toContain("Nu există taskuri pentru filtrele selectate.");
-    expect(control<HTMLSelectElement>(page.container, "Divizie responsabilă").value).toBe(marketingId);
-    expect(mocks.getTaskReport).toHaveBeenCalledTimes(2);
+    expect(page.container.textContent).toContain("Nu există rezultate pentru filtrele selectate.");
+    expect(control<HTMLSelectElement>(page.container, "Divizie responsabilă").value).toBe(
+      marketingId,
+    );
+    expect(mocks.getTaskReport).toHaveBeenCalledTimes(1);
     await dispatchClick(button(page.container, "Exportă Excel"));
     await settle();
     expect(mocks.exportTaskReport).toHaveBeenLastCalledWith("header.current.signature", {
-      blocked: "ALL", dateField: "createdAt", overdue: "ALL",
-      locationIds: [barrelsPubId], responsibleDivisionId: marketingId,
+      blocked: "ALL",
+      dateField: "createdAt",
+      overdue: "ALL",
+      locationIds: [barrelsPubId],
+      responsibleDivisionId: marketingId,
     });
   });
 
@@ -413,38 +537,50 @@ describe("AdminReportsPage", () => {
     const page = await mountPage();
     const select = control<HTMLSelectElement>(page.container, "Divizie responsabilă");
     expect(select.disabled).toBe(false);
-    expect(Array.from(select.options).map((option) => [option.value, option.textContent]))
-      .toEqual([["", "Toate"], ["UNASSIGNED", "Neatribuită"]]);
-    expect(select.closest("label")?.textContent).toContain("Catalogul diviziilor nu a putut fi încărcat");
+    expect(Array.from(select.options).map((option) => [option.value, option.textContent])).toEqual([
+      ["", "Toate"],
+      ["UNASSIGNED", "Neatribuită"],
+    ]);
+    expect(select.closest("label")?.textContent).toContain(
+      "Catalogul diviziilor nu a putut fi încărcat",
+    );
     expect(page.container.textContent).not.toContain("private catalog failure");
-    expect(page.container.textContent).toContain("Rezultate: 1");
-    await dispatchClick(button(page.container, "Aplică filtre"));
-    await settle();
-    expect(mocks.getTaskReport).toHaveBeenCalledTimes(2);
+    expect(page.container.textContent).not.toContain("Rezultate:");
+    await generate(page);
+    expect(mocks.getTaskReport).toHaveBeenCalledTimes(1);
     expect(mocks.getTaskReport.mock.lastCall?.[1]).not.toHaveProperty("responsibleDivisionId");
   });
 
-  it.each(["resolve", "reject"] as const)("ignores stale catalog %s after a token change", async (outcome) => {
-    const oldCatalog = deferred<AdminDivisionDto[]>();
-    mocks.listAdminDivisions.mockReturnValueOnce(oldCatalog.promise)
-      .mockResolvedValueOnce([marketingDivision]);
-    const page = await mountPage();
-    authState.token = "header.next.signature";
-    await page.rerender(createElement(MemoryRouter, null, createElement(AdminReportsPage)));
-    await settle();
-    if (outcome === "resolve") oldCatalog.resolve([technicalDivision]);
-    else oldCatalog.reject(new Error("stale error"));
-    await settle();
-    expect(mocks.listAdminDivisions).toHaveBeenLastCalledWith("header.next.signature");
-    const select = control<HTMLSelectElement>(page.container, "Divizie responsabilă");
-    expect(Array.from(select.options).map((option) => option.value)).toEqual(["", marketingId, "UNASSIGNED"]);
-    expect(select.disabled).toBe(false);
-    expect(page.container.querySelector("#report-division-error")).toBeNull();
-  });
+  it.each(["resolve", "reject"] as const)(
+    "ignores stale catalog %s after a token change",
+    async (outcome) => {
+      const oldCatalog = deferred<AdminDivisionDto[]>();
+      mocks.listAdminDivisions
+        .mockReturnValueOnce(oldCatalog.promise)
+        .mockResolvedValueOnce([marketingDivision]);
+      const page = await mountPage();
+      authState.token = "header.next.signature";
+      await page.rerender(createElement(MemoryRouter, null, createElement(AdminReportsPage)));
+      await settle();
+      if (outcome === "resolve") oldCatalog.resolve([technicalDivision]);
+      else oldCatalog.reject(new Error("stale error"));
+      await settle();
+      expect(mocks.listAdminDivisions).toHaveBeenLastCalledWith("header.next.signature");
+      const select = control<HTMLSelectElement>(page.container, "Divizie responsabilă");
+      expect(Array.from(select.options).map((option) => option.value)).toEqual([
+        "",
+        marketingId,
+        "UNASSIGNED",
+      ]);
+      expect(select.disabled).toBe(false);
+      expect(page.container.querySelector("#report-division-error")).toBeNull();
+    },
+  );
 
   it("ignores an unmounted catalog response when another report page is mounted", async () => {
     const oldCatalog = deferred<AdminDivisionDto[]>();
-    mocks.listAdminDivisions.mockReturnValueOnce(oldCatalog.promise)
+    mocks.listAdminDivisions
+      .mockReturnValueOnce(oldCatalog.promise)
       .mockResolvedValueOnce([marketingDivision]);
     const oldPage = await mountPage();
     await oldPage.unmount();
@@ -453,8 +589,11 @@ describe("AdminReportsPage", () => {
     oldCatalog.resolve([technicalDivision]);
     await settle();
     expect(oldPage.container.childElementCount).toBe(0);
-    expect(Array.from(control<HTMLSelectElement>(page.container, "Divizie responsabilă").options)
-      .map((option) => option.value)).toEqual(["", marketingId, "UNASSIGNED"]);
+    expect(
+      Array.from(control<HTMLSelectElement>(page.container, "Divizie responsabilă").options).map(
+        (option) => option.value,
+      ),
+    ).toEqual(["", marketingId, "UNASSIGNED"]);
   });
 
   it("preserves an applied UUID absent from a refreshed catalog without inventing its name", async () => {
@@ -475,32 +614,44 @@ describe("AdminReportsPage", () => {
     await dispatchClick(button(page.container, "Exportă Excel"));
     await settle();
     expect(mocks.exportTaskReport).toHaveBeenLastCalledWith("header.next.signature", {
-      blocked: "ALL", dateField: "createdAt", overdue: "ALL", responsibleDivisionId: technicalId,
+      blocked: "ALL",
+      dateField: "createdAt",
+      overdue: "ALL",
+      responsibleDivisionId: technicalId,
     });
   });
 
   it.each([
     [400, "report_filters_invalid", "Raportul nu a putut fi încărcat"],
     [403, "report_scope_forbidden", "Nu ai permisiunea necesară"],
-  ])("preserves safe %s preview error handling without clearing the Division", async (status, stableCode, message) => {
-    const page = await mountPage();
-    mocks.getTaskReport.mockRejectedValueOnce(new ApiError("private backend details", status, stableCode));
-    await setValue(control(page.container, "Divizie responsabilă"), technicalId);
-    await dispatchClick(button(page.container, "Aplică filtre"));
-    await settle();
-    expect(page.container.textContent).toContain(message);
-    expect(page.container.textContent).not.toContain("private backend details");
-    expect(control<HTMLSelectElement>(page.container, "Divizie responsabilă").value).toBe(technicalId);
-    expect(mocks.getTaskReport).toHaveBeenCalledTimes(2);
-  });
+  ])(
+    "preserves safe %s preview error handling without clearing the Division",
+    async (status, stableCode, message) => {
+      const page = await mountPage();
+      mocks.getTaskReport.mockRejectedValueOnce(
+        new ApiError("private backend details", status, stableCode),
+      );
+      await setValue(control(page.container, "Divizie responsabilă"), technicalId);
+      await dispatchClick(button(page.container, "Aplică filtre"));
+      await settle();
+      expect(page.container.textContent).toContain(message);
+      expect(page.container.textContent).not.toContain("private backend details");
+      expect(control<HTMLSelectElement>(page.container, "Divizie responsabilă").value).toBe(
+        technicalId,
+      );
+      expect(mocks.getTaskReport).toHaveBeenCalledTimes(1);
+    },
+  );
 
-  it("loads the default preview and renders totals, Romania generation time, desktop rows, mobile cards, and details", async () => {
+  it("renders filtered totals, Romania generation time, desktop rows, mobile cards, and details", async () => {
     const page = await mountPage();
+    await generate(page);
 
     expect(mocks.getTaskReport).toHaveBeenCalledWith("header.current.signature", {
       blocked: "ALL",
       dateField: "createdAt",
       overdue: "ALL",
+      codePrefix: "TASK-",
       page: 1,
       pageSize: 50,
     });
@@ -542,10 +693,15 @@ describe("AdminReportsPage", () => {
         }),
     );
     mounted = await mountReact(createElement(MemoryRouter, null, createElement(AdminReportsPage)));
+    await settle();
+    await setValue(control(mounted.container, "De la"), "2026-09-01");
+    await dispatchClick(button(mounted.container, "Aplică filtre"));
     expect(mounted.container.textContent).toContain("Se încarcă raportul");
     resolveInitial?.(preview({ items: [], total: 0 }));
     await settle();
-    expect(mounted.container.textContent).toContain("Nu există taskuri pentru filtrele selectate.");
+    expect(mounted.container.textContent).toContain(
+      "Nu există rezultate pentru filtrele selectate.",
+    );
     expect(mounted.container.querySelector('[aria-label="Paginare raport"]')).toBeNull();
 
     mocks.getTaskReport.mockRejectedValueOnce(new Error("SQL details must stay hidden"));
@@ -573,7 +729,7 @@ describe("AdminReportsPage", () => {
     await setValue(control(page.container, "Blocaj"), "NOT_BLOCKED");
     await setValue(control(page.container, "Cod task sau cerere"), " TASK- ");
 
-    expect(mocks.getTaskReport).toHaveBeenCalledTimes(1);
+    expect(mocks.getTaskReport).not.toHaveBeenCalled();
     await dispatchClick(button(page.container, "Aplică filtre"));
     await settle();
 
@@ -592,7 +748,7 @@ describe("AdminReportsPage", () => {
     });
   });
 
-  it("prevents an inverted date range and Reset restores and requests the defaults", async () => {
+  it("prevents an inverted date range and Reset restores defaults without requesting results", async () => {
     const page = await mountPage();
     await setValue(control(page.container, "De la"), "2026-09-04");
     await setValue(control(page.container, "Până la"), "2026-09-03");
@@ -602,18 +758,12 @@ describe("AdminReportsPage", () => {
     expect(page.container.textContent).toContain(
       "Data de început nu poate fi după data de sfârșit.",
     );
-    expect(mocks.getTaskReport).toHaveBeenCalledTimes(1);
+    expect(mocks.getTaskReport).not.toHaveBeenCalled();
 
     await dispatchClick(button(page.container, "Resetează"));
     await settle();
     expect(control<HTMLInputElement>(page.container, "De la").value).toBe("");
-    expect(mocks.getTaskReport).toHaveBeenLastCalledWith("header.current.signature", {
-      blocked: "ALL",
-      dateField: "createdAt",
-      overdue: "ALL",
-      page: 1,
-      pageSize: 50,
-    });
+    expect(mocks.getTaskReport).not.toHaveBeenCalled();
   });
 
   it("uses the applied filter snapshot for pagination while newer draft edits remain unapplied", async () => {
@@ -621,10 +771,10 @@ describe("AdminReportsPage", () => {
       Promise.resolve(preview({ page: query.page, total: 120 })),
     );
     const page = await mountPage();
-    expect(button(page.container, "Anterior").disabled).toBe(true);
     await setValue(control(page.container, "Cod task sau cerere"), "TASK-A");
     await dispatchClick(button(page.container, "Aplică filtre"));
     await settle();
+    expect(button(page.container, "Anterior").disabled).toBe(true);
     await setValue(control(page.container, "Cod task sau cerere"), "TASK-B");
     await dispatchClick(button(page.container, "Următor"));
     await settle();
@@ -671,6 +821,10 @@ describe("AdminReportsPage", () => {
     await settle();
     await setValue(control(page.container, "Cod task sau cerere"), "UNAPPLIED");
     expect(mocks.exportTaskReport).not.toHaveBeenCalled();
+    expect(button(page.container, "Exportă Excel").disabled).toBe(true);
+    await dispatchClick(button(page.container, "Exportă Excel"));
+    expect(mocks.exportTaskReport).not.toHaveBeenCalled();
+    await setValue(control(page.container, "Cod task sau cerere"), "APPLIED");
 
     await dispatchClick(button(page.container, "Exportă Excel"));
     expect(button(page.container, "Se generează...").disabled).toBe(true);
@@ -694,6 +848,7 @@ describe("AdminReportsPage", () => {
 
   it("maps oversized, forbidden, and generic export failures to safe Romanian messages", async () => {
     const page = await mountPage();
+    await generate(page);
     mocks.exportTaskReport.mockRejectedValueOnce(
       new ApiError("raw", 422, "report_export_too_large"),
     );

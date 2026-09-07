@@ -160,6 +160,11 @@ async function open() {
   await dispatchClick(button("Cereri"));
   await settle();
 }
+async function generate() {
+  await set("Tip", "APPROVAL_REQUEST");
+  await dispatchClick(button("Aplică filtre"));
+  await settle();
+}
 beforeEach(() => {
   restore = enableReactActEnvironment();
   vi.clearAllMocks();
@@ -187,13 +192,79 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 describe("Request Reporting mounted UI", () => {
-  it("defaults to unchanged Task report; Cereri loads separately and renders compact desktop/mobile history", async () => {
+  it.each(["location", "date", "division"])(
+    "applies a %s filter and Reset clears the whole generated report",
+    async (kind) => {
+      await open();
+      if (kind === "location") await set("Locații", location);
+      if (kind === "date") await set("Creat de la", "2026-09-01");
+      if (kind === "division") {
+        await set("Tip", "APPROVAL_REQUEST");
+        await set("Legătură aprobare", "LINKED");
+        await set("Divizie aprobare", division);
+      }
+      expect(mocks.getRequestReport).not.toHaveBeenCalled();
+      await dispatchClick(button("Aplică filtre"));
+      await settle();
+      expect(mocks.getRequestReport).toHaveBeenCalledOnce();
+      expect(mocks.getRequestReport.mock.lastCall?.[1]).toMatchObject(
+        kind === "location"
+          ? { locationIds: [location] }
+          : kind === "date"
+            ? { createdFrom: "2026-09-01" }
+            : { approvalDivisionId: division },
+      );
+      expect(mounted!.container.textContent).toContain("REQ-current");
+      expect(mounted!.container.textContent).toContain("Rezultate: 1");
+      expect(mounted!.container.textContent).toContain("Generat la");
+      expect(button("Exportă Excel").disabled).toBe(false);
+      await dispatchClick(button("Resetează"));
+      await settle();
+      expect(control("Tip").value).toBe("ALL");
+      expect(control("Creat de la").value).toBe("");
+      expect((control("Locații") as HTMLSelectElement).selectedOptions).toHaveLength(0);
+      expect(mounted!.container.querySelector("tbody")).toBeNull();
+      expect(mounted!.container.textContent).not.toContain("Rezultate:");
+      expect(mounted!.container.textContent).not.toContain("Generat la");
+      expect(button("Exportă Excel").disabled).toBe(true);
+      expect(mocks.getRequestReport).toHaveBeenCalledOnce();
+    },
+  );
+  it("Reset ignores a pending result and does not reload unfiltered data", async () => {
+    const pending = deferred<RequestReportPage>();
+    mocks.getRequestReport.mockReturnValueOnce(pending.promise);
+    await open();
+    await generate();
+    await dispatchClick(button("Resetează"));
+    pending.resolve(result("REQ-late"));
+    await settle();
+    expect(mounted!.container.textContent).not.toContain("REQ-late");
+    expect(mounted!.container.textContent).not.toContain("Generat la");
+    expect(mocks.getRequestReport).toHaveBeenCalledOnce();
+    expect(button("Exportă Excel").disabled).toBe(true);
+  });
+  it("both tabs start without results; a filtered request renders compact desktop/mobile history", async () => {
     mounted = await mountReact(<AdminReportsPage />);
     await settle();
-    expect(mocks.getTaskReport).toHaveBeenCalledOnce();
+    expect(mocks.getTaskReport).not.toHaveBeenCalled();
     expect(mocks.getRequestReport).not.toHaveBeenCalled();
     await dispatchClick(button("Cereri"));
     await settle();
+    expect(mocks.getRequestReport).not.toHaveBeenCalled();
+    expect(mounted.container.textContent).toContain("Selectează cel puțin un filtru și apasă");
+    expect(mounted.container.textContent).not.toContain("Rezultate:");
+    expect(mounted.container.textContent).not.toContain("Generat la");
+    expect(mounted.container.querySelector("tbody")).toBeNull();
+    expect(mocks.getRequestReporters).toHaveBeenCalledOnce();
+    await dispatchClick(button("Aplică filtre"));
+    expect(mounted.container.textContent).toContain(
+      "Selectează cel puțin un filtru pentru a genera raportul.",
+    );
+    expect(button("Exportă Excel").disabled).toBe(true);
+    await dispatchClick(button("Exportă Excel"));
+    expect(mocks.getRequestReport).not.toHaveBeenCalled();
+    expect(mocks.exportRequestReport).not.toHaveBeenCalled();
+    await generate();
     expect(mocks.getRequestReport).toHaveBeenCalledOnce();
     expect(mounted.container.textContent).toContain("REQ-current");
     expect(mounted.container.textContent).toContain("REQ-next");
@@ -206,6 +277,7 @@ describe("Request Reporting mounted UI", () => {
   it("draft never affects export, apply resets page, export failure preserves valid report", async () => {
     mocks.getRequestReport.mockResolvedValue(result("REQ-current", 101));
     await open();
+    await generate();
     await dispatchClick(button("Pagina următoare"));
     await settle();
     expect(mocks.getRequestReport.mock.lastCall?.[1].page).toBe(2);
@@ -214,15 +286,21 @@ describe("Request Reporting mounted UI", () => {
     mocks.exportRequestReport.mockRejectedValue(new Error("network"));
     await dispatchClick(button("Exportă Excel"));
     await settle();
-    expect(mocks.exportRequestReport.mock.lastCall?.[1].requestType).toBe("ALL");
+    expect(mocks.exportRequestReport).not.toHaveBeenCalled();
+    expect(button("Exportă Excel").disabled).toBe(true);
+    expect(mounted!.container.textContent).toContain("Filtrele au fost modificate");
     expect(mounted!.container.textContent).toContain("REQ-current");
-    expect(mounted!.container.textContent).toContain("Export eșuat");
-    await dispatchClick(button("Aplică filtrele"));
+    await dispatchClick(button("Aplică filtre"));
     await settle();
     expect(mocks.getRequestReport.mock.lastCall?.[1]).toMatchObject({
       requestType: "SUGGESTION",
       page: 1,
     });
+    await dispatchClick(button("Exportă Excel"));
+    await settle();
+    expect(mocks.exportRequestReport.mock.lastCall?.[1].requestType).toBe("SUGGESTION");
+    expect(mounted!.container.textContent).toContain("Export eșuat");
+    expect(mounted!.container.textContent).toContain("REQ-current");
   });
   it("linked filters require approval context, clear incompatible fields and retain inactive options", async () => {
     await open();
@@ -238,7 +316,7 @@ describe("Request Reporting mounted UI", () => {
     await set("Stare fulfillment", "NONE");
     expect(control("Divizie fulfillment").value).toBe("");
     expect(control("Divizie fulfillment").disabled).toBe(true);
-    await dispatchClick(button("Aplică filtrele"));
+    await dispatchClick(button("Aplică filtre"));
     await settle();
     expect(mocks.getRequestReport.mock.lastCall?.[1]).toMatchObject({
       requestType: "APPROVAL_REQUEST",
@@ -247,7 +325,7 @@ describe("Request Reporting mounted UI", () => {
       fulfillmentState: "NONE",
     });
     await set("Tip", "PROBLEM_REPORT");
-    await dispatchClick(button("Aplică filtrele"));
+    await dispatchClick(button("Aplică filtre"));
     await settle();
     expect(mocks.getRequestReport.mock.lastCall?.[1]).toMatchObject({
       approvalLinkage: "ALL",
@@ -259,30 +337,41 @@ describe("Request Reporting mounted UI", () => {
   it("invalid dates are blocked before HTTP; empty/forbidden/retry states clear and explicit", async () => {
     mocks.getRequestReport.mockResolvedValue(result("none", 0));
     await open();
-    expect(mounted!.container.textContent).toContain("Nicio cerere");
+    await generate();
+    expect(mounted!.container.textContent).toContain(
+      "Nu există rezultate pentru filtrele selectate.",
+    );
     await set("Creat de la", "2026-09-10");
     await set("Creat până la", "2026-09-01");
-    await dispatchClick(button("Aplică filtrele"));
+    await dispatchClick(button("Aplică filtre"));
     expect(mocks.getRequestReport).toHaveBeenCalledOnce();
     expect(mounted!.container.textContent).toContain("Filtre incompatibile");
-    await dispatchClick(button("Resetează filtrele draft"));
+    await dispatchClick(button("Resetează"));
+    await set("Creat de la", "2026-09-01");
     mocks.getRequestReport.mockRejectedValueOnce(new ApiError("forbidden", 403));
-    await dispatchClick(button("Aplică filtrele"));
+    await dispatchClick(button("Aplică filtre"));
     await settle();
     expect(mounted!.container.textContent).toContain("Nu ai permisiunea");
-    expect(mounted!.container.textContent).not.toContain("Nicio cerere");
+    expect(mounted!.container.textContent).not.toContain(
+      "Nu există rezultate pentru filtrele selectate.",
+    );
     await dispatchClick(button("Reîncearcă"));
     await settle();
-    expect(mounted!.container.textContent).toContain("Nicio cerere");
+    expect(mounted!.container.textContent).toContain(
+      "Nu există rezultate pentru filtrele selectate.",
+    );
   });
   it("old-tab responses and exports cannot populate or download in the new tab", async () => {
     const stale = deferred<RequestReportPage>();
     const exported = deferred<{ blob: Blob; filename: string }>();
-    mocks.getRequestReport.mockReturnValueOnce(stale.promise);
     mocks.exportRequestReport.mockReturnValueOnce(exported.promise);
     await open();
-    expect(mounted!.container.textContent).toContain("Se încarcă raportul de cereri");
+    await generate();
     await dispatchClick(button("Exportă Excel"));
+    mocks.getRequestReport.mockReturnValueOnce(stale.promise);
+    await set("Tip", "SUGGESTION");
+    await dispatchClick(button("Aplică filtre"));
+    expect(mounted!.container.textContent).toContain("Se încarcă raportul de cereri");
     await dispatchClick(button("Taskuri"));
     await settle();
     stale.resolve(result("REQ-stale"));
@@ -291,6 +380,8 @@ describe("Request Reporting mounted UI", () => {
     expect(mounted!.container.textContent).not.toContain("REQ-stale");
     await dispatchClick(button("Cereri"));
     await settle();
+    expect(mounted!.container.textContent).not.toContain("REQ-current");
+    await generate();
     expect(mounted!.container.textContent).toContain("REQ-current");
     expect(mounted!.container.textContent).not.toContain("REQ-stale");
   });
@@ -299,10 +390,10 @@ describe("Request Reporting mounted UI", () => {
     await open();
     mocks.getRequestReport.mockReturnValueOnce(stale.promise);
     await set("Tip", "SUGGESTION");
-    await dispatchClick(button("Aplică filtrele"));
+    await dispatchClick(button("Aplică filtre"));
     await set("Tip", "PROBLEM_REPORT");
     mocks.getRequestReport.mockResolvedValueOnce(result("REQ-newest"));
-    await dispatchClick(button("Aplică filtrele"));
+    await dispatchClick(button("Aplică filtre"));
     await settle();
     stale.resolve(result("REQ-old"));
     await settle();

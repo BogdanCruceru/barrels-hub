@@ -12,7 +12,6 @@ import {
   divisionLabel,
   functionalRoles,
   locationLabel,
-  losslessSimple,
   pairContextActive,
   pairKey,
   pairSelectionProblem,
@@ -37,7 +36,6 @@ export function AdminUserAccessEditor({
   onChange,
 }: Props): React.JSX.Element {
   const desired = desiredAccess(draft);
-  const simple = losslessSimple(draft, catalog, active);
   const visibleLocations = [
     ...new Set([
       ...catalog.locations.filter((row) => row.active).map((row) => row.id),
@@ -167,9 +165,8 @@ export function AdminUserAccessEditor({
           <>
             <h3>Setări avansate de acces</h3>
             <p className="fieldset-help">
-              {simple
-                ? "Atribuirile de lucru și autoritatea managerială se configurează separat."
-                : "Acest utilizator are o configurație de acces personalizată și se editează în Setări avansate."}
+              Acest utilizator are o configurație de acces personalizată și se editează în Setări
+              avansate.
             </p>
             <div className="choice-grid">
               {(Object.entries(accessRoleLabels) as [RoleCode, string][])
@@ -187,19 +184,13 @@ export function AdminUserAccessEditor({
             </div>
           </>
         )}
-        {draft.mode === "simple" || simple ? (
+        {draft.mode === "simple" ? (
           <button
             type="button"
             className="secondary compact access-mode-button"
-            onClick={() =>
-              onChange(
-                draft.mode === "simple"
-                  ? { ...draft, mode: "advanced", advanced: desired }
-                  : simple!,
-              )
-            }
+            onClick={() => onChange({ ...draft, mode: "advanced", advanced: desired })}
           >
-            {draft.mode === "simple" ? "Setări avansate de acces" : "Folosește formularul simplu"}
+            Setări avansate de acces
           </button>
         ) : null}
       </fieldset>
