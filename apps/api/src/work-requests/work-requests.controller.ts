@@ -6,6 +6,7 @@ import type {
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
+  TaskFilterCatalogDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
   TaskSummaryDto,
@@ -78,6 +79,11 @@ export class WorkRequestsController {
   // Task option routes above retain their Phase 3A/linked fulfillment semantics.
   tasks(@CurrentPrincipal() principal: AuthPrincipal): Promise<TaskDto[]> {
     return this.requests.listTasks(principal);
+  }
+
+  @Get("task-filter-options")
+  taskFilterOptions(@CurrentPrincipal() principal: AuthPrincipal): Promise<TaskFilterCatalogDto> {
+    return this.requests.getTaskFilterOptions(principal);
   }
 
   @Get("request-assignment-options/divisions")

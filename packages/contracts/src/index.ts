@@ -946,6 +946,12 @@ export interface AssignmentProposalDto {
   status: AssignmentProposalStatus;
 }
 
+/** Active, actor-authorized organization choices for Task filters; no user directory. */
+export interface TaskFilterCatalogDto {
+  locations: Array<{ id: string; name: string }>;
+  divisions: Array<{ id: string; name: string }>;
+}
+
 export interface TaskDto {
   /** Response-only identity from the canonical approval fulfillment relation. */
   readonly fulfillmentApprovalId?: string;

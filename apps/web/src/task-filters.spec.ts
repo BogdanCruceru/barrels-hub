@@ -14,6 +14,21 @@ const other: TaskDto = { ...base, id: "other", locationId: "loc-b", locationName
 const select = (patch: Partial<TaskFilters>, tasks = [base, other]) => filterAndSortTasks(tasks, { ...defaultTaskFilters(), ...patch }, now).map(task => task.id);
 
 describe("Task filter predicates", () => {
+  it("unions dynamic zero-Task catalog options with historical Task values and prefers current business names", () => {
+    const catalog = {
+      locations: [{ id: "zero-location", name: "Synthetic corner" }, { id: base.locationId, name: "Renamed location" }],
+      divisions: [{ id: "zero-division", name: "Synthetic team" }, { id: "another-division", name: "Another team" }],
+    };
+    const options = taskFilterOptions([base, other], catalog);
+    expect(options.locations).toContainEqual({ id: "zero-location", name: "Synthetic corner" });
+    expect(options.locations).toContainEqual({ id: base.locationId, name: "Renamed location" });
+    expect(options.locations).toContainEqual({ id: other.locationId, name: "Nava" });
+    expect(options.divisions).toEqual(expect.arrayContaining([...catalog.divisions, { id: "div-a", name: "Tehnic" }]));
+    expect(options.assignees).toEqual(taskFilterOptions([base, other]).assignees);
+    expect(parseTaskFilters(new URLSearchParams("loc=zero-location&div=zero-division"), options)).toMatchObject({ loc: ["zero-location"], div: ["zero-division"] });
+    expect(select({ loc: ["zero-location"] })).toEqual([]);
+    expect(select({ div: ["zero-division"] })).toEqual([]);
+  });
   it.each(["inlocuire teava", "ÎNLOCUIRE", "usa bucatariei", "bt-123", "BR-456"])("searches normalized public content: %s", q => {
     expect(select({ q }, [base])).toEqual([base.id]);
   });

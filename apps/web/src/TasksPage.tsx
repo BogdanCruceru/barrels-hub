@@ -5,6 +5,7 @@ import type {
   DirectoryUserDto,
   TaskAssignmentAssigneeOptionDto,
   TaskDto,
+  TaskFilterCatalogDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
   TaskStatus,
@@ -17,6 +18,7 @@ import {
   ApiError,
   decideTaskResumePlan,
   getTaskResponsibleDivisionOptions,
+  getTaskFilterOptions,
   getTaskResumePlan,
   listAssignableUsers,
   listAssignmentEligibleAssignees,
@@ -1156,6 +1158,29 @@ export function TasksPage(): React.JSX.Element {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
+  const catalogContext = `${auth.token ?? ""}:${auth.principal?.userId ?? ""}`;
+  const [filterCatalog, setFilterCatalog] = useState<{ context: string; data?: TaskFilterCatalogDto; error?: string }>();
+  const catalogReadSequence = useRef(0);
+  const currentCatalog = filterCatalog?.context === catalogContext ? filterCatalog : undefined;
+  const reloadFilterCatalog = useCallback(async () => {
+    const version = ++catalogReadSequence.current;
+    if (!auth.token || !auth.principal) return;
+    try {
+      const data = await getTaskFilterOptions(auth.token);
+      if (version === catalogReadSequence.current) setFilterCatalog({ context: catalogContext, data });
+    } catch {
+      // An unavailable/revoked catalog is not an empty successful result. Discard cached
+      // organization data, preserve Task history and URL selections, and offer retry.
+      if (version === catalogReadSequence.current) setFilterCatalog({ context: catalogContext,
+        error: "Opțiunile de filtrare nu au putut fi încărcate. Reîncearcă." });
+    }
+  }, [auth.token, auth.principal, catalogContext]);
+  useEffect(() => {
+    setFilterCatalog(undefined);
+    void reloadFilterCatalog();
+    const stop = watchTaskAccess(() => void reloadFilterCatalog(), false);
+    return () => { ++catalogReadSequence.current; stop(); };
+  }, [reloadFilterCatalog]);
   const [resumePlans, setResumePlans] = useState<Record<string, TaskResumePlanDto>>({});
   const [resumePlanError, setResumePlanError] = useState<ResumePlanLoadError>();
   const [responsibleDivisionStates, setResponsibleDivisionStates] = useState<
@@ -1172,8 +1197,9 @@ export function TasksPage(): React.JSX.Element {
   }
   const focusedTask = items.find((task) => task.id === focusedTaskId);
   // `items` remains the full authorized dataset used by access reconciliation and MARK_SEEN.
-  const filterOptions = useMemo(() => taskFilterOptions(items), [items]);
-  const filters = parseTaskFilters(searchParams, !loading && !error ? filterOptions : undefined, auth.principal?.userId);
+  const filterOptions = useMemo(() => taskFilterOptions(items, currentCatalog?.data), [items, currentCatalog?.data]);
+  // Do not drop zero-Task URL selections while their catalog is still loading/unavailable.
+  const filters = parseTaskFilters(searchParams, !loading && !error && currentCatalog?.data ? filterOptions : undefined, auth.principal?.userId);
   const filteredTasks = filterAndSortTasks(items, filters, currentTime);
   const outsideFilters = Boolean(focusedTask && !filteredTasks.some(task => task.id === focusedTask.id));
   const displayedTasks = outsideFilters && focusedTask ? [focusedTask, ...filteredTasks] : filteredTasks;
@@ -1468,6 +1494,10 @@ export function TasksPage(): React.JSX.Element {
       <p className="eyebrow">EXECUȚIE</p>
       <h1>Taskuri</h1>
       <TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} />
+      {currentCatalog?.error && <div role="alert" className="error">
+        <p>{currentCatalog.error}</p>
+        <button type="button" className="secondary compact" onClick={() => void reloadFilterCatalog()}>Reîncarcă opțiunile</button>
+      </div>}
       {loading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
       {!loading && !error && items.length === 0 ? (
