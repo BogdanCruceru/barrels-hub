@@ -138,7 +138,7 @@ export class AdminUserMembershipsService {
 
     if (active) {
       if (!user.active) throw this.userInactive();
-      await this.assertActivationContext(current, transaction);
+      await this.assertOrganizationContext(current, transaction);
     }
 
     const saved = await this.repository.setActive(membershipId, active, transaction);
@@ -154,15 +154,36 @@ export class AdminUserMembershipsService {
     input: AdminCreateUserMembershipInput,
     transaction: DatabaseTransaction,
   ): Promise<void> {
-    const user = await this.repository.findUserById(userId, transaction, true);
-    if (!user) throw this.userNotFound();
-    if (!user.active) throw this.userInactive();
-    await this.assertActivationContext(input, transaction);
+    await this.assertContextInTransaction(userId, input, transaction, true);
   }
 
-  private async assertActivationContext(
+  // Aggregate composition only: caller has established the same target-owned row
+  // is already active under the target user lock. Inactive users/parents may keep
+  // that history; this never creates or activates a row.
+  async assertPreservedInTransaction(
+    userId: string,
+    input: AdminCreateUserMembershipInput,
+    transaction: DatabaseTransaction,
+  ): Promise<void> {
+    await this.assertContextInTransaction(userId, input, transaction, false);
+  }
+
+  private async assertContextInTransaction(
+    userId: string,
+    input: AdminCreateUserMembershipInput,
+    transaction: DatabaseTransaction,
+    requireActiveContext: boolean,
+  ): Promise<void> {
+    const user = await this.repository.findUserById(userId, transaction, true);
+    if (!user) throw this.userNotFound();
+    if (requireActiveContext && !user.active) throw this.userInactive();
+    await this.assertOrganizationContext(input, transaction, requireActiveContext);
+  }
+
+  private async assertOrganizationContext(
     membership: AdminCreateUserMembershipInput,
     transaction: DatabaseTransaction,
+    requireActiveParents = true,
   ): Promise<void> {
     const location = await this.repository.findLocationById(
       membership.locationId,
@@ -177,7 +198,7 @@ export class AdminUserMembershipsService {
       true,
     );
     if (!division) throw this.divisionNotFound();
-    if (!location.active || !division.active) throw this.parentInactive();
+    if (requireActiveParents && (!location.active || !division.active)) throw this.parentInactive();
 
     const mapping = await this.repository.findLocationDivisionByPair(
       membership.locationId,
@@ -185,7 +206,7 @@ export class AdminUserMembershipsService {
       transaction,
       true,
     );
-    if (!mapping?.active) throw this.mappingUnavailable();
+    if (!mapping || (requireActiveParents && !mapping.active)) throw this.mappingUnavailable();
   }
 
   private async recordAudit(
