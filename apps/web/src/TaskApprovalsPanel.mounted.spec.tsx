@@ -205,11 +205,18 @@ function deferred<T>() {
 describe("Task approvals UI", () => {
   it.each(["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("hides creation without explicit takeover in %s", async status => {
     await render(principal, { ...task, status, acknowledgedAt: undefined });
+    expect(api.listTaskApprovals).toHaveBeenCalledWith("test", task.id);
+    expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain("Nu există aprobări");
+    expect(mounted.container.textContent).not.toContain("Reîncarcă aprobările");
     expect(mounted.container.textContent).not.toContain("Solicită aprobare");
     expect(api.createTaskApproval).not.toHaveBeenCalled();
   });
   it.each(["ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("allows only the acknowledged current assignee in %s", async status => {
     await render(principal, { ...task, status });
+    expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).not.toBeNull();
+    expect(mounted.container.textContent).toContain("Nu există aprobări pentru acest task.");
+    expect(button("Reîncarcă aprobările")).toBeDefined();
     expect(button("Solicită aprobare")).toBeDefined();
     await mounted.rerender(<TaskApprovalsPanel task={{ ...task, status, assigneeId: "other" }} principal={principal} token="test" />);
     expect(mounted.container.textContent).not.toContain("Solicită aprobare");
@@ -217,6 +224,42 @@ describe("Task approvals UI", () => {
   it.each(["RESOLVED", "ADMIN_CLOSED"] as const)("hides creation in terminal %s despite old acknowledgement", async status => {
     await render(principal, { ...task, status });
     expect(mounted.container.textContent).not.toContain("Solicită aprobare");
+  });
+
+  it("labels the approval request submit button Solicită aprobare", async () => {
+    await render();
+    await openCreate();
+    expect(mounted.container.querySelector('form button[type="submit"]')?.textContent).toBe("Solicită aprobare");
+    expect(mounted.container.textContent).not.toContain("Trimite aprobarea");
+  });
+
+  it("preserves readable historical approvals before takeover", async () => {
+    api.listTaskApprovals.mockResolvedValue([{ ...approval, status: "APPROVED" }]);
+    await render(principal, { ...task, status: "ASSIGNED", acknowledgedAt: undefined });
+    expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).not.toBeNull();
+    expect(mounted.container.textContent).toContain(`${approval.code} — ${approval.title}`);
+    expect(mounted.container.textContent).toContain("Aprobată — condiție îndeplinită");
+    await dispatchClick(button("Detalii"));
+    expect(mounted.container.textContent).toContain(`Ce trebuie aprobat: ${approval.requestedDecision}`);
+    expect(mounted.container.textContent).not.toContain("Solicită aprobare");
+  });
+
+  it("preserves pre-takeover load errors and retry instead of treating failure as an empty history", async () => {
+    api.listTaskApprovals.mockRejectedValueOnce(new Error("Offline"));
+    await render(principal, { ...task, status: "ASSIGNED", acknowledgedAt: undefined });
+    expect(mounted.container.querySelector('[role="alert"]')).not.toBeNull();
+    await dispatchClick(button("Reîncarcă aprobările"));
+    await flushReact();
+    expect(api.listTaskApprovals).toHaveBeenCalledTimes(2);
+    expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).toBeNull();
+  });
+
+  it("restores the empty approvals section when takeover is confirmed", async () => {
+    await render(principal, { ...task, status: "ASSIGNED", acknowledgedAt: undefined });
+    expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).toBeNull();
+    await mounted.rerender(<TaskApprovalsPanel task={{ ...task, status: "ACKNOWLEDGED" }} principal={principal} token="test" />);
+    expect(mounted.container.textContent).toContain("Nu există aprobări pentru acest task.");
+    expect(button("Solicită aprobare")).toBeDefined();
   });
 
   describe.each(["task", "inbox"] as const)("Executive decision from %s", surface => {
@@ -322,7 +365,7 @@ describe("Task approvals UI", () => {
     input.focus();
     for (const value of ["a", "ab", "abc", "abcd"]) {
       await fill("Ce trebuie aprobat", value);
-      expect(button("Trimite aprobarea").disabled).toBe(value.length < 3);
+      expect(button("Solicită aprobare").disabled).toBe(value.length < 3);
       expect(control("Ce trebuie aprobat")).toBe(input);
       expect(document.activeElement).toBe(input);
       expect(input.value).toBe(value);
@@ -546,7 +589,7 @@ describe("Task approvals UI", () => {
   it("requester creation no longer depends on a division catalog read", async () => {
     api.getTaskApprovalOptions.mockRejectedValue(new ApiError("secret", 403));
     await render(); await openCreate();
-    expect(button("Trimite aprobarea").disabled).toBe(false);
+    expect(button("Solicită aprobare").disabled).toBe(false);
     expect(api.getTaskApprovalOptions).not.toHaveBeenCalled();
     expect(mounted.container.textContent).not.toContain("secret");
   });

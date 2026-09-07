@@ -135,6 +135,9 @@ function ApprovalPanel({ task, token, principal }: Props) {
     ? canRequest : principal.locationIds.includes(task.locationId) &&
       (task.assigneeId === principal.userId || manager) &&
       ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
+  const awaitingTakeover = !task.acknowledgedAt &&
+    ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
+  if (awaitingTakeover && !loading && !error && approvals.length === 0) return null;
   return (
     <section className="task-approvals" aria-label="Aprobări">
       <div className="approval-heading">
@@ -505,7 +508,7 @@ function CreateForm({
         </label>
         <div className="approval-buttons">
           <button type="submit" className="primary compact" disabled={!valid || pending}>
-            {pending ? "Se trimite…" : "Trimite aprobarea"}
+            {pending ? "Se trimite…" : "Solicită aprobare"}
           </button>
           <button type="button" className="secondary compact" onClick={onCancel}>
             Anulează
