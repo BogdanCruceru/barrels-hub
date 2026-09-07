@@ -19,6 +19,7 @@ import { AdminUserMembershipsService } from "../admin-user-memberships/admin-use
 import { AdminUserManagementScopesRepository } from "../admin-user-management-scopes/admin-user-management-scopes.repository";
 import { AdminUserManagementScopesService } from "../admin-user-management-scopes/admin-user-management-scopes.service";
 import { AuditService } from "../audit/audit.service";
+import { AdminOrganizationRepository } from "../admin-organization/admin-organization.repository";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
@@ -192,6 +193,7 @@ describe.skipIf(!harness.target.allowed)(
         identity,
         new OrganizationService(),
         access,
+        new AdminOrganizationRepository(db),
       );
       const actor = await identity.createUser({
         ...input(),

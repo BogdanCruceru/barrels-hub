@@ -96,6 +96,20 @@ export class AdminOrganizationRepository {
     return this.findById("locations", id, transaction, forUpdate);
   }
 
+  async findLocationsByIdsForUpdate(
+    ids: string[],
+    transaction: DatabaseTransaction,
+  ): Promise<AdminLocationDto[]> {
+    const result = await transaction.query<CatalogRow>(
+      `SELECT id, code, name, active, created_at, updated_at
+       FROM locations
+       WHERE id = ANY($1::uuid[])
+       ORDER BY id FOR UPDATE`,
+      [[...new Set(ids)].sort()],
+    );
+    return result.rows.map(fromRow);
+  }
+
   async findLocationByCode(
     code: string,
     transaction?: DatabaseTransaction,

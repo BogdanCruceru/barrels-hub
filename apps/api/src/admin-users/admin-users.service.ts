@@ -16,6 +16,7 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { isUUID } from "class-validator";
+import { AdminOrganizationRepository } from "../admin-organization/admin-organization.repository";
 import { AuditService } from "../audit/audit.service";
 import { IdentityService, type UserMutationContext } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
@@ -30,6 +31,7 @@ export class AdminUsersService {
     private readonly identity: IdentityService,
     private readonly organization: OrganizationService,
     @Optional() private readonly access?: AdminUserAccessService,
+    @Optional() private readonly catalog?: AdminOrganizationRepository,
   ) {}
 
   async list(principal: AuthPrincipal): Promise<AdminUserDto[]> {
@@ -66,7 +68,7 @@ export class AdminUsersService {
       }
       const input: AdminCreateUserInput = parsed.data;
       if (input.accessConfiguration) this.assertAccessSupported(context);
-      this.assertLocationsExist(input.locationIds);
+      await this.assertLocationsAllowed(input.locationIds, [], context);
       const saved = await this.identity.createUser(input, context);
       await this.audit.record(
         {
@@ -107,7 +109,6 @@ export class AdminUsersService {
       }
       const input: AdminUpdateUserInput = parsed.data;
       if (input.accessConfiguration) this.assertAccessSupported(context);
-      this.assertLocationsExist(input.locationIds);
       const current = await this.identity.findAdminUser(userId, context);
       if (!current) throw new NotFoundException("Utilizatorul nu a fost găsit.");
       if (input.accessConfiguration) {
@@ -126,6 +127,7 @@ export class AdminUsersService {
         );
       }
 
+      await this.assertLocationsAllowed(input.locationIds, current.locationIds, context);
       const saved = await this.identity.updateUser(userId, input, context);
       if (!saved) throw new NotFoundException("Utilizatorul nu a fost găsit.");
       await this.audit.record(
@@ -175,10 +177,42 @@ export class AdminUsersService {
       });
   }
 
-  private assertLocationsExist(locationIds: string[]): void {
-    const invalid = locationIds.filter(
-      (locationId) => !this.organization.locationExists(locationId),
+  private async assertLocationsAllowed(
+    locationIds: string[],
+    previousLocationIds: string[],
+    context: UserMutationContext,
+  ): Promise<void> {
+    const previous = new Set(previousLocationIds);
+    const added = locationIds.filter((id) => !previous.has(id));
+    if (!context.transaction) {
+      // Memory/demo mode has no persisted catalog. Keep its existing pilot catalog.
+      if (added.some((id) => !this.organization.locationExists(id)))
+        throw new BadRequestException("Una dintre locații nu există.");
+      return;
+    }
+    if (!this.catalog)
+      throw new ServiceUnavailableException({
+        error: "organization_catalog_unavailable",
+        message: "Catalogul organizației nu este disponibil.",
+      });
+    // Lock ALL final locations, not just additions: aggregate reconciliation may
+    // revisit retained locations, and must never acquire a lower ID afterward.
+    const locations = await this.catalog.findLocationsByIdsForUpdate(
+      locationIds,
+      context.transaction,
     );
-    if (invalid.length > 0) throw new BadRequestException("Una dintre locații nu există.");
+    const byId = new Map(locations.map((location) => [location.id, location]));
+    // Retained historical IDs are not new grants. Do not force unrelated edits
+    // to remove access after catalog deactivation (or repair historical data).
+    if (added.some((id) => !byId.has(id)))
+      throw new BadRequestException({
+        error: "user_location_not_found",
+        message: "Una dintre locațiile nou solicitate nu există.",
+      });
+    if (added.some((id) => !byId.get(id)!.active))
+      throw new BadRequestException({
+        error: "user_location_inactive",
+        message: "Accesul nou poate fi acordat doar la locații active.",
+      });
   }
 }
