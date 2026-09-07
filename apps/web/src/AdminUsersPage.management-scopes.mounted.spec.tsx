@@ -56,6 +56,116 @@ describe("Admin Users coherent aggregate edits and historical authority", () => 
     await settle();
   }
   const state = () => api.states.get(uid)!;
+  it("keeps a lossless simple switch available without changing the aggregate payload", async () => {
+    const expected = activeAccess(state());
+    await open();
+    expect(page.container.textContent).not.toContain("Rezumat înainte de salvare");
+    await dispatchClick(button(page.container, "Setări avansate de acces"));
+    expect(button(page.container, "Folosește formularul simplu").disabled).toBe(false);
+    await dispatchClick(button(page.container, "Folosește formularul simplu"));
+    expect(choice(page.container, "Manager divizie").checked).toBe(true);
+    expect(page.container.querySelector('input[aria-label^="Autoritate:"]')).toBeNull();
+    expect(mutations(api)).toHaveLength(0);
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(1);
+    expect(mutations(api)[0]!.body!.accessConfiguration).toEqual(expected);
+  });
+  it.each([
+    "LOCATION_MANAGER",
+    "DIVISION_MANAGER",
+    "STAFF",
+    "EXECUTIVE_MANAGER",
+    "DEPARTMENT_MANAGER",
+  ] as const)("Advanced offers only relevant new authority for %s", async (role) => {
+    api.states.set(
+      uid,
+      snapshotFixture(api.catalog, [role], {
+        memberships: [],
+        managementScopes: [],
+      }),
+    );
+    await open();
+    const advanced = [...page.container.querySelectorAll("button")].find(
+      (row) => row.textContent?.trim() === "Setări avansate de acces",
+    );
+    if (advanced) await dispatchClick(advanced);
+    const authority = [
+      ...page.container.querySelectorAll<HTMLInputElement>('input[aria-label^="Autoritate:"]'),
+    ];
+    expect(authority).toHaveLength(
+      role === "LOCATION_MANAGER" ? 1 : role === "DIVISION_MANAGER" ? 2 : 0,
+    );
+    expect(authority.every((row) => !row.disabled)).toBe(true);
+    if (role === "LOCATION_MANAGER") {
+      expect(authority[0]!.getAttribute("aria-label")).toContain("Toată locația");
+      expect(
+        page.container.querySelector(
+          '.admin-access-pairs input[aria-label^="Autoritate:"][aria-label$="Bucătărie"]',
+        ),
+      ).toBeNull();
+    } else {
+      expect(
+        authority.every((row) => !row.getAttribute("aria-label")!.includes("Toată locația")),
+      ).toBe(true);
+    }
+    if (!authority.length)
+      expect(
+        [...page.container.querySelectorAll("legend")].map((row) => row.textContent),
+      ).not.toContain("Autoritate managerială");
+    expect(mutations(api)).toHaveLength(0);
+  });
+  it("keeps persisted incompatible inactive history visible without offering new wide authority", async () => {
+    const source = state();
+    source.roles.push("DEPARTMENT_MANAGER");
+    source.accessConfiguration.managementScopes.push({
+      ...source.accessConfiguration.managementScopes[0]!,
+      id: "inactive-wide-history",
+      divisionId: null,
+      active: false,
+    });
+    const expected = activeAccess(source);
+    await open();
+    const history = choice(page.container, "Autoritate: Locație nouă din catalog — Toată locația");
+    expect(history.checked).toBe(false);
+    expect(history.disabled).toBe(true);
+    expect(history.closest("label")?.textContent).toContain("Configurație existentă");
+    expect(history.closest("label")?.textContent).toContain("Istoric inactiv");
+    await clickChoice(page.container, "Locație: Restaurant Nava");
+    expect(
+      page.container.querySelector(
+        'input[aria-label="Autoritate: Restaurant Nava — Toată locația"]',
+      ),
+    ).toBeNull();
+    expect(history.isConnected).toBe(true);
+    expect(mutations(api)).toHaveLength(0);
+    await fill(page.container, "admin-user-display-name", "Profil cu istoric");
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(1);
+    expect(mutations(api)[0]!.body!.accessConfiguration).toEqual(expected);
+  });
+  it("keeps stored and local authority visible when a role is removed and restored", async () => {
+    await open();
+    await dispatchClick(button(page.container, "Setări avansate de acces"));
+    await clickChoice(page.container, "Autoritate: Locație nouă din catalog — Bucătărie");
+    await clickChoice(page.container, "Manager divizie");
+    for (const division of ["Contabilitate / Financiar", "Bucătărie"])
+      expect(
+        choice(page.container, `Autoritate: Locație nouă din catalog — ${division}`).checked,
+      ).toBe(true);
+    expect(button(page.container, "Salvează modificările").disabled).toBe(true);
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(0);
+    await clickChoice(page.container, "Manager divizie");
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(1);
+    expect(mutations(api)[0]!.body!.accessConfiguration).toEqual({
+      memberships: [],
+      managementScopes: api.catalog.divisions.slice(0, 2).map((division) => ({
+        locationId: api.catalog.locations[0]!.id,
+        divisionId: division.id,
+      })),
+    });
+  });
   it("loads all fields from one coherent snapshot, not the list or relationship GETs", async () => {
     api.users = [{ ...state(), displayName: "Stale list name", roles: ["STAFF"] }];
     await open();
@@ -214,7 +324,13 @@ describe("Admin Users coherent aggregate edits and historical authority", () => 
       expect(page.container.textContent).toContain(
         "Acest utilizator are o configurație de acces personalizată",
       );
-      expect(button(page.container, "Folosește formularul simplu").disabled).toBe(true);
+      expect(
+        [...page.container.querySelectorAll("button")].some(
+          (row) => row.textContent?.trim() === "Folosește formularul simplu",
+        ),
+      ).toBe(false);
+      expect(page.container.textContent).toContain("se editează în Setări avansate.");
+      expect(page.container.textContent).not.toContain("Rezumat înainte de salvare");
       await fill(page.container, "admin-user-display-name", "Doar profil");
       await submit(page.container);
       expect(mutations(api)[0]!.body).toMatchObject({

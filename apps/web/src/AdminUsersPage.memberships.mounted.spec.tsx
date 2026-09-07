@@ -80,6 +80,20 @@ describe("Admin Users single-save creation and work access", () => {
     async ({ type, count, assign }) => {
       await createForm();
       await configure(type, count, assign);
+      expect(page.container.textContent).not.toContain("Rezumat înainte de salvare");
+      expect(page.container.querySelector('[aria-label="Rezumat acces"]')).toBeNull();
+      expect(page.container.querySelectorAll(".admin-access-pair")).toHaveLength(0);
+      expect(
+        [...page.container.querySelectorAll("legend")].map((row) => row.textContent),
+      ).not.toContain("Autoritate managerială");
+      expect(page.container.querySelector('input[aria-label^="Autoritate:"]')).toBeNull();
+      expect(page.container.textContent).not.toContain("Toată locația");
+      if (type === "LOCATION_MANAGER" || type === "DIVISION_MANAGER")
+        expect(page.container.textContent).toContain("Locații administrate");
+      if (type === "LOCATION_MANAGER")
+        expect(page.container.textContent).not.toContain("Divizia administrată");
+      if (type === "DIVISION_MANAGER")
+        expect(page.container.textContent).toContain("Divizia administrată");
       expect(mutations(api)).toHaveLength(0);
       await submit(page.container);
       const writes = mutations(api);
@@ -131,9 +145,7 @@ describe("Admin Users single-save creation and work access", () => {
       false,
     );
     expect(choice(page.container, "Contabilitate").checked).toBe(false);
-    expect(page.container.querySelector('[aria-label="Rezumat acces"]')?.textContent).toContain(
-      "Poate primi taskuri în această divizie: Nu",
-    );
+    expect(page.container.querySelector('[aria-label="Rezumat acces"]')).toBeNull();
     await submit(page.container);
     expect(mutations(api)[0]!.body!.roles).toEqual(["DIVISION_MANAGER"]);
   });
@@ -299,9 +311,10 @@ describe("Admin Users single-save creation and work access", () => {
     expect(
       button(page.container, "Creează utilizatorul").closest(".admin-save-bar"),
     ).not.toBeNull();
-    expect(page.container.querySelector('[aria-label="Rezumat acces"]')?.textContent).toContain(
-      "3 locații",
+    expect(page.container.querySelectorAll('input[aria-label^="Locație:"]:checked')).toHaveLength(
+      3,
     );
+    expect(button(page.container, "Creează utilizatorul").disabled).toBe(false);
     await submit(page.container);
     expect(mutations(api)).toHaveLength(1);
   });

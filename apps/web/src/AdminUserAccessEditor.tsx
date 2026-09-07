@@ -46,12 +46,19 @@ export function AdminUserAccessEditor({
     ]),
   ];
   const setRoles = (role: RoleCode) => onChange({ ...draft, roles: toggle(draft.roles, role) });
-  function relationshipChoices(collection: AccessCollection): React.JSX.Element {
+  function relationshipChoices(collection: AccessCollection): React.JSX.Element | null {
     const stored = snapshot?.accessConfiguration[collection] ?? [];
     const options = new Map<string, AccessPair>();
+    const offerNew = (pair: AccessPair) => {
+      if (
+        collection === "memberships" ||
+        !pairSelectionProblem(pair, collection, draft, catalog, active, snapshot)
+      )
+        options.set(pairKey(pair), pair);
+    };
     for (const mapping of catalog.mappings) {
       if (draft.locationIds.includes(mapping.locationId) && pairContextActive(mapping, catalog))
-        options.set(pairKey(mapping), {
+        offerNew({
           locationId: mapping.locationId,
           divisionId: mapping.divisionId,
         });
@@ -59,11 +66,13 @@ export function AdminUserAccessEditor({
     if (collection === "managementScopes") {
       for (const locationId of draft.locationIds) {
         const pair = { locationId, divisionId: null };
-        if (pairContextActive(pair, catalog)) options.set(pairKey(pair), pair);
+        if (pairContextActive(pair, catalog)) offerNew(pair);
       }
     }
+    // Filtering new choices must never hide stored history or remove local selections.
     for (const row of [...stored, ...desired[collection]])
       options.set(pairKey(row), { locationId: row.locationId, divisionId: row.divisionId });
+    if (collection === "managementScopes" && !options.size) return null;
     const title =
       collection === "memberships"
         ? "Atribuiri de lucru — poate primi taskuri"
@@ -112,6 +121,7 @@ export function AdminUserAccessEditor({
                       {locationLabel(pair.locationId, catalog)} —{" "}
                       {divisionLabel(pair.divisionId, catalog)}
                     </strong>
+                    {original ? <small>Configurație existentă</small> : null}
                     <small>
                       {original?.active && contextInactive
                         ? "Acces istoric activ, fără efect în contextul inactiv"
@@ -157,8 +167,9 @@ export function AdminUserAccessEditor({
           <>
             <h3>Setări avansate de acces</h3>
             <p className="fieldset-help">
-              Acest utilizator are o configurație de acces personalizată. Atribuirile de lucru și
-              autoritatea managerială se configurează separat.
+              {simple
+                ? "Atribuirile de lucru și autoritatea managerială se configurează separat."
+                : "Acest utilizator are o configurație de acces personalizată și se editează în Setări avansate."}
             </p>
             <div className="choice-grid">
               {(Object.entries(accessRoleLabels) as [RoleCode, string][])
@@ -176,22 +187,20 @@ export function AdminUserAccessEditor({
             </div>
           </>
         )}
-        <button
-          type="button"
-          className="secondary compact access-mode-button"
-          disabled={draft.mode === "advanced" && !simple}
-          onClick={() =>
-            onChange(
-              draft.mode === "simple" ? { ...draft, mode: "advanced", advanced: desired } : simple!,
-            )
-          }
-        >
-          {draft.mode === "simple" ? "Setări avansate de acces" : "Folosește formularul simplu"}
-        </button>
-        {draft.mode === "advanced" && !simple ? (
-          <p className="fieldset-help">
-            Configurația nu poate fi reprezentată fără pierderi în formularul simplu.
-          </p>
+        {draft.mode === "simple" || simple ? (
+          <button
+            type="button"
+            className="secondary compact access-mode-button"
+            onClick={() =>
+              onChange(
+                draft.mode === "simple"
+                  ? { ...draft, mode: "advanced", advanced: desired }
+                  : simple!,
+              )
+            }
+          >
+            {draft.mode === "simple" ? "Setări avansate de acces" : "Folosește formularul simplu"}
+          </button>
         ) : null}
       </fieldset>
       <fieldset className="access-fieldset">
@@ -332,30 +341,6 @@ export function AdminUserAccessEditor({
           </p>
         </details>
       ) : null}
-      <section className="admin-access-summary" aria-label="Rezumat acces">
-        <h3>Rezumat înainte de salvare</h3>
-        <p>
-          {draft.mode === "simple"
-            ? accessTypes[draft.type]
-            : draft.roles.map((role) => accessRoleLabels[role]).join(" · ")}
-        </p>
-        <p>
-          {draft.locationIds.length} locații:{" "}
-          {draft.locationIds.map((id) => locationLabel(id, catalog)).join(" · ") || "Neselectate"}
-        </p>
-        {draft.mode === "simple" && draft.divisionIds.length ? (
-          <p>{draft.divisionIds.map((id) => divisionLabel(id, catalog)).join(" · ")}</p>
-        ) : null}
-        {draft.mode === "simple" && draft.type === "DIVISION_MANAGER" ? (
-          <p>Poate primi taskuri în această divizie: {draft.assign ? "Da" : "Nu"}</p>
-        ) : (
-          <p>{desired.memberships.length} atribuiri de lucru</p>
-        )}
-        <p>{desired.managementScopes.length} arii de autoritate managerială configurate</p>
-        {!active ? (
-          <p>Cont inactiv: accesul păstrat nu acordă drepturi operaționale până la reactivare.</p>
-        ) : null}
-      </section>
     </>
   );
 }

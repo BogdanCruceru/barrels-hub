@@ -1322,15 +1322,6 @@ textarea:focus {
 .access-mode-button {
   margin-top: 14px;
 }
-.admin-access-summary {
-  padding: 16px;
-  border-radius: 16px;
-  background: #f4f0e8;
-  overflow-wrap: anywhere;
-}
-.admin-access-summary h3 {
-  margin-top: 0;
-}
 .admin-save-bar {
   display: flex;
   flex-wrap: wrap;
