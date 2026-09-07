@@ -236,6 +236,25 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(apiMocks.createRequest).not.toHaveBeenCalled();
   });
 
+  it("displays a custom catalog name while submitting its original division ID", async () => {
+    const name = "Divizie nouă / Custom";
+    apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
+      { code: "INTERNAL_CUSTOM", divisionId: divisionA, name },
+    ]);
+    const { container } = await mountPage();
+    const select = labelSelect(container, "Divizie responsabilă");
+    expect(Array.from(select.options).slice(1).map((option) => [option.value, option.textContent]))
+      .toEqual([[divisionA, name]]);
+    await changeValue(select, divisionA);
+    await changeValue(labelSelect(container, "Executant"), assigneeId);
+    await fillDetails(container);
+    await submitForm(container);
+    expect(apiMocks.createRequest).toHaveBeenCalledWith("test-token", expect.objectContaining({
+      responsibleDivisionId: divisionA,
+      assigneeId,
+    }), expect.any(String));
+  });
+
   it("clears Division and Assignee synchronously on Location change without fetching an old pair", async () => {
     const mounted = await mountPage();
     const container = mounted.container;
@@ -459,7 +478,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       const mounted = await mountPage();
 
       expect(apiMocks.listAssignmentDivisionOptions).toHaveBeenCalledWith("test-token", locationA);
-      expect(mounted.container.textContent).toContain("TECHNICAL — Întreținere / Tehnic");
+      expect(mounted.container.textContent).toContain("Întreținere / Tehnic");
       expect(mounted.container.textContent).toContain("Selectează divizia responsabilă.");
       await changeValue(labelSelect(mounted.container, "Divizie responsabilă"), divisionA);
       await changeValue(labelSelect(mounted.container, "Executant"), assigneeId);
@@ -518,7 +537,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     await changeValue(labelSelect(mounted.container, "Locația"), locationB);
     second.resolve([{ code: "FOOD", divisionId: divisionB, name: "Bucătărie / Food" }]);
     await flushReact();
-    expect(mounted.container.textContent).toContain("FOOD — Bucătărie / Food");
+    expect(mounted.container.textContent).toContain("Bucătărie / Food");
 
     first.resolve([{ code: "TECHNICAL", divisionId: divisionA, name: "Old Location" }]);
     await flushReact();

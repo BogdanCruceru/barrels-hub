@@ -692,7 +692,7 @@ function AssignmentActions({
           <option value="">Alege divizia</option>
           {divisionOptions.map((division) => (
             <option key={division.divisionId} value={division.divisionId}>
-              {division.code} — {division.name}
+              {division.name}
             </option>
           ))}
         </select>

@@ -197,6 +197,57 @@ function deferred<T>() {
 }
 
 describe("Task approvals UI", () => {
+  it("retains the same focused decision input across characters 1–4 and submit enablement", async () => {
+    await render();
+    await openCreate();
+    await fill("Ce trebuie aprobat", "");
+    const input = control<HTMLInputElement>("Ce trebuie aprobat");
+    input.focus();
+    for (const value of ["a", "ab", "abc", "abcd"]) {
+      await fill("Ce trebuie aprobat", value);
+      expect(button("Trimite aprobarea").disabled).toBe(value.length < 3);
+      expect(control("Ce trebuie aprobat")).toBe(input);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe(value);
+    }
+  });
+
+  it("uses custom catalog names for both division selectors while submitting their IDs", async () => {
+    const custom = { divisionId: "custom-division", code: "INTERNAL_CUSTOM", name: "Divizie nouă / Custom" };
+    api.getTaskApprovalOptions.mockResolvedValue([custom]);
+    await render();
+    await openCreate();
+    await fill("Cine aprobă", "DIVISION");
+    for (const label of ["Divizia care aprobă", "După aprobare necesită acțiune"]) {
+      const select = control<HTMLSelectElement>(label);
+      expect(Array.from(select.options).slice(1).map((option) => [option.value, option.textContent]))
+        .toEqual([[custom.divisionId, custom.name]]);
+      await fill(label, custom.divisionId);
+    }
+    expect(mounted.container.textContent).not.toContain(custom.code);
+    await submit();
+    expect(api.createTaskApproval).toHaveBeenCalledWith("test", task.id, expect.objectContaining({
+      approvalAuthorityType: "DIVISION",
+      approvalDivisionId: custom.divisionId,
+      fulfillmentDivisionId: custom.divisionId,
+    }), expect.any(String));
+  });
+
+  it("uses catalog names in historical division summaries and inherited revision routing", async () => {
+    const historical = { id: "historical-division", code: "INTERNAL_HISTORY", name: "Divizie istorică" };
+    api.listTaskApprovals.mockResolvedValue([{
+      ...approval, status: "REJECTED", approvalAuthorityType: "DIVISION",
+      approvalDivision: historical, fulfillmentDivision: historical,
+    }]);
+    await render();
+    expect(mounted.container.textContent).toContain(`Divizie: ${historical.name}`);
+    expect(mounted.container.textContent).toContain(`Acțiune după aprobare: ${historical.name}`);
+    await dispatchClick(button("Revizuiește solicitarea"));
+    expect(mounted.container.querySelector("form")?.textContent)
+      .toContain(`Rutare moștenită, nemodificabilă: ${historical.name}`);
+    expect(mounted.container.textContent).not.toContain(historical.code);
+  });
+
   it("starts compact with collapsed details and no create/decision/date controls", async () => {
     api.listTaskApprovals.mockResolvedValue([{ ...approval, fulfillmentDivision: division }]);
     await render();
@@ -206,7 +257,7 @@ describe("Task approvals UI", () => {
       "În așteptare",
     );
     expect(mounted.container.textContent).toContain("1 în așteptare · 1 blocante");
-    expect(mounted.container.textContent).toContain("Acțiune după aprobare: FOOD");
+    expect(mounted.container.textContent).toContain("Acțiune după aprobare: Bucătărie / Food");
     expect(button("Detalii").getAttribute("aria-expanded")).toBe("false");
     expect(mounted.container.textContent).not.toContain("Ce trebuie aprobat: Decision");
     expect(api.listAssignmentEligibleAssignees).not.toHaveBeenCalled();

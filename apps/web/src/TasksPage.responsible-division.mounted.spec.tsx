@@ -261,10 +261,12 @@ describe("TasksPage Responsible Division classification", () => {
     const mounted = await mountTasks(executive, [currentTask]);
     const card = await openTask(mounted);
     const form = card.querySelector<HTMLElement>(".task-reassignment-actions")!;
-    expect(card.querySelector(".task-context")?.textContent).toContain("FOOD — Bucătărie / Food");
+    expect(card.querySelector(".task-context")?.textContent).toContain("Bucătărie / Food");
+    expect(card.querySelector(".task-context")?.textContent).not.toContain("FOOD");
     expect(form.textContent).toContain("Se încarcă executanții eligibili");
     await classifyBar(card);
-    expect(card.querySelector(".task-context")?.textContent).toContain("BAR — Bar & Beverages");
+    expect(card.querySelector(".task-context")?.textContent).toContain("Bar & Beverages");
+    expect(card.querySelector(".task-context")?.textContent).not.toContain("BAR");
     expect(card.querySelector(".task-reassignment-actions")).toBe(form);
     expect(apiMocks.listAssignmentEligibleAssignees.mock.calls).toEqual([
       ["test-token", locationId, foodId], ["test-token", locationId, barId],
@@ -364,10 +366,11 @@ describe("TasksPage Responsible Division classification", () => {
     const mounted = await mountTasks();
     const panel = divisionPanel(await openTask(mounted));
 
-    expect(panel.textContent).toContain("OLD — Divizie istorică · Inactivă");
+    expect(panel.textContent).toContain("Divizie istorică · Inactivă");
+    expect(panel.textContent).not.toContain("OLD");
     await dispatchClick(exactButton(panel, "Schimbă divizia"));
     const labels = Array.from(panel.querySelectorAll("option"), (option) => option.textContent);
-    expect(labels).toEqual(["Alege divizia", "FOOD — Bucătărie / Food"]);
+    expect(labels).toEqual(["Alege divizia", "Bucătărie / Food"]);
     expect(panel.textContent).not.toContain("Neatribuită");
   });
 
@@ -413,9 +416,9 @@ describe("TasksPage Responsible Division classification", () => {
       responsibleDivisionId: foodId,
     });
     expect(apiMocks.getTaskResponsibleDivisionOptions).toHaveBeenCalledTimes(2);
-    expect(divisionPanel(card).textContent).toContain("FOOD — Bucătărie / Food");
+    expect(divisionPanel(card).textContent).toContain("Bucătărie / Food");
     expect(card.querySelector(".task-status")?.textContent).toBe("Așteaptă preluarea");
-    expect(card.querySelector(".task-context")?.textContent).toContain("FOOD — Bucătărie / Food");
+    expect(card.querySelector(".task-context")?.textContent).toContain("Bucătărie / Food");
     expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenCalledExactlyOnceWith(
       "test-token", locationId, foodId,
     );
@@ -464,7 +467,7 @@ describe("TasksPage Responsible Division classification", () => {
     await flushReact();
 
     expect(apiMocks.setTaskResponsibleDivision).toHaveBeenCalledTimes(1);
-    expect(divisionPanel(card).textContent).toContain("BAR — Bar & Beverages");
+    expect(divisionPanel(card).textContent).toContain("Bar & Beverages");
     expect(panel.textContent).not.toContain("Șterge");
     expect(panel.textContent).not.toContain("Elimină");
     expect(card.querySelector(".task-status")?.textContent).toBe("Așteaptă preluarea");
@@ -506,7 +509,7 @@ describe("TasksPage Responsible Division classification", () => {
 
     expect(card.querySelector(".task-status")?.textContent).toBe(label);
     expect(card.textContent).not.toContain("Începe lucrul");
-    expect(divisionPanel(card).textContent).toContain("FOOD — Bucătărie / Food");
+    expect(divisionPanel(card).textContent).toContain("Bucătărie / Food");
   });
 
   it("keeps Task B isolated when Task A options resolve last", async () => {
@@ -533,7 +536,7 @@ describe("TasksPage Responsible Division classification", () => {
     );
     await flushReact();
     expect(divisionPanel(taskCard(mounted.container, secondTaskId)).textContent).toContain(
-      "B — Divizia B",
+      "Divizia B",
     );
 
     first.resolve(
@@ -550,7 +553,8 @@ describe("TasksPage Responsible Division classification", () => {
 
     const visibleSecond = taskCard(mounted.container, secondTaskId);
     expect(visibleSecond.classList.contains("focused-task")).toBe(true);
-    expect(divisionPanel(visibleSecond).textContent).toContain("B — Divizia B");
+    expect(divisionPanel(visibleSecond).textContent).toContain("Divizia B");
+    expect(divisionPanel(visibleSecond).textContent).not.toContain("B —");
     expect(divisionPanel(visibleSecond).textContent).not.toContain("Divizia A");
   });
 });

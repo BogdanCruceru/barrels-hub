@@ -182,12 +182,11 @@ function ApprovalPanel({ task, token, principal }: Props) {
             Autoritate:{" "}
             {approval.approvalAuthorityType === "EXECUTIVE"
               ? "Executive"
-              : `Divizie: ${approval.approvalDivision?.code} — ${approval.approvalDivision?.name}`}
+              : `Divizie: ${approval.approvalDivision?.name}`}
           </p>
           {approval.fulfillmentDivision && (
             <p>
-              Acțiune după aprobare: {approval.fulfillmentDivision.code} —{" "}
-              {approval.fulfillmentDivision.name}
+              Acțiune după aprobare: {approval.fulfillmentDivision.name}
             </p>
           )}
           <p className="approval-progress">
@@ -344,8 +343,8 @@ function RevisionForm({ approval, token, onSaved, onCancel, onPendingChange }: {
     finally { if (alive.current) { submitting.current = false; setPending(false); onPendingChange(false); } }
   }}>
     <p>Rutare moștenită, nemodificabilă: {approval.approvalAuthorityType === "EXECUTIVE" ? "Executive" :
-      `${approval.approvalDivision?.code} — ${approval.approvalDivision?.name}`}.
-      {" "}Acțiune: {approval.fulfillmentDivision ? `${approval.fulfillmentDivision.code} — ${approval.fulfillmentDivision.name}` : "Fără acțiune ulterioară"}.
+      approval.approvalDivision?.name}.
+      {" "}Acțiune: {approval.fulfillmentDivision ? approval.fulfillmentDivision.name : "Fără acțiune ulterioară"}.
       {" "}{approval.blocksCompletion ? "Necesară pentru finalizare" : "Opțională"}.
     </p>
     <fieldset className="approval-form-grid" disabled={pending}>
@@ -550,7 +549,7 @@ function CreateForm({
               <option value="">Selectează divizia</option>
               {options.map((o) => (
                 <option key={o.divisionId} value={o.divisionId}>
-                  {o.code} — {o.name}
+                  {o.name}
                 </option>
               ))}
             </select>
@@ -562,7 +561,7 @@ function CreateForm({
             <option value="">Fără acțiune ulterioară</option>
             {options.map((o) => (
               <option key={o.divisionId} value={o.divisionId}>
-                {o.code} — {o.name}
+                {o.name}
               </option>
             ))}
           </select>

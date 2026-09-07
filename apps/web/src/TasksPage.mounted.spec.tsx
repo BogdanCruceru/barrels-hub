@@ -15,6 +15,7 @@ import { AuthProvider } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { TasksPage } from "./TasksPage";
 import {
+  advanceTimers,
   dispatchClick,
   dispatchEventInAct,
   enableReactActEnvironment,
@@ -24,6 +25,8 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  listTaskApprovals: vi.fn(),
+  getTaskApprovalOptions: vi.fn(),
   adminCloseTask: vi.fn(),
   decideTaskResumePlan: vi.fn(),
   getAttachmentDownload: vi.fn(),
@@ -46,6 +49,8 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  listTaskApprovals: apiMocks.listTaskApprovals,
+  getTaskApprovalOptions: apiMocks.getTaskApprovalOptions,
   adminCloseTask: apiMocks.adminCloseTask,
   decideTaskResumePlan: apiMocks.decideTaskResumePlan,
   getAttachmentDownload: apiMocks.getAttachmentDownload,
@@ -199,6 +204,8 @@ describe("TasksPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.listTaskApprovals.mockResolvedValue([]);
+    apiMocks.getTaskApprovalOptions.mockResolvedValue([]);
     apiMocks.getTaskResponsibleDivisionOptions.mockImplementation(
       (_token: string, currentTaskId: string) =>
         Promise.resolve({
@@ -249,6 +256,7 @@ describe("TasksPage mounted attachment integration", () => {
     resetAttachmentFeatureAvailabilityForTests();
     restoreActEnvironment?.();
     vi.restoreAllMocks();
+    vi.useRealTimers();
     expect(unexpectedErrors).toEqual([]);
     expect(unexpectedWarnings).toEqual([]);
   });
@@ -328,7 +336,8 @@ describe("TasksPage mounted attachment integration", () => {
         "Locație", "Divizie responsabilă", "Responsabil", "Termen",
       ]);
       expect(context?.textContent).toContain("RN — Restaurant Nava");
-      expect(context?.textContent).toContain("TECHNICAL — Întreținere / Tehnic");
+      expect(context?.textContent).toContain("Întreținere / Tehnic");
+      expect(context?.textContent).not.toContain("TECHNICAL");
       expect(context?.querySelector("button, select")).toBeNull();
       expect(Boolean(card.querySelector(".responsible-division-panel"))).toBe(role === "EXECUTIVE_MANAGER");
       if (role !== "EXECUTIVE_MANAGER") {
@@ -625,9 +634,63 @@ describe("TasksPage mounted attachment integration", () => {
     );
 
     expect(taskCard(mounted.container, secondTask.id).classList.contains("focused-task")).toBe(true);
+    expect(document.activeElement).toBe(taskCard(mounted.container, secondTask.id));
     expect(taskCard(mounted.container, secondTask.id).textContent).toContain(secondTask.description);
     expect(taskCard(mounted.container).classList.contains("focused-task")).toBe(false);
   });
+
+  it("focuses each explicit task selection, including returning to a previously opened task", async () => {
+    const secondTask = { ...task, id: "second-task", code: "BT-TEST-002" };
+    const mounted = await mountTasks(principal, [task, secondTask]);
+    const firstCard = await openMountedTask(mounted);
+    expect(document.activeElement).toBe(firstCard);
+    const secondCard = await openMountedTask(mounted, secondTask.id);
+    expect(document.activeElement).toBe(secondCard);
+    await openMountedTask(mounted);
+    expect(document.activeElement).toBe(firstCard);
+  });
+
+  it.each(["equivalent", "updatedAt", "approval reload"] as const)(
+    "preserves approval draft focus, node and selection during %s refresh",
+    async (refresh) => {
+      vi.useFakeTimers();
+      const mounted = await mountTasks(principal, [task], `/tasks?taskId=${taskId}`);
+      const card = taskCard(mounted.container);
+      await dispatchClick(exactButton(card, "Solicită aprobare"));
+      await flushReact();
+      const field = () => Array.from(card.querySelectorAll("label"))
+        .find((label) => label.textContent?.startsWith("Ce trebuie aprobat"))!
+        .querySelector("input")!;
+      const input = field();
+      input.focus();
+      await changeValue(input, "Draft approval decision");
+      input.setSelectionRange(6, 14);
+      const focusCard = vi.spyOn(card, "focus");
+      const taskReads = apiMocks.listTasks.mock.calls.length;
+      const approvalReads = apiMocks.listTaskApprovals.mock.calls.length;
+
+      if (refresh === "approval reload") {
+        // Dispatch the reload action without a pointer focus change of its own.
+        await dispatchClick(exactButton(card, "Reîncarcă aprobările"));
+      } else {
+        apiMocks.listTasks.mockResolvedValue([{
+          ...task,
+          updatedAt: refresh === "updatedAt" ? "2026-08-24T00:00:00.000Z" : task.updatedAt,
+        }]);
+        await advanceTimers(15_000);
+        expect(apiMocks.listTasks).toHaveBeenCalledTimes(taskReads + 1);
+      }
+      await flushReact();
+      if (refresh !== "equivalent") {
+        expect(apiMocks.listTaskApprovals).toHaveBeenCalledTimes(approvalReads + 1);
+      }
+      expect(field()).toBe(input);
+      expect(document.activeElement).toBe(input);
+      expect(input.value).toBe("Draft approval decision");
+      expect([input.selectionStart, input.selectionEnd]).toEqual([6, 14]);
+      expect(focusCard).not.toHaveBeenCalled();
+    },
+  );
 
   it("prefills the exact awaiting resume plan and hides ordinary reassignment", async () => {
     const manager: AuthPrincipal = {
