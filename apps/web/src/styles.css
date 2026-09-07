@@ -2300,6 +2300,45 @@ textarea:focus {
   min-width: 0;
 }
 .approval-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.approval-decision-form fieldset {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  min-width: 0;
+}
+.approval-decision-form legend { padding: 0; margin-bottom: 12px; }
+.approval-follow-up-options { display: grid; gap: 8px; }
+.approval-form .approval-follow-up-choice { position: relative; cursor: pointer; }
+.approval-form .approval-follow-up-choice input[type="radio"] {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  padding: 0;
+}
+.approval-follow-up-choice span {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 12px 14px;
+  border: 1px solid #cfc8bd;
+  border-radius: 12px;
+  color: #17231d;
+  background: #fffdf8;
+}
+.approval-follow-up-choice input:checked + span {
+  border-color: #244536;
+  background: #e2eee8;
+  color: #244536;
+  box-shadow: inset 0 0 0 1px #244536;
+}
+.approval-follow-up-choice input:focus-visible + span { outline: 3px solid #a05d20; outline-offset: 3px; }
+.approval-follow-up-choice input:disabled + span { opacity: 0.6; cursor: not-allowed; }
+@media (max-width: 360px) {
+  /* Keep these compact workflows fluid even when a desktop scrollbar consumes viewport width. */
+  body:has(.approval-fulfillment-task), body:has(.approval-decision-form) { min-width: 0; }
+}
 .approval-buttons button { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .task-approvals button:disabled { opacity: 0.6; cursor: not-allowed; }
 @media (min-width: 720px) {

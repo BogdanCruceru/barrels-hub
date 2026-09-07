@@ -70,6 +70,21 @@ describe("Phase C memory atomicity and lifecycle", () => {
     expect((await f.audit.list()).map(e => e.action)).toEqual(["task.approval_requested", "task.approval_approved", "task.assigned"]);
     expect(await f.outbox.list()).toHaveLength(0);
   });
+  it("memory fulfillment projection follows the relation through takeover and reassignment", async () => {
+    const f = await decisionFixture(); const approved = await f.decide();
+    const id = approved.fulfillmentTask!.id;
+    expect((await f.repository.findTaskById(id))?.fulfillmentApprovalId).toBe(approved.id);
+    const taken = await f.work.transitionTask(id, { action: "ACKNOWLEDGE" }, f.actor);
+    expect(taken.fulfillmentApprovalId).toBe(approved.id);
+    const reassigned = await f.repository.reassignTask({ taskId: id, actorId: f.executive.userId,
+      assigneeId: f.actor.userId, assigneeName: f.actor.displayName, dueAt: taken.dueAt!,
+      updatedAt: new Date(Date.parse(taken.updatedAt) + 1).toISOString(), expectedTaskUpdatedAt: taken.updatedAt,
+      authorizeTaskWrite: () => undefined, validateEligibility: async () => undefined });
+    expect(reassigned.fulfillmentApprovalId).toBe(approved.id);
+    expect(reassigned.acknowledgedAt).toBeUndefined();
+    await f.repository.saveTask({ ...f.task, fulfillmentApprovalId: approved.id });
+    expect((await f.repository.findTaskById(f.task.id))?.fulfillmentApprovalId).toBeUndefined();
+  });
   it("failed audit batch publishes no decision or child", async () => {
     const f = await decisionFixture();
     const before = { tasks: await f.repository.listTasks(), requests: await f.repository.list(), audit: await f.audit.list() };

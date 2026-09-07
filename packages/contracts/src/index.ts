@@ -947,6 +947,8 @@ export interface AssignmentProposalDto {
 }
 
 export interface TaskDto {
+  /** Response-only identity from the canonical approval fulfillment relation. */
+  readonly fulfillmentApprovalId?: string;
   acknowledgedAt?: string;
   assigneeId: string;
   assigneeName: string;

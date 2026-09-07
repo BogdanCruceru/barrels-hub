@@ -293,6 +293,11 @@ describe("DatabaseService schema v14 responsible division foundation", () => {
       expect(relation.rows).toEqual([
         { payload_contains_relation: false, responsible_division_id: null },
       ]);
+      // The migration assertions above exercise v14 alone. The current repository
+      // additionally projects the v16 fulfillment relation, so finish startup before its read.
+      await internals(database).runSchemaMigrationV15();
+      await internals(database).runSchemaMigrationV16();
+      expect(await taskSnapshot(database, sentinel.taskId)).toEqual(before);
       await expect(
         new WorkRequestsRepository(database).findTaskById(sentinel.taskId),
       ).resolves.toMatchObject({

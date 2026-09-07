@@ -166,12 +166,12 @@ type TaskDisplayMetadata = Pick<
 >;
 type TaskPayload = Omit<
   TaskDto,
-  "blockedReviewAt" | "dueAt" | "responsibleDivisionId" | keyof TaskDisplayMetadata
+  "blockedReviewAt" | "dueAt" | "responsibleDivisionId" | "fulfillmentApprovalId" | keyof TaskDisplayMetadata
 >;
 
 // A scalar LEFT JOIN projection also works in RETURNING and keeps FOR UPDATE
 // locking the Task only. Missing/inactive catalog rows must never hide a Task.
-const taskDisplayProjection = `(SELECT jsonb_build_object(
+const taskDisplayProjection = `fulfillment_approval_id, (SELECT jsonb_build_object(
   'locationCode', location.code, 'locationName', location.name,
   'responsibleDivisionCode', division.code, 'responsibleDivisionName', division.name)
   FROM (VALUES (1)) AS display_root(value)
@@ -180,6 +180,7 @@ const taskDisplayProjection = `(SELECT jsonb_build_object(
 ) AS display_metadata`;
 
 interface TaskRow {
+  fulfillment_approval_id?: string | null;
   assignee_id: string;
   blocked_review_at: Date | string | null;
   due_at: string | null;
@@ -191,8 +192,11 @@ interface TaskRow {
 }
 
 function taskFromRow(row: TaskRow): TaskDto {
+  // Ignore any stale/forged JSON hint: only the relational column owns identity.
+  const { fulfillmentApprovalId: _ignored, ...payload } = row.payload as TaskDto;
   const task = {
-    ...row.payload,
+    ...payload,
+    ...(row.fulfillment_approval_id ? { fulfillmentApprovalId: row.fulfillment_approval_id } : {}),
     assigneeId: row.assignee_id ?? row.payload.assigneeId,
     locationId: row.location_id ?? row.payload.locationId,
     locationCode: row.display_metadata?.locationCode ?? null,
@@ -212,6 +216,7 @@ function taskFromRow(row: TaskRow): TaskDto {
 
 function taskPayload(task: TaskDto): TaskPayload {
   const {
+    fulfillmentApprovalId: _fulfillmentApprovalId,
     blockedReviewAt: _blockedReviewAt,
     dueAt: _dueAt,
     responsibleDivisionId: _responsibleDivisionId,
@@ -803,7 +808,13 @@ export class WorkRequestsRepository {
       return result.rows[0] ? taskFromRow(result.rows[0]) : undefined;
     }
     const task = this.tasks.get(id);
-    return task ? structuredClone(task) : undefined;
+    return task ? this.memoryTaskProjection(task) : undefined;
+  }
+
+  private memoryTaskProjection(task: TaskDto): TaskDto {
+    const { fulfillmentApprovalId: _ignored, ...payload } = task;
+    const approval = [...this.linkedApprovals.values()].find(a => a.fulfillmentTask?.id === task.id);
+    return structuredClone({ ...payload, ...(approval ? { fulfillmentApprovalId: approval.id } : {}) });
   }
 
   async withTaskForUpdate<Result>(
@@ -832,7 +843,7 @@ export class WorkRequestsRepository {
 
     const snapshot = this.tasks.get(taskId);
     try {
-      return await work(snapshot ? structuredClone(snapshot) : undefined, undefined);
+      return await work(snapshot ? this.memoryTaskProjection(snapshot) : undefined, undefined);
     } catch (error) {
       // Commit-once callbacks opt out: they publish only after all checks, so
       // restoring an old snapshot could overwrite a concurrent CAS winner.
@@ -882,7 +893,7 @@ export class WorkRequestsRepository {
       );
       return result.rows.map(taskFromRow);
     }
-    return [...this.tasks.values()].map((task) => structuredClone(task));
+    return [...this.tasks.values()].map((task) => this.memoryTaskProjection(task));
   }
 
   async saveTask(task: TaskDto, transaction?: DatabaseTransaction): Promise<TaskDto> {
@@ -910,7 +921,7 @@ export class WorkRequestsRepository {
       return result.rows[0] ? taskFromRow(result.rows[0]) : task;
     }
     this.tasks.set(task.id, structuredClone(task));
-    return structuredClone(task);
+    return this.memoryTaskProjection(task);
   }
 
   // Lifecycle callers supply the source snapshot; the unguarded form remains
@@ -960,7 +971,7 @@ export class WorkRequestsRepository {
       }
     }
     this.tasks.set(task.id, structuredClone(task));
-    return structuredClone(task);
+    return this.memoryTaskProjection(task);
   }
 
   async blockTask(input: BlockTaskPersistenceInput): Promise<TaskMutationPersistenceResult> {
@@ -1034,6 +1045,7 @@ export class WorkRequestsRepository {
         if (
           !current ||
           current.assigneeId !== input.actorId ||
+          (Boolean(current.fulfillmentApprovalId) && !current.acknowledgedAt) ||
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||
           !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"].includes(current.status)
         ) {
@@ -1108,6 +1120,7 @@ export class WorkRequestsRepository {
       !current ||
       !request ||
       current.assigneeId !== input.actorId ||
+      (Boolean(this.memoryTaskProjection(current).fulfillmentApprovalId) && !current.acknowledgedAt) ||
       current.updatedAt !== input.expectedTaskUpdatedAt ||
       !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"].includes(current.status)
     ) {
@@ -2009,7 +2022,7 @@ export class WorkRequestsRepository {
           input.updatedAt,
         );
         this.tasks.set(reassigned.id, structuredClone(reassigned));
-        return { task: structuredClone(reassigned) };
+        return { task: this.memoryTaskProjection(reassigned) };
       } catch (error) {
         return { error };
       }
