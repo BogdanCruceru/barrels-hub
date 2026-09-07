@@ -18,6 +18,7 @@ import type {
   AdminUpdateLocationInput,
   AdminUpdateUserInput,
   AdminUserDto,
+  AdminUserAccessStateDto,
   AdminUserManagementScopeDto,
   AdminUserMembershipDto,
   AssignmentDecisionInput,
@@ -231,6 +232,13 @@ export function getMe(token: string): Promise<AuthPrincipal> {
 
 export function listAdminUsers(token: string): Promise<AdminUserDto[]> {
   return request<AdminUserDto[]>("/admin/users", authorized(token));
+}
+
+export function getAdminUserAccessState(
+  token: string,
+  userId: string,
+): Promise<AdminUserAccessStateDto> {
+  return request<AdminUserAccessStateDto>(`/admin/users/${userId}/access-state`, authorized(token));
 }
 
 export function createAdminUser(token: string, input: AdminCreateUserInput): Promise<AdminUserDto> {

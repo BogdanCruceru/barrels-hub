@@ -1286,6 +1286,72 @@ textarea:focus {
 .admin-user-form .section-heading h2 {
   margin: 4px 0 0;
 }
+.admin-editor-fields {
+  display: grid;
+  gap: 20px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.admin-access-pairs {
+  display: grid;
+  gap: 10px;
+}
+.admin-access-pair {
+  min-height: 48px;
+  align-items: flex-start;
+}
+.admin-access-pair > span {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.admin-access-pair small,
+.admin-save-bar small,
+.admin-user-form .choice small {
+  display: block;
+  color: #657069;
+  font-size: 0.8rem;
+}
+.access-history {
+  border: 1px dashed #aaa092;
+  background: #f5f2ed;
+}
+.access-mode-button {
+  margin-top: 14px;
+}
+.admin-access-summary {
+  padding: 16px;
+  border-radius: 16px;
+  background: #f4f0e8;
+  overflow-wrap: anywhere;
+}
+.admin-access-summary h3 {
+  margin-top: 0;
+}
+.admin-save-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.admin-user-form .choice {
+  min-height: 44px;
+}
+.admin-user-form .section-heading {
+  flex-wrap: wrap;
+}
+@media (max-width: 719px) {
+  .admin-user-form {
+    padding: 14px;
+  }
+  .admin-save-bar > button {
+    width: 100%;
+    min-height: 48px;
+  }
+}
 .admin-fields {
   display: grid;
   gap: 14px;

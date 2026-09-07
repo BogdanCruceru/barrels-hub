@@ -1,60 +1,33 @@
 import {
-  type AdminCreateUserInput,
-  type AdminDivisionDto,
-  type AdminLocationDto,
-  type AdminUpdateUserInput,
   type AdminUserDto,
-  type AdminUserMembershipDto,
-  type LocationDivisionDto,
+  type AdminUserAccessStateDto,
   type RoleCode,
-  usernameSchema,
+  adminCreateUserSchema,
+  adminUpdateUserSchema,
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
   ApiError,
-  activateAdminUserMembership,
   createAdminUser,
-  createAdminUserMembership,
-  deactivateAdminUserMembership,
-  type LocationDto,
+  getAdminUserAccessState,
   listAdminDivisions,
   listAdminLocationDivisions,
   listAdminLocations,
-  listAdminUserMemberships,
   listAdminUsers,
-  listLocations,
   updateAdminUser,
 } from "./api";
-import { AdminUserManagementScopes } from "./AdminUserManagementScopes";
 import { useAuth } from "./auth";
-
-const roleLabels: Record<RoleCode, string> = {
-  ACCOUNTING: "Contabilitate",
-  CASHIER: "Casier",
-  DEPARTMENT_MANAGER: "Department Manager",
-  DIVISION_MANAGER: "Division Manager",
-  EXECUTIVE_MANAGER: "Executive Manager",
-  EXTERNAL_PARTNER: "Partener extern",
-  LOCATION_MANAGER: "Location Manager",
-  MARKETING: "Marketing",
-  STAFF: "Staff",
-  TECHNICAL: "Tehnic",
-  WAREHOUSE_STAFF: "Depozit",
-};
-
-const roleCodes: readonly RoleCode[] = [
-  "EXECUTIVE_MANAGER",
-  "DIVISION_MANAGER",
-  "LOCATION_MANAGER",
-  "DEPARTMENT_MANAGER",
-  "STAFF",
-  "CASHIER",
-  "WAREHOUSE_STAFF",
-  "ACCOUNTING",
-  "TECHNICAL",
-  "MARKETING",
-  "EXTERNAL_PARTNER",
-];
+import { AdminUserAccessEditor } from "./AdminUserAccessEditor";
+import {
+  type AccessCatalog,
+  type AccessDraft,
+  accessDraftFromSnapshot,
+  accessDraftProblem,
+  accessRoleLabels,
+  desiredAccess,
+  newAccessDraft,
+  removalConfirmation,
+} from "./admin-user-access-model";
 
 export interface UserFormState {
   active: boolean;
@@ -65,8 +38,7 @@ export interface UserFormState {
   roles: RoleCode[];
   secret: string;
 }
-
-const emptyForm: UserFormState = {
+const emptyForm = (): UserFormState => ({
   active: true,
   displayName: "",
   email: "",
@@ -74,8 +46,7 @@ const emptyForm: UserFormState = {
   locationIds: [],
   roles: ["STAFF"],
   secret: "",
-};
-
+});
 export function formFromUser(user: AdminUserDto): UserFormState {
   return {
     active: user.active,
@@ -87,826 +58,457 @@ export function formFromUser(user: AdminUserDto): UserFormState {
     secret: "",
   };
 }
-
-function optional(value: string): string | undefined {
-  return value.trim() || undefined;
-}
-
-export interface AdminUserRow {
-  editing: boolean;
-  user: AdminUserDto;
-}
-
-export interface AdminUserCardPresentation {
-  actions: readonly ["EDIT_ACCESS"];
-  displayName: string;
-  roleText: string;
-}
-
 export const adminUserFieldCopy = {
   emailHelp: "Nu este folosită pentru autentificare.",
   pinHelp: "Lasă gol pentru a păstra PIN-ul actual.",
   usernameLabel: "Nume utilizator",
 } as const;
-
-export const membershipSectionCopy = {
-  currentLocationsHelp: "Aceste locații sunt folosite în prezent de permisiunile aplicației.",
-  helper:
-    "Locația și divizia descriu unde lucrează utilizatorul. Aceste apartenențe nu modifică încă permisiunile sale în aplicație.",
-  rolesHelp: "Rolurile stabilesc ce tipuri de acțiuni poate efectua utilizatorul.",
-} as const;
-
-const staleMembershipCodes = new Set([
-  "division_not_found",
-  "location_not_found",
-  "membership_already_active",
-  "membership_already_inactive",
-  "membership_inactive_exists",
-  "membership_mapping_unavailable",
-  "membership_parent_inactive",
-  "membership_user_inactive",
-  "user_membership_not_found",
-  "user_not_found",
-]);
-
-export interface MembershipDivisionOption {
-  available: boolean;
-  division: AdminDivisionDto;
-  mapping?: LocationDivisionDto;
-  membership?: AdminUserMembershipDto;
-  unavailableReasons: string[];
-}
-
-export interface MembershipLocationGroup {
-  divisions: MembershipDivisionOption[];
-  location: AdminLocationDto;
-}
-
-export interface MembershipReconciliation {
-  accessLocationCount: number;
-  configuredLocationCount: number;
-  matches: boolean;
-}
-
-function membershipPairKey(locationId: string, divisionId: string): string {
-  return `${locationId}:${divisionId}`;
-}
-
-function locationCountLabel(count: number): string {
-  return count === 1 ? "locație" : "locații";
-}
-
-export function buildMembershipLocationGroups(
-  user: AdminUserDto,
-  memberships: AdminUserMembershipDto[],
-  locations: AdminLocationDto[],
-  divisions: AdminDivisionDto[],
-  mappings: LocationDivisionDto[],
-): MembershipLocationGroup[] {
-  const locationById = new Map(locations.map((location) => [location.id, location]));
-  const divisionById = new Map(divisions.map((division) => [division.id, division]));
-  const mappingByPair = new Map(
-    mappings.map((mapping) => [membershipPairKey(mapping.locationId, mapping.divisionId), mapping]),
-  );
-  const membershipByPair = new Map(
-    memberships.map((membership) => [
-      membershipPairKey(membership.locationId, membership.divisionId),
-      membership,
-    ]),
-  );
-  const visiblePairs = new Map<string, { divisionId: string; locationId: string }>();
-
-  for (const mapping of mappings) {
-    if (!mapping.active) continue;
-    visiblePairs.set(membershipPairKey(mapping.locationId, mapping.divisionId), mapping);
-  }
-  for (const membership of memberships) {
-    visiblePairs.set(membershipPairKey(membership.locationId, membership.divisionId), membership);
-  }
-
-  const groups = new Map<string, MembershipLocationGroup>();
-  for (const [key, pair] of visiblePairs) {
-    const location = locationById.get(pair.locationId);
-    const division = divisionById.get(pair.divisionId);
-    if (!location || !division) continue;
-    const mapping = mappingByPair.get(key);
-    const membership = membershipByPair.get(key);
-    const unavailableReasons = [
-      ...(!user.active ? ["Utilizator inactiv"] : []),
-      ...(!location.active ? ["Locație inactivă"] : []),
-      ...(!division.active ? ["Divizie inactivă"] : []),
-      ...(!mapping?.active ? ["Relație locație–divizie inactivă"] : []),
-    ];
-    const group = groups.get(location.id) ?? { divisions: [], location };
-    group.divisions.push({
-      available: unavailableReasons.length === 0,
-      division,
-      mapping,
-      membership,
-      unavailableReasons,
-    });
-    groups.set(location.id, group);
-  }
-
-  return [...groups.values()]
-    .map((group) => ({
-      ...group,
-      divisions: [...group.divisions].sort(
-        (left, right) =>
-          left.division.code.localeCompare(right.division.code, "ro") ||
-          left.division.name.localeCompare(right.division.name, "ro") ||
-          left.division.id.localeCompare(right.division.id),
-      ),
-    }))
-    .sort(
-      (left, right) =>
-        left.location.code.localeCompare(right.location.code, "ro") ||
-        left.location.name.localeCompare(right.location.name, "ro") ||
-        left.location.id.localeCompare(right.location.id),
-    );
-}
-
-export function buildMembershipReconciliation(
-  user: AdminUserDto,
-  memberships: AdminUserMembershipDto[],
-): MembershipReconciliation {
-  const accessLocations = [...new Set(user.locationIds)].sort();
-  const configuredLocations = [
-    ...new Set(
-      memberships
-        .filter((membership) => membership.active)
-        .map((membership) => membership.locationId),
-    ),
-  ].sort();
-  return {
-    accessLocationCount: accessLocations.length,
-    configuredLocationCount: configuredLocations.length,
-    matches:
-      accessLocations.length === configuredLocations.length &&
-      accessLocations.every((locationId, index) => locationId === configuredLocations[index]),
-  };
-}
-
-export function membershipErrorMessage(error: unknown, refreshed = false): string {
-  const stableCode = error instanceof ApiError ? error.stableCode : undefined;
-  const mapped: Record<string, string> = {
-    division_not_found: "Divizia nu mai este disponibilă.",
-    location_not_found: "Locația nu mai este disponibilă.",
-    membership_already_active: "Apartenența era deja activă.",
-    membership_already_inactive: "Apartenența era deja inactivă.",
-    membership_inactive_exists: "Apartenența există deja, dar este inactivă.",
-    membership_mapping_unavailable:
-      "Relația dintre locație și divizie nu mai este disponibilă.",
-    membership_parent_inactive: "Locația sau divizia este inactivă.",
-    membership_user_inactive:
-      "Utilizatorul este inactiv. Apartenențele nu pot fi create sau reactivate.",
-    user_membership_not_found: "Apartenența nu mai există.",
-    user_not_found: "Utilizatorul nu mai există.",
-  };
-  if (stableCode && mapped[stableCode]) {
-    return `${mapped[stableCode]}${refreshed ? " Datele au fost reîncărcate." : ""}`;
-  }
-  return "Apartenența nu a putut fi actualizată.";
-}
-
-function membershipErrorNeedsRefresh(error: unknown): boolean {
-  return Boolean(
-    error instanceof ApiError && error.stableCode && staleMembershipCodes.has(error.stableCode),
-  );
-}
-
-function upsertMembership(
-  memberships: AdminUserMembershipDto[],
-  saved: AdminUserMembershipDto,
-): AdminUserMembershipDto[] {
-  return memberships.some((membership) => membership.id === saved.id)
-    ? memberships.map((membership) => (membership.id === saved.id ? saved : membership))
-    : [...memberships, saved];
-}
-
 export function adminUserPinInputType(visible: boolean): "password" | "text" {
   return visible ? "text" : "password";
 }
-
-export function buildAdminUserCardPresentation(user: AdminUserDto): AdminUserCardPresentation {
+export function buildAdminUserCardPresentation(user: AdminUserDto) {
   return {
-    actions: ["EDIT_ACCESS"],
+    actions: ["EDIT_ACCESS"] as const,
     displayName: user.displayName,
-    roleText: user.roles.map((role) => roleLabels[role]).join(" · "),
+    roleText: user.roles.map((role) => accessRoleLabels[role]).join(" · "),
   };
 }
-
-export function buildAdminUserRows(
-  users: AdminUserDto[],
-  editingUserId: string | undefined,
-): AdminUserRow[] {
+export function buildAdminUserRows(users: AdminUserDto[], editingUserId: string | undefined) {
   return users.map((user) => ({ editing: user.id === editingUserId, user }));
 }
-
 export function replaceAdminUserInPlace(
   users: AdminUserDto[],
   saved: AdminUserDto,
 ): AdminUserDto[] {
   return users.map((user) => (user.id === saved.id ? saved : user));
 }
+function completeState(user: AdminUserDto): AdminUserAccessStateDto {
+  if (
+    !user.accessStateToken?.match(/^v1:[a-f0-9]{64}$/) ||
+    !Array.isArray(user.accessConfiguration?.memberships) ||
+    !Array.isArray(user.accessConfiguration?.managementScopes)
+  )
+    throw new Error("Starea completă a accesului nu a fost primită. Reîncarcă datele.");
+  return user as AdminUserAccessStateDto;
+}
+async function fetchCatalog(token: string): Promise<AccessCatalog> {
+  const [locations, divisions, mappings] = await Promise.all([
+    listAdminLocations(token),
+    listAdminDivisions(token),
+    listAdminLocationDivisions(token),
+  ]);
+  return { locations, divisions, mappings };
+}
 
 export function AdminUsersPage(): React.JSX.Element {
   const auth = useAuth();
   const [users, setUsers] = useState<AdminUserDto[]>([]);
-  const [locations, setLocations] = useState<LocationDto[]>([]);
-  const [editing, setEditing] = useState<AdminUserDto | null>(null);
+  const [catalog, setCatalog] = useState<AccessCatalog | null>(null);
   const [form, setForm] = useState<UserFormState>(emptyForm);
+  const [access, setAccess] = useState<AccessDraft>(newAccessDraft);
+  const [snapshot, setSnapshot] = useState<AdminUserAccessStateDto | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
+  const [loadState, setLoadState] = useState<"loading" | "error" | "ready">("loading");
+  const [dirty, setDirty] = useState(false);
   const [pending, setPending] = useState(false);
   const [showPin, setShowPin] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
-  const [adminLocations, setAdminLocations] = useState<AdminLocationDto[]>([]);
-  const [adminDivisions, setAdminDivisions] = useState<AdminDivisionDto[]>([]);
-  const [adminMappings, setAdminMappings] = useState<LocationDivisionDto[]>([]);
-  const [memberships, setMemberships] = useState<AdminUserMembershipDto[]>([]);
-  const [organizationCatalogLoaded, setOrganizationCatalogLoaded] = useState(false);
-  const [membershipLoading, setMembershipLoading] = useState(false);
-  const [membershipLoadError, setMembershipLoadError] = useState("");
-  const [membershipActionError, setMembershipActionError] = useState("");
-  const [membershipActionSuccess, setMembershipActionSuccess] = useState("");
-  const [membershipPendingKey, setMembershipPendingKey] = useState<string | null>(null);
-  const membershipPendingKeyRef = useRef<string | null>(null);
-  const editorRevision = useRef(0);
+  const [conflict, setConflict] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
+  const [recovered, setRecovered] = useState<AdminUserDto | null>(null);
+  const revision = useRef(0);
+  const busy = useRef(false);
+
+  useEffect(
+    () => () => {
+      revision.current += 1;
+    },
+    [],
+  );
 
   useEffect(() => {
-    if (!auth.token) return;
-    void Promise.all([listAdminUsers(auth.token), listLocations(auth.token)])
-      .then(([nextUsers, nextLocations]) => {
-        setUsers(nextUsers);
-        setLocations(nextLocations);
-      })
-      .catch((caught: unknown) =>
-        setError(caught instanceof Error ? caught.message : "Datele nu au putut fi încărcate."),
-      );
+    let current = true;
+    const generation = revision.current;
+    if (auth.token) {
+      void listAdminUsers(auth.token)
+        .then((rows) => {
+          if (current) setUsers(rows);
+        })
+        .catch(() => {
+          if (current) setError("Lista utilizatorilor nu a putut fi încărcată.");
+        });
+      void fetchCatalog(auth.token)
+        .then((value) => {
+          if (current && generation === revision.current) setCatalog(value);
+        })
+        .catch(() => {
+          if (current && generation === revision.current) setCatalog(null);
+        });
+    }
+    return () => {
+      current = false;
+    };
   }, [auth.token]);
 
-  async function loadMembershipEditor(
-    userId: string,
-    revision: number,
-    refreshCatalog = false,
-    reportFailure = true,
-  ): Promise<boolean> {
-    if (!auth.token) return false;
-    setMembershipLoading(true);
-    setMembershipLoadError("");
+  const canDiscard = () => !dirty || window.confirm("Ai modificări nesalvate. Le abandonezi?");
+  async function openEditor(userId: string | null, discardApproved = false): Promise<void> {
+    if (!auth.token || busy.current || (!discardApproved && !canDiscard())) return;
+    const generation = ++revision.current;
+    setEditingId(userId);
+    setSnapshot(null);
+    setForm(emptyForm());
+    setAccess(newAccessDraft());
+    setDirty(false);
+    setFormOpen(true);
+    setLoadState("loading");
+    setError("");
+    setSuccess("");
+    setConflict(false);
+    setUncertain(false);
+    setRecovered(null);
+    setShowPin(false);
     try {
-      const catalogRequest =
-        refreshCatalog || !organizationCatalogLoaded
-          ? Promise.all([
-              listAdminLocations(auth.token),
-              listAdminDivisions(auth.token),
-              listAdminLocationDivisions(auth.token),
-            ])
-          : Promise.resolve(undefined);
-      const [nextMemberships, catalog] = await Promise.all([
-        listAdminUserMemberships(auth.token, userId),
-        catalogRequest,
+      const [nextCatalog, state] = await Promise.all([
+        fetchCatalog(auth.token),
+        userId
+          ? getAdminUserAccessState(auth.token, userId).then(completeState)
+          : Promise.resolve(null),
       ]);
-      if (editorRevision.current !== revision) return false;
-      setMemberships(nextMemberships);
-      if (catalog) {
-        const [nextLocations, nextDivisions, nextMappings] = catalog;
-        setAdminLocations(nextLocations);
-        setAdminDivisions(nextDivisions);
-        setAdminMappings(nextMappings);
-        setOrganizationCatalogLoaded(true);
+      if (generation !== revision.current) return;
+      if (state && state.id !== userId)
+        throw new Error("Starea primită nu corespunde utilizatorului selectat.");
+      setCatalog(nextCatalog);
+      setSnapshot(state);
+      if (state) {
+        setForm(formFromUser(state));
+        setAccess(accessDraftFromSnapshot(state, nextCatalog));
       }
-      return true;
+      setLoadState("ready");
     } catch {
-      if (editorRevision.current !== revision) return false;
-      if (reportFailure) {
-        setMembershipLoadError("Apartenențele organizaționale nu au putut fi încărcate.");
-      }
-      return false;
-    } finally {
-      if (editorRevision.current === revision) setMembershipLoading(false);
+      if (generation !== revision.current) return;
+      setLoadState("error");
+      setError(
+        "Datele complete ale accesului sau catalogul nu au putut fi încărcate. Salvarea este blocată până la reîncărcare.",
+      );
     }
   }
-
-  async function refreshEditingUser(
-    userId: string,
-    revision: number,
-  ): Promise<"failed" | "missing" | "updated"> {
-    if (!auth.token) return "failed";
-    try {
-      const nextUsers = await listAdminUsers(auth.token);
-      if (editorRevision.current !== revision) return "failed";
-      const refreshedUser = nextUsers.find((user) => user.id === userId);
-      setUsers(nextUsers);
-      if (!refreshedUser) {
-        closeForm();
-        setError("Utilizatorul nu mai există. Editorul a fost închis.");
-        return "missing";
-      }
-      setEditing(refreshedUser);
-      setForm(formFromUser(refreshedUser));
-      return "updated";
-    } catch {
-      return "failed";
-    }
-  }
-
-  function openCreate(): void {
-    editorRevision.current += 1;
-    membershipPendingKeyRef.current = null;
-    setEditing(null);
-    setForm(emptyForm);
-    setError("");
-    setSuccess("");
-    setMemberships([]);
-    setMembershipLoadError("");
-    setMembershipActionError("");
-    setMembershipActionSuccess("");
-    setMembershipPendingKey(null);
-    setShowPin(false);
-    setFormOpen(true);
-  }
-
-  function openEdit(user: AdminUserDto): void {
-    const revision = editorRevision.current + 1;
-    editorRevision.current = revision;
-    membershipPendingKeyRef.current = null;
-    setEditing(user);
-    setForm(formFromUser(user));
-    setError("");
-    setSuccess("");
-    setMemberships([]);
-    setMembershipLoadError("");
-    setMembershipActionError("");
-    setMembershipActionSuccess("");
-    setMembershipPendingKey(null);
-    setShowPin(false);
-    setFormOpen(true);
-    void loadMembershipEditor(user.id, revision);
-  }
-
-  function closeForm(): void {
-    editorRevision.current += 1;
-    membershipPendingKeyRef.current = null;
-    setEditing(null);
-    setForm(emptyForm);
-    setMemberships([]);
-    setMembershipLoadError("");
-    setMembershipActionError("");
-    setMembershipActionSuccess("");
-    setMembershipPendingKey(null);
-    setShowPin(false);
+  function closeEditor(): void {
+    if (busy.current || !canDiscard()) return;
+    revision.current += 1;
     setFormOpen(false);
+    setEditingId(null);
+    setSnapshot(null);
+    setForm(emptyForm());
+    setAccess(newAccessDraft());
+    setDirty(false);
+    setError("");
+    setShowPin(false);
+  }
+  function reloadEditor(): void {
+    if (
+      dirty &&
+      !window.confirm("Reîncărcarea va elimina modificările nesalvate din formular. Continui?")
+    )
+      return;
+    void openEditor(editingId, true);
+  }
+  const ready = loadState === "ready" && catalog !== null && (!editingId || snapshot !== null);
+  const validation = ready ? accessDraftProblem(access, catalog!, form.active, snapshot) : null;
+  function changeForm(next: UserFormState): void {
+    setForm(next);
+    setDirty(true);
   }
 
-  function toggleRole(role: RoleCode): void {
-    setForm((current) => ({
-      ...current,
-      roles: current.roles.includes(role)
-        ? current.roles.filter((candidate) => candidate !== role)
-        : [...current.roles, role],
-    }));
-  }
-
-  function toggleLocation(locationId: string): void {
-    setForm((current) => ({
-      ...current,
-      locationIds: current.locationIds.includes(locationId)
-        ? current.locationIds.filter((candidate) => candidate !== locationId)
-        : [...current.locationIds, locationId],
-    }));
-  }
-
-  async function runMembershipMutation(
-    key: string,
-    action: (token: string, userId: string) => Promise<AdminUserMembershipDto>,
-  ): Promise<void> {
-    if (!auth.token || !editing || membershipPendingKeyRef.current) return;
-    const revision = editorRevision.current;
-    const userId = editing.id;
-    const operationKey = `${revision}:${key}`;
-    membershipPendingKeyRef.current = operationKey;
-    setMembershipPendingKey(key);
-    setMembershipActionError("");
-    setMembershipActionSuccess("");
+  async function reconcileCreate(username: string): Promise<void> {
+    if (!auth.token) return;
+    const generation = revision.current;
+    setUncertain(true);
     try {
-      let saved: AdminUserMembershipDto;
-      try {
-        saved = await action(auth.token, userId);
-      } catch (caught) {
-        if (editorRevision.current !== revision) return;
-        if (!membershipErrorNeedsRefresh(caught)) {
-          setMembershipActionError(membershipErrorMessage(caught));
-          return;
-        }
-
-        const stableCode = caught instanceof ApiError ? caught.stableCode : undefined;
-        const userRefresh =
-          stableCode === "membership_user_inactive" || stableCode === "user_not_found"
-            ? await refreshEditingUser(userId, revision)
-            : "updated";
-        if (userRefresh === "missing" || editorRevision.current !== revision) return;
-
-        const membershipRefresh = await loadMembershipEditor(userId, revision, true, false);
-        if (editorRevision.current !== revision) return;
-        const refreshSucceeded = userRefresh === "updated" && membershipRefresh;
-        setMembershipActionError(
-          refreshSucceeded
-            ? membershipErrorMessage(caught, true)
-            : `${membershipErrorMessage(caught)} Datele actuale nu au putut fi reîncărcate. Reîncearcă actualizarea.`,
+      const rows = await listAdminUsers(auth.token);
+      if (generation !== revision.current) return;
+      setUsers(rows);
+      const existing = rows.find((row) => row.employeeCode?.trim().toLowerCase() === username);
+      setRecovered(existing ?? null);
+      if (existing)
+        setError(
+          "Utilizatorul apare deja în sistem. Verifică configurația înainte de a încerca din nou.",
         );
-        return;
+      else {
+        setUncertain(false);
+        setError(
+          "Salvarea nu a putut fi confirmată. Lista a fost verificată și utilizatorul nu apare încă. Verifică datele înainte de o nouă încercare.",
+        );
       }
-
-      if (editorRevision.current !== revision) return;
-      setMemberships((current) => upsertMembership(current, saved));
-      setMembershipActionSuccess("Modificarea apartenenței a fost salvată.");
-      const refreshSucceeded = await loadMembershipEditor(userId, revision, false, false);
-      if (editorRevision.current === revision && !refreshSucceeded) {
-        setMembershipActionError("Datele nu au putut fi reîncărcate. Reîncearcă actualizarea.");
-      }
-    } finally {
-      if (membershipPendingKeyRef.current === operationKey) {
-        membershipPendingKeyRef.current = null;
-      }
-      if (editorRevision.current === revision) {
-        setMembershipPendingKey(null);
-      }
+    } catch {
+      if (generation === revision.current)
+        setError(
+          "Salvarea nu a putut fi confirmată, iar lista nu poate fi verificată. Nu retrimite formularul până la reverificare.",
+        );
     }
   }
-
-  async function toggleMembership(
-    option: MembershipDivisionOption,
-    checked: boolean,
-  ): Promise<void> {
-    const { membership } = option;
-    const locationId = option.mapping?.locationId ?? membership?.locationId;
-    if (!locationId) return;
-    const key = membershipPairKey(locationId, option.division.id);
-    if (membership?.active && !checked) {
-      await runMembershipMutation(key, (token, userId) =>
-        deactivateAdminUserMembership(token, userId, membership.id),
-      );
-      return;
-    }
-    if (membership && !membership.active && checked) {
-      await runMembershipMutation(key, (token, userId) =>
-        activateAdminUserMembership(token, userId, membership.id),
-      );
-      return;
-    }
-    if (!membership && checked && option.mapping) {
-      await runMembershipMutation(key, (token, userId) =>
-        createAdminUserMembership(token, userId, {
-          divisionId: option.division.id,
-          locationId,
-        }),
-      );
-    }
-  }
-
   async function save(event: FormEvent): Promise<void> {
     event.preventDefault();
-    if (!auth.token) return;
+    if (!auth.token || busy.current || !ready || conflict || uncertain) return;
+    if (validation) {
+      setError(validation);
+      return;
+    }
+    const desired = desiredAccess(access);
+    const basic = {
+      active: form.active,
+      displayName: form.displayName,
+      employeeCode: form.employeeCode.trim().toLowerCase() || undefined,
+      email: form.email.trim() || (editingId ? null : undefined),
+      roles: access.roles,
+      locationIds: access.locationIds,
+      accessConfiguration: desired,
+    };
+    const update = editingId
+      ? adminUpdateUserSchema.safeParse({
+          ...basic,
+          expectedAccessStateToken: snapshot!.accessStateToken,
+          secret: form.secret || undefined,
+        })
+      : null;
+    const create = !editingId
+      ? adminCreateUserSchema.safeParse({ ...basic, secret: form.secret })
+      : null;
+    const parsed = update ?? create!;
+    if (!parsed.success) {
+      setError(parsed.error.issues[0]?.message ?? "Verifică datele formularului.");
+      return;
+    }
+    const confirmation = removalConfirmation(snapshot, desired);
+    if (confirmation && !window.confirm(confirmation)) return;
+    busy.current = true;
     setPending(true);
     setError("");
     setSuccess("");
     try {
-      let normalizedUsername: string | undefined;
-      if (form.employeeCode.trim()) {
-        const parsedUsername = usernameSchema.safeParse(form.employeeCode);
-        if (!parsedUsername.success) {
-          setError(parsedUsername.error.issues[0]?.message ?? "Numele de utilizator este invalid.");
-          return;
-        }
-        normalizedUsername = parsedUsername.data;
-      } else if (!editing || form.active) {
-        setError("Numele de utilizator este obligatoriu pentru un cont activ.");
-        return;
-      }
-
-      let saved: AdminUserDto;
-      if (editing) {
-        const input: AdminUpdateUserInput = {
-          active: form.active,
-          displayName: form.displayName,
-          email: optional(form.email),
-          employeeCode: normalizedUsername,
-          locationIds: form.locationIds,
-          roles: form.roles,
-          secret: optional(form.secret),
-        };
-        saved = await updateAdminUser(auth.token, editing.id, input);
-      } else {
-        if (!normalizedUsername) {
-          setError("Numele de utilizator este obligatoriu pentru un cont activ.");
-          return;
-        }
-        const input: AdminCreateUserInput = {
-          active: form.active,
-          displayName: form.displayName,
-          email: optional(form.email),
-          employeeCode: normalizedUsername,
-          locationIds: form.locationIds,
-          roles: form.roles,
-          secret: form.secret,
-        };
-        saved = await createAdminUser(auth.token, input);
-      }
-      setUsers((current) =>
-        editing
-          ? replaceAdminUserInPlace(current, saved)
-          : [...current, saved].sort((left, right) =>
-              left.displayName.localeCompare(right.displayName, "ro"),
-            ),
+      const saved = completeState(
+        editingId && update?.success
+          ? await updateAdminUser(auth.token, editingId, update.data)
+          : await createAdminUser(auth.token, create!.data!),
       );
-      closeForm();
+      if (editingId && saved.id !== editingId)
+        throw new Error("Starea primită nu corespunde utilizatorului salvat.");
+      // Retain authoritative response/token even if list refresh fails.
+      setSnapshot(saved);
+      setForm(formFromUser(saved));
+      setAccess(accessDraftFromSnapshot(saved, catalog!));
+      setDirty(false);
+      setUsers((rows) =>
+        rows.some((row) => row.id === saved.id)
+          ? replaceAdminUserInPlace(rows, saved)
+          : [...rows, saved],
+      );
+      let listWarning = "";
+      try {
+        setUsers(await listAdminUsers(auth.token));
+      } catch {
+        listWarning = " Lista nu a putut fi reîncărcată; datele salvate sunt păstrate.";
+      }
+      setFormOpen(false);
+      setEditingId(null);
+      setShowPin(false);
       setSuccess(
-        editing
-          ? "Accesul utilizatorului a fost actualizat."
-          : "Utilizatorul a fost creat. După crearea utilizatorului, îi poți configura apartenențele organizaționale din editare.",
+        `${editingId ? "Accesul utilizatorului a fost actualizat." : "Utilizatorul a fost creat cu accesul configurat."}${listWarning}`,
       );
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Salvarea a eșuat.");
+      if (
+        caught instanceof ApiError &&
+        caught.status === 409 &&
+        caught.stableCode === "admin_user_state_stale"
+      ) {
+        setConflict(true);
+        setError(
+          "Accesul acestui utilizator a fost modificat între timp. Reîncarcă datele înainte de a salva.",
+        );
+      } else if (
+        !editingId &&
+        (!(caught instanceof ApiError) || caught.status >= 500 || caught.status === 408)
+      ) {
+        await reconcileCreate(basic.employeeCode!);
+      } else
+        setError(
+          caught instanceof Error
+            ? caught.message
+            : "Salvarea a eșuat. Modificările sunt păstrate în formular.",
+        );
     } finally {
+      busy.current = false;
       setPending(false);
     }
   }
 
-  const locationNames = new Map(locations.map((location) => [location.id, location.name]));
-  const activeCount = users.filter((user) => user.active).length;
-  const userRows = buildAdminUserRows(users, editing?.id);
-  const membershipGroups = editing
-    ? buildMembershipLocationGroups(
-        editing,
-        memberships,
-        adminLocations,
-        adminDivisions,
-        adminMappings,
-      )
-    : [];
-  const membershipReconciliation = editing
-    ? buildMembershipReconciliation(editing, memberships)
-    : undefined;
   const editor = (
-    <form autoComplete="off" className="admin-user-form" onSubmit={(event) => void save(event)}>
+    <form
+      autoComplete="off"
+      className="admin-user-form"
+      onSubmit={(event) => void save(event)}
+      aria-busy={pending || loadState === "loading"}
+    >
       <div className="section-heading">
         <div>
-          <p className="eyebrow">{editing ? "EDITARE ACCES" : "CONT NOU"}</p>
-          <h2>{editing ? editing.displayName : "Adaugă un utilizator"}</h2>
+          <p className="eyebrow">{editingId ? "EDITARE ACCES" : "CONT NOU"}</p>
+          <h2>
+            {snapshot?.displayName ??
+              (editingId ? "Se încarcă utilizatorul" : "Adaugă un utilizator")}
+          </h2>
         </div>
-        <button className="secondary compact" onClick={closeForm} type="button">
+        <button
+          className="secondary compact"
+          disabled={pending}
+          onClick={closeEditor}
+          type="button"
+        >
           Anulează
         </button>
       </div>
-
-      <div className="admin-fields">
-        <label>
-          Nume complet
-          <input
-            autoComplete="off"
-            name="admin-user-display-name"
-            required
-            value={form.displayName}
-            onChange={(event) => setForm({ ...form, displayName: event.target.value })}
-          />
-        </label>
-        <label>
-          {adminUserFieldCopy.usernameLabel}
-          <input
-            autoComplete="off"
-            maxLength={50}
-            name="admin-user-employee-code"
-            pattern="[a-z0-9]+(?:[._-][a-z0-9]+)*"
-            required={!editing || form.active}
-            value={form.employeeCode}
-            onBlur={() =>
-              setForm((current) => ({
-                ...current,
-                employeeCode: current.employeeCode.trim(),
-              }))
-            }
-            onChange={(event) =>
-              setForm({ ...form, employeeCode: event.target.value.toLowerCase() })
-            }
-          />
-        </label>
-        <label>
-          PIN nou
-          <span className="input-with-action">
-            <input
-              autoComplete="new-password"
-              inputMode="numeric"
-              maxLength={4}
-              name="admin-user-new-secret"
-              pattern="[0-9]{4}"
-              required={!editing}
-              type={adminUserPinInputType(showPin)}
-              value={form.secret}
-              onChange={(event) => setForm({ ...form, secret: event.target.value })}
-            />
+      {loadState === "loading" ? (
+        <p role="status">Se încarcă datele complete și catalogul…</p>
+      ) : null}
+      {loadState === "error" || conflict ? (
+        <button
+          className="secondary compact"
+          disabled={pending}
+          onClick={reloadEditor}
+          type="button"
+        >
+          Reîncarcă datele
+        </button>
+      ) : null}
+      {uncertain ? (
+        <div className="membership-warning">
+          {recovered ? (
             <button
-              className="secondary compact"
-              onClick={() => setShowPin((current) => !current)}
               type="button"
+              className="secondary compact"
+              disabled={pending}
+              onClick={() => void openEditor(recovered.id)}
             >
-              {showPin ? "Ascunde" : "Afișează"}
+              Verifică utilizatorul existent
             </button>
-          </span>
-          {editing ? <small>{adminUserFieldCopy.pinHelp}</small> : null}
-        </label>
-        <label>
-          Adresă email
-          <input
-            autoComplete="off"
-            name="admin-user-email"
-            type="email"
-            value={form.email}
-            onChange={(event) => setForm({ ...form, email: event.target.value })}
-          />
-          <small>{adminUserFieldCopy.emailHelp}</small>
-        </label>
-      </div>
-
-      <fieldset className="access-fieldset">
-        <legend>Roluri</legend>
-        <p className="fieldset-help">{membershipSectionCopy.rolesHelp}</p>
-        <div className="choice-grid roles-grid">
-          {roleCodes.map((role) => (
-            <label className="choice" key={role}>
-              <input
-                checked={form.roles.includes(role)}
-                onChange={() => toggleRole(role)}
-                type="checkbox"
-              />
-              <span>{roleLabels[role]}</span>
-            </label>
-          ))}
+          ) : (
+            <button
+              type="button"
+              className="secondary compact"
+              disabled={pending}
+              onClick={() => void reconcileCreate(form.employeeCode.trim().toLowerCase())}
+            >
+              Reverifică lista utilizatorilor
+            </button>
+          )}
         </div>
-      </fieldset>
-
-      <fieldset className="access-fieldset">
-        <legend>Locații — acces actual</legend>
-        <p className="fieldset-help">{membershipSectionCopy.currentLocationsHelp}</p>
-        <div className="choice-grid">
-          {locations.map((location) => (
-            <label className="choice" key={location.id}>
+      ) : null}
+      <fieldset className="admin-editor-fields" disabled={!ready || pending || uncertain}>
+        <legend className="sr-only">Date utilizator și acces</legend>
+        <fieldset className="access-fieldset">
+          <legend>Identitate</legend>
+          <div className="admin-fields">
+            <label>
+              Nume complet
               <input
-                checked={form.locationIds.includes(location.id)}
-                onChange={() => toggleLocation(location.id)}
-                type="checkbox"
+                autoComplete="off"
+                name="admin-user-display-name"
+                required
+                minLength={3}
+                value={form.displayName}
+                onChange={(event) => changeForm({ ...form, displayName: event.target.value })}
               />
-              <span>{location.name}</span>
             </label>
-          ))}
-        </div>
-      </fieldset>
-
-      {editing ? (
-        <section aria-labelledby="membership-section-title" className="membership-section">
-          <div>
-            <h3 id="membership-section-title">Apartenențe organizaționale</h3>
-            <p className="fieldset-help">{membershipSectionCopy.helper}</p>
+            <label>
+              {adminUserFieldCopy.usernameLabel}
+              <input
+                autoComplete="off"
+                maxLength={50}
+                name="admin-user-employee-code"
+                pattern="[a-z0-9]+(?:[._-][a-z0-9]+)*"
+                required={!editingId || form.active}
+                value={form.employeeCode}
+                onChange={(event) =>
+                  changeForm({ ...form, employeeCode: event.target.value.toLowerCase() })
+                }
+              />
+            </label>
+            <label>
+              {editingId ? "PIN nou" : "PIN"}
+              <span className="input-with-action">
+                <input
+                  autoComplete="new-password"
+                  inputMode="numeric"
+                  maxLength={4}
+                  name="admin-user-new-secret"
+                  pattern="[0-9]{4}"
+                  required={!editingId}
+                  type={adminUserPinInputType(showPin)}
+                  value={form.secret}
+                  onChange={(event) => changeForm({ ...form, secret: event.target.value })}
+                />
+                <button
+                  className="secondary compact"
+                  onClick={() => setShowPin((value) => !value)}
+                  type="button"
+                >
+                  {showPin ? "Ascunde" : "Afișează"}
+                </button>
+              </span>
+              {editingId ? <small>{adminUserFieldCopy.pinHelp}</small> : null}
+            </label>
+            <label>
+              Adresă email
+              <input
+                autoComplete="off"
+                name="admin-user-email"
+                type="email"
+                value={form.email}
+                onChange={(event) => changeForm({ ...form, email: event.target.value })}
+              />
+              <small>{adminUserFieldCopy.emailHelp}</small>
+            </label>
           </div>
-
-          {!editing.active ? (
-            <p className="membership-notice">
-              Utilizatorul este inactiv. Apartenențele existente pot fi dezactivate, dar nu pot fi
-              create sau reactivate.
-            </p>
-          ) : null}
-
-          {membershipLoading ? <p className="muted">Se încarcă apartenențele…</p> : null}
-          {membershipLoadError ? (
-            <div className="membership-load-error">
-              <p className="error">{membershipLoadError}</p>
-              <button
-                className="secondary compact"
-                onClick={() => {
-                  setMembershipActionError("");
-                  void loadMembershipEditor(editing.id, editorRevision.current, true);
-                }}
-                type="button"
-              >
-                Reîncearcă
-              </button>
-            </div>
-          ) : null}
-
-          {!membershipLoading && !membershipLoadError && membershipReconciliation ? (
-            <>
-              <div className="membership-summary">
-                <span>
-                  Acces actual: <strong>{membershipReconciliation.accessLocationCount}</strong>{" "}
-                  {locationCountLabel(membershipReconciliation.accessLocationCount)}
-                </span>
-                <span>
-                  Apartenențe configurate:{" "}
-                  <strong>{membershipReconciliation.configuredLocationCount}</strong>{" "}
-                  {locationCountLabel(membershipReconciliation.configuredLocationCount)}
-                </span>
-              </div>
-              {!membershipReconciliation.matches ? (
-                <p className="membership-warning">
-                  Configurarea organizațională nu corespunde încă locațiilor folosite pentru acces.
-                </p>
-              ) : null}
-
-              {membershipGroups.length > 0 ? (
-                <div className="membership-location-grid">
-                  {membershipGroups.map((group) => (
-                    <article className="membership-location-card" key={group.location.id}>
-                      <div className="membership-location-heading">
-                        <h4>{group.location.name}</h4>
-                        <span>{group.location.code}</span>
-                      </div>
-                      <div className="membership-choice-list">
-                        {group.divisions.map((option) => {
-                          const key = membershipPairKey(group.location.id, option.division.id);
-                          const isActive = Boolean(option.membership?.active);
-                          const isPending = membershipPendingKey === key;
-                          const disabled =
-                            membershipPendingKey !== null || (!isActive && !option.available);
-                          return (
-                            <label
-                              className={`membership-choice ${disabled ? "disabled" : ""}`}
-                              key={option.division.id}
-                            >
-                              <input
-                                aria-label={`${option.division.name} la ${group.location.name}`}
-                                checked={isActive}
-                                disabled={disabled}
-                                onChange={(event) =>
-                                  void toggleMembership(option, event.target.checked)
-                                }
-                                type="checkbox"
-                              />
-                              <span>
-                                <strong>{option.division.name}</strong>
-                                <small>
-                                  {isPending
-                                    ? "Se actualizează…"
-                                    : isActive
-                                      ? "Apartenență activă"
-                                      : option.membership
-                                        ? "Apartenență inactivă"
-                                        : "Neconfigurată"}
-                                </small>
-                                {option.unavailableReasons.length > 0 ? (
-                                  <small className="membership-unavailable">
-                                    Indisponibil momentan — {option.unavailableReasons.join(" · ")}
-                                  </small>
-                                ) : null}
-                              </span>
-                            </label>
-                          );
-                        })}
-                      </div>
-                    </article>
-                  ))}
-                </div>
-              ) : (
-                <p className="muted">Nu există relații locație–divizie disponibile.</p>
-              )}
-            </>
-          ) : null}
-
-          {membershipActionError ? <p className="error">{membershipActionError}</p> : null}
-          {membershipActionSuccess ? <p className="success">{membershipActionSuccess}</p> : null}
-        </section>
+          <label className="choice access-mode-button">
+            <input
+              type="checkbox"
+              checked={form.active}
+              onChange={(event) => changeForm({ ...form, active: event.target.checked })}
+            />
+            Cont activ
+          </label>
+        </fieldset>
+        {ready ? (
+          <AdminUserAccessEditor
+            draft={access}
+            catalog={catalog!}
+            snapshot={snapshot}
+            active={form.active}
+            onChange={(next) => {
+              setAccess(next);
+              setDirty(true);
+            }}
+          />
+        ) : null}
+      </fieldset>
+      {validation ? (
+        <p className="membership-warning" role="status">
+          {validation}
+        </p>
       ) : null}
-
-      {editing && auth.token ? (
-        <AdminUserManagementScopes
-          key={`${editing.id}:${editorRevision.current}:${auth.token}`}
-          token={auth.token}
-          user={editing}
-          contextDirty={
-            form.active !== editing.active ||
-            [...form.roles].sort().join() !== [...editing.roles].sort().join() ||
-            [...form.locationIds].sort().join() !== [...editing.locationIds].sort().join()
-          }
-          userPending={pending}
-          refreshUser={() => refreshEditingUser(editing.id, editorRevision.current)}
-        />
-      ) : null}
-
-      <label className="status-choice">
-        <input
-          checked={form.active}
-          onChange={(event) => setForm({ ...form, active: event.target.checked })}
-          type="checkbox"
-        />
-        Cont activ
-      </label>
-
-      <button className="primary compact" disabled={pending} type="submit">
-        {pending ? "Se salvează…" : editing ? "Salvează modificările" : "Creează utilizatorul"}
-      </button>
+      <div className="admin-save-bar">
+        <button
+          className="primary compact"
+          disabled={!ready || pending || conflict || uncertain || Boolean(validation)}
+          type="submit"
+        >
+          {pending ? "Se salvează…" : editingId ? "Salvează modificările" : "Creează utilizatorul"}
+        </button>
+        <small>Toate modificările se salvează împreună.</small>
+      </div>
     </form>
   );
-
+  const locationNames = new Map(catalog?.locations.map((row) => [row.id, row.name]) ?? []);
   return (
     <section className="admin-page">
       <div className="admin-heading">
@@ -914,65 +516,67 @@ export function AdminUsersPage(): React.JSX.Element {
           <p className="eyebrow">ADMINISTRARE · CORE</p>
           <h1>Utilizatori și acces</h1>
           <p className="muted">
-            {activeCount} conturi active din {users.length}
+            {users.filter((user) => user.active).length} conturi active din {users.length}
           </p>
         </div>
-        <button className="primary compact" onClick={openCreate} type="button">
+        <button
+          className="primary compact"
+          disabled={pending}
+          onClick={() => void openEditor(null)}
+          type="button"
+        >
           Adaugă utilizator
         </button>
       </div>
-
-      {error ? <p className="error">{error}</p> : null}
-      {success ? <p className="success">{success}</p> : null}
-
-      {formOpen && !editing ? editor : null}
-
+      {error ? (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {success ? (
+        <p className="success" role="status">
+          {success}
+        </p>
+      ) : null}
+      {formOpen && !editingId ? editor : null}
       <div className="admin-user-list">
-        {userRows.map(({ editing: isEditing, user }) => {
-          const card = buildAdminUserCardPresentation(user);
-          return (
-            <article
-              className={`admin-user-card ${user.active ? "" : "inactive"} ${
-                isEditing ? "editing" : ""
-              }`}
-              key={user.id}
-            >
-              <div className="user-card-heading">
-                <div>
-                  <span className={`user-status ${user.active ? "active" : ""}`}>
-                    {user.active ? "Activ" : "Inactiv"}
-                  </span>
-                  <h2>{card.displayName}</h2>
-                  <p>{card.roleText}</p>
-                </div>
-                <div className="action-row">
-                  <button
-                    className="secondary compact"
-                    onClick={() => openEdit(user)}
-                    type="button"
-                  >
-                    Editează accesul
-                  </button>
-                </div>
+        {buildAdminUserRows(users, editingId ?? undefined).map(({ editing, user }) => (
+          <article
+            className={`admin-user-card ${user.active ? "" : "inactive"} ${editing ? "editing" : ""}`}
+            key={user.id}
+          >
+            <div className="user-card-heading">
+              <div>
+                <span className={`user-status ${user.active ? "active" : ""}`}>
+                  {user.active ? "Activ" : "Inactiv"}
+                </span>
+                <h2>{user.displayName}</h2>
+                <p>{buildAdminUserCardPresentation(user).roleText}</p>
               </div>
-              <div className="access-summary">
-                <div>
-                  <strong>Roluri</strong>
-                  <p>{user.roles.map((role) => roleLabels[role]).join(" · ")}</p>
-                </div>
-                <div>
-                  <strong>Locații</strong>
-                  <p>
-                    {user.locationIds
-                      .map((locationId) => locationNames.get(locationId) ?? locationId)
-                      .join(" · ")}
-                  </p>
-                </div>
+              <div className="action-row">
+                <button
+                  className="secondary compact"
+                  disabled={pending}
+                  onClick={() => void openEditor(user.id)}
+                  type="button"
+                >
+                  Editează accesul
+                </button>
               </div>
-              {formOpen && isEditing ? editor : null}
-            </article>
-          );
-        })}
+            </div>
+            <div className="access-summary">
+              <div>
+                <strong>Roluri</strong>
+                <p>{buildAdminUserCardPresentation(user).roleText}</p>
+              </div>
+              <div>
+                <strong>Locații</strong>
+                <p>{user.locationIds.map((id) => locationNames.get(id) ?? id).join(" · ")}</p>
+              </div>
+            </div>
+            {formOpen && editing ? editor : null}
+          </article>
+        ))}
       </div>
     </section>
   );
