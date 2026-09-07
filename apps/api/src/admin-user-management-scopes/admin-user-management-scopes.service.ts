@@ -80,7 +80,7 @@ export class AdminUserManagementScopesService {
   ): Promise<AdminUserManagementScopeDto> {
     const user = await this.repository.findUserById(userId, transaction, true);
     if (!user) throw this.notFound("user");
-    await this.assertActivationContext(user, input, transaction);
+    await this.assertContext(user, input, transaction);
     const existing = await this.repository.findByTriple(
       userId,
       input.locationId,
@@ -136,7 +136,7 @@ export class AdminUserManagementScopesService {
     const current = await this.repository.findByIdForUpdate(scopeId, transaction);
     if (!current || current.userId !== userId) throw this.notFound("management_scope");
     if (current.active === active) throw this.stateConflict(active);
-    if (active) await this.assertActivationContext(user, current, transaction);
+    if (active) await this.assertContext(user, current, transaction);
     const saved = await this.repository.setActive(scopeId, active, transaction);
     if (!saved) throw this.notFound("management_scope");
     await this.recordAudit(
@@ -154,17 +154,39 @@ export class AdminUserManagementScopesService {
     input: AdminCreateUserManagementScopeInput,
     transaction: DatabaseTransaction,
   ): Promise<void> {
-    const user = await this.repository.findUserById(userId, transaction, true);
-    if (!user) throw this.notFound("user");
-    await this.assertActivationContext(user, input, transaction);
+    await this.assertContextInTransaction(userId, input, transaction, true);
   }
 
-  private async assertActivationContext(
+  // Aggregate composition only: caller has established the same target-owned row
+  // is already active under the target user lock. Inactive users/parents may keep
+  // that history; this never creates or activates a row.
+  async assertPreservedInTransaction(
+    userId: string,
+    input: AdminCreateUserManagementScopeInput,
+    transaction: DatabaseTransaction,
+  ): Promise<void> {
+    await this.assertContextInTransaction(userId, input, transaction, false);
+  }
+
+  private async assertContextInTransaction(
+    userId: string,
+    input: AdminCreateUserManagementScopeInput,
+    transaction: DatabaseTransaction,
+    requireActiveContext: boolean,
+  ): Promise<void> {
+    const user = await this.repository.findUserById(userId, transaction, true);
+    if (!user) throw this.notFound("user");
+    await this.assertContext(user, input, transaction, requireActiveContext);
+  }
+
+  private async assertContext(
     user: ManagementScopeUserState,
     scope: { locationId: string; divisionId: string | null },
     transaction: DatabaseTransaction,
+    requireActiveContext = true,
   ): Promise<void> {
-    if (!user.active) throw this.conflict("user_inactive", "Utilizatorul trebuie să fie activ.");
+    if (requireActiveContext && !user.active)
+      throw this.conflict("user_inactive", "Utilizatorul trebuie să fie activ.");
     // A compatible role validates configuration shape only; it grants no authority here.
     const requiredRole = scope.divisionId === null ? "LOCATION_MANAGER" : "DIVISION_MANAGER";
     if (!user.roles.includes(requiredRole))
@@ -179,17 +201,19 @@ export class AdminUserManagementScopesService {
       );
     const location = await this.repository.findLocationById(scope.locationId, transaction);
     if (!location) throw this.notFound("location");
-    if (!location.active) throw this.conflict("parent_inactive", "Locația trebuie să fie activă.");
+    if (requireActiveContext && !location.active)
+      throw this.conflict("parent_inactive", "Locația trebuie să fie activă.");
     if (scope.divisionId === null) return;
     const division = await this.repository.findDivisionById(scope.divisionId, transaction);
     if (!division) throw this.notFound("division");
-    if (!division.active) throw this.conflict("parent_inactive", "Divizia trebuie să fie activă.");
+    if (requireActiveContext && !division.active)
+      throw this.conflict("parent_inactive", "Divizia trebuie să fie activă.");
     const mapping = await this.repository.findLocationDivisionByPair(
       scope.locationId,
       scope.divisionId,
       transaction,
     );
-    if (!mapping?.active)
+    if (!mapping || (requireActiveContext && !mapping.active))
       throw this.conflict(
         "mapping_unavailable",
         "Asocierea activă Locație–Divizie nu este disponibilă.",

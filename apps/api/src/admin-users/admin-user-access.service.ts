@@ -128,7 +128,7 @@ export class AdminUserAccessService {
     await this.reconcileCollection(
       desired.memberships,
       await this.membershipRepository.listByUserId(user.id, transaction),
-      (pair) => this.memberships.assertActiveInTransaction(user.id, pair, transaction),
+      (pair) => this.memberships.assertPreservedInTransaction(user.id, pair, transaction),
       (pair) => this.memberships.createInTransaction(user.id, pair, principal, transaction),
       (id, active) =>
         this.memberships.setActiveInTransaction(user.id, id, active, principal, transaction),
@@ -136,7 +136,7 @@ export class AdminUserAccessService {
     await this.reconcileCollection(
       desired.managementScopes,
       await this.scopeRepository.listByUserId(user.id, transaction),
-      (pair) => this.scopes.assertActiveInTransaction(user.id, pair, transaction),
+      (pair) => this.scopes.assertPreservedInTransaction(user.id, pair, transaction),
       (pair) => this.scopes.createInTransaction(user.id, pair, principal, transaction),
       (id, active) =>
         this.scopes.setActiveInTransaction(user.id, id, active, principal, transaction),
@@ -147,7 +147,7 @@ export class AdminUserAccessService {
   private async reconcileCollection<T extends Pair>(
     desired: T[],
     current: Relationship[],
-    validate: (pair: T) => Promise<void>,
+    validatePreserved: (pair: T) => Promise<void>,
     create: (pair: T) => Promise<Relationship>,
     transition: (id: string, active: boolean) => Promise<Relationship>,
   ): Promise<void> {
@@ -160,8 +160,9 @@ export class AdminUserAccessService {
       const row = existing.get(key(pair));
       if (!row) await create(pair);
       else if (!row.active) await transition(row.id, true);
-      // Even preserved rows must be valid against the final user/context.
-      else await validate(pair);
+      // Only the same already-active row may retain inactive user/parent lifecycle
+      // state. Final-user invariants and parent existence still apply.
+      else await validatePreserved(pair);
     }
   }
 }

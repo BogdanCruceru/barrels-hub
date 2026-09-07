@@ -242,7 +242,7 @@ describe.skipIf(!harness.target.allowed)(
       },
     );
 
-    it("catalog deactivation does not rewrite users; basic edit retains relationships; aggregate keeps stronger activation rules", async () => {
+    it("catalog deactivation does not rewrite users; basic and aggregate edits preserve historical relationships", async () => {
       const f = await fixture();
       const user = await f.users.create(
         { ...input([f.location.id]), accessConfiguration: f.both },
@@ -264,22 +264,23 @@ describe.skipIf(!harness.target.allowed)(
         user.accessConfiguration!.managementScopes,
       );
       const fresh = await f.users.accessState(user.id, f.principal);
-      await unchanged(
-        () =>
-          f.users.update(
-            user.id,
-            {
-              ...saved,
-              accessConfiguration: f.both,
-              expectedAccessStateToken: fresh.accessStateToken,
-            },
-            f.principal,
-          ),
-        "membership_parent_inactive",
+      const preserved = await f.users.update(
+        user.id,
+        {
+          ...saved,
+          accessConfiguration: f.both,
+          expectedAccessStateToken: fresh.accessStateToken,
+        },
+        f.principal,
       );
+      expect(preserved.accessConfiguration).toEqual(user.accessConfiguration);
       const cleared = await f.users.update(
         user.id,
-        { ...saved, accessConfiguration: empty, expectedAccessStateToken: fresh.accessStateToken },
+        {
+          ...saved,
+          accessConfiguration: empty,
+          expectedAccessStateToken: preserved.accessStateToken,
+        },
         f.principal,
       );
       expect(cleared.locationIds).toEqual([f.location.id]);
