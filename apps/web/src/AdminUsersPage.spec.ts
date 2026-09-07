@@ -100,7 +100,7 @@ describe("AdminUsersPage card presentation", () => {
   it("shows the user's name and role label in the card summary", () => {
     expect(buildAdminUserCardPresentation(users[0]!)).toMatchObject({
       displayName: "Division Manager",
-      roleText: "Division Manager",
+      roleText: "Manager divizie",
     });
   });
 
@@ -120,7 +120,7 @@ describe("AdminUsersPage card presentation", () => {
         ...users[0]!,
         roles: ["DIVISION_MANAGER", "ACCOUNTING"],
       }).roleText,
-    ).toBe("Division Manager · Contabilitate");
+    ).toBe("Manager divizie · Contabilitate");
   });
 });
 

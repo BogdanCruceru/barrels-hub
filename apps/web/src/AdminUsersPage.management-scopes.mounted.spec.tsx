@@ -1,724 +1,427 @@
 // @vitest-environment jsdom
-
-import type {
-  AdminDivisionDto,
-  AdminLocationDto,
-  AdminUserDto,
-  AdminUserManagementScopeDto,
-  AdminUserMembershipDto,
-  LocationDivisionDto,
-  RoleCode,
-} from "@barrels/contracts";
 import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminUsersPage } from "./AdminUsersPage";
-import { ApiError } from "./api";
+import { activeAccess } from "./admin-user-access-model";
 import {
-  dispatchClick,
-  dispatchEventInAct,
-  enableReactActEnvironment,
-  flushReact,
   type MountedReact,
+  dispatchClick,
+  enableReactActEnvironment,
   mountReact,
-  runInAct,
 } from "./test/mounted-react";
-
-const mocks = vi.hoisted(() => ({
-  activateAdminUserManagementScope: vi.fn(),
-  createAdminUserManagementScope: vi.fn(),
-  deactivateAdminUserManagementScope: vi.fn(),
-  listAdminUserManagementScopes: vi.fn(),
-  activateAdminUserMembership: vi.fn(),
-  createAdminUserMembership: vi.fn(),
-  deactivateAdminUserMembership: vi.fn(),
-  listAdminUserMemberships: vi.fn(),
-  createAdminUser: vi.fn(),
-  updateAdminUser: vi.fn(),
-  listAdminUsers: vi.fn(),
-  listLocations: vi.fn(),
-  listAdminLocations: vi.fn(),
-  listAdminDivisions: vi.fn(),
-  listAdminLocationDivisions: vi.fn(),
-}));
-
-vi.mock("./api", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./api")>()),
-  ...mocks,
-}));
+import {
+  button,
+  choice,
+  clickChoice,
+  fill,
+  httpFixture,
+  json,
+  mutations,
+  settle,
+  snapshotFixture,
+  submit,
+  tokenA,
+  tokenB,
+  uid,
+  type AdminHttpFixture,
+} from "./test/admin-users-fixture";
 vi.mock("./auth", () => ({
   useAuth: () => ({
-    token: "test.access.token",
-    principal: { roles: ["EXECUTIVE_MANAGER"] },
+    token: "synthetic.session",
     status: "authenticated",
+    principal: { roles: ["EXECUTIVE_MANAGER"] },
   }),
 }));
 
-const timestamp = "2026-09-01T00:00:00.000Z";
-const pub: AdminLocationDto = {
-  id: "30000000-0000-4000-8000-000000000001",
-  code: "BP",
-  name: "Barrels Pub",
-  active: true,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-const nava: AdminLocationDto = {
-  ...pub,
-  id: "30000000-0000-4000-8000-000000000002",
-  code: "RN",
-  name: "Restaurant Nava",
-};
-const food: AdminDivisionDto = {
-  id: "40000000-0000-4000-8000-000000000001",
-  code: "FOOD",
-  name: "Bucătărie / Food",
-  active: true,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-const bar: AdminDivisionDto = {
-  ...food,
-  id: "40000000-0000-4000-8000-000000000002",
-  code: "BAR",
-  name: "Bar & Beverages",
-};
-const pair: LocationDivisionDto = {
-  id: "50000000-0000-4000-8000-000000000001",
-  locationId: pub.id,
-  divisionId: food.id,
-  active: true,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-const user: AdminUserDto = {
-  id: "10000000-0000-4000-8000-000000000001",
-  displayName: "Manager A",
-  employeeCode: "manager.a",
-  roles: ["DIVISION_MANAGER"],
-  locationIds: [pub.id],
-  active: true,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-const userB: AdminUserDto = {
-  ...user,
-  id: "10000000-0000-4000-8000-000000000002",
-  displayName: "Manager B",
-};
-const scope: AdminUserManagementScopeDto = {
-  id: "20000000-0000-4000-8000-000000000001",
-  userId: user.id,
-  locationId: pub.id,
-  locationCode: pub.code,
-  locationName: pub.name,
-  divisionId: food.id,
-  divisionCode: food.code,
-  divisionName: food.name,
-  active: true,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-const member: AdminUserMembershipDto = {
-  id: "60000000-0000-4000-8000-000000000001",
-  userId: user.id,
-  locationId: pub.id,
-  divisionId: food.id,
-  active: true,
-  createdAt: timestamp,
-  updatedAt: timestamp,
-};
-
-function deferred<T>(): {
-  promise: Promise<T>;
-  resolve: (value: T) => void;
-  reject: (error: Error) => void;
-} {
-  let resolve!: (value: T) => void;
-  let reject!: (error: Error) => void;
-  const promise = new Promise<T>((yes, no) => {
-    resolve = yes;
-    reject = no;
-  });
-  return { promise, resolve, reject };
-}
-
-function button(container: ParentNode, text: string): HTMLButtonElement {
-  const result = [...container.querySelectorAll("button")].find(
-    (candidate) => candidate.textContent?.trim() === text,
-  );
-  if (!result) throw new Error(`Missing button: ${text}`);
-  return result;
-}
-
-function select(container: ParentNode, text: string): HTMLSelectElement {
-  const result = [...container.querySelectorAll("label")]
-    .find((label) => label.textContent?.startsWith(text))
-    ?.querySelector("select");
-  if (!result) throw new Error(`Missing select: ${text}`);
-  return result;
-}
-
-async function choose(control: HTMLSelectElement, value: string): Promise<void> {
-  control.value = value;
-  await dispatchEventInAct(control, new Event("change", { bubbles: true }));
-}
-
-async function settle(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) await flushReact();
-}
-
-describe("Admin Users — separate management scopes", () => {
-  let mounted: MountedReact;
-  let restoreAct: () => void;
-
+describe("Admin Users coherent aggregate edits and historical authority", () => {
+  let api: AdminHttpFixture;
+  let page: MountedReact;
+  let restore: () => void;
   beforeEach(() => {
-    restoreAct = enableReactActEnvironment();
-    for (const mock of Object.values(mocks)) mock.mockReset();
-    mocks.listAdminUsers.mockResolvedValue([user, userB]);
-    mocks.listLocations.mockResolvedValue([pub, nava]);
-    mocks.listAdminLocations.mockResolvedValue([pub, nava]);
-    mocks.listAdminDivisions.mockResolvedValue([food, bar]);
-    mocks.listAdminLocationDivisions.mockResolvedValue([pair]);
-    mocks.listAdminUserManagementScopes.mockResolvedValue([]);
-    mocks.listAdminUserMemberships.mockResolvedValue([member]);
+    restore = enableReactActEnvironment();
+    api = httpFixture();
+    vi.stubGlobal("fetch", vi.fn(api.fetch));
+    vi.spyOn(window, "confirm").mockReturnValue(true);
   });
-
   afterEach(async () => {
-    // No scope action may save user access or mutate organizational memberships.
-    for (const mock of [
-      mocks.createAdminUser,
-      mocks.updateAdminUser,
-      mocks.createAdminUserMembership,
-      mocks.activateAdminUserMembership,
-      mocks.deactivateAdminUserMembership,
-    ])
-      expect(mock).not.toHaveBeenCalled();
-    await mounted?.unmount();
-    restoreAct();
+    await page?.unmount();
+    restore();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   });
-
-  async function open(target: AdminUserDto = user): Promise<void> {
-    if (!mounted || !document.body.contains(mounted.container)) {
-      mocks.listAdminUsers.mockResolvedValue([target, userB]);
-      mounted = await mountReact(createElement(AdminUsersPage));
-      await settle();
-    }
-    const card = [...mounted.container.querySelectorAll(".admin-user-card")].find(
-      (candidate) => candidate.querySelector("h2")?.textContent === target.displayName,
-    );
-    if (!card) throw new Error("User card missing");
-    await dispatchClick(button(card, "Editează accesul"));
+  async function open() {
+    page = await mountReact(createElement(AdminUsersPage));
+    await settle();
+    await dispatchClick(button(page.container, "Editează accesul"));
     await settle();
   }
-
-  function section(): HTMLElement {
-    const element = mounted.container.querySelector(".management-scopes-section");
-    if (!(element instanceof HTMLElement)) throw new Error("Management scope section missing");
-    return element;
-  }
-
-  async function selectSpecific(): Promise<void> {
-    await choose(select(section(), "Locație managerială"), pub.id);
-    await choose(select(section(), "Divizie managerială"), food.id);
-  }
-
-  it("lazy-loads separate sections and never treats a membership as managerial authority", async () => {
-    mounted = await mountReact(createElement(AdminUsersPage));
-    await settle();
-    expect(mocks.listAdminUserManagementScopes).not.toHaveBeenCalled();
+  const state = () => api.states.get(uid)!;
+  it("loads all fields from one coherent snapshot, not the list or relationship GETs", async () => {
+    api.users = [{ ...state(), displayName: "Stale list name", roles: ["STAFF"] }];
     await open();
-    expect(mocks.listAdminUserManagementScopes).toHaveBeenCalledWith("test.access.token", user.id);
-    expect(mounted.container.textContent).toContain("Roluri");
-    expect(mounted.container.textContent).toContain("Locații — acces actual");
-    const membershipSection = mounted.container.querySelector(".membership-section");
-    expect(membershipSection?.textContent).toContain("Apartenențe organizaționale");
-    expect(membershipSection?.textContent).not.toContain("Autoritate managerială");
-    expect(section().closest(".membership-section")).toBeNull();
-    expect(section().textContent).toContain(
-      "Apartenența organizațională nu acordă autoritate managerială",
+    expect(
+      page.container.querySelector<HTMLInputElement>('[name="admin-user-display-name"]')!.value,
+    ).toBe("Utilizator Test");
+    expect(choice(page.container, "Manager divizie").checked).toBe(true);
+    expect(choice(page.container, "Contabilitate / Financiar").checked).toBe(true);
+    expect(choice(page.container, "Poate primi taskuri în divizia administrată").checked).toBe(
+      false,
     );
-    expect(section().textContent).toContain("nu schimbă permisiunile operaționale");
-    expect(section().textContent).toContain("Nu există autoritate managerială configurată");
-    expect(mounted.container.querySelectorAll("form")).toHaveLength(1);
+    expect(api.requests.filter((request) => request.path.endsWith("/access-state"))).toHaveLength(
+      1,
+    );
+    expect(api.requests.some((request) => /memberships|management-scopes/.test(request.path))).toBe(
+      false,
+    );
   });
-
-  it("DM creates only a specific Location + Division scope without requiring membership", async () => {
-    mocks.listAdminUserMemberships.mockResolvedValue([]);
-    mocks.createAdminUserManagementScope.mockResolvedValue(scope);
-    mocks.listAdminUserManagementScopes.mockResolvedValueOnce([]).mockResolvedValue([scope]);
+  it("uses the snapshot token in exactly one PATCH and retains blank-PIN semantics", async () => {
     await open();
-    expect(section().textContent).not.toContain("Toată locația");
-    await selectSpecific();
-    expect(button(section(), "Adaugă scope").disabled).toBe(false);
-    await dispatchClick(button(section(), "Adaugă scope"));
+    await fill(page.container, "admin-user-display-name", "Nume actualizat");
+    expect(mutations(api)).toHaveLength(0);
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(1);
+    expect(mutations(api)[0]).toMatchObject({
+      path: `/admin/users/${uid}`,
+      method: "PATCH",
+      body: {
+        expectedAccessStateToken: tokenA,
+        displayName: "Nume actualizat",
+        accessConfiguration: activeAccess(snapshotFixture(api.catalog)),
+      },
+    });
+    expect(mutations(api)[0]!.body).not.toHaveProperty("secret");
+    expect(page.container.textContent).toContain("Accesul utilizatorului a fost actualizat.");
+    await dispatchClick(button(page.container, "Editează accesul"));
     await settle();
-    expect(mocks.createAdminUserManagementScope).toHaveBeenCalledExactlyOnceWith(
-      "test.access.token",
-      user.id,
-      { locationId: pub.id, divisionId: food.id },
-    );
-    expect(section().textContent).toContain("FOOD — Bucătărie / Food");
-    expect(section().textContent).toContain("a fost salvată");
-    expect(mocks.listAdminUserManagementScopes).toHaveBeenCalledTimes(2);
-    expect(mocks.listAdminUserMemberships).toHaveBeenCalledTimes(1);
+    await fill(page.container, "admin-user-display-name", "Al doilea nume");
+    await submit(page.container);
+    expect(mutations(api)[1]!.body!.expectedAccessStateToken).toBe(tokenB);
   });
-
-  it("LM creates location-wide with an explicit null division", async () => {
-    const wide = { ...scope, divisionId: null, divisionCode: null, divisionName: null };
-    mocks.createAdminUserManagementScope.mockResolvedValue(wide);
-    mocks.listAdminUserManagementScopes.mockResolvedValueOnce([]).mockResolvedValue([wide]);
-    await open({ ...user, roles: ["LOCATION_MANAGER"] });
-    expect(section().textContent).not.toContain("Divizie managerială");
-    expect(section().textContent).toContain("Toată locația");
-    await choose(select(section(), "Locație managerială"), pub.id);
-    await dispatchClick(button(section(), "Adaugă scope"));
+  it("keeps authoritative mutation data when subsequent list refresh fails", async () => {
+    await open();
+    api.overrides.set("GET /admin/users", () => json({ message: "List unavailable" }, 503));
+    await fill(page.container, "admin-user-display-name", "Nume salvat");
+    await submit(page.container);
+    expect(page.container.textContent).toContain("Nume salvat");
+    expect(page.container.textContent).toContain("datele salvate sunt păstrate");
+    expect(mutations(api)).toHaveLength(1);
+  });
+  it("stale 409 preserves draft, blocks retry, and requires warned explicit reload", async () => {
+    await open();
+    await fill(page.container, "admin-user-display-name", "Draft păstrat");
+    api.overrides.set(`PATCH /admin/users/${uid}`, () =>
+      json({ error: "admin_user_state_stale", message: "Stale" }, 409),
+    );
+    await submit(page.container);
+    expect(page.container.textContent).toContain(
+      "Accesul acestui utilizator a fost modificat între timp",
+    );
+    expect(
+      page.container.querySelector<HTMLInputElement>('[name="admin-user-display-name"]')!.value,
+    ).toBe("Draft păstrat");
+    expect(button(page.container, "Salvează modificările").disabled).toBe(true);
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(1);
+    vi.mocked(window.confirm).mockReturnValueOnce(false);
+    await dispatchClick(button(page.container, "Reîncarcă datele"));
     await settle();
-    expect(mocks.createAdminUserManagementScope).toHaveBeenCalledExactlyOnceWith(
-      "test.access.token",
-      user.id,
-      { locationId: pub.id, divisionId: null },
+    expect(api.requests.filter((request) => request.path.endsWith("/access-state"))).toHaveLength(
+      1,
     );
-    expect(section().querySelector(".management-scope-card")?.textContent).toContain(
-      "Toată locația",
+    api.states.set(uid, { ...state(), displayName: "Nume mai nou", accessStateToken: tokenB });
+    await dispatchClick(button(page.container, "Reîncarcă datele"));
+    await settle();
+    expect(window.confirm).toHaveBeenCalledWith(
+      expect.stringContaining("elimina modificările nesalvate"),
     );
+    expect(
+      page.container.querySelector<HTMLInputElement>('[name="admin-user-display-name"]')!.value,
+    ).toBe("Nume mai nou");
+    api.overrides.delete(`PATCH /admin/users/${uid}`);
+    await submit(page.container);
+    expect(mutations(api)[1]!.body!.expectedAccessStateToken).toBe(tokenB);
   });
-
-  it("a dual-role manager explicitly chooses the compatible shape", async () => {
-    await open({ ...user, roles: ["DIVISION_MANAGER", "LOCATION_MANAGER"] });
-    await selectSpecific();
-    await choose(select(section(), "Tip de autoritate"), "location");
-    expect(section().textContent).not.toContain("Divizie managerială");
-    await choose(select(section(), "Tip de autoritate"), "specific");
-    expect(select(section(), "Divizie managerială").value).toBe("");
-    expect(button(section(), "Adaugă scope").disabled).toBe(true);
-  });
-
-  it.each<RoleCode>(["STAFF", "DEPARTMENT_MANAGER", "EXECUTIVE_MANAGER"])(
-    "%s cannot create incompatible scope forms",
-    async (role) => {
-      await open({ ...user, roles: [role] });
-      expect(section().querySelector(".management-scope-create")).toBeNull();
-      expect(mocks.createAdminUserManagementScope).not.toHaveBeenCalled();
-      expect(section().textContent).toContain(
-        role === "EXECUTIVE_MANAGER" ? "nu are nevoie de scope-uri" : "Rol incompatibil",
-      );
+  it.each(["snapshot", "locations", "divisions", "mappings"])(
+    "failed %s load never becomes empty access",
+    async (source) => {
+      const path =
+        source === "snapshot"
+          ? `/admin/users/${uid}/access-state`
+          : source === "locations"
+            ? "/admin/locations"
+            : source === "divisions"
+              ? "/admin/divisions"
+              : "/admin/location-divisions";
+      api.overrides.set(`GET ${path}`, () => json({ message: "Unavailable" }, 503));
+      await open();
+      expect(button(page.container, "Salvează modificările").disabled).toBe(true);
+      await submit(page.container);
+      expect(mutations(api)).toHaveLength(0);
+      expect(page.container.textContent).toContain("Salvarea este blocată");
     },
   );
-
-  it("keeps active and inactive canonical rows visible, including historical parent names", async () => {
-    mocks.listAdminUserManagementScopes.mockResolvedValue([
-      scope,
+  it("unloaded snapshot keeps Save disabled until complete response arrives", async () => {
+    let release!: (value: Response) => void;
+    api.overrides.set(
+      `GET /admin/users/${uid}/access-state`,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    await open();
+    expect(button(page.container, "Salvează modificările").disabled).toBe(true);
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(0);
+    release(json(state()));
+    await settle();
+    expect(button(page.container, "Salvează modificările").disabled).toBe(false);
+  });
+  it("rejects malformed snapshot missing its authoritative token", async () => {
+    api.overrides.set(`GET /admin/users/${uid}/access-state`, () =>
+      json({ ...state(), accessStateToken: undefined }),
+    );
+    await open();
+    expect(button(page.container, "Salvează modificările").disabled).toBe(true);
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(0);
+  });
+  it.each(["mixed managers", "different divisions", "unrelated work", "department", "external"])(
+    "opens %s losslessly in Advanced mode",
+    async (kind) => {
+      const source = state();
+      const extra = {
+        ...source.accessConfiguration.managementScopes[0]!,
+        id: "extra",
+        divisionId: api.catalog.divisions[1]!.id,
+      };
+      if (kind === "mixed managers") {
+        source.roles.push("LOCATION_MANAGER");
+        source.accessConfiguration.managementScopes.push({ ...extra, divisionId: null });
+      }
+      if (kind === "different divisions") source.accessConfiguration.managementScopes.push(extra);
+      if (kind === "unrelated work")
+        source.accessConfiguration.memberships.push({
+          ...extra,
+          divisionId: api.catalog.divisions[1]!.id,
+        });
+      if (kind === "department" || kind === "external") {
+        source.roles = [kind === "department" ? "DEPARTMENT_MANAGER" : "EXTERNAL_PARTNER"];
+        source.accessConfiguration.managementScopes = [];
+      }
+      const expected = activeAccess(source);
+      await open();
+      expect(page.container.textContent).toContain(
+        "Acest utilizator are o configurație de acces personalizată",
+      );
+      expect(button(page.container, "Folosește formularul simplu").disabled).toBe(true);
+      await fill(page.container, "admin-user-display-name", "Doar profil");
+      await submit(page.container);
+      expect(mutations(api)[0]!.body).toMatchObject({
+        roles: source.roles,
+        accessConfiguration: expected,
+      });
+    },
+  );
+  it.each(["location", "division", "mapping", "user"])(
+    "preserves active history under inactive %s with no implicit reactivation",
+    async (parent) => {
+      const source = state();
+      source.accessConfiguration.memberships = [
+        {
+          ...source.accessConfiguration.managementScopes[0]!,
+          divisionId: api.catalog.divisions[0]!.id,
+          id: "history-work",
+        },
+      ];
+      if (parent === "location") api.catalog.locations[0]!.active = false;
+      if (parent === "division") api.catalog.divisions[0]!.active = false;
+      if (parent === "mapping") api.catalog.mappings[0]!.active = false;
+      if (parent === "user") source.active = false;
+      const expected = activeAccess(source);
+      await open();
+      expect(page.container.textContent).toContain("Acces istoric activ");
+      if (parent === "location")
+        expect(page.container.textContent).toContain("Locație nouă din catalog (inactivă)");
+      await fill(page.container, "admin-user-display-name", "Profil istoric");
+      await submit(page.container);
+      expect(mutations(api)[0]!.body).toMatchObject({
+        active: source.active,
+        accessConfiguration: expected,
+      });
+      expect(mutations(api)).toHaveLength(1);
+    },
+  );
+  it("inactive relationship history is visible but never automatically reactivated", async () => {
+    const source = state();
+    source.accessConfiguration.memberships = [
       {
-        ...scope,
-        id: "inactive-wide",
-        divisionId: null,
-        divisionCode: null,
-        divisionName: null,
+        ...source.accessConfiguration.managementScopes[0]!,
+        divisionId: api.catalog.divisions[0]!.id,
+        id: "inactive-work",
         active: false,
       },
-    ]);
-    mocks.listAdminLocations.mockResolvedValue([{ ...pub, active: false }]);
-    mocks.listAdminDivisions.mockResolvedValue([{ ...food, active: false }]);
+    ];
     await open();
-    const cards = section().querySelectorAll(".management-scope-card");
-    expect(cards).toHaveLength(2);
-    expect(cards[0]?.textContent).toContain("BP — Barrels Pub");
-    expect(cards[0]?.textContent).toContain("FOOD — Bucătărie / Food");
-    expect(cards[0]?.querySelector(".user-status")?.textContent).toBe("Activ");
-    expect(cards[1]?.textContent).toContain("Toată locația");
-    expect(cards[1]?.querySelector(".user-status")?.textContent).toBe("Inactiv");
-    expect(button(cards[1]!, "Reactivează").disabled).toBe(true);
+    expect(page.container.textContent).toContain("Istoric inactiv — fără reactivare automată");
+    await fill(page.container, "admin-user-display-name", "Profil fără reactivare");
+    await submit(page.container);
+    expect(mutations(api)[0]!.body!.accessConfiguration).toMatchObject({ memberships: [] });
   });
-
-  it("deactivates by ID despite inactive user, location, division, mapping and incompatible role", async () => {
-    mocks.listAdminLocations.mockResolvedValue([{ ...pub, active: false }]);
-    mocks.listAdminDivisions.mockResolvedValue([{ ...food, active: false }]);
-    mocks.listAdminLocationDivisions.mockResolvedValue([{ ...pair, active: false }]);
-    mocks.listAdminUserManagementScopes
-      .mockResolvedValueOnce([scope])
-      .mockResolvedValue([{ ...scope, active: false }]);
-    mocks.deactivateAdminUserManagementScope.mockResolvedValue({ ...scope, active: false });
-    await open({ ...user, active: false, roles: ["STAFF"] });
-    expect(button(section(), "Dezactivează").disabled).toBe(false);
-    await dispatchClick(button(section(), "Dezactivează"));
-    await settle();
-    expect(mocks.deactivateAdminUserManagementScope).toHaveBeenCalledExactlyOnceWith(
-      "test.access.token",
-      user.id,
-      scope.id,
+  it("advanced explicit reactivation is staged and never calls a lifecycle endpoint", async () => {
+    const source = state();
+    source.roles.push("DEPARTMENT_MANAGER");
+    source.accessConfiguration.memberships = [
+      {
+        ...source.accessConfiguration.managementScopes[0]!,
+        divisionId: api.catalog.divisions[0]!.id,
+        id: "inactive-work",
+        active: false,
+      },
+    ];
+    await open();
+    const before = api.requests.length;
+    await clickChoice(
+      page.container,
+      "Taskuri: Locație nouă din catalog — Contabilitate / Financiar",
     );
-    expect(section().querySelector(".user-status")?.textContent).toBe("Inactiv");
+    expect(api.requests).toHaveLength(before);
+    expect(page.container.textContent).toContain("Reactivare la salvare");
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(1);
+    expect(mutations(api)[0]!.body!.accessConfiguration).toMatchObject({
+      memberships: [
+        { locationId: source.locationIds[0], divisionId: api.catalog.divisions[0]!.id },
+      ],
+    });
   });
-
-  it("reactivates the same scope ID instead of creating a duplicate", async () => {
-    mocks.listAdminUserManagementScopes
-      .mockResolvedValueOnce([{ ...scope, active: false }])
-      .mockResolvedValue([scope]);
-    mocks.activateAdminUserManagementScope.mockResolvedValue(scope);
-    await open();
-    await selectSpecific();
-    expect(button(section(), "Adaugă scope").disabled).toBe(true);
-    expect(section().textContent).toContain("Reactivează înregistrarea inactivă");
-    await dispatchClick(button(section(), "Reactivează"));
-    await settle();
-    expect(mocks.activateAdminUserManagementScope).toHaveBeenCalledExactlyOnceWith(
-      "test.access.token",
-      user.id,
-      scope.id,
-    );
-    expect(mocks.createAdminUserManagementScope).not.toHaveBeenCalled();
-    expect(section().querySelectorAll(".management-scope-card")).toHaveLength(1);
-    expect(section().querySelector(".user-status")?.textContent).toBe("Activ");
-  });
-
-  it("prevents creation of an already active triple", async () => {
-    mocks.listAdminUserManagementScopes.mockResolvedValue([scope]);
-    await open();
-    await selectSpecific();
-    expect(section().textContent).toContain("Scope-ul este deja activ");
-    expect(button(section(), "Adaugă scope").disabled).toBe(true);
-    await dispatchClick(button(section(), "Adaugă scope"));
-    expect(mocks.createAdminUserManagementScope).not.toHaveBeenCalled();
-  });
-
-  it("only offers active legacy access locations and active exact division mappings", async () => {
-    mocks.listAdminDivisions.mockResolvedValue([
-      food,
-      bar,
-      { ...food, id: "inactive-division", active: false },
-    ]);
-    mocks.listAdminLocationDivisions.mockResolvedValue([
-      pair,
-      { ...pair, id: "inactive-mapping", divisionId: bar.id, active: false },
-      { ...pair, id: "other-mapping", divisionId: bar.id, locationId: nava.id },
-      { ...pair, id: "inactive-division-mapping", divisionId: "inactive-division" },
-    ]);
-    await open();
-    expect(
-      [...select(section(), "Locație managerială").options].map((option) => option.value),
-    ).toEqual(["", pub.id]);
-    await choose(select(section(), "Locație managerială"), pub.id);
-    expect(
-      [...select(section(), "Divizie managerială").options].map((option) => option.value),
-    ).toEqual(["", food.id]);
-  });
-
-  it("changing location clears the selected division before another create", async () => {
-    await open({ ...user, locationIds: [pub.id, nava.id] });
-    await selectSpecific();
-    await choose(select(section(), "Locație managerială"), nava.id);
-    expect(select(section(), "Divizie managerială").value).toBe("");
-    expect(button(section(), "Adaugă scope").disabled).toBe(true);
-    expect(section().textContent).toContain("Nu există divizii active asociate");
-  });
-
-  it.each(["user", "location", "division", "mapping", "legacy access", "role"])(
-    "blocks reactivation with invalid %s",
-    async (invalid) => {
-      mocks.listAdminUserManagementScopes.mockResolvedValue([{ ...scope, active: false }]);
-      if (invalid === "location")
-        mocks.listAdminLocations.mockResolvedValue([{ ...pub, active: false }]);
-      if (invalid === "division")
-        mocks.listAdminDivisions.mockResolvedValue([{ ...food, active: false }]);
-      if (invalid === "mapping")
-        mocks.listAdminLocationDivisions.mockResolvedValue([{ ...pair, active: false }]);
-      await open({
-        ...user,
-        active: invalid !== "user",
-        locationIds: invalid === "legacy access" ? [] : user.locationIds,
-        roles: invalid === "role" ? ["LOCATION_MANAGER"] : user.roles,
+  it.each(["memberships", "managementScopes", "both"])(
+    "clear-all %s requires confirmation and sends deliberate empty selections",
+    async (which) => {
+      const source = state();
+      source.active = false;
+      source.accessConfiguration.memberships = [
+        {
+          ...source.accessConfiguration.managementScopes[0]!,
+          divisionId: api.catalog.divisions[0]!.id,
+          id: "work",
+        },
+      ];
+      if (which === "memberships") source.accessConfiguration.managementScopes = [];
+      if (which === "managementScopes") source.accessConfiguration.memberships = [];
+      api.catalog.locations[0]!.active = false;
+      await open();
+      if (which !== "managementScopes")
+        await clickChoice(
+          page.container,
+          "Taskuri: Locație nouă din catalog (inactivă) — Contabilitate / Financiar",
+        );
+      if (which !== "memberships")
+        await clickChoice(
+          page.container,
+          "Autoritate: Locație nouă din catalog (inactivă) — Contabilitate / Financiar",
+        );
+      expect(mutations(api)).toHaveLength(0);
+      vi.mocked(window.confirm).mockReturnValueOnce(false);
+      await submit(page.container);
+      expect(mutations(api)).toHaveLength(0);
+      await submit(page.container);
+      expect(window.confirm).toHaveBeenCalledWith(expect.stringContaining("Vei elimina"));
+      expect(mutations(api)[0]!.body!.accessConfiguration).toEqual({
+        memberships: [],
+        managementScopes: [],
       });
-      expect(button(section(), "Reactivează").disabled).toBe(true);
-      await dispatchClick(button(section(), "Reactivează"));
-      expect(mocks.activateAdminUserManagementScope).not.toHaveBeenCalled();
     },
   );
-
-  it("blocks scope actions until unsaved role/access/status changes are saved", async () => {
-    await open({ ...user, roles: ["LOCATION_MANAGER"] });
-    const roleLabel = [...mounted.container.querySelectorAll(".roles-grid label")].find(
-      (label) => label.textContent === "Division Manager",
-    );
-    await dispatchClick(roleLabel!.querySelector("input")!);
-    expect(section().textContent).toContain("Salvează mai întâi");
-    expect(section().textContent).not.toContain("Divizie managerială");
-    expect(section().querySelector("fieldset")?.disabled).toBe(true);
-    expect(mocks.createAdminUserManagementScope).not.toHaveBeenCalled();
-  });
-
-  it("handles loading, failed list and explicit retry without treating failure as empty", async () => {
-    const initial = deferred<AdminUserManagementScopeDto[]>();
-    mocks.listAdminUserManagementScopes.mockReturnValueOnce(initial.promise).mockResolvedValue([]);
-    await open();
-    expect(section().textContent).toContain("Se încarcă autoritatea managerială");
-    expect(section().textContent).not.toContain("Nu există autoritate managerială configurată");
-    await runInAct(() => initial.reject(new Error("offline")));
-    await settle();
-    expect(section().textContent).toContain("Autoritatea managerială nu a putut fi încărcată");
-    expect(section().textContent).not.toContain("Nu există autoritate managerială configurată");
-    await dispatchClick(button(section(), "Reîncarcă autoritatea managerială"));
-    await settle();
-    expect(section().textContent).toContain("Nu există autoritate managerială configurată");
-  });
-
-  it("catalog failure preserves canonical scope display and still allows deactivation", async () => {
-    mocks.listAdminLocations.mockRejectedValue(new Error("offline"));
-    mocks.listAdminUserManagementScopes.mockResolvedValue([scope]);
-    await open();
-    expect(section().textContent).toContain("Catalogul nu a putut fi încărcat");
-    expect(section().textContent).toContain("BP — Barrels Pub");
-    expect(button(section(), "Dezactivează").disabled).toBe(false);
-    expect(button(section(), "Adaugă scope").disabled).toBe(true);
-  });
-
-  it.each(["create", "deactivate", "reactivate"])(
-    "disables repeated %s while pending",
-    async (action) => {
-      const mutation = deferred<AdminUserManagementScopeDto>();
-      if (action === "create")
-        mocks.createAdminUserManagementScope.mockReturnValue(mutation.promise);
-      else {
-        mocks.listAdminUserManagementScopes.mockResolvedValue([
-          { ...scope, active: action === "deactivate" },
-        ]);
-        (action === "deactivate"
-          ? mocks.deactivateAdminUserManagementScope
-          : mocks.activateAdminUserManagementScope
-        ).mockReturnValue(mutation.promise);
-      }
-      await open();
-      if (action === "create") await selectSpecific();
-      const control = button(
-        section(),
-        action === "create"
-          ? "Adaugă scope"
-          : action === "deactivate"
-            ? "Dezactivează"
-            : "Reactivează",
-      );
-      await dispatchClick(control);
-      await dispatchClick(control);
-      expect(control.disabled).toBe(true);
-      expect(section().textContent).toContain(
-        action === "create" ? "Se creează…" : "Se actualizează…",
-      );
-      const mock =
-        action === "create"
-          ? mocks.createAdminUserManagementScope
-          : action === "deactivate"
-            ? mocks.deactivateAdminUserManagementScope
-            : mocks.activateAdminUserManagementScope;
-      expect(mock).toHaveBeenCalledTimes(1);
-      await runInAct(() => mutation.resolve({ ...scope, active: action !== "deactivate" }));
-      await settle();
-    },
-  );
-
-  it("reloads a concurrent duplicate and exposes reactivation without another create", async () => {
-    mocks.createAdminUserManagementScope.mockRejectedValue(
-      new ApiError("duplicate", 409, "management_scope_inactive_exists"),
-    );
-    mocks.listAdminUserManagementScopes
-      .mockResolvedValueOnce([])
-      .mockResolvedValue([{ ...scope, active: false }]);
-    await open();
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(section().textContent).toContain("există deja, dar este inactivă");
-    expect(section().textContent).toContain("Datele au fost reîncărcate");
-    expect(button(section(), "Reactivează").disabled).toBe(false);
-    expect(mocks.createAdminUserManagementScope).toHaveBeenCalledTimes(1);
-    expect(mocks.activateAdminUserManagementScope).not.toHaveBeenCalled();
-  });
-
-  it("handles a generic API error and clears pending without a fake success", async () => {
-    mocks.createAdminUserManagementScope.mockRejectedValue(new Error("offline"));
-    await open();
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(section().textContent).toContain("nu a putut fi actualizată");
-    expect(section().textContent).not.toContain("a fost salvată");
-    expect(button(section(), "Adaugă scope").disabled).toBe(false);
-  });
-
-  it("keeps the returned DTO when mutation succeeds but refetch fails, with an accurate message", async () => {
-    mocks.createAdminUserManagementScope.mockResolvedValue(scope);
-    mocks.listAdminUserManagementScopes
-      .mockResolvedValueOnce([])
-      .mockRejectedValue(new Error("offline"));
-    await open();
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(section().textContent).toContain("FOOD — Bucătărie / Food");
-    expect(section().textContent).toContain(
-      "Salvarea a reușit, dar datele nu au putut fi reîncărcate",
-    );
-    expect(section().textContent).not.toContain("nu a putut fi actualizată");
-  });
-
-  it("refreshes authoritative role/user state on conflict, without granting draft authority", async () => {
-    mocks.createAdminUserManagementScope.mockRejectedValue(
-      new ApiError("inactive", 409, "management_scope_user_inactive"),
+  it("does not ask for clear-all confirmation if nothing was active initially", async () => {
+    api.states.set(
+      uid,
+      snapshotFixture(api.catalog, ["EXECUTIVE_MANAGER"], {
+        memberships: [],
+        managementScopes: [],
+      }),
     );
     await open();
-    mocks.listAdminUsers.mockResolvedValue([{ ...user, active: false }, userB]);
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(section().textContent).toContain("Utilizator inactiv");
-    expect(section().querySelector("fieldset")?.disabled).toBe(true);
-    expect(section().textContent).toContain("Datele au fost reîncărcate");
+    await submit(page.container);
+    expect(window.confirm).not.toHaveBeenCalled();
+    expect(mutations(api)).toHaveLength(1);
   });
-
-  it("failed conflict recovery blocks stale user context until an authoritative retry succeeds", async () => {
-    mocks.createAdminUserManagementScope.mockRejectedValue(
-      new ApiError("role", 409, "management_scope_role_incompatible"),
-    );
+  it("active to inactive profile edit preserves the unchanged desired relationships", async () => {
     await open();
-    mocks.listAdminUsers.mockRejectedValue(new Error("offline"));
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(section().textContent).toContain("Datele actuale nu au putut fi reîncărcate");
-    expect(section().textContent).not.toContain("Datele au fost reîncărcate");
-    expect(button(section(), "Adaugă scope").disabled).toBe(true);
-    await dispatchClick(button(section(), "Reîncarcă autoritatea managerială"));
-    await settle();
-    expect(section().textContent).toContain("Configurarea rămâne blocată");
-    mocks.listAdminUsers.mockResolvedValue([{ ...user, roles: ["STAFF"] }, userB]);
-    await dispatchClick(button(section(), "Reîncarcă autoritatea managerială"));
-    await settle();
-    expect(section().querySelector(".management-scope-create")).toBeNull();
-    expect(section().textContent).toContain("Rol incompatibil");
-    expect(mocks.createAdminUserManagementScope).toHaveBeenCalledTimes(1);
+    await clickChoice(page.container, "Cont activ");
+    await submit(page.container);
+    expect(mutations(api)[0]!.body).toMatchObject({
+      active: false,
+      accessConfiguration: activeAccess(snapshotFixture(api.catalog)),
+    });
   });
-
-  it("an in-flight conflict user refresh for A cannot reset B's editor", async () => {
-    const refresh = deferred<AdminUserDto[]>();
-    mocks.createAdminUserManagementScope.mockRejectedValue(
-      new ApiError("inactive", 409, "management_scope_user_inactive"),
-    );
+  it("cannot add new relationships to an inactive user but can remove historical access", async () => {
+    state().active = false;
     await open();
-    mocks.listAdminUsers.mockReturnValue(refresh.promise);
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(mocks.listAdminUsers).toHaveBeenCalledTimes(2);
-    await open(userB);
-    await runInAct(() => refresh.resolve([{ ...user, active: false }]));
-    await settle();
-    expect(mounted.container.querySelector(".admin-user-form h2")?.textContent).toBe(
-      userB.displayName,
+    expect(choice(page.container, "Taskuri: Locație nouă din catalog — Bucătărie").disabled).toBe(
+      true,
     );
-    expect(section().textContent).not.toContain("Utilizator inactiv");
-    expect(section().querySelector(".error")).toBeNull();
-    await selectSpecific();
-    expect(button(section(), "Adaugă scope").disabled).toBe(false);
-  });
-
-  it("a delayed post-mutation refetch for A cannot replace B's scope list", async () => {
-    const refresh = deferred<AdminUserManagementScopeDto[]>();
-    mocks.createAdminUserManagementScope.mockResolvedValue(scope);
-    mocks.listAdminUserManagementScopes
-      .mockResolvedValueOnce([])
-      .mockReturnValueOnce(refresh.promise)
-      .mockResolvedValue([]);
-    await open();
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(mocks.listAdminUserManagementScopes).toHaveBeenCalledTimes(2);
-    await open(userB);
-    await runInAct(() => refresh.resolve([scope]));
-    await settle();
-    expect(section().querySelectorAll(".management-scope-card")).toHaveLength(0);
-    expect(section().querySelector(".success")).toBeNull();
-    expect(section().getAttribute("aria-busy")).toBe("false");
-  });
-
-  it("closes the editor if the target disappeared", async () => {
-    mocks.createAdminUserManagementScope.mockRejectedValue(
-      new ApiError("missing", 404, "user_not_found"),
-    );
-    await open();
-    mocks.listAdminUsers.mockResolvedValue([userB]);
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(mounted.container.querySelector(".management-scopes-section")).toBeNull();
-    expect(mounted.container.textContent).toContain(
-      "Utilizatorul nu mai există. Editorul a fost închis.",
-    );
-  });
-
-  it("User A → B ignores A's delayed list response", async () => {
-    const late = deferred<AdminUserManagementScopeDto[]>();
-    mocks.listAdminUserManagementScopes.mockImplementation((_token: string, id: string) =>
-      id === user.id ? late.promise : Promise.resolve([]),
-    );
-    await open();
-    await open(userB);
-    await runInAct(() => late.resolve([scope]));
-    await settle();
-    expect(section().querySelectorAll(".management-scope-card")).toHaveLength(0);
-    expect(section().textContent).toContain("Nu există autoritate managerială configurată");
-    expect(section().getAttribute("aria-busy")).toBe("false");
-  });
-
-  it.each(["success", "failure"])(
-    "User A → B ignores A's delayed mutation %s and B can still act",
-    async (outcome) => {
-      const late = deferred<AdminUserManagementScopeDto>();
-      mocks.createAdminUserManagementScope
-        .mockReturnValueOnce(late.promise)
-        .mockResolvedValue({ ...scope, userId: userB.id });
-      await open();
-      await selectSpecific();
-      await dispatchClick(button(section(), "Adaugă scope"));
-      await open(userB);
-      await runInAct(() =>
-        outcome === "success"
-          ? late.resolve(scope)
-          : late.reject(new ApiError("duplicate", 409, "management_scope_already_active")),
-      );
-      await settle();
-      expect(section().querySelectorAll(".management-scope-card")).toHaveLength(0);
-      expect(section().querySelector(".success")).toBeNull();
-      expect(section().querySelector(".error")).toBeNull();
-      expect(mocks.listAdminUsers).toHaveBeenCalledTimes(1);
-      await selectSpecific();
-      expect(button(section(), "Adaugă scope").disabled).toBe(false);
-      await dispatchClick(button(section(), "Adaugă scope"));
-      await settle();
-      expect(mocks.createAdminUserManagementScope).toHaveBeenLastCalledWith(
-        "test.access.token",
-        userB.id,
-        { locationId: pub.id, divisionId: food.id },
-      );
-    },
-  );
-
-  it("scope mutations preserve legacy locationIds, roles and existing membership checkbox state", async () => {
-    mocks.createAdminUserManagementScope.mockResolvedValue(scope);
-    mocks.listAdminUserManagementScopes.mockResolvedValueOnce([]).mockResolvedValue([scope]);
-    const before = structuredClone(user);
-    await open();
-    const membershipCheckbox = mounted.container.querySelector<HTMLInputElement>(
-      '.membership-section input[aria-label="Bucătărie / Food la Barrels Pub"]',
-    );
-    expect(membershipCheckbox?.checked).toBe(true);
-    await selectSpecific();
-    await dispatchClick(button(section(), "Adaugă scope"));
-    await settle();
-    expect(membershipCheckbox?.checked).toBe(true);
-    expect(user).toEqual(before);
-    expect(mocks.listAdminUserMemberships).toHaveBeenCalledTimes(1);
     expect(
-      [...section().querySelectorAll("button")].every((control) => control.type === "button"),
+      choice(page.container, "Autoritate: Locație nouă din catalog — Contabilitate / Financiar")
+        .disabled,
+    ).toBe(false);
+  });
+  it("blocks final location/role inconsistencies without silently removing relationships", async () => {
+    await open();
+    await dispatchClick(button(page.container, "Setări avansate de acces"));
+    await clickChoice(page.container, "Manager divizie");
+    expect(button(page.container, "Salvează modificările").disabled).toBe(true);
+    await clickChoice(page.container, "Manager divizie");
+    await clickChoice(page.container, "Locație: Locație nouă din catalog");
+    expect(button(page.container, "Salvează modificările").disabled).toBe(true);
+    expect(
+      choice(page.container, "Autoritate: Locație nouă din catalog — Contabilitate / Financiar")
+        .checked,
     ).toBe(true);
+    await submit(page.container);
+    expect(mutations(api)).toHaveLength(0);
+  });
+  it("ignores an old editor response after switching users", async () => {
+    let release!: (value: Response) => void;
+    const other = {
+      ...state(),
+      id: "10000000-0000-4000-8000-000000000002",
+      displayName: "Alt utilizator",
+    };
+    api.users.push(other);
+    api.states.set(other.id, other);
+    api.overrides.set(
+      `GET /admin/users/${uid}/access-state`,
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    );
+    await open();
+    const editButtons = [...page.container.querySelectorAll("button")].filter(
+      (row) => row.textContent === "Editează accesul",
+    );
+    await dispatchClick(editButtons[1]!);
+    await settle();
+    release(json(state()));
+    await settle();
+    expect(
+      page.container.querySelector<HTMLInputElement>('[name="admin-user-display-name"]')!.value,
+    ).toBe("Alt utilizator");
+  });
+  it("failed edit retains all local authority/work changes and never writes subresources", async () => {
+    await open();
+    await clickChoice(page.container, "Poate primi taskuri în divizia administrată");
+    api.overrides.set(`PATCH /admin/users/${uid}`, () =>
+      json({ message: "Validare respinsă", error: "membership_parent_inactive" }, 409),
+    );
+    await submit(page.container);
+    expect(choice(page.container, "Poate primi taskuri în divizia administrată").checked).toBe(
+      true,
+    );
+    expect(mutations(api)).toHaveLength(1);
+    expect(api.requests.some((request) => /memberships|management-scopes/.test(request.path))).toBe(
+      false,
+    );
   });
 });
