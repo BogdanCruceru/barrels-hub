@@ -50,6 +50,7 @@ interface LinkedApprovalRow {
 }
 function linkedApprovalFromRow(row: LinkedApprovalRow): LinkedApprovalDto {
   return { id: row.id, code: row.payload.code, sourceTaskId: row.source_task_id, locationId: row.approval_location_id,
+    ...(row.payload.linkedApprovalWorkflow === "EXECUTIVE_FIRST" ? { linkedApprovalWorkflow: "EXECUTIVE_FIRST" as const } : {}),
     title: row.payload.title, description: row.payload.description, requestedDecision: row.payload.requestedDecision ?? '',
     status: row.payload.status, approvalAuthorityType: row.approval_authority_type, blocksCompletion: row.blocks_completion,
     approvalDivision: row.approval_division, fulfillmentDivision: row.fulfillment_division,
@@ -679,10 +680,10 @@ export class WorkRequestsRepository {
         ...(fulfillment ? { assignedTaskId: fulfillment.id } : {}) };
       const update = await transaction.query(`UPDATE work_requests
         SET payload=payload || $3::jsonb, updated_at=$4,
-          approval_decided_by_id=$5, approval_decided_at=$4, approval_decision_reason=$6
+          approval_decided_by_id=$5, approval_decided_at=$4, approval_decision_reason=$6, fulfillment_division_id=$7
         WHERE id=$1 AND source_task_id=$2 AND payload->>'kind'='APPROVAL_REQUEST'
           AND payload->>'status' IN ('SUBMITTED','IN_REVIEW') RETURNING id`,
-      [approval.id, approval.sourceTaskId, JSON.stringify(patch), approval.decidedAt, approval.decidedById, approval.decisionReason]);
+      [approval.id, approval.sourceTaskId, JSON.stringify(patch), approval.decidedAt, approval.decidedById, approval.decisionReason, approval.fulfillmentDivision?.id ?? null]);
       if (update.rows.length !== 1) throw linkedApprovalConflict("linked_approval_already_decided");
       if (fulfillment) {
         const inserted = await transaction.query(`INSERT INTO tasks

@@ -7,7 +7,7 @@ import type {
 } from "@barrels/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
-import { TaskApprovalsPanel, approvalProgress } from "./TaskApprovalsPanel";
+import { TaskApprovalsPanel, LinkedApprovalInboxActions, approvalProgress } from "./TaskApprovalsPanel";
 import {
   dispatchClick,
   dispatchEventInAct,
@@ -21,6 +21,7 @@ import {
 const api = vi.hoisted(() => ({
   listTaskApprovals: vi.fn(),
   getTaskApprovalOptions: vi.fn(),
+  getTaskApprovalDecisionOptions: vi.fn(),
   createTaskApproval: vi.fn(),
   supersedeTaskApproval: vi.fn(),
   decideTaskApproval: vi.fn(),
@@ -96,7 +97,8 @@ const task: TaskDto = {
   assigneeName: "Actor",
   sourceRequestId: "request",
   sourceRequestCode: "BH-R",
-  status: "ASSIGNED",
+  status: "IN_PROGRESS",
+  acknowledgedAt: "2026-01-01T00:00:00Z",
   createdAt: "2026-01-01T00:00:00Z",
   updatedAt: "2026-01-01T00:00:00Z",
   blockedReviewAt: null,
@@ -129,6 +131,10 @@ beforeEach(() => {
   restore = enableReactActEnvironment();
   vi.resetAllMocks();
   api.listTaskApprovals.mockResolvedValue([]);
+  api.getTaskApprovalDecisionOptions.mockResolvedValue({
+    divisions: [{ divisionId: division.id, code: division.code, name: division.name }],
+    assignees: [{ userId: "actor", displayName: "Actor" }],
+  });
   api.getTaskApprovalOptions.mockResolvedValue([
     { divisionId: division.id, code: division.code, name: division.name },
   ]);
@@ -197,6 +203,95 @@ function deferred<T>() {
 }
 
 describe("Task approvals UI", () => {
+  it.each(["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("hides creation without explicit takeover in %s", async status => {
+    await render(principal, { ...task, status, acknowledgedAt: undefined });
+    expect(mounted.container.textContent).not.toContain("Solicită aprobare");
+    expect(api.createTaskApproval).not.toHaveBeenCalled();
+  });
+  it.each(["ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("allows only the acknowledged current assignee in %s", async status => {
+    await render(principal, { ...task, status });
+    expect(button("Solicită aprobare")).toBeDefined();
+    await mounted.rerender(<TaskApprovalsPanel task={{ ...task, status, assigneeId: "other" }} principal={principal} token="test" />);
+    expect(mounted.container.textContent).not.toContain("Solicită aprobare");
+  });
+  it.each(["RESOLVED", "ADMIN_CLOSED"] as const)("hides creation in terminal %s despite old acknowledgement", async status => {
+    await render(principal, { ...task, status });
+    expect(mounted.container.textContent).not.toContain("Solicită aprobare");
+  });
+
+  describe.each(["task", "inbox"] as const)("Executive decision from %s", surface => {
+    async function openDecision(mode = "Aprobă") {
+      const current: LinkedApprovalDto = { ...approval, linkedApprovalWorkflow: "EXECUTIVE_FIRST" };
+      api.listTaskApprovals.mockResolvedValue([current]);
+      if (surface === "task") await render();
+      else mounted = await mountReact(<LinkedApprovalInboxActions approval={current} token="test" onSaved={vi.fn()} />);
+      await dispatchClick(button(mode));
+      await flushReact();
+    }
+    it("approves explicitly without follow-up and no child fields", async () => {
+      await openDecision();
+      expect(control<HTMLInputElement>("Fără acțiune ulterioară").checked).toBe(true);
+      expect(mounted.container.querySelector("form select")).toBeNull();
+      await submit();
+      expect(api.decideTaskApproval).toHaveBeenCalledWith("test", task.id, approval.id, {
+        decision: "APPROVE", fulfillmentDivisionId: null,
+      });
+    });
+    it("loads dynamic decision-authorized divisions, then executors, and requires a future deadline", async () => {
+      const custom = { divisionId: "custom", code: "INTERNAL_CUSTOM", name: "Divizie nouă / Custom" };
+      api.getTaskApprovalDecisionOptions.mockResolvedValue({ divisions: [custom], assignees: [{ userId: "actor", displayName: "Actor" }] });
+      await openDecision();
+      await dispatchClick(control("Este necesară o acțiune"));
+      await flushReact();
+      expect(button("Confirmă aprobarea").disabled).toBe(true);
+      expect(control<HTMLSelectElement>("Divizie").options[1]?.textContent).toBe(custom.name);
+      expect(mounted.container.textContent).not.toContain(custom.code);
+      await fill("Divizie", custom.divisionId);
+      expect(api.getTaskApprovalDecisionOptions).toHaveBeenLastCalledWith("test", task.id, approval.id, custom.divisionId);
+      await fill("Executant", "actor");
+      expect(button("Confirmă aprobarea").disabled).toBe(true);
+      await fill("Data termenului", "2099-01-01"); await fill("Ora", "10"); await fill("Minute", "35");
+      await submit();
+      expect(api.decideTaskApproval).toHaveBeenCalledWith("test", task.id, approval.id, {
+        decision: "APPROVE", fulfillmentDivisionId: custom.divisionId, fulfillmentAssigneeId: "actor",
+        fulfillmentDueAt: new Date("2099-01-01T10:35").toISOString(),
+      });
+      expect(api.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
+    });
+    it("changing Division clears executor and ignores the late previous Division response", async () => {
+      const options = [{ divisionId: "a", code: "A", name: "Divizia A" }, { divisionId: "b", code: "B", name: "Divizia B" }];
+      const old = deferred<{ divisions: typeof options; assignees: { userId: string; displayName: string }[] }>();
+      api.getTaskApprovalDecisionOptions.mockImplementation((_token, _task, _approval, id) => id === "a" ? old.promise : Promise.resolve({
+        divisions: options, assignees: id === "b" ? [{ userId: "b-user", displayName: "Current executor" }] : [],
+      }));
+      await openDecision(); await dispatchClick(control("Este necesară o acțiune")); await flushReact();
+      await fill("Divizie", "a"); await fill("Divizie", "b");
+      expect(control("Executant").value).toBe("");
+      await runInAct(() => old.resolve({ divisions: options, assignees: [{ userId: "old", displayName: "STALE" }] }));
+      expect(mounted.container.textContent).not.toContain("STALE");
+      expect(control<HTMLSelectElement>("Executant").options[1]?.textContent).toBe("Current executor");
+    });
+    it("fails closed on decision catalog errors and supports retry", async () => {
+      api.getTaskApprovalDecisionOptions.mockRejectedValueOnce(new ApiError("private", 403));
+      await openDecision(); await dispatchClick(control("Este necesară o acțiune")); await flushReact();
+      expect(button("Confirmă aprobarea").disabled).toBe(true);
+      expect(mounted.container.textContent).toContain("Nu ai permisiunea");
+      expect(mounted.container.textContent).not.toContain("private");
+      await dispatchClick(button("Reîncarcă diviziile")); await flushReact();
+      expect(control<HTMLSelectElement>("Divizie").options).toHaveLength(2);
+    });
+    it("reject requires a reason and has no follow-up controls or payload", async () => {
+      await openDecision("Respinge");
+      expect(mounted.container.querySelector("form select, form input")).toBeNull();
+      expect(button("Confirmă respingerea").disabled).toBe(true);
+      await fill("Motivul deciziei", "Needs revision"); await submit();
+      expect(api.decideTaskApproval).toHaveBeenCalledWith("test", task.id, approval.id, {
+        decision: "REJECT", decisionReason: "Needs revision",
+      });
+      expect(api.getTaskApprovalDecisionOptions).not.toHaveBeenCalled();
+    });
+  });
+
   it("retains the same focused decision input across characters 1–4 and submit enablement", async () => {
     await render();
     await openCreate();
@@ -212,27 +307,18 @@ describe("Task approvals UI", () => {
     }
   });
 
-  it("uses custom catalog names for both division selectors while submitting their IDs", async () => {
-    const custom = { divisionId: "custom-division", code: "INTERNAL_CUSTOM", name: "Divizie nouă / Custom" };
-    api.getTaskApprovalOptions.mockResolvedValue([custom]);
-    await render();
-    await openCreate();
-    await fill("Cine aprobă", "DIVISION");
-    for (const label of ["Divizia care aprobă", "După aprobare necesită acțiune"]) {
-      const select = control<HTMLSelectElement>(label);
-      expect(Array.from(select.options).slice(1).map((option) => [option.value, option.textContent]))
-        .toEqual([[custom.divisionId, custom.name]]);
-      await fill(label, custom.divisionId);
-    }
-    expect(mounted.container.textContent).not.toContain(custom.code);
+  it("requester has only description fields and blocking choice, with fixed compatibility routing", async () => {
+    await render(); await openCreate();
+    expect(mounted.container.querySelectorAll("form select")).toHaveLength(0);
+    expect(mounted.container.textContent).not.toContain("Cine aprobă");
+    expect(mounted.container.textContent).not.toContain("După aprobare necesită");
+    expect(mounted.container.querySelectorAll("form input, form textarea")).toHaveLength(4);
     await submit();
     expect(api.createTaskApproval).toHaveBeenCalledWith("test", task.id, expect.objectContaining({
-      approvalAuthorityType: "DIVISION",
-      approvalDivisionId: custom.divisionId,
-      fulfillmentDivisionId: custom.divisionId,
+      approvalAuthorityType: "EXECUTIVE", approvalDivisionId: null, fulfillmentDivisionId: null,
     }), expect.any(String));
+    expect(api.getTaskApprovalOptions).not.toHaveBeenCalled();
   });
-
   it("uses catalog names in historical division summaries and inherited revision routing", async () => {
     const historical = { id: "historical-division", code: "INTERNAL_HISTORY", name: "Divizie istorică" };
     api.listTaskApprovals.mockResolvedValue([{
@@ -305,13 +391,12 @@ describe("Task approvals UI", () => {
     ]);
     await render();
     await openCreate();
-    await fill("Cine aprobă", "DIVISION");
-    await fill("Divizia care aprobă", division.id);
+    await fill("Titlu", "Cancelled draft");
     await dispatchClick(button("Anulează"));
     expect(mounted.container.querySelector("form")).toBeNull();
     await dispatchClick(button("Solicită aprobare"));
     expect(control("Titlu").value).toBe("");
-    expect(control("Cine aprobă").value).toBe("EXECUTIVE");
+    expect(mounted.container.querySelector("form select")).toBeNull();
     await dispatchClick(button("Aprobă"));
     expect(mounted.container.querySelectorAll("form")).toHaveLength(1);
     expect(mounted.container.querySelector('form[aria-label="Solicită aprobare"]')).toBeNull();
@@ -362,18 +447,13 @@ describe("Task approvals UI", () => {
     expect(control<HTMLSelectElement>("Executant").options).toHaveLength(2);
     expect(api.decideTaskApproval).not.toHaveBeenCalled();
   });
-  it("stale create options after Task switch cannot populate the next Task form", async () => {
-    const old = deferred<{ divisionId: string; code: string; name: string }[]>();
-    api.getTaskApprovalOptions.mockReturnValueOnce(old.promise);
-    await render();
+  it("task switch discards the requester draft without fetching obsolete routing options", async () => {
+    await render(); await openCreate();
+    await mounted.rerender(<TaskApprovalsPanel task={{ ...task, id: "task-b" }} principal={principal} token="test" />);
     await dispatchClick(button("Solicită aprobare"));
-    await mounted.rerender(
-      <TaskApprovalsPanel task={{ ...task, id: "task-b" }} principal={principal} token="test" />,
-    );
-    await dispatchClick(button("Solicită aprobare"));
-    await runInAct(() => old.resolve([{ divisionId: "old", code: "OLD", name: "STALE" }]));
-    expect(mounted.container.textContent).not.toContain("STALE");
-    expect(api.getTaskApprovalOptions).toHaveBeenLastCalledWith("test", "task-b");
+    expect(control("Titlu").value).toBe("");
+    expect(control("Ce trebuie aprobat").value).toBe("");
+    expect(api.getTaskApprovalOptions).not.toHaveBeenCalled();
   });
   it("renders section, empty state and no editable canonical Location or source Task", async () => {
     await render({ ...principal, roles: ["TECHNICAL"] });
@@ -383,7 +463,7 @@ describe("Task approvals UI", () => {
     expect(
       mounted.container.querySelector('[name="locationId"], [name="sourceTaskId"]'),
     ).toBeNull();
-    expect(api.getTaskApprovalOptions).toHaveBeenCalledWith("test", task.id);
+    expect(api.getTaskApprovalOptions).not.toHaveBeenCalled();
     expect(
       [...mounted.container.querySelectorAll("label")].some((l) =>
         l.textContent?.startsWith("Locație"),
@@ -413,20 +493,12 @@ describe("Task approvals UI", () => {
     expect(mounted.container.querySelector("form")).toBeNull();
     expect(mounted.container.textContent).toContain("BH-A");
   });
-  it("requires Division selection, supports fulfillment and explicit nonblocking", async () => {
-    await render();
-    await openCreate();
-    await fill("Cine aprobă", "DIVISION");
-    expect(button("Trimite aprobarea").disabled).toBe(true);
-    await fill("Divizia care aprobă", division.id);
-    await fill("După aprobare", division.id);
+  it("requester can explicitly choose nonblocking without influencing routing", async () => {
+    await render(); await openCreate();
     await dispatchClick(control("Necesară pentru finalizarea taskului"));
     await submit();
     expect(api.createTaskApproval.mock.calls[0]![2]).toMatchObject({
-      approvalAuthorityType: "DIVISION",
-      approvalDivisionId: division.id,
-      fulfillmentDivisionId: division.id,
-      blocksCompletion: false,
+      approvalAuthorityType: "EXECUTIVE", approvalDivisionId: null, fulfillmentDivisionId: null, blocksCompletion: false,
     });
   });
   it("guards double submit, retries same payload with same key, and displays safe errors", async () => {
@@ -449,14 +521,24 @@ describe("Task approvals UI", () => {
     expect(mounted.container.textContent).toContain("Starea sau opțiunile");
     expect(mounted.container.textContent).not.toContain("private details");
   });
-  it("options error fails closed and retries without admin data", async () => {
-    api.getTaskApprovalOptions.mockRejectedValueOnce(new ApiError("secret", 403));
-    await render();
-    await openCreate();
-    expect(button("Trimite aprobarea").disabled).toBe(true);
-    expect(mounted.container.textContent).toContain("Nu ai permisiunea");
-    await dispatchClick(button("Reîncarcă diviziile"));
+  it("requester creation no longer depends on a division catalog read", async () => {
+    api.getTaskApprovalOptions.mockRejectedValue(new ApiError("secret", 403));
+    await render(); await openCreate();
     expect(button("Trimite aprobarea").disabled).toBe(false);
+    expect(api.getTaskApprovalOptions).not.toHaveBeenCalled();
+    expect(mounted.container.textContent).not.toContain("secret");
+  });
+  it("takeover conflict explains the failure and requests authoritative Task revalidation", async () => {
+    const refresh = vi.fn();
+    window.addEventListener("barrels:task-access-revalidate", refresh);
+    try {
+      api.createTaskApproval.mockRejectedValue(new ApiError("private", 409, "linked_approval_takeover_required"));
+      await render(); await openCreate(); await submit();
+      expect(mounted.container.textContent).toContain("Confirmă preluarea taskului înainte de a solicita aprobarea.");
+      expect(mounted.container.textContent).not.toContain("private");
+      expect(control("Ce trebuie aprobat").value).toBe("Decision");
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally { window.removeEventListener("barrels:task-access-revalidate", refresh); }
   });
   it("list loading/error retry and unauthorized role has no create or decision controls", async () => {
     api.listTaskApprovals.mockRejectedValueOnce(new Error("network"));

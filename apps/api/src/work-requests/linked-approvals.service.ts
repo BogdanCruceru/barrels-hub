@@ -16,7 +16,7 @@ import { TaskManagementScopeAuthorization } from "../authorization/task-manageme
 import type { DatabaseTransaction } from "../database/database.service";
 import { AdminTaskResponsibleDivisionRepository } from "./admin-task-responsible-division.repository";
 import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
-import { linkedApprovalConflict } from "./linked-approvals.policy";
+import { linkedApprovalConflict, resolveLinkedApprovalAuthority } from "./linked-approvals.policy";
 import { WorkRequestsRepository } from "./work-requests.repository";
 
 @Injectable()
@@ -60,12 +60,20 @@ export class LinkedApprovalsService {
       if (!task) throw new NotFoundException();
       const predecessor = predecessorId ? await this.repository.lockLinkedApproval(taskId, predecessorId, transaction) : undefined;
       if (predecessorId && !predecessor) throw new NotFoundException();
+      const executiveFirst = !predecessor || predecessor.linkedApprovalWorkflow === "EXECUTIVE_FIRST";
       const input = createLinkedApprovalSchema.parse(predecessor ? { ...parsed.data,
         approvalAuthorityType: predecessor.approvalAuthorityType,
         approvalDivisionId: predecessor.approvalDivision?.id ?? null,
         fulfillmentDivisionId: predecessor.fulfillmentDivision?.id ?? null,
         blocksCompletion: predecessor.blocksCompletion,
       } : parsed.data);
+      if (executiveFirst) {
+        await this.assertCurrentAssignee(task, principal, transaction);
+        if (input.approvalAuthorityType !== "EXECUTIVE" || input.approvalDivisionId !== null || input.fulfillmentDivisionId !== null) {
+          throw new BadRequestException({ error: "linked_approval_routing_owned_by_server" });
+        }
+        Object.assign(input, resolveLinkedApprovalAuthority(), { fulfillmentDivisionId: null });
+      }
       const retry = await this.repository.linkedApprovalRetry(principal.userId, key, taskId, input, transaction, predecessorId ?? null);
       if (retry) return retry;
       if (predecessor && (predecessor.status !== "REJECTED" || predecessor.supersededByApprovalId)) {
@@ -73,6 +81,9 @@ export class LinkedApprovalsService {
       }
       if (!["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status)) {
         throw linkedApprovalConflict("linked_approval_parent_terminal");
+      }
+      if (executiveFirst && (task.status === "ASSIGNED" || !task.acknowledgedAt)) {
+        throw linkedApprovalConflict("linked_approval_takeover_required");
       }
       if (await this.repository.isFulfillmentTask(taskId, transaction)) {
         throw linkedApprovalConflict("linked_approval_recursive_parent");
@@ -92,12 +103,14 @@ export class LinkedApprovalsService {
       const fulfillmentDivision = await validateDivision(input.fulfillmentDivisionId);
       const now = new Date().toISOString();
       const request: WorkRequestDto = {
+        ...(executiveFirst ? { linkedApprovalWorkflow: "EXECUTIVE_FIRST" as const } : {}),
         id: randomUUID(), code: await this.repository.nextRequestCode(transaction),
         reporterId: principal.userId, locationId: task.locationId, kind: "APPROVAL_REQUEST", status: "SUBMITTED",
         title: input.title, description: input.description, requestedDecision: input.requestedDecision,
         createdAt: now, updatedAt: now,
       };
       const dto: LinkedApprovalDto = {
+        ...(executiveFirst ? { linkedApprovalWorkflow: "EXECUTIVE_FIRST" as const } : {}),
         id: request.id, code: request.code, sourceTaskId: taskId, locationId: task.locationId,
         title: input.title, description: input.description, requestedDecision: input.requestedDecision, status: "SUBMITTED",
         approvalAuthorityType: input.approvalAuthorityType, approvalDivision, fulfillmentDivision,
@@ -168,9 +181,20 @@ export class LinkedApprovalsService {
       const location = await this.catalog.findLocationById(approval.locationId, transaction);
       if (!location?.active) throw linkedApprovalConflict("linked_approval_location_inactive");
       let fulfillment: TaskDto | undefined;
+      let fulfillmentDivision = approval.fulfillmentDivision;
+      if (approval.linkedApprovalWorkflow === "EXECUTIVE_FIRST" && input.decision === "APPROVE") {
+        if (input.fulfillmentDivisionId === undefined) {
+          throw new BadRequestException({ error: "linked_approval_follow_up_choice_required" });
+        }
+        fulfillmentDivision = input.fulfillmentDivisionId
+          ? await this.validDecisionDivision(approval.locationId, input.fulfillmentDivisionId, transaction)
+          : null;
+      } else if (input.fulfillmentDivisionId !== undefined) {
+        throw new BadRequestException({ error: "linked_approval_fulfillment_not_allowed" });
+      }
       const now = new Date().toISOString();
-      if (input.decision === "APPROVE" && approval.fulfillmentDivision) {
-        const divisionId = approval.fulfillmentDivision.id;
+      if (input.decision === "APPROVE" && fulfillmentDivision) {
+        const divisionId = fulfillmentDivision.id;
         if (!input.fulfillmentAssigneeId || !input.fulfillmentDueAt || Date.parse(input.fulfillmentDueAt) <= Date.now()) {
           throw new BadRequestException({ error: "linked_approval_fulfillment_required", message: "Alege un executant și un termen valid în viitor." });
         }
@@ -198,10 +222,11 @@ export class LinkedApprovalsService {
         throw new BadRequestException({ error: "linked_approval_fulfillment_not_allowed" });
       }
       const decided: LinkedApprovalDto = { ...approval, status: input.decision === "APPROVE" ? "APPROVED" : "REJECTED",
+        fulfillmentDivision,
         decidedById: principal.userId, decidedAt: now, decisionReason: input.decisionReason ?? null,
         fulfillmentTask: fulfillment ? { id: fulfillment.id, code: fulfillment.code, status: fulfillment.status, managerDecision: null } : null };
       const metadata = { taskId, approvalRequestId: approvalId, authorityType: approval.approvalAuthorityType,
-        fulfillmentDivisionId: approval.fulfillmentDivision?.id ?? null, fulfillmentTaskId: fulfillment?.id ?? null };
+        fulfillmentDivisionId: fulfillmentDivision?.id ?? null, fulfillmentTaskId: fulfillment?.id ?? null };
       return this.repository.commitLinkedDecision(decided, fulfillment, tx => this.audit.recordMany([
         { action: input.decision === "APPROVE" ? "task.approval_approved" : "task.approval_rejected",
           actorId: principal.userId, resourceId: taskId, resourceType: "task", metadata },
@@ -218,6 +243,63 @@ export class LinkedApprovalsService {
 
   private event(type: string, aggregateId: string, payload: Record<string, unknown>): OutboxEvent {
     return { id: randomUUID(), occurredAt: new Date().toISOString(), type, aggregateId, payload };
+  }
+
+  async decisionOptions(taskId: string, approvalId: string, divisionId: string | undefined, principal: AuthPrincipal) {
+    this.assertId(taskId);
+    this.assertId(approvalId);
+    if (divisionId !== undefined) this.assertId(divisionId);
+    return this.repository.withTaskForUpdate(taskId, async (task, transaction) => {
+      if (!task || !principal.locationIds.includes(task.locationId)) throw new NotFoundException();
+      const approval = await this.repository.lockLinkedApproval(taskId, approvalId, transaction);
+      if (!approval) throw new NotFoundException();
+      if (!(await this.repository.canDecideLinked(approvalId, principal, transaction))) {
+        throw new ForbiddenException({ error: "linked_approval_decision_forbidden" });
+      }
+      if (!["SUBMITTED", "IN_REVIEW"].includes(approval.status)) throw linkedApprovalConflict("linked_approval_already_decided");
+      if (!(await this.catalog.findLocationById(approval.locationId, transaction))?.active) {
+        throw linkedApprovalConflict("linked_approval_location_inactive");
+      }
+      const divisions = (await this.catalog.listSelectableDivisions(approval.locationId, transaction))
+        .filter(d => approval.linkedApprovalWorkflow === "EXECUTIVE_FIRST" || d.divisionId === approval.fulfillmentDivision?.id)
+        .sort((a, b) => a.name.localeCompare(b.name, "ro") || a.divisionId.localeCompare(b.divisionId));
+      const assignees: { userId: string; displayName: string }[] = [];
+      if (divisionId !== undefined) {
+        if (!divisions.some(d => d.divisionId === divisionId)) throw linkedApprovalConflict("linked_approval_division_unavailable");
+        if (approval.approvalAuthorityType === "DIVISION") {
+          if (!transaction) throw new ForbiddenException();
+          await this.scopes.assertExactScope(principal.userId, approval.locationId, divisionId, transaction);
+        }
+        const ids = await this.eligibility?.listActiveMemberUserIds(approval.locationId, divisionId, transaction) ?? [];
+        if (transaction && ids.length) {
+          const users = await transaction.query<{ id: string; display_name: string }>(
+            "SELECT id, display_name FROM users WHERE id=ANY($1::uuid[]) ORDER BY display_name,id", [ids]);
+          assignees.push(...users.rows.map(u => ({ userId: u.id, displayName: u.display_name })));
+        } else {
+          for (const id of ids) {
+            const user = await this.memoryAssignee(id, approval.locationId);
+            if (user) assignees.push({ userId: user.id, displayName: user.display_name });
+          }
+        }
+      }
+      return { divisions, assignees };
+    }, false);
+  }
+
+  private async validDecisionDivision(locationId: string, divisionId: string, transaction?: DatabaseTransaction) {
+    const division = await this.catalog.findDivisionById(divisionId, transaction);
+    const mapping = await this.catalog.findMapping(locationId, divisionId, transaction);
+    if (!division?.active || !mapping?.active) throw linkedApprovalConflict("linked_approval_division_unavailable");
+    return { id: division.id, code: division.code, name: division.name };
+  }
+
+  private async assertCurrentAssignee(task: TaskDto, principal: AuthPrincipal, transaction?: DatabaseTransaction) {
+    if (task.assigneeId !== principal.userId) throw new ForbiddenException({ error: "linked_approval_assignee_required" });
+    if (transaction) {
+      const user = await transaction.query(`SELECT id FROM users WHERE id=$1 AND active=true
+        AND location_ids @> jsonb_build_array($2::text)`, [principal.userId, task.locationId]);
+      if (!user.rows.length) throw new ForbiddenException({ error: "linked_approval_forbidden" });
+    }
   }
 
   private async memoryAssignee(userId: string, locationId: string) {

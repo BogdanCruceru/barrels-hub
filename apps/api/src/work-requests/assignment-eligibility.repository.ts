@@ -23,9 +23,9 @@ export class AssignmentEligibilityRepository {
 
   constructor(@Optional() private readonly database?: DatabaseService) {}
 
-  async listActiveMemberUserIds(locationId: string, divisionId: string): Promise<string[]> {
+  async listActiveMemberUserIds(locationId: string, divisionId: string, transaction?: DatabaseTransaction): Promise<string[]> {
     if (this.database?.enabled) {
-      const result = await this.database.query<EligibleUserRow>(
+      const result = await (transaction ?? this.database).query<EligibleUserRow>(
         `SELECT DISTINCT membership.user_id
          FROM user_location_divisions membership
          JOIN users app_user ON app_user.id = membership.user_id

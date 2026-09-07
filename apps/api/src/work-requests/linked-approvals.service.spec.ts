@@ -1,3 +1,4 @@
+import { seedLegacyLinkedApproval } from "../../test/legacy-linked-approval-fixture";
 import "reflect-metadata";
 import { randomUUID } from "node:crypto";
 import type { AuthPrincipal, LinkedApprovalDto, TaskDto, WorkRequestDto } from "@barrels/contracts";
@@ -39,7 +40,7 @@ async function fixture(status: TaskDto["status"] = "IN_PROGRESS") {
     kind: "PROBLEM_REPORT", locationId, reporterId: executive.userId, status: "IN_PROGRESS", createdAt: now, updatedAt: now };
   const task: TaskDto = { id: randomUUID(), code: "BT-TEST", title: request.title, description: request.description,
     sourceRequestId: request.id, sourceRequestCode: request.code, locationId, responsibleDivisionId: divisionId,
-    assigneeId: actor.userId, assigneeName: actor.displayName, status, createdAt: now, updatedAt: now, blockedReviewAt: null };
+    assigneeId: actor.userId, assigneeName: actor.displayName, status, acknowledgedAt: status === "ASSIGNED" ? undefined : now, createdAt: now, updatedAt: now, blockedReviewAt: null };
   await repository.save(request, randomUUID());
   await repository.saveTask(task);
   const linked = new LinkedApprovalsService(repository, catalog, new TaskManagementScopeAuthorization(new AuthorizationService()), audit);
@@ -50,15 +51,15 @@ async function fixture(status: TaskDto["status"] = "IN_PROGRESS") {
 
 describe("Phase C memory atomicity and lifecycle", () => {
   async function decisionFixture() {
-    const f = await fixture("ASSIGNED");
+    const f = await fixture("ACKNOWLEDGED");
     const identity = new IdentityService(new ConfigService({ NODE_ENV: "test" }));
     vi.spyOn(identity, "isAssignableToLocation").mockResolvedValue(true);
     vi.spyOn(identity, "findDirectoryUser").mockResolvedValue({ id: f.actor.userId, displayName: f.actor.displayName, roles: f.actor.roles, locationIds: f.actor.locationIds });
     const eligibility = new AssignmentEligibilityRepository();
     eligibility.seedMemoryMemberships([{ active: true, userId: f.actor.userId, locationId: f.task.locationId, divisionId: f.divisionId }]);
     const service = new LinkedApprovalsService(f.repository, f.catalog, new TaskManagementScopeAuthorization(new AuthorizationService()), f.audit, eligibility, identity);
-    const approval = await service.create(f.task.id, { ...input, fulfillmentDivisionId: f.divisionId }, randomUUID(), f.executive);
-    const decide = () => service.decide(f.task.id, approval.id, { decision: "APPROVE", fulfillmentAssigneeId: f.actor.userId, fulfillmentDueAt: new Date(Date.now() + 86_400_000).toISOString() }, f.executive);
+    const approval = await service.create(f.task.id, input, randomUUID(), f.actor);
+    const decide = () => service.decide(f.task.id, approval.id, { decision: "APPROVE", fulfillmentDivisionId: f.divisionId, fulfillmentAssigneeId: f.actor.userId, fulfillmentDueAt: new Date(Date.now() + 86_400_000).toISOString() }, f.executive);
     return { ...f, service, approval, decide };
   }
   it("concurrent decisions create one child and one atomic audit batch", async () => {
@@ -93,7 +94,7 @@ describe("Phase C memory atomicity and lifecycle", () => {
   });
   it("memory Division authority fails closed without a canonical scope transaction", async () => {
     const f = await fixture();
-    const approval = await f.linked.create(f.task.id, { ...input, approvalAuthorityType: "DIVISION", approvalDivisionId: f.divisionId }, randomUUID(), f.executive);
+    const approval = await seedLegacyLinkedApproval(f.repository, f.catalog, f.audit, f.task, f.executive, { ...input, approvalAuthorityType: "DIVISION", approvalDivisionId: f.divisionId });
     await expect(f.linked.decide(f.task.id, approval.id, { decision: "APPROVE" }, { ...f.executive, roles: ["DIVISION_MANAGER"] })).rejects.toMatchObject({ status: 403 });
   });
 });
@@ -186,7 +187,7 @@ describe("Linked approvals — focused memory/service contract", () => {
     expect(await f.linked.list(f.task.id, f.actor)).toHaveLength(1);
   });
   it.each(["resolve", "confirm", "admin-close"] as const)("%s gate denial preserves memory side effects", async action => {
-    const f = await fixture(action === "admin-close" ? "ASSIGNED" : "IN_PROGRESS");
+    const f = await fixture(action === "admin-close" ? "BLOCKED" : "IN_PROGRESS");
     await f.linked.create(f.task.id, input, randomUUID(), f.actor);
     if (action === "confirm") await f.repository.saveTask({ ...f.task, status: "RESOLVED" });
     const snapshot = async () => ({ task: await f.repository.findTaskById(f.task.id), requests: await f.repository.list(),
@@ -198,7 +199,7 @@ describe("Linked approvals — focused memory/service contract", () => {
     await expect(operation).rejects.toMatchObject({ status: 409, response: { error: "task_approval_gate_blocked" } });
     expect(await snapshot()).toEqual(before);
   });
-  it.each(["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("accepts operational state %s", async status => {
+  it.each(["ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("accepts operational state %s", async status => {
     const f = await fixture(status);
     await expect(f.linked.create(f.task.id, input, randomUUID(), f.actor)).resolves.toMatchObject({ status: "SUBMITTED" });
   });
@@ -232,7 +233,7 @@ describe("Linked approvals — focused memory/service contract", () => {
     expect(await f.audit.list()).toHaveLength(1);
   });
   it("does not roll back a newer task mutation when stale admin close is denied", async () => {
-    const f = await fixture("ASSIGNED");
+    const f = await fixture("BLOCKED");
     const newer = { ...f.task, status: "ACKNOWLEDGED" as const, updatedAt: new Date().toISOString() };
     await expect(f.repository.adminCloseTask({ taskId: f.task.id, actorId: f.executive.userId,
       expectedTaskUpdatedAt: f.task.updatedAt, closureReason: "Synthetic close",

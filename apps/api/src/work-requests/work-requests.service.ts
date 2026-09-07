@@ -831,6 +831,10 @@ export class WorkRequestsService {
     }
 
     const transition: TaskTransitionInput = parsed.data;
+    if (transition.action === "ACKNOWLEDGE" &&
+      (!principal.locationIds.includes(task.locationId) || !(await this.repository.canReadTask(principal, task)))) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
     if (transition.action === "RESUME") {
       return this.resumeTask(task, transition, principal);
     }
@@ -844,7 +848,7 @@ export class WorkRequestsService {
     }
 
     const overdue = isTaskOverdue(task, Date.parse(now));
-    if (overdue) {
+    if (overdue && transition.action !== "ACKNOWLEDGE") {
       throw new ConflictException(
         "Termenul taskului este depășit. Raportează obligatoriu motivul blocajului.",
       );
@@ -1779,8 +1783,10 @@ export class WorkRequestsService {
     const base = { ...task, seenAt: task.seenAt ?? now, updatedAt: now };
     switch (transition.action) {
       case "ACKNOWLEDGE":
-        this.assertTaskStatus(task, ["ASSIGNED"], "Taskul nu mai poate fi preluat.");
-        return { ...base, acknowledgedAt: now, status: "ACKNOWLEDGED" };
+        this.assertTaskStatus(task, ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"], "Taskul nu mai poate fi preluat.");
+        if (task.acknowledgedAt) throw new ConflictException("Taskul a fost deja preluat.");
+        // Overdue/resumed assignments still require explicit takeover. Preserve their lifecycle.
+        return { ...base, acknowledgedAt: now, status: task.status === "ASSIGNED" ? "ACKNOWLEDGED" : task.status };
       case "START":
         this.assertTaskStatus(task, ["ACKNOWLEDGED"], "Taskul trebuie mai întâi preluat.");
         return { ...base, startedAt: now, status: "IN_PROGRESS" };

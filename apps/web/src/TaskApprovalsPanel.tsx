@@ -12,7 +12,7 @@ import {
   ApiError,
   createTaskApproval,
   decideTaskApproval,
-  getTaskApprovalOptions,
+  getTaskApprovalDecisionOptions,
   listAssignmentEligibleAssignees,
   listTaskApprovals,
   supersedeTaskApproval,
@@ -46,6 +46,8 @@ export function approvalProgress(approval: LinkedApprovalDto): string {
 
 function safeError(error: unknown): string {
   if (error instanceof ApiError) {
+    if (error.stableCode === "linked_approval_takeover_required") return "Confirmă preluarea taskului înainte de a solicita aprobarea.";
+    if (error.stableCode === "linked_approval_assignee_required") return "Numai executantul curent poate solicita aprobarea. Taskul va fi actualizat.";
     if (error.status === 403) return "Nu ai permisiunea necesară pentru această aprobare.";
     if (error.status === 404) return "Taskul sau aprobarea nu mai este disponibilă.";
     if (error.status === 409)
@@ -126,8 +128,12 @@ function ApprovalPanel({ task, token, principal }: Props) {
   );
   const canRequest =
     principal.locationIds.includes(task.locationId) &&
-    (task.assigneeId === principal.userId || manager) &&
-    ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
+    task.assigneeId === principal.userId && Boolean(task.acknowledgedAt) &&
+    ["ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
+  const canRevise = (approval: LinkedApprovalDto) => approval.linkedApprovalWorkflow === "EXECUTIVE_FIRST"
+    ? canRequest : principal.locationIds.includes(task.locationId) &&
+      (task.assigneeId === principal.userId || manager) &&
+      ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
   return (
     <section className="task-approvals" aria-label="Aprobări">
       <div className="approval-heading">
@@ -195,7 +201,7 @@ function ApprovalPanel({ task, token, principal }: Props) {
             {approvalProgress(approval)}
           </p>
           <div className="approval-buttons">
-            {canRequest && approval.status === "REJECTED" && !approval.supersededByApprovalId && (
+            {canRevise(approval) && approval.status === "REJECTED" && !approval.supersededByApprovalId && (
               <button type="button" className="secondary compact" disabled={formPending}
                 onClick={() => setOpenForm({ approvalKey: approvalKey(approval), mode: "REVISE" })}>
                 Revizuiește solicitarea
@@ -268,7 +274,7 @@ function ApprovalPanel({ task, token, principal }: Props) {
               )}
             </div>
           )}
-          {canRequest && approval.status === "REJECTED" && !approval.supersededByApprovalId &&
+          {canRevise(approval) && approval.status === "REJECTED" && !approval.supersededByApprovalId &&
             typeof openForm === "object" && openForm?.mode === "REVISE" && openForm.approvalKey === approvalKey(approval) && (
               <RevisionForm key={approvalKey(approval)} approval={approval} token={token}
                 onSaved={saved} onCancel={() => setOpenForm(null)} onPendingChange={setFormPending} />
@@ -395,16 +401,9 @@ function CreateForm({
   onCancel(): void;
   onPendingChange(pending: boolean): void;
 }) {
-  const [options, setOptions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [optionsError, setOptionsError] = useState("");
-  const [retry, setRetry] = useState(0);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [requestedDecision, setRequestedDecision] = useState("");
-  const [authority, setAuthority] = useState<"EXECUTIVE" | "DIVISION">("EXECUTIVE");
-  const [division, setDivision] = useState("");
-  const [fulfillment, setFulfillment] = useState("");
   const [blocking, setBlocking] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -418,33 +417,7 @@ function CreateForm({
       onPendingChange(false);
     };
   }, [onPendingChange]);
-  useEffect(() => {
-    let current = true;
-    setLoading(true);
-    setOptionsError("");
-    setOptions([]);
-    void getTaskApprovalOptions(token, taskId)
-      .then((rows) => {
-        if (current) setOptions(rows);
-      })
-      .catch((caught) => {
-        if (current) setOptionsError(safeError(caught));
-      })
-      .finally(() => {
-        if (current) setLoading(false);
-      });
-    return () => {
-      current = false;
-    };
-  }, [token, taskId, retry]);
-  const valid =
-    !loading &&
-    !optionsError &&
-    title.trim().length >= 3 &&
-    description.trim().length >= 3 &&
-    requestedDecision.trim().length >= 3 &&
-    (authority === "EXECUTIVE" || options.some((o) => o.divisionId === division)) &&
-    (!fulfillment || options.some((o) => o.divisionId === fulfillment));
+  const valid = title.trim().length >= 3 && description.trim().length >= 3 && requestedDecision.trim().length >= 3;
   async function submit() {
     if (!valid || busy.current) return;
     busy.current = true;
@@ -455,9 +428,9 @@ function CreateForm({
       title: title.trim(),
       description: description.trim(),
       requestedDecision: requestedDecision.trim(),
-      approvalAuthorityType: authority,
-      approvalDivisionId: authority === "DIVISION" ? division : null,
-      fulfillmentDivisionId: fulfillment || null,
+      approvalAuthorityType: "EXECUTIVE",
+      approvalDivisionId: null,
+      fulfillmentDivisionId: null,
       blocksCompletion: blocking,
     };
     const payload = JSON.stringify(input);
@@ -467,7 +440,12 @@ function CreateForm({
       const dto = await createTaskApproval(token, taskId, input, submission.current.key);
       if (alive.current) onSaved(dto);
     } catch (caught) {
-      if (alive.current) setError(safeError(caught));
+      if (alive.current) {
+        setError(safeError(caught));
+        if (caught instanceof ApiError && [403, 404, 409].includes(caught.status)) {
+          window.dispatchEvent(new Event("barrels:task-access-revalidate"));
+        }
+      }
     } finally {
       busy.current = false;
       if (alive.current) {
@@ -485,19 +463,6 @@ function CreateForm({
         void submit();
       }}
     >
-      {loading && <p role="status">Se încarcă diviziile…</p>}
-      {optionsError && (
-        <>
-          <p role="alert">{optionsError}</p>
-          <button
-            type="button"
-            className="secondary compact"
-            onClick={() => setRetry((v) => v + 1)}
-          >
-            Reîncarcă diviziile
-          </button>
-        </>
-      )}
       <fieldset disabled={pending}>
         <label>
           Titlu
@@ -528,43 +493,6 @@ function CreateForm({
             maxLength={2000}
             onChange={(e) => setRequestedDecision(e.target.value)}
           />
-        </label>
-        <label>
-          Cine aprobă
-          <select
-            value={authority}
-            onChange={(e) => {
-              setAuthority(e.target.value === "DIVISION" ? "DIVISION" : "EXECUTIVE");
-              setDivision("");
-            }}
-          >
-            <option value="EXECUTIVE">Executive</option>
-            <option value="DIVISION">Manager de divizie</option>
-          </select>
-        </label>
-        {authority === "DIVISION" && (
-          <label>
-            Divizia care aprobă
-            <select value={division} onChange={(e) => setDivision(e.target.value)} required>
-              <option value="">Selectează divizia</option>
-              {options.map((o) => (
-                <option key={o.divisionId} value={o.divisionId}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        )}
-        <label>
-          După aprobare necesită acțiune într-o Divizie?
-          <select value={fulfillment} onChange={(e) => setFulfillment(e.target.value)}>
-            <option value="">Fără acțiune ulterioară</option>
-            {options.map((o) => (
-              <option key={o.divisionId} value={o.divisionId}>
-                {o.name}
-              </option>
-            ))}
-          </select>
         </label>
         <label className="approval-checkbox">
           <input
@@ -603,6 +531,12 @@ export function DecisionForm({
   onCancel(): void;
   onPendingChange(pending: boolean): void;
 }) {
+  const executiveFirst = approval.linkedApprovalWorkflow === "EXECUTIVE_FIRST";
+  const [followUp, setFollowUp] = useState(false);
+  const [division, setDivision] = useState("");
+  const [divisions, setDivisions] = useState<TaskAssignmentDivisionOptionDto[]>([]);
+  const [divisionError, setDivisionError] = useState("");
+  const [divisionLoading, setDivisionLoading] = useState(false);
   const [reason, setReason] = useState("");
   const [assignee, setAssignee] = useState("");
   const [date, setDate] = useState("");
@@ -623,19 +557,30 @@ export function DecisionForm({
       onPendingChange(false);
     };
   }, [onPendingChange]);
-  const needsTask = mode === "APPROVE" && Boolean(approval.fulfillmentDivision);
+  const needsTask = mode === "APPROVE" && (executiveFirst ? followUp : Boolean(approval.fulfillmentDivision));
+  const selectedDivision = executiveFirst ? division : approval.fulfillmentDivision?.id;
+  useEffect(() => {
+    if (!executiveFirst || mode !== "APPROVE" || !followUp) return;
+    let current = true;
+    setDivisionLoading(true);
+    setDivisionError("");
+    setDivisions([]);
+    void getTaskApprovalDecisionOptions(token, approval.sourceTaskId, approval.id)
+      .then(result => { if (current) setDivisions(result.divisions); })
+      .catch(caught => { if (current) setDivisionError(safeError(caught)); })
+      .finally(() => { if (current) setDivisionLoading(false); });
+    return () => { current = false; };
+  }, [executiveFirst, mode, followUp, token, approval.sourceTaskId, approval.id, retry]);
   useEffect(() => {
     let current = true;
     setUsers([]);
     setAssignee("");
     setLoadError("");
-    setLoading(needsTask);
-    if (needsTask && approval.fulfillmentDivision) {
-      void listAssignmentEligibleAssignees(
-        token,
-        approval.locationId,
-        approval.fulfillmentDivision.id,
-      )
+    setLoading(needsTask && Boolean(selectedDivision));
+    if (needsTask && selectedDivision) {
+      void (executiveFirst
+        ? getTaskApprovalDecisionOptions(token, approval.sourceTaskId, approval.id, selectedDivision).then(result => result.assignees)
+        : listAssignmentEligibleAssignees(token, approval.locationId, selectedDivision))
         .then((rows) => {
           if (current) setUsers(rows);
         })
@@ -649,7 +594,7 @@ export function DecisionForm({
     return () => {
       current = false;
     };
-  }, [needsTask, approval.locationId, approval.fulfillmentDivision?.id, token, retry]);
+  }, [needsTask, executiveFirst, approval.sourceTaskId, approval.id, approval.locationId, selectedDivision, token, retry]);
   const due = date && hour && minute ? new Date(`${date}T${hour}:${minute}`) : undefined;
   const validDue =
     due && Number.isFinite(due.getTime()) && due.getTime() > Date.now()
@@ -659,7 +604,7 @@ export function DecisionForm({
     mode &&
     (mode !== "REJECT" || reason.trim()) &&
     (!needsTask ||
-      (!loading && !loadError && users.some((u) => u.userId === assignee) && validDue));
+      (!loading && !loadError && (!executiveFirst || (!divisionLoading && !divisionError && divisions.some(d => d.divisionId === division))) && users.some((u) => u.userId === assignee) && validDue));
   async function submit() {
     if (!valid || !mode || busy.current) return;
     if (needsTask && (!validDue || Date.parse(validDue) <= Date.now())) {
@@ -672,6 +617,7 @@ export function DecisionForm({
     setError("");
     const input: LinkedApprovalDecisionInput = {
       decision: mode,
+      ...(executiveFirst && mode === "APPROVE" ? { fulfillmentDivisionId: followUp ? division : null } : {}),
       ...(reason.trim() ? { decisionReason: reason.trim() } : {}),
       ...(needsTask ? { fulfillmentAssigneeId: assignee, fulfillmentDueAt: validDue } : {}),
     };
@@ -701,6 +647,24 @@ export function DecisionForm({
     >
       <fieldset disabled={pending}>
         <legend>{mode === "REJECT" ? "Respinge aprobarea" : "Aprobă solicitarea"}</legend>
+        {executiveFirst && mode === "APPROVE" && (
+          <fieldset>
+            <legend>După aprobare:</legend>
+            <label><input type="radio" name="approval-follow-up" checked={!followUp}
+              onChange={() => { setFollowUp(false); setDivision(""); setAssignee(""); }} />Fără acțiune ulterioară</label>
+            <label><input type="radio" name="approval-follow-up" checked={followUp}
+              onChange={() => { setFollowUp(true); setDivision(""); setAssignee(""); }} />Este necesară o acțiune într-o Divizie</label>
+            {followUp && <>
+              {divisionLoading && <p role="status">Se încarcă diviziile…</p>}
+              {divisionError && <><p role="alert">{divisionError}</p><button type="button" onClick={() => setRetry(v => v + 1)}>Reîncarcă diviziile</button></>}
+              <label>Divizie<select required value={division} disabled={divisionLoading || Boolean(divisionError)}
+                onChange={e => { setDivision(e.target.value); setAssignee(""); setUsers([]); }}>
+                <option value="">Selectează divizia</option>
+                {divisions.map(d => <option key={d.divisionId} value={d.divisionId}>{d.name}</option>)}
+              </select></label>
+            </>}
+          </fieldset>
+        )}
         <label>
           Motivul deciziei{mode === "REJECT" ? " (obligatoriu)" : " (opțional)"}
           <textarea
@@ -725,7 +689,7 @@ export function DecisionForm({
                 </button>
               </>
             )}
-            {!loading && !loadError && users.length === 0 && (
+            {selectedDivision && !loading && !loadError && users.length === 0 && (
               <p>Nu există executanți eligibili pentru această divizie.</p>
             )}
             <div className="approval-fulfillment-fields">
@@ -733,7 +697,7 @@ export function DecisionForm({
                 Executant
                 <select
                   value={assignee}
-                  disabled={loading || Boolean(loadError)}
+                  disabled={loading || Boolean(loadError) || !selectedDivision}
                   onChange={(e) => setAssignee(e.target.value)}
                   required
                 >

@@ -687,6 +687,12 @@ export function getTaskApprovalOptions(token: string, taskId: string): Promise<T
   return request(`/requests/tasks/${taskId}/approvals/options`, authorized(token));
 }
 
+export function getTaskApprovalDecisionOptions(token: string, taskId: string, approvalId: string, divisionId?: string):
+  Promise<{ divisions: TaskAssignmentDivisionOptionDto[]; assignees: TaskAssignmentAssigneeOptionDto[] }> {
+  const query = divisionId ? `?divisionId=${encodeURIComponent(divisionId)}` : "";
+  return request(`/requests/tasks/${taskId}/approvals/${approvalId}/decision-options${query}`, authorized(token));
+}
+
 export function createTaskApproval(token: string, taskId: string, input: CreateLinkedApprovalInput, key: string): Promise<LinkedApprovalDto> {
   return request(`/requests/tasks/${taskId}/approvals`, authorized(token, {
     method: "POST", body: JSON.stringify(input), headers: { "Idempotency-Key": key },

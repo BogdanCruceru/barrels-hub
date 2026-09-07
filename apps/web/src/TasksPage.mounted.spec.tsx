@@ -99,6 +99,7 @@ const task: TaskDto = {
   sourceRequestCode: "BR-TEST-001",
   sourceRequestId: "84f652d3-12c0-4e31-8373-1a4785fb58ef",
   startedAt: "2026-08-23T00:00:00.000Z",
+  acknowledgedAt: "2026-08-23T00:00:00.000Z",
   status: "IN_PROGRESS",
   title: "Synthetic mounted task",
   updatedAt: "2026-08-23T00:00:00.000Z",
@@ -648,6 +649,19 @@ describe("TasksPage mounted attachment integration", () => {
     expect(document.activeElement).toBe(secondCard);
     await openMountedTask(mounted);
     expect(document.activeElement).toBe(firstCard);
+  });
+
+  it.each(["ASSIGNED", "IN_PROGRESS", "BLOCKED"] as const)("explicit takeover makes the current %s assignment approval-eligible", async status => {
+    const current = { ...task, status, acknowledgedAt: undefined };
+    const mounted = await mountTasks(principal, [current], `/tasks?taskId=${taskId}`);
+    const card = taskCard(mounted.container);
+    expect(card.textContent).not.toContain("Solicită aprobare");
+    apiMocks.transitionTask.mockResolvedValue({ ...current, acknowledgedAt: "2026-09-07T10:00:00.000Z",
+      status: status === "ASSIGNED" ? "ACKNOWLEDGED" : status });
+    await dispatchClick(exactButton(card, "Confirmă preluarea"));
+    expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", taskId, { action: "ACKNOWLEDGE" });
+    expect(exactButton(card, "Solicită aprobare")).toBeDefined();
+    expect(card.textContent).not.toContain("Confirmă preluarea");
   });
 
   it.each(["equivalent", "updatedAt", "approval reload"] as const)(
