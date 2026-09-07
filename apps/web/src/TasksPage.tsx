@@ -149,7 +149,7 @@ function canClassifyResponsibleDivision(
 function responsibleDivisionLabel(
   division: { active?: boolean; code: string; name: string },
 ): string {
-  return `${division.code} — ${division.name}${division.active === false ? " · Inactivă" : ""}`;
+  return `${division.name}${division.active === false ? " · Inactivă" : ""}`;
 }
 
 function responsibleDivisionMutationError(caught: unknown): string {
@@ -1168,6 +1168,7 @@ export function TasksPage(): React.JSX.Element {
   const responsibleDivisionRequestVersions = useRef<Record<string, number>>({});
   const focusedTaskId = searchParams.get("taskId");
   const selectedTaskContext = useRef({ id: focusedTaskId });
+  const focusedNavigation = useRef<typeof selectedTaskContext.current | null>(null);
   const manualResumeTask = useRef<TaskDto | undefined>(undefined);
   if (selectedTaskContext.current.id !== focusedTaskId) {
     selectedTaskContext.current = { id: focusedTaskId };
@@ -1326,13 +1327,18 @@ export function TasksPage(): React.JSX.Element {
   ]);
 
   useEffect(() => {
-    if (loading || !focusedTaskId) return;
+    // Consume each task-selection intent once, after its card first becomes available.
+    // Background reads replace items but must not refocus a card while its form is in use.
+    if (loading || !focusedTaskId || focusedNavigation.current === selectedTaskContext.current) {
+      return;
+    }
     const taskCard = document.getElementById(`task-${focusedTaskId}`);
     if (!taskCard) return;
     if (typeof taskCard.scrollIntoView === "function") {
       taskCard.scrollIntoView({ behavior: "smooth", block: "center" });
     }
     taskCard.focus({ preventScroll: true });
+    focusedNavigation.current = selectedTaskContext.current;
   }, [focusedTaskId, items, loading]);
 
   function updateTask(updated: TaskDto): void {
@@ -1532,8 +1538,7 @@ export function TasksPage(): React.JSX.Element {
                       <dt>Divizie responsabilă</dt>
                       <dd>
                         {task.responsibleDivisionId
-                          ? [task.responsibleDivisionCode, task.responsibleDivisionName]
-                              .filter(Boolean).join(" — ") || "Divizie indisponibilă"
+                          ? task.responsibleDivisionName || "Divizie indisponibilă"
                           : "Nesetată"}
                       </dd>
                     </div>

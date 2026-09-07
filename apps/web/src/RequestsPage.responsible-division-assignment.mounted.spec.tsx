@@ -197,10 +197,16 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
   }
 
   it("loads eligible users only after Division and submits the exact request-scoped direct pair", async () => {
+    apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
+      { code: "INTERNAL_CUSTOM", divisionId: divisionA, name: "Divizie nouă / Custom" },
+    ]);
     const item = assignmentRequest(requestA, locationA);
     apiMocks.assignRequest.mockResolvedValue(item);
     const { container } = await mountPage([item]);
     const panel = panelFor(container);
+    expect(Array.from(labelSelect(panel, "Divizie responsabilă").options).slice(1)
+      .map((option) => [option.value, option.textContent]))
+      .toEqual([[divisionA, "Divizie nouă / Custom"]]);
     expect(apiMocks.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
     expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
     expect(labelSelect(panel, "Executant").disabled).toBe(true);
@@ -529,7 +535,7 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
     expect(apiMocks.listAssignmentDivisionOptions).toHaveBeenCalledTimes(1);
     expect(apiMocks.listAssignmentDivisionOptions).toHaveBeenCalledWith("test-token", locationA);
     expect(mounted.container.querySelectorAll(".assignment-panel")).toHaveLength(2);
-    expect(mounted.container.textContent).toContain("TECHNICAL — Întreținere / Tehnic");
+    expect(mounted.container.textContent).toContain("Întreținere / Tehnic");
   });
 
   it("keeps late Division responses bound to the correct request and Location", async () => {
@@ -551,12 +557,12 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
 
     currentResponse.resolve([{ code: "FOOD", divisionId: divisionB, name: "Current B" }]);
     await flushReact();
-    expect(articleB.textContent).toContain("FOOD — Current B");
+    expect(articleB.textContent).toContain("Current B");
     expect(articleA.textContent).not.toContain("Current B");
 
     oldResponse.resolve([{ code: "TECHNICAL", divisionId: divisionA, name: "Late A" }]);
     await flushReact();
-    expect(articleA.textContent).toContain("TECHNICAL — Late A");
+    expect(articleA.textContent).toContain("Late A");
     expect(articleB.textContent).not.toContain("Late A");
   });
 
