@@ -67,8 +67,11 @@ export class AdminUserMembershipsRepository {
     return this.database.transaction(work);
   }
 
-  async listByUserId(userId: string): Promise<AdminUserMembershipDto[]> {
-    const result = await this.database.query<MembershipRow>(
+  async listByUserId(
+    userId: string,
+    transaction?: DatabaseTransaction,
+  ): Promise<AdminUserMembershipDto[]> {
+    const result = await (transaction ?? this.database).query<MembershipRow>(
       `SELECT id, user_id, location_id, division_id, active, created_at, updated_at
        FROM user_location_divisions
        WHERE user_id = $1

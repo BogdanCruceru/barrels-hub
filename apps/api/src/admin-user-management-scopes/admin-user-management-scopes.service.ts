@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   type AdminUserManagementScopeDto,
+  type AdminCreateUserManagementScopeInput,
   type AuthPrincipal,
   adminCreateUserManagementScopeSchema,
 } from "@barrels/contracts";
@@ -50,24 +51,9 @@ export class AdminUserManagementScopesService {
       });
     const input = parsed.data;
     try {
-      return await this.repository.transaction(async (transaction) => {
-        const user = await this.repository.findUserById(userId, transaction, true);
-        if (!user) throw this.notFound("user");
-        await this.assertActivationContext(user, input, transaction);
-        const existing = await this.repository.findByTriple(
-          userId,
-          input.locationId,
-          input.divisionId,
-          transaction,
-        );
-        if (existing) throw this.existingConflict(existing);
-        const saved = await this.repository.create(
-          { ...input, id: randomUUID(), userId },
-          transaction,
-        );
-        await this.recordAudit("created", saved, principal, transaction, null);
-        return saved;
-      });
+      return await this.repository.transaction((transaction) =>
+        this.createInTransaction(userId, input, principal, transaction),
+      );
     } catch (error) {
       if (error instanceof ManagementScopeConflictError) {
         const existing = await this.repository.findByTriple(
@@ -83,6 +69,28 @@ export class AdminUserManagementScopesService {
       }
       throw error;
     }
+  }
+
+  // Internal composition only: caller owns authorization and transaction lifetime.
+  async createInTransaction(
+    userId: string,
+    input: AdminCreateUserManagementScopeInput,
+    principal: AuthPrincipal,
+    transaction: DatabaseTransaction,
+  ): Promise<AdminUserManagementScopeDto> {
+    const user = await this.repository.findUserById(userId, transaction, true);
+    if (!user) throw this.notFound("user");
+    await this.assertActivationContext(user, input, transaction);
+    const existing = await this.repository.findByTriple(
+      userId,
+      input.locationId,
+      input.divisionId,
+      transaction,
+    );
+    if (existing) throw this.existingConflict(existing);
+    const saved = await this.repository.create({ ...input, id: randomUUID(), userId }, transaction);
+    await this.recordAudit("created", saved, principal, transaction, null);
+    return saved;
   }
 
   async activate(
@@ -110,24 +118,45 @@ export class AdminUserManagementScopesService {
     this.authorization.assertCanAdministerUsers(principal);
     this.assertUuid(userId, "userId");
     this.assertUuid(scopeId, "scopeId");
-    return this.repository.transaction(async (transaction) => {
-      const user = await this.repository.findUserById(userId, transaction, true);
-      if (!user) throw this.notFound("user");
-      const current = await this.repository.findByIdForUpdate(scopeId, transaction);
-      if (!current || current.userId !== userId) throw this.notFound("management_scope");
-      if (current.active === active) throw this.stateConflict(active);
-      if (active) await this.assertActivationContext(user, current, transaction);
-      const saved = await this.repository.setActive(scopeId, active, transaction);
-      if (!saved) throw this.notFound("management_scope");
-      await this.recordAudit(
-        active ? "reactivated" : "deactivated",
-        saved,
-        principal,
-        transaction,
-        current.active,
-      );
-      return saved;
-    });
+    return this.repository.transaction((transaction) =>
+      this.setActiveInTransaction(userId, scopeId, active, principal, transaction),
+    );
+  }
+
+  // Preserves standalone lifecycle conflicts, identity and audit semantics.
+  async setActiveInTransaction(
+    userId: string,
+    scopeId: string,
+    active: boolean,
+    principal: AuthPrincipal,
+    transaction: DatabaseTransaction,
+  ): Promise<AdminUserManagementScopeDto> {
+    const user = await this.repository.findUserById(userId, transaction, true);
+    if (!user) throw this.notFound("user");
+    const current = await this.repository.findByIdForUpdate(scopeId, transaction);
+    if (!current || current.userId !== userId) throw this.notFound("management_scope");
+    if (current.active === active) throw this.stateConflict(active);
+    if (active) await this.assertActivationContext(user, current, transaction);
+    const saved = await this.repository.setActive(scopeId, active, transaction);
+    if (!saved) throw this.notFound("management_scope");
+    await this.recordAudit(
+      active ? "reactivated" : "deactivated",
+      saved,
+      principal,
+      transaction,
+      current.active,
+    );
+    return saved;
+  }
+
+  async assertActiveInTransaction(
+    userId: string,
+    input: AdminCreateUserManagementScopeInput,
+    transaction: DatabaseTransaction,
+  ): Promise<void> {
+    const user = await this.repository.findUserById(userId, transaction, true);
+    if (!user) throw this.notFound("user");
+    await this.assertActivationContext(user, input, transaction);
   }
 
   private async assertActivationContext(
