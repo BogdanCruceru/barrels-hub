@@ -341,6 +341,12 @@ function ResponsibleDivisionPanel({
   );
 }
 
+function canShowTaskResolution(task: TaskDto): boolean {
+  return task.fulfillmentApprovalId
+    ? Boolean(task.acknowledgedAt) && ["ACKNOWLEDGED", "IN_PROGRESS"].includes(task.status)
+    : task.status === "IN_PROGRESS";
+}
+
 interface TaskActionsProps {
   onUpdated(task: TaskDto): void;
   overdue?: boolean;
@@ -406,7 +412,7 @@ function TaskActions({
         </button>
       ) : null}
 
-      {section === "primary" && task.status === "ACKNOWLEDGED" && !overdue ? (
+      {section === "primary" && !task.fulfillmentApprovalId && task.status === "ACKNOWLEDGED" && !overdue ? (
         <button
           className="primary"
           disabled={pending}
@@ -418,6 +424,7 @@ function TaskActions({
       ) : null}
 
       {section === "blockage" &&
+      (!task.fulfillmentApprovalId || Boolean(task.acknowledgedAt)) &&
       (overdue || task.status === "ACKNOWLEDGED" || task.status === "IN_PROGRESS") ? (
         <div className={`task-action-section ${overdue ? "overdue-block-section" : ""}`}>
           <button
@@ -451,7 +458,7 @@ function TaskActions({
         </div>
       ) : null}
 
-      {section === "primary" && task.status === "BLOCKED" ? (
+      {section === "primary" && task.status === "BLOCKED" && (!task.fulfillmentApprovalId || Boolean(task.acknowledgedAt)) ? (
         <div className="task-action-section">
           <button
             className="primary compact"
@@ -523,14 +530,14 @@ function TaskActions({
         </div>
       ) : null}
 
-      {section === "resolution" && task.status === "IN_PROGRESS" && !overdue ? (
+      {section === "resolution" && canShowTaskResolution(task) && !overdue ? (
         <div className="task-action-section resolution-section">
-          <h3>Finalizează lucrarea</h3>
+          <h3>{task.fulfillmentApprovalId ? "Aplică aprobarea" : "Finalizează lucrarea"}</h3>
           <label>
-            Cum ai rezolvat problema?
+            {task.fulfillmentApprovalId ? "Ce ai făcut pentru a pune în aplicare aprobarea?" : "Cum ai rezolvat problema?"}
             <textarea
               onChange={(event) => setResolutionNotes(event.target.value)}
-              placeholder="Descrie intervenția și verificarea efectuată"
+              placeholder={task.fulfillmentApprovalId ? "Descrie acțiunea realizată pentru punerea în aplicare a aprobării" : "Descrie intervenția și verificarea efectuată"}
               rows={3}
               value={resolutionNotes}
             />
@@ -541,7 +548,7 @@ function TaskActions({
             onClick={() => void perform({ action: "RESOLVE", note: resolutionNotes })}
             type="button"
           >
-            Marchează rezolvat
+            {task.fulfillmentApprovalId ? "Trimite spre verificare" : "Marchează rezolvat"}
           </button>
         </div>
       ) : null}
@@ -1470,9 +1477,11 @@ export function TasksPage(): React.JSX.Element {
       <div className="request-list">
         {items.map((task) => {
           const isOwnTask = task.assigneeId === auth.principal?.userId;
+          const fulfillmentExecution = Boolean(task.fulfillmentApprovalId) && isOwnTask;
           const isOpen = task.id === focusedTaskId;
           const overdue = isTaskOverdue(task, currentTime);
           const canManageAssignment = Boolean(
+            !fulfillmentExecution &&
             auth.principal?.locationIds.includes(task.locationId) &&
               auth.principal.roles.some(
                 (role) => role === "EXECUTIVE_MANAGER" || role === "DIVISION_MANAGER",
@@ -1487,7 +1496,7 @@ export function TasksPage(): React.JSX.Element {
             Boolean(task.blockedAt) &&
             supportsBlockedReview(task);
           const reviewLabel = blockageReviewLabel(task, currentTime);
-          const readsResumePlan = canReadResumePlan(auth.principal, task);
+          const readsResumePlan = !fulfillmentExecution && canReadResumePlan(auth.principal, task);
           const cacheKey = resumePlanCacheKey(task);
           const resumePlan = resumePlans[cacheKey];
           const resumePlanErrorMessage =
@@ -1503,13 +1512,13 @@ export function TasksPage(): React.JSX.Element {
             canReassign &&
             !resumePlanLocksReassignment &&
             (!resumePlanStateMayLockReassignment || Boolean(resumePlan));
-          const canClassifyTaskResponsibleDivision = canClassifyResponsibleDivision(
+          const canClassifyTaskResponsibleDivision = !fulfillmentExecution && canClassifyResponsibleDivision(
             auth.principal,
             task,
           );
           return (
             <article
-              className={`request-card task-card ${taskCardStatusClasses[task.status] ?? ""} ${
+              className={`request-card task-card ${task.fulfillmentApprovalId ? "approval-fulfillment-task" : ""} ${taskCardStatusClasses[task.status] ?? ""} ${
                 overdue ? "overdue-task" : ""
               } ${isOpen ? "focused-task" : ""}`}
               id={`task-${task.id}`}
@@ -1524,6 +1533,7 @@ export function TasksPage(): React.JSX.Element {
                 <span>Sursă: {task.sourceRequestCode}</span>
               </div>
               <h2>{task.title}</h2>
+              {task.fulfillmentApprovalId ? <p className="muted">Punere în aplicare a unei aprobări</p> : null}
               {isOpen ? (
                 <>
                   <dl className="task-context" aria-label="Contextul taskului">
@@ -1576,7 +1586,9 @@ export function TasksPage(): React.JSX.Element {
                     <div className="overdue-alert" role="alert">
                       <strong>Termen depășit</strong>
                       <span>Termenul a fost {new Date(task.dueAt).toLocaleString("ro-RO")}.</span>
-                      {isOwnTask ? <span>Raportează obligatoriu motivul blocajului.</span> : null}
+                      {isOwnTask ? <span>{fulfillmentExecution && !task.acknowledgedAt
+                        ? "Confirmă preluarea pentru a continua."
+                        : "Raportează obligatoriu motivul blocajului."}</span> : null}
                     </div>
                   ) : null}
                   {isOwnTask &&
@@ -1593,7 +1605,7 @@ export function TasksPage(): React.JSX.Element {
                       />
                     </div>
                   ) : null}
-                  {isOwnTask && auth.token && task.status === "IN_PROGRESS" && !overdue ? (
+                  {isOwnTask && auth.token && canShowTaskResolution(task) && !overdue ? (
                     <TaskActions
                       onUpdated={updateTask}
                       section="resolution"
@@ -1632,29 +1644,30 @@ export function TasksPage(): React.JSX.Element {
                   Deschide taskul
                 </button>
               ) : null}
-              {isOpen && auth.token && auth.principal ? (
+              {isOpen && !task.fulfillmentApprovalId && auth.token && auth.principal ? (
                 <TaskApprovalsPanel task={task} token={auth.token} principal={auth.principal} />
               ) : null}
               {isOpen && auth.token ? (
                 <AttachmentPanel
+                  taskPhotoLabel={task.fulfillmentApprovalId ? "Atașamente istorice" : undefined}
                   allowTaskBlockageUpload={Boolean(
-                    auth.principal && canUploadBlockageEvidenceForTask(auth.principal, task),
+                    !task.fulfillmentApprovalId && auth.principal && canUploadBlockageEvidenceForTask(auth.principal, task),
                   )}
                   allowTaskProgressUpload={Boolean(
-                    auth.principal && canUploadProgressForTask(auth.principal, task),
+                    !task.fulfillmentApprovalId && auth.principal && canUploadProgressForTask(auth.principal, task),
                   )}
                   allowTaskResolutionUpload={Boolean(
-                    auth.principal && canUploadResolutionForTask(auth.principal, task),
+                    !task.fulfillmentApprovalId && auth.principal && canUploadResolutionForTask(auth.principal, task),
                   )}
                   allowTaskSourceReportRead={Boolean(
-                    auth.principal && canViewSourceReportForTask(auth.principal, task),
+                    !task.fulfillmentApprovalId && auth.principal && canViewSourceReportForTask(auth.principal, task),
                   )}
                   allowTaskUploadLifecycleContinuation={Boolean(
-                    auth.principal && canViewSourceReportForTask(auth.principal, task),
+                    !task.fulfillmentApprovalId && auth.principal && canViewSourceReportForTask(auth.principal, task),
                   )}
                   groupByRole
                   onTaskUploadPolicyError={refreshTasksAfterUploadPolicyError}
-                  promoteTaskBlockagePanel={task.status === "BLOCKED"}
+                  promoteTaskBlockagePanel={!task.fulfillmentApprovalId && task.status === "BLOCKED"}
                   taskBlockedAt={task.blockedAt}
                   taskBlockReason={task.blockReason}
                   targetId={task.id}

@@ -1688,6 +1688,10 @@ export class WorkRequestsService {
     transition: TaskTransitionInput,
     principal: AuthPrincipal,
   ): Promise<TaskDto> {
+    // This entry point is manual executor reporting; automatic deadline handling is separate.
+    if (task.fulfillmentApprovalId && !task.acknowledgedAt) {
+      throw new ConflictException("Confirmă preluarea taskului înainte de a raporta un blocaj.");
+    }
     const overdue = isTaskOverdue(task);
     this.assertTaskStatus(
       task,
@@ -1806,9 +1810,12 @@ export class WorkRequestsService {
         this.assertTaskStatus(task, ["BLOCKED"], "Numai un task blocat poate fi reluat.");
         return { ...base, status: "IN_PROGRESS" };
       case "RESOLVE":
+        if (task.fulfillmentApprovalId && !task.acknowledgedAt) {
+          throw new ConflictException("Confirmă preluarea taskului înainte de a trimite spre verificare.");
+        }
         this.assertTaskStatus(
           task,
-          ["IN_PROGRESS"],
+          task.fulfillmentApprovalId ? ["ACKNOWLEDGED", "IN_PROGRESS"] : ["IN_PROGRESS"],
           "Numai un task aflat în lucru poate fi rezolvat.",
         );
         return {

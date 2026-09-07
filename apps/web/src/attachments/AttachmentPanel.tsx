@@ -39,6 +39,7 @@ interface AttachmentPanelProps {
   onTaskUploadPolicyError?: () => Promise<void>;
   promoteTaskBlockagePanel?: boolean;
   requestPhotoLabel?: string;
+  taskPhotoLabel?: string;
   taskBlockageAction?: ReactNode;
   taskBlockedAt?: string;
   taskBlockReason?: string;
@@ -58,6 +59,7 @@ export function AttachmentPanel({
   onTaskUploadPolicyError,
   promoteTaskBlockagePanel = false,
   requestPhotoLabel = "Fotografii sesizare",
+  taskPhotoLabel = "Fotografii",
   taskBlockageAction,
   taskBlockedAt,
   taskBlockReason,
@@ -527,7 +529,7 @@ export function AttachmentPanel({
           }}
           type="button"
         >
-          Fotografii{loaded ? ` (${attachments.length})` : ""}
+          {taskPhotoLabel}{loaded ? ` (${attachments.length})` : ""}
         </button>
       )}
       {(availability !== "disabled" || targetType === "task") && expanded ? (

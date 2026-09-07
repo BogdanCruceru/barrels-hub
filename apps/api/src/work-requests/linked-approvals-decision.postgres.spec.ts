@@ -129,6 +129,76 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     };
     const followUp = (f: Fixture) => ({ ...fulfillmentInput(f), fulfillmentDivisionId: f.fulfillmentDivisionId });
 
+    describe("fulfillment execution Slice C", () => {
+      async function childFixture() {
+        const f = await fixture();
+        const a = await newApproval(f);
+        const approved = await decision(f, a.id, followUp(f));
+        const child = (await repo.findTaskById(approved.fulfillmentTask!.id))!;
+        return { f, a, child };
+      }
+
+      it("projects canonical linkage on reads and writes, ignoring title and forged JSON hints", async () => {
+        const { f, a, child } = await childFixture();
+        expect(child.fulfillmentApprovalId).toBe(a.id);
+        await db.query("UPDATE tasks SET payload=payload || $2::jsonb WHERE id=$1", [child.id,
+          JSON.stringify({ title: "Ordinary looking title", fulfillmentApprovalId: randomUUID() })]);
+        await db.query("UPDATE tasks SET payload=payload || $2::jsonb WHERE id=$1", [f.task.id,
+          JSON.stringify({ title: "Executare aprobare: same words", fulfillmentApprovalId: a.id })]);
+        expect((await repo.findTaskById(child.id))?.fulfillmentApprovalId).toBe(a.id);
+        expect((await repo.findTaskById(f.task.id))?.fulfillmentApprovalId).toBeUndefined();
+        expect((await repo.listTasks()).find(t => t.id === child.id)?.fulfillmentApprovalId).toBe(a.id);
+        const taken = await work.transitionTask(child.id, { action: "ACKNOWLEDGE" }, f.assignee);
+        expect(taken.fulfillmentApprovalId).toBe(a.id);
+        expect((await db.query("SELECT payload FROM tasks WHERE id=$1", [child.id])).rows[0]!.payload)
+          .not.toHaveProperty("fulfillmentApprovalId");
+      });
+
+      it("requires takeover and resolution text, then resolves directly for manager verification", async () => {
+        const { f, a, child } = await childFixture();
+        await expect(work.transitionTask(child.id, { action: "RESOLVE", note: "Implemented" }, f.assignee)).rejects.toMatchObject({ status: 409 });
+        await work.transitionTask(child.id, { action: "ACKNOWLEDGE" }, f.assignee);
+        await expect(work.transitionTask(child.id, { action: "RESOLVE", note: " " }, f.assignee)).rejects.toMatchObject({ status: 400 });
+        const resolved = await work.transitionTask(child.id, { action: "RESOLVE", note: "Applied the approved action" }, f.assignee);
+        expect(resolved).toMatchObject({ status: "RESOLVED", fulfillmentApprovalId: a.id, resolutionNotes: "Applied the approved action" });
+        expect(resolved.managerDecision).not.toBe("CLOSED");
+        await expect(gate(f)).rejects.toMatchObject(gateBlocked);
+        await work.verifyTaskResolution(child.id, { action: "CONFIRM_CLOSE", reason: "Implementation verified" }, f.executive);
+        await expect(gate(f)).resolves.toBeUndefined();
+        await expect(work.transitionTask(f.task.id, { action: "RESOLVE", note: "Normal task still needs START" }, f.assignee)).rejects.toMatchObject({ status: 409 });
+      });
+
+      it("denies manual overdue blockage before takeover at service and locked repository boundaries", async () => {
+        const { f, child } = await childFixture();
+        const overdue = await repo.updateTask({ ...child, dueAt: new Date(Date.now() - 60_000).toISOString() });
+        const before = await snapshot(f);
+        await expect(work.transitionTask(child.id, { action: "BLOCK", note: "Cannot implement" }, f.assignee)).rejects.toMatchObject({ status: 409 });
+        await expect(repo.blockTask({ actorId: f.assignee.userId, taskId: child.id,
+          expectedTaskUpdatedAt: overdue.updatedAt, note: "Crafted manual call", initialReviewHours: 2 })).rejects.toThrow();
+        expect(await snapshot(f)).toEqual(before);
+        await work.transitionTask(child.id, { action: "ACKNOWLEDGE" }, f.assignee);
+        const blocked = await work.transitionTask(child.id, { action: "BLOCK", note: "Cannot implement" }, f.assignee);
+        expect(blocked).toMatchObject({ status: "BLOCKED", blockReason: "Cannot implement", fulfillmentApprovalId: child.fulfillmentApprovalId });
+        expect(blocked.blockedReviewAt).toBeTruthy();
+        const resumed = await work.transitionTask(child.id, { action: "RESUME", dueAt: future() }, f.assignee);
+        expect(resumed).toMatchObject({ status: "IN_PROGRESS", fulfillmentApprovalId: child.fulfillmentApprovalId });
+      });
+
+      it("preserves recursive approval rejection and management-only reassignment recovery", async () => {
+        const { f, a, child } = await childFixture();
+        await work.transitionTask(child.id, { action: "ACKNOWLEDGE" }, f.assignee);
+        await expect(linked.create(child.id, createInput, randomUUID(), f.assignee))
+          .rejects.toMatchObject({ response: { error: "linked_approval_recursive_parent" } });
+        await expect(work.reassignTask(child.id, { assigneeId: f.executive.userId, dueAt: future() }, f.assignee)).rejects.toMatchObject({ status: 403 });
+        await db.query("INSERT INTO user_location_divisions(id,user_id,location_id,division_id) VALUES ($1,$2,$3,$4)",
+          [randomUUID(), f.executive.userId, f.locationId, f.fulfillmentDivisionId]);
+        const reassigned = await work.reassignTask(child.id, { assigneeId: f.executive.userId, dueAt: future() }, f.executive);
+        expect(reassigned).toMatchObject({ status: "ASSIGNED", assigneeId: f.executive.userId, fulfillmentApprovalId: a.id });
+        expect(reassigned.acknowledgedAt).toBeUndefined();
+        await expect(work.transitionTask(child.id, { action: "RESOLVE", note: "Stale takeover" }, f.executive)).rejects.toMatchObject({ status: 409 });
+      });
+    });
+
     it.each(["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("requires actual current takeover in %s", async status => {
       const f = await fixture();
       await repo.updateTask({ ...f.task, status, acknowledgedAt: undefined });

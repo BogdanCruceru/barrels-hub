@@ -237,11 +237,33 @@ describe("Task approvals UI", () => {
         decision: "APPROVE", fulfillmentDivisionId: null,
       });
     });
+    it("selectable option labels keep one native radio selected and reveal only the chosen follow-up fields", async () => {
+      await openDecision();
+      const none = control<HTMLInputElement>("Fără acțiune ulterioară");
+      const divisionChoice = control<HTMLInputElement>("Trimite spre o divizie");
+      expect(none.type).toBe("radio");
+      expect(divisionChoice.name).toBe(none.name);
+      expect([none.checked, divisionChoice.checked]).toEqual([true, false]);
+      divisionChoice.focus();
+      expect(document.activeElement).toBe(divisionChoice);
+      await dispatchClick(divisionChoice.closest("label")!); await flushReact();
+      expect([none.checked, divisionChoice.checked]).toEqual([false, true]);
+      expect(control("Divizie")).toBeDefined();
+      expect(control("Executant")).toBeDefined();
+      expect(control("Data termenului")).toBeDefined();
+      await dispatchClick(none.closest("label")!); await flushReact();
+      expect([none.checked, divisionChoice.checked]).toEqual([true, false]);
+      expect(mounted.container.querySelector("form select, form input[type=date]")).toBeNull();
+      await submit();
+      expect(api.decideTaskApproval).toHaveBeenCalledWith("test", task.id, approval.id, {
+        decision: "APPROVE", fulfillmentDivisionId: null,
+      });
+    });
     it("loads dynamic decision-authorized divisions, then executors, and requires a future deadline", async () => {
       const custom = { divisionId: "custom", code: "INTERNAL_CUSTOM", name: "Divizie nouă / Custom" };
       api.getTaskApprovalDecisionOptions.mockResolvedValue({ divisions: [custom], assignees: [{ userId: "actor", displayName: "Actor" }] });
       await openDecision();
-      await dispatchClick(control("Este necesară o acțiune"));
+      await dispatchClick(control("Trimite spre o divizie"));
       await flushReact();
       expect(button("Confirmă aprobarea").disabled).toBe(true);
       expect(control<HTMLSelectElement>("Divizie").options[1]?.textContent).toBe(custom.name);
@@ -264,7 +286,7 @@ describe("Task approvals UI", () => {
       api.getTaskApprovalDecisionOptions.mockImplementation((_token, _task, _approval, id) => id === "a" ? old.promise : Promise.resolve({
         divisions: options, assignees: id === "b" ? [{ userId: "b-user", displayName: "Current executor" }] : [],
       }));
-      await openDecision(); await dispatchClick(control("Este necesară o acțiune")); await flushReact();
+      await openDecision(); await dispatchClick(control("Trimite spre o divizie")); await flushReact();
       await fill("Divizie", "a"); await fill("Divizie", "b");
       expect(control("Executant").value).toBe("");
       await runInAct(() => old.resolve({ divisions: options, assignees: [{ userId: "old", displayName: "STALE" }] }));
@@ -273,7 +295,7 @@ describe("Task approvals UI", () => {
     });
     it("fails closed on decision catalog errors and supports retry", async () => {
       api.getTaskApprovalDecisionOptions.mockRejectedValueOnce(new ApiError("private", 403));
-      await openDecision(); await dispatchClick(control("Este necesară o acțiune")); await flushReact();
+      await openDecision(); await dispatchClick(control("Trimite spre o divizie")); await flushReact();
       expect(button("Confirmă aprobarea").disabled).toBe(true);
       expect(mounted.container.textContent).toContain("Nu ai permisiunea");
       expect(mounted.container.textContent).not.toContain("private");

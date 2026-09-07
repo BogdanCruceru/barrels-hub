@@ -68,6 +68,7 @@ function approvalKey(approval: LinkedApprovalDto): string {
 
 // Keyed boundary discards all forms, pending callbacks and lists when the actor or Task changes.
 export function TaskApprovalsPanel(props: Props) {
+  if (props.task.fulfillmentApprovalId) return null;
   return (
     <ApprovalPanel key={`${props.task.id}:${props.token}:${props.principal.userId}`} {...props} />
   );
@@ -638,7 +639,7 @@ export function DecisionForm({
   }
   return (
     <form
-      className="approval-form"
+      className="approval-form approval-decision-form"
       aria-label="Decizie aprobare"
       onSubmit={(e) => {
         e.preventDefault();
@@ -648,12 +649,20 @@ export function DecisionForm({
       <fieldset disabled={pending}>
         <legend>{mode === "REJECT" ? "Respinge aprobarea" : "Aprobă solicitarea"}</legend>
         {executiveFirst && mode === "APPROVE" && (
-          <fieldset>
-            <legend>După aprobare:</legend>
-            <label><input type="radio" name="approval-follow-up" checked={!followUp}
-              onChange={() => { setFollowUp(false); setDivision(""); setAssignee(""); }} />Fără acțiune ulterioară</label>
-            <label><input type="radio" name="approval-follow-up" checked={followUp}
-              onChange={() => { setFollowUp(true); setDivision(""); setAssignee(""); }} />Este necesară o acțiune într-o Divizie</label>
+          <fieldset className="approval-follow-up">
+            <legend>După aprobare</legend>
+            <div className="approval-follow-up-options">
+              <label className="approval-follow-up-choice">
+                <input type="radio" name="approval-follow-up" checked={!followUp}
+                  onChange={() => { setFollowUp(false); setDivision(""); setAssignee(""); }} />
+                <span>Fără acțiune ulterioară</span>
+              </label>
+              <label className="approval-follow-up-choice">
+                <input type="radio" name="approval-follow-up" checked={followUp}
+                  onChange={() => { setFollowUp(true); setDivision(""); setAssignee(""); }} />
+                <span>Trimite spre o divizie</span>
+              </label>
+            </div>
             {followUp && <>
               {divisionLoading && <p role="status">Se încarcă diviziile…</p>}
               {divisionError && <><p role="alert">{divisionError}</p><button type="button" onClick={() => setRetry(v => v + 1)}>Reîncarcă diviziile</button></>}
@@ -665,15 +674,6 @@ export function DecisionForm({
             </>}
           </fieldset>
         )}
-        <label>
-          Motivul deciziei{mode === "REJECT" ? " (obligatoriu)" : " (opțional)"}
-          <textarea
-            required={mode === "REJECT"}
-            maxLength={2000}
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-          />
-        </label>
         {needsTask && (
           <>
             {loading && <p role="status">Se încarcă executanții eligibili…</p>}
@@ -738,6 +738,15 @@ export function DecisionForm({
             </div>
           </>
         )}
+        <label>
+          Motivul deciziei{mode === "REJECT" ? " (obligatoriu)" : " (opțional)"}
+          <textarea
+            required={mode === "REJECT"}
+            maxLength={2000}
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </label>
         <div className="approval-buttons">
           <button
             type="submit"

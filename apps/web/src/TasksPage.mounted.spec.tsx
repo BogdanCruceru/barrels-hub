@@ -293,6 +293,97 @@ describe("TasksPage mounted attachment integration", () => {
     return taskCard(mounted.container, currentTaskId);
   }
 
+  describe("canonical approval fulfillment execution", () => {
+    const child: TaskDto = { ...task, fulfillmentApprovalId: task.sourceRequestId,
+      title: "Approved action with no special title prefix" };
+    const manager: AuthPrincipal = { ...principal, roles: ["EXECUTIVE_MANAGER"] };
+
+    it.each(["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("before takeover in %s shows takeover and history without generic actions even for an assigned manager", async status => {
+      const current = { ...child, status, acknowledgedAt: undefined, dueAt: "2020-01-01T00:00:00Z" };
+      const mounted = await mountTasks(manager, [current], `/tasks?taskId=${taskId}`);
+      const card = taskCard(mounted.container);
+      expect(exactButton(card, "Confirmă preluarea")).toBeDefined();
+      for (const label of ["Solicită aprobare", "Raportează un blocaj", "Fotografii", "Reatribuie taskul", "Aplică aprobarea", "Finalizează lucrarea", "Reia lucrul", "Închide administrativ"]) {
+        expect(card.textContent).not.toContain(label);
+      }
+      expect(apiMocks.listTaskApprovals).not.toHaveBeenCalled();
+      expect(card.querySelector("textarea, input[type=file]")).toBeNull();
+    });
+
+    it.each(["ACKNOWLEDGED", "IN_PROGRESS"] as const)("after takeover in %s exposes implementation and blockage with the existing resolution payload", async status => {
+      const current = { ...child, status };
+      const mounted = await mountTasks(manager, [current], `/tasks?taskId=${taskId}`);
+      const card = taskCard(mounted.container);
+      expect(exactButton(card, "Raportează un blocaj")).toBeDefined();
+      expect(card.textContent).toContain("Aplică aprobarea");
+      expect(card.textContent).toContain("Ce ai făcut pentru a pune în aplicare aprobarea?");
+      for (const label of ["Solicită aprobare", "Fotografii", "Reatribuie taskul", "Începe lucrul", "Finalizează lucrarea", "Marchează rezolvat"]) {
+        expect(card.textContent).not.toContain(label);
+      }
+      const field = card.querySelector<HTMLTextAreaElement>(".resolution-section textarea")!;
+      expect(field.placeholder).toBe("Descrie acțiunea realizată pentru punerea în aplicare a aprobării");
+      expect(exactButton(card, "Trimite spre verificare").disabled).toBe(true);
+      await changeValue(field, "Applied the approved change");
+      apiMocks.transitionTask.mockResolvedValue({ ...current, status: "RESOLVED", resolutionNotes: field.value });
+      await dispatchClick(exactButton(card, "Trimite spre verificare"));
+      expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", taskId, { action: "RESOLVE", note: "Applied the approved change" });
+      expect(card.textContent).toContain("Rezolvare raportată: Applied the approved change");
+      expect(card.textContent).not.toContain("Managerul a confirmat rezolvarea");
+    });
+
+    it("keeps the implementation draft on failed submission and preserves focus through a refresh", async () => {
+      const mounted = await mountTasks(principal, [child], `/tasks?taskId=${taskId}`);
+      const card = taskCard(mounted.container);
+      const field = card.querySelector<HTMLTextAreaElement>(".resolution-section textarea")!;
+      await changeValue(field, "Execution draft"); field.focus(); field.setSelectionRange(2, 5);
+      await dispatchEventInAct(window, new Event("focus")); await flushReact();
+      expect(card.querySelector(".resolution-section textarea")).toBe(field);
+      expect(document.activeElement).toBe(field);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([2, 5]);
+      apiMocks.transitionTask.mockRejectedValue(new ApiError("Reîncearcă", 409));
+      await dispatchClick(exactButton(card, "Trimite spre verificare"));
+      expect(field.value).toBe("Execution draft");
+      expect(exactButton(card, "Trimite spre verificare").disabled).toBe(false);
+    });
+
+    it("reports a blockage after takeover using the existing action and reason", async () => {
+      const mounted = await mountTasks(principal, [child], `/tasks?taskId=${taskId}`);
+      const card = taskCard(mounted.container);
+      await dispatchClick(exactButton(card, "Raportează un blocaj"));
+      await changeValue(card.querySelector<HTMLTextAreaElement>(".task-blockage-form textarea")!, "Waiting for access");
+      apiMocks.transitionTask.mockResolvedValue({ ...child, status: "BLOCKED", blockReason: "Waiting for access" });
+      await dispatchClick(exactButton(card, "Raportează blocaj"));
+      expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", taskId, { action: "BLOCK", note: "Waiting for access" });
+      expect(exactButton(card, "Reia lucrul")).toBeDefined();
+    });
+
+    it("preserves read-only historical attachments without offering uploads", async () => {
+      apiMocks.listTaskAttachments.mockResolvedValue([availableAttachment("PROGRESS", "historical-progress")]);
+      const mounted = await mountTasks(principal, [child], `/tasks?taskId=${taskId}`);
+      const card = taskCard(mounted.container);
+      await dispatchClick(exactButton(card, "Atașamente istorice")); await flushReact();
+      expect(apiMocks.listTaskAttachments).toHaveBeenCalledWith("test-token", taskId);
+      expect(card.querySelector(".attachment-gallery")).not.toBeNull();
+      expect(card.querySelector("input[type=file]")).toBeNull();
+      expect(apiMocks.initiateTaskAttachment).not.toHaveBeenCalled();
+    });
+
+    it("the same approval-like title without canonical linkage retains normal Task and management controls", async () => {
+      const normal = { ...task, title: "Executare aprobare: ordinary operational task" };
+      const mounted = await mountTasks(manager, [normal], `/tasks?taskId=${taskId}`);
+      const card = taskCard(mounted.container);
+      for (const label of ["Solicită aprobare", "Fotografii", "Raportează un blocaj", "Finalizează lucrarea", "Cum ai rezolvat problema?", "Marchează rezolvat", "Reatribuie taskul"]) {
+        expect(card.textContent).toContain(label);
+      }
+      expect(card.textContent).not.toContain("Aplică aprobarea");
+    });
+
+    it("retains the separate management recovery controls for a manager who is not the child executor", async () => {
+      const mounted = await mountTasks(manager, [{ ...child, assigneeId: "another-executor" }], `/tasks?taskId=${taskId}`);
+      expect(taskCard(mounted.container).textContent).toContain("Reatribuie taskul");
+    });
+  });
+
   it.each(["focus", "barrels:task-access-revalidate"])("removes cached list/detail on revoked access: %s", async event => {
     const mounted = await mountTasks(principal, [task], `/tasks?taskId=${taskId}`);
     expect(mounted.container.textContent).toContain(task.title);
