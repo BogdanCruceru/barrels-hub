@@ -10,7 +10,7 @@ import type {
   TaskStatus,
   TaskTransitionInput,
 } from "@barrels/contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   adminCloseTask,
@@ -36,6 +36,8 @@ import {
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
+import { TaskFilters } from "./TaskFilters";
+import { filterAndSortTasks, isTaskOverdue, parseTaskFilters, serializeTaskFilters, taskFilterOptions, type TaskFilters as TaskFilterState } from "./task-filters";
 
 const statusLabels: Record<TaskStatus, string> = {
   ACKNOWLEDGED: "Preluat",
@@ -58,19 +60,6 @@ const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
   String(index * 5).padStart(2, "0"),
 );
 const reviewMinutes = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0"));
-
-function isTaskOverdue(task: Pick<TaskDto, "dueAt" | "status">, now = Date.now()): boolean {
-  if (
-    !task.dueAt ||
-    task.status === "BLOCKED" ||
-    task.status === "RESOLVED" ||
-    task.status === "ADMIN_CLOSED"
-  ) {
-    return false;
-  }
-  const dueAt = Date.parse(task.dueAt);
-  return Number.isFinite(dueAt) && dueAt < now;
-}
 
 function localDateInputValue(date: Date): string {
   const year = date.getFullYear();
@@ -1182,6 +1171,15 @@ export function TasksPage(): React.JSX.Element {
     manualResumeTask.current = undefined;
   }
   const focusedTask = items.find((task) => task.id === focusedTaskId);
+  // `items` remains the full authorized dataset used by access reconciliation and MARK_SEEN.
+  const filterOptions = useMemo(() => taskFilterOptions(items), [items]);
+  const filters = parseTaskFilters(searchParams, !loading && !error ? filterOptions : undefined, auth.principal?.userId);
+  const filteredTasks = filterAndSortTasks(items, filters, currentTime);
+  const outsideFilters = Boolean(focusedTask && !filteredTasks.some(task => task.id === focusedTask.id));
+  const displayedTasks = outsideFilters && focusedTask ? [focusedTask, ...filteredTasks] : filteredTasks;
+  function changeFilters(next: TaskFilterState, replace = false): void {
+    setSearchParams(serializeTaskFilters(searchParams, next), { replace });
+  }
   const focusedResponsibleDivisionState = focusedTask
     ? responsibleDivisionStates[focusedTask.id]
     : undefined;
@@ -1466,16 +1464,21 @@ export function TasksPage(): React.JSX.Element {
   }, [auth.token]);
 
   return (
-    <section>
+    <section className="tasks-page">
       <p className="eyebrow">EXECUȚIE</p>
       <h1>Taskuri</h1>
+      <TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} />
       {loading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
       {!loading && !error && items.length === 0 ? (
         <div className="empty">Nu există taskuri vizibile.</div>
       ) : null}
+      {!loading && !error && items.length > 0 && filteredTasks.length === 0 ? (
+        <div className="empty">Nu există taskuri care corespund filtrelor selectate.</div>
+      ) : null}
+      {outsideFilters && <p className="muted" role="status">Taskul deschis nu corespunde filtrelor curente.</p>}
       <div className="request-list">
-        {items.map((task) => {
+        {displayedTasks.map((task) => {
           const isOwnTask = task.assigneeId === auth.principal?.userId;
           const fulfillmentExecution = Boolean(task.fulfillmentApprovalId) && isOwnTask;
           const isOpen = task.id === focusedTaskId;

@@ -7,7 +7,7 @@ import type {
   TaskResumePlanDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { resetAttachmentFeatureAvailabilityForTests } from "./attachments/attachment-feature-state";
@@ -193,6 +193,16 @@ function deferred<T>(): {
   return { promise, resolve: resolvePromise };
 }
 
+function FilterNavigationProbe() {
+  const location = useLocation(), navigate = useNavigate(), navigationType = useNavigationType();
+  return <div>
+    <output data-testid="filter-url">{location.search}</output>
+    <output data-testid="navigation-type">{navigationType}</output>
+    <button onClick={() => navigate(-1)}>Test Back</button>
+    <button onClick={() => navigate(1)}>Test Forward</button>
+  </div>;
+}
+
 describe("TasksPage mounted attachment integration", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -266,6 +276,7 @@ describe("TasksPage mounted attachment integration", () => {
     currentPrincipal: AuthPrincipal = principal,
     currentTasks: TaskDto[] = [task],
     initialEntry = "/tasks",
+    filterNavigation = false,
   ): Promise<MountedReact> {
     saveStoredAuthSession(localStorage, { principal: currentPrincipal, token: "test-token" });
     apiMocks.getMe.mockResolvedValue(currentPrincipal);
@@ -273,8 +284,8 @@ describe("TasksPage mounted attachment integration", () => {
     const mounted = await mountReact(
       createElement(
         MemoryRouter,
-        { initialEntries: [initialEntry] },
-        createElement(AuthProvider, null, createElement(TasksPage)),
+        { initialEntries: filterNavigation ? ["/tasks?sort=oldest", initialEntry] : [initialEntry] },
+        createElement(AuthProvider, null, createElement(TasksPage), filterNavigation ? createElement(FilterNavigationProbe) : null),
       ),
     );
     mountedRoots.push(mounted);
@@ -292,6 +303,143 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
     return taskCard(mounted.container, currentTaskId);
   }
+
+  describe("local Task filters", () => {
+    const second: TaskDto = { ...task, id: "second", code: "BT-SECOND", title: "Ușă blocată", locationId: "loc-b", locationName: "Nava",
+      responsibleDivisionId: null, responsibleDivisionName: null, responsibleDivisionCode: "INTERNAL_SECRET",
+      assigneeId: "other-user", assigneeName: "Ion", status: "BLOCKED", createdAt: "2026-08-24T00:00:00Z" };
+    const third: TaskDto = { ...task, id: "third", code: "BT-THIRD", title: "Approved action", fulfillmentApprovalId: "approval",
+      status: "ASSIGNED", acknowledgedAt: undefined, dueAt: undefined, createdAt: "2026-08-25T00:00:00Z" };
+    const rows = [third, second, task];
+    const ids = (page: MountedReact) => [...page.container.querySelectorAll(".task-card")].map(card => card.id.replace("task-", ""));
+    const field = (page: MountedReact, label: string) => [...page.container.querySelectorAll(".task-filters label")]
+      .find(node => node.firstChild?.textContent === label)!.querySelector<HTMLInputElement | HTMLSelectElement>("input,select")!;
+    async function check(page: MountedReact, group: string, label: string) {
+      const section = [...page.container.querySelectorAll(".task-filter-panel fieldset")].find(node => node.querySelector("legend")?.textContent === group)!;
+      const input = [...section.querySelectorAll("label")].find(node => node.textContent === label)!.querySelector("input")!;
+      await dispatchClick(input);
+    }
+    const url = (page: MountedReact) => new URLSearchParams(page.container.querySelector('[data-testid="filter-url"]')!.textContent!);
+
+    it("shows all authorized tasks by default without directory/detail fetches and searches public text locally", async () => {
+      const page = await mountTasks(principal, rows);
+      expect(ids(page)).toEqual(["third", "second", task.id]);
+      await changeValue(field(page, "Căutare"), "USA BLOCATA");
+      expect(ids(page)).toEqual(["second"]);
+      expect(apiMocks.listTasks).toHaveBeenCalledTimes(1);
+      for (const mock of [apiMocks.listAssignableUsers, apiMocks.listAssignmentEligibleAssignees, apiMocks.getTaskResponsibleDivisionOptions, apiMocks.listTaskApprovals, apiMocks.listTaskAttachments, apiMocks.listTaskBlockageHistory]) expect(mock).not.toHaveBeenCalled();
+    });
+
+    it("uses location and division OR, cross-category AND, and stable complete options", async () => {
+      const page = await mountTasks(principal, rows);
+      await dispatchClick(exactButton(page.container, "Filtre"));
+      await check(page, "Locație", "Barrels Pub");
+      expect(ids(page)).toEqual(["third", task.id]);
+      expect(page.container.querySelector(".task-filter-panel")?.textContent).toContain("Nava");
+      await check(page, "Divizie", "Neatribuită");
+      expect(ids(page)).toEqual([]);
+      await check(page, "Locație", "Nava");
+      expect(ids(page)).toEqual(["second"]);
+      await check(page, "Divizie", "Întreținere / Tehnic");
+      expect(ids(page)).toHaveLength(3);
+      expect(page.container.querySelector(".task-filters")?.textContent).not.toContain("INTERNAL_SECRET");
+      expect(exactButton(page.container, "Filtre (2)")).toBeDefined();
+    });
+
+    it("filters Responsabil, Taskurile mele, and multiple statuses with OR", async () => {
+      const page = await mountTasks(principal, rows);
+      await changeValue(field(page, "Responsabil"), "other-user");
+      expect(ids(page)).toEqual(["second"]);
+      await changeValue(field(page, "Responsabil"), principal.userId);
+      expect(ids(page)).toEqual(["third", task.id]);
+      await changeValue(field(page, "Responsabil"), "");
+      await check(page, "Status", "Blocat");
+      await check(page, "Status", "În lucru");
+      expect(ids(page)).toEqual(["second", task.id]);
+      expect(exactButton(page.container, "Filtre (1)")).toBeDefined();
+    });
+
+    it("filters deadline and canonical Task type, removes one chip and resets search/categories/sort", async () => {
+      const page = await mountTasks(principal, rows);
+      await changeValue(field(page, "Termen"), "none");
+      await changeValue(field(page, "Tip task"), "fulfillment");
+      expect(ids(page)).toEqual(["third"]);
+      const chip = page.container.querySelector('[aria-label="Elimină filtrul Fără termen"]')!;
+      await dispatchClick(chip);
+      expect(field(page, "Termen").value).toBe("all");
+      expect(field(page, "Tip task").value).toBe("fulfillment");
+      await changeValue(field(page, "Sortare"), "oldest");
+      await changeValue(field(page, "Căutare"), "Approved");
+      await dispatchClick(exactButton(page.container, "Resetează filtrele"));
+      expect(ids(page)).toEqual(["third", "second", task.id]);
+      expect(field(page, "Sortare").value).toBe("newest");
+      expect(field(page, "Căutare").value).toBe("");
+      expect(exactButton(page.container, "Filtre")).toBeDefined();
+    });
+
+    it("distinguishes filtered empty from no authorized tasks", async () => {
+      const page = await mountTasks(principal, rows);
+      await changeValue(field(page, "Căutare"), "missing phrase");
+      expect(page.container.textContent).toContain("Nu există taskuri care corespund filtrelor selectate.");
+      expect(page.container.textContent).not.toContain("Nu există taskuri vizibile.");
+      expect(exactButton(page.container, "Resetează filtrele")).toBeDefined();
+      apiMocks.listTasks.mockResolvedValue([]);
+      await dispatchEventInAct(window, new Event("focus")); await flushReact();
+      expect(page.container.textContent).toContain("Nu există taskuri vizibile.");
+      expect(page.container.textContent).not.toContain("Nu există taskuri care corespund filtrelor selectate.");
+    });
+
+    it("replaces search history, preserves filters when opening detail and restores Back/Forward state", async () => {
+      const page = await mountTasks(principal, rows, "/tasks", true);
+      await changeValue(field(page, "Căutare"), "Synthetic");
+      await changeValue(field(page, "Căutare"), "Synthetic mounted");
+      expect(page.container.querySelector('[data-testid="navigation-type"]')?.textContent).toBe("REPLACE");
+      await dispatchClick(exactButton(page.container, "Test Back"));
+      expect(field(page, "Căutare").value).toBe("");
+      expect(field(page, "Sortare").value).toBe("oldest");
+      await dispatchClick(exactButton(page.container, "Test Forward"));
+      expect(field(page, "Căutare").value).toBe("Synthetic mounted");
+      await openMountedTask(page);
+      expect(url(page).get("q")).toBe("Synthetic mounted");
+      expect(url(page).get("taskId")).toBe(task.id);
+      await dispatchClick(exactButton(page.container, "Test Back"));
+      expect(url(page).has("taskId")).toBe(false);
+      expect(field(page, "Căutare").value).toBe("Synthetic mounted");
+    });
+
+    it("preserves an authorized outside-filter detail, draft and focus through polling and removes it only on authoritative revocation", async () => {
+      vi.useFakeTimers();
+      const page = await mountTasks(principal, rows, `/tasks?taskId=${task.id}&loc=loc-b`, true);
+      expect(ids(page)).toContain(task.id);
+      expect(page.container.textContent).toContain("Taskul deschis nu corespunde filtrelor curente.");
+      const card = taskCard(page.container), draft = resolutionTextarea(card);
+      await changeValue(draft, "Preserved implementation draft"); draft.focus(); draft.setSelectionRange(2, 5);
+      apiMocks.listTasks.mockResolvedValue(rows.map(row => ({ ...row, updatedAt: "2026-09-08T00:00:00Z" })));
+      await advanceTimers(15_000); await flushReact();
+      expect(taskCard(page.container)).toBe(card);
+      expect(resolutionTextarea(card)).toBe(draft);
+      expect(draft.value).toBe("Preserved implementation draft");
+      expect(document.activeElement).toBe(draft);
+      expect([draft.selectionStart, draft.selectionEnd]).toEqual([2, 5]);
+      expect(url(page).getAll("loc")).toEqual(["loc-b"]);
+      apiMocks.listTasks.mockResolvedValue([second]);
+      await advanceTimers(15_000); await flushReact();
+      expect(ids(page)).toEqual(["second"]);
+      expect(page.container.textContent).not.toContain("Preserved implementation draft");
+      expect(apiMocks.listTasks).toHaveBeenCalledTimes(3);
+    });
+
+    it("ignores stale URL options without broader fetches and keeps initial MARK_SEEN independent of filtering", async () => {
+      apiMocks.transitionTask.mockImplementation((_token, id) => Promise.resolve({ ...rows.find(row => row.id === id)!, seenAt: "2026-09-07T00:00:00Z" }));
+      const page = await mountTasks(principal, rows.map(row => ({ ...row, seenAt: undefined })), "/tasks?loc=unauthorized&div=missing&who=stranger&st=bad&type=bad&q=Ușa");
+      expect(ids(page)).toEqual(["second"]);
+      expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", task.id, { action: "MARK_SEEN" });
+      expect(apiMocks.transitionTask).toHaveBeenCalledWith("test-token", third.id, { action: "MARK_SEEN" });
+      expect(apiMocks.transitionTask).not.toHaveBeenCalledWith("test-token", second.id, expect.anything());
+      expect(apiMocks.listTasks).toHaveBeenCalledTimes(1);
+      expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+    });
+  });
 
   describe("canonical approval fulfillment execution", () => {
     const child: TaskDto = { ...task, fulfillmentApprovalId: task.sourceRequestId,
@@ -695,9 +843,9 @@ describe("TasksPage mounted attachment integration", () => {
     };
     const mounted = await mountTasks(principal, [task, secondTask]);
 
-    expect(mounted.container.querySelectorAll("button")).toHaveLength(2);
+    expect(mounted.container.querySelectorAll(".task-card button")).toHaveLength(2);
     expect(
-      Array.from(mounted.container.querySelectorAll("button"), (button) => button.textContent),
+      Array.from(mounted.container.querySelectorAll(".task-card button"), (button) => button.textContent),
     ).toEqual(["Deschide taskul", "Deschide taskul"]);
     expect(mounted.container.textContent).not.toContain("Fotografii");
 
