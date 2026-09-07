@@ -16,6 +16,7 @@ import {
   type TaskAssignmentDivisionOptionDto,
   type TaskBlockageReviewInput,
   type TaskDto,
+  type TaskFilterCatalogDto,
   type TaskReassignmentInput,
   type TaskResumePlanDecisionDto,
   type TaskResumePlanDecisionInput,
@@ -625,6 +626,10 @@ export class WorkRequestsService {
   async listTasks(principal: AuthPrincipal): Promise<TaskDto[]> {
     const visibleTasks = await this.repository.listReadableTasks(principal);
     return visibleTasks.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  }
+
+  getTaskFilterOptions(principal: AuthPrincipal): Promise<TaskFilterCatalogDto> {
+    return this.repository.listTaskFilterCatalog(principal.userId);
   }
 
   async getTaskSummary(principal: AuthPrincipal): Promise<TaskSummaryDto> {

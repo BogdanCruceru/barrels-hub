@@ -4,6 +4,7 @@ import type {
   AttachmentDto,
   AuthPrincipal,
   TaskDto,
+  TaskFilterCatalogDto,
   TaskResumePlanDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
@@ -25,6 +26,7 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  getTaskFilterOptions: vi.fn(),
   listTaskApprovals: vi.fn(),
   getTaskApprovalOptions: vi.fn(),
   adminCloseTask: vi.fn(),
@@ -49,6 +51,7 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  getTaskFilterOptions: apiMocks.getTaskFilterOptions,
   listTaskApprovals: apiMocks.listTaskApprovals,
   getTaskApprovalOptions: apiMocks.getTaskApprovalOptions,
   adminCloseTask: apiMocks.adminCloseTask,
@@ -215,6 +218,7 @@ describe("TasksPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.getTaskFilterOptions.mockResolvedValue({ locations: [], divisions: [] });
     apiMocks.listTaskApprovals.mockResolvedValue([]);
     apiMocks.getTaskApprovalOptions.mockResolvedValue([]);
     apiMocks.getTaskResponsibleDivisionOptions.mockImplementation(
@@ -320,6 +324,87 @@ describe("TasksPage mounted attachment integration", () => {
       await dispatchClick(input);
     }
     const url = (page: MountedReact) => new URLSearchParams(page.container.querySelector('[data-testid="filter-url"]')!.textContent!);
+
+    const catalog: TaskFilterCatalogDto = {
+      locations: [{ id: "zero-location", name: "Synthetic corner" }],
+      divisions: [{ id: "zero-team", name: "Synthetic service" }, { id: "zero-team-two", name: "Synthetic operations" }],
+    };
+
+    it("shows dynamic zero-Task options alongside historical values and removes only the requested helper texts", async () => {
+      apiMocks.getTaskFilterOptions.mockResolvedValue(catalog);
+      const page = await mountTasks(principal, rows);
+      await dispatchClick(exactButton(page.container, "Filtre"));
+      const panel = page.container.querySelector(".task-filter-panel")!;
+      for (const label of ["Synthetic corner", "Synthetic service", "Synthetic operations", "Barrels Pub", "Nava", "Întreținere / Tehnic"]) expect(panel.textContent).toContain(label);
+      expect(panel.textContent).not.toContain("INTERNAL_SECRET");
+      expect(page.container.textContent).not.toContain("Un task poate fi în lucru sau blocat și să aștepte încă preluarea explicită.");
+      expect(page.container.textContent).not.toContain("Zilele sunt calculate în fusul Europe/Bucharest. Următoarele 7 zile includ azi și următoarele șase zile.");
+      await check(page, "Locație", "Nava");
+      expect(ids(page)).toEqual(["second"]);
+      await check(page, "Locație", "Nava");
+      await check(page, "Divizie", "Întreținere / Tehnic");
+      expect(ids(page)).toEqual(["third", task.id]);
+      for (const label of ["Synthetic corner", "Synthetic service", "Synthetic operations"]) expect(panel.textContent).toContain(label);
+      expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
+      expect(apiMocks.getTaskResponsibleDivisionOptions).not.toHaveBeenCalled();
+    });
+
+    it.each([["Locație", "Synthetic corner", "loc", "zero-location"], ["Divizie", "Synthetic service", "div", "zero-team"]])(
+      "selects a valid zero-Task %s without error or losing stable options", async (group, label, key, id) => {
+        apiMocks.getTaskFilterOptions.mockResolvedValue(catalog);
+        const page = await mountTasks(principal, rows, "/tasks", true);
+        await dispatchClick(exactButton(page.container, "Filtre"));
+        await check(page, group, label);
+        expect(ids(page)).toEqual([]);
+        expect(url(page).get(key)).toBe(id);
+        expect(page.container.textContent).toContain("Nu există taskuri care corespund filtrelor selectate.");
+        expect(page.container.querySelector('[role="alert"]')).toBeNull();
+        expect(page.container.querySelector(".task-filter-panel")?.textContent).toContain("Synthetic operations");
+        await dispatchClick(exactButton(page.container, "Resetează filtrele"));
+        expect(ids(page)).toEqual(["third", "second", task.id]);
+      },
+    );
+
+    it("retains a zero-Task URL selection while the catalog loads and after it resolves", async () => {
+      const pending = deferred<TaskFilterCatalogDto>();
+      apiMocks.getTaskFilterOptions.mockReturnValue(pending.promise);
+      const page = await mountTasks(principal, rows, "/tasks?loc=zero-location", true);
+      expect(ids(page)).toEqual([]);
+      pending.resolve(catalog); await flushReact();
+      expect(ids(page)).toEqual([]);
+      expect(url(page).get("loc")).toBe("zero-location");
+      expect(page.container.querySelector('[aria-label="Elimină filtrul Synthetic corner"]')).not.toBeNull();
+    });
+
+    it("offers retry on catalog failure while preserving historical options and the selected URL", async () => {
+      apiMocks.getTaskFilterOptions.mockRejectedValue(new Error("Synthetic catalog outage"));
+      const page = await mountTasks(principal, rows, "/tasks?loc=zero-location", true);
+      expect(ids(page)).toEqual([]);
+      expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("Opțiunile de filtrare nu au putut fi încărcate.");
+      expect(page.container.querySelector(".task-filter-panel")?.textContent).toContain("Nava");
+      apiMocks.getTaskFilterOptions.mockResolvedValue(catalog);
+      await dispatchClick(exactButton(page.container, "Reîncarcă opțiunile")); await flushReact();
+      expect(page.container.querySelector('[role="alert"]')).toBeNull();
+      expect(ids(page)).toEqual([]);
+      expect(url(page).get("loc")).toBe("zero-location");
+      expect(page.container.querySelector(".task-filter-panel")?.textContent).toContain("Synthetic corner");
+    });
+
+    it("refreshes catalog access and ignores an older response after a newer revocation", async () => {
+      apiMocks.getTaskFilterOptions.mockResolvedValue(catalog);
+      const page = await mountTasks(principal, rows);
+      await dispatchClick(exactButton(page.container, "Filtre"));
+      expect(page.container.querySelector(".task-filter-panel")?.textContent).toContain("Synthetic corner");
+      const stale = deferred<TaskFilterCatalogDto>();
+      apiMocks.getTaskFilterOptions.mockReturnValueOnce(stale.promise).mockResolvedValue({ locations: [], divisions: [] });
+      await dispatchEventInAct(window, new Event("focus"));
+      await dispatchEventInAct(window, new Event("barrels:task-access-revalidate")); await flushReact();
+      expect(page.container.querySelector(".task-filter-panel")?.textContent).not.toContain("Synthetic corner");
+      stale.resolve(catalog); await flushReact();
+      expect(page.container.querySelector(".task-filter-panel")?.textContent).not.toContain("Synthetic corner");
+      expect(page.container.querySelector(".task-filter-panel")?.textContent).toContain("Nava");
+      expect(ids(page)).toEqual(["third", "second", task.id]);
+    });
 
     it("shows all authorized tasks by default without directory/detail fetches and searches public text locally", async () => {
       const page = await mountTasks(principal, rows);

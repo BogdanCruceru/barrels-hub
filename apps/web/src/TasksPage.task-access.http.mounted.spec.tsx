@@ -50,6 +50,7 @@ beforeEach(() => {
     calls.push(path);
     // Fail boundedly even if a regression reintroduces the former request loop.
     if (count(path) > 12) return json({ message: "Unexpected request loop" }, 500);
+    if (path === "/requests/task-filter-options") return json({ locations: [], divisions: [] });
     if (path === listPath) return listPending ?? (listFailure ? json({ message: "Task access unavailable" }, 403) : json(visible ? [task] : []));
     if (path === approvalsPath) return approvalDenied ? json({ error: "linked_approval_forbidden" }, 403) : json([approval]);
     if (path === `/requests/tasks/${task.id}/admin-close` && init?.method === "POST") return json({ error: "task_write_forbidden" }, 403);

@@ -1,4 +1,4 @@
-import type { TaskDto } from "@barrels/contracts";
+import type { TaskDto, TaskFilterCatalogDto } from "@barrels/contracts";
 
 export const statusChoices = {
   waiting: "Așteaptă preluarea", taken: "Preluat", working: "În lucru", blocked: "Blocat",
@@ -53,13 +53,16 @@ export function serializeTaskFilters(current: URLSearchParams, filters: TaskFilt
   if (filters.sort !== "newest") next.set("sort", filters.sort);
   return next;
 }
-export function taskFilterOptions(tasks: readonly TaskDto[]): TaskFilterOptions {
+export function taskFilterOptions(tasks: readonly TaskDto[], catalog?: TaskFilterCatalogDto): TaskFilterOptions {
   const locations = new Map<string, string>(), divisions = new Map<string, string>(), assignees = new Map<string, string>();
   for (const task of tasks) {
     locations.set(task.locationId, task.locationName || "Locație indisponibilă");
     divisions.set(task.responsibleDivisionId ?? unassignedDivision, task.responsibleDivisionId ? task.responsibleDivisionName || "Divizie indisponibilă" : "Neatribuită");
     assignees.set(task.assigneeId, task.assigneeName || "Responsabil indisponibil");
   }
+  // Keep authorized historical values, with current catalog names taking precedence.
+  for (const location of catalog?.locations ?? []) locations.set(location.id, location.name);
+  for (const division of catalog?.divisions ?? []) divisions.set(division.id, division.name);
   const sorted = (map: Map<string, string>) => [...map].map(([id, name]) => ({ id, name }))
     .sort((a, b) => a.name.localeCompare(b.name, "ro") || a.id.localeCompare(b.id));
   return { locations: sorted(locations), divisions: sorted(divisions), assignees: sorted(assignees) };

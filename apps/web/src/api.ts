@@ -51,6 +51,7 @@ import type {
   TaskBlockageEpisodeDto,
   TaskBlockageReviewInput,
   TaskDto,
+  TaskFilterCatalogDto,
   TaskReassignmentInput,
   TaskReportAssigneeOptionDto,
   TaskReportAssigneeOptionsQuery,
@@ -670,6 +671,10 @@ export function listAssignmentEligibleAssignees(
 
 export function listTasks(token: string): Promise<TaskDto[]> {
   return request<TaskDto[]>("/requests/tasks", authorized(token));
+}
+
+export function getTaskFilterOptions(token: string): Promise<TaskFilterCatalogDto> {
+  return request<TaskFilterCatalogDto>("/requests/task-filter-options", authorized(token));
 }
 
 export function listTaskApprovals(token: string, taskId: string): Promise<LinkedApprovalDto[]> {

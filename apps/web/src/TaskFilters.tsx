@@ -66,13 +66,11 @@ export function TaskFilters({ filters, options, actorId, onChange }: {
         </select>
       </label>
       {multi("Status", "st", Object.entries(statusChoices).map(([id, name]) => ({ id, name })))}
-      <p className="muted">Un task poate fi în lucru sau blocat și să aștepte încă preluarea explicită.</p>
       <label>Termen
         <select value={filters.due} onChange={event => onChange({ ...filters, due: event.target.value as Filters["due"] })}>
           {Object.entries(deadlineChoices).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select>
       </label>
-      <p className="muted">Zilele sunt calculate în fusul Europe/Bucharest. Următoarele 7 zile includ azi și următoarele șase zile.</p>
       <label>Tip task
         <select value={filters.type} onChange={event => onChange({ ...filters, type: event.target.value as Filters["type"] })}>
           {Object.entries(typeChoices).map(([value, label]) => <option key={value} value={value}>{label}</option>)}

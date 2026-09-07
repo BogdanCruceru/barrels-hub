@@ -5,10 +5,12 @@ import type {
   LinkedApprovalDto,
   ManagerNotificationDto,
   TaskDto,
+  TaskFilterCatalogDto,
   TaskResumePlanDecisionDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { ConflictException, Injectable, Optional } from "@nestjs/common";
+import { ConflictException, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import { independentRequestAccess, memoryRequestAccess, requestLocationAccess } from "../authorization/independent-request.policy";
@@ -376,6 +378,14 @@ export class WorkRequestsRepository {
 
   get persistent(): boolean {
     return Boolean(this.database?.enabled);
+  }
+
+  async listTaskFilterCatalog(userId: string): Promise<TaskFilterCatalogDto> {
+    if (!this.database?.enabled) {
+      // No authoritative dynamic catalog in memory mode. Never substitute pilot/Admin data.
+      throw new ServiceUnavailableException({ error: "task_filter_catalog_unavailable" });
+    }
+    return readTaskFilterCatalog(this.database, userId);
   }
 
   async withIndependentAssignment(
