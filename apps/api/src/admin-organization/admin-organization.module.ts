@@ -7,6 +7,7 @@ import { AdminOrganizationService } from "./admin-organization.service";
 @Module({
   controllers: [AdminOrganizationController],
   imports: [AuthModule],
+  exports: [AdminOrganizationRepository],
   providers: [AdminOrganizationRepository, AdminOrganizationService],
 })
 export class AdminOrganizationModule {}

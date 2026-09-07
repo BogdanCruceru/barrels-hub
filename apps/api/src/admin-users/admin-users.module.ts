@@ -6,12 +6,14 @@ import { AdminUsersService } from "./admin-users.service";
 import { AdminUserAccessService } from "./admin-user-access.service";
 import { AdminUserMembershipsModule } from "../admin-user-memberships/admin-user-memberships.module";
 import { AdminUserManagementScopesModule } from "../admin-user-management-scopes/admin-user-management-scopes.module";
+import { AdminOrganizationModule } from "../admin-organization/admin-organization.module";
 
 @Module({
   controllers: [AdminUsersController],
   imports: [
     AuthModule,
     OrganizationModule,
+    AdminOrganizationModule,
     AdminUserMembershipsModule,
     AdminUserManagementScopesModule,
   ],

@@ -10,6 +10,7 @@ import {
   type CreatedPostgresTestDatabase,
 } from "../../test/postgres-test-harness";
 import { AuditService } from "../audit/audit.service";
+import { AdminOrganizationRepository } from "../admin-organization/admin-organization.repository";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { DatabaseService } from "../database/database.service";
@@ -79,6 +80,8 @@ for (const engine of ["pglite", "postgres"] as const) {
           new AuthorizationService(),
           identity,
           new OrganizationService(),
+          undefined,
+          new AdminOrganizationRepository(db),
         );
         const auditRows = async () =>
           (await db.query("SELECT * FROM audit_events WHERE actor_id = $1", [admin.id])).rows;
