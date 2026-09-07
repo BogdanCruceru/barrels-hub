@@ -36,7 +36,7 @@ interface CatalogFormProps {
 }
 
 const DEACTIVATE_LOCATION_CONFIRMATION =
-  "Locația va rămâne în istoricul existent, dar nu va fi disponibilă pentru utilizări noi după conectarea catalogului la fluxurile operaționale.";
+  "Sigur vrei să dezactivezi această locație? Locația nu va mai putea fi folosită pentru configurări noi cât timp este inactivă. Datele și relațiile existente sunt păstrate.";
 const DEACTIVATE_DIVISION_CONFIRMATION =
   "Divizia va rămâne în istoricul existent, dar asocierile sale nu vor mai putea fi modificate cât timp este inactivă.";
 
@@ -49,9 +49,6 @@ const staleCatalogCodes = new Set([
   "mapping_inactive_exists",
   "mapping_parent_inactive",
 ]);
-
-export const organizationOperationalNotice =
-  "Catalogul de organizare este administrat aici. Conectarea locațiilor noi la utilizatori, cereri și taskuri va fi activată în etapa următoare.";
 
 export function normalizeOrganizationCode(value: string): string {
   return value.trim().toUpperCase();
@@ -447,10 +444,6 @@ export function AdminOrganizationPage(): React.JSX.Element {
           <p className="muted">Locații, divizii și aria lor de operare.</p>
         </div>
       </div>
-
-      <p className="organization-notice" role="note">
-        {organizationOperationalNotice}
-      </p>
 
       <div aria-label="Secțiuni organizare" className="organization-tabs" role="tablist">
         <button

@@ -56,15 +56,16 @@ describe("Admin Users coherent aggregate edits and historical authority", () => 
     await settle();
   }
   const state = () => api.states.get(uid)!;
-  it("keeps a lossless simple switch available without changing the aggregate payload", async () => {
+  it("automatically opens a representable configuration in simple mode with no switch-back button", async () => {
     const expected = activeAccess(state());
     await open();
-    expect(page.container.textContent).not.toContain("Rezumat înainte de salvare");
-    await dispatchClick(button(page.container, "Setări avansate de acces"));
-    expect(button(page.container, "Folosește formularul simplu").disabled).toBe(false);
-    await dispatchClick(button(page.container, "Folosește formularul simplu"));
     expect(choice(page.container, "Manager divizie").checked).toBe(true);
     expect(page.container.querySelector('input[aria-label^="Autoritate:"]')).toBeNull();
+    expect(page.container.textContent).not.toContain("Rezumat înainte de salvare");
+    await dispatchClick(button(page.container, "Setări avansate de acces"));
+    expect(page.container.textContent).not.toContain("Folosește formularul simplu");
+    expect(choice(page.container, "Manager divizie").checked).toBe(true);
+    expect(page.container.querySelector('input[aria-label^="Autoritate:"]')).not.toBeNull();
     expect(mutations(api)).toHaveLength(0);
     await submit(page.container);
     expect(mutations(api)).toHaveLength(1);

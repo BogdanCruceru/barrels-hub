@@ -10,7 +10,7 @@ import type {
   TaskReportRowDto,
   TaskStatus,
 } from "@barrels/contracts";
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   ApiError,
   exportTaskReport,
@@ -21,6 +21,13 @@ import {
 } from "./api";
 import { useAuth } from "./auth";
 import { AdminRequestReportsPage } from "./AdminRequestReportsPage";
+import {
+  hasActiveReportFilters,
+  reportFilterKey,
+  reportInitialMessage,
+  reportFilterRequiredMessage,
+  reportDirtyMessage,
+} from "./report-filter-state";
 
 const PAGE_SIZE = 50;
 
@@ -310,10 +317,10 @@ export function AdminReportsPage(): React.JSX.Element {
 function TaskReportsContent(): React.JSX.Element {
   const auth = useAuth();
   const [draft, setDraft] = useState<TaskReportDraftFilters>(defaultTaskReportFilters);
-  const [applied, setApplied] = useState<TaskReportDraftFilters>(defaultTaskReportFilters);
+  const [applied, setApplied] = useState<TaskReportDraftFilters | null>(null);
   const [page, setPage] = useState(1);
   const [preview, setPreview] = useState<TaskReportPreviewDto | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const [filterError, setFilterError] = useState("");
   const [exportError, setExportError] = useState("");
@@ -324,6 +331,18 @@ function TaskReportsContent(): React.JSX.Element {
   const [divisions, setDivisions] = useState<AdminDivisionDto[]>([]);
   const [divisionsLoading, setDivisionsLoading] = useState(true);
   const [divisionError, setDivisionError] = useState("");
+  const exportGeneration = useRef(0);
+  useEffect(
+    () => () => {
+      exportGeneration.current += 1;
+    },
+    [],
+  );
+  const dirty =
+    applied !== null &&
+    reportFilterKey(normalizeTaskReportFilters(draft)) !==
+      reportFilterKey(normalizeTaskReportFilters(applied));
+  const canExport = Boolean(applied && preview && !loading && !previewError && !dirty);
 
   const authorizedLocations = useMemo(() => {
     const ids = new Set(auth.principal?.locationIds ?? []);
@@ -368,7 +387,9 @@ function TaskReportsContent(): React.JSX.Element {
       },
       () => {
         if (cancelled) return;
-        setDivisionError("Catalogul diviziilor nu a putut fi încărcat. Încearcă din nou mai târziu.");
+        setDivisionError(
+          "Catalogul diviziilor nu a putut fi încărcat. Încearcă din nou mai târziu.",
+        );
         setDivisionsLoading(false);
       },
     );
@@ -378,9 +399,11 @@ function TaskReportsContent(): React.JSX.Element {
   }, [auth.token]);
 
   useEffect(() => {
-    if (!auth.token) return;
+    if (!auth.token || !applied || !hasActiveReportFilters(normalizeTaskReportFilters(applied)))
+      return;
     let cancelled = false;
     setLoading(true);
+    setPreview(null);
     setPreviewError("");
     void getTaskReport(auth.token, {
       ...normalizeTaskReportFilters(applied),
@@ -405,11 +428,20 @@ function TaskReportsContent(): React.JSX.Element {
 
   function applyFilters(event: FormEvent): void {
     event.preventDefault();
+    if (!hasActiveReportFilters(normalizeTaskReportFilters(draft))) {
+      setFilterError(reportFilterRequiredMessage);
+      return;
+    }
     if (draft.from && draft.to && draft.from > draft.to) {
       setFilterError("Data de început nu poate fi după data de sfârșit.");
       return;
     }
     setFilterError("");
+    setExportError("");
+    setPreview(null);
+    setLoading(true);
+    exportGeneration.current += 1;
+    setExporting(false);
     setApplied({ ...draft, codePrefix: draft.codePrefix.trim() });
     setPage(1);
   }
@@ -418,7 +450,13 @@ function TaskReportsContent(): React.JSX.Element {
     const defaults = defaultTaskReportFilters();
     setFilterError("");
     setDraft(defaults);
-    setApplied(defaults);
+    setApplied(null);
+    setPreview(null);
+    setPreviewError("");
+    setExportError("");
+    setLoading(false);
+    exportGeneration.current += 1;
+    setExporting(false);
     setPage(1);
   }
 
@@ -441,12 +479,14 @@ function TaskReportsContent(): React.JSX.Element {
   }
 
   async function downloadExport(): Promise<void> {
-    if (!auth.token || exporting) return;
+    if (!auth.token || exporting || !canExport || !applied) return;
+    const generation = exportGeneration.current;
     setExporting(true);
     setExportError("");
     let objectUrl: string | null = null;
     try {
       const downloaded = await exportTaskReport(auth.token, normalizeTaskReportFilters(applied));
+      if (exportGeneration.current !== generation) return;
       objectUrl = URL.createObjectURL(downloaded.blob);
       const anchor = document.createElement("a");
       anchor.href = objectUrl;
@@ -456,10 +496,10 @@ function TaskReportsContent(): React.JSX.Element {
       anchor.click();
       anchor.remove();
     } catch (error) {
-      setExportError(exportErrorMessage(error));
+      if (exportGeneration.current === generation) setExportError(exportErrorMessage(error));
     } finally {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
-      setExporting(false);
+      if (exportGeneration.current === generation) setExporting(false);
     }
   }
 
@@ -477,7 +517,7 @@ function TaskReportsContent(): React.JSX.Element {
         </div>
         <button
           className="primary compact"
-          disabled={exporting}
+          disabled={exporting || !canExport}
           onClick={() => void downloadExport()}
           type="button"
         >
@@ -695,10 +735,13 @@ function TaskReportsContent(): React.JSX.Element {
         </p>
       ) : null}
 
-      <section
-        className="report-results report-results-wide"
-        aria-label="Rezultate raport taskuri"
-      >
+      <section className="report-results report-results-wide" aria-label="Rezultate raport taskuri">
+        {!applied ? (
+          <p className="empty" role="status">
+            {reportInitialMessage}
+          </p>
+        ) : null}
+        {dirty ? <p role="status">{reportDirtyMessage}</p> : null}
         {preview ? (
           <div className="report-result-heading">
             <strong>Rezultate: {preview.total}</strong>
@@ -716,7 +759,7 @@ function TaskReportsContent(): React.JSX.Element {
             </p>
             <button
               className="secondary compact"
-              onClick={() => setApplied((current) => ({ ...current }))}
+              onClick={() => setApplied((current) => (current ? { ...current } : null))}
               type="button"
             >
               Încearcă din nou
@@ -725,7 +768,7 @@ function TaskReportsContent(): React.JSX.Element {
         ) : null}
 
         {!loading && !previewError && preview?.items.length === 0 ? (
-          <div className="empty">Nu există taskuri pentru filtrele selectate.</div>
+          <div className="empty">Nu există rezultate pentru filtrele selectate.</div>
         ) : null}
 
         {preview?.items.length ? (
