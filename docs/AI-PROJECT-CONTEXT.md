@@ -1,5 +1,10 @@
 # Project orientation: Barrel Hub and Report & Track
 
+- Context status: MAINTAINED
+- Last context review: 2026-09-09
+- Repository source of truth: YES
+- ChatGPT Project Sources require refresh after relevant repository changes.
+
 The real repository and infrastructure state override historical values recorded in documentation.
 
 This is the master orientation for humans, Codex and ChatGPT. Permanent engineering rules live in [AGENTS.md](../AGENTS.md). Approved future architecture below is a product decision, not a claim that its implementation or infrastructure already exists.
@@ -51,6 +56,25 @@ Historical records remain intact:
 Verify the approved source, branch, SHA, tracking state and working tree before implementation. Verify the logical target, actual deployed service SHAs, schema, configuration and isolation before any separately authorized deployment. Never infer Client Production state from a source branch, historical record or another instance. Important infrastructure-dependent actions require safely verified current evidence; documentation-only work does not require a live connection.
 
 Follow analysis → plan → isolated branch → implementation → focused tests → full relevant tests → review → commit → later controlled deployment. Review automatic deployment triggers before pushing. Keep Client Production promotion separate from Commercial infrastructure work. API startup runs migrations; running it against a live database is not a read-only inspection. Destructive work requires impact inspection, backup and rollback/recovery planning. Never expose secrets.
+
+## Context maintenance and freshness
+
+1. Repository documentation is a maintained snapshot, not a substitute for real-state verification. Keep verified implemented behavior distinct from approved future behavior.
+2. When a verified material change affects product rules, architecture, authorization, database/schema, infrastructure, environments, deployment strategy, branding, Commercial Clean, backup/recovery or instance topology, update the relevant repository documentation as part of the same controlled workflow.
+3. Before an important task is considered complete, explicitly report either **DOCUMENTATION UPDATE REQUIRED** or **DOCUMENTATION IMPACT: NONE**, with a short justification. Do not knowingly leave permanent repository documentation stale.
+4. If implementation removes a documented limitation, update or remove the obsolete current-state statement after verification. Preserve dated historical records as history.
+5. ChatGPT Project Sources are snapshots/copies of repository documents. Repository documentation remains the source of truth for those copies; real verified repository/infrastructure state remains authoritative.
+6. After a committed material change to a document mirrored in ChatGPT Project Sources, remind the Product Owner to refresh that Project Source.
+
+## ChatGPT Project Source Sync
+
+Currently mirrored documents:
+
+- [docs/AI-PROJECT-CONTEXT.md](AI-PROJECT-CONTEXT.md)
+- [docs/INSTANCE-AND-BRANDING-ARCHITECTURE.md](INSTANCE-AND-BRANDING-ARCHITECTURE.md)
+- [docs/REPORT-TRACK-COMMERCIAL-CLEAN.md](REPORT-TRACK-COMMERCIAL-CLEAN.md)
+
+When any of these documents changes materially and the change is committed or promoted to the shared Development/Test source, remind the Product Owner to refresh the corresponding ChatGPT Project Source from the repository version. Refreshing the Project Source is a separate manual action; do not assume automatic synchronization.
 
 ## Detailed documentation
 
