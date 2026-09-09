@@ -1,0 +1,66 @@
+# Project orientation: Barrel Hub and Report & Track
+
+The real repository and infrastructure state override historical values recorded in documentation.
+
+This is the master orientation for humans, Codex and ChatGPT. Permanent engineering rules live in [AGENTS.md](../AGENTS.md). Approved future architecture below is a product decision, not a claim that its implementation or infrastructure already exists.
+
+## Product and workflow
+
+Barrel Hub is an existing operational workflow application for organizations with physical locations and operational teams. Extend the working application; do not rebuild it from scratch. The Product Owner is not a programmer: explain outcomes, risks and decisions in plain language.
+
+Core workflow: problem/request → assignment → responsible person and deadline → explicit takeover → execution → blockage and follow-up when necessary → evidence → completion → management verification → closure.
+
+Requests include problem reports, approval requests and suggestions. Tasks carry execution, deadlines, responsibility, blockage and evidence. Linked approvals can require fulfillment Tasks and affect completion gates. Resolution, management verification and administrative closure are distinct; administrative closure does not prove successful fulfillment. Inbox/notifications and scoped reports/exports support follow-up.
+
+## Roles and authorization
+
+- Executive/Administrator: the existing code role is `EXECUTIVE_MANAGER`, not a separate Administrator role. It administers users and organization catalogs and has operational/reporting authority only where the applicable backend policy grants it.
+- Location Manager: management authority uses an active location-wide Management Scope.
+- Division Manager: management authority uses an active exact Location + Division scope where the endpoint permits it.
+- Staff/executors and functional roles: work eligibility and actions depend on current identity, location access, assignment, memberships and endpoint rules. Functional roles are not Division identities.
+- Membership = work/assignment eligibility. Management Scope = management authority. Neither replaces roles or `users.location_ids`; empty location access never means global access.
+
+Backend authorization is mandatory. Task read, Task writes, Request management, approvals, assignment and reporting have separate policies. New Task approvals use server-owned Executive-first routing; stored legacy Division-authority approvals keep their explicit rules. See [permissions](PERMISSIONS.md) and the current [Task](../apps/api/src/authorization/task-read.policy.ts), [Request](../apps/api/src/authorization/independent-request.policy.ts) and [approval](../apps/api/src/work-requests/linked-approvals.service.ts) implementations.
+
+## Codebase and instances
+
+The monorepo contains [React/TypeScript Web](../apps/web/package.json), [NestJS/TypeScript API](../apps/api/package.json) and [shared contracts](../packages/contracts/src/index.ts). Deployment uses Railway; application persistence uses PostgreSQL and attachments use separate Object Storage. PGlite/memory development modes are not proof of hosted PostgreSQL behavior.
+
+The approved commercial evolution is **Report & Track**, using one codebase with separate deployments, databases, Object Storage, secrets, domains and brand profiles. Existing Client Production keeps its legacy presentation until a reviewed, explicitly promoted change. Development/Test is separate; a provider environment named `production` does not establish its business classification. Report & Track Commercial and future customer Production instances are separate intended targets, not existing resources certified by these documents.
+
+The Commercial Clean presentation instance starts with one Executive/Administrator and no organization or operational data. Configure the organization with the prospective customer, then create the first scenario. Never populate it from a Client Production backup or a fake demo organization. See the [exact baseline and implementation gaps](REPORT-TRACK-COMMERCIAL-CLEAN.md).
+
+Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospect self-service accounts, unattended trials and unrestricted public prospect access are not approved; they require a separate Product Owner decision and authentication/security review. This rule does not redesign authentication or claim implemented access controls.
+
+## Verified source observation and historical differences
+
+Repository inspection on **2026-09-09**, after fetching origin, verified the Development/Test source `origin/feature/task-deadline` at **`f9d77c13d20234c61d93fb89b4f45bc32ab4c924`**. This is the documentation source observation, not an evergreen latest SHA or a live deployed SHA. No live infrastructure was inspected for this documentation task; deployed state remains [UNVERIFIED](INSTANCE-REGISTRY.md).
+
+The earlier Client release audit used `codex/client-v16-20260908` at `17037fa9161b728ee3050a0c23a81d00cb7e1459`. Its file tree matched the Development/Test source, but its commit history was different. It was not selected as this documentation base.
+
+Historical records remain intact:
+
+- [PROJECT-CURRENT-STATE.md](PROJECT-CURRENT-STATE.md) records an earlier technical gate with manual sign-off and a real Development/Test backup pending. Its branch/phase labels and test counts are dated evidence.
+- A later closeout on `origin/docs/manual-testing-stabilization-closeout`, commit `c139cf9f3f94a8280bbf80198b9637190ba056f4`, records manual stabilization closed and a completed Development/Test database backup for the application checkpoint above. That documentation commit is not an application release. Its file is not present on this source line; inspect it without switching branches with `git show c139cf9f3f94a8280bbf80198b9637190ba056f4:docs/manual-testing-stabilization-closeout-2026-09-07.md`.
+- That later backup evidence does not establish a binary Storage backup, a restore test of the real archive, or current backup coverage. Do not erase earlier dated evidence or treat any of it as current Production verification.
+- [ARCHITECTURE.md](ARCHITECTURE.md) correctly describes legacy startup/location assumptions. Database-backed Administration and Task filter catalogs do not imply all operational location paths are dynamic. Commercial Clean and configurable branding remain pending implementation.
+- The older [permission matrix](PERMISSIONS.md) and numbered planning documents need current endpoint code and the later executive-first rules alongside them. They do not authorize broad manager access or new functionality.
+
+## Safe development and deployment
+
+Verify the approved source, branch, SHA, tracking state and working tree before implementation. Verify the logical target, actual deployed service SHAs, schema, configuration and isolation before any separately authorized deployment. Never infer Client Production state from a source branch, historical record or another instance. Important infrastructure-dependent actions require safely verified current evidence; documentation-only work does not require a live connection.
+
+Follow analysis → plan → isolated branch → implementation → focused tests → full relevant tests → review → commit → later controlled deployment. Review automatic deployment triggers before pushing. Keep Client Production promotion separate from Commercial infrastructure work. API startup runs migrations; running it against a live database is not a read-only inspection. Destructive work requires impact inspection, backup and rollback/recovery planning. Never expose secrets.
+
+## Detailed documentation
+
+| Topic | Reference |
+|---|---|
+| Approved isolation and instance strategy | [Instance and branding architecture](INSTANCE-AND-BRANDING-ARCHITECTURE.md) |
+| Commercial baseline and onboarding | [Report & Track Commercial Clean](REPORT-TRACK-COMMERCIAL-CLEAN.md) |
+| Approved copy and pending visual integration | [Branding](BRANDING.md) |
+| Deployment evidence and unknowns | [Instance registry](INSTANCE-REGISTRY.md) |
+| Environment terminology | [Environments](ENVIRONMENTS.md) |
+| Existing implementation and permissions | [Architecture](ARCHITECTURE.md), [permissions](PERMISSIONS.md) |
+| Configuration names and operational checks | [Environment variables](ENVIRONMENT-VARIABLES.md), [troubleshooting](TROUBLESHOOTING.md) |
+| Release, recovery and validation | [Release/rollback](RELEASE-ROLLBACK.md), [backup/restore](BACKUP-RESTORE.md), [test gate](MVP-TEST-GATE.md) |

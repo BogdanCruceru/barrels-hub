@@ -2,11 +2,17 @@
 
 Never select a target using the word “production” alone. Verify project, service, database identity and explicit authorization together. No live variable values were inspected for this document.
 
+Start with [project orientation](AI-PROJECT-CONTEXT.md). [Instance architecture](INSTANCE-AND-BRANDING-ARCHITECTURE.md) records the approved isolation strategy; [INSTANCE-REGISTRY.md](INSTANCE-REGISTRY.md) distinguishes verified deployment evidence from `UNVERIFIED` current values. The existing identities and deployment evidence below are historical context, not a new live verification.
+
 | Logical environment | Identity / purpose | Safety boundary |
 |---|---|---|
 | LOCAL | `C:\Dev\barrels-hub`; Web development server + API; PGlite default, optional local PostgreSQL | Developer/test data only. `compose.yaml` is a persistent local convenience service, **not automatically disposable**. |
 | DEVELOPMENT/TEST | Railway project `talented-wisdom`, environment named **`production`**, `@barrels/api`, `@barrels/web` | This is logically Development/Test, not Client Production. DB and object-store access still require task-specific authorization. |
-| CLIENT PRODUCTION | `https://hub.foodstation.ro`, separate active environment/database | PROTECTED. Explicit Client Production release/maintenance authorization required. Not accessed or runtime-validated by Slice 3. |
+| EXISTING CLIENT PRODUCTION | Historically documented at `https://hub.foodstation.ro`, separate client environment/database; current state UNVERIFIED | PROTECTED. Explicit Client Production release/maintenance authorization required. Not accessed or runtime-validated by Slice 3 or this documentation task. |
+| REPORT & TRACK COMMERCIAL — planned | Separate Commercial Clean presentation instance; resource identities and provisioning UNVERIFIED | Independent deployment, PostgreSQL, Object Storage, secrets and domain. Never reuse or expose client data. See [clean baseline](REPORT-TRACK-COMMERCIAL-CLEAN.md). |
+| FUTURE CUSTOMER PRODUCTION — planned | One independently provisioned instance per future customer; no existing resources asserted | Independent deployment/data/storage/secrets/domain and explicit per-instance promotion. No permanent customer-specific code fork. |
+
+These logical classifications are independent of provider environment labels and process `NODE_ENV`. Development/Test, Existing Client Production, Commercial and future customer instances must stay separate. A shared source change reaches an instance only through its explicitly authorized promotion/deployment; inspect automatic deployment triggers before pushing. Planned rows are architecture requirements, not permission to provision resources.
 
 Development/Test public addresses previously supplied in the approved project context: Web `https://barrelsweb-production.up.railway.app/`; API `https://barrelsapi-production.up.railway.app/api/v1`. They are health/navigation references, never restore destinations. Slice 3 performs no live HTTP or provider operations.
 
@@ -33,3 +39,5 @@ The test harness additionally requires test-named URLs; role bootstrap requires 
 ## Deployment evidence
 
 At the Slice 3 base: user-confirmed API SUCCESS / PostgreSQL connected / v16 ready; Web SKIPPED for the test-only Slice 2 commit. See [current state](PROJECT-CURRENT-STATE.md). No Railway variables, watch paths, provider backup policies, live renewable-session flags or storage activation were re-read. Unknown live state must stay unknown, not inferred from repository defaults.
+
+The later separate manual-stabilization closeout and its differences from earlier pending sign-off/backup records are identified in [project orientation](AI-PROJECT-CONTEXT.md). Earlier dated evidence above is preserved. Neither a historical application SHA nor a documentation commit establishes today's deployed SHA or schema for any instance.
