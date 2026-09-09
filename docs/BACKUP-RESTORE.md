@@ -13,48 +13,90 @@ The Product Owner/operations owner must choose acceptable data loss (RPO), resto
 
 Store timestamped backups outside the repository and outside AI chat attachments, with restricted filesystem/access permissions, encryption at rest/in transit, a separately recoverable encryption key and an independent protected copy. Treat even DB-only dumps as sensitive: user hashes, sessions, subscription endpoints and business data may be included. Record environment identity, source SHA/schema, timestamps, tool/server versions, checksum, scope and operator; never record credentials. A checksum detects accidental modification, not trusted provenance.
 
-## Authorized database backup (not executed against live data in Slice 3)
+## Approved Windows Development/Test database backup
 
-Run PostgreSQL client tools from a trusted operator machine, in a separate short-lived PowerShell session. Confirm the exact logical environment and approved host/database before connecting. For a managed PostgreSQL provider use its currently supported direct/session connection and certificate guidance; do not guess a pooled transaction endpoint or disable TLS verification to make a dump work. Match tooling to the source server version: an older pg_dump cannot dump a newer server; restoring backward to an older major version is not a supported assumption.
+This operator procedure was established during the 2026-09-09 pre-Slice-1 deployment checkpoint. It authorizes no new database access by itself. The earlier Slice 3 work used only synthetic disposable databases; its dated evidence remains below.
 
-Use a protected libpq passfile (`PGPASSFILE`) prepared outside Git, or protected input into process-only `PGPASSWORD`. Configure the **names** `PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSER`, `PGSSLMODE` and, when necessary, `PGSSLROOTCERT` using authorized operator configuration. Do not paste a credential-bearing URL into shell history. Inspect/remove unintended `PGSERVICE`, `PGOPTIONS` or other libpq routing overrides in that isolated session before proceeding. Never print the environment.
+### Prerequisites and target verification
 
-Example after target/authorization and protected destination are checked; angle-bracket placeholders must be supplied privately, not committed:
+Use a trusted operator machine and PostgreSQL command-line tools matching the database major version. The current verified toolchain is PostgreSQL **17**, with `pg_dump` and `pg_restore` **17.11**. Check both executables with `--version` before starting; an older-major pg_dump cannot dump a newer server, and restoring backward to an older major version is not a supported assumption.
+
+Positively verify the authorized **Development/Test** project, host, port, database and operator role before connecting. Never infer the target solely from a provider environment label such as `production`. Client Production is a separate target requiring separate authorization. Use the provider-supported direct or session endpoint; do not guess a transaction-pooler endpoint.
+
+Use a separate short-lived operator session with explicit approved connection settings. Inspect for unintended libpq routing overrides, including `PGSERVICE`, `PGHOSTADDR` and `PGOPTIONS`, without printing the environment or secret values. Do not start the application as a backup check: startup can apply migrations and start workers.
+
+### Interactive authentication and connection
+
+The approved current method is **`pg_dump -W`**: the operator enters the database password directly at pg_dump's interactive prompt. The password must not appear in command arguments, source code, documentation, the backup manifest or AI conversations. Never paste `DATABASE_URL` into AI chats. Do not persist `PGPASSWORD`, create improvised credential files or retrieve/copy credentials through an alternative mechanism to bypass an unavailable interactive password.
+
+If the operator does not know the password, **STOP**. Do not reset or rotate credentials merely to complete a backup without separate authorization.
+
+**Actual 2026-09-09 Development/Test evidence:** the retained checkpoint used `sslmode=require` (SSL required). Neither `verify-full` nor a trusted-CA configuration was verified for this checkpoint.
+
+**Future hardened procedure:** use `sslmode=verify-full` only after an approved trusted-CA configuration has been separately established and verified for the target. This checkpoint establishes no CA path or certificate procedure. Do not weaken an already verified TLS policy on another environment. Set a bounded connection timeout, such as `connect_timeout=10` seconds.
+
+The following Development/Test template reflects the checkpoint's SSL-required mode; it is not an unattended command. Replace the placeholders locally with positively verified non-password target settings. The password is supplied only at the interactive prompt:
 
 ```powershell
-# Operator session only; target settings are provisioned securely beforehand.
-foreach ($name in 'PGHOST','PGPORT','PGDATABASE','PGUSER') {
-  if (-not [Environment]::GetEnvironmentVariable($name,'Process')) { throw "Missing $name" }
-}
-$backupDirectory = (Resolve-Path -LiteralPath (Read-Host 'Existing protected backup directory OUTSIDE repository')).Path
-$repoDirectory = 'C:\Dev\barrels-hub'
-if ($backupDirectory -eq $repoDirectory -or $backupDirectory.StartsWith($repoDirectory + '\',[StringComparison]::OrdinalIgnoreCase)) {
-  throw 'Backups must be outside Git'
-}
-$stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
-$dump = Join-Path $backupDirectory "barrel-hub-$stamp.dump"
-if (Test-Path -LiteralPath $dump) { throw 'Do not overwrite an existing backup' }
-$protectedPassword = Read-Host 'Authorized DB password (not logged)' -AsSecureString
-try {
-  $env:PGPASSWORD = [System.Net.NetworkCredential]::new('', $protectedPassword).Password
-  pg_dump --version
-  pg_dump --no-password --format=custom --file=$dump
-  if ($LASTEXITCODE -ne 0) { throw 'Backup failed: preserve diagnostic evidence; do not mark usable' }
-  if ((Get-Item -LiteralPath $dump).Length -le 0) { throw 'Empty backup' }
-  pg_restore --list $dump | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'Archive catalog validation failed' }
-  Get-FileHash -Algorithm SHA256 -LiteralPath $dump
-} finally {
-  Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
-  $protectedPassword.Dispose()
-}
+pg_dump --version
+pg_restore --version
+$backupTarget = "host=<VERIFIED_DEVTEST_HOST> port=<VERIFIED_PORT> dbname=<VERIFIED_DATABASE> user=<VERIFIED_OPERATOR_ROLE> sslmode=require connect_timeout=10"
+$backupArchive = '<NEW_PROTECTED_DIRECTORY>\<NEW_ARCHIVE>.dump'
+if (Test-Path -LiteralPath $backupArchive) { throw 'Do not overwrite an existing backup' }
+pg_dump -W -F c --dbname=$backupTarget --file=$backupArchive
+if ($LASTEXITCODE -ne 0) { throw 'Backup failed: do not approve the archive' }
 ```
 
-If using a protected passfile instead, omit the password prompt/set and retain `--no-password` so missing credentials fail instead of blocking unattended work. Compression in custom format is **not encryption**. Do not redirect binary pg_dump output through Windows PowerShell text pipelines; use `--file`.
+Use a **new timestamped directory** outside the repository, such as `<APPROVED_BACKUP_ROOT>\<yyyyMMdd-HHmmss>`, and a new filename. Record the timestamp's timezone. Verify the resolved destination, including any junctions/reparse points, before writing. Never overwrite an existing backup or clean old backups as part of this procedure. Protect the new directory before dumping, then verify the resulting archive ACL as described below.
 
-Expected result: exit zero, nonempty archive, readable table-of-contents and recorded checksum; inspect warnings securely. A failed/partial dump is not usable evidence. `pg_dump` covers one database, not cluster roles/tablespaces and not object bytes. Record required roles/extensions/ownership separately without dumping passwords. Managed-provider schemas and dependencies may need a provider-specific restore plan; do not silently exclude failed objects and call it a complete backup.
+`-F c` produces PostgreSQL custom format / PGDMP. Use `--file`; do not redirect binary output through a Windows PowerShell text pipeline. Compression is **not encryption**; the custody policy above still applies. A full database dump has no schema/table/data exclusions. Do not silently exclude objects after a failure and call the result a complete backup. pg_dump covers one database, not cluster globals such as roles/tablespaces and not object bytes; required roles, extensions and ownership need a separate recovery plan without recording passwords.
 
-**A backup is not proven merely because a dump file exists.** Table-of-contents/checksum checks are preliminary; periodic isolated restore and application-aware validation are required. Live managed backups/PITR, retention and plan availability must be verified separately with authorization. Public references: [pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html), [pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html), [Supabase backup scope](https://supabase.com/docs/guides/platform/backups).
+### Windows NTFS permissions
+
+For the specific new backup directory, disable inherited broad permissions and grant **Full Control only** to the current operator, `NT AUTHORITY\SYSTEM` and `BUILTIN\Administrators`. Configure these three directory grants to apply to child files so a verification manifest inherits only the protected permissions.
+
+After dumping, disable inheritance on the specific archive and retain only those three Full Control grants. Verify both directory and archive: `BUILTIN\Users`, `NT AUTHORITY\Authenticated Users` and any other unexpected principal must be absent. Inspect the actual ACL, not just the owner or a successful file read. For example, after substituting the exact paths:
+
+```powershell
+Get-Acl -LiteralPath '<NEW_PROTECTED_DIRECTORY>' | Format-List Owner,AreAccessRulesProtected,AccessToString
+Get-Acl -LiteralPath '<NEW_PROTECTED_DIRECTORY>\<NEW_ARCHIVE>.dump' | Format-List Owner,AreAccessRulesProtected,AccessToString
+```
+
+Do not apply recursive ACL changes to unrelated backup roots, existing backups or other directories unless separately reviewed. A later read-only verification does not authorize changing ACLs on an already approved archive.
+
+### Required local backup verification
+
+Verification after the operator's dump uses the local archive and retained evidence; it needs no database connection or credentials. Check all of the following:
+
+1. The exact archive exists outside the repository, with a non-zero, plausible size and the five-byte `PGDMP` signature.
+2. `pg_restore --list <ARCHIVE>` reads the catalog and exits **0**. Inspect warnings securely; do not expose dumped row contents.
+3. Expected application tables have TABLE and TABLE DATA entries, including `public.schema_migrations`. The schema-v16 application currently has 17 expected public tables; reverify the expected set against the approved source for later schemas. Count all TABLE DATA entries separately from application tables and rows. Check applicable sequences, indexes and constraints.
+4. Calculate SHA-256, record it and compare it with any retained expected checksum. A mismatch requires investigation, not silently replacing the expected value.
+5. Directory/archive ACLs meet the restrictions above. Record the exact path, size, versions, catalog checks and checksum in the non-secret manifest below.
+
+Record separately any previously verified external schema version and ledger-row count. Seeing `schema_migrations` TABLE and TABLE DATA entries does **not** inspect or establish the dumped row values. Do not reconnect to the database merely to verify a local archive.
+
+### Catalog count reconciliation
+
+Normal `pg_restore -l` output includes comment/header lines beginning with `;`; total output lines are not a TOC-entry count. Count ordinary entries separately from comments and blank lines, and record the archive header's `TOC Entries:` value separately.
+
+A normal listing may omit archive/session/database metadata from the ordinary entry list. **Do not declare corruption merely because normal listed entries differ from the archive-declared TOC count.** If reconciliation is required, compare entry identities using `pg_restore --list --verbose <ARCHIVE>` and account for metadata such as ENCODING, STDSTRINGS, SEARCHPATH, DATABASE, COMMENT on DATABASE, ACL on DATABASE and DATABASE PROPERTIES.
+
+Where useful, `pg_restore --list --create <ARCHIVE>` selects database-level metadata for listing. Keep `--list` present and supply no database target: this is offline catalog inspection, not execution of a restore or database creation. Verbose/list-only inspection must account for the difference; unexplained missing entries remain a verification failure. Counts such as 682 normal entries and 689 archive/verbose entries belong only to the 2026-09-09 checkpoint and are not universal expectations for future backups.
+
+### Backup evidence manifest and restore-test status
+
+Store a human-readable `backup-verification.txt` beside important archives, outside Git. Record the creation/verification timestamp and timezone when known, classification, filename, size, tool versions, format, catalog reconciliation, relevant table checks, SHA-256, ACL result and restore-test status. Distinguish operator-supplied evidence from independent local checks, and external schema evidence from inspection of dumped rows. Do not invent an exact time or timezone when only a date is known.
+
+The manifest must inherit the same restricted backup-directory permissions. Verify it exists, contains no passwords, connection strings, access keys, tokens or other secret values, and grants no access to broad principals. Do not overwrite existing evidence silently.
+
+**BACKUP VERIFICATION is distinct from a RESTORE TEST.** A verified readable PGDMP archive is not proof that a restore has succeeded. Periodic and important isolated restore drills with application-aware validation remain separately required under the recovery policy. No restore test of the real archive was performed for the Slice 1 pre-flight. Slice 1 adds no schema/migration change: its routine functional rollback is a reviewed Git revert, relevant tests, normal promotion and API verification. Database restoration is reserved for separately reviewed recovery from a data-integrity incident.
+
+### Failure behavior
+
+If authentication or dumping fails, pg_restore cannot read the archive, a checksum cannot be established or does not match retained evidence, required catalog objects are missing, counts remain unexplained, or permissions are too broad, the backup is **NOT APPROVED**. Stop and remediate within explicit authorization before promotion; preserve failure evidence without exposing secrets. A failed/partial dump is not usable evidence.
+
+Live managed backups/PITR, retention and plan availability must be verified separately with authorization. Public references: [pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html), [pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html), [Supabase backup scope](https://supabase.com/docs/guides/platform/backups).
 
 ## Attachment/object backup is separate
 
@@ -162,13 +204,21 @@ The shared TCP + exact-connection gate described above corrects that defect. Foc
 
 After the correction, **one complete drill PASS**: PostgreSQL **17.11**, real `DatabaseService` migrations to **v16**, synthetic dataset and counts as listed above, distinct fresh target, custom pg_dump archive **70,588 bytes**, readable catalog, SHA-256 `38ccefc6d1dcc95ac2e954e1c67f42d8150e6cdc60079c74a44055725d4c0085`, successful pg_restore, all **17** table counts/fingerprints equal, relationships/orphans, sequences, RLS/ACL/default privileges and audit/outbox checks PASS. Cleanup PASS; independent read-only verification found **0** remaining restore-drill containers and **0** dump directories. Archive removed; no backup retained. No live system, HTTP endpoint or outbound worker was used.
 
-## Actual backup status
+## Actual backup status — evidence recorded 2026-09-09
 
 | Category | Status |
 |---|---|
 | Disposable synthetic DB restore drill | Post-readiness-correction complete drill PASS; historical failed attempt retained above |
-| Real Development/Test DB backup | NOT EXECUTED |
+| Real Development/Test DB backup | Pre-Slice-1 deployment checkpoint: VERIFIED READABLE; real archive NOT RESTORE-TESTED |
 | Real Development/Test object backup | NOT EXECUTED |
-| Client Production backup | DO NOT ACCESS / NOT EXECUTED |
+| Client Production access/backup in this procedure | NOT ACCESSED / NOT EXECUTED |
 
-Do not summarize these results as “backup complete”.
+Existing Client Production recovery evidence, if any, is tracked separately and must be independently verified before use.
+
+The Product Owner created `barrels-hub-devtest-db-20260909-155703.dump` on 2026-09-09 using PostgreSQL 17.11, interactive `pg_dump -W` and `sslmode=require` (SSL required), without persisting credentials. The protected local evidence is `C:\Backups\BarrelHub\Development-Test\Database\20260909-155703\backup-verification.txt`; the archive and manifest remain outside Git.
+
+The archive was initially created under inherited Windows permissions broader than the approved policy, and promotion remained blocked. The Product Owner then restricted the directory/archive to Full Control for the operator, SYSTEM and Administrators, removing inheritance and broad principals. The directory/archive ACLs were independently reverified before the backup was approved.
+
+Independent local verification passed: 526,067 bytes, PGDMP, pg_restore 17.11 listing exit 0, 51 TABLE DATA entries, all 17 expected application tables with TABLE and TABLE DATA, and restricted directory/archive ACLs. The 697 normal output lines comprise 682 ordinary entries and 15 comment/header lines; verbose listing exposes all 689 archive-declared entries, including the seven metadata entries described above. SHA-256: `B935FBA4F40A74CBE5881F368DFB35A7B6E3F3DF459FA666BF8A27876968CFD2`.
+
+Previously verified external pre-flight schema evidence was v16 with exactly one v16 ledger row; local catalog inspection did not inspect those dumped row contents. No database connection or restore was performed during local verification. This is dated evidence for one Development/Test database checkpoint, not ongoing backup coverage, object recovery or Client Production verification. Do not summarize these results as “backup complete”.
