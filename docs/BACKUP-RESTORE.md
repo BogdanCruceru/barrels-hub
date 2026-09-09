@@ -13,6 +13,14 @@ The Product Owner/operations owner must choose acceptable data loss (RPO), resto
 
 Store timestamped backups outside the repository and outside AI chat attachments, with restricted filesystem/access permissions, encryption at rest/in transit, a separately recoverable encryption key and an independent protected copy. Treat even DB-only dumps as sensitive: user hashes, sessions, subscription endpoints and business data may be included. Record environment identity, source SHA/schema, timestamps, tool/server versions, checksum, scope and operator; never record credentials. A checksum detects accidental modification, not trusted provenance.
 
+## Schema provenance in v17 backups
+
+Slice 2 adds initialization metadata to source; this is not evidence that any live database has migrated to v17. Preserve the complete database, including `schema_initialization` TABLE/TABLE DATA, its protection function and enabled triggers, constraints, RLS/grants/default privileges, ledger and code sequences. Restore to a fresh isolated target with a reviewed role/ownership plan. Startup is not a read-only restore check.
+
+Verify origin and effective coverage after restore. A legacy v17 database has its original 1–16 ledger rows/timestamps plus 17 and a `LEGACY` receipt. A clean-origin v17 database has only ledger row 17 and a `CLEAN_BASELINE` receipt with the pinned baseline ID/checksum/coverage 16. Do not backfill 1–16 or delete metadata to satisfy an old version check. Use the [effective schema rules](ARCHITECTURE.md#migration-and-packaging) and [rollback restrictions](RELEASE-ROLLBACK.md#slice-2-initialization-and-v17-rollback).
+
+A populated clean-origin database remains populated after recovery. Initialization zero counts are not restore/restart requirements after onboarding. The baseline checksum verifies the reviewed schema artifact; it is not the backup archive's SHA-256 and does not attest archive custody. Archive readability, archive checksum, successful isolated restore and separate Object Storage recovery remain distinct checks. The retained 2026-09-09 Development/Test checkpoint below remains **VERIFIED READABLE / NOT RESTORE-TESTED**; none of its bytes, manifest or ACLs were changed by Slice 2.
+
 ## Approved Windows Development/Test database backup
 
 This operator procedure was established during the 2026-09-09 pre-Slice-1 deployment checkpoint. It authorizes no new database access by itself. The earlier Slice 3 work used only synthetic disposable databases; its dated evidence remains below.
@@ -70,7 +78,7 @@ Verification after the operator's dump uses the local archive and retained evide
 
 1. The exact archive exists outside the repository, with a non-zero, plausible size and the five-byte `PGDMP` signature.
 2. `pg_restore --list <ARCHIVE>` reads the catalog and exits **0**. Inspect warnings securely; do not expose dumped row contents.
-3. Expected application tables have TABLE and TABLE DATA entries, including `public.schema_migrations`. The schema-v16 application currently has 17 expected public tables; reverify the expected set against the approved source for later schemas. Count all TABLE DATA entries separately from application tables and rows. Check applicable sequences, indexes and constraints.
+3. Expected application tables have TABLE and TABLE DATA entries, including `public.schema_migrations`. Schema v16 has 17 expected public tables; v17 adds `public.schema_initialization`, for 18. Reverify the expected set and origin against the approved source for the actual backup. Count all TABLE DATA entries separately from application tables and rows. Check applicable sequences, indexes and constraints.
 4. Calculate SHA-256, record it and compare it with any retained expected checksum. A mismatch requires investigation, not silently replacing the expected value.
 5. Directory/archive ACLs meet the restrictions above. Record the exact path, size, versions, catalog checks and checksum in the non-secret manifest below.
 
@@ -222,3 +230,9 @@ The archive was initially created under inherited Windows permissions broader th
 Independent local verification passed: 526,067 bytes, PGDMP, pg_restore 17.11 listing exit 0, 51 TABLE DATA entries, all 17 expected application tables with TABLE and TABLE DATA, and restricted directory/archive ACLs. The 697 normal output lines comprise 682 ordinary entries and 15 comment/header lines; verbose listing exposes all 689 archive-declared entries, including the seven metadata entries described above. SHA-256: `B935FBA4F40A74CBE5881F368DFB35A7B6E3F3DF459FA666BF8A27876968CFD2`.
 
 Previously verified external pre-flight schema evidence was v16 with exactly one v16 ledger row; local catalog inspection did not inspect those dumped row contents. No database connection or restore was performed during local verification. This is dated evidence for one Development/Test database checkpoint, not ongoing backup coverage, object recovery or Client Production verification. Do not summarize these results as “backup complete”.
+
+## Slice 2 synthetic v17 restore evidence — 2026-09-09
+
+After the Slice 2 implementation passed its initializer tests and API typecheck/build, the updated [disposable helper](../scripts/disposable-restore-drill.cjs) completed a final **legacy-origin v17 synthetic drill** using PostgreSQL **17.11**. Source initialization used the real DatabaseService without AppModule/workers. A separate fresh target restored the custom-format archive successfully. All **18** public-table counts/fingerprints matched, including one LEGACY receipt and real ledger versions 1–17; constraints, RLS/grants/default privileges, sequences and checked relationships matched, with zero checked orphans.
+
+The final temporary archive was **74,377 bytes**, SHA-256 `2e6bdaf68d18001845e269d3f49d72a3a7ab56b13d220acd6f123593f4eb7e1f`. Helper exit **0**; owned containers and the temporary archive were removed. No backup was retained. This is synthetic database-recovery evidence only, not a restore test of the retained real Development/Test archive, a clean-origin restored-runtime acceptance test, binary Storage recovery or Client Production evidence. No live database, real backup/manifest/ACL or hosted configuration was accessed or changed.

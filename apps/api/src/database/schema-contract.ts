@@ -1,0 +1,73 @@
+import type { QueryResultRow } from "pg";
+
+export interface SchemaExecutor {
+  query<Row extends QueryResultRow = QueryResultRow>(
+    sql: string,
+    values?: readonly unknown[],
+  ): Promise<{ rows: Row[] }>;
+  exec(sql: string): Promise<void>;
+}
+
+/** Catalog-only, engine-specific comparison; never reads application row contents. */
+export async function readSchemaContract(db: SchemaExecutor, tables: readonly string[]) {
+  const queries = {
+    tables: `SELECT c.relname AS name, c.relkind, c.relpersistence, c.relrowsecurity, c.relforcerowsecurity
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relname=ANY($1::text[]) ORDER BY c.relname`,
+    columns: `SELECT c.relname AS table_name, a.attname AS name, a.attnum,
+      format_type(a.atttypid,a.atttypmod) AS type, a.attnotnull, a.attidentity, a.attgenerated,
+      pg_get_expr(d.adbin,d.adrelid) AS default_value, a.attacl::text AS column_acl
+      FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
+      WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND a.attnum>0 AND NOT a.attisdropped
+      ORDER BY c.relname,a.attnum`,
+    constraints: `SELECT c.relname AS table_name, k.conname AS name, k.contype, k.convalidated,
+      k.condeferrable,k.condeferred,pg_get_constraintdef(k.oid) AS definition
+      FROM pg_constraint k JOIN pg_class c ON c.oid=k.conrelid
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND k.contype<>'n'
+      ORDER BY c.relname,k.conname`,
+    indexes: `SELECT c.relname AS table_name,i.relname AS name,x.indisvalid,x.indisready,
+      x.indisunique,x.indisprimary,pg_get_indexdef(i.oid) AS definition
+      FROM pg_index x JOIN pg_class c ON c.oid=x.indrelid JOIN pg_class i ON i.oid=x.indexrelid
+      JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relname=ANY($1::text[]) ORDER BY c.relname,i.relname`,
+    policies: `SELECT c.relname AS table_name,p.polname,p.polpermissive,p.polcmd,
+      p.polroles::text,pg_get_expr(p.polqual,p.polrelid) AS using_expression,
+      pg_get_expr(p.polwithcheck,p.polrelid) AS check_expression
+      FROM pg_policy p JOIN pg_class c ON c.oid=p.polrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relname=ANY($1::text[]) ORDER BY c.relname,p.polname`,
+    triggers: `SELECT c.relname AS table_name,t.tgname,t.tgenabled,pg_get_triggerdef(t.oid) AS definition
+      FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relname=ANY($1::text[]) AND NOT t.tgisinternal ORDER BY c.relname,t.tgname`,
+    rules: `SELECT c.relname AS table_name,r.rulename,pg_get_ruledef(r.oid) AS definition
+      FROM pg_rewrite r JOIN pg_class c ON c.oid=r.ev_class JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relname=ANY($1::text[]) ORDER BY c.relname,r.rulename`,
+    grants: `SELECT c.relname AS table_name,
+      CASE WHEN a.grantee=c.relowner THEN '<owner>' WHEN a.grantee=0 THEN 'PUBLIC'
+      ELSE pg_get_userbyid(a.grantee) END AS grantee,a.privilege_type,a.is_grantable
+      FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+      CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl,acldefault('r',c.relowner))) a
+      WHERE n.nspname='public' AND c.relname=ANY($1::text[])
+      ORDER BY c.relname,grantee,a.privilege_type`,
+    sequences: `SELECT c.relname AS name,s.seqstart::text,s.seqincrement::text,s.seqmax::text,
+      s.seqmin::text,s.seqcache::text,s.seqcycle,c.relacl::text AS acl
+      FROM pg_sequence s JOIN pg_class c ON c.oid=s.seqrelid JOIN pg_namespace n ON n.oid=c.relnamespace
+      WHERE n.nspname='public' AND c.relname IN ('work_request_code_seq','task_code_seq')
+      AND 'schema_migrations'=ANY($1::text[]) ORDER BY c.relname`,
+    defaultPrivileges: `SELECT CASE WHEN d.defaclrole=(SELECT oid FROM pg_roles WHERE rolname=current_user)
+      THEN '<owner>' ELSE pg_get_userbyid(d.defaclrole) END AS owner,
+      COALESCE(n.nspname,'') AS schema,d.defaclobjtype,
+      CASE WHEN a.grantee=d.defaclrole THEN '<owner>' WHEN a.grantee=0 THEN 'PUBLIC'
+      ELSE pg_get_userbyid(a.grantee) END AS grantee,a.privilege_type,a.is_grantable
+      FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
+      LEFT JOIN LATERAL aclexplode(d.defaclacl) a ON true
+      WHERE 'schema_migrations'=ANY($1::text[])
+      ORDER BY owner,schema,d.defaclobjtype,grantee,a.privilege_type`,
+  };
+  const contract: Record<string, QueryResultRow[]> = {};
+  for (const [name, sql] of Object.entries(queries))
+    contract[name] = (await db.query(sql, [tables])).rows;
+  return contract;
+}

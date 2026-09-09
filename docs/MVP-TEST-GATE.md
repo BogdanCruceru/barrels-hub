@@ -70,7 +70,7 @@ pnpm --filter @barrels/api test --maxWorkers=2
 if ($LASTEXITCODE -ne 0) { throw 'API gate failed; preserve failure and clean disposable resources' }
 ```
 
-Run 1 → record results → cleanup below → provision **new main and role containers/ports** → run the same command for Run 2 → record results → cleanup again. Do not run the role-bootstrap focused test first and then reuse that cluster for a full run. At the Slice 2 base both runs were 2122 passed / 0 failed / 2 external-fixture skips. A changed future test count requires explanation, not matching a stale number by skipping tests.
+Run 1 → record results → cleanup below → provision **new main and role containers/ports** → run the same command for Run 2 → record results → cleanup again. Do not run the role-bootstrap focused test first and then reuse that cluster for a full run. Earlier technical-gate evidence recorded 2122 passed / 0 failed / 2 external-fixture skips; that is historical, not a required current test count. Explain additions rather than matching a stale number by skipping tests.
 
 Always clean after success **or failure**, while the owning `$gateRun` and returned IDs are retained. If interrupted, inspect the exact run label and names first; never use global Docker prune.
 
@@ -109,6 +109,33 @@ pnpm --filter @barrels/api test src/reporting --maxWorkers=2
 ```
 
 Check each exit code before continuing, preserve failed assertions, inspect skipped groups. API `test` already builds contracts before `vitest run`; it does not run a live HTTP deployment. Real HTTP regression tests boot isolated test applications. Reporting tests are not permission to export operational data.
+
+## Report & Track Slice 2 initialization gate
+
+Use the same disposable PostgreSQL routing above, including `BH103_CLEAN_START_POSTGRES_URL`; never substitute a live target. [Initializer tests](../apps/api/src/database/database-initialization.spec.ts) cover both PostgreSQL and PGlite, truthful ledgers, schema/security/default-privilege parity, zero rows, restart after onboarding, legacy upgrade/data preservation, malformed history/provenance, target binding, demo rejection, phase failures, competing initializers/startup and uncertain commit acknowledgement. The one-shot entrypoint is exercised without AppModule/workers. Memory is rejected as clean initialization evidence.
+
+```powershell
+pnpm --filter @barrels/api test src/database src/auth/identity.service.spec.ts src/attachments/attachments-v9.postgres.spec.ts --maxWorkers=2
+```
+
+Historical version-specific fixtures use [HistoricalV16DatabaseService](../apps/api/test/historical-v16-database.ts) to execute the unchanged migration chain at its original boundary; partial-history tests and legacy ID/code assertions remain intact. Current ordinary startup and v16→v17 upgrade are separately tested using the real DatabaseService, including three canonical legacy Locations, renamed/deactivated rows, added Locations/business data and unchanged 1–16 ledger timestamps.
+
+The frozen baseline is verified against independently executed historical migrations, not regenerated during tests or startup. Compare shared schema plus explicit engine security differences, including default privileges. Do not update the pinned checksum merely to accept drift. Run the two fresh full API gates, API typecheck/build and restore-helper checks for this database initialization change; record only the two documented HEIC skips. This source/test gate does not authorize live initialization, account bootstrap or deployment.
+
+### Slice 2 validation evidence — 2026-09-09
+
+Validated the uncommitted implementation on `feature/report-track-clean-initialization`, based on `789fabf59f9effbd819123a09e398779e5d4e51f`; this is not a test claim for the unchanged base or a deployed SHA. Toolchain: Node **22.23.2**, pnpm **11.16.0**, TypeScript **6.0.3**, Vitest **4.1.10**, PGlite **0.5.4**, disposable PostgreSQL **17.11**.
+
+| Check | Final result |
+|---|---|
+| `pnpm --filter @barrels/api test src/database/database-initialization.spec.ts --maxWorkers=1` | **66 passed, 0 failed, 0 skipped**, both engines enabled; exit 0 |
+| Full API Run 1, `pnpm --filter @barrels/api test --maxWorkers=2` | **99 files; 2475 passed, 0 failed, 2 HEIC skips**; 385.03 s; exit 0 |
+| Full API Run 2, same command and unchanged implementation | **99 files; 2475 passed, 0 failed, 2 HEIC skips**; 396.75 s; exit 0 |
+| API typecheck / build; contracts build through the API scripts | **PASS**, exit 0 |
+| `node --test scripts/disposable-restore-drill.spec.cjs`; helper syntax / initializer help | **47 safety tests passed**; syntax/help PASS; exit 0 |
+| Final synthetic v17 backup/restore drill | **PASS**, 18 table counts/fingerprints and checked schema/security/sequence relationships matched; [scope and evidence](BACKUP-RESTORE.md#slice-2-synthetic-v17-restore-evidence--2026-09-09) |
+
+Each final full run used a new main container and a separate new role-bootstrap container, pinned to the verified local Docker endpoint, credential-free loopback test URLs and the explicit disposable-cluster marker. Owned containers and temporary test data were cleaned. The 66 new initialization tests explain this slice's test-count increase; no legacy assertions were removed. An earlier focused run exposed a new PGlite test fixture using a single-statement query for multi-statement DDL; it was corrected to use the engine executor. Review also added default-privilege parity and UUID-case retry coverage before both final full runs. Web code was unchanged; Web tests/build and live health/deployment were not run for this slice.
 
 ## Web and type/build gate
 

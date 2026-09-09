@@ -139,7 +139,7 @@ describe.skipIf(!harness.target.allowed)("Attachments v9 PostgreSQL backend", ()
     const ledger = await database.query<{ version: number }>(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    expect(ledger.rows.map((row) => row.version)).toEqual(Array.from({ length: 16 }, (_, index) => index + 1));
+    expect(ledger.rows.map((row) => row.version)).toEqual(Array.from({ length: 17 }, (_, index) => index + 1));
 
     reporterId = randomUUID();
     assigneeId = randomUUID();

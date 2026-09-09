@@ -38,6 +38,16 @@ Before rollback: stop uncontrolled writes if required by the incident plan, iden
 
 Do not recommend `git reset --hard`, force push or force-with-lease as routine rollback of shared branches. Do not “fix” migration compatibility by deleting ledger rows, dropping columns, or restoring a dump over live data. A database recovery requires the separate [restore runbook](BACKUP-RESTORE.md), a fresh isolated target and a reviewed cutover plan. Never roll back to weaker authorization without explicitly assessing access exposure.
 
+## Slice 2 initialization and v17 rollback
+
+**Before deployment:** Slice 2 was implemented/tested only on disposable databases. Reversing its reviewed branch changes is a code-only operation with no live schema rollback required. After a commit, use a reviewed history-preserving revert if needed; do not reset shared history or discard unrelated work.
+
+**Future Development/Test promotion:** startup of the newer API can append additive v17 metadata to a legacy database. That changes the database even though historical business tables/migrations are unchanged. Verify the exact target, backup, origin, ledger, compatibility and automatic-deployment impact before any later authorized promotion. A code rollback leaves v17 and its receipt in place; validate an older release against an isolated restored copy before considering it compatible. Prefer a reviewed forward fix when compatibility is uncertain. Do not remove v17, alter its receipt, delete ledger rows or invent a down migration as routine rollback.
+
+**Clean-origin databases:** never start pre-Slice-2 code against them. That code does not understand baseline coverage and can try to execute historical migrations/seeds. Preserve origin and actual migration history when selecting recovery code. Missing/malformed provenance is a stop condition, not permission to run legacy initialization.
+
+**Disposable clean-target recovery:** a failure before commit rolls back baseline DDL, security/default privileges, receipt and v17 as one unit. An uncertain commit acknowledgement requires exact-target/receipt verification with the same approved initialization ID before a reviewed retry. A verified identical completed zero-data initialization may be a no-op; initialized/onboarded data is never adopted or cleaned. If reprovisioning is required, preserve diagnostic evidence and use a separately approved new isolated database/directory. No automatic reset/reprovision mechanism is supplied by Slice 2. Never target existing customer databases or Storage; once onboarding creates valued data, use the normal reviewed backup/recovery process.
+
 ## Restored environments and external effects
 
 Keep Web/API traffic, attachment processing, cleanup and Push delivery disabled/disconnected while validating a recovered database. Restored pending outbox rows, subscriptions and sessions can replay effects or resurrect stale access. Do not reuse live object credentials or enable workers until the recovery/security owner approves the target, session invalidation, job handling and object consistency plan.
