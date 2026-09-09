@@ -43,11 +43,11 @@ Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospec
 
 **Still pending:** zero-location Commercial Clean initialization, changes to the legacy v12 seed/startup requirements, first-Administrator bootstrap, clean-start UX and configurable branding. Slice 1 leaves the three legacy Location seeds and startup verification unchanged; Commercial Clean is not fully implemented. See the [remaining implementation gaps](REPORT-TRACK-COMMERCIAL-CLEAN.md#current-implementation-gaps).
 
-Slice 1 source and tests were verified on **2026-09-09** on `feature/report-track-location-catalog`, based on `3ad6fc168acde1015954ec8829cc8aac94d097ad`. This records implementation evidence, not promotion or deployment evidence for Development/Test or Client Production.
+Slice 1 source and tests were verified on **2026-09-09** on `feature/report-track-location-catalog`, based on `3ad6fc168acde1015954ec8829cc8aac94d097ad`. Development/Test promotion to `e84673bbacf6998c1be4251917e6925ff59a46ac`, successful API deployment and Product Owner manual acceptance are now recorded in the [dated Slice 1 close-out](INSTANCE-REGISTRY.md#developmenttest-slice-1-close-out). Web deployment was skipped for that promotion; the existing Web remains successful. This is not Client Production or Commercial Clean deployment evidence.
 
 ## Verified source observation and historical differences
 
-Repository inspection on **2026-09-09**, after fetching origin, verified the Development/Test source `origin/feature/task-deadline` at **`f9d77c13d20234c61d93fb89b4f45bc32ab4c924`**. This is the documentation source observation, not an evergreen latest SHA or a live deployed SHA. No live infrastructure was inspected for this documentation task; deployed state remains [UNVERIFIED](INSTANCE-REGISTRY.md).
+Repository inspection on **2026-09-09**, after fetching origin, verified the Development/Test source `origin/feature/task-deadline` at **`f9d77c13d20234c61d93fb89b4f45bc32ab4c924`**. This is the original documentation source observation, not an evergreen latest SHA or a live deployed SHA. No live infrastructure was inspected during that original documentation task; later verified Development/Test source and deployment evidence is recorded separately in the [instance registry](INSTANCE-REGISTRY.md#developmenttest-slice-1-close-out). Other instances remain UNVERIFIED.
 
 The earlier Client release audit used `codex/client-v16-20260908` at `17037fa9161b728ee3050a0c23a81d00cb7e1459`. Its file tree matched the Development/Test source, but its commit history was different. It was not selected as this documentation base.
 

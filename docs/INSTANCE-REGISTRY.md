@@ -1,6 +1,6 @@
 # Instance registry
 
-This is a safe deployment registry and reusable template. **No live infrastructure was inspected for its creation on 2026-09-09.** `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
+This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; the later Development/Test Slice 1 verification on that date is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
 
 The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. Intended brand profile labels below describe the [approved design](BRANDING.md), not an implemented/current selector.
 
@@ -12,14 +12,49 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
 | Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` intended; implementation/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
-| Git SHA — deployed Web / API | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED |
-| Deployment verification date | UNVERIFIED | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Git SHA — deployed Web / API | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v16; exactly one v16 ledger row | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Deployment verification date | 2026-09-09, checks completed at 14:37 UTC | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Historical provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 1 Development/Test PASS; see dated evidence below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
 
-Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). They are not revalidated by this registry. Future instances have no invented service IDs, endpoints or credentials.
+Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
+
+## Development/Test Slice 1 close-out
+
+**Verification date: 2026-09-09; read-only checks completed at 14:37 UTC.** Scope: Development/Test only. Railway project `talented-wisdom` (`a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`), environment `d1e67287-4880-47c7-aae5-f98f48141298`, has the provider label `production`; it is not Existing Client Production. No Client Production access or verification was performed.
+
+### Verified source, deployment and schema
+
+| Check | Dated evidence |
+|---|---|
+| Shared source | After `git fetch origin`, local and origin `feature/task-deadline` both equalled `e84673bbacf6998c1be4251917e6925ff59a46ac`; working tree CLEAN before close-out documentation edits |
+| Promoted implementation | Slice 1 commit `49cc84edcd0027404477ffedad0d29d7dfe06868`, followed by backup-procedure documentation commit `e84673bbacf6998c1be4251917e6925ff59a46ac` |
+| API deployment | Railway `@barrels/api`, deployment `b756e30d-2f17-4e57-8537-37c20d5279e6`: SUCCESS at `e84673bbacf6998c1be4251917e6925ff59a46ac` |
+| API startup | Reviewed 125 runtime log entries in the 2026-09-09 14:09–14:15 UTC startup window. PostgreSQL connected and schema v16 ready at 14:11:45 UTC; Nest application successfully started. No important startup errors observed in that window |
+| Web active deployment | Railway `@barrels/web`, deployment `926b6448-2225-4fc6-af10-7554ffddd84e`: SUCCESS at `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` |
+| Web for Slice 1 promotion | `e84673bbacf6998c1be4251917e6925ff59a46ac`, deployment record `c170c5d7-240f-4a3b-ac36-f6973c4e22ed`: SKIPPED. Verified watch path `/apps/web/**`; the promoted changes contain no `apps/web/` files. The existing successful Web deployment remains active |
+| Live schema ledger | Authorized read-only query on Development/Test Supabase project `ogjorcenpvkrknjvarve`: `MAX(schema_migrations.version) = 16`; count of version 16 rows = **1** |
+
+The schema query inspected only those two ledger values; no data or schema was modified. This evidence does not constitute a new database/Storage isolation audit. No manual deployment, redeployment or configuration change was performed during close-out.
+
+### Accepted automated and manual evidence
+
+Previously accepted automated evidence for Slice 1: focused tests, contracts build, API typecheck and API build **PASS**. Two full API runs each passed **98 files and 2,409 tests**, with **2 expected HEIC skips** per run. These suites were not rerun for the close-out Markdown changes.
+
+**Product Owner manual acceptance, 2026-09-09 — PASS:**
+
+- Created active persisted Location **Test Slice 1 / TS1** through Administration.
+- Before granting user access, TS1 did not appear in the operational Request creation Location selector; existing authorized legacy Locations continued to appear. Creating a Location did not automatically grant operational access.
+- After explicit authorized setup, TS1 became operationally visible and successfully participated in the Request/Task flow.
+- A real Development/Test task displayed Location **TS1 — Test Slice 1**, Responsible Division **Sala de mese**, Responsible **Staff Barrels Pub**, and Status **Așteaptă preluarea**.
+
+These are Product Owner observations, not additional manual tests performed during this documentation close-out. **Slice 1: persisted operational Location catalog — Development/Test PASS.** This acceptance does not establish Commercial Clean zero-location initialization or first-Administrator bootstrap; the [remaining implementation gaps](REPORT-TRACK-COMMERCIAL-CLEAN.md#current-implementation-gaps) still apply.
+
+### Retained backup checkpoint
+
+The accepted pre-promotion checkpoint is `C:\Backups\BarrelHub\Development-Test\Database\20260909-155703\`, containing `barrels-hub-devtest-db-20260909-155703.dump` and `backup-verification.txt`, outside Git. Archive status: **VERIFIED READABLE / NOT RESTORE-TESTED**. The [dated backup evidence](BACKUP-RESTORE.md#actual-backup-status--evidence-recorded-2026-09-09) records the checksum, catalog reconciliation and ACL verification. This is retained pre-flight evidence, not a new archive verification or restore test during close-out; object Storage backup remains separate.
 
 ## Copyable record
 
