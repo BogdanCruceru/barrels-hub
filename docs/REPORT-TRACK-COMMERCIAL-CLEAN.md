@@ -62,15 +62,20 @@ Commercial Clean must not be reset for the next presentation using ad-hoc `DELET
 
 A Commercial Clean reset must never target or modify Existing Client Production, future customer Production, customer Storage or customer databases. This is an architectural safety rule only; the reset mechanism is not designed or implemented here.
 
+## Implemented: Slice 1 operational Location catalog
+
+Slice 1 removed fixed `pilotLocations` as the runtime authority for operational Location existence/listing in PostgreSQL/PGlite. [OrganizationService](../apps/api/src/organization/organization.service.ts) now reads the existing persisted organization repository. New active Locations created in Administration can be used in Request creation and assignment/assignee lookup when the actor has explicit legitimate location access and meets the applicable backend policy. Creating a Location still grants no access automatically; empty access never grants global access. Inactive/nonexistent Locations remain rejected for new operational work where required, and historical read/replay policies remain unchanged.
+
+The [operational integration tests](../apps/api/src/organization/organization.locations.postgres.spec.ts) verify Administration-created Locations, all three legacy Locations, authorization, assignment and scoped filters/reports. This is [verified source behavior](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog), not a claim of promotion or deployment. It does not implement Commercial Clean zero-location initialization or initial Executive/bootstrap provisioning: legacy v12 seeds and startup verification remain unchanged.
+
 ## Current implementation gaps
 
-These findings describe the source observed in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
+These remaining findings describe the source after Slice 1, as recorded in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
 
 1. [DatabaseService](../apps/api/src/database/database.service.ts) migration v12 inserts three legacy client locations. Startup also verifies their IDs/codes. Removing seed inserts alone will not produce a valid zero-location installation; removing existing rows is not the approved solution.
 2. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. Explicit development/test demo mode seeds six users and is unsuitable for the one-Administrator baseline. There is no dedicated production first-Administrator command.
 3. [User create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) require at least one location. Initial Executive provisioning/editing needs a narrowly scoped solution; do not relax operational authorization.
-4. [OrganizationService](../apps/api/src/organization/organization.service.ts) still uses fixed `pilotLocations`; [Request creation](../apps/api/src/work-requests/work-requests.service.ts) checks that list. New locations saved in Administration are not automatically usable everywhere operationally.
-5. [Location administration](../apps/web/src/AdminOrganizationPage.tsx), [Home](../apps/web/src/HomePage.tsx) and [request creation](../apps/web/src/CreateRequestPage.tsx) need clearer clean-start guidance. Existing empty Tasks, Requests, Inbox, approvals and report states should be preserved and tested.
+4. [Location administration](../apps/web/src/AdminOrganizationPage.tsx), [Home](../apps/web/src/HomePage.tsx) and [request creation](../apps/web/src/CreateRequestPage.tsx) need clearer clean-start guidance. Existing empty Tasks, Requests, Inbox, approvals and report states should be preserved and tested.
 
 Current [clean-start tests](../apps/api/src/database/database-clean-start.spec.ts) enforce the legacy three-location baseline. Future work needs separate legacy and Commercial Clean tests, including restart, one-account bootstrap, empty authorized catalogs, onboarding and authorization regression.
 

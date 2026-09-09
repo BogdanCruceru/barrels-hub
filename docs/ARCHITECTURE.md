@@ -1,6 +1,6 @@
 # As-built architecture — schema v16
 
-Scope: repository at the [Slice 3 base](PROJECT-CURRENT-STATE.md), not a live infrastructure audit.
+Scope: repository at the historical [Slice 3 base](PROJECT-CURRENT-STATE.md), with the [Slice 1 operational Location catalog update](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog). This is source-level documentation, not a live infrastructure audit or evidence of promotion/deployment.
 
 ```text
 Browser/PWA → React Web (Vite build, Caddy serving) → NestJS /api/v1
@@ -26,7 +26,9 @@ Application authorization uses current user/access state and canonical entity fi
 ## Organization and work
 
 - Admin catalog: PostgreSQL `locations`, `divisions`, `location_divisions`, active/inactive identities. v12 seeds the three canonical location identities on clean start; Divisions/mappings are instance business data, not automatically populated defaults.
-- Legacy operational [OrganizationService](../apps/api/src/organization/organization.service.ts) still uses `pilotLocations` from contracts; `/locations` filters that list by principal access. Do not claim the operational picker is an unrestricted Admin catalog or that arbitrary new locations are automatically supported everywhere.
+- Operational [OrganizationService](../apps/api/src/organization/organization.service.ts) uses persisted `locations` through the existing [AdminOrganizationRepository](../apps/api/src/admin-organization/admin-organization.repository.ts) in PostgreSQL/PGlite mode. `/locations` returns active rows filtered by the authenticated user's explicit current location access; empty access returns zero operational Locations. Creating a Location grants no access automatically. New active Locations are usable by authorized actors in Request creation and assignment/assignee lookup, subject to the existing backend policies; Task filters and reports remain scoped.
+- Operational availability rejects inactive/nonexistent Locations for new work where required. Historical record access and idempotent replay retain their existing policies. Legacy initialization is separate from runtime catalog authority: Slice 1 leaves v12's three Location seeds and startup ID/code verification unchanged, so zero-location Commercial Clean initialization and first-Administrator bootstrap remain pending.
+- Nonpersistent memory mode retains the legacy `pilotLocations` catalog. Persisted modes never fall back to that list when the database catalog is empty or unavailable. Memory-mode behavior is not proof of hosted/commercial PostgreSQL behavior.
 - `users.location_ids` remains access context. `user_location_divisions` supports exact assignment eligibility. `user_management_scopes` grants role-compatible management authority. Neither silently replaces the other.
 - Tasks have canonical source request, assignee, location, optional responsible division, due date and JSON lifecycle payload. States: ASSIGNED, ACKNOWLEDGED, IN_PROGRESS, BLOCKED, RESOLVED, ADMIN_CLOSED. Manager closure of a resolved Task is metadata (`managerDecision=CLOSED`), not a new CLOSED Task status. Locks/CAS protect concurrent writes. Administrative closure is not equivalent to successful fulfillment.
 - Independent Requests: PROBLEM_REPORT, APPROVAL_REQUEST and SUGGESTION. PostgreSQL columns plus payload JSON hold identities/lifecycle. Scoped management, assignment eligibility, atomic Task+Request+audit/outbox and idempotent replay are implemented. Do not apply historical broad manager-role rules from an isolated helper without following the repository's authoritative checks.

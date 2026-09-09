@@ -903,16 +903,16 @@ describe("AdminOrganizationService location-division mappings", () => {
 });
 
 describe("Operational organization regression", () => {
-  it("keeps OrganizationService backed by pilotLocations", () => {
+  it("keeps the legacy pilot catalog in memory mode", async () => {
     const organization = new OrganizationService();
-    expect(organization.listLocations()).toEqual(pilotLocations);
-    expect(organization.locationExists(pilotLocations[0].id)).toBe(true);
-    expect(organization.locationExists("40000000-0000-4000-8000-000000000001")).toBe(false);
+    expect(await organization.listLocations()).toEqual(pilotLocations);
+    expect(await organization.locationExists(pilotLocations[0].id)).toBe(true);
+    expect(await organization.locationExists("40000000-0000-4000-8000-000000000001")).toBe(false);
   });
 
-  it("keeps GET /locations filtered by principal.locationIds", () => {
+  it("keeps GET /locations filtered by principal.locationIds", async () => {
     const controller = new OrganizationController(new OrganizationService());
-    expect(controller.list({ ...executive, locationIds: [pilotLocations[1].id] })).toEqual([
+    expect(await controller.list({ ...executive, locationIds: [pilotLocations[1].id] })).toEqual([
       pilotLocations[1],
     ]);
   });

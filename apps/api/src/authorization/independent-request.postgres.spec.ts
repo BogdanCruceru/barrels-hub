@@ -9,6 +9,7 @@ import { WorkRequestsService } from "../work-requests/work-requests.service";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { OrganizationService } from "../organization/organization.service";
+import { AdminOrganizationRepository } from "../admin-organization/admin-organization.repository";
 import { AuthorizationService } from "./authorization.service";
 import { PushDeliveryRepository } from "../push/push-delivery.repository";
 import { PushRecipientResolver } from "../push/push-recipient-resolver";
@@ -34,7 +35,7 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
     await db.onModuleInit();
     repo = new WorkRequestsRepository(db);
     push = new PushDeliveryRepository(db);
-    service = new WorkRequestsService(new AuditService(db), new AuthorizationService(), new OrganizationService(),
+    service = new WorkRequestsService(new AuditService(db), new AuthorizationService(), new OrganizationService(db, new AdminOrganizationRepository(db)),
       new OutboxService(db), repo, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db), undefined,
       new AdminTaskResponsibleDivisionRepository(db, repo), new AssignmentEligibilityRepository(db));
   }, 60_000);
@@ -323,10 +324,8 @@ describe.skipIf(!harness.target.allowed)("independent Request authority — disp
   it("concurrent direct-create idempotency commits one complete Request/Task and replays the winner", async () => {
     const f = await assignmentFixture();
     const key = randomUUID();
-    // The synthetic catalog location is intentionally not a pilot location, so creation
-    // discovery is injected; the assignment still validates canonical DB organization.
-    const organization = new OrganizationService();
-    vi.spyOn(organization, "locationExists").mockReturnValue(true);
+    // Exercise real persisted discovery for this non-pilot location, including replay.
+    const organization = new OrganizationService(db, new AdminOrganizationRepository(db));
     const creator = new WorkRequestsService(new AuditService(db), new AuthorizationService(), organization,
       new OutboxService(db), repo, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db), undefined,
       new AdminTaskResponsibleDivisionRepository(db, repo), new AssignmentEligibilityRepository(db));

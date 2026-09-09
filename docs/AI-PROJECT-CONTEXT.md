@@ -37,6 +37,14 @@ The Commercial Clean presentation instance starts with one Executive/Administrat
 
 Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospect self-service accounts, unattended trials and unrestricted public prospect access are not approved; they require a separate Product Owner decision and authentication/security review. This rule does not redesign authentication or claim implemented access controls.
 
+## Slice 1: operational Location catalog
+
+**Implemented in Slice 1:** PostgreSQL/PGlite operational Location existence and listing use persisted organization data through the existing repository. New active Locations created in Administration can participate in Request creation, assignment/assignee lookup and scoped filters/reports when the actor has explicit legitimate location access and satisfies the applicable backend policy. Creating a Location grants no access automatically; empty access returns zero operational Locations. Inactive/nonexistent Locations are rejected for new work where required, while historical read/replay policies remain unchanged. See the [runtime architecture](ARCHITECTURE.md#organization-and-work).
+
+**Still pending:** zero-location Commercial Clean initialization, changes to the legacy v12 seed/startup requirements, first-Administrator bootstrap, clean-start UX and configurable branding. Slice 1 leaves the three legacy Location seeds and startup verification unchanged; Commercial Clean is not fully implemented. See the [remaining implementation gaps](REPORT-TRACK-COMMERCIAL-CLEAN.md#current-implementation-gaps).
+
+Slice 1 source and tests were verified on **2026-09-09** on `feature/report-track-location-catalog`, based on `3ad6fc168acde1015954ec8829cc8aac94d097ad`. This records implementation evidence, not promotion or deployment evidence for Development/Test or Client Production.
+
 ## Verified source observation and historical differences
 
 Repository inspection on **2026-09-09**, after fetching origin, verified the Development/Test source `origin/feature/task-deadline` at **`f9d77c13d20234c61d93fb89b4f45bc32ab4c924`**. This is the documentation source observation, not an evergreen latest SHA or a live deployed SHA. No live infrastructure was inspected for this documentation task; deployed state remains [UNVERIFIED](INSTANCE-REGISTRY.md).
@@ -48,7 +56,7 @@ Historical records remain intact:
 - [PROJECT-CURRENT-STATE.md](PROJECT-CURRENT-STATE.md) records an earlier technical gate with manual sign-off and a real Development/Test backup pending. Its branch/phase labels and test counts are dated evidence.
 - A later closeout on `origin/docs/manual-testing-stabilization-closeout`, commit `c139cf9f3f94a8280bbf80198b9637190ba056f4`, records manual stabilization closed and a completed Development/Test database backup for the application checkpoint above. That documentation commit is not an application release. Its file is not present on this source line; inspect it without switching branches with `git show c139cf9f3f94a8280bbf80198b9637190ba056f4:docs/manual-testing-stabilization-closeout-2026-09-07.md`.
 - That later backup evidence does not establish a binary Storage backup, a restore test of the real archive, or current backup coverage. Do not erase earlier dated evidence or treat any of it as current Production verification.
-- [ARCHITECTURE.md](ARCHITECTURE.md) correctly describes legacy startup/location assumptions. Database-backed Administration and Task filter catalogs do not imply all operational location paths are dynamic. Commercial Clean and configurable branding remain pending implementation.
+- [ARCHITECTURE.md](ARCHITECTURE.md) describes the database-backed operational catalog after Slice 1 alongside the unchanged legacy v12 seed/startup requirements. Commercial Clean initialization and configurable branding remain pending implementation.
 - The older [permission matrix](PERMISSIONS.md) and numbered planning documents need current endpoint code and the later executive-first rules alongside them. They do not authorize broad manager access or new functionality.
 
 ## Safe development and deployment
