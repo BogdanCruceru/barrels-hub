@@ -18,6 +18,8 @@ R = runtime; B = build; T = test/operations process. “Public” means non-secr
 | `API_PORT` | API R | Optional | Public | API fallback port |
 | `WEB_ORIGIN` | API R | Required appropriately for deployment | Public | CORS origins; not renewable refresh origin policy |
 | `BLOCKAGE_INITIAL_REVIEW_HOURS` | API R | Optional | Public | Positive elapsed-hour interval for initial blockage reevaluation |
+| `VITE_BRAND_PROFILE` | Web B | Optional, `barrel-hub` when absent | Public | Exact `barrel-hub` / `report-track`; explicitly invalid fails build; [Slice 5](SLICE-5-BRANDING-PROFILES.md) |
+| `BRAND_PROFILE` | API R | Optional, `barrel-hub` when absent | Public | Exact same values; XLSX filenames only; invalid fails before DB/worker startup hooks |
 | `VITE_API_URL` | Web B | Set correctly for hosted legacy client | Public | Legacy API base URL; embedded into bundle |
 | `VITE_AUTH_RENEWABLE_SESSIONS_MODE` | Web B | Optional, dormant default | Public | Explicit enabled/pilot selection; unknown values use legacy |
 | `API_PROXY_UPSTREAM` | Caddy R | Required for configured API proxy | Public/internal target | Same-origin API forwarding, needed by renewable client; not a browser secret |

@@ -202,6 +202,43 @@ Run individually and require exit zero for each. Root `pnpm test` expands to rec
 
 Focused reporting Web example: `pnpm --filter @barrels/web test src/AdminReportsPage.mounted.spec.tsx src/AdminRequestReportsPage.mounted.spec.tsx src/api.reporting.spec.ts src/api.request-reporting.spec.ts`. Use current filenames and real API-path tests when reviewing access refresh/stale-response behavior.
 
+## Report and Track Slice 5 branding gate
+
+**2026-09-10 — LOCAL IMPLEMENTATION VALIDATION; hosted acceptance pending.** Branch `feature/report-track-branding`, parent/shared source `88552330359abff6e9785b836dc1538d8d35461f`. Node 22.23.2, pnpm 11.16.0, installed lockfile dependencies. The [Slice 5 guide](SLICE-5-BRANDING-PROFILES.md) records selectors, assets, contrast and acceptance boundaries.
+
+| Check | Result |
+|---|---|
+| Focused Web branding / manifest / push / export checks | PASS: 6 files / 94 tests |
+| Focused API profile and XLSX checks | PASS: 3 files / 33 tests |
+| Web typecheck | PASS |
+| API typecheck / build | PASS / PASS |
+| Final full Web run 1 | PASS: 63 files / 1,046 tests, 0 skipped; 41.46 seconds |
+| Final full Web run 2 | PASS: 63 files / 1,046 tests, 0 skipped; 39.65 seconds |
+| Full API run 1 | PASS: 102 files / 2,645 passed / 2 unchanged HEIC skips; 482.05 seconds |
+| Full API run 2 | PASS: 102 files / 2,645 passed / 2 unchanged HEIC skips; 473.19 seconds |
+
+The final Web runs include Slice 4 clean-start/freshness/Organization recovery, auth, navigation and reporting regressions. New tests exercise actual production components and filename wrappers, profile resolution, default legacy colors, scoped CSS and token contrast. The real API AppModule rejects invalid `BRAND_PROFILE` during provider construction; the database startup spy remains uncalled. Attachment/push workers start in later lifecycle hooks, which are not reached. Valid profile tests inject both XLSX services and verify selected filenames and valid ZIP signatures; existing workbook-content and authorization suites remain unchanged.
+
+Each full API run uses two fresh owned local PostgreSQL containers, with separate role-bootstrap roots, loopback-only randomized ports, disposable-cluster markers and no live credentials, following the procedure above. The pre-existing `postgres:17-alpine` image ID is `sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73`. Local PGlite fixtures are also exercised. Owned containers are removed after each run; no live database, provider, Storage or Client Production is a test target.
+
+Commands, executed separately with exit checks:
+
+```powershell
+pnpm --filter @barrels/web test src/branding.spec.tsx src/branding-styles.spec.ts src/pwa.spec.ts src/push-payload.spec.ts src/api.reporting.spec.ts src/api.request-reporting.spec.ts
+pnpm --filter @barrels/api test src/reporting/report-branding.spec.ts src/reporting/reporting-xlsx.service.spec.ts src/reporting/request-reporting-xlsx.spec.ts --maxWorkers=2
+pnpm --filter @barrels/web typecheck
+pnpm --filter @barrels/api typecheck
+pnpm --filter @barrels/api build
+pnpm --filter @barrels/web test
+pnpm --filter @barrels/api test --maxWorkers=2
+```
+
+Final Web production matrix runs `pnpm --filter @barrels/web build` in isolated processes with `VITE_BRAND_PROFILE` absent, `barrel-hub`, `report-track`, then an invalid value. All three valid builds exit 0; the invalid value exits 1 with the safe configuration error. Absence means removing the process variable, not setting an empty string. Built HTML root/title/favicon/Apple metadata, manifest structure/names, icon paths and compiled-worker task/Request notifications are checked for each valid build. The compiled worker is executed in an isolated Node VM, not merely searched for strings. Precache checks exclude inactive artwork: 14 entries for each profile (legacy 1,069.74 KiB; Report & Track 2,346.57 KiB). The heavier Report & Track cache retains the approved unchanged master.
+
+Non-blocking build warnings remain: Vite's future native config-loader import-extension warning, application chunk size above 500 kB, and the PWA tool's deprecated `inlineDynamicImports` option. No dependency or unrelated bundling changes were made. Initial new-test harness issues (filesystem URL resolution, missing DOM stub and typed query fixtures) were corrected before the passing final gates; an accidentally empty selector in the build harness correctly failed and was corrected to genuine absence. Temporary API gate script errors were corrected before container creation; no product/test failure was bypassed.
+
+Asset dimensions/hashes and unchanged legacy bytes were checked; regular/maskable icons were visually inspected. DOM/CSS checks do not certify exact browser geometry. Hosted/manual acceptance remains required at 320/360/390 and desktop, including Login/recovery, header/navigation, primary actions and fresh/update installed-PWA identity. No browser automation dependency, push or deployment was introduced.
+
 ## Two unchanged HEIC skips
 
 [Sharp adapter tests](../apps/api/src/attachments/sharp-image-processor.adapter.spec.ts) conditionally skip two external-fixture cases unless **both** `BH103_HEIC_SAMPLE_PATH` and `BH103_IPHONE_HEIC_PATH` exist. One decodes/normalizes the expected 1440×960 sample; the other reads the expected 5712×4284 iPhone fixture and rejects it above 20 MP. They need the matching approved fixtures and HEIC-capable Sharp/libvips, not arbitrary private photos. Do not download personal media or fabricate fixture success. These two known skips are not failures; extra DB/security skips invalidate the full gate.

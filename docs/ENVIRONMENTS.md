@@ -16,6 +16,10 @@ These logical classifications are independent of provider environment labels and
 
 Development/Test public addresses previously supplied in the approved project context: Web `https://barrelsweb-production.up.railway.app/`; API `https://barrelsapi-production.up.railway.app/api/v1`. They are health/navigation references, never restore destinations. Slice 3 performs no live HTTP or provider operations.
 
+## Product profile selection
+
+[Slice 5](SLICE-5-BRANDING-PROFILES.md) implements Web build-time `VITE_BRAND_PROFILE` and API startup `BRAND_PROFILE` (report filenames only). Both are non-secret; absent defaults to `barrel-hub`, explicitly invalid values fail. Development/Test and Existing Client Production retain `barrel-hub`; future separately provisioned Commercial/customer Report & Track instances use `report-track` on both services. These are intended selections, not new live configuration evidence. A Web selection requires a new reviewed build; changing a Caddy runtime variable cannot rebrand existing static files. Do not configure or deploy an instance without separate authorization.
+
 ## Local start
 
 From repository root with the declared Node/pnpm toolchain and installed dependencies:

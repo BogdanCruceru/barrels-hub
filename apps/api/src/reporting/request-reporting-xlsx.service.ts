@@ -1,5 +1,6 @@
 import type { RequestReportRow } from "@barrels/contracts";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
+import { REPORT_BRAND_PROFILE, type ReportBrandProfile } from "./report-branding";
 import { formatRomaniaTimestamp, safeSpreadsheetText } from "./reporting-xlsx.service";
 
 export const REQUEST_REPORT_HEADERS = [
@@ -122,6 +123,8 @@ export function buildRequestWorkbook(
 
 @Injectable()
 export class RequestReportingXlsxService {
+  constructor(@Inject(REPORT_BRAND_PROFILE) private readonly profile: ReportBrandProfile = "barrel-hub") {}
+
   async generate(
     rows: readonly RequestReportRow[],
     metadata: RequestWorkbookMetadata,
@@ -132,6 +135,6 @@ export class RequestReportingXlsxService {
       .replaceAll("-", "")
       .replace(" ", "-")
       .replaceAll(":", "");
-    return { buffer, filename: `barrel-hub-requests-${stamp}.xlsx` };
+    return { buffer, filename: `${this.profile}-requests-${stamp}.xlsx` };
   }
 }

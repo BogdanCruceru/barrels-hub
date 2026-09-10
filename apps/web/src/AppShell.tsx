@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { ApiError, getManagerNotificationSummary, getTaskSummary, listInbox } from "./api";
 import { useAuth } from "./auth";
+import { brand } from "./brand";
 
 type CounterKey = "tasks" | "notifications" | "inbox";
 type CounterSlot = { inFlight: boolean; pending: boolean };
@@ -193,9 +194,9 @@ export function AppShell(): React.JSX.Element {
     <div className="app-shell">
       <header className="topbar">
         <div className="topbar-brand">
-          <img className="topbar-logo" src="/barrels-logo-white.png" alt="Barrels Pub" />
+          {brand.logo.compact ? <img className="topbar-logo" src={brand.logo.src} alt={brand.logo.alt} /> : null}
           <div>
-            <p className="eyebrow">OPERATIONS HUB</p>
+            <p className="eyebrow">{brand.headerLabel}</p>
             <strong>{auth.principal?.displayName}</strong>
           </div>
         </div>

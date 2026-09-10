@@ -1,5 +1,6 @@
 import type { TaskReportNormalizedFilters, TaskReportRowDto } from "@barrels/contracts";
-import { Injectable } from "@nestjs/common";
+import { Inject, Injectable } from "@nestjs/common";
+import { REPORT_BRAND_PROFILE, type ReportBrandProfile } from "./report-branding";
 
 interface XlsxCellObject {
   backgroundColor?: string;
@@ -210,22 +211,24 @@ export function buildTaskReportWorkbookSheets(
   ];
 }
 
-export function taskReportFilename(generatedAt: string): string {
+export function taskReportFilename(generatedAt: string, profile: ReportBrandProfile = "barrel-hub"): string {
   const timestamp = formatRomaniaTimestamp(generatedAt)
     .replaceAll("-", "")
     .replace(" ", "-")
     .replaceAll(":", "");
-  return `barrel-hub-tasks-${timestamp}.xlsx`;
+  return `${profile}-tasks-${timestamp}.xlsx`;
 }
 
 @Injectable()
 export class ReportingXlsxService {
+  constructor(@Inject(REPORT_BRAND_PROFILE) private readonly profile: ReportBrandProfile = "barrel-hub") {}
+
   async generate(
     rows: readonly TaskReportRowDto[],
     metadata: TaskReportWorkbookMetadata,
   ): Promise<{ buffer: Buffer; filename: string }> {
     const { default: writeXlsxFile } = await import("write-excel-file/node");
     const buffer = await writeXlsxFile(buildTaskReportWorkbookSheets(rows, metadata)).toBuffer();
-    return { buffer, filename: taskReportFilename(metadata.generatedAt) };
+    return { buffer, filename: taskReportFilename(metadata.generatedAt, this.profile) };
   }
 }

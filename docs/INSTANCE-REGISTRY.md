@@ -2,7 +2,7 @@
 
 This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1, Slice 2, Slice 3 and Slice 4 verification is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
 
-The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. Intended brand profile labels below describe the [approved design](BRANDING.md), not an implemented/current selector.
+The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. Brand profiles and selectors are implemented locally in [Slice 5](SLICE-5-BRANDING-PROFILES.md). Labels below still distinguish intended/default selection from independently verified deployed presentation.
 
 ## Existing and planned instances
 
@@ -12,7 +12,7 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 |---|---|---|---|---|
 | Instance | Development/Test | Existing client | Commercial Clean, planned | Template only; no customer/resource asserted |
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
-| Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` intended; implementation/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
+| Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` implemented locally; hosted selection/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
 | Git SHA — last successful verified Web / API | Web `ebccb796ec3f26186ed15fb620f5fb404cd9f0df` (Product Owner Slice 4 SUCCESS verification, 2026-09-10) / API `5862d7dec85d6e678f9ba37aaf450f7e9f935636` (last separately verified at Slice 3; Slice 4 API SKIPPED, no new API application SHA asserted) | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
 | Schema version — live database | v17, LEGACY origin, unchanged in Product Owner Slice 4 evidence. Earlier Slice 3 verification: one v16 row, one v17 row, 17 total ledger rows; not recounted during this documentation close-out | UNVERIFIED | UNVERIFIED | UNVERIFIED |
@@ -149,6 +149,10 @@ Commercial Clean infrastructure, managed/customer Administrator provisioning, cl
 The documentation close-out commit advances shared Git source beyond the Web application SHA above; it must not be recorded as a deployed Web or API application SHA. Because close-out changes only README/docs, both Web and API are expected to skip its push, leaving the accepted Web application active. Those post-push skip results are expectations, not additional runtime verification in this record.
 
 This closes Slice 4 within the [recorded acceptance scope](SLICE-4-CLEAN-START-UX.md#hosted-acceptance-and-limits). It does not establish Commercial Clean deployment, a managed CLEAN Administrator, first-customer environment readiness or completed Report & Track branding. Client Production was not accessed or changed and remains independently unverified. No live database, Storage, environment/configuration or manual deployment action was performed during this documentation close-out.
+
+## Slice 5 local implementation boundary
+
+**2026-09-10 — source implementation only; no promotion/deployment.** Branch `feature/report-track-branding` starts at shared `88552330359abff6e9785b836dc1538d8d35461f`. Product profiles, approved artwork, generated icons and presentation selectors are implemented locally; see the [validation and remaining acceptance](SLICE-5-BRANDING-PROFILES.md). Development/Test remains `barrel-hub` by default. No live brand value, runtime status, schema or deployed SHA was reverified or changed. The earlier Web/API SHAs above remain dated evidence, not the Slice 5 commit. Commercial Report & Track is NOT deployed by this task; Client Production is unchanged/unverified.
 
 ## Copyable record
 

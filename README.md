@@ -2,6 +2,10 @@
 
 Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v17. Slice 4: IMPLEMENTED / DEVELOPMENT/TEST PASS (origine LEGACY); Commercial Clean nu este încă deployat.
 
+## Slice 5 — profiluri de brand
+
+[Report & Track Branding Profiles](docs/SLICE-5-BRANDING-PROFILES.md): implementat local, în așteptarea review-ului Product Owner și acceptanței găzduite. `VITE_BRAND_PROFILE` selectează build-ul Web; `BRAND_PROFILE` selectează exclusiv prefixul fișierelor XLSX din API. Valorile exacte sunt `barrel-hub` și `report-track`; lipsa păstrează Barrel Hub, iar valorile explicite invalide opresc build-ul/pornirea. Report & Track are logo-ul aprobat, iconuri separate și paleta navy/albastru/verde; aspectul Barrel Hub rămâne neschimbat. Fără migrare, modificare de autorizare, push sau deployment. Commercial Clean nu este încă deployat.
+
 ## Începe aici
 
 [Slice 4 — Commercial Clean Start UX](docs/SLICE-4-CLEAN-START-UX.md): IMPLEMENTED / DEVELOPMENT/TEST PASS. Product Owner a confirmat Web SUCCESS la `ebccb796ec3f26186ed15fb620f5fb404cd9f0df`, API SKIPPED, baza de date neschimbată și acceptanța desktop/telefon fizic pe dispozitivul testat. Lățimile exacte 320/360/390 nu au fost certificate separat și nu s-a efectuat o matrice exhaustivă de dispozitive; [limitele acceptanței](docs/SLICE-4-CLEAN-START-UX.md#hosted-acceptance-and-limits) sunt consemnate. Ghidaj contextual în ecranele existente, fără wizard sau modificări API/bază de date.

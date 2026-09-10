@@ -21,11 +21,11 @@ Permanent branches/forks per customer are prohibited. Temporary implementation, 
 
 ## Branding boundary
 
-The intended profile identities are `barrel-hub` and `report-track`; see [BRANDING.md](BRANDING.md). Preserve the currently implemented legacy presentation by default. Do not manually replace shared logos/icons or globally replace brand strings to rebrand an instance.
+The implemented product profile identities are `barrel-hub` and `report-track`; see [BRANDING.md](BRANDING.md). Preserve the currently implemented legacy presentation by default. Do not manually replace shared logos/icons or globally replace brand strings to rebrand an instance.
 
 Profiles control presentation only. They must never grant authority, select a database/storage target, copy customer data or trigger bootstrap/deletion. Application initialization and infrastructure configuration remain separate responsibilities.
 
-The existing Web is a static Vite build served by Caddy. Selecting a profile at build time is the minimal proposed implementation direction; no selector or new environment variable is implemented or prescribed by this document. One codebase may produce separate reviewed builds. Web, HTML metadata, manifest, push presentation and API-generated filenames must agree on the selected profile.
+The Web is a static Vite build served by Caddy. [Slice 5](SLICE-5-BRANDING-PROFILES.md) implements non-secret `VITE_BRAND_PROFILE` at Web build time and non-secret `BRAND_PROFILE` at API startup for report filenames only. Missing means `barrel-hub`; explicitly invalid means build/startup failure. One source commit produces separate reviewed Web builds without forks. HTML, manifest, worker presentation and API-generated filenames must agree on the selected profile. Source implementation does not establish a configured/deployed Commercial instance; live configuration remains separately authorized.
 
 Do not rename package identities, authentication identifiers, migration locks or storage keys as a side effect of branding. Keep existing customer assets available. Approved commercial assets must be integrated as separate files through reviewed code/configuration.
 
