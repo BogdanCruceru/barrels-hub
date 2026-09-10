@@ -20,6 +20,7 @@ import {
 import { useAuth } from "./auth";
 import { AdminUserAccessEditor } from "./AdminUserAccessEditor";
 import { SetupGuidance } from "./SetupGuidance";
+import { useSessionRequestGuard } from "./useSessionRequestGuard";
 import {
   type AccessCatalog,
   type AccessDraft,
@@ -104,8 +105,16 @@ async function fetchCatalog(token: string): Promise<AccessCatalog> {
 
 export function AdminUsersPage(): React.JSX.Element {
   const auth = useAuth();
+  const { context, begin } = useSessionRequestGuard();
   const [users, setUsers] = useState<AdminUserDto[]>([]);
   const [catalog, setCatalog] = useState<AccessCatalog | null>(null);
+  const [catalogLoad, setCatalogLoad] = useState<{
+    context: object; status: "loading" | "ready" | "error";
+  }>();
+  const [catalogRetry, setCatalogRetry] = useState(0);
+  const [editorContext, setEditorContext] = useState<object>();
+  const catalogStatus = catalogLoad?.context === context ? catalogLoad.status : "unknown";
+  const catalogReady = catalogStatus === "ready" && catalog !== null;
   const [form, setForm] = useState<UserFormState>(emptyForm);
   const [access, setAccess] = useState<AccessDraft>(newAccessDraft);
   const [snapshot, setSnapshot] = useState<AdminUserAccessStateDto | null>(null);
@@ -135,8 +144,8 @@ export function AdminUsersPage(): React.JSX.Element {
 
   useEffect(() => {
     let current = true;
-    const generation = revision.current;
-    setCatalog(null);
+    const currentRequest = begin();
+    setCatalogLoad({ context, status: "loading" });
     if (auth.token) {
       void listAdminUsers(auth.token)
         .then((rows) => {
@@ -147,21 +156,26 @@ export function AdminUsersPage(): React.JSX.Element {
         });
       void fetchCatalog(auth.token)
         .then((value) => {
-          if (current && generation === revision.current) setCatalog(value);
+          if (!current || !currentRequest()) return;
+          setCatalog(value);
+          setCatalogLoad({ context, status: "ready" });
         })
         .catch(() => {
-          if (current && generation === revision.current) setCatalog(null);
+          if (current && currentRequest()) setCatalogLoad({ context, status: "error" });
         });
     }
     return () => {
       current = false;
     };
-  }, [auth.token]);
+  }, [auth.token, begin, context, catalogRetry]);
 
   const canDiscard = () => !dirty || window.confirm("Ai modificări nesalvate. Le abandonezi?");
   async function openEditor(userId: string | null, discardApproved = false): Promise<void> {
     if (!auth.token || busy.current || (!discardApproved && !canDiscard())) return;
     const generation = ++revision.current;
+    const currentRequest = begin();
+    setCatalogLoad({ context, status: "loading" });
+    setEditorContext(context);
     setEditingId(userId);
     setSnapshot(null);
     setForm(emptyForm());
@@ -182,10 +196,12 @@ export function AdminUsersPage(): React.JSX.Element {
           ? getAdminUserAccessState(auth.token, userId).then(completeState)
           : Promise.resolve(null),
       ]);
-      if (generation !== revision.current) return;
+      if (!currentRequest()) return;
       if (state && state.id !== userId)
         throw new Error("Starea primită nu corespunde utilizatorului selectat.");
       setCatalog(nextCatalog);
+      setCatalogLoad({ context, status: "ready" });
+      if (generation !== revision.current) return;
       setSnapshot(state);
       if (state) {
         setForm(formFromUser(state));
@@ -193,6 +209,8 @@ export function AdminUsersPage(): React.JSX.Element {
       }
       setLoadState("ready");
     } catch {
+      if (!currentRequest()) return;
+      setCatalogLoad({ context, status: "error" });
       if (generation !== revision.current) return;
       setLoadState("error");
       setError(
@@ -220,7 +238,8 @@ export function AdminUsersPage(): React.JSX.Element {
       return;
     void openEditor(editingId, true);
   }
-  const ready = loadState === "ready" && catalog !== null && (!editingId || snapshot !== null);
+  const editorCurrent = editorContext === context;
+  const ready = editorCurrent && loadState === "ready" && catalogReady && (!editingId || snapshot !== null);
   const validation = ready ? accessDraftProblem(access, catalog!, form.active, snapshot) : null;
   function changeForm(next: UserFormState): void {
     setForm(next);
@@ -359,7 +378,7 @@ export function AdminUsersPage(): React.JSX.Element {
       autoComplete="off"
       className="admin-user-form"
       onSubmit={(event) => void save(event)}
-      aria-busy={pending || loadState === "loading"}
+      aria-busy={pending || (editorCurrent && loadState === "loading")}
     >
       <div className="section-heading">
         <div>
@@ -378,10 +397,11 @@ export function AdminUsersPage(): React.JSX.Element {
           Anulează
         </button>
       </div>
-      {loadState === "loading" ? (
+      {editorCurrent && loadState === "loading" ? (
         <p role="status">Se încarcă datele complete și catalogul…</p>
       ) : null}
-      {loadState === "error" || conflict ? (
+      {!editorCurrent ? <p className="error" role="alert">Sesiunea s-a actualizat. Reîncarcă datele înainte de a continua editarea.</p> : null}
+      {!editorCurrent || loadState === "error" || conflict ? (
         <button
           className="secondary compact"
           disabled={pending}
@@ -519,7 +539,7 @@ export function AdminUsersPage(): React.JSX.Element {
       </div>
     </form>
   );
-  const locationNames = new Map(catalog?.locations.map((row) => [row.id, row.name]) ?? []);
+  const locationNames = new Map(catalogReady ? catalog!.locations.map((row) => [row.id, row.name]) : []);
   async function reloadOwnAccess(): Promise<void> {
     if (busy.current) return;
     busy.current = true;
@@ -574,7 +594,13 @@ export function AdminUsersPage(): React.JSX.Element {
           </button>
         </SetupGuidance>
       ) : null}
-      {catalog && !catalog.locations.some((location) => location.active) ? (
+      {catalogStatus === "error" ? (
+        <div role="alert">
+          <p className="error">Catalogul de organizare nu a putut fi verificat.</p>
+          {!formOpen ? <button className="secondary compact" type="button" onClick={() => setCatalogRetry((value) => value + 1)}>Reîncarcă organizarea</button> : null}
+        </div>
+      ) : null}
+      {catalogReady && !catalog!.locations.some((location) => location.active) ? (
         <SetupGuidance title="Configurează mai întâi o locație">
           <p>Un utilizator nou are nevoie de acces la cel puțin o locație activă.</p>
           <Link className="secondary compact" to="/admin/organization">Deschide organizarea</Link>

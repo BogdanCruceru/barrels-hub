@@ -19,6 +19,7 @@ import {
 } from "./api";
 import { useAuth } from "./auth";
 import { SetupGuidance } from "./SetupGuidance";
+import { useSessionRequestGuard } from "./useSessionRequestGuard";
 
 type CatalogEntity = AdminDivisionDto | AdminLocationDto;
 type OrganizationSection = "divisions" | "locations";
@@ -181,6 +182,7 @@ function StatusBadge({ active }: { active: boolean }): React.JSX.Element {
 
 export function AdminOrganizationPage(): React.JSX.Element {
   const auth = useAuth();
+  const { context, begin } = useSessionRequestGuard();
   const [section, setSection] = useState<OrganizationSection>("locations");
   const [locations, setLocations] = useState<AdminLocationDto[]>([]);
   const [divisions, setDivisions] = useState<AdminDivisionDto[]>([]);
@@ -191,37 +193,41 @@ export function AdminOrganizationPage(): React.JSX.Element {
   const [locationName, setLocationName] = useState("");
   const [divisionCode, setDivisionCode] = useState("");
   const [divisionName, setDivisionName] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState("");
+  const [catalogLoad, setCatalogLoad] = useState<{
+    context: object; status: "loading" | "ready" | "error"; error?: string;
+  }>();
+  const currentLoad = catalogLoad?.context === context ? catalogLoad : undefined;
+  const loading = !currentLoad || currentLoad.status === "loading";
+  const loadError = currentLoad?.status === "error" ? currentLoad.error : "";
+  const catalogReady = currentLoad?.status === "ready";
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [pendingKey, setPendingKey] = useState<string | null>(null);
 
   const loadCatalog = useCallback(
-    async (showLoading = true): Promise<void> => {
+    async (): Promise<void> => {
+      const current = begin();
+      setCatalogLoad({ context, status: "loading" });
       if (!auth.token) return;
-      if (showLoading) setLoading(true);
-      setLoadError("");
       try {
         const [nextLocations, nextDivisions, nextMappings] = await Promise.all([
           listAdminLocations(auth.token),
           listAdminDivisions(auth.token),
           listAdminLocationDivisions(auth.token),
         ]);
+        if (!current()) return;
         setLocations(nextLocations);
         setDivisions(nextDivisions);
         setMappings(nextMappings);
+        setCatalogLoad({ context, status: "ready" });
       } catch (caught) {
-        setLoadError(
-          caught instanceof Error
+        if (!current()) return;
+        setCatalogLoad({ context, status: "error", error: caught instanceof Error
             ? caught.message
-            : "Catalogul de organizare nu a putut fi încărcat.",
-        );
-      } finally {
-        if (showLoading) setLoading(false);
+            : "Catalogul de organizare nu a putut fi încărcat." });
       }
     },
-    [auth.token],
+    [auth.token, begin, context],
   );
 
   useEffect(() => {
@@ -249,7 +255,7 @@ export function AdminOrganizationPage(): React.JSX.Element {
         caught.stableCode &&
         staleCatalogCodes.has(caught.stableCode)
       ) {
-        await loadCatalog(false);
+        await loadCatalog();
       }
       setError(organizationErrorMessage(caught));
     } finally {
@@ -488,7 +494,7 @@ export function AdminOrganizationPage(): React.JSX.Element {
         </div>
       ) : null}
 
-      {!loading && !loadError && section === "locations" ? (
+      {catalogReady && section === "locations" ? (
         <div className="organization-section" role="tabpanel">
           <div className="section-heading">
             <div>
@@ -565,7 +571,7 @@ export function AdminOrganizationPage(): React.JSX.Element {
         </div>
       ) : null}
 
-      {!loading && !loadError && section === "divisions" ? (
+      {catalogReady && section === "divisions" ? (
         <div className="organization-section" role="tabpanel">
           <div className="section-heading">
             <div>
