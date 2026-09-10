@@ -1,12 +1,12 @@
 # Barrels Hub
 
-Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v17. Slice 3: IMPLEMENTED / DEVELOPMENT/TEST PASS (origine LEGACY); Commercial Clean nu este încă deployat.
+Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v17. Slice 4: IMPLEMENTED / DEVELOPMENT/TEST PASS (origine LEGACY); Commercial Clean nu este încă deployat.
 
 ## Începe aici
 
-[Slice 4 — Commercial Clean Start UX](docs/SLICE-4-CLEAN-START-UX.md): implementat și verificat local pe branch-ul dedicat; promovarea și acceptanța Development/Test sunt încă în așteptare. Ghidaj contextual în ecranele existente, fără wizard sau modificări API/bază de date.
+[Slice 4 — Commercial Clean Start UX](docs/SLICE-4-CLEAN-START-UX.md): IMPLEMENTED / DEVELOPMENT/TEST PASS. Product Owner a confirmat Web SUCCESS la `ebccb796ec3f26186ed15fb620f5fb404cd9f0df`, API SKIPPED, baza de date neschimbată și acceptanța desktop/telefon fizic pe dispozitivul testat. Lățimile exacte 320/360/390 nu au fost certificate separat și nu s-a efectuat o matrice exhaustivă de dispozitive; [limitele acceptanței](docs/SLICE-4-CLEAN-START-UX.md#hosted-acceptance-and-limits) sunt consemnate. Ghidaj contextual în ecranele existente, fără wizard sau modificări API/bază de date.
 
-[Contextul proiectului](docs/AI-PROJECT-CONTEXT.md) și [registrul instanțelor](docs/INSTANCE-REGISTRY.md#developmenttest-slice-3-close-out) descriu implementarea și verificarea Development/Test. [Checkpoint-ul anterior de stabilizare](docs/PROJECT-CURRENT-STATE.md) păstrează dovezile istorice. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
+[Contextul proiectului](docs/AI-PROJECT-CONTEXT.md) și [registrul instanțelor](docs/INSTANCE-REGISTRY.md#developmenttest-slice-4-close-out) descriu implementarea și verificarea Development/Test. [Checkpoint-ul anterior de stabilizare](docs/PROJECT-CURRENT-STATE.md) păstrează dovezile istorice. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
 
 - [Arhitectura implementată](docs/ARCHITECTURE.md)
 - [Permisiuni: roluri, acces, memberships și Management Scopes](docs/PERMISSIONS.md)

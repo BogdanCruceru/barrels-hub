@@ -1,12 +1,12 @@
 # Instance registry
 
-This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1, Slice 2 and Slice 3 verification is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
+This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1, Slice 2, Slice 3 and Slice 4 verification is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
 
 The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. Intended brand profile labels below describe the [approved design](BRANDING.md), not an implemented/current selector.
 
 ## Existing and planned instances
 
-**Slice 4 source-only checkpoint, 2026-09-10:** clean-start Web UX is implemented and locally tested on `feature/report-track-clean-start-ux`, from approved shared source `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`. It has not been pushed, promoted, deployed or runtime/manual-accepted. Development/Test Slice 4 status is **PENDING**, not PASS. The existing dated Slice 3 deployment record below remains the latest recorded runtime evidence; it was not reverified by this task. No Client Production or Commercial infrastructure state was inspected or changed. See the [Slice 4 acceptance boundary](SLICE-4-CLEAN-START-UX.md).
+**Slice 4 close-out, 2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS:** final Web application `ebccb796ec3f26186ed15fb620f5fb404cd9f0df` was promoted from shared base `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`. Product Owner verification records Web SUCCESS, API SKIPPED, unchanged LEGACY schema v17 and desktop/real-phone acceptance within the [dated evidence and limits](#developmenttest-slice-4-close-out). No Client Production or Commercial infrastructure state was inspected or changed by this close-out.
 
 | Field | Development/Test | Existing Client Production | Report & Track Commercial | Future customer Production |
 |---|---|---|---|---|
@@ -14,12 +14,12 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
 | Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` intended; implementation/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
-| Git SHA — last successful verified Web / API | Web `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` (SHA verified 2026-09-09; existing Web remains SUCCESS) / API `5862d7dec85d6e678f9ba37aaf450f7e9f935636` (Product Owner Slice 3 verification 2026-09-10) | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | v17, LEGACY origin; one v16 row, one v17 row, 17 total ledger rows (Product Owner verification, 2026-09-10) | UNVERIFIED | UNVERIFIED | UNVERIFIED |
-| Deployment verification date | 2026-09-10, Product Owner independently verified Slice 3 runtime; exact check time not supplied | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Git SHA — last successful verified Web / API | Web `ebccb796ec3f26186ed15fb620f5fb404cd9f0df` (Product Owner Slice 4 SUCCESS verification, 2026-09-10) / API `5862d7dec85d6e678f9ba37aaf450f7e9f935636` (last separately verified at Slice 3; Slice 4 API SKIPPED, no new API application SHA asserted) | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v17, LEGACY origin, unchanged in Product Owner Slice 4 evidence. Earlier Slice 3 verification: one v16 row, one v17 row, 17 total ledger rows; not recounted during this documentation close-out | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Deployment verification date | 2026-09-10, Product Owner supplied Slice 4 hosted verification; exact check time not supplied | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Slice 3 IMPLEMENTED / DEVELOPMENT/TEST PASS; normal LEGACY v17 startup without migration or bootstrap. Slice 2 failure/recovery evidence retained below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No Commercial resource or real Administrator provisioned; successful CLEAN bootstrap proven only on disposable targets | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 4 IMPLEMENTED / DEVELOPMENT/TEST PASS; desktop and tested physical phone accepted. Exact-width/device matrix not separately certified. No API, DB, migration or bootstrap change. Earlier slice evidence retained below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No Commercial resource or real Administrator provisioned; successful CLEAN bootstrap proven only on disposable targets | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
 
@@ -129,6 +129,26 @@ The [approved design](SLICE-3-FIRST-ADMINISTRATOR.md) remains unchanged: explici
 The close-out documentation commit advances shared source only; it is **not** a deployed API or Web application SHA. Documentation-only paths are expected to skip both services, leaving API application `5862d7dec85d6e678f9ba37aaf450f7e9f935636` active. That post-close-out skip is an expectation, not an additional runtime observation.
 
 Commercial Clean infrastructure, managed/customer Administrator provisioning, clean-start Web UX and Report & Track branding remain pending. Client Production was not accessed or changed by this promotion/close-out, and its current state remains independently unverified. Storage and its recovery evidence are separate. No live database writes, bootstrap, configuration change or manual deployment was performed during this close-out.
+
+## Development/Test Slice 4 close-out
+
+**2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS.** The following hosted and manual observations were supplied by the Product Owner. They were not repeated as live checks by Codex during this documentation-only task.
+
+| Check | Evidence / boundary |
+|---|---|
+| Shared source before documentation close-out | After `git fetch origin`, local and origin `feature/task-deadline` both equalled `ebccb796ec3f26186ed15fb620f5fb404cd9f0df`, ahead/behind 0/0, working tree CLEAN |
+| Final Slice 4 Web application | `ebccb796ec3f26186ed15fb620f5fb404cd9f0df` — Web deployment SUCCESS, confirmed by Product Owner |
+| API for Slice 4 | SKIPPED; no new API application deployment or SHA claimed |
+| Database | Unchanged; Development/Test remains LEGACY, schema v17. No database/migration/bootstrap change introduced by Slice 4 |
+| Desktop hosted manual acceptance | PASS. `EXECUTIVE_MANAGER` opened normal Home, saw **Locațiile tale: 4**, usable navigation and no obvious layout regression. **Configurează organizația** correctly did not appear because persisted Locations already exist |
+| Physical phone manual acceptance | Real-device mobile visual/interaction acceptance PASS on the tested device, confirmed by Product Owner; device/browser details were not supplied |
+| Device-matrix limitation | Exact 320/360/390 browser widths were not separately certified; no exhaustive all-device geometry matrix was performed. This is not a Slice 4 closure blocker: Product Owner accepted the real-device result alongside responsive code/test coverage |
+| CLEAN-specific empty states | Automated production-component test evidence retained. These states were not naturally exercised on populated LEGACY Development/Test, and business data was not modified to manufacture a clean instance |
+| Accepted automated gate | Organization/freshness 2 files / 38 PASS; broader regression 14 files / 240 PASS; Web typecheck/build PASS; both full Web runs 61 files / 1006 PASS. R1/R2/R3/P2 PASS. These tests were not rerun for documentation-only edits |
+
+The documentation close-out commit advances shared Git source beyond the Web application SHA above; it must not be recorded as a deployed Web or API application SHA. Because close-out changes only README/docs, both Web and API are expected to skip its push, leaving the accepted Web application active. Those post-push skip results are expectations, not additional runtime verification in this record.
+
+This closes Slice 4 within the [recorded acceptance scope](SLICE-4-CLEAN-START-UX.md#hosted-acceptance-and-limits). It does not establish Commercial Clean deployment, a managed CLEAN Administrator, first-customer environment readiness or completed Report & Track branding. Client Production was not accessed or changed and remains independently unverified. No live database, Storage, environment/configuration or manual deployment action was performed during this documentation close-out.
 
 ## Copyable record
 

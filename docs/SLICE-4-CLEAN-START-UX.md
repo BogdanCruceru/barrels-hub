@@ -1,6 +1,6 @@
 # Slice 4 — Commercial Clean Start UX
 
-**2026-09-10: IMPLEMENTED / LOCAL TESTS PASS; NOT PROMOTED OR DEPLOYED.** Implementation branch: `feature/report-track-clean-start-ux`. Approved shared source/base: `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`. This is a dated source checkpoint, not a deployed application SHA or an evergreen latest SHA. [Instance evidence](INSTANCE-REGISTRY.md) remains separate.
+**2026-09-10: IMPLEMENTED / DEVELOPMENT/TEST PASS.** Final Web application `ebccb796ec3f26186ed15fb620f5fb404cd9f0df` was promoted to shared `feature/task-deadline`, preserving all three commits from `feature/report-track-clean-start-ux` and approved base `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`. Product Owner verification records Web SUCCESS, API SKIPPED and unchanged LEGACY schema v17. The [dated instance evidence](INSTANCE-REGISTRY.md#developmenttest-slice-4-close-out) distinguishes this deployed Web SHA from the later documentation-only close-out SHA.
 
 ## Implemented behavior
 
@@ -44,13 +44,26 @@ Nine new [mounted production-component cases](../apps/web/src/AdminOrganizationP
 | Full Web run 2 after recovery correction | PASS — 61 files, 1006 tests |
 | Full API suite | Not rerun; API/contracts source unchanged |
 | Responsive CSS / mounted actions | Reviewed / PASS |
-| Physical browser geometry / hosted acceptance | NOT PERFORMED; required after promotion |
+| Hosted desktop regression | PASS — Product Owner observations on populated LEGACY Development/Test |
+| Real-device mobile visual/interaction acceptance | PASS — Product Owner verification on the tested physical phone |
+| Exact 320/360/390 widths / exhaustive device matrix | Not separately certified / not performed; accepted limitation, not a Slice 4 closure blocker |
 
 The repository has no configured real-browser acceptance tooling. No browser dependency was added. The shared guidance component uses one-column layout, wrapping text, constrained widths and actions at least 48px high. Existing mobile Administration navigation remains. Mounted jsdom tests prove behavior, not physical layout. Existing Vite configuration/chunk/deprecation warnings and jsdom document-navigation notices remain visible in successful checks.
 
+## Hosted acceptance and limits
+
+**Product Owner evidence recorded 2026-09-10 — PASS:** Web deployed successfully at `ebccb796ec3f26186ed15fb620f5fb404cd9f0df`; API for Slice 4 was SKIPPED. The database is unchanged, and Development/Test remains LEGACY schema v17. These supplied observations were not repeated as live infrastructure/database checks during documentation close-out.
+
+- Desktop: the Product Owner opened the hosted application as `EXECUTIVE_MANAGER`. Normal Home loaded with **Locațiile tale: 4**, navigation remained usable and no obvious layout regression appeared. The **Configurează organizația** card correctly did not appear because the instance has persisted Locations.
+- Mobile: **real-device mobile visual/interaction acceptance PASS on the tested device**, a physical phone confirmed by the Product Owner. No specific device/browser or exact viewport dimensions were supplied.
+- Exact 320/360/390 browser-width acceptance was not separately performed/certified, and no exhaustive device matrix was performed. This is not exhaustive all-device geometry certification. The Product Owner accepts the real-device result alongside responsive code/test coverage as sufficient for Slice 4 closure.
+- CLEAN-specific empty states cannot be naturally exercised on this populated LEGACY target without modifying business data. Their acceptance evidence remains the automated tests of real production components. No claim is made that these cases were manually exercised on hosted Development/Test or that business data was modified to manufacture them.
+
+Accepted R1/R2/R3/P2, Organization/freshness 2 files / 38 PASS, broader regression 14 files / 240 PASS, two full Web runs of 61 files / 1006 PASS and Web typecheck/build PASS remain unchanged. They were not rerun for this documentation-only close-out. Hosted observations supplement that evidence; they do not replace it or establish Commercial Clean/customer provisioning, a managed CLEAN Administrator, completed branding or Client Production changes.
+
 ## Manual acceptance after authorized promotion
 
-Do not execute this checklist against hosted targets without the separately approved promotion/acceptance plan. Do not alter live Development/Test organization data to manufacture a CLEAN state. Select an approved synthetic/disposable or otherwise appropriate test context separately.
+This is the retained reference checklist for future regression/target acceptance, not a claim that every item below was manually executed in this close-out. The completed Product Owner observations and accepted limits are recorded above. Additional target work requires its own approved scope; do not alter live Development/Test organization data to manufacture a CLEAN state. Use an approved synthetic/disposable or otherwise appropriate context for empty-state exercises.
 
 Desktop:
 
@@ -64,17 +77,17 @@ Desktop:
 - Verify populated Requests, Tasks, Reports and Inbox, including personal/history records permitted by the backend despite empty current Location scope.
 - Verify session expiry and a page reload midway through setup; guidance follows persisted data without completion flags.
 
-At **each of 320px, 360px and 390px**:
+Optional additional width-matrix coverage at **each of 320px, 360px and 390px** (not separately certified for this close-out and not a remaining Slice 4 closure gate):
 
 - Confirm no mandatory horizontal scrolling or clipped card text.
 - Reach all primary actions, the Administration menu and the existing navigation.
 - Check Organization/User guidance, Create Request's blocked state and the access-reload action, including retry copy.
 - Confirm controls remain usable with long names and normal vertical scrolling, with no modal chain or mandatory multi-column workflow.
 
-Record actual Web/API deployed SHAs and observed outcomes only after fresh target-specific verification. A local build or commit does not establish Development/Test PASS or Commercial Clean deployment.
+For future acceptance runs, record actual Web/API deployed SHAs and observed outcomes only after fresh target-specific verification. This close-out records Product Owner supplied runtime evidence; a local build or commit alone does not establish Development/Test PASS or Commercial Clean deployment.
 
 ## Documentation and promotion boundary
 
-Permanent context and detailed guides describe this source implementation separately from runtime evidence. After later reviewed promotion, the Product Owner must manually refresh [AI-PROJECT-CONTEXT.md](AI-PROJECT-CONTEXT.md) and [REPORT-TRACK-COMMERCIAL-CLEAN.md](REPORT-TRACK-COMMERCIAL-CLEAN.md) in ChatGPT Project Sources. No automatic synchronization exists.
+Permanent context and detailed guides distinguish the implementation, automated tests and supplied runtime evidence. After successful documentation close-out promotion, the Product Owner must manually refresh [AI-PROJECT-CONTEXT.md](AI-PROJECT-CONTEXT.md) and [REPORT-TRACK-COMMERCIAL-CLEAN.md](REPORT-TRACK-COMMERCIAL-CLEAN.md) in ChatGPT Project Sources. No automatic synchronization exists.
 
-This task changes Web source/tests and documentation only. No push, merge to shared Development/Test, deployment, live database write, Client Production access, Storage operation or hosted configuration change is included.
+Slice 4 implementation changed Web source/tests and documentation, and was subsequently promoted and accepted as recorded above. This close-out changes only documentation and advances shared Git source; it must not replace the accepted Web application SHA in deployment records. Web and API are expected to skip the documentation push, leaving Web application `ebccb796ec3f26186ed15fb620f5fb404cd9f0df` active; post-push skip results are not independently verified here. No manual deployment, live database write, Client Production access, Storage operation or hosted configuration change is included.
