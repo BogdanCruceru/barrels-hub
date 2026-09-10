@@ -1,6 +1,6 @@
 # Barrels Hub
 
-Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v16.
+Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL. Sursa izolată pentru remedierea Slice 2 folosește schema v17; runtime-ul Development/Test recuperat rămâne la v16. Remedierea nu este promovată sau deployată.
 
 ## Începe aici
 

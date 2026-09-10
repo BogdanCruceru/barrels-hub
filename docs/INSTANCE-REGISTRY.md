@@ -17,7 +17,7 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 | Deployment verification date | 2026-09-09, checks completed at 14:37 UTC | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Slice 1 PASS is historical. Slice 2 API FAILED/CRASHED; rollback initiated, recovery verification pending; see incident below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 1 PASS is historical. Slice 2 attempt FAILED/CRASHED; rollback recovery independently verified by the Product Owner. Slice 2 remains NOT deployed; see incident and follow-up below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
 
@@ -79,7 +79,9 @@ This record does not advance the deployed Web/API SHAs or certify v17 deployment
 | Recovery boundary | No database restore, ledger/metadata edit, manual migration, CLEAN initializer, Storage change or manual Railway action. No Client Production access or new claim about its state |
 | Commercial Clean | **NOT deployed/verified**; clean initialization removed from restored source |
 
-After the normal rollback push, the Product Owner / ChatGPT must independently verify the API deployment, logs, health, database remaining v16 and application usability. No recovered service SHA or successful runtime status is claimed here. Root cause is **not established**; diagnosis belongs on an isolated branch/disposable target after service recovery.
+The failure record above was captured before recovery verification. **Subsequent Product Owner verification, 2026-09-10:** recovery accepted; API SUCCESS; Web SUCCESS with its rollback push skipped; database v16 with one v16 row, zero v17 rows and 16 total ledger rows. Representative counts remained 9 users, 4 Locations, 45 Requests and 34 Tasks, with active TS1. No data loss was reported. Recovered shared source is `02f4e19b0fbee2f196a86907ff9ae4897c042ab7`; this statement does not substitute a source SHA for separately verified service deployment metadata.
+
+**Slice 2 remains NOT deployed/accepted.** The [isolated compatibility investigation](SLICE-2-V17-COMPATIBILITY.md) records the subsequently reproduced default-grant defect and local fix; no new promotion or live v17 execution occurred. Commercial Clean remains NOT deployed/verified.
 
 ## Copyable record
 

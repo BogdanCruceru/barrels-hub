@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import type { AuthPrincipal } from "@barrels/contracts";
 import { ConfigService } from "@nestjs/config";
 import { PostgresTestHarness } from "./postgres-test-harness";
-import { DatabaseService } from "../src/database/database.service";
+import { HistoricalV16DatabaseService as DatabaseService } from "./historical-v16-database";
 
 export const scopeIds = {
   executive: "10000000-0000-4000-8000-000000000001",

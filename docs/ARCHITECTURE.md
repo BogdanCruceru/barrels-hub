@@ -1,6 +1,6 @@
-# As-built architecture — effective schema v16
+# As-built architecture — isolated v17 fix; recovered shared runtime v16
 
-Scope: repository application restored to pre-Slice-2 `789fabf59f9effbd819123a09e398779e5d4e51f`, including the [Slice 1 operational Location catalog](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog). Slice 2 clean initialization was rolled back after the [2026-09-10 runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback); its design/test details below are historical, not available functionality or recovered-runtime evidence. Earlier [technical gate evidence](PROJECT-CURRENT-STATE.md) remains historical. This is source-level documentation, not a live infrastructure audit or evidence of promotion/deployment.
+Scope: the recovered shared application matches pre-Slice-2 `789fabf59f9effbd819123a09e398779e5d4e51f`, including the [Slice 1 operational Location catalog](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog). Slice 2 clean initialization was rolled back after the [2026-09-10 runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback); its original design/test details below remain historical. The [isolated compatibility investigation](SLICE-2-V17-COMPATIBILITY.md) reconstructs that implementation with the service-role privilege fix; it is not promoted or deployed. Earlier [technical gate evidence](PROJECT-CURRENT-STATE.md) remains historical. This is source-level documentation, not a live infrastructure audit or evidence of promotion/deployment.
 
 ```text
 Browser/PWA → React Web (Vite build, Caddy serving) → NestJS /api/v1
@@ -25,9 +25,9 @@ Application authorization uses current user/access state and canonical entity fi
 
 ## Organization and work
 
-- Admin catalog: PostgreSQL `locations`, `divisions`, `location_divisions`, active/inactive identities. Historical v12 seeds the three canonical Location identities on fresh legacy initialization. The separate Slice 2 clean initializer is rolled back; Divisions/mappings are instance business data, not automatically populated defaults.
+- Admin catalog: PostgreSQL `locations`, `divisions`, `location_divisions`, active/inactive identities. Historical v12 seeds the three canonical Location identities on fresh legacy initialization. The separate clean initializer exists only on the isolated fix branch; Divisions/mappings are instance business data, not automatically populated defaults.
 - Operational [OrganizationService](../apps/api/src/organization/organization.service.ts) uses persisted `locations` through the existing [AdminOrganizationRepository](../apps/api/src/admin-organization/admin-organization.repository.ts) in PostgreSQL/PGlite mode. `/locations` returns active rows filtered by the authenticated user's explicit current location access; empty access returns zero operational Locations. Creating a Location grants no access automatically. New active Locations are usable by authorized actors in Request creation and assignment/assignee lookup, subject to the existing backend policies; Task filters and reports remain scoped.
-- Operational availability rejects inactive/nonexistent Locations for new work where required. Historical record access and idempotent replay retain their existing policies. Legacy v12's three Location seeds and startup ID/code verification remain unchanged. Separate zero-location initialization and first-Administrator bootstrap remain pending after the rollback.
+- Operational availability rejects inactive/nonexistent Locations for new work where required. Historical record access and idempotent replay retain their existing policies. Legacy v12's three Location seeds and startup ID/code verification remain unchanged. Separate zero-location initialization is reintroduced only in isolated source; first-Administrator bootstrap remains pending.
 - Nonpersistent memory mode retains the legacy `pilotLocations` catalog. Persisted modes never fall back to that list when the database catalog is empty or unavailable. Memory-mode behavior is not proof of hosted/commercial PostgreSQL behavior.
 - `users.location_ids` remains access context. `user_location_divisions` supports exact assignment eligibility. `user_management_scopes` grants role-compatible management authority. Neither silently replaces the other.
 - Tasks have canonical source request, assignee, location, optional responsible division, due date and JSON lifecycle payload. States: ASSIGNED, ACKNOWLEDGED, IN_PROGRESS, BLOCKED, RESOLVED, ADMIN_CLOSED. Manager closure of a resolved Task is metadata (`managerDecision=CLOSED`), not a new CLOSED Task status. Locks/CAS protect concurrent writes. Administrative closure is not equivalent to successful fulfillment.
@@ -43,7 +43,7 @@ Application authorization uses current user/access state and canonical entity fi
 
 ## Migration and packaging
 
-**Current restored source:** DatabaseService uses the pre-Slice-2 historical v1–v16 migration chain and legacy verification. The v17 classifier, metadata migration, seedless initializer and effective-schema capability API are absent. Do not run initialization or migrations as a recovery check.
+**Recovered shared source:** DatabaseService uses the pre-Slice-2 historical v1–v16 migration chain and legacy verification. **Isolated fix source:** v17 classification, seedless initialization and effective-schema capabilities are reconstructed. The new-object security step additionally revokes `service_role` table/function access; historical migrations, baseline and contracts are unchanged. Metadata mismatch errors now name safe invariant identifiers. See the [isolated compatibility investigation](SLICE-2-V17-COMPATIBILITY.md). No live initialization or retry is authorized by this document.
 
 ### Historical Slice 2 migration design
 
@@ -68,7 +68,7 @@ Startup can write schema metadata. Do not point a newer API at an old live datab
 
 ## Clean initialization entrypoint
 
-**Historical Slice 2 procedure only:** this entrypoint was removed by the rollback and is unavailable in current source. The commands and behavior below describe `5da1919`; do not execute them during recovery. Any reintroduction requires separate review after service recovery.
+**Historical Slice 2 procedure:** the entrypoint was removed from recovered shared source and is reintroduced only on the isolated fix branch. The commands below are not authorization to execute it live. Pristine-target limits remain unchanged; the provider ACL fix does not certify managed CLEAN provisioning.
 
 The dedicated [initializer](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/initialize-clean.ts) constructs only DatabaseService/ConfigService. It does not load AppModule or dotenv, start HTTP, attachment/Push workers, outbound delivery, provisioning or credential discovery. With the reviewed API built, invoke from the repository root:
 

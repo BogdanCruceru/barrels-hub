@@ -13,6 +13,7 @@ import { ConflictException, Injectable, OnModuleInit, Optional } from "@nestjs/c
 import { ConfigService } from "@nestjs/config";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import { initializationFailure } from "../database/database-initialization";
 
 interface UserRecord {
   active: boolean;
@@ -115,6 +116,9 @@ export class IdentityService implements OnModuleInit {
 
   async onModuleInit(): Promise<void> {
     if (!this.database?.enabled) return;
+    if (this.users.length && (await this.database.schemaState()).origin === "CLEAN_BASELINE") {
+      initializationFailure("clean_origin_demo_seeding_forbidden");
+    }
     for (const user of this.users) {
       await this.database.query(
         `INSERT INTO users
