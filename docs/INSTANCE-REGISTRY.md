@@ -1,6 +1,6 @@
 # Instance registry
 
-This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; the later Development/Test Slice 1 verification on that date is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
+This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1 and Slice 2 verification is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
 
 The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. Intended brand profile labels below describe the [approved design](BRANDING.md), not an implemented/current selector.
 
@@ -12,12 +12,12 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
 | Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` intended; implementation/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
-| Git SHA — last successful verified Web / API (2026-09-09) | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | v16; one v16 row, zero v17 rows (Product Owner verification after the Slice 2 crashes, 2026-09-10) | UNVERIFIED | UNVERIFIED | UNVERIFIED |
-| Deployment verification date | 2026-09-09, checks completed at 14:37 UTC | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Git SHA — last successful verified Web / API | Web `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` (SHA verified 2026-09-09; existing Web remains SUCCESS) / API `9735757244aa9aa32faab0f6330cac08f6401785` (Product Owner verification 2026-09-10) | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v17, LEGACY origin; one v16 row, one v17 row, 17 total ledger rows (Product Owner verification, 2026-09-10) | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Deployment verification date | 2026-09-10, Product Owner independently verified Slice 2 runtime; exact check time not supplied | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Slice 1 PASS is historical. Slice 2 attempt FAILED/CRASHED; rollback recovery independently verified by the Product Owner. Slice 2 remains NOT deployed; see incident and follow-up below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 2 IMPLEMENTED / DEVELOPMENT/TEST PASS after the first failed attempt, verified rollback and corrected deployment; see dated records below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
 
@@ -81,7 +81,28 @@ This record does not advance the deployed Web/API SHAs or certify v17 deployment
 
 The failure record above was captured before recovery verification. **Subsequent Product Owner verification, 2026-09-10:** recovery accepted; API SUCCESS; Web SUCCESS with its rollback push skipped; database v16 with one v16 row, zero v17 rows and 16 total ledger rows. Representative counts remained 9 users, 4 Locations, 45 Requests and 34 Tasks, with active TS1. No data loss was reported. Recovered shared source is `02f4e19b0fbee2f196a86907ff9ae4897c042ab7`; this statement does not substitute a source SHA for separately verified service deployment metadata.
 
-**Slice 2 remains NOT deployed/accepted.** The [isolated compatibility investigation](SLICE-2-V17-COMPATIBILITY.md) records the subsequently reproduced default-grant defect and local fix; no new promotion or live v17 execution occurred. Commercial Clean remains NOT deployed/verified.
+**Historical status before the second promotion:** Slice 2 was not yet deployed/accepted. The [compatibility investigation](SLICE-2-V17-COMPATIBILITY.md) records the subsequently reproduced Supabase `service_role` default-grant defect on the new v17 metadata objects and its fix. The successful second promotion is recorded separately below; Commercial Clean remains NOT deployed/verified.
+
+## Development/Test Slice 2 close-out
+
+**2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS.** The Product Owner independently verified the following runtime/database evidence after the corrected second promotion. This documentation close-out performed no live database, Railway or Client Production inspection; no deployment ID or exact verification time was supplied.
+
+| Check | Verified evidence |
+|---|---|
+| Shared source before close-out | After `git fetch origin`, local and origin `feature/task-deadline` both equalled `9735757244aa9aa32faab0f6330cac08f6401785`; ahead/behind 0 / 0, working tree CLEAN |
+| Corrected API deployment | **SUCCESS**, application SHA `9735757244aa9aa32faab0f6330cac08f6401785` |
+| API startup logs | PostgreSQL connected; schema v17 ready; Nest application successfully started |
+| Web for corrected Slice 2 promotion | **SKIPPED**; existing Web remains **SUCCESS**. No new Web application SHA is asserted |
+| Live schema ledger | Schema version **17**; v16 rows **1**; v17 rows **1**; total ledger rows **17** |
+| Initialization provenance | **LEGACY**; initialization receipt exists; `baseline_id`, `baseline_checksum` and `baseline_version` are all **NULL**. Development/Test did not execute the CLEAN initializer |
+| Historical v1–v16 ledger integrity | Before and after fingerprint: `465b534b4e8a99c31920ebc7d2688db9`. Historical versions/timestamps remained unchanged |
+| Provider-grant hardening | `public.schema_initialization`: owner-only privileges. `public.schema_initialization_immutable()`: owner-only EXECUTE. No `service_role` privilege remains on either object |
+| Representative business data | Before/after counts unchanged: users **9**, locations **4**, work_requests **45**, tasks **34**; TS1 remains present and active. No reported data loss. These observations do not claim a full business-data checksum comparison |
+| Retained pre-v17 recovery checkpoint | `C:\Backups\BarrelHub\Development-Test\Database\20260909-195222\`; **VERIFIED READABLE / RESTORE-TESTED**; archive SHA-256 `B1B89F5DF11780E9C6A941357E8E94651AC982F17AFCB271403F1DEB07EB79FF`. Archive and manifest retained unchanged; [full backup evidence](BACKUP-RESTORE.md#pre-v17-developmenttest-recovery-checkpoint) |
+
+The close-out documentation commit advances shared source only; it is **not** an API or Web deployed application SHA. Its documentation-only paths are expected to skip both API and Web deployment, leaving the successful API application at `9735757244aa9aa32faab0f6330cac08f6401785` active. That post-close-out skip is an expectation, not a new runtime observation.
+
+The first failed attempt and verified v16 rollback above remain historical evidence. The accepted [fixed-implementation test evidence](SLICE-2-V17-COMPATIBILITY.md#validation-and-promotion-boundary) was not rerun for this documentation-only close-out. Commercial Clean infrastructure, managed-provider CLEAN execution, first-Administrator bootstrap, clean-start Web UX and Report & Track branding remain outside this acceptance. Client Production was not accessed or certified as v17; Object Storage recovery remains separate.
 
 ## Copyable record
 
