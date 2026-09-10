@@ -89,6 +89,7 @@ export async function runFirstAdministrator(args: string[]): Promise<void> {
     const config = new ConfigService({
       DATA_STORE: process.env.DATA_STORE,
       DATABASE_URL: process.env.DATABASE_URL,
+      DATABASE_PROVIDER_PROFILE: process.env.DATABASE_PROVIDER_PROFILE,
       PGLITE_DATA_DIR: process.env.PGLITE_DATA_DIR,
       DEMO_USERS_ENABLED: process.env.DEMO_USERS_ENABLED,
     });

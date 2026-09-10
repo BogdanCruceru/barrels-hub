@@ -11,6 +11,7 @@ import {
   InitializationError, initializationFailure, type SchemaState,
 } from "./database-initialization";
 import { acquirePgliteOwnership, validateBinding, verifyTargetBinding, type CleanTargetBinding } from "./clean-target";
+import { parseProviderProfile, verifyManagedApplication, type ManagedCleanProfile } from "./managed-clean-profile";
 import type { SchemaExecutor } from "./schema-contract";
 import {
   assertBootstrapDemoDisabled, assertExistingBootstrapDirectory, BootstrapError,
@@ -1161,6 +1162,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async onModuleInit(): Promise<void> {
+    const profile = this.providerProfile();
     if (!this.enabled) {
       this.logger.warn("DATA_STORE=memory: datele se reseteaza la repornirea API-ului.");
       return;
@@ -1168,7 +1170,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
     await this.connect();
     await this.withInitializationLock(async () => {
-      const state = await classifySchema(this.schemaExecutor(), this.persistentEngine());
+      const state = await classifySchema(this.schemaExecutor(), this.persistentEngine(), profile);
       if (state.origin === "CLEAN_BASELINE") {
         this.assertCleanDemoDisabled();
         return;
@@ -1291,13 +1293,21 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
   /** The single authority for migration coverage; never fabricate historical ledger entries. */
   async schemaState(): Promise<SchemaState> {
-    return classifySchema(this.schemaExecutor(), this.persistentEngine());
+    return classifySchema(this.schemaExecutor(), this.persistentEngine(), this.providerProfile());
   }
 
   async hasSchemaCapability(version: number): Promise<boolean> {
     if (!Number.isInteger(version) || version < 1 || version > CURRENT_SCHEMA_VERSION) return false;
     try { return (await this.schemaState()).version >= version; }
     catch (error) { if (error instanceof InitializationError) return false; throw error; }
+  }
+
+  private providerProfile(binding?: CleanTargetBinding): ManagedCleanProfile | undefined {
+    const profile = parseProviderProfile(this.config.get<unknown>("DATABASE_PROVIDER_PROFILE"));
+    if (profile && this.storage !== "postgres") initializationFailure("managed_profile_invalid");
+    if (binding && (binding.engine === "postgres" ? binding.providerProfile : undefined) !== profile)
+      initializationFailure("managed_profile_binding_mismatch");
+    return profile;
   }
 
   private assertCleanDemoDisabled(): void {
@@ -1310,6 +1320,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
 
   async initializeClean(binding: CleanTargetBinding): Promise<{ status: "INITIALIZED" | "ALREADY_INITIALIZED" }> {
     validateBinding(binding, this.config.get<unknown>("DATA_STORE"));
+    const profile = this.providerProfile(binding);
     this.assertCleanDemoDisabled();
     if (binding.engine === "pglite" && resolve(this.config.get<string>("PGLITE_DATA_DIR", "")) !== binding.directory) {
       initializationFailure("clean_target_identity_mismatch");
@@ -1322,20 +1333,24 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await verifyTargetBinding(db, binding, this.pgliteDirectory);
         await this.initializationPhase("after-binding");
         const objects = await db.query<{ present: boolean }>(
-          "SELECT to_regclass('public.schema_initialization') IS NOT NULL AS present");
+          "SELECT pg_catalog.to_regclass('public.schema_initialization') IS NOT NULL AS present");
         if (objects.rows[0]?.present) {
-          const state = await classifySchema(db, this.persistentEngine());
+          const state = await classifySchema(db, this.persistentEngine(), profile);
           if (state.origin !== "CLEAN_BASELINE" || state.receipt?.initialization_id !== binding.initializationId.toLowerCase()) {
             initializationFailure("clean_initialization_identity_conflict");
           }
           await assertZeroOperationalRows(db);
           return { status: "ALREADY_INITIALIZED" as const };
         }
-        await assertFreshTarget(db);
+        await assertFreshTarget(db, profile);
+        // The frozen DDL/security SQL stays byte-identical. Public is proven empty here;
+        // exclude provider helper overloads from its transaction-local execution context.
+        if (profile) await db.exec("SET LOCAL search_path = pg_catalog, public");
         await this.initializationPhase("before-baseline");
         await createCleanBaseline(db, this.persistentEngine());
         await this.initializationPhase("after-baseline");
-        await applyV17(db, this.persistentEngine(), "CLEAN_BASELINE", binding.initializationId);
+        if (profile) await verifyManagedApplication(db);
+        await applyV17(db, this.persistentEngine(), "CLEAN_BASELINE", binding.initializationId, profile);
         await this.initializationPhase("after-v17");
         await assertZeroOperationalRows(db);
         await this.initializationPhase("before-commit");
@@ -1376,6 +1391,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     work: (transaction: DatabaseTransaction & SchemaExecutor) => Promise<Result>,
   ): Promise<Result> {
     const binding = validateBootstrapBinding(target, this.config.get<unknown>("DATA_STORE"));
+    const profile = this.providerProfile(binding);
     assertBootstrapDemoDisabled(this.config.get<unknown>("DEMO_USERS_ENABLED"));
     assertExistingBootstrapDirectory(binding, this.config.get<unknown>("PGLITE_DATA_DIR"));
     // Also serializes initial connection acquisition on a shared PGlite handle.
@@ -1394,7 +1410,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         if (this.pool) {
           await db.exec("SET LOCAL lock_timeout = '10s'");
           // Dedicated transaction lock; independent of the Slice 2 session coordinator.
-          await db.exec("SELECT pg_advisory_xact_lock(103, 1701)");
+          await db.exec("SELECT pg_catalog.pg_advisory_xact_lock(103, 1701)");
           // Ordinary INSERT/UPDATE/DELETE must also wait, including on empty tables.
           const tables = [...APPLICATION_TABLES, "schema_initialization"].sort();
           await db.exec(`LOCK TABLE ${tables.map(table => `public.${table}`).join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
@@ -1404,7 +1420,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         let before: SchemaState;
         try {
           await verifyTargetBinding(db, binding, this.pgliteDirectory);
-          before = await classifySchema(db, binding.engine);
+          before = await classifySchema(db, binding.engine, profile);
           if (before.origin !== "CLEAN_BASELINE" || before.version !== 17 ||
               before.receipt?.initialization_id !== binding.initializationId.toLowerCase()) {
             throw new Error();
@@ -1414,7 +1430,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         const ledger = (await db.query("SELECT * FROM public.schema_migrations ORDER BY version")).rows;
         const result = await work(db);
         await this.bootstrapPhase("before-postconditions");
-        const after = await classifySchema(db, binding.engine);
+        const after = await classifySchema(db, binding.engine, profile);
         const afterLedger = (await db.query("SELECT * FROM public.schema_migrations ORDER BY version")).rows;
         if (JSON.stringify(after) !== JSON.stringify(before) || JSON.stringify(ledger) !== JSON.stringify(afterLedger)) {
           throw new BootstrapError("first_admin_postcondition_failed");

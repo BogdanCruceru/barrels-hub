@@ -99,6 +99,12 @@ The API emits filenames for its own profile; Web preserves safe matching-profile
 
 The explicit `report-track` Web production build and API filename behavior passed locally. Hosted Report & Track is **NOT yet deployed**; its visual acceptance, including mobile/browser and installed-PWA checks, belongs to the later isolated Commercial infrastructure/provisioning stage. This is not a Slice 5 Development/Test failure: this promotion intentionally proved legacy/default compatibility. No Client Production access or upgrade is claimed; no live system was accessed during this documentation close-out.
 
+## Slice 6A.2: candidate managed CLEAN compatibility
+
+**2026-09-10 — LOCAL IMPLEMENTATION / NOT PROMOTED / CANDIDATE MANAGED PROFILE.** From shared source `e60607fb57958e12820be764a8e506b306e975d4`, isolated `feature/managed-supabase-clean` adds the explicit `supabase-clean-v1` policy and dedicated PostgreSQL LOGIN model for initialization, bootstrap and runtime. Non-secret `DATABASE_PROVIDER_PROFILE` and binding `providerProfile` must explicitly agree; neither selects a database, customer, brand, Storage, authorization or tenant. No auto-detection, provider mutation, new numbered migration, receipt column or frozen-baseline change is introduced; absent-selector LEGACY behavior is preserved.
+
+The former standalone-only provider-footprint limitation now has a disposable-tested candidate managed path. This does **not** certify a real new Supabase project. **Slice 6A.4B corrects F2 effective-access verification locally and preserves the Slice 6A.4A F1 correction; second security diff review is required.** Canonical object privileges, unknown LOGIN/NOLOGIN roles, transitive memberships and startup drift are checked alongside explicit ACLs. The trusted provider administrator list remains unchanged; the Product Owner approved narrow handling of exact built-in engine capabilities. Provider roles/defaults are refused when unsafe, never automatically repaired. The [managed CLEAN guide](MANAGED-SUPABASE-CLEAN.md) defines the policy, passing disposable gates and mandatory real-project read-only gate before any CLEAN write. No Commercial infrastructure, live SQL, real Administrator, commit, push or deployment is established by this local work. Commercial Clean remains incomplete pending security review, separately authorized provisioning and acceptance; the candidate is **NOT REAL SUPABASE CERTIFIED**.
+
 ## Verified source observation and historical differences
 
 Repository inspection on **2026-09-09**, after fetching origin, verified the Development/Test source `origin/feature/task-deadline` at **`f9d77c13d20234c61d93fb89b4f45bc32ab4c924`**. This is the original documentation source observation, not an evergreen latest SHA or a live deployed SHA. No live infrastructure was inspected during that original documentation task; later verified Development/Test source and deployment evidence is recorded separately in the [instance registry](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out). Other instances remain UNVERIFIED.
@@ -144,6 +150,7 @@ When any of these documents changes materially and the change is committed or pr
 |---|---|
 | Approved isolation and instance strategy | [Instance and branding architecture](INSTANCE-AND-BRANDING-ARCHITECTURE.md) |
 | Commercial baseline and onboarding | [Report & Track Commercial Clean](REPORT-TRACK-COMMERCIAL-CLEAN.md) |
+| Candidate managed PostgreSQL role/profile and future fingerprint gate | [Managed Supabase CLEAN](MANAGED-SUPABASE-CLEAN.md) |
 | Product profiles and approved visual integration | [Branding](BRANDING.md) |
 | Deployment evidence and unknowns | [Instance registry](INSTANCE-REGISTRY.md) |
 | Environment terminology | [Environments](ENVIRONMENTS.md) |

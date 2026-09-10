@@ -2,13 +2,14 @@ import { createHash, randomUUID } from "node:crypto";
 import baseline from "./clean-baseline-v16.json";
 import metadataContracts from "./initialization-v17.contracts.json";
 import { readSchemaContract, type SchemaExecutor } from "./schema-contract";
+import { verifyManagedApplication, verifyManagedDefaults, verifyManagedFootprint, type ManagedCleanProfile } from "./managed-clean-profile";
 
 export const CURRENT_SCHEMA_VERSION = 17;
 export const CLEAN_BASELINE_ID = "report-track-clean-v16-v1";
 export const CLEAN_BASELINE_CHECKSUM =
   "60650e7aa4a8ed09711bdf16cad960cd6b622f2b15a783f3d7235fcdf7ba522c";
-export const INITIALIZATION_LOCK = "SELECT pg_advisory_lock(103, 1700)";
-export const INITIALIZATION_UNLOCK = "SELECT pg_advisory_unlock(103, 1700)";
+export const INITIALIZATION_LOCK = "SELECT pg_catalog.pg_advisory_lock(103, 1700)";
+export const INITIALIZATION_UNLOCK = "SELECT pg_catalog.pg_advisory_unlock(103, 1700)";
 export const APPLICATION_TABLES = Object.freeze([
   "attachments",
   "audit_events",
@@ -114,20 +115,24 @@ export const POSTGRES_SCHEMA_V17_SECURITY_SQL = `
 
 export async function publicObjects(db: SchemaExecutor): Promise<{ name: string; kind: string }[]> {
   return (
-    await db.query<{ name: string; kind: string }>(`SELECT c.relname AS name,c.relkind::text AS kind
-    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    await db.query<{ name: string; kind: string }>(`SELECT c.relname AS name,c.relkind::pg_catalog.text AS kind
+    FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
     WHERE n.nspname='public' ORDER BY c.relname`)
   ).rows;
 }
 
 /** A dedicated pristine database is supported; unknown platform schemas are never silently adopted. */
-export async function assertFreshTarget(db: SchemaExecutor): Promise<void> {
+export async function assertFreshTarget(db: SchemaExecutor, profile?: ManagedCleanProfile): Promise<void> {
+  if (profile) {
+    await verifyManagedFootprint(db);
+    await verifyManagedDefaults(db, true);
+  }
   const objects = await publicObjects(db);
   const extra = await db.query<{ count: number }>(`SELECT (
-    (SELECT count(*) FROM pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname NOT LIKE 'pg_%') +
-    (SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public') +
-    (SELECT count(*) FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public')
-  )::int AS count`);
+    ${profile ? '0' : `(SELECT pg_catalog.count(*) FROM pg_catalog.pg_namespace WHERE nspname NOT IN ('public','information_schema') AND nspname NOT LIKE 'pg_%')`} +
+    (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public') +
+    (SELECT pg_catalog.count(*) FROM pg_catalog.pg_type t JOIN pg_catalog.pg_namespace n ON n.oid=t.typnamespace WHERE n.nspname='public')
+  )::pg_catalog.int4 AS count`);
   if (objects.length || extra.rows[0]?.count !== 0)
     initializationFailure("clean_target_not_pristine");
 }
@@ -138,8 +143,8 @@ async function ledger(db: SchemaExecutor): Promise<number[]> {
     type: string;
     nullable: boolean;
   }>(`SELECT a.attname AS name,
-    format_type(a.atttypid,a.atttypmod) AS type,NOT a.attnotnull AS nullable
-    FROM pg_attribute a WHERE a.attrelid='public.schema_migrations'::regclass AND a.attnum>0 AND NOT a.attisdropped
+    pg_catalog.format_type(a.atttypid,a.atttypmod) AS type,NOT a.attnotnull AS nullable
+    FROM pg_catalog.pg_attribute a WHERE a.attrelid='public.schema_migrations'::pg_catalog.regclass AND a.attnum>0 AND NOT a.attisdropped
     ORDER BY a.attnum`);
   if (
     JSON.stringify(shape.rows) !==
@@ -170,11 +175,11 @@ async function ledger(db: SchemaExecutor): Promise<number[]> {
 export async function readMetadataContract(db: SchemaExecutor) {
   const schema = await readSchemaContract(db, ["schema_initialization"]);
   const functions = (
-    await db.query(`SELECT p.proname,p.prosecdef,p.provolatile,p.proconfig::text,
-    p.prosrc,p.prorettype::regtype::text AS returns,p.pronargs,
-    EXISTS (SELECT 1 FROM aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) a
+    await db.query(`SELECT p.proname,p.prosecdef,p.provolatile,p.proconfig::pg_catalog.text,
+    p.prosrc,p.prorettype::pg_catalog.regtype::pg_catalog.text AS returns,p.pronargs,
+    EXISTS (SELECT 1 FROM pg_catalog.aclexplode(COALESCE(p.proacl,pg_catalog.acldefault('f',p.proowner))) a
       WHERE a.grantee<>p.proowner) AS nonowner_privileges
-    FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+    FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname='public' AND p.proname='schema_initialization_immutable' ORDER BY p.oid`)
   ).rows;
   return { schema, functions };
@@ -207,10 +212,12 @@ export async function verifyMetadataSchema(
 export async function verifyCleanSchema(
   db: SchemaExecutor,
   engine: PersistentEngine,
+  profile?: ManagedCleanProfile,
 ): Promise<void> {
   verifyBaselineArtifact();
+  if (profile) await verifyManagedApplication(db);
   if (
-    JSON.stringify(await readSchemaContract(db, APPLICATION_TABLES)) !==
+    JSON.stringify(await readSchemaContract(db, APPLICATION_TABLES, !!profile)) !==
     JSON.stringify(cleanBaselineContract(engine))
   ) {
     initializationFailure("clean_baseline_schema_mismatch");
@@ -226,21 +233,27 @@ export async function verifyCleanSchema(
   if (objects.some((o) => !["i", "I"].includes(o.kind) && !expectedNames.has(o.name))) {
     initializationFailure("clean_baseline_unexpected_object");
   }
-  const routines = await db.query<{ count: number }>(`SELECT count(*)::int AS count FROM pg_proc p
-    JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'`);
+  const routines = await db.query<{ count: number }>(`SELECT pg_catalog.count(*)::pg_catalog.int4 AS count FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'`);
   if (routines.rows[0]?.count !== 1) initializationFailure("clean_baseline_unexpected_routine");
 }
 
 export async function classifySchema(
   db: SchemaExecutor,
   engine: PersistentEngine,
+  profile?: ManagedCleanProfile,
 ): Promise<SchemaState> {
+  if (profile) {
+    if (engine !== "postgres") initializationFailure("managed_profile_invalid");
+    await verifyManagedFootprint(db);
+  }
   const objects = await publicObjects(db);
   const receiptObject = objects.find((o) => o.name === "schema_initialization");
   const ledgerObject = objects.find((o) => o.name === "schema_migrations");
   if (receiptObject) {
     if (receiptObject.kind !== "r" || ledgerObject?.kind !== "r")
       initializationFailure("initialization_metadata_invalid");
+    if (profile) await verifyManagedApplication(db);
     await verifyMetadataSchema(db, engine);
     const receipts = (
       await db.query<InitializationReceipt>("SELECT * FROM public.schema_initialization")
@@ -250,6 +263,7 @@ export async function classifySchema(
     const receipt = receipts[0];
     const versions = await ledger(db);
     if (receipt.origin === "LEGACY") {
+      if (profile) initializationFailure("managed_clean_receipt_required");
       if (
         receipt.baseline_id !== null ||
         receipt.baseline_checksum !== null ||
@@ -266,10 +280,16 @@ export async function classifySchema(
         JSON.stringify(versions) !== "[17]"
       )
         initializationFailure("initialization_clean_history_invalid");
-      await verifyCleanSchema(db, engine);
+      if (!profile) {
+        const extra = await db.query(`SELECT 1 FROM pg_catalog.pg_namespace
+          WHERE nspname NOT IN ('public','information_schema') AND nspname NOT LIKE 'pg_%'`);
+        if (extra.rows.length) initializationFailure("clean_provider_profile_required_or_unexpected_schema");
+      }
+      await verifyCleanSchema(db, engine, profile);
     } else initializationFailure("initialization_origin_unknown");
     return { origin: receipt.origin, version: 17, receipt };
   }
+  if (profile) initializationFailure("managed_clean_receipt_required");
   if (!ledgerObject) {
     // Includes orphaned metadata routines/types; never infer freshness from an absent ledger alone.
     await assertFreshTarget(db);
@@ -280,8 +300,8 @@ export async function classifySchema(
   if (!versions.length || versions.length > 16 || versions.some((v, i) => v !== i + 1)) {
     initializationFailure("initialization_unmarked_history_invalid");
   }
-  const orphanMetadata = await db.query<{ exists: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_proc p
-    JOIN pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname='schema_initialization_immutable') AS exists`);
+  const orphanMetadata = await db.query<{ exists: boolean }>(`SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_proc p
+    JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public' AND p.proname='schema_initialization_immutable') AS exists`);
   if (orphanMetadata.rows[0]?.exists) initializationFailure("initialization_metadata_missing");
   return { origin: "LEGACY", version: versions.length };
 }
@@ -291,9 +311,10 @@ export async function applyV17(
   engine: PersistentEngine,
   origin: InitializationOrigin,
   initializationId: string = randomUUID(),
+  profile?: ManagedCleanProfile,
 ): Promise<void> {
   if ((await publicObjects(db)).some((o) => o.name === "schema_initialization")) {
-    const state = await classifySchema(db, engine);
+    const state = await classifySchema(db, engine, profile);
     if (state.origin !== origin) initializationFailure("initialization_origin_conflict");
     return;
   }
@@ -319,7 +340,7 @@ export async function applyV17(
     ],
   );
   await db.exec("INSERT INTO public.schema_migrations(version) VALUES (17)");
-  await classifySchema(db, engine);
+  await classifySchema(db, engine, profile);
 }
 
 export async function createCleanBaseline(
@@ -334,7 +355,7 @@ export async function createCleanBaseline(
 export async function assertZeroOperationalRows(db: SchemaExecutor): Promise<void> {
   for (const table of APPLICATION_TABLES.filter((t) => t !== "schema_migrations")) {
     const result = await db.query<{ count: number }>(
-      `SELECT count(*)::int AS count FROM public.${table}`,
+      `SELECT pg_catalog.count(*)::pg_catalog.int4 AS count FROM public.${table}`,
     );
     if (result.rows[0]?.count !== 0) initializationFailure("clean_initialization_nonzero_rows");
   }

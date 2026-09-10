@@ -8,7 +8,7 @@ Baseline evidence: [current state](PROJECT-CURRENT-STATE.md). A green run with s
 
 Use a separate PowerShell process with no live API/DB/provider credentials. Never use `DATABASE_URL` or compose's persistent developer DB as a test target. [PostgresTestHarness](../apps/api/test/postgres-test-harness.ts) requires test-named roots; cluster role bootstrap also requires the explicit marker. Its generated child DB cleanup is not permission to reuse a live cluster.
 
-Each full API run needs **two new containers**: a shared test root and a separate fresh role-bootstrap cluster. The [cross-root regression](../apps/api/test/postgres-test-harness.spec.ts) deliberately races role creation across distinct DB roots in one cluster. It cannot be faithfully reproduced by pointing the role variable at the shared migration cluster or reusing a previous role-bootstrap cluster.
+Each full API run needs **three new containers**: a shared test root, a separate fresh role-bootstrap cluster, and a separate managed-policy fixture cluster. The [cross-root regression](../apps/api/test/postgres-test-harness.spec.ts) deliberately races role creation across distinct DB roots in one cluster. It cannot be faithfully reproduced by pointing the role variable at the shared migration cluster or reusing a previous role-bootstrap cluster. The [managed candidate tests](../apps/api/src/database/managed-clean-profile.spec.ts) need their own PostgreSQL 17 superuser fixture root to create synthetic provider/app roles and test elevated-attribute rejection without altering the shared test roles. Application operations use the generated unprivileged LOGIN role. All three clusters require the disposable marker; none may be live.
 
 Provision once per full run (and anew for Run 2). This creates only disposable local resources, publishes trust-authenticated PostgreSQL on loopback, and has no password to store. Never apply trust authentication to live/remote services.
 
@@ -27,9 +27,11 @@ $gateMain = docker --host $dockerEndpoint run -d --name "bh-gate-main-$gateRun" 
 if ($LASTEXITCODE -ne 0 -or $gateMain -notmatch '^[a-f0-9]{64}$') { throw 'Main container creation failed' }
 $gateRoles = docker --host $dockerEndpoint run -d --name "bh-gate-roles-$gateRun" --label "barrels.test-gate=$gateRun" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=bh103_roles_test -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine postgres -c bh103.disposable_cluster=on
 if ($LASTEXITCODE -ne 0 -or $gateRoles -notmatch '^[a-f0-9]{64}$') { throw 'Role container creation failed; clean owned main container below' }
+$gateManaged = docker --host $dockerEndpoint run -d --name "bh-gate-managed-$gateRun" --label "barrels.test-gate=$gateRun" -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=bh103_managed_test -p 127.0.0.1::5432 --tmpfs /var/lib/postgresql/data postgres:17-alpine postgres -c bh103.disposable_cluster=on
+if ($LASTEXITCODE -ne 0 -or $gateManaged -notmatch '^[a-f0-9]{64}$') { throw 'Managed fixture creation failed; clean owned containers below' }
 ```
 
-Before setting URLs, check both containers. Use explicit TCP loopback, not the image's temporary initialization Unix socket. `pg_isready` is only server readiness; `SELECT 1` must also succeed with the exact DB/user. If still starting, repeat these readiness commands only within a 30-second budget; do not start tests until both succeed. Authentication, missing DB, Docker execution or SQL errors are not permission for generic retries. If startup fails, stop and clean owned resources. The restore helper implements its own bounded version of this gate.
+Before setting URLs, check all three containers. Use explicit TCP loopback, not the image's temporary initialization Unix socket. `pg_isready` is only server readiness; `SELECT 1` must also succeed with the exact DB/user. If still starting, repeat these readiness commands only within a 30-second budget; do not start tests until all succeed. Authentication, missing DB, Docker execution or SQL errors are not permission for generic retries. If startup fails, stop and clean owned resources. The restore helper implements its own bounded version of this gate.
 
 ```powershell
 docker --host $dockerEndpoint exec $gateMain pg_isready -h 127.0.0.1 -p 5432 -U postgres -d bh103_gate_test -t 1
@@ -40,15 +42,22 @@ docker --host $dockerEndpoint exec $gateRoles pg_isready -h 127.0.0.1 -p 5432 -U
 if ($LASTEXITCODE -ne 0) { throw 'Role cluster not ready' }
 docker --host $dockerEndpoint exec $gateRoles psql -X --no-password -h 127.0.0.1 -p 5432 -U postgres -d bh103_roles_test -v ON_ERROR_STOP=1 -Atc 'SELECT 1'
 if ($LASTEXITCODE -ne 0) { throw 'Role database connection failed' }
-foreach ($gateId in @($gateMain,$gateRoles)) {
+docker --host $dockerEndpoint exec $gateManaged pg_isready -h 127.0.0.1 -p 5432 -U postgres -d bh103_managed_test -t 1
+if ($LASTEXITCODE -ne 0) { throw 'Managed fixture not ready' }
+docker --host $dockerEndpoint exec $gateManaged psql -X --no-password -h 127.0.0.1 -p 5432 -U postgres -d bh103_managed_test -v ON_ERROR_STOP=1 -Atc 'SELECT 1'
+if ($LASTEXITCODE -ne 0) { throw 'Managed fixture connection failed' }
+foreach ($gateId in @($gateMain,$gateRoles,$gateManaged)) {
   $gateInfo = (docker --host $dockerEndpoint inspect $gateId | ConvertFrom-Json)[0]
   if ($LASTEXITCODE -ne 0 -or $gateInfo.Config.Labels.'barrels.test-gate' -ne $gateRun) { throw 'Ownership mismatch' }
   $gateBinding = $gateInfo.NetworkSettings.Ports.'5432/tcp'[0]
   if ($gateBinding.HostIp -ne '127.0.0.1' -or $gateBinding.HostPort -notmatch '^\d+$') { throw 'Not a local isolated binding' }
-  if ($gateId -eq $gateMain) { $mainPort = $gateBinding.HostPort } else { $rolesPort = $gateBinding.HostPort }
+  if ($gateId -eq $gateMain) { $mainPort = $gateBinding.HostPort }
+  elseif ($gateId -eq $gateRoles) { $rolesPort = $gateBinding.HostPort }
+  else { $managedPort = $gateBinding.HostPort }
 }
 $mainRoot = "postgresql://postgres@127.0.0.1:${mainPort}/bh103_gate_test"
 $roleRoot = "postgresql://postgres@127.0.0.1:${rolesPort}/bh103_roles_test"
+$managedRoot = "postgresql://postgres@127.0.0.1:${managedPort}/bh103_managed_test"
 $gateVariables = @(
   'BH103_POSTGRES_URL','BH103_V9_POSTGRES_URL','BH103_CLEAN_START_POSTGRES_URL',
   'BH103_V12_POSTGRES_URL','BH103_V13_POSTGRES_URL','BH103_V14_POSTGRES_URL',
@@ -58,6 +67,7 @@ $gateVariables = @(
 )
 foreach ($gateName in $gateVariables) { [Environment]::SetEnvironmentVariable($gateName,$mainRoot,'Process') }
 $env:BH103_ROLE_BOOTSTRAP_POSTGRES_URL = $roleRoot
+$env:BH103_MANAGED_CLEAN_POSTGRES_URL = $managedRoot
 Remove-Item Env:BH103_V11_ALLOW_REMOTE_POSTGRES_TEST -ErrorAction SilentlyContinue
 ```
 
@@ -70,12 +80,12 @@ pnpm --filter @barrels/api test --maxWorkers=2
 if ($LASTEXITCODE -ne 0) { throw 'API gate failed; preserve failure and clean disposable resources' }
 ```
 
-Run 1 → record results → cleanup below → provision **new main and role containers/ports** → run the same command for Run 2 → record results → cleanup again. Do not run the role-bootstrap focused test first and then reuse that cluster for a full run. Earlier technical-gate evidence recorded 2122 passed / 0 failed / 2 external-fixture skips; that is historical, not a required current test count. Explain additions rather than matching a stale number by skipping tests.
+Run 1 → record results → cleanup below → provision **new main, role and managed containers/ports** → run the same command for Run 2 → record results → cleanup again. Do not run the role-bootstrap focused test first and then reuse that cluster for a full run. Missing managed URL skips its PostgreSQL cases and invalidates the full gate. Earlier technical-gate evidence recorded 2122 passed / 0 failed / 2 external-fixture skips; that is historical, not a required current test count. Explain additions rather than matching a stale number by skipping tests.
 
 Always clean after success **or failure**, while the owning `$gateRun` and returned IDs are retained. If interrupted, inspect the exact run label and names first; never use global Docker prune.
 
 ```powershell
-foreach ($gateId in @($gateMain,$gateRoles)) {
+foreach ($gateId in @($gateMain,$gateRoles,$gateManaged)) {
   if (-not $gateId) { continue }
   if ($gateId -notmatch '^[a-f0-9]{64}$') { throw 'Invalid owned container ID; inspect manually' }
   $gateInfo = (docker --host $dockerEndpoint inspect $gateId | ConvertFrom-Json)[0]
@@ -87,6 +97,7 @@ foreach ($gateId in @($gateMain,$gateRoles)) {
 }
 foreach ($gateName in $gateVariables) { [Environment]::SetEnvironmentVariable($gateName,$null,'Process') }
 Remove-Item Env:BH103_ROLE_BOOTSTRAP_POSTGRES_URL -ErrorAction SilentlyContinue
+Remove-Item Env:BH103_MANAGED_CLEAN_POSTGRES_URL -ErrorAction SilentlyContinue
 ```
 
 ## Focused API checks
@@ -264,6 +275,88 @@ During local validation, build selectors were supplied only to isolated child pr
 ## Two unchanged HEIC skips
 
 [Sharp adapter tests](../apps/api/src/attachments/sharp-image-processor.adapter.spec.ts) conditionally skip two external-fixture cases unless **both** `BH103_HEIC_SAMPLE_PATH` and `BH103_IPHONE_HEIC_PATH` exist. One decodes/normalizes the expected 1440×960 sample; the other reads the expected 5712×4284 iPhone fixture and rejects it above 20 MP. They need the matching approved fixtures and HEIC-capable Sharp/libvips, not arbitrary private photos. Do not download personal media or fabricate fixture success. These two known skips are not failures; extra DB/security skips invalidate the full gate.
+
+## Slice 6A.2 managed CLEAN candidate gate
+
+**2026-09-10 — LOCAL PASS / UNCOMMITTED / NOT PROMOTED.** Source `e60607fb57958e12820be764a8e506b306e975d4`, branch `feature/managed-supabase-clean`. The [candidate guide](MANAGED-SUPABASE-CLEAN.md) records the policy and mandatory future real-new-Supabase read-only gate. No real Supabase certification or live SQL was performed.
+
+These original test results predate the security findings and do not establish complete effective-access isolation. The historical F1-only checkpoint is preserved below; the [F2 correction gate](#slice-6a4b-f2-effective-privilege-correction) records the subsequent current local evidence.
+
+Node 22.23.2, pnpm 11.16.0, TypeScript 6.0.3, Vitest 4.1.10 and existing installed dependencies. Each final full run used three new owned, labeled local Docker containers with loopback-only random ports, tmpfs data, credential-free synthetic URLs and `bh103.disposable_cluster=on`. PostgreSQL 17.11 came from existing image `sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73`; no image pull or cloud action occurred. All owned containers were removed after each run. The managed fixture has no real provider/customer data and is not a pristine Supabase fingerprint.
+
+| Final check | Result |
+|---|---|
+| Focused initialization/schema-contract, bootstrap, database/startup, transactions and managed group | PASS: 7 files / 330 tests / 0 skipped; 108.24 seconds |
+| New managed profile suite, included above and in both full runs | PASS: 70 cases, including exact selector/binding behavior, A–AO coverage through this suite plus existing standalone/PGlite regressions |
+| API typecheck | PASS, exit 0 |
+| API build | PASS, exit 0 |
+| Final full API run 1 | PASS: 103 files / 2,715 passed / 2 unchanged HEIC skips; 350.80 seconds, exit 0 |
+| Final full API run 2 | PASS: 103 files / 2,715 passed / 2 unchanged HEIC skips; 329.78 seconds, exit 0 |
+| Web production / contracts / dependencies / numbered migrations / frozen baseline | UNCHANGED; no full Web run |
+
+Commands, with the isolated environment setup above and explicit exit checks:
+
+```powershell
+pnpm --filter @barrels/api test src/database/managed-clean-profile.spec.ts src/database/database-initialization.spec.ts src/auth/first-administrator.spec.ts src/auth/first-administrator.integration.spec.ts src/database/database.service.spec.ts src/database/database-clean-start.spec.ts src/database/database-transactions.spec.ts --maxWorkers=2
+pnpm --filter @barrels/api typecheck
+pnpm --filter @barrels/api build
+pnpm --filter @barrels/api test --maxWorkers=2
+# After cleanup, create three NEW owned containers and repeat the full API command.
+```
+
+The new tests prove dedicated-role initialization, owner-only effective ACLs/defaults, exact repeat and uncertain acknowledgement behavior, managed startup, malformed/missing/mismatched profile refusal, role attributes and both directions of PostgreSQL 17 membership options, unexpected schemas/owners/public objects, extension/event-trigger/provider-boundary drift, and normal LEGACY startup without ACL/default rewrites. Provider schema/object/default/membership snapshots remain equal after success and injected failure; failure after baseline/v17/before commit removes app objects/default changes. Managed bootstrap creates one Executive and audit with zero access/relationships; injected failure rolls back both. Tests also cover owner-only NULL/explicit sequence ACL equivalence, missing owner privileges, global-versus-schema defaults and public shadow functions before catalog-policy validation.
+
+Intermediate findings were corrected before these final gates: a test dynamic import needed the repository's static-import style; the PostgreSQL `name[]` search-path result required a text projection rather than a JavaScript-array assumption. The latter caused 52 new-case failures in the initial focused run while all six existing suites passed. A preliminary full run passed 2,714 tests plus the two HEIC skips; final SQL review then qualified pre-policy catalog lookups and added the shadow-function regression. The final focused/typecheck/build and **both** full runs above include that correction. These are explained intermediate results, not hidden retries or claims that the earlier output was final.
+
+Review before commit must inspect every selector use, target binding, owner/ACL/default scope, provider boundary, rollback and documentation. No profile selects a database/customer/Storage/brand/authorization/tenant. No live credentials, provider mutation, backup archive access, commit, push or deployment occurred. Real project fingerprint, role provisioning, backup/restore and hosted acceptance remain separately authorized gates.
+
+## Slice 6A.4A F1 defensive correction
+
+**Historical checkpoint, 2026-09-10 — F1 FIXED LOCALLY / F2 STILL BLOCKED / UNCOMMITTED at that point.** Same source and branch as above. Production verification queries explicitly qualify security helpers, catalog references and relevant catalog types. Managed initialization restricts the transaction-local execution context after proving public freshness, preserving frozen baseline/v17 SQL. Provider role policy and application authorization were unchanged in this F1-only correction; no F2 correction was included at that checkpoint.
+
+All checks used disposable local PostgreSQL 17.11 with owned, labeled, loopback-only tmpfs containers. Containers were removed after each run. No cloud resources, live SQL, push or deployment occurred.
+
+| Check | Result |
+|---|---|
+| Preserved pre-fix F1/F2 regressions | Both failed before production correction, confirming the review findings |
+| Final F1-only selection | PASS: 10 tests; 71 other cases filtered out; 4.36 seconds, exit 0 |
+| Complete managed-profile suite within relevant run | 80 passed; only the unchanged F2 regression failed; no cases skipped |
+| Managed-profile, database initialization and database/startup files together | 181 passed / 1 failed / 0 skipped across 3 files; 157.08 seconds, exit 1 solely for F2 |
+| PostgreSQL/PGlite initialization, LEGACY and standalone CLEAN coverage | PASS within the relevant run |
+| API typecheck against final test assertions | PASS, exit 0 |
+| Full API / full Web / API build | Not run for this scoped F1 correction |
+| Frozen baseline / numbered migrations / Web / contracts / dependencies | No source changes |
+
+F1 coverage includes public and permitted provider-namespace lookalikes with `pg_catalog` first, canonical database/schema privilege decisions, creator-default and catalog helpers, unchanged provider snapshots, managed initialization, normal restart and exact repeat. Two initial schema-USAGE assertions were corrected to recognize the initializer's earlier canonical permission denial; the tests also directly verify the role check. No security check was weakened. The existing F2 test remains ordinary and active, with its rejection assertion unchanged; it was neither removed nor marked as an expected failure.
+
+This is historical defensive local regression evidence only. F2 still required its separate authorized correction at that checkpoint; the subsequent gate below records that work. The candidate remains **NOT REAL SUPABASE CERTIFIED**, with commit authorization and real managed initialization still separate gates.
+
+## Slice 6A.4B F2 effective privilege correction
+
+**2026-09-10 — F1/F2 CORRECTED LOCALLY / UNCOMMITTED / NOT PROMOTED.** Same approved source and branch as the historical checkpoints above. F2 adds pre-DDL transitive role checks and canonical effective object/namespace privilege verification. The Product Owner approved narrow accounting for exact built-in capability roles; the trusted provider administrator list was not expanded. See the [current managed policy](MANAGED-SUPABASE-CLEAN.md#effective-privileges-and-role-topology).
+
+| Final check | Result |
+|---|---|
+| Targeted F2 | PASS: 51 tests, 81 other cases filtered; 32.07 seconds, exit 0 |
+| Targeted F1 after F2 | PASS: 11 tests, 121 other cases filtered; 5.81 seconds, exit 0 |
+| Complete managed-profile suite | PASS: 132 tests, no skips; 70.89 seconds, exit 0 |
+| Initialization/schema contracts, startup, First Administrator, transactions and managed regression group | PASS: 7 files / 392 tests / no skips; 173.01 seconds, exit 0 |
+| API typecheck / build | Both PASS, exit 0 |
+| Full API run 1 | PASS: 103 files / 2,777 passed / 2 unchanged HEIC skips; 536.83 seconds, exit 0 |
+| Full API run 2 | PASS: 103 files / 2,777 passed / 2 unchanged HEIC skips; 489.06 seconds, exit 0 |
+| Frozen baseline / receipt contract / numbered migrations | Byte-identical checkout artifacts; 48 numbered SQL/security definitions and migration methods unchanged |
+| Web / shared contracts / dependencies | No source changes; no Web suite run |
+| Static review | PASS: diff/whitespace, conflicts, secrets, 210 relative links, expected 19-file scope, canonical helpers and SQL parameterization |
+
+Each database gate used fresh owned, labeled, loopback-only disposable PostgreSQL 17.11 containers with synthetic data. Both full runs used three containers each; all were removed after completion. All PostgreSQL security/database groups ran; the only full-suite skips were the two previously documented external HEIC fixture cases. No live database, cloud resource, real-provider configuration, backup artifact, commit, staging, push or deployment action occurred.
+
+F2 coverage includes direct/transitive predefined-role rejection before DDL; PG17 INHERIT-only, SET-only, ADMIN-only and dormant memberships; unknown LOGIN and NOLOGIN identities; application-owner chains; all eight table/metadata privileges; column grants and table-derived access; sequence and function access; unsafe public CREATE; safe monitoring and approved administrators; and retained owner-only explicit ACLs for built-in capability roles. Independent object-phase tests prove canonical detection with no non-owner relation ACL, including implicit sequence and function cases. Startup, repeat and First Administrator all refuse later unsafe access; refused bootstrap retains zero users and zero audit rows. Successful managed initialization/bootstrap/restart, standalone CLEAN and absent-selector LEGACY remain covered.
+
+Provider snapshots now include role attributes as well as memberships, schemas, objects and defaults. They remain unchanged after safe and refused verifier execution. F1's original and public/provider-namespace regressions remain passing; the added effective-helper lookalike case also passes.
+
+Intermediate evidence is retained accurately: the initial pre-DDL group passed 12 cases. The first complete F2 selection passed 47 and failed four fixture setups because PostgreSQL rejects ordinary LOGIN changes to reserved built-in roles. Those tests were corrected to assert PostgreSQL's refusal and unchanged catalog state, without changing production policy. The final F2 selection above passed all 51 cases. The original F2 regression remains an ordinary passing test; it was not removed, skipped or marked as an expected failure.
+
+This is defensive disposable-test evidence for a second security diff review, **NOT REAL SUPABASE CERTIFIED**. The new-project read-only fingerprint, separate provisioning authorization and hosted acceptance gates remain mandatory. Historical Slice 2 evidence is unchanged.
 
 ## Docker packaging and exclusion gate
 

@@ -62,6 +62,7 @@ export function validateBootstrapBinding(
             "exclusiveProvisioning",
           ]
         : ["engine", "directory", "initializationId", "exclusiveProvisioning"];
+    if (binding.engine === "postgres" && Object.hasOwn(value, "providerProfile")) keys.push("providerProfile");
     if (
       Object.keys(value).length !== keys.length ||
       Object.keys(value).some((key) => !keys.includes(key))

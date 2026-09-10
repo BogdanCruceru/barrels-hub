@@ -4,6 +4,10 @@
 
 This guide distinguishes the application PostgreSQL database from image/object storage. It does not certify provider backup configuration or replace a managed-provider recovery plan.
 
+## Managed CLEAN ownership caveat
+
+The locally implemented [Slice 6A.2 candidate](MANAGED-SUPABASE-CLEAN.md) requires application objects/defaults to belong to the dedicated runtime LOGIN principal, while Supabase schemas and internals remain provider-owned. The runtime role may not be able to dump provider-owned contents; backup scope and a separately approved backup principal must be reviewed without elevating runtime privileges. Restore must preserve or deliberately map application owners, ACLs/defaults, role memberships, receipt and ledger. A generic `--no-owner` restore or restoring app objects as provider `postgres` does not satisfy this contract. Validate the target/role/provider fingerprint and perform an isolated restore test before relying on a managed recovery procedure. Object Storage backup remains separate. This note does not certify a real managed backup or change the historical checkpoints below.
+
 ## Policy and custody
 
 Frequency: **TO BE DECIDED**

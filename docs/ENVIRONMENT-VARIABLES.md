@@ -10,6 +10,7 @@ R = runtime; B = build; T = test/operations process. “Public” means non-secr
 |---|---|---|---|---|
 | `DATA_STORE` | API R | Optional, defaults to PGlite | Public | Select PostgreSQL/PGlite/memory; memory is nonpersistent |
 | `DATABASE_URL` | API R | Required for PostgreSQL | Secret | Application DB credentials/target; never reused as a disposable test URL |
+| `DATABASE_PROVIDER_PROFILE` | API R / initializer / bootstrap | Absent for existing standalone/LEGACY; exact `supabase-clean-v1` for managed CLEAN | NON-SECRET | Explicit catalog/security policy only; invalid fails, no auto-detection; managed binding must agree; [candidate/future gate](MANAGED-SUPABASE-CLEAN.md) |
 | `PGLITE_DATA_DIR` | API R | Optional | Public/path | Persistent local database directory, relative to process cwd if not absolute |
 | `NODE_ENV` | API R / Docker | Explicit local dev/test for local fallback; Docker API sets production | Public | JWT/demo/renewable security behavior; logical Development/Test does not imply development mode |
 | `JWT_SECRET` | API R | Required outside explicit development/test | Secret | Legacy JWT signing, minimum 32 UTF-8 bytes, no exterior whitespace/control characters; no known development fallback outside dev/test |
@@ -96,6 +97,7 @@ Sources: [attachment configuration](../apps/api/src/attachments/attachments.conf
 | `BH103_TASK_READ_POSTGRES_URL` | API T | Disposable Task visibility root |
 | `BH104_REQUEST_AUTH_POSTGRES_URL` | API T | Disposable Request authorization root |
 | `BH103_ROLE_BOOTSTRAP_POSTGRES_URL` | API T | **Required fresh separate disposable cluster** for real cross-root harness regression; not the shared migration cluster |
+| `BH103_MANAGED_CLEAN_POSTGRES_URL` | API T | **Required separate owned local PostgreSQL 17 superuser fixture root** for candidate managed-role/catalog tests; never a live URL; app actions use a generated unprivileged role |
 | `BH103_V11_ALLOW_REMOTE_POSTGRES_TEST` | API T | Security-sensitive opt-in in v11 fixture; keep unset for standard local gate |
 | `BH103_HEIC_SAMPLE_PATH`, `BH103_IPHONE_HEIC_PATH` | API T | External local fixtures; optional two pre-existing HEIC skips without them |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE` | Adapter test T | Ambient credential-chain rejection tests only; not substitutes for explicit Supabase S3 settings |

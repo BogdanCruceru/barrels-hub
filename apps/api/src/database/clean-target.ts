@@ -2,6 +2,7 @@ import { mkdirSync, realpathSync, rmdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { initializationFailure } from "./database-initialization";
 import type { SchemaExecutor } from "./schema-contract";
+import { parseProviderProfile, type ManagedCleanProfile } from "./managed-clean-profile";
 
 interface CommonBinding {
   initializationId: string;
@@ -11,6 +12,7 @@ export type CleanTargetBinding = CommonBinding &
   (
     | {
         engine: "postgres";
+        providerProfile?: ManagedCleanProfile;
         database: string;
         user: string;
         serverAddress: string;
@@ -30,6 +32,10 @@ export function validateBinding(binding: CleanTargetBinding, configuredStore: un
     )
   ) {
     initializationFailure("clean_target_binding_invalid");
+  }
+  if (Object.hasOwn(binding, "providerProfile")) {
+    const profile = parseProviderProfile((binding as { providerProfile?: unknown }).providerProfile);
+    if (!profile || binding.engine !== "postgres") initializationFailure("managed_profile_invalid");
   }
   if (
     binding.engine === "postgres" &&
@@ -62,7 +68,7 @@ export async function verifyTargetBinding(
       address: string;
       port: number;
     }>(
-      "SELECT current_database() AS database,current_user AS user,host(inet_server_addr()) AS address,inet_server_port() AS port",
+      "SELECT pg_catalog.current_database() AS database,current_user AS user,pg_catalog.host(pg_catalog.inet_server_addr()) AS address,pg_catalog.inet_server_port() AS port",
     );
     const actual = result.rows[0];
     if (

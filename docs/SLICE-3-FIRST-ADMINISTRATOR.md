@@ -8,7 +8,11 @@ Product Owner runtime evidence: PostgreSQL connected, schema v17 ready and Nest 
 
 The Product Owner approves the existing **4-digit numeric PIN as the final authentication model**, including Administrator accounts. Bootstrap uses the canonical application PIN validation and [IdentityService](../apps/api/src/auth/identity.service.ts) hashing: random salt, scrypt and existing timing-safe verification. Five failed login attempts still impose a ten-minute lock; active-user, JWT and session protections remain intact. No credential-hardening follow-up is required by this slice.
 
-The [one-shot CLI](../apps/api/src/auth/bootstrap-first-administrator.ts) provisions the first active `EXECUTIVE_MANAGER` on an already initialized, completely empty CLEAN database. It is separate from HTTP/API startup. It loads no AppModule, starts no server or workers, and calls neither normal startup migrations, v17 migration nor the CLEAN initializer. It creates no session, refresh token, job, notification or Storage object. No endpoint, dependency, environment variable, schema migration or Web change is added.
+The [one-shot CLI](../apps/api/src/auth/bootstrap-first-administrator.ts) provisions the first active `EXECUTIVE_MANAGER` on an already initialized, completely empty CLEAN database. It is separate from HTTP/API startup. It loads no AppModule, starts no server or workers, and calls neither normal startup migrations, v17 migration nor the CLEAN initializer. It creates no session, refresh token, job, notification or Storage object. The original Slice 3 added no endpoint, dependency, environment variable, schema migration or Web change; later provider-only integration is described below.
+
+## Slice 6A.2 managed validation integration
+
+The local [candidate managed profile](MANAGED-SUPABASE-CLEAN.md) adds only explicit provider validation to this flow, pending review/promotion. A managed PostgreSQL binding includes `providerProfile: "supabase-clean-v1"`, matching non-secret `DATABASE_PROVIDER_PROFILE` in the bootstrap process. The dedicated direct-login application principal, provider footprint and app ownership/ACL/default contract are revalidated with receipt/target checks. PGlite does not accept this field. This does not alter the approved PIN/TTY rules, one-user/one-audit transaction, zero-access postconditions or repeat refusal. Historical Slice 3 runtime evidence above remains unchanged; no real bootstrap occurred in Slice 6A.2.
 
 ## Target and operator input
 

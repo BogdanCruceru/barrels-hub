@@ -19,6 +19,10 @@ Functional updates can be shared in source code. **A feature reaches a customer 
 
 Permanent branches/forks per customer are prohibited. Temporary implementation, review, documentation and release branches are allowed; their existence does not establish a permanent product fork. Multi-tenancy is **NOT** the chosen current architecture. Do not add tenant identifiers, shared tenant data or tenant authorization without explicit approval.
 
+## Managed CLEAN principal boundary
+
+The locally implemented [Slice 6A.2 candidate](MANAGED-SUPABASE-CLEAN.md) uses a separate dedicated application PostgreSQL LOGIN role for initialization, bootstrap, API runtime and future migrations on a managed CLEAN instance. Exact non-secret `DATABASE_PROVIDER_PROFILE=supabase-clean-v1` and binding `providerProfile` select only catalog/security verification policy. They never choose a customer, database URL, Storage, brand or authorization. Provider schemas/defaults remain provider-owned, application objects remain app-owned and Data API grants are not required. This preserves one codebase/separate instances; it is not multi-tenancy. Real project fingerprint, role provisioning and deployment require separate approval and evidence; no Commercial instance is certified by local tests.
+
 ## Branding boundary
 
 The implemented product profile identities are `barrel-hub` and `report-track`; see [BRANDING.md](BRANDING.md). Preserve the currently implemented legacy presentation by default. Do not manually replace shared logos/icons or globally replace brand strings to rebrand an instance.
