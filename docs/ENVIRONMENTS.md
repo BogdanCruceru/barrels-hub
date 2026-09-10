@@ -18,7 +18,9 @@ Development/Test public addresses previously supplied in the approved project co
 
 ## Product profile selection
 
-[Slice 5](SLICE-5-BRANDING-PROFILES.md) implements Web build-time `VITE_BRAND_PROFILE` and API startup `BRAND_PROFILE` (report filenames only). Both are non-secret; absent defaults to `barrel-hub`, explicitly invalid values fail. Development/Test and Existing Client Production retain `barrel-hub`; future separately provisioned Commercial/customer Report & Track instances use `report-track` on both services. These are intended selections, not new live configuration evidence. A Web selection requires a new reviewed build; changing a Caddy runtime variable cannot rebrand existing static files. Do not configure or deploy an instance without separate authorization.
+[Slice 5](SLICE-5-BRANDING-PROFILES.md) is **IMPLEMENTED / DEVELOPMENT/TEST PASS**. Web build-time `VITE_BRAND_PROFILE` and API startup `BRAND_PROFILE` (report filenames only) are non-secret exact selectors: `barrel-hub` or `report-track`; absent defaults to `barrel-hub`, explicitly invalid values fail. Product Owner supplied verification on 2026-09-10 records Web and API SUCCESS at `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`, both selectors absent, and unchanged visible Barrel Hub presentation. LEGACY schema v17 and representative data remained unchanged, with no migration, bootstrap or environment value changes. See the [dated record](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out).
+
+Existing Client Production retains its legacy intent; this acceptance neither upgrades nor verifies that target. Future isolated Report & Track instances must explicitly set both `VITE_BRAND_PROFILE=report-track` and `BRAND_PROFILE=report-track`, reviewed together during provisioning. The profile is locally validated, but no hosted Report & Track instance is yet deployed; its visual acceptance belongs to that later stage. A Web selection requires a new reviewed build; changing a Caddy runtime variable cannot rebrand existing static files. Do not configure or deploy an instance without separate authorization.
 
 ## Local start
 

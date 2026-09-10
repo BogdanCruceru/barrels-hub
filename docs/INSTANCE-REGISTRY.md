@@ -1,25 +1,25 @@
 # Instance registry
 
-This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1, Slice 2, Slice 3 and Slice 4 verification is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
+This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1–5 verification is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
 
-The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. Brand profiles and selectors are implemented locally in [Slice 5](SLICE-5-BRANDING-PROFILES.md). Labels below still distinguish intended/default selection from independently verified deployed presentation.
+The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. [Slice 5](SLICE-5-BRANDING-PROFILES.md) branding capability is deployed and accepted on Development/Test using the missing-selector `barrel-hub` default. The explicit Report & Track profile has local validation only; no hosted Commercial instance is asserted.
 
 ## Existing and planned instances
 
-**Slice 4 close-out, 2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS:** final Web application `ebccb796ec3f26186ed15fb620f5fb404cd9f0df` was promoted from shared base `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`. Product Owner verification records Web SUCCESS, API SKIPPED, unchanged LEGACY schema v17 and desktop/real-phone acceptance within the [dated evidence and limits](#developmenttest-slice-4-close-out). No Client Production or Commercial infrastructure state was inspected or changed by this close-out.
+**Slice 5 close-out, recorded 2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS:** Web and API SUCCESS at application `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`, both selectors absent, hosted default Barrel Hub visually accepted by the Product Owner, and unchanged LEGACY schema v17/representative data. See the [dated evidence and limits](#developmenttest-slice-5-close-out). Earlier Slice 1–4 records remain historical evidence. No Client Production or Commercial infrastructure state was inspected or changed by this close-out.
 
 | Field | Development/Test | Existing Client Production | Report & Track Commercial | Future customer Production |
 |---|---|---|---|---|
 | Instance | Development/Test | Existing client | Commercial Clean, planned | Template only; no customer/resource asserted |
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
-| Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` implemented locally; hosted selection/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
+| Brand profile | **`barrel-hub` via missing selectors; hosted default presentation PASS**, Slice 5 Product Owner evidence | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` implemented and locally validated; hosted instance NOT yet deployed | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
-| Git SHA — last successful verified Web / API | Web `ebccb796ec3f26186ed15fb620f5fb404cd9f0df` (Product Owner Slice 4 SUCCESS verification, 2026-09-10) / API `5862d7dec85d6e678f9ba37aaf450f7e9f935636` (last separately verified at Slice 3; Slice 4 API SKIPPED, no new API application SHA asserted) | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | v17, LEGACY origin, unchanged in Product Owner Slice 4 evidence. Earlier Slice 3 verification: one v16 row, one v17 row, 17 total ledger rows; not recounted during this documentation close-out | UNVERIFIED | UNVERIFIED | UNVERIFIED |
-| Deployment verification date | 2026-09-10, Product Owner supplied Slice 4 hosted verification; exact check time not supplied | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Git SHA — last successful verified Web / API | Web **SUCCESS** / API **SUCCESS**, both `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` (Product Owner supplied Slice 5 evidence, recorded 2026-09-10) | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v17, LEGACY origin, unchanged in supplied Slice 5 evidence; representative data unchanged. No new ledger recount or live query during this documentation close-out | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Deployment verification date | Recorded 2026-09-10 from Product Owner supplied Slice 5 evidence; exact check time not supplied | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Slice 4 IMPLEMENTED / DEVELOPMENT/TEST PASS; desktop and tested physical phone accepted. Exact-width/device matrix not separately certified. No API, DB, migration or bootstrap change. Earlier slice evidence retained below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No Commercial resource or real Administrator provisioned; successful CLEAN bootstrap proven only on disposable targets | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 5 IMPLEMENTED / DEVELOPMENT/TEST PASS; branding capability deployed, default compatibility proven. No migration, bootstrap or environment value change. Earlier slice evidence retained below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No Commercial resource or real Administrator provisioned; successful CLEAN bootstrap proven only on disposable targets | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
 
@@ -128,7 +128,7 @@ The [approved design](SLICE-3-FIRST-ADMINISTRATOR.md) remains unchanged: explici
 
 The close-out documentation commit advances shared source only; it is **not** a deployed API or Web application SHA. Documentation-only paths are expected to skip both services, leaving API application `5862d7dec85d6e678f9ba37aaf450f7e9f935636` active. That post-close-out skip is an expectation, not an additional runtime observation.
 
-Commercial Clean infrastructure, managed/customer Administrator provisioning, clean-start Web UX and Report & Track branding remain pending. Client Production was not accessed or changed by this promotion/close-out, and its current state remains independently unverified. Storage and its recovery evidence are separate. No live database writes, bootstrap, configuration change or manual deployment was performed during this close-out.
+At this Slice 3 checkpoint, Commercial Clean infrastructure, managed/customer Administrator provisioning, clean-start Web UX and Report & Track branding remained pending; later Slice 4/5 evidence is recorded below. Client Production was not accessed or changed by this promotion/close-out, and its current state remains independently unverified. Storage and its recovery evidence are separate. No live database writes, bootstrap, configuration change or manual deployment was performed during this close-out.
 
 ## Development/Test Slice 4 close-out
 
@@ -152,7 +152,31 @@ This closes Slice 4 within the [recorded acceptance scope](SLICE-4-CLEAN-START-U
 
 ## Slice 5 local implementation boundary
 
-**2026-09-10 — source implementation only; no promotion/deployment.** Branch `feature/report-track-branding` starts at shared `88552330359abff6e9785b836dc1538d8d35461f`. Product profiles, approved artwork, generated icons and presentation selectors are implemented locally; see the [validation and remaining acceptance](SLICE-5-BRANDING-PROFILES.md). Development/Test remains `barrel-hub` by default. No live brand value, runtime status, schema or deployed SHA was reverified or changed. The earlier Web/API SHAs above remain dated evidence, not the Slice 5 commit. Commercial Report & Track is NOT deployed by this task; Client Production is unchanged/unverified.
+**Historical pre-promotion observation, 2026-09-10 — source implementation only.** Branch `feature/report-track-branding` started at shared `88552330359abff6e9785b836dc1538d8d35461f`. Product profiles, approved artwork, generated icons and presentation selectors were implemented locally without live configuration or runtime changes during that implementation. Subsequent promotion and supplied hosted default-profile acceptance are recorded below; the local explicit Report & Track evidence remains distinct from future Commercial hosted acceptance. Client Production was unchanged/unverified by that work.
+
+## Development/Test Slice 5 close-out
+
+**Recorded 2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS.** Runtime evidence and manual hosted observations below were supplied by the Product Owner after promotion. They were not repeated as live checks during this documentation-only close-out. Deployment IDs and exact verification time were not supplied.
+
+| Check | Evidence / boundary |
+|---|---|
+| Shared source before documentation close-out | After `git fetch origin`, local and origin `feature/task-deadline` both equalled `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; ahead/behind **0 / 0**, working tree **CLEAN** |
+| Preserved promotion history | Shared base `88552330359abff6e9785b836dc1538d8d35461f` → original Slice 5 `1b60d78e9f291c7c15fe5178f8124a617539d889` → export correction/final application `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; fast-forward and normal push, no force or merge commit |
+| Deployed Web application | **SUCCESS**, SHA `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` |
+| Deployed API application / startup | **SUCCESS**, SHA `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; API startup **PASS** |
+| Web selector / observed default | `VITE_BRAND_PROFILE` **NOT SET** → `barrel-hub`; real missing-selector compatibility **PASS** |
+| API selector / observed default | `BRAND_PROFILE` **NOT SET** → `barrel-hub`; real missing-selector compatibility **PASS** |
+| Product Owner hosted visual acceptance | **PASS**: visible Barrel Hub presentation unchanged; existing logo, OPERATIONS HUB, colors and layout remain; no accidental Report & Track product branding appeared |
+| Database / schema / data | Unchanged; origin **LEGACY**, schema **17**, representative data unchanged. No new per-table counts supplied and no database access during this close-out |
+| Migration / CLEAN initialization / bootstrap | **NONE**; branding does not select or execute these operations |
+| Environment values changed | **NONE**; both selectors deliberately remained absent |
+| Explicit Report & Track capability | Implemented logo, generated icons, navy/blue/green palette and product surfaces; local explicit Web production build and API filename behavior **PASS**, invalid selectors fail safely |
+| Report & Track hosted state | **NOT yet deployed**; visual acceptance belongs to later isolated Commercial infrastructure/provisioning, not a Slice 5 Development/Test failure |
+| Accepted automated evidence | Original Web 63 files / 1,046 PASS twice; API 102 files / 2,645 PASS plus two known HEIC skips each, twice. Corrected Web 63 files / 1,072 PASS twice; focused correction 70 PASS; additional Web regressions 87 PASS; final pre-promotion synthetic export probe 48 PASS. Build matrix/typechecks and detailed evidence remain in the [test gate](MVP-TEST-GATE.md#report-and-track-slice-5-branding-gate); application suites were not rerun for this close-out |
+
+The close-out documentation commit advances shared Git source beyond `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; it is **not** a new deployed Web or API application SHA. README/docs-only changes are expected to be **SKIPPED** by both services, leaving the accepted application above active. These post-close-out skip results are expectations, not runtime observations performed here.
+
+This closes Slice 5 Development/Test acceptance for its intended legacy/default compatibility purpose. The explicit Report & Track profile must later be selected on a separately authorized isolated instance with both selectors reviewed together; no Commercial resources or customer readiness are asserted. Client Production was not accessed, upgraded or newly verified. No database, Storage, live environment/configuration or manual Railway action was performed during this documentation close-out.
 
 ## Copyable record
 

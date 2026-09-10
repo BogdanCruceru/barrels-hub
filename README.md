@@ -1,16 +1,18 @@
 # Barrels Hub
 
-Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v17. Slice 4: IMPLEMENTED / DEVELOPMENT/TEST PASS (origine LEGACY); Commercial Clean nu este încă deployat.
+Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v17. Slice 5: IMPLEMENTED / DEVELOPMENT/TEST PASS (origine LEGACY, profil implicit Barrel Hub); Commercial Clean nu este încă deployat.
 
 ## Slice 5 — profiluri de brand
 
-[Report & Track Branding Profiles](docs/SLICE-5-BRANDING-PROFILES.md): implementat local, în așteptarea review-ului Product Owner și acceptanței găzduite. `VITE_BRAND_PROFILE` selectează build-ul Web; `BRAND_PROFILE` selectează exclusiv prefixul fișierelor XLSX din API. Valorile exacte sunt `barrel-hub` și `report-track`; lipsa păstrează Barrel Hub, iar valorile explicite invalide opresc build-ul/pornirea. Report & Track are logo-ul aprobat, iconuri separate și paleta navy/albastru/verde; aspectul Barrel Hub rămâne neschimbat. Fără migrare, modificare de autorizare, push sau deployment. Commercial Clean nu este încă deployat.
+[Report & Track Branding Profiles](docs/SLICE-5-BRANDING-PROFILES.md): **IMPLEMENTED / DEVELOPMENT/TEST PASS**. Web și API au SUCCESS la aplicația `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`, cu ambii selectori absenți: fallback-ul real la `barrel-hub` a trecut. Product Owner a confirmat vizual logo-ul, OPERATIONS HUB, culorile și layout-ul existente, fără branding Report & Track accidental. Baza LEGACY v17 și datele reprezentative au rămas neschimbate; fără migrare, bootstrap sau modificări ale valorilor de mediu. [Dovezi și limite](docs/INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out).
+
+`VITE_BRAND_PROFILE` selectează build-ul Web; `BRAND_PROFILE` selectează exclusiv prefixul fișierelor XLSX din API. Ambii sunt non-secreți: valorile exacte sunt `barrel-hub` și `report-track`; lipsa păstrează Barrel Hub, iar valorile explicite invalide opresc build-ul/pornirea. Report & Track are logo-ul aprobat, iconuri separate și paleta navy/albastru/verde, validate prin build/test local explicit. Profilul găzduit Report & Track nu este încă deployat; acceptanța sa vizuală aparține etapei comerciale izolate, nu reprezintă un eșec Slice 5 Development/Test. Commercial Clean nu este încă deployat.
 
 ## Începe aici
 
 [Slice 4 — Commercial Clean Start UX](docs/SLICE-4-CLEAN-START-UX.md): IMPLEMENTED / DEVELOPMENT/TEST PASS. Product Owner a confirmat Web SUCCESS la `ebccb796ec3f26186ed15fb620f5fb404cd9f0df`, API SKIPPED, baza de date neschimbată și acceptanța desktop/telefon fizic pe dispozitivul testat. Lățimile exacte 320/360/390 nu au fost certificate separat și nu s-a efectuat o matrice exhaustivă de dispozitive; [limitele acceptanței](docs/SLICE-4-CLEAN-START-UX.md#hosted-acceptance-and-limits) sunt consemnate. Ghidaj contextual în ecranele existente, fără wizard sau modificări API/bază de date.
 
-[Contextul proiectului](docs/AI-PROJECT-CONTEXT.md) și [registrul instanțelor](docs/INSTANCE-REGISTRY.md#developmenttest-slice-4-close-out) descriu implementarea și verificarea Development/Test. [Checkpoint-ul anterior de stabilizare](docs/PROJECT-CURRENT-STATE.md) păstrează dovezile istorice. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
+[Contextul proiectului](docs/AI-PROJECT-CONTEXT.md) și [registrul instanțelor](docs/INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out) descriu implementarea și verificarea Development/Test. [Checkpoint-ul anterior de stabilizare](docs/PROJECT-CURRENT-STATE.md) păstrează dovezile istorice. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
 
 - [Arhitectura implementată](docs/ARCHITECTURE.md)
 - [Permisiuni: roluri, acces, memberships și Management Scopes](docs/PERMISSIONS.md)

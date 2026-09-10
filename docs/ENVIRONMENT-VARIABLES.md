@@ -26,6 +26,12 @@ R = runtime; B = build; T = test/operations process. “Public” means non-secr
 
 Sources: [main](../apps/api/src/main.ts), [DatabaseService](../apps/api/src/database/database.service.ts), [JWT config](../apps/api/src/auth/auth.module.ts), [identity](../apps/api/src/auth/identity.service.ts), [Web API](../apps/web/src/api.ts), [Docker Web](../Dockerfile.web), [Caddy](../Caddyfile).
 
+### Slice 5 selector verification
+
+**2026-09-10 — DEVELOPMENT/TEST PASS:** Product Owner supplied evidence records `VITE_BRAND_PROFILE` **NOT SET** on Web and `BRAND_PROFILE` **NOT SET** on API, both SUCCESS at application `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`. This proves the real missing-selector fallback to `barrel-hub` on both services; no environment values were changed. See the [hosted acceptance](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out). These non-secret selector observations do not establish other live configuration values or Client Production state.
+
+For future isolated Report & Track provisioning, explicitly set both non-secret selectors: `VITE_BRAND_PROFILE=report-track` and `BRAND_PROFILE=report-track`. Review them together. Exact canonical values remain `barrel-hub` and `report-track`; missing defaults to `barrel-hub`, explicitly invalid fails. This is a future provisioning requirement, not a configuration change performed here.
+
 ## Renewable sessions — separate activation, not enabled by this slice
 
 All below are API runtime settings. Missing/disabled activation does not require active-session secrets; an enabled/pilot deployment must satisfy [SessionActivation](../apps/api/src/auth/session.activation.ts) and [SessionConfig](../apps/api/src/auth/session.config.ts). Do not independently rotate one key without a session compatibility/revocation plan.
