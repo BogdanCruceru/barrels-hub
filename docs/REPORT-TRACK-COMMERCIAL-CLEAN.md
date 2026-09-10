@@ -87,7 +87,11 @@ Use the [fresh-target procedure and supported-target limits](ARCHITECTURE.md#cle
 
 ## Implemented: Slice 3 first Administrator bootstrap
 
-**2026-09-10 — source and tests PASS; not promoted or executed on a real target.** The [operator CLI and technical guide](SLICE-3-FIRST-ADMINISTRATOR.md) implement the one-account step after Slice 2 initialization. Explicit target binding, matching CLEAN receipt, effective v17, the frozen baseline and all zero-data/unused-sequence conditions are rechecked after locks. One guarded transaction creates one active Executive with empty location access and one technical audit event, leaving organization, Memberships, Management Scopes and operational data empty. It rejects LEGACY, used or malformed targets and never calls startup migrations or the initializer.
+**2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS.** Implementation `5862d7dec85d6e678f9ba37aaf450f7e9f935636` was promoted and the Product Owner verified API SUCCESS and healthy ordinary startup. Development/Test remained LEGACY v17, with one v17 row and 17 ledger rows. No migration, bootstrap or Administrator creation occurred; `user.first_administrator_bootstrapped` count was zero, and representative counts remained users 9, Locations 4, Requests 45 and Tasks 34. Web skipped the Slice 3 commit; its existing deployment remains SUCCESS. See the [dated close-out](INSTANCE-REGISTRY.md#developmenttest-slice-3-close-out).
+
+The [operator CLI and technical guide](SLICE-3-FIRST-ADMINISTRATOR.md) implement the one-account step after Slice 2 initialization. Explicit target binding, matching CLEAN receipt, effective v17, the frozen baseline and all zero-data/unused-sequence conditions are rechecked after locks. One guarded transaction creates one active Executive with empty location access and one technical audit event, leaving organization, Memberships, Management Scopes and operational data empty. It rejects LEGACY, used or malformed targets and never calls startup migrations or the initializer. Real execution requires exclusive provisioning with no ordinary writers or application startup on the target during bootstrap.
+
+The CLI was not executed against Development/Test, which is intentionally not a valid bootstrap target. Successful CLEAN bootstrap remains proven only on disposable PostgreSQL 17.6 / PGlite targets. This acceptance does not establish deployed Commercial Clean infrastructure, a managed/customer Administrator, clean-start Web UX or completed Report & Track branding. Client Production was not accessed or changed.
 
 The existing **4-digit numeric PIN is the approved final product authentication model**, including Administrators. The operator chooses it through non-echoing PIN/confirmation prompts. Existing scrypt hashing, timing-safe verification, lockout and session protections remain intact; no default/shared PIN or credential-hardening follow-up is introduced. Bootstrap has no public endpoint or automatic startup behavior.
 
@@ -95,7 +99,7 @@ The Executive can log in and configure the organization without fabricated Locat
 
 ## Current implementation gaps
 
-These findings describe the remaining gaps after the Slice 2 foundation, verified Development/Test LEGACY upgrade and source/tested Slice 3 bootstrap, as recorded in [project orientation](AI-PROJECT-CONTEXT.md):
+These findings describe the remaining gaps after the Slice 2 foundation and Slice 3 Development/Test acceptance on LEGACY v17, with successful CLEAN bootstrap separately tested on disposable targets, as recorded in [project orientation](AI-PROJECT-CONTEXT.md):
 
 1. Commercial Clean target provisioning, approved account identity and real initializer/bootstrap execution still require separate review and authorization. Source code supplies both commands; neither runs automatically. Explicit development/test demo mode remains limited to legacy workflows.
 2. [User create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) continue to require at least one Location. Slice 3 handles initial Executive creation only; after creating the organization, use normal administration to grant Location access. Bootstrap is not a credential-reset or account-edit command.

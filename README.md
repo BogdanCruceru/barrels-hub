@@ -1,10 +1,10 @@
 # Barrels Hub
 
-Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v17. Slice 2: Development/Test PASS (origine LEGACY); Commercial Clean nu este încă deployat.
+Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v17. Slice 3: IMPLEMENTED / DEVELOPMENT/TEST PASS (origine LEGACY); Commercial Clean nu este încă deployat.
 
 ## Începe aici
 
-[Starea operațională curentă](docs/PROJECT-CURRENT-STATE.md) identifică checkpoint-ul de la începutul Slice 3, modulele implementate, dovezile acceptate și limitele validării. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
+[Contextul proiectului](docs/AI-PROJECT-CONTEXT.md) și [registrul instanțelor](docs/INSTANCE-REGISTRY.md#developmenttest-slice-3-close-out) descriu implementarea și verificarea Development/Test. [Checkpoint-ul anterior de stabilizare](docs/PROJECT-CURRENT-STATE.md) păstrează dovezile istorice. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
 
 - [Arhitectura implementată](docs/ARCHITECTURE.md)
 - [Permisiuni: roluri, acces, memberships și Management Scopes](docs/PERMISSIONS.md)
@@ -36,7 +36,9 @@ Web: `http://localhost:5173`. API: `http://localhost:3000/api/v1`. Prima pornire
 
 Slice 3 implementează un [CLI explicit de operator](docs/SLICE-3-FIRST-ADMINISTRATOR.md) pentru o bază CLEAN v17 deja inițializată și verificată. Creează un Executive activ, cu acces la Locații gol, și un audit tehnic, într-o singură tranzacție. PIN-ul numeric de 4 cifre este modelul final aprobat; introducerea și confirmarea sunt interactive, fără afișarea caracterelor. Regulile normale de autentificare și administrare rămân neschimbate.
 
-Status: cod și teste validate; fără promovare sau Administrator real creat. Comanda nu pornește API-ul, workers, migrări sau inițializatorul CLEAN. Ghidul descrie binding-ul, limitele și recuperarea; execuția pe o țintă reală cere autorizare separată.
+Status: **IMPLEMENTED / DEVELOPMENT/TEST PASS**, verificat independent de Product Owner pe 2026-09-10 pentru aplicația `5862d7dec85d6e678f9ba37aaf450f7e9f935636`. API SUCCESS, pornire normală PASS, baza a rămas LEGACY v17; Web SKIPPED, cu deployment-ul existent SUCCESS. Nu a avut loc nicio migrare sau execuție bootstrap și nu a fost creat niciun Administrator. Numărul de audituri bootstrap este zero, iar numerele reprezentative de înregistrări au rămas neschimbate; [dovezi complete](docs/INSTANCE-REGISTRY.md#developmenttest-slice-3-close-out).
+
+Development/Test nu este o țintă validă pentru bootstrap. Execuția CLEAN reușită este demonstrată numai pe ținte disposable PostgreSQL 17.6 / PGlite. Comanda nu pornește API-ul, workers, migrări sau inițializatorul CLEAN; execuția reală necesită autorizare separată și provisionare exclusivă, fără alți writeri sau porniri ale aplicației pe ținta respectivă.
 
 ## Verificare și recuperare
 

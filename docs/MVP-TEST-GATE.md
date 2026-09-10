@@ -1,6 +1,6 @@
 # Reproducible MVP technical gate
 
-Run from `C:\Dev\barrels-hub` with the repository-pinned pnpm version (`packageManager`), compatible Node (Docker uses Node 22), installed lockfile dependencies, and local Docker. Commands below are **future gate instructions**, not full suites executed in Slice 3. No live database, object storage, push credentials or production `.env` belongs in the test process.
+Run from `C:\Dev\barrels-hub` with the repository-pinned pnpm version (`packageManager`), compatible Node (Docker uses Node 22), installed lockfile dependencies, and local Docker. Commands below are **gate instructions**; completed runs are recorded separately in the dated evidence below. No live database, object storage, push credentials or production `.env` belongs in the test process.
 
 Baseline evidence: [current state](PROJECT-CURRENT-STATE.md). A green run with skipped PostgreSQL groups is not the accepted full gate. Record SHA, tool versions, environment setup, exact commands, counts/skips and exit codes. Do not fix unrelated baseline debt silently or retry until a failure disappears.
 
@@ -143,7 +143,9 @@ Each final full run used a new main container and a separate new role-bootstrap 
 
 ## Report and Track Slice 3 first Administrator gate
 
-**2026-09-10 — source/test validation only**, on `feature/report-track-first-admin-bootstrap` from `9056f474a8ba2389390d0b21006b82d5bd3bb743`. The [technical guide](SLICE-3-FIRST-ADMINISTRATOR.md) records the implemented operator CLI and remaining live-target boundaries. No promotion, deployment, real account or live database write occurred.
+**2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS.** The source/test evidence below was collected on `feature/report-track-first-admin-bootstrap` from `9056f474a8ba2389390d0b21006b82d5bd3bb743`, then committed as `5862d7dec85d6e678f9ba37aaf450f7e9f935636` and promoted. No real account or live database write occurred during implementation/testing. The [technical guide](SLICE-3-FIRST-ADMINISTRATOR.md) retains the operator CLI design and live-target boundaries.
+
+**Subsequent Product Owner runtime verification:** API SUCCESS; PostgreSQL connected; schema v17 ready; Nest startup PASS. Development/Test remained LEGACY, with one v17 row, 17 ledger rows and unchanged counts (users 9, Locations 4, Requests 45, Tasks 34). No migration, bootstrap or Administrator creation occurred; `user.first_administrator_bootstrapped` count was zero. Web skipped the Slice 3 commit; its existing deployment remains SUCCESS. See the [dated registry evidence](INSTANCE-REGISTRY.md#developmenttest-slice-3-close-out). This verifies normal LEGACY startup, not CLEAN bootstrap: the CLI was not executed on Development/Test, which is intentionally not a valid target. Successful CLEAN bootstrap remains proven on disposable PostgreSQL 17.6 / PGlite targets. Application suites were not rerun for this documentation-only close-out.
 
 Toolchain: Node **22.23.2**, pnpm **11.16.0**, TypeScript **6.0.3**, Vitest **4.1.10**, PGlite **0.5.4**, disposable PostgreSQL **17.6**. Each final full run used a new main cluster and a separate new role-bootstrap cluster, loopback-only publication, the disposable-cluster marker and a non-superuser/BYPASSRLS `postgres` role. The local PostgreSQL image was initialized into fresh temporary storage; no live database or credentials were copied. Owned containers and temporary PGlite databases were cleaned.
 
@@ -158,7 +160,7 @@ Toolchain: Node **22.23.2**, pnpm **11.16.0**, TypeScript **6.0.3**, Vitest **4.
 
 The two new bootstrap suites add 147 tests to the previous 2487-pass baseline. They cover canonical non-echoing PIN input and cancellation, all zero-data categories, provenance/LEGACY rejection, exact records, backend onboarding, random salted hashing/login/lockout, different-username concurrency, inherited repeatable-read defaults, ordinary writer contention, lock timeout, real checked-out connection loss, phase rollback, uncertain acknowledgement and restart. The connection-loss-only invocation intentionally excluded unrelated tests by name; the only skips in either full gate are the two documented HEIC fixtures.
 
-Early validation corrected disposable Docker bridge authentication and a test database-prefix mismatch. Review added explicit read-committed isolation and safe checked-out PostgreSQL error handling before both final full runs. The complete implementation was unchanged between those runs. Web, historical migrations, v17 baseline/classification, dependencies and runtime configuration files were unchanged; Web and live-runtime checks were not performed for this slice.
+Early validation corrected disposable Docker bridge authentication and a test database-prefix mismatch. Review added explicit read-committed isolation and safe checked-out PostgreSQL error handling before both final full runs. The complete implementation was unchanged between those runs. Web, historical migrations, v17 baseline/classification, dependencies and runtime configuration files were unchanged; Web tests and live-runtime checks were not performed during implementation/testing. The later Product Owner runtime verification is recorded separately above.
 
 ```powershell
 # With the approved disposable PostgreSQL routing above; never substitute live targets.
