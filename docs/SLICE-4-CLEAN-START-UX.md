@@ -13,15 +13,26 @@
 
 No API, contracts, schema/migration, environment variable, dependency or authorization change. No automatic Location/Membership/Management Scope grants. No CLEAN/LEGACY terminology or schema-provenance flag is added to normal Web UX. Managed Commercial Clean provisioning, branding and actual hosted acceptance remain separate work.
 
+## R1–R3 freshness corrections
+
+The original implementation commit `e20edf7e76b8481c0c2e82730f941b8d7f3eb715` remains intact. Final review found stale Organization/Users catalog handling and loss of the Create Request Location draft during revalidation. The following corrections were implemented and verified locally on 2026-09-10; they do not establish hosted acceptance.
+
+- Organization, Users and Create Request share a small page-local request guard. Each load has a generation and an opaque context identity; session/principal changes and unmount invalidate earlier work. Only the latest active response can establish data, error or loading completion. Tokens are not copied into catalog/draft state or messages.
+- Organization and Users distinguish unknown/loading/error from current ready data. Earlier empty catalogs cannot establish prerequisites after a failed re-read. Selected-user loads also retain selection revision protection. After a session change, an existing Users editor stays blocked until an explicit current reload; unsaved edits retain the existing discard confirmation.
+- Create Request separates the same-user draft Location from verified authorized options. Loading/error preserves the draft visibly as unverified and blocks both normal and programmatic submission. A successful retry retains the exact choice if still authorized; otherwise it clears that choice and requires explicit selection, without substituting the first Location. Initial first-load selection is unchanged. Logout/principal changes clear the previous user's Location draft. Only a successful current empty response produces the compact zero-scope view.
+
+Focused mounted regressions reproduce the old empty/error ordering, token/principal and selected-user changes, failed re-read, preserved/removed draft choices, blocked submission and current empty results. A dedicated failed-Division-create test verifies retained input and unchanged persisted guidance. These supplement the original 60-file / 982-test runs, which did not cover the defects found in final review.
+
 ## Validation
 
 | Check | Result |
 |---|---|
-| Focused pages, Administration, auth and navigation | PASS — 13 files, 207 tests |
+| R1–R3 and failed Division create focused run | PASS — 2 files, 29 tests |
+| Focused pages, Administration, auth and navigation | PASS — 14 files, 222 tests |
 | Web typecheck | PASS — existing contracts build included |
 | Web production/PWA build | PASS |
-| Full Web run 1 | PASS — 60 files, 982 tests |
-| Full Web run 2 | PASS — 60 files, 982 tests |
+| Full Web run 1 after corrections | PASS — 61 files, 997 tests |
+| Full Web run 2 after corrections | PASS — 61 files, 997 tests |
 | Full API suite | Not rerun; API/contracts source unchanged |
 | Responsive CSS / mounted actions | Reviewed / PASS |
 | Physical browser geometry / hosted acceptance | NOT PERFORMED; required after promotion |
@@ -39,6 +50,7 @@ Desktop:
 - Check active-Location prerequisites in Users, missing Division/mapping guidance and distinct Membership/Management Scope explanations. Existing populated user forms still work.
 - Explicitly change the current Administrator's Location access, save, then choose **Reîncarcă accesul**. Confirm Home and Reports reflect server-verified access. Test a reload failure: save remains confirmed, retry is offered, no update is repeated. Another-user edit must not offer self reload.
 - Zero authorized Location options show compact Create Request guidance without request/photo inputs. Failed options show an error/retry instead. Valid populated options retain the normal form.
+- During same-user Location revalidation, keep the draft choice while submission is blocked. Retry must retain that choice when authorized or require explicit reselection when removed; another principal must not inherit it. Delayed catalog responses must not replace newer Organization/Users state or establish empty guidance after failure.
 - Verify populated Requests, Tasks, Reports and Inbox, including personal/history records permitted by the backend despite empty current Location scope.
 - Verify session expiry and a page reload midway through setup; guidance follows persisted data without completion flags.
 

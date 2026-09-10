@@ -108,8 +108,9 @@ The Executive can log in and configure the organization without fabricated Locat
 - Confirmed zero authorized Location options show a compact Create Request blocked state. Non-Executives receive no Administration action. Failed reads remain errors, with retry, never an empty-scope claim.
 - After an explicit own-Location access save, **Reîncarcă accesul** uses existing server session verification. Failed reload retains the successful save and last verified principal with retry; no automatic access, Membership or Management Scope grants occur.
 - Guidance uses persisted data, not completion flags, percentages, a wizard or CLEAN/LEGACY frontend configuration. Existing Requests/Tasks/Reports/Inbox empty states and server-authorized history remain intact.
+- Final-review R1–R3 corrections bind Organization/Users catalog and editor reads to the latest active session/request context. Pending, failed or obsolete reads cannot establish empty prerequisites. Create Request keeps the same user's draft Location during blocked revalidation, retains it after a successful authorized retry, or requires explicit reselection after access removal. Another principal cannot inherit the Location draft. See the [corrected behavior and evidence](SLICE-4-CLEAN-START-UX.md#r1r3-freshness-corrections).
 
-Typecheck/build and both full Web runs passed (60 files / 982 tests each). No API/contracts/database/env/dependency changes. Hosted desktop and real 320/360/390px mobile acceptance remain pending; jsdom does not prove physical layout. Commercial infrastructure and real bootstrap remain separately authorized work.
+After those corrections, typecheck/build and both full Web runs passed (61 files / 997 tests each), including dedicated failed-Division-create coverage. No API/contracts/database/env/dependency changes. Hosted desktop and real 320/360/390px mobile acceptance remain pending; jsdom does not prove physical layout. Commercial infrastructure and real bootstrap remain separately authorized work.
 
 ### Remaining boundaries
 

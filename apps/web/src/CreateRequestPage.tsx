@@ -23,6 +23,7 @@ import {
 } from "./attachments/InitialRequestPhotoUploader";
 import { useAuth } from "./auth";
 import { SetupGuidance } from "./SetupGuidance";
+import { useSessionRequestGuard } from "./useSessionRequestGuard";
 
 interface LocationOption {
   id: string;
@@ -107,17 +108,29 @@ function toDueAtIso(
 
 export function CreateRequestPage(): React.JSX.Element {
   const auth = useAuth();
+  const userId = auth.principal?.userId;
+  const { context, begin } = useSessionRequestGuard(auth.principal?.locationIds.join(","));
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const initialKind = (searchParams.get("kind") as WorkRequestKind | null) ?? "PROBLEM_REPORT";
   const [kind, setKind] = useState<WorkRequestKind>(initialKind);
-  const [locations, setLocations] = useState<LocationOption[]>([]);
-  const [locationsError, setLocationsError] = useState("");
-  const [locationsLoading, setLocationsLoading] = useState(true);
+  const [optionsLoad, setOptionsLoad] = useState<{
+    context: object; userId: string | undefined; status: "loading" | "ready" | "error";
+    items: LocationOption[]; error?: string;
+  }>();
   const [locationsRetry, setLocationsRetry] = useState(0);
-  const [loadedLocationsContext, setLoadedLocationsContext] = useState("");
-  const locationsContext = `${auth.token ?? ""}:${auth.principal?.userId ?? ""}:${auth.principal?.locationIds.join(",") ?? ""}`;
-  const [locationId, setLocationId] = useState("");
+  const [locationDraft, setLocationDraft] = useState({ userId, id: "", initialized: false, accessChanged: false });
+  const locationId = locationDraft.userId === userId ? locationDraft.id : "";
+  const currentOptions = optionsLoad?.context === context ? optionsLoad : undefined;
+  const locationsReady = currentOptions?.status === "ready";
+  const locationsLoading = !currentOptions || currentOptions.status === "loading";
+  const locationsError = currentOptions?.status === "error" ? currentOptions.error ?? "Locațiile nu au putut fi încărcate." : "";
+  const locations = locationsReady ? currentOptions.items : [];
+  const locationVerified = locationsReady && locations.some((location) => location.id === locationId);
+  const draftLocationName = optionsLoad && optionsLoad.userId === userId
+    ? optionsLoad.items.find((location) => location.id === locationId)?.name
+    : undefined;
+  const setLocationId = (id: string) => setLocationDraft({ userId, id, initialized: true, accessChanged: false });
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [reportedSeverity, setReportedSeverity] = useState<"CRITICAL" | "HIGH" | "NORMAL" | "LOW">(
@@ -152,7 +165,7 @@ export function CreateRequestPage(): React.JSX.Element {
   const [managementLocations, setManagementLocations] = useState<string[]>([]);
   const [managementLoading, setManagementLoading] = useState(true);
   const [managementError, setManagementError] = useState("");
-  const canAssignDirectly = managementLocations.includes(locationId);
+  const canAssignDirectly = locationVerified && managementLocations.includes(locationId);
   useEffect(() => {
     let active = true;
     setManagementLocations([]);
@@ -196,41 +209,36 @@ export function CreateRequestPage(): React.JSX.Element {
   );
 
   useEffect(() => {
-    if (!auth.token) {
-      setLocationsLoading(false);
-      return;
-    }
-    let active = true;
-    setLoadedLocationsContext("");
-    setLocations([]);
-    setLocationId("");
-    setLocationsError("");
-    setLocationsLoading(true);
+    const current = begin();
+    setLocationDraft((draft) => draft.userId === userId
+      ? draft : { userId, id: "", initialized: false, accessChanged: false });
+    setOptionsLoad((previous) => ({ context, userId, status: "loading",
+      items: previous && previous.userId === userId ? previous.items : [] }));
+    if (!auth.token) return;
     void listLocations(auth.token)
       .then((items) => {
-        if (!active) return;
-        setLocations(items);
-        setLoadedLocationsContext(locationsContext);
-        setLocationId(items[0]?.id ?? "");
+        if (!current()) return;
+        setOptionsLoad({ context, userId, status: "ready", items });
+        setLocationDraft((draft) => {
+          if (!draft.initialized) return { userId, id: items[0]?.id ?? "", initialized: true, accessChanged: false };
+          if (draft.id && !items.some((item) => item.id === draft.id)) {
+            return { ...draft, id: "", accessChanged: true };
+          }
+          return draft;
+        });
       })
       .catch((caught: unknown) => {
-        if (!active) return;
-        setLocationsError(
-          caught instanceof Error ? caught.message : "Locațiile nu au putut fi încărcate.",
-        );
-      })
-      .finally(() => {
-        if (active) setLocationsLoading(false);
+        if (!current()) return;
+        setOptionsLoad((previous) => ({ context, userId, status: "error",
+          items: previous && previous.userId === userId ? previous.items : [],
+          error: caught instanceof Error ? caught.message : "Locațiile nu au putut fi încărcate." }));
       });
-    return () => {
-      active = false;
-    };
-  }, [auth.token, locationsContext, locationsRetry]);
+  }, [auth.token, begin, context, userId, locationsRetry]);
 
   useEffect(() => {
     setAssignees([]);
     setRecommendedAssigneeId("");
-    if (!auth.token || !locationId || kind !== "PROBLEM_REPORT" || canAssignDirectly) return;
+    if (!auth.token || !locationVerified || kind !== "PROBLEM_REPORT" || canAssignDirectly) return;
     let active = true;
     void listAssignableUsers(auth.token, locationId)
       .then((items) => {
@@ -242,7 +250,7 @@ export function CreateRequestPage(): React.JSX.Element {
     return () => {
       active = false;
     };
-  }, [auth.token, canAssignDirectly, kind, locationId]);
+  }, [auth.token, canAssignDirectly, kind, locationId, locationVerified]);
 
   useEffect(() => {
     void divisionOptionsReloadKey;
@@ -322,7 +330,7 @@ export function CreateRequestPage(): React.JSX.Element {
     event.preventDefault();
     if (!auth.token || createdRequest || submissionInFlight.current) return;
     setError("");
-    if (!locationId || locationsLoading || locationsError) return;
+    if (!locationVerified) return;
     if (kind === "PROBLEM_REPORT" && (managementLoading || managementError)) return;
     if (isDirectProblemAssignment && !divisionIsValid) {
       setError("Selectează divizia responsabilă.");
@@ -381,7 +389,7 @@ export function CreateRequestPage(): React.JSX.Element {
     }
   }
 
-  if (!locationsLoading && !locationsError && loadedLocationsContext === locationsContext && locations.length === 0) {
+  if (locationsReady && locations.length === 0) {
     const executive = auth.principal?.roles.includes("EXECUTIVE_MANAGER");
     return (
       <section className="form-page">
@@ -424,9 +432,10 @@ export function CreateRequestPage(): React.JSX.Element {
           Locația
           {locationsMessage ? (
             <span className={locationsError ? "error" : "muted"}>{locationsMessage}</span>
-          ) : (
+          ) : null}
+          {locations.length > 0 || locationId ? (
             <select
-              disabled={pending || Boolean(createdRequest)}
+              disabled={!locationsReady || pending || Boolean(createdRequest)}
               onChange={(event) => {
                 clearAssignee();
                 setResponsibleDivisionId("");
@@ -435,13 +444,18 @@ export function CreateRequestPage(): React.JSX.Element {
               }}
               value={locationId}
             >
+              {!locationId ? <option value="">Alege locația</option> : null}
+              {!locationsReady && locationId ? <option value={locationId}>{draftLocationName ?? "Locația selectată"} — acces neverificat</option> : null}
               {locations.map((location) => (
                 <option key={location.id} value={location.id}>
                   {location.name}
                 </option>
               ))}
             </select>
-          )}
+          ) : null}
+          {locationsReady && locationDraft.userId === userId && locationDraft.accessChanged ? (
+            <small role="status">Accesul la locația selectată s-a schimbat. Alege o locație disponibilă.</small>
+          ) : null}
         </label>
         {locationsError ? <button className="secondary compact" type="button" onClick={() => setLocationsRetry((value) => value + 1)}>Reîncarcă locațiile</button> : null}
         {kind === "PROBLEM_REPORT" ? (
@@ -711,7 +725,7 @@ export function CreateRequestPage(): React.JSX.Element {
             pending ||
             (kind === "PROBLEM_REPORT" && (managementLoading || Boolean(managementError))) ||
             Boolean(createdRequest) ||
-            !locationId ||
+            !locationVerified ||
             (isDirectProblemAssignment &&
               (!assigneeIsValid || !dueAt || !divisionIsValid))
           }

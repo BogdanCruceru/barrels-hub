@@ -13,7 +13,10 @@ import {
   flushReact,
   type MountedReact,
   mountReact,
+  runInAct,
 } from "./test/mounted-react";
+
+const session = vi.hoisted(() => ({ token: "header.current.signature", userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101" }));
 
 const mocks = vi.hoisted(() => ({
   activateAdminDivision: vi.fn(),
@@ -43,10 +46,10 @@ vi.mock("./auth", () => ({
       displayName: "Executive Test",
       locationIds: [],
       roles: ["EXECUTIVE_MANAGER"],
-      userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",
+      userId: session.userId,
     },
     status: "authenticated",
-    token: "header.current.signature",
+    token: session.token,
   }),
 }));
 
@@ -147,6 +150,8 @@ describe("AdminOrganizationPage", () => {
   let restoreActEnvironment: (() => void) | undefined;
 
   beforeEach(() => {
+    session.token = "header.current.signature";
+    session.userId = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101";
     restoreActEnvironment = enableReactActEnvironment();
     for (const mock of Object.values(mocks)) mock.mockReset();
     mocks.listAdminLocations.mockResolvedValue(locations);
@@ -169,6 +174,69 @@ describe("AdminOrganizationPage", () => {
     await settle();
     return mounted;
   }
+
+  async function rotateSession(page: MountedReact): Promise<void> {
+    session.token = "synthetic.rotated.session";
+    await page.rerender(createElement(MemoryRouter, null, createElement(AdminOrganizationPage)));
+    await settle();
+  }
+
+  it("R1: a late old empty catalog cannot replace the current populated catalog", async () => {
+    let resolveOld!: (rows: AdminLocationDto[]) => void;
+    mocks.listAdminLocations.mockReturnValueOnce(new Promise<AdminLocationDto[]>((resolve) => { resolveOld = resolve; }));
+    const page = await mountPage();
+    expect(page.container.textContent).not.toContain("Nu există încă locații");
+    await rotateSession(page);
+    expect(page.container.textContent).toContain("Barrels Pub");
+    await runInAct(() => resolveOld([]));
+    await settle();
+    expect(page.container.textContent).toContain("Barrels Pub");
+    expect(page.container.textContent).not.toContain("Nu există încă locații");
+  });
+
+  it("R1: old rejection cannot complete a newer pending load or replace its result", async () => {
+    let rejectOld!: (error: Error) => void;
+    let resolveNew!: (rows: AdminLocationDto[]) => void;
+    mocks.listAdminLocations
+      .mockReturnValueOnce(new Promise<AdminLocationDto[]>((_, reject) => { rejectOld = reject; }))
+      .mockReturnValueOnce(new Promise<AdminLocationDto[]>((resolve) => { resolveNew = resolve; }));
+    const page = await mountPage();
+    await rotateSession(page);
+    await runInAct(() => rejectOld(new Error("Obsolete catalog failure")));
+    await settle();
+    expect(page.container.textContent).toContain("Se încarcă organizarea");
+    expect(page.container.textContent).not.toContain("Obsolete catalog failure");
+    expect(page.container.textContent).not.toContain("Nu există încă locații");
+    await runInAct(() => resolveNew(locations));
+    await settle();
+    expect(page.container.textContent).toContain("Barrels Pub");
+  });
+
+  it("R1: current failure stays unknown and only a successful retry establishes empty", async () => {
+    mocks.listAdminLocations.mockRejectedValueOnce(new Error("Current catalog failure")).mockResolvedValueOnce([]);
+    const page = await mountPage();
+    expect(page.container.textContent).toContain("Current catalog failure");
+    expect(page.container.textContent).not.toContain("Nu există încă locații");
+    await dispatchClick(button(page.container, "Încearcă din nou"));
+    await settle();
+    expect(page.container.textContent).toContain("Nu există încă locații");
+  });
+
+  it("failed Division creation retains input and does not advance persisted guidance", async () => {
+    mocks.createAdminDivision.mockRejectedValueOnce(new Error("Division save unavailable"));
+    const page = await mountPage();
+    await dispatchClick(button(page.container, "Deschide diviziile"));
+    await dispatchClick(button(page.container, "Adaugă prima divizie"));
+    await setInputValue(input(page.container, "Cod divizie"), "OPS");
+    await setInputValue(input(page.container, "Nume divizie"), "Operațiuni");
+    await submit(input(page.container, "Nume divizie").closest("form")!);
+    expect(page.container.textContent).toContain("Division save unavailable");
+    expect(input(page.container, "Nume divizie").value).toBe("Operațiuni");
+    expect(page.container.querySelectorAll(".organization-card")).toHaveLength(0);
+    expect(page.container.textContent).not.toContain("Alege locațiile acestei divizii");
+    await dispatchClick(button(page.container, "Locații"));
+    expect(page.container.textContent).toContain("Continuă cu diviziile");
+  });
 
   it("guides first Location creation only after a persisted success, then offers Divisions", async () => {
     mocks.listAdminLocations.mockResolvedValue([]);
