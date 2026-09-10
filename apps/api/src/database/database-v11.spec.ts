@@ -1,4 +1,3 @@
-import { HistoricalV16DatabaseService as DatabaseService } from "../../test/historical-v16-database";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +12,7 @@ import {
 } from "../../test/postgres-test-harness";
 import { IdentityService } from "../auth/identity.service";
 import {
+  DatabaseService,
   POSTGRES_SCHEMA_V11_LOCK_SQL,
   POSTGRES_SCHEMA_V11_SECURITY_SQL,
   SCHEMA_MIGRATION_V11_SQL,

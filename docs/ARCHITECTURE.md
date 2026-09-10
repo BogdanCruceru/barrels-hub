@@ -1,6 +1,6 @@
-# As-built architecture — effective schema v17
+# As-built architecture — effective schema v16
 
-Scope: repository implementation including the [Slice 1 operational Location catalog](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog) and [Slice 2 clean initialization](AI-PROJECT-CONTEXT.md#slice-2-clean-database-initialization). Earlier [technical gate evidence](PROJECT-CURRENT-STATE.md) remains historical. This is source-level documentation, not a live infrastructure audit or evidence of promotion/deployment.
+Scope: repository application restored to pre-Slice-2 `789fabf59f9effbd819123a09e398779e5d4e51f`, including the [Slice 1 operational Location catalog](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog). Slice 2 clean initialization was rolled back after the [2026-09-10 runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback); its design/test details below are historical, not available functionality or recovered-runtime evidence. Earlier [technical gate evidence](PROJECT-CURRENT-STATE.md) remains historical. This is source-level documentation, not a live infrastructure audit or evidence of promotion/deployment.
 
 ```text
 Browser/PWA → React Web (Vite build, Caddy serving) → NestJS /api/v1
@@ -25,9 +25,9 @@ Application authorization uses current user/access state and canonical entity fi
 
 ## Organization and work
 
-- Admin catalog: PostgreSQL `locations`, `divisions`, `location_divisions`, active/inactive identities. Historical v12 seeds the three canonical Location identities on fresh legacy initialization. The separate clean initializer executes a seedless baseline instead; Divisions/mappings are instance business data, not automatically populated defaults.
+- Admin catalog: PostgreSQL `locations`, `divisions`, `location_divisions`, active/inactive identities. Historical v12 seeds the three canonical Location identities on fresh legacy initialization. The separate Slice 2 clean initializer is rolled back; Divisions/mappings are instance business data, not automatically populated defaults.
 - Operational [OrganizationService](../apps/api/src/organization/organization.service.ts) uses persisted `locations` through the existing [AdminOrganizationRepository](../apps/api/src/admin-organization/admin-organization.repository.ts) in PostgreSQL/PGlite mode. `/locations` returns active rows filtered by the authenticated user's explicit current location access; empty access returns zero operational Locations. Creating a Location grants no access automatically. New active Locations are usable by authorized actors in Request creation and assignment/assignee lookup, subject to the existing backend policies; Task filters and reports remain scoped.
-- Operational availability rejects inactive/nonexistent Locations for new work where required. Historical record access and idempotent replay retain their existing policies. Legacy v12's three Location seeds and startup ID/code verification remain unchanged. Slice 2 supplies a separate zero-location database baseline; first-Administrator bootstrap remains pending.
+- Operational availability rejects inactive/nonexistent Locations for new work where required. Historical record access and idempotent replay retain their existing policies. Legacy v12's three Location seeds and startup ID/code verification remain unchanged. Separate zero-location initialization and first-Administrator bootstrap remain pending after the rollback.
 - Nonpersistent memory mode retains the legacy `pilotLocations` catalog. Persisted modes never fall back to that list when the database catalog is empty or unavailable. Memory-mode behavior is not proof of hosted/commercial PostgreSQL behavior.
 - `users.location_ids` remains access context. `user_location_divisions` supports exact assignment eligibility. `user_management_scopes` grants role-compatible management authority. Neither silently replaces the other.
 - Tasks have canonical source request, assignee, location, optional responsible division, due date and JSON lifecycle payload. States: ASSIGNED, ACKNOWLEDGED, IN_PROGRESS, BLOCKED, RESOLVED, ADMIN_CLOSED. Manager closure of a resolved Task is metadata (`managerDecision=CLOSED`), not a new CLOSED Task status. Locks/CAS protect concurrent writes. Administrative closure is not equivalent to successful fulfillment.
@@ -43,7 +43,13 @@ Application authorization uses current user/access state and canonical entity fi
 
 ## Migration and packaging
 
-Real historical SQL/invariant verification remains in DatabaseService; [initialization and v17 metadata](../apps/api/src/database/database-initialization.ts) are separate. No newer migration existed at the approved Slice 2 source base. Historical v1–v16 SQL, v12 seeds and legacy verification are unchanged. Normal startup first classifies origin under an initialization lock. A pristine unmarked database follows the legacy path; an unmarked contiguous legacy ledger can resume that path. A verified clean receipt uses baseline coverage and never replays v1–v16. Unknown/malformed metadata, missing clean provenance, gaps/conflicting ledger entries or schema/security drift fail closed.
+**Current restored source:** DatabaseService uses the pre-Slice-2 historical v1–v16 migration chain and legacy verification. The v17 classifier, metadata migration, seedless initializer and effective-schema capability API are absent. Do not run initialization or migrations as a recovery check.
+
+### Historical Slice 2 migration design
+
+The following records implementation `5da1919` before its 2026-09-10 rollback; it does not describe the current restored startup.
+
+Real historical SQL/invariant verification remains in DatabaseService; [initialization and v17 metadata](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/database-initialization.ts) are separate. No newer migration existed at the approved Slice 2 source base. Historical v1–v16 SQL, v12 seeds and legacy verification are unchanged. Normal startup first classifies origin under an initialization lock. A pristine unmarked database follows the legacy path; an unmarked contiguous legacy ledger can resume that path. A verified clean receipt uses baseline coverage and never replays v1–v16. Unknown/malformed metadata, missing clean provenance, gaps/conflicting ledger entries or schema/security drift fail closed.
 
 | Origin | Effective coverage at v17 | Persisted migration ledger |
 |---|---|---|
@@ -54,15 +60,17 @@ Real historical SQL/invariant verification remains in DatabaseService; [initiali
 
 V17 adds only `schema_initialization` and its protection function/triggers: singleton origin, baseline ID/checksum/coverage for clean origin, initialization UUID and timestamp. Constraints and immutable row/truncate triggers protect the receipt; PostgreSQL applies RLS and revokes client access. It stores no credentials or customer-identifying infrastructure values. Catalog verification checks the protection schema, including enabled triggers. This is verifiable database metadata, not cryptographic attestation against a privileged owner who can rewrite both schema and data.
 
-The [frozen clean baseline](../apps/api/src/database/clean-baseline-v16.json) has ID `report-track-clean-v16-v1`. Its SHA-256 is pinned in initialization code and covers `JSON.stringify()` of the parsed artifact (DDL, security, source reference and expected contracts), independent of file line endings/indentation. The artifact was derived from the unchanged v1–v16 chain on disposable PostgreSQL 17.11 using schema-only pg_dump, excluding comments, session settings, random psql guards and redundant public-schema creation. Historical RLS/revocations/default privileges are explicit security DDL; the global function-default policy is not assumed to be captured by a public-schema-only dump.
+The [frozen clean baseline](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/clean-baseline-v16.json) has ID `report-track-clean-v16-v1`. Its SHA-256 is pinned in initialization code and covers `JSON.stringify()` of the parsed artifact (DDL, security, source reference and expected contracts), independent of file line endings/indentation. The artifact was derived from the unchanged v1–v16 chain on disposable PostgreSQL 17.11 using schema-only pg_dump, excluding comments, session settings, random psql guards and redundant public-schema creation. Historical RLS/revocations/default privileges are explicit security DDL; the global function-default policy is not assumed to be captured by a public-schema-only dump.
 
-[Parity tests](../apps/api/src/database/database-initialization.spec.ts) independently execute historical v1–v16 and compare catalog structure, columns/defaults, constraints, indexes, sequences, rules/triggers, RLS/policies, effective grants and default privileges. Shared schema is stored once; PGlite's historical lack of PostgreSQL server-role RLS/default-privilege hardening is an explicit engine override. Neither engine executes business seed DML in the clean path. Once approved/distributed, do not edit this baseline in place; use reviewed additive migrations or a separately reviewed new baseline identity.
+[Parity tests](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/database-initialization.spec.ts) independently execute historical v1–v16 and compare catalog structure, columns/defaults, constraints, indexes, sequences, rules/triggers, RLS/policies, effective grants and default privileges. Shared schema is stored once; PGlite's historical lack of PostgreSQL server-role RLS/default-privilege hardening is an explicit engine override. Neither engine executes business seed DML in the clean path. Once approved/distributed, do not edit this baseline in place; use reviewed additive migrations or a separately reviewed new baseline identity.
 
 Startup can write schema metadata. Do not point a newer API at an old live database merely to inspect it. Never edit ledger rows to manufacture compatibility.
 
 ## Clean initialization entrypoint
 
-The dedicated [initializer](../apps/api/src/database/initialize-clean.ts) constructs only DatabaseService/ConfigService. It does not load AppModule or dotenv, start HTTP, attachment/Push workers, outbound delivery, provisioning or credential discovery. With the reviewed API built, invoke from the repository root:
+**Historical Slice 2 procedure only:** this entrypoint was removed by the rollback and is unavailable in current source. The commands and behavior below describe `5da1919`; do not execute them during recovery. Any reintroduction requires separate review after service recovery.
+
+The dedicated [initializer](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/initialize-clean.ts) constructs only DatabaseService/ConfigService. It does not load AppModule or dotenv, start HTTP, attachment/Push workers, outbound delivery, provisioning or credential discovery. With the reviewed API built, invoke from the repository root:
 
 ```powershell
 node apps/api/dist/database/initialize-clean.js --help

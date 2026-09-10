@@ -1,6 +1,6 @@
 # Barrels Hub
 
-Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema efectivă v17 în cod. Starea deploymenturilor se verifică separat.
+Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v16.
 
 ## Începe aici
 

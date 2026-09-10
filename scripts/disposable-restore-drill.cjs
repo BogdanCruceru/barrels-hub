@@ -297,9 +297,7 @@ async function snapshot(pool) {
     fingerprints[tablename] = row.hash;
   }
   const ledger = (await pool.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r) => r.version);
-  assert.deepEqual(ledger, Array.from({length:17},(_,i)=>i+1));
-  assert.equal(counts.schema_initialization,1);
-  assert.equal((await pool.query('SELECT origin FROM schema_initialization')).rows[0].origin,'LEGACY');
+  assert.deepEqual(ledger, Array.from({length:16},(_,i)=>i+1));
   // NULL relacl means PostgreSQL's default owner-only ACL, not missing protection.
   // Compare effective ACLs and additionally check actual client-role permissions.
   const security = (await pool.query(`SELECT c.relname,c.relrowsecurity,c.relforcerowsecurity,
@@ -360,7 +358,7 @@ async function main() {
     const before = await snapshot(sourcePool);
     assert.equal(before.counts.users,2); assert.equal(before.counts.locations,4); // Three v12 canonical seed rows + one synthetic.
     assert.equal(before.counts.work_requests,3); assert.equal(before.counts.tasks,2);
-    console.log(JSON.stringify({phase:'source',version:sql(source,source.db,'SHOW server_version'),schema:17,counts:before.counts}));
+    console.log(JSON.stringify({phase:'source',version:sql(source,source.db,'SHOW server_version'),schema:16,counts:before.counts}));
     stage = 'dump and archive validation';
     directory.validate();
     docker('exec',source.id,'pg_dump','-U','postgres','-d',source.db,'--format=custom','--file=/tmp/drill.dump');
@@ -378,7 +376,7 @@ async function main() {
     const targetPool = new Pool({connectionString:target.url}); pools.push(targetPool);
     const after = await snapshot(targetPool);
     assert.deepEqual(after,before);
-    console.log(JSON.stringify({phase:'restored',schema:17,counts:after.counts,allTableFingerprintsMatch:true,
+    console.log(JSON.stringify({phase:'restored',schema:16,counts:after.counts,allTableFingerprintsMatch:true,
       constraintsSecuritySequencesMatch:true,orphans:0,archiveBytes:statSync(archive).size,archiveSha256:digest,result:'PASS'}));
   }, async () => {
     stage = 'cleanup';

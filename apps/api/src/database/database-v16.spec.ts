@@ -1,4 +1,3 @@
-import { HistoricalV16DatabaseService as DatabaseService } from "../../test/historical-v16-database";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +6,7 @@ import { ConfigService } from "@nestjs/config";
 import { afterEach, describe, expect, it } from "vitest";
 import { PostgresTestHarness } from "../../test/postgres-test-harness";
 import { seedScopeFixture, scopeIds as ids } from "../../test/management-scopes.fixture";
-import { POSTGRES_SCHEMA_V16_LOCK_SQL, SCHEMA_MIGRATION_V16_SQL } from "./database.service";
+import { DatabaseService, POSTGRES_SCHEMA_V16_LOCK_SQL, SCHEMA_MIGRATION_V16_SQL } from "./database.service";
 
 interface Internals {
   runSchemaMigrationV16(): Promise<void>;

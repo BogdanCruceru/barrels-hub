@@ -68,9 +68,11 @@ Slice 1 removed fixed `pilotLocations` as the runtime authority for operational 
 
 The [operational integration tests](../apps/api/src/organization/organization.locations.postgres.spec.ts) verify Administration-created Locations, all three legacy Locations, authorization, assignment and scoped filters/reports. This [verified source behavior](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog) also passed [Development/Test deployment verification and Product Owner manual acceptance on 2026-09-09](INSTANCE-REGISTRY.md#developmenttest-slice-1-close-out). It does not implement Commercial Clean zero-location initialization or initial Executive/bootstrap provisioning: legacy v12 seeds and startup verification remain unchanged.
 
-## Implemented: Slice 2 clean database foundation
+## Historical: Slice 2 clean database foundation
 
-Slice 2 implements the separate database foundation in [DatabaseService](../apps/api/src/database/database.service.ts) and the [one-shot operator entrypoint](../apps/api/src/database/initialize-clean.ts). Disposable PostgreSQL and PGlite tests verify empty initialization, restart, synthetic onboarding, legacy compatibility, rollback, contention, target binding, schema/security parity and refusal of malformed provenance/history. This is local source/test evidence; it does not claim commercial provisioning or deployment.
+**2026-09-10 — rolled back from source after failed Development/Test API startup.** Clean initialization is no longer implemented in the restored source; Commercial Clean remains NOT deployed/verified. Runtime recovery is pending independent verification. The following preserves local design/test evidence for `5da1919`, not current functionality. See the [2026-09-10 runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback).
+
+Slice 2 implemented the separate database foundation in [historical DatabaseService](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/database.service.ts) and the [historical one-shot operator entrypoint](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/initialize-clean.ts). Disposable PostgreSQL and PGlite tests verify empty initialization, restart, synthetic onboarding, legacy compatibility, rollback, contention, target binding, schema/security parity and refusal of malformed provenance/history. This is local source/test evidence; it does not claim commercial provisioning or deployment.
 
 The immutable seedless v16 baseline records `CLEAN_BASELINE` origin, baseline ID/checksum/coverage and a non-secret initialization UUID/time in v17 metadata. Its migration ledger contains only v17, which actually ran. Legacy installations retain their real 1–16 rows/timestamps, original v12 seeds and ID/code verification, and append v17. Neither an environment variable nor ordinary application startup can select clean initialization for an existing database.
 
@@ -82,16 +84,16 @@ Use the [fresh-target procedure and supported-target limits](ARCHITECTURE.md#cle
 
 ## Current implementation gaps
 
-These remaining findings describe source after the Slice 2 database foundation, as recorded in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
+These findings describe the source restored to pre-Slice-2 v16, as recorded in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
 
-1. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. There is no dedicated first-Administrator command. Explicit development/test demo mode remains available for legacy workflows and is rejected on clean origin.
+1. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. There is no dedicated first-Administrator command. Explicit development/test demo mode remains available for legacy workflows. The separate clean initializer and its clean-origin safeguards are rolled back and must be reviewed before reintroduction.
 2. [User create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) require at least one location. Initial Executive provisioning/editing needs a narrowly scoped solution; do not relax operational authorization.
 3. [Location administration](../apps/web/src/AdminOrganizationPage.tsx), [Home](../apps/web/src/HomePage.tsx) and [request creation](../apps/web/src/CreateRequestPage.tsx) need clearer clean-start guidance. Existing empty Tasks, Requests, Inbox, approvals and report states should be preserved and tested.
 
-The existing [fresh legacy startup tests](../apps/api/src/database/database-clean-start.spec.ts) retain the three-location baseline. Separate [Slice 2 initialization tests](../apps/api/src/database/database-initialization.spec.ts) verify the zero-user/zero-location clean foundation and its history, security and restart rules. One-account bootstrap and its authorization/UX tests remain future work.
+The existing [fresh legacy startup tests](../apps/api/src/database/database-clean-start.spec.ts) retain the three-location baseline. Historical [Slice 2 initialization tests](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/database-initialization.spec.ts) verified the zero-user/zero-location clean foundation and its history, security and restart rules. The separate clean foundation is pending again after rollback; one-account bootstrap and its authorization/UX tests remain future work.
 
 ## Future provisioning safeguards
 
-The clean database initializer now exists, but this document does not authorize executing it against a live target. Next, design a transaction-safe, operator-controlled one-Executive bootstrap. It must verify clean provenance and the intended target, reject nonempty/duplicate account provisioning, avoid default/shared credentials and preserve existing-instance behavior.
+The clean database initializer is rolled back and unavailable; this document does not authorize executing it against a live target. After separately reviewed remediation and verification of the foundation, design a transaction-safe, operator-controlled one-Executive bootstrap. It must verify clean provenance and the intended target, reject nonempty/duplicate account provisioning, avoid default/shared credentials and preserve existing-instance behavior.
 
 Use separate deployment, PostgreSQL, Object Storage, secrets and domain. Never derive the new instance from a client backup or enable live-client delivery/storage credentials. Record independent verification in [INSTANCE-REGISTRY.md](INSTANCE-REGISTRY.md). Account identity, protected credential provisioning and approved asset integration remain prerequisites before presentation use.

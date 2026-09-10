@@ -1,4 +1,3 @@
-import { HistoricalV16DatabaseService as DatabaseService } from "../../test/historical-v16-database";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,6 +7,7 @@ import { Pool, type QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
 import { AttachmentsRepository } from "../attachments/attachments.repository";
 import {
+  DatabaseService,
   POSTGRES_SCHEMA_V9_LOCK_SQL,
   SCHEMA_MIGRATION_V9_SQL,
 } from "./database.service";

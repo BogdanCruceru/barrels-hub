@@ -1,17 +1,8 @@
-import { mkdirSync, realpathSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync } from "node:fs";
 import { PGlite } from "@electric-sql/pglite";
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
-
-import {
-  applyV17, assertFreshTarget, assertZeroOperationalRows, classifySchema, createCleanBaseline,
-  CURRENT_SCHEMA_VERSION, INITIALIZATION_LOCK, INITIALIZATION_UNLOCK,
-  InitializationError, initializationFailure, type SchemaState,
-} from "./database-initialization";
-import { acquirePgliteOwnership, validateBinding, verifyTargetBinding, type CleanTargetBinding } from "./clean-target";
-import type { SchemaExecutor } from "./schema-contract";
 
 const schemaMigrationV1V2 = `
   CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1139,9 +1130,6 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(DatabaseService.name);
   private pglite?: PGlite;
   private pool?: Pool;
-  private releasePgliteOwnership?: () => void;
-  private pgliteDirectory?: string;
-  private initializationTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly config: ConfigService) {}
 
@@ -1161,20 +1149,20 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       return;
     }
 
-    await this.connect();
-    await this.withInitializationLock(async () => {
-      const state = await classifySchema(this.schemaExecutor(), this.persistentEngine());
-      if (state.origin === "CLEAN_BASELINE") {
-        this.assertCleanDemoDisabled();
-        return;
+    if (this.storage === "postgres") {
+      const connectionString = this.config.get<string>("DATABASE_URL");
+      if (!connectionString) {
+        throw new Error("DATABASE_URL este obligatoriu cand DATA_STORE=postgres.");
       }
-      await this.runLegacyMigrations();
-      await this.runSchemaMigrationV17();
-    });
-    this.logger.log(this.storage + " conectat; schema v" + CURRENT_SCHEMA_VERSION + " este pregatita.");
-  }
+      this.pool = new Pool({ connectionString });
+      await this.pool.query("SELECT 1");
+    } else {
+      const dataDir = this.config.get<string>("PGLITE_DATA_DIR", "./data/pglite");
+      mkdirSync(dataDir, { recursive: true });
+      this.pglite = new PGlite(dataDir);
+      await this.pglite.waitReady;
+    }
 
-  private async runLegacyMigrations(): Promise<void> {
     if (this.pglite) await this.pglite.exec(schemaMigrationV1V2);
     else await this.pool?.query(schemaMigrationV1V2);
 
@@ -1194,166 +1182,12 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV14();
     await this.runSchemaMigrationV15();
     await this.runSchemaMigrationV16();
-
+    this.logger.log(`${this.storage} conectat; schema v16 este pregatita.`);
   }
 
   async onApplicationShutdown(): Promise<void> {
     await this.pool?.end();
-    this.pool = undefined;
-    try { await this.pglite?.close(); } finally {
-      this.pglite = undefined;
-      this.releasePgliteOwnership?.();
-      this.releasePgliteOwnership = undefined;
-    }
-  }
-
-  private persistentEngine(): "postgres" | "pglite" {
-    const storage = this.storage;
-    if (storage === "memory") initializationFailure("persistent_database_required");
-    return storage;
-  }
-
-  private async connect(): Promise<void> {
-    if (this.pool || this.pglite) return;
-    if (this.storage === "postgres") {
-      const connectionString = this.config.get<string>("DATABASE_URL");
-      if (!connectionString) throw new Error("DATABASE_URL este obligatoriu cand DATA_STORE=postgres.");
-      this.pool = new Pool({ connectionString });
-      await this.pool.query("SELECT 1");
-    } else if (this.storage === "pglite") {
-      const directory = resolve(this.config.get<string>("PGLITE_DATA_DIR", "./data/pglite"));
-      mkdirSync(directory, { recursive: true });
-      this.pgliteDirectory = realpathSync(directory);
-      this.releasePgliteOwnership = acquirePgliteOwnership(directory);
-      try {
-        this.pglite = new PGlite(directory);
-        await this.pglite.waitReady;
-      } catch (error) {
-        this.releasePgliteOwnership(); this.releasePgliteOwnership = undefined;
-        throw error;
-      }
-    } else initializationFailure("persistent_database_required");
-  }
-
-  private schemaExecutor(): SchemaExecutor {
-    return { query: (sql, values) => this.query(sql, values), exec: async sql => {
-      if (this.pglite) await this.pglite.exec(sql); else await this.pool!.query(sql);
-    } };
-  }
-
-  private async withInitializationLock<Result>(work: () => Promise<Result>): Promise<Result> {
-    const previous = this.initializationTail;
-    let release!: () => void;
-    this.initializationTail = new Promise<void>(resolve => { release = resolve; });
-    await previous;
-    let client: PoolClient | undefined;
-    try {
-      if (this.pool) {
-        client = await this.pool.connect();
-        await client.query("SET lock_timeout = '10s'");
-        await client.query(INITIALIZATION_LOCK);
-      }
-      return await work();
-    } finally {
-      try {
-        if (client) {
-          try { await client.query(INITIALIZATION_UNLOCK); }
-          // Never return a possibly locked/broken coordinator session to the pool.
-          finally { client.release(true); }
-        }
-      } finally { release(); }
-    }
-  }
-
-  private async runSchemaMigrationV17(): Promise<void> {
-    if (this.pglite) {
-      await this.pgliteTransaction(db => applyV17(db, "pglite", "LEGACY"));
-    } else {
-      await this.transaction(async transaction => {
-        const executor: SchemaExecutor = { query: transaction.query, exec: async sql => {
-          await transaction.query(sql);
-        } };
-        await applyV17(executor, "postgres", "LEGACY");
-      });
-    }
-  }
-
-  /** The single authority for migration coverage; never fabricate historical ledger entries. */
-  async schemaState(): Promise<SchemaState> {
-    return classifySchema(this.schemaExecutor(), this.persistentEngine());
-  }
-
-  async hasSchemaCapability(version: number): Promise<boolean> {
-    if (!Number.isInteger(version) || version < 1 || version > CURRENT_SCHEMA_VERSION) return false;
-    try { return (await this.schemaState()).version >= version; }
-    catch (error) { if (error instanceof InitializationError) return false; throw error; }
-  }
-
-  private assertCleanDemoDisabled(): void {
-    const demo = this.config.get<unknown>("DEMO_USERS_ENABLED");
-    if (demo !== undefined && demo !== "false") initializationFailure("clean_origin_demo_seeding_forbidden");
-  }
-
-  // Inert production hook; tests inject failures without changing SQL or using live data.
-  private async initializationPhase(_phase: string): Promise<void> {}
-
-  async initializeClean(binding: CleanTargetBinding): Promise<{ status: "INITIALIZED" | "ALREADY_INITIALIZED" }> {
-    validateBinding(binding, this.config.get<unknown>("DATA_STORE"));
-    this.assertCleanDemoDisabled();
-    if (binding.engine === "pglite" && resolve(this.config.get<string>("PGLITE_DATA_DIR", "")) !== binding.directory) {
-      initializationFailure("clean_target_identity_mismatch");
-    }
-    await this.connect();
-    return this.withInitializationLock(async () => {
-      let commitAttempted = false;
-      let client: PoolClient | undefined;
-      const initialize = async (db: SchemaExecutor) => {
-        await verifyTargetBinding(db, binding, this.pgliteDirectory);
-        await this.initializationPhase("after-binding");
-        const objects = await db.query<{ present: boolean }>(
-          "SELECT to_regclass('public.schema_initialization') IS NOT NULL AS present");
-        if (objects.rows[0]?.present) {
-          const state = await classifySchema(db, this.persistentEngine());
-          if (state.origin !== "CLEAN_BASELINE" || state.receipt?.initialization_id !== binding.initializationId.toLowerCase()) {
-            initializationFailure("clean_initialization_identity_conflict");
-          }
-          await assertZeroOperationalRows(db);
-          return { status: "ALREADY_INITIALIZED" as const };
-        }
-        await assertFreshTarget(db);
-        await this.initializationPhase("before-baseline");
-        await createCleanBaseline(db, this.persistentEngine());
-        await this.initializationPhase("after-baseline");
-        await applyV17(db, this.persistentEngine(), "CLEAN_BASELINE", binding.initializationId);
-        await this.initializationPhase("after-v17");
-        await assertZeroOperationalRows(db);
-        await this.initializationPhase("before-commit");
-        return { status: "INITIALIZED" as const };
-      };
-      try {
-        let result: { status: "INITIALIZED" | "ALREADY_INITIALIZED" };
-        if (this.pool) {
-          client = await this.pool.connect();
-          await client.query("BEGIN");
-          // The coordinator connection holds the initialization lock through COMMIT.
-          result = await initialize(this.postgresMigrationExecutor(client));
-          commitAttempted = true;
-          await client.query("COMMIT");
-        } else {
-          result = await this.pgliteTransaction(async db => {
-            const value = await initialize(db);
-            commitAttempted = true;
-            return value;
-          });
-        }
-        await this.initializationPhase("after-commit");
-        return result;
-      } catch (error) {
-        if (commitAttempted) initializationFailure("clean_initialization_commit_outcome_unknown");
-        if (client) await client.query("ROLLBACK");
-        throw error;
-      } finally { client?.release(commitAttempted); }
-    });
+    await this.pglite?.close();
   }
 
   async query<Row extends QueryResultRow = QueryResultRow>(

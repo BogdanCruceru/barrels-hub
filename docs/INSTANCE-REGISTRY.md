@@ -12,12 +12,12 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
 | Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` intended; implementation/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
-| Git SHA — deployed Web / API | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | v16; exactly one v16 ledger row | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Git SHA — last successful verified Web / API (2026-09-09) | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v16; one v16 row, zero v17 rows (Product Owner verification after the Slice 2 crashes, 2026-09-10) | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Deployment verification date | 2026-09-09, checks completed at 14:37 UTC | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Slice 1 Development/Test PASS; see dated evidence below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 1 PASS is historical. Slice 2 API FAILED/CRASHED; rollback initiated, recovery verification pending; see incident below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
 
@@ -63,6 +63,23 @@ The accepted pre-promotion checkpoint is `C:\Backups\BarrelHub\Development-Test\
 The full restore to a new owned disposable PostgreSQL **17.6** target exited **0**. Its ledger was **v16**, with exactly **one v16 row** and **zero v17 rows**; data, structure, constraints, indexes and sequences were verified. Disposable resources were removed, and archive/manifest ACLs were restricted to the operator, SYSTEM and Administrators. The earlier Slice 1 backup remains separate historical evidence.
 
 This record does not advance the deployed Web/API SHAs or certify v17 deployment, Slice 2 Development/Test PASS or Commercial Clean deployment. Client Production remains unverified by this checkpoint. Object Storage recovery is separate and unchanged; runtime/schema verification after promotion must be recorded independently.
+
+## Development/Test Slice 2 runtime failure and rollback
+
+**2026-09-10 — Product Owner supplied runtime/database evidence; rollback initiated, runtime recovery not yet verified.**
+
+| Check | Evidence / decision |
+|---|---|
+| Attempted Development/Test source | `2598470f2a12e9fdefe45d3bf1f086aac0e1e557`, including Slice 2 implementation `5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d` |
+| API runtime | **FAILED / CRASHED**, in a crash/restart loop; `InitializationError: initialization_metadata_schema_invalid` |
+| Reported stack | `verifyMetadataSchema`, `classifySchema`, `applyV17`, `DatabaseService.runSchemaMigrationV17`, `DatabaseService.transaction`, `DatabaseService.withInitializationLock` |
+| Independent read-only database verification after crashes | `MAX(schema_migrations.version) = 16`; v16 rows = **1**; v17 rows = **0**; total ledger rows = **16**. V17 did **not** commit |
+| Development/Test Supabase | Product Owner reports **ACTIVE_HEALTHY** |
+| Authorized recovery | Reviewed history-preserving revert of Slice 2 application/test/helper changes, restoring exact content from `789fabf59f9effbd819123a09e398779e5d4e51f`; preserve the pre-v17 recovery checkpoint above |
+| Recovery boundary | No database restore, ledger/metadata edit, manual migration, CLEAN initializer, Storage change or manual Railway action. No Client Production access or new claim about its state |
+| Commercial Clean | **NOT deployed/verified**; clean initialization removed from restored source |
+
+After the normal rollback push, the Product Owner / ChatGPT must independently verify the API deployment, logs, health, database remaining v16 and application usability. No recovered service SHA or successful runtime status is claimed here. Root cause is **not established**; diagnosis belongs on an isolated branch/disposable target after service recovery.
 
 ## Copyable record
 
