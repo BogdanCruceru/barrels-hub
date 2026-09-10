@@ -65,6 +65,14 @@ After an explicit own-Location access save, the Administrator can choose **Reîn
 
 After the Organization recovery correction, Web typecheck/build and two full Web runs passed (61 files, 1006 tests each), including nine new recovery cases and retained R1–R3/failed-Division-create coverage. No API, contracts, migration, environment or dependency changes were needed. The repository has no configured real-browser acceptance tooling; mounted tests and responsive CSS review do not prove browser geometry. Desktop and 320/360/390px manual acceptance remain pending after separately authorized promotion. No live database, Client Production, Storage or hosted configuration was accessed or changed; this source work is not Development/Test runtime PASS or Commercial provisioning evidence.
 
+## Slice 5: product branding profiles
+
+**2026-09-10 — IMPLEMENTED LOCALLY / PRODUCT OWNER REVIEW PENDING.** From shared base `88552330359abff6e9785b836dc1538d8d35461f`, [Slice 5](SLICE-5-BRANDING-PROFILES.md) adds `barrel-hub` and `report-track` presentation profiles. Web build-time `VITE_BRAND_PROFILE` and API startup `BRAND_PROFILE` are non-secret exact selectors. Missing preserves Barrel Hub; explicitly invalid values fail. API consumption is limited to XLSX filename prefixes and rejects invalid configuration before normal database/worker startup hooks.
+
+Barrel Hub retains its naming variants, artwork, warm palette and layout. Report & Track has the approved logo, separately generated icons, limited navy/blue/green tokens, a compact text header and light Login/recovery treatment. HTML, PWA and Web-worker push use the same selected Web profile. Existing Home/workflows/navigation, auth, authorization, contracts, technical identifiers and database/Storage behavior remain unchanged; no migration or new dependency.
+
+Development/Test remains the Barrel Hub baseline by default. No live variables, Railway, Client Production, database or Storage were accessed or changed; no push/deployment occurred. Hosted Commercial Report & Track remains NOT deployed. Local tests and source are distinct from hosted/manual acceptance, especially installed-PWA updates and exact mobile geometry. The [instance registry](INSTANCE-REGISTRY.md) retains separately verified deployed SHAs.
+
 ## Verified source observation and historical differences
 
 Repository inspection on **2026-09-09**, after fetching origin, verified the Development/Test source `origin/feature/task-deadline` at **`f9d77c13d20234c61d93fb89b4f45bc32ab4c924`**. This is the original documentation source observation, not an evergreen latest SHA or a live deployed SHA. No live infrastructure was inspected during that original documentation task; later verified Development/Test source and deployment evidence is recorded separately in the [instance registry](INSTANCE-REGISTRY.md#developmenttest-slice-1-close-out). Other instances remain UNVERIFIED.
@@ -110,7 +118,7 @@ When any of these documents changes materially and the change is committed or pr
 |---|---|
 | Approved isolation and instance strategy | [Instance and branding architecture](INSTANCE-AND-BRANDING-ARCHITECTURE.md) |
 | Commercial baseline and onboarding | [Report & Track Commercial Clean](REPORT-TRACK-COMMERCIAL-CLEAN.md) |
-| Approved copy and pending visual integration | [Branding](BRANDING.md) |
+| Product profiles and approved visual integration | [Branding](BRANDING.md) |
 | Deployment evidence and unknowns | [Instance registry](INSTANCE-REGISTRY.md) |
 | Environment terminology | [Environments](ENVIRONMENTS.md) |
 | Existing implementation and permissions | [Architecture](ARCHITECTURE.md), [permissions](PERMISSIONS.md) |

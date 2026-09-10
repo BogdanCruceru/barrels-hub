@@ -88,6 +88,12 @@ The [operational integration tests](../apps/api/src/organization/organization.lo
 
 After the recovery correction, typecheck/build and both full Web runs passed (61 files / 1006 tests each), including nine new recovery cases and retained R1–R3/failed-Division-create coverage. No API/contracts/database/env/dependency changes. Hosted desktop and real 320/360/390px mobile acceptance remain pending; jsdom does not prove physical layout. Commercial infrastructure and real bootstrap remain separately authorized work.
 
+### Slice 5 source implementation
+
+**2026-09-10 — IMPLEMENTED LOCALLY / REVIEW AND HOSTED ACCEPTANCE PENDING.** [Product profiles](SLICE-5-BRANDING-PROFILES.md) now supply the approved Report & Track logo, icons, navy/blue/green identity, HTML/PWA/push presentation and branded report filenames. Missing selectors retain the exact legacy Barrel Hub presentation. Explicit `report-track` Web/API selections are required for a future Commercial instance; branding cannot select data targets, grant access, initialize, bootstrap or reset data.
+
+This removes the source-level configurable-branding gap. It does not provision or deploy Commercial Clean, create a real Administrator, establish empty Storage or authorize a customer release. Development/Test keeps its Barrel Hub baseline; no hosted configuration or runtime was changed. Exact mobile/browser and installed-PWA acceptance remains separately recorded work.
+
 ## Current implementation gaps
 
 These remaining findings describe the source after Slice 1, as recorded in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
@@ -103,4 +109,4 @@ Current [clean-start tests](../apps/api/src/database/database-clean-start.spec.t
 
 Use the ordinary PostgreSQL application path on a separately authorized new isolated project. Decide how to avoid/remove the three legacy Location seeds and provision the first Administrator in separate tasks; do not introduce CLEAN provenance or managed provider certification. No migration, account creation or cloud execution is authorized by this document update.
 
-Use separate deployment, PostgreSQL, Object Storage, secrets and domain. Never derive the new instance from a client backup or enable live-client delivery/storage credentials. Record independent verification in [INSTANCE-REGISTRY.md](INSTANCE-REGISTRY.md). Account identity, protected credential provisioning and approved asset integration remain prerequisites before presentation use.
+Use separate deployment, PostgreSQL, Object Storage, secrets and domain. Never derive the new instance from a client backup or enable live-client delivery/storage credentials. Record independent verification in [INSTANCE-REGISTRY.md](INSTANCE-REGISTRY.md). Account identity, protected credential provisioning and hosted acceptance of the integrated approved brand assets remain prerequisites before presentation use.

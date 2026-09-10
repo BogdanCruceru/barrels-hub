@@ -1,3 +1,4 @@
+import { brand } from "./brand";
 import type {
   RequestReportExportQuery,
   RequestReportQuery,
@@ -500,16 +501,16 @@ function taskReportQuery(
 }
 
 function taskReportFilename(contentDisposition: string | null): string {
-  if (!contentDisposition) return "barrel-hub-taskuri.xlsx";
+  if (!contentDisposition) return `${brand.exportPrefix}-taskuri.xlsx`;
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition)?.[1];
   const quoted = /filename="([^"]+)"/i.exec(contentDisposition)?.[1];
   const plain = /filename=([^;\s]+)/i.exec(contentDisposition)?.[1];
   let candidate = encoded ?? quoted ?? plain;
-  if (!candidate) return "barrel-hub-taskuri.xlsx";
+  if (!candidate) return `${brand.exportPrefix}-taskuri.xlsx`;
   try {
     candidate = decodeURIComponent(candidate);
   } catch {
-    return "barrel-hub-taskuri.xlsx";
+    return `${brand.exportPrefix}-taskuri.xlsx`;
   }
   const safe = Array.from(candidate)
     .filter((character) => {
@@ -518,7 +519,7 @@ function taskReportFilename(contentDisposition: string | null): string {
     })
     .join("")
     .trim();
-  return safe.toLowerCase().endsWith(".xlsx") ? safe : "barrel-hub-taskuri.xlsx";
+  return safe.toLowerCase().endsWith(".xlsx") ? safe : `${brand.exportPrefix}-taskuri.xlsx`;
 }
 
 export function getTaskReport(
@@ -606,9 +607,9 @@ export function exportRequestReport(
     async (response) => ({
       blob: await response.blob(),
       filename:
-        /^attachment; filename="(barrel-hub-requests-[\w-]+\.xlsx)"$/i.exec(
+        /^attachment; filename="((?:barrel-hub|report-track)-requests-[\w-]+\.xlsx)"$/i.exec(
           response.headers.get("Content-Disposition") ?? "",
-        )?.[1] ?? "barrel-hub-requests.xlsx",
+        )?.[1] ?? `${brand.exportPrefix}-requests.xlsx`,
     }),
   );
 }

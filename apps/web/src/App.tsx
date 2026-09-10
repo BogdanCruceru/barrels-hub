@@ -9,6 +9,8 @@ import { HomePage } from "./HomePage";
 import { LoginPage } from "./LoginPage";
 import { RequestsPage } from "./RequestsPage";
 import { TasksPage } from "./TasksPage";
+import { brand } from "./brand";
+import { LoginBrand } from "./BrandIdentity";
 
 function SessionUnavailable(): React.JSX.Element {
   const auth = useAuth();
@@ -16,14 +18,11 @@ function SessionUnavailable(): React.JSX.Element {
   return (
     <main className="login-shell">
       <section className="login-card">
-        <div className="login-brand">
-          <img className="login-logo" src="/barrels-logo-white.png" alt="Barrels Pub" />
-          <p>OPERATIONS HUB</p>
-        </div>
+        <LoginBrand />
         <div className="login-content">
           <h1>Sesiunea nu poate fi verificată momentan</h1>
           <p className="muted">
-            Conexiunea cu serviciul Barrel Hub nu este disponibilă momentan. Autentificarea nu a
+            Conexiunea cu serviciul {brand.serviceName} nu este disponibilă momentan. Autentificarea nu a
             fost ștearsă. Încearcă din nou când conexiunea revine.
           </p>
           {offline ? <p className="error">Dispozitivul pare să fie offline.</p> : null}

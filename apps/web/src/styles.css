@@ -2396,3 +2396,185 @@ textarea:focus {
 @media (max-width: 560px) {
   .approval-form .approval-buttons > button { flex: 1 1 100%; }
 }
+
+/* Slice 5: presentation-only overrides. The legacy rules above are unchanged. */
+[data-brand="report-track"] {
+  --rt-navy: #063A78;
+  --rt-navy-deep: #031E46;
+  --rt-blue: #0B63CE;
+  --rt-green: #00A94F;
+  --rt-green-strong: #08753B;
+  --rt-background: #F5F8FC;
+  --rt-surface: #FFFFFF;
+  --rt-border: #D9E3F0;
+  --rt-text: #10233D;
+  --rt-text-muted: #5E708A;
+  --brand-surface: var(--rt-surface);
+  --brand-border: var(--rt-border);
+  --brand-primary: var(--rt-blue);
+  --brand-positive: var(--rt-green-strong);
+  --brand-shadow: 0 6px 20px rgb(3 30 70 / 7%);
+  --line: var(--brand-border);
+  --surface: var(--brand-surface);
+  color: var(--rt-text);
+  background: var(--rt-background);
+}
+[data-brand="report-track"] .login-shell {
+  background: var(--rt-background);
+}
+[data-brand="report-track"] :is(.login-card, .login-brand) {
+  background: var(--brand-surface);
+  color: var(--rt-text);
+}
+[data-brand="report-track"] .login-card {
+  border: 1px solid var(--brand-border);
+  box-shadow: var(--brand-shadow);
+}
+[data-brand="report-track"] .login-brand {
+  min-height: 0;
+  padding: 20px 28px 0;
+}
+[data-brand="report-track"] .login-logo {
+  width: min(100%, 230px);
+  height: auto;
+  aspect-ratio: 1;
+  max-height: 230px;
+}
+[data-brand="report-track"] .login-content {
+  padding-top: 16px;
+}
+[data-brand="report-track"] :is(.login-card h1, .content h1) {
+  font-family: inherit;
+  font-size: clamp(1.9rem, 7vw, 3.2rem);
+  line-height: 1.1;
+}
+[data-brand="report-track"] :is(.action-card strong, .task-alert strong, .manager-alert strong) {
+  font-family: inherit;
+}
+[data-brand="report-track"] .topbar {
+  background: var(--rt-navy-deep);
+  box-shadow: var(--brand-shadow);
+}
+[data-brand="report-track"] .topbar .eyebrow {
+  color: var(--rt-surface);
+  font-size: 0.875rem;
+  letter-spacing: 0.08em;
+  line-height: 1.4;
+}
+[data-brand="report-track"] :is(.eyebrow, .report-card-heading > strong) {
+  color: var(--rt-navy);
+}
+[data-brand="report-track"] :is(.muted, .helper, .demo-note, .request-card p,
+  .request-meta, .request-footer, .task-context dt, .user-card-heading p, .access-summary p,
+  .admin-fields small, .admin-access-pair small, .admin-save-bar small,
+  .admin-user-form .choice small, .membership-choice small, .management-scope-details small) {
+  color: var(--rt-text-muted);
+}
+[data-brand="report-track"] :is(.request-card:not(.task-card), .task-card:not([class*="task-card-"]),
+  .admin-user-form, .admin-user-card:not(.inactive), .report-card, .setup-guidance,
+  .membership-location-card, .management-scope-card, .responsible-division-panel) {
+  background: var(--brand-surface);
+  border-color: var(--brand-border);
+  box-shadow: var(--brand-shadow);
+}
+[data-brand="report-track"] :is(.admin-user-card.inactive, .access-history,
+  .membership-choice, .management-scopes-section, .report-tabs, .organization-tabs) {
+  background: var(--rt-background);
+  border-color: var(--brand-border);
+}
+[data-brand="report-track"] .request-card.inbox-item.read {
+  background: var(--rt-background);
+}
+[data-brand="report-track"] .admin-user-card.editing {
+  border-color: var(--brand-primary);
+}
+[data-brand="report-track"] :is(input, select, textarea) {
+  color: var(--rt-text);
+  background-color: var(--brand-surface);
+  /* Control boundaries need more contrast than decorative panel dividers. */
+  border-color: var(--rt-text-muted);
+  accent-color: var(--brand-primary);
+}
+[data-brand="report-track"] :is(input, select, textarea):focus {
+  border-color: var(--brand-primary);
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 2px;
+}
+[data-brand="report-track"] :is(button, a):focus-visible,
+[data-brand="report-track"] .report-tabs [role="tab"]:focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 3px;
+}
+[data-brand="report-track"] .topbar :is(button, a):focus-visible {
+  outline-color: var(--rt-surface);
+}
+[data-brand="report-track"] .primary {
+  color: var(--rt-surface);
+  background: var(--brand-primary);
+}
+[data-brand="report-track"] :is(.secondary, .task-open-button) {
+  color: var(--rt-navy);
+  background: var(--brand-surface);
+  border-color: var(--rt-text-muted);
+}
+[data-brand="report-track"] :is(.success, .user-status.active, .request-footer .request-status.positive) {
+  color: var(--brand-positive);
+  background: var(--brand-surface);
+  box-shadow: inset 3px 0 var(--rt-green);
+}
+[data-brand="report-track"] .action-card {
+  box-shadow: var(--brand-shadow);
+}
+[data-brand="report-track"] .action-card.problem { background: var(--rt-navy); }
+[data-brand="report-track"] .action-card.approval { background: var(--brand-primary); }
+[data-brand="report-track"] .action-card.suggestion { background: var(--brand-positive); }
+[data-brand="report-track"] :is(.action-card span, .action-card small) {
+  opacity: 1;
+}
+[data-brand="report-track"] :is(.task-alert, .manager-alert) {
+  background: var(--rt-navy);
+  border-color: var(--brand-border);
+  box-shadow: var(--brand-shadow);
+}
+[data-brand="report-track"] :is(.task-alert, .manager-alert) :is(.eyebrow, small) {
+  color: var(--rt-surface);
+}
+[data-brand="report-track"] .bottom-nav {
+  background: var(--brand-surface);
+  border-color: var(--brand-border);
+}
+[data-brand="report-track"] :is(.bottom-nav a, .report-tabs [role="tab"], .organization-tabs button) {
+  color: var(--rt-text-muted);
+}
+[data-brand="report-track"] :is(.bottom-nav a.active, .admin-link.active,
+  .report-tabs [aria-selected="true"], .organization-tabs button.active) {
+  background: var(--brand-primary);
+  border-color: var(--brand-primary);
+  color: var(--rt-surface);
+}
+[data-brand="report-track"] .bottom-nav a.active :is(.task-badge:not(.overdue), .notification-badge) {
+  color: var(--rt-navy);
+  background: var(--rt-surface);
+}
+[data-brand="report-track"] .pwa-update-notice {
+  color: var(--rt-text);
+  background: var(--brand-surface);
+  border-color: var(--brand-border);
+  box-shadow: var(--brand-shadow);
+}
+@media (max-width: 719px) {
+  [data-brand="report-track"] .mobile-admin-menu-items {
+    background: var(--brand-surface);
+    border-color: var(--brand-border);
+    box-shadow: var(--brand-shadow);
+  }
+  [data-brand="report-track"] .mobile-admin-menu-link { color: var(--rt-text); }
+  [data-brand="report-track"] :is(.mobile-admin-menu-link:hover,
+    .mobile-admin-menu-link:focus-visible, .mobile-admin-menu-link[aria-current="page"]) {
+    color: var(--rt-surface);
+    background: var(--brand-primary);
+  }
+}
+@media (max-width: 360px) {
+  [data-brand="report-track"] .login-logo { width: min(100%, 180px); }
+}

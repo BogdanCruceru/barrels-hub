@@ -1,4 +1,6 @@
 import type { LoginInput } from "@barrels/contracts";
+import { brand } from "./brand";
+import { LoginBrand } from "./BrandIdentity";
 import { type FormEvent, useState } from "react";
 import { Navigate } from "react-router-dom";
 import { useAuth } from "./auth";
@@ -96,14 +98,11 @@ export function LoginPage(): React.JSX.Element {
   return (
     <main className="login-shell">
       <section className="login-card">
-        <div className="login-brand">
-          <img className="login-logo" src="/barrels-logo-white.png" alt="Barrels Pub" />
-          <p>OPERATIONS HUB</p>
-        </div>
+        <LoginBrand />
 
         <div className="login-content">
-          <h1>Barrels Hub</h1>
-          <p className="muted">Taskuri, cereri și decizii într-un singur loc.</p>
+          <h1>{brand.productName}</h1>
+          <p className="muted">{brand.loginSupportingCopy}</p>
 
           <LoginForm
             error={error}

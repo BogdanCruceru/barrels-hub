@@ -6,7 +6,9 @@ import type {
   TaskPushPayload,
 } from "@barrels/contracts";
 
-export const taskPushNotificationTitle = "Barrels Hub";
+import { brand } from "./brand";
+
+export const taskPushNotificationTitle = brand.productName;
 export const taskPushNotificationBodies: Record<TaskPushNotificationType, string> = {
   TASK_ADMIN_CLOSED: "Un task a fost închis administrativ.",
   TASK_ASSIGNED: "Ai primit un task nou.",
@@ -179,7 +181,7 @@ export function pushNotificationOptions(payload: PushPayload): NotificationOptio
         ? requestPushNotificationBodies[payload.type]
         : taskBody,
     data: { url: payload.url },
-    icon: "/pwa-192x192.png",
+    icon: brand.icons.regular192,
     tag: `barrels-push-${payload.eventId}`,
   };
 }

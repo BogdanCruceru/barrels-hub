@@ -2,6 +2,10 @@
 
 Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v16.
 
+## Slice 5 — profiluri de brand
+
+[Report & Track Branding Profiles](docs/SLICE-5-BRANDING-PROFILES.md): implementat local, în așteptarea review-ului Product Owner și acceptanței găzduite. `VITE_BRAND_PROFILE` selectează build-ul Web; `BRAND_PROFILE` selectează exclusiv prefixul fișierelor XLSX din API. Valorile exacte sunt `barrel-hub` și `report-track`; lipsa păstrează Barrel Hub, iar valorile explicite invalide opresc build-ul/pornirea. Report & Track are logo-ul aprobat, iconuri separate și paleta navy/albastru/verde; aspectul Barrel Hub rămâne neschimbat. Fără migrare, modificare de autorizare, push sau deployment. Commercial Clean nu este încă deployat.
+
 ## Începe aici
 
 [Contextul proiectului](docs/AI-PROJECT-CONTEXT.md) descrie candidatul comercial simplu, bazat pe produsul pre-CLEAN. [Ghidajul organizației și reîncărcarea accesului](docs/SLICE-4-CLEAN-START-UX.md) sunt îmbunătățiri Web independente de inițializarea bazei de date. Dovezile istorice de deployment rămân separate în [registrul instanțelor](docs/INSTANCE-REGISTRY.md).

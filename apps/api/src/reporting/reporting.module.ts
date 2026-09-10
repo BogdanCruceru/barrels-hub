@@ -1,4 +1,5 @@
 import { Module } from "@nestjs/common";
+import { reportBrandProvider } from "./report-branding";
 import { AuthModule } from "../auth/auth.module";
 import { ReportingController } from "./reporting.controller";
 import { ReportingRepository } from "./reporting.repository";
@@ -13,6 +14,7 @@ import { RequestReportingXlsxService } from "./request-reporting-xlsx.service";
   controllers: [ReportingController, RequestReportingController],
   imports: [AuthModule],
   providers: [
+    reportBrandProvider,
     ReportingRepository,
     ReportingService,
     ReportingXlsxService,

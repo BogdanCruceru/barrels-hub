@@ -2,7 +2,7 @@
 
 This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; the later Development/Test Slice 1 verification on that date is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
 
-The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. Intended brand profile labels below describe the [approved design](BRANDING.md), not an implemented/current selector.
+The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. Brand profiles and selectors are implemented locally in [Slice 5](SLICE-5-BRANDING-PROFILES.md). Labels below still distinguish intended/default selection from independently verified deployed presentation.
 
 ## Existing and planned instances
 
@@ -12,7 +12,7 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 |---|---|---|---|---|
 | Instance | Development/Test | Existing client | Commercial Clean, planned | Template only; no customer/resource asserted |
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
-| Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` intended; implementation/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
+| Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` implemented locally; hosted selection/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
 | Git SHA — deployed Web / API | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
 | Schema version — live database | v16; exactly one v16 ledger row | UNVERIFIED | UNVERIFIED | UNVERIFIED |
@@ -57,6 +57,10 @@ These are Product Owner observations, not additional manual tests performed duri
 ### Retained backup checkpoint
 
 The accepted pre-promotion checkpoint is `C:\Backups\BarrelHub\Development-Test\Database\20260909-155703\`, containing `barrels-hub-devtest-db-20260909-155703.dump` and `backup-verification.txt`, outside Git. Archive status: **VERIFIED READABLE / NOT RESTORE-TESTED**. The [dated backup evidence](BACKUP-RESTORE.md#actual-backup-status--evidence-recorded-2026-09-09) records the checksum, catalog reconciliation and ACL verification. This is retained pre-flight evidence, not a new archive verification or restore test during close-out; object Storage backup remains separate.
+
+## Slice 5 local implementation boundary
+
+Report & Track branding is retained as independent product functionality on the simple commercial candidate. Web and API selectors are implemented; no new deployed SHA, hosted verification, cloud setting or first-Administrator provisioning is established. Historical Slice 4/5 validation concerns the original feature branches. See [candidate context](AI-PROJECT-CONTEXT.md#simple-commercial-candidate) and [branding](SLICE-5-BRANDING-PROFILES.md).
 
 ## Copyable record
 

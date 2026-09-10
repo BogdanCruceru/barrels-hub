@@ -1,0 +1,90 @@
+# Slice 5 — Report & Track Branding Profiles
+
+**2026-09-10 — IMPLEMENTED LOCALLY / PRODUCT OWNER REVIEW PENDING.** Branch `feature/report-track-branding`, shared source base `88552330359abff6e9785b836dc1538d8d35461f`. No push, hosted deployment or live configuration change. This source state does not replace the separately recorded [deployed Web/API SHAs](INSTANCE-REGISTRY.md).
+
+**Candidate reuse, 2026-09-11:** the simple commercial branch retains these branding changes independently of CLEAN/database initialization. The original source/test history below does not certify this recombined candidate or a live deployment. The ordinary v1-v16 path remains; first-Administrator provisioning is a separate unresolved follow-up.
+
+## Product profiles and selection
+
+One codebase; separate deployments, PostgreSQL databases, Object Storage, secrets and domains. Only `barrel-hub` and `report-track` are supported. No customer editor, tenant theme, uploaded customer logo, branding table or new dependency.
+
+| Selector | Timing / consumer | Missing | Explicit invalid |
+|---|---|---|---|
+| `VITE_BRAND_PROFILE` | Web build: React, root `data-brand`, HTML, manifest, worker push and export fallbacks | `barrel-hub` | Build failure |
+| `BRAND_PROFILE` | API startup validation; consumed only by XLSX filename generators | `barrel-hub` | Configuration failure before DB/worker lifecycle hooks |
+
+These are non-secret public identifiers, accepting the exact strings above. Empty, whitespace, unsupported case and unknown values are invalid; no inferred selection from hostname, database, organization, branch or customer. The Web Docker build defaults its argument to `barrel-hub` and forwards the selection before Vite runs. It is not a Caddy runtime theme setting. Web and API selection must agree in a later authorized instance promotion; no new discovery endpoint or contract is added.
+
+[Web profiles](../apps/web/src/branding.ts) are static typed presentation data. [API report branding](../apps/api/src/reporting/report-branding.ts) is an eager provider registered in ReportingModule. The real AppModule test rejects an invalid selector during construction, before ordinary lifecycle startup. Brand selection does not provision users or initialize a database. This candidate contains no CLEAN initializer or first-Administrator entrypoint.
+
+No role, authorization, Location access, Membership, Management Scope, API target, database, Storage, migration, initialization, bootstrap or business data selection depends on branding. Technical `barrels` identifiers, auth headers/cookies, browser coordination keys, worker cache/grouping IDs, migration locks, buckets and `Barrels Pub` business data remain intact.
+
+## Visible identity and limited styling
+
+| Surface | Barrel Hub | Report & Track |
+|---|---|---|
+| Login / browser / full PWA / task push title | `Barrels Hub` | `Report & Track` |
+| Session connection copy | `Barrel Hub` | `Report & Track` |
+| Header label | `OPERATIONS HUB`, existing compact logo | `REPORT & TRACK`, text only; signed-in user retained |
+| Login supporting copy | `Taskuri, cereri și decizii într-un singur loc.` | `Report. Assign. Resolve. Verify.` |
+| PWA short name | `Barrels` | `R&Track` |
+| PWA description | `Platforma operațională Barrels` | Approved tagline |
+| Export prefix | `barrel-hub` | `report-track` |
+
+The full approved logo is used on a light Login/recovery panel, without placing a white square on navy. The compact header has no logo or tagline. Home wording, action order, setup guidance, routes, forms, PIN mechanics and authorization are unchanged. The long Romanian marketing positioning is not inserted into operational UI.
+
+The existing stylesheet remains the default; a scoped `[data-brand="report-track"]` token/override layer changes identity presentation only. No cloned stylesheet or full redesign. Legacy rules, warm colors, assets and layout are retained. Report & Track uses a cool background, white panels, blue primary actions, navy header, restrained shadows and existing responsive structure. The three Home actions retain order/function and use navy, blue and dark green. Read/selected/editing and operational error/status distinctions remain visible.
+
+| Approved token | Exact value |
+|---|---|
+| `--rt-navy` | `#063A78` |
+| `--rt-navy-deep` | `#031E46` |
+| `--rt-blue` | `#0B63CE` |
+| `--rt-green` | `#00A94F` |
+| `--rt-green-strong` | `#08753B` |
+| `--rt-background` | `#F5F8FC` |
+| `--rt-surface` | `#FFFFFF` |
+| `--rt-border` | `#D9E3F0` |
+| `--rt-text` | `#10233D` |
+| `--rt-text-muted` | `#5E708A` |
+
+No approved token value was adjusted. Bright green is a small positive accent, not a white-text button background. Dark green supports white text; Home card labels do not use reduced text opacity in Report & Track. Decorative cool borders use `--rt-border`; form-control boundaries use the darker approved muted token for contrast. Focus uses blue on light backgrounds and white on the dark header. Existing operational warning/error colors are not relabeled or normalized into brand colors.
+
+Calculated contrast against white: navy 11.15:1, deep navy 16.43:1, blue 5.69:1, dark green 5.80:1 and muted text 5.05:1. Muted text against the cool background is 4.74:1. Bright green against white is 3.09:1, so it is not used for white-text action surfaces. These are token-pair calculations, not a claim of a complete rendered-page accessibility audit.
+
+## Approved assets
+
+The supplied master initially had the duplicated filename suffix `report-track-logo.png.png`. Only that filename was corrected to the approved path; its bytes are unchanged. Master: [report-track-logo.png](../apps/web/public/branding/report-track/report-track-logo.png), **1254 × 1254**, **1,134,641 bytes**, SHA-256:
+
+`D06B34720DF858F66F2B4E8060547E8E4242252C8F3A845A9AAE24E93127BEEC`
+
+Icons were generated using existing local Pillow/Lanczos tooling, without a project dependency. Regular icons fit the full artwork on white without cropping/distortion. Maskable icons fit the entire source square inside the central circle of radius 40% of canvas size: artwork squares are 108 pixels at 192 and 289 pixels at 512. This conservative padding preserves all artwork through the common safe zone; small master lettering is necessarily reduced. Real-device legibility remains a visual acceptance item, not permission to redraw the approved artwork.
+
+| File | Dimensions | Bytes | SHA-256 |
+|---|---|---:|---|
+| [Regular 192](../apps/web/public/branding/report-track/report-track-192x192.png) | 192 × 192 | 36,217 | `698DF7EC0DBF0AF707C777F006FCC08E297759E6AE8C9CEA08EA49DED4A062EE` |
+| [Regular 512](../apps/web/public/branding/report-track/report-track-512x512.png) | 512 × 512 | 236,428 | `107BB40155D591D252DF9F856F05C2FD054F10EC63E95ECC786114998FC72381` |
+| [Maskable 192](../apps/web/public/branding/report-track/report-track-maskable-192x192.png) | 192 × 192 | 13,723 | `12303517FCC719C55096FF4DC09D039BBA61347C79A23752F9191DC749554B39` |
+| [Maskable 512](../apps/web/public/branding/report-track/report-track-maskable-512x512.png) | 512 × 512 | 86,388 | `67AD55F48A1F92681725C337A0FA025788570E6EB0E5D401497FA3435E52004D` |
+
+All five legacy images remain at their original paths and bytes. Each profile's regular 192 image supplies favicon, Apple touch and push icon.
+
+## HTML, PWA, push and exports
+
+Build-time HTML sets title, favicon, Apple touch icon, theme color and the explicit root brand before rendering. The same validated selection is supplied to the separately compiled worker. Report & Track theme/background metadata follows navy-deep/cool-background; legacy metadata is unchanged.
+
+There is one manifest and one worker. Manifest `id`, `scope`, `start_url` and `display` remain unchanged. The existing prompt-based worker update, revision-derived cache names, old-cache cleanup, safe notification click targets and API exclusion remain intact. Precache filtering excludes inactive brand artwork; files remain available in public output, without replacing legacy assets. No new runtime cache, offline navigation fallback or second worker is introduced.
+
+Task push title/icon follows the Web profile. Request titles/bodies stay generic, and internal notification tags stay unchanged. API push payloads and delivery authorization are unchanged.
+
+API XLSX generators change filenames only; report bytes/content generation, authorization, metadata, timestamps and query behavior are unchanged. Web Request parsing accepts the two known prefixes with its existing strict filename pattern; Task sanitization remains unchanged. Selected-profile fallbacks prevent legacy branding when a Report & Track response lacks a usable filename. Configuration mismatch remains a promotion check, not a reason to route to a different API.
+
+## Local validation and remaining acceptance
+
+Validation evidence is recorded in the [MVP test gate](MVP-TEST-GATE.md#report-and-track-slice-5-branding-gate). Local checks cover resolver/default/invalid behavior, production-component identity, semantic styling/scoping, contrast, HTML/manifest/icon dimensions, compiled-worker notifications, report filenames and invalid API startup ordering. No live database or Client Production is a test target; full API tests use fresh owned disposable PostgreSQL clusters and local PGlite fixtures.
+
+CSS retains mobile structure and limits the logo width, including 320/360/390 constraints. Automated DOM/CSS assertions do not certify browser geometry or installed-app behavior. Before hosted acceptance, the Product Owner must verify at 320, 360, 390 and desktop: no mandatory horizontal scroll, readable header/navigation, reachable primary actions, modest logo size, correct Login/recovery styling, unchanged workflows and both fresh-install/update PWA identity. Browser/OS manifest update timing is distinct from worker activation; do not promise immediate icon/name replacement on every installed device.
+
+Development/Test remains `barrel-hub`; Report & Track can be inspected locally without rebranding that hosted baseline. Commercial Report & Track is NOT deployed. Any temporary hosted visual target requires separate isolated-instance authorization. Do not test branding by toggling Client Production.
+
+No database migration, contract change, new dependency, live environment value, Railway/Storage change, Client Production access, live DB write, push or deployment occurs in this implementation. Source review/test PASS is not hosted acceptance or Commercial Clean readiness. After committed/promoted changes to the mirrored context, instance architecture and Commercial Clean documents, refresh those ChatGPT Project Sources manually.
