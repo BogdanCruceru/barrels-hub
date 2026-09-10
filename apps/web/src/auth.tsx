@@ -36,6 +36,7 @@ interface AuthContextValue {
   ready: boolean;
   reason: AuthUnavailableReason | null;
   retrySessionVerification(): Promise<void>;
+  reloadAccess(): Promise<void>;
   status: AuthStatus;
   token: string | null;
 }
@@ -105,26 +106,39 @@ export function AuthProvider({
     [mode, transitionStatus],
   );
 
-  const verifyStoredSession = useCallback((): Promise<void> => {
+  const verifyStoredSession = useCallback((preserveAuthenticated = false): Promise<void> => {
+    if (preserveAuthenticated && statusRef.current !== "authenticated") {
+      return Promise.reject(new Error("Sesiunea trebuie verificată înainte de reîncărcarea accesului."));
+    }
     if (restorePromise.current) return restorePromise.current;
 
-    tokenRef.current = null;
-    setPrincipal(null);
-    setToken(null);
-    setReason(null);
-    transitionStatus("checking");
+    // An explicit access reload keeps the saved form result visible on transient failure.
+    // Only the existing server-verified restoration may replace the current principal.
+    if (!preserveAuthenticated) {
+      tokenRef.current = null;
+      setPrincipal(null);
+      setToken(null);
+      setReason(null);
+      transitionStatus("checking");
+    }
 
     const verification = async (): Promise<void> => {
       const verificationRevision = sessionRevision.current;
+      const current = () => mounted.current && sessionRevision.current === verificationRevision;
+      const storage = {
+        getItem: (key: string) => localStorage.getItem(key),
+        setItem: (key: string, value: string) => { if (current()) localStorage.setItem(key, value); },
+        removeItem: (key: string) => { if (current()) localStorage.removeItem(key); },
+      };
       try {
         let restoration =
           mode === "renewable"
             ? await restoreRenewableAuthSession(
-                localStorage,
+                storage,
                 () => renewableClient.current.bootstrap(),
                 getMe,
               )
-            : await restoreStoredAuthSession(localStorage, getMe);
+            : await restoreStoredAuthSession(storage, getMe);
         if (mode === "renewable" && restoration.status === "authenticated") {
           const currentToken = renewableClient.current.token;
           if (currentToken) {
@@ -134,10 +148,17 @@ export function AuthProvider({
             };
           }
         }
-        if (mounted.current && sessionRevision.current === verificationRevision) {
-          applyRestoration(restoration);
+        if (!current()) {
+          if (preserveAuthenticated) throw new Error("Sesiunea s-a schimbat în timpul verificării.");
+          return;
         }
+        if (preserveAuthenticated && restoration.status !== "authenticated") {
+          if (restoration.status === "unauthenticated") applyRestoration(restoration);
+          throw new Error("Accesul sesiunii nu a putut fi reverificat.");
+        }
+        applyRestoration(restoration);
       } catch {
+        if (preserveAuthenticated) throw new Error("Accesul sesiunii nu a putut fi reverificat.");
         if (mounted.current && sessionRevision.current === verificationRevision) {
           applyRestoration({ reason: "unexpected", status: "temporarily_unavailable" });
         }
@@ -148,6 +169,8 @@ export function AuthProvider({
     restorePromise.current = verification();
     return restorePromise.current;
   }, [applyRestoration, mode, transitionStatus]);
+
+  const reloadAccess = useCallback(() => verifyStoredSession(true), [verifyStoredSession]);
 
   const retrySessionVerification = useCallback((): Promise<void> => {
     if (statusRef.current !== "temporarily_unavailable") {
@@ -288,6 +311,7 @@ export function AuthProvider({
       ready: status !== "checking",
       reason,
       retrySessionVerification,
+      reloadAccess,
       status,
       token,
     }),
@@ -297,6 +321,7 @@ export function AuthProvider({
       principal,
       reason,
       retrySessionVerification,
+      reloadAccess,
       status,
       token,
       transitionStatus,

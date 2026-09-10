@@ -170,6 +170,53 @@ describe("AdminOrganizationPage", () => {
     return mounted;
   }
 
+  it("guides first Location creation only after a persisted success, then offers Divisions", async () => {
+    mocks.listAdminLocations.mockResolvedValue([]);
+    mocks.createAdminLocation.mockRejectedValueOnce(new Error("Salvare indisponibilă."))
+      .mockResolvedValueOnce(barrelsPub);
+    const page = await mountPage();
+    expect(page.container.textContent).toContain("Nu există încă locații");
+    await dispatchClick(button(page.container, "Adaugă locație"));
+    await setInputValue(input(page.container, "Cod locație"), "BP");
+    await setInputValue(input(page.container, "Nume locație"), "Barrels Pub");
+    await submit(input(page.container, "Nume locație").closest("form")!);
+    expect(input(page.container, "Nume locație").value).toBe("Barrels Pub");
+    expect(page.container.textContent).not.toContain("Continuă cu diviziile");
+    await submit(input(page.container, "Nume locație").closest("form")!);
+    expect(page.container.textContent).toContain("Continuă cu diviziile");
+    await dispatchClick(button(page.container, "Deschide diviziile"));
+    expect(page.container.textContent).toContain("Adaugă diviziile în care va lucra echipa.");
+    expect(mocks.createAdminLocation.mock.lastCall?.[1]).toEqual({ code: "BP", name: "Barrels Pub" });
+  });
+
+  it("mapping guidance survives failure and disappears only on confirmed active association", async () => {
+    mocks.listAdminDivisions.mockResolvedValue([operationsDivision]);
+    mocks.createAdminLocationDivision.mockRejectedValueOnce(new Error("Asociere indisponibilă."))
+      .mockResolvedValueOnce(mapping({ active: true, id: "40000000-0000-4000-8000-000000000003", locationId: barrelsPub.id }));
+    const page = await mountPage();
+    await dispatchClick(button(page.container, "Divizii"));
+    const division = card(page.container, "Operațiuni");
+    expect(division.textContent).toContain("Alege locațiile acestei divizii");
+    const control = input(division, "Barrels Pub pentru Operațiuni");
+    await dispatchClick(control);
+    await settle();
+    expect(control.checked).toBe(false);
+    expect(division.textContent).toContain("Alege locațiile acestei divizii");
+    await dispatchClick(control);
+    await settle();
+    expect(control.checked).toBe(true);
+    expect(division.textContent).not.toContain("Alege locațiile acestei divizii");
+  });
+
+  it("preserves the no-Location mapping prerequisite and does not invite impossible associations", async () => {
+    mocks.listAdminLocations.mockResolvedValue([]);
+    mocks.listAdminDivisions.mockResolvedValue([operationsDivision]);
+    const page = await mountPage();
+    await dispatchClick(button(page.container, "Divizii"));
+    expect(page.container.textContent).toContain("Nu există locații disponibile.");
+    expect(page.container.textContent).not.toContain("Alege locațiile acestei divizii");
+  });
+
   it("renders catalog locations and lifecycle controls without an obsolete roadmap notice or delete action", async () => {
     const page = await mountPage();
 

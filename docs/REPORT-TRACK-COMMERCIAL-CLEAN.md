@@ -2,6 +2,12 @@
 
 **Status: approved product concept; not yet an implemented or verified deployment.** The application needs the changes below before this baseline can be claimed. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
 
+## Current architecture decision
+
+**2026-09-11 — simple commercial candidate:** the Product Owner selected the pre-CLEAN v16 product plus independent Web/product improvements on `commercial/simple-supabase`. The commercial target will use a new isolated Supabase project and the normal PostgreSQL connection path. CLEAN initialization/provenance, managed profiles/fingerprints/certification, dedicated managed application-role verification and CLEAN-only bootstrap are excluded. The preserved previous branch is fallback source only. See [project context](AI-PROJECT-CONTEXT.md#simple-commercial-candidate).
+
+The presentation baseline below remains a product target, not the result of current startup. The three legacy Location seeds and first production Administrator provisioning are explicitly deferred. Original Slice 4/5 validation records concern their original source; this recombined candidate requires its own checks and later release authorization.
+
 ## Purpose and initial baseline
 
 Present the existing product to prospective customers and configure their organization together from scratch. No fake demo organization is seeded and no current-client data is copied.
@@ -68,6 +74,18 @@ Slice 1 removed fixed `pilotLocations` as the runtime authority for operational 
 
 The [operational integration tests](../apps/api/src/organization/organization.locations.postgres.spec.ts) verify Administration-created Locations, all three legacy Locations, authorization, assignment and scoped filters/reports. This [verified source behavior](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog) also passed [Development/Test deployment verification and Product Owner manual acceptance on 2026-09-09](INSTANCE-REGISTRY.md#developmenttest-slice-1-close-out). It does not implement Commercial Clean zero-location initialization or initial Executive/bootstrap provisioning: legacy v12 seeds and startup verification remain unchanged.
 
+### Slice 4 source implementation
+
+**2026-09-10 — LOCAL TESTS PASS; NOT PROMOTED / NOT HOSTED-ACCEPTED.** [Slice 4](SLICE-4-CLEAN-START-UX.md) implements the clean-start Web guidance on `feature/report-track-clean-start-ux`, based on shared source `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`:
+
+- One Executive-only Home setup card uses a successfully loaded empty Administration Location catalog. A persisted inactive Location also means the catalog is not empty. No forced redirect or new onboarding route.
+- Existing Location/Division forms and mapping checkboxes remain the configuration workflows. Users receives active-Location prerequisites and separate work eligibility / management authority explanations.
+- Confirmed zero authorized Location options show a compact Create Request blocked state. Non-Executives receive no Administration action. Failed reads remain errors, with retry, never an empty-scope claim.
+- After an explicit own-Location access save, **Reîncarcă accesul** uses existing server session verification. Failed reload retains the successful save and last verified principal with retry; no automatic access, Membership or Management Scope grants occur.
+- Guidance uses persisted data, not completion flags, percentages, a wizard or CLEAN/LEGACY frontend configuration. Existing Requests/Tasks/Reports/Inbox empty states and server-authorized history remain intact.
+
+Typecheck/build and both full Web runs passed (60 files / 982 tests each). No API/contracts/database/env/dependency changes. Hosted desktop and real 320/360/390px mobile acceptance remain pending; jsdom does not prove physical layout. Commercial infrastructure and real bootstrap remain separately authorized work.
+
 ## Current implementation gaps
 
 These remaining findings describe the source after Slice 1, as recorded in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
@@ -75,12 +93,12 @@ These remaining findings describe the source after Slice 1, as recorded in [proj
 1. [DatabaseService](../apps/api/src/database/database.service.ts) migration v12 inserts three legacy client locations. Startup also verifies their IDs/codes. Removing seed inserts alone will not produce a valid zero-location installation; removing existing rows is not the approved solution.
 2. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. Explicit development/test demo mode seeds six users and is unsuitable for the one-Administrator baseline. There is no dedicated production first-Administrator command.
 3. [User create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) require at least one location. Initial Executive provisioning/editing needs a narrowly scoped solution; do not relax operational authorization.
-4. [Location administration](../apps/web/src/AdminOrganizationPage.tsx), [Home](../apps/web/src/HomePage.tsx) and [request creation](../apps/web/src/CreateRequestPage.tsx) need clearer clean-start guidance. Existing empty Tasks, Requests, Inbox, approvals and report states should be preserved and tested.
+4. Independent Web guidance and access refresh are retained from Slice 4; their recombined candidate validation and later hosted acceptance remain separate from source history.
 
 Current [clean-start tests](../apps/api/src/database/database-clean-start.spec.ts) enforce the legacy three-location baseline. Future work needs separate legacy and Commercial Clean tests, including restart, one-account bootstrap, empty authorized catalogs, onboarding and authorization regression.
 
 ## Future provisioning safeguards
 
-Design an explicit clean initialization path and a transaction-safe, operator-controlled one-Executive bootstrap. It must verify the intended fresh target, reject nonempty/duplicate provisioning, avoid default/shared credentials and preserve existing-instance behavior. The exact command, initialization metadata and validation changes require implementation review; this document does not authorize executing them.
+Use the ordinary PostgreSQL application path on a separately authorized new isolated project. Decide how to avoid/remove the three legacy Location seeds and provision the first Administrator in separate tasks; do not introduce CLEAN provenance or managed provider certification. No migration, account creation or cloud execution is authorized by this document update.
 
 Use separate deployment, PostgreSQL, Object Storage, secrets and domain. Never derive the new instance from a client backup or enable live-client delivery/storage credentials. Record independent verification in [INSTANCE-REGISTRY.md](INSTANCE-REGISTRY.md). Account identity, protected credential provisioning and approved asset integration remain prerequisites before presentation use.

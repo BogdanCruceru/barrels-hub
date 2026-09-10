@@ -4,7 +4,7 @@ Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administ
 
 ## Începe aici
 
-[Starea operațională curentă](docs/PROJECT-CURRENT-STATE.md) identifică checkpoint-ul de la începutul Slice 3, modulele implementate, dovezile acceptate și limitele validării. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
+[Contextul proiectului](docs/AI-PROJECT-CONTEXT.md) descrie candidatul comercial simplu, bazat pe produsul pre-CLEAN. [Ghidajul organizației și reîncărcarea accesului](docs/SLICE-4-CLEAN-START-UX.md) sunt îmbunătățiri Web independente de inițializarea bazei de date. Dovezile istorice de deployment rămân separate în [registrul instanțelor](docs/INSTANCE-REGISTRY.md).
 
 - [Arhitectura implementată](docs/ARCHITECTURE.md)
 - [Permisiuni: roluri, acces, memberships și Management Scopes](docs/PERMISSIONS.md)

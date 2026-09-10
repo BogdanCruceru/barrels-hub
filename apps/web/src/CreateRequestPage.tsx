@@ -7,7 +7,7 @@ import type {
   WorkRequestKind,
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import { useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ApiError,
   createRequest,
@@ -22,6 +22,7 @@ import {
   InitialRequestPhotoUploader,
 } from "./attachments/InitialRequestPhotoUploader";
 import { useAuth } from "./auth";
+import { SetupGuidance } from "./SetupGuidance";
 
 interface LocationOption {
   id: string;
@@ -113,6 +114,9 @@ export function CreateRequestPage(): React.JSX.Element {
   const [locations, setLocations] = useState<LocationOption[]>([]);
   const [locationsError, setLocationsError] = useState("");
   const [locationsLoading, setLocationsLoading] = useState(true);
+  const [locationsRetry, setLocationsRetry] = useState(0);
+  const [loadedLocationsContext, setLoadedLocationsContext] = useState("");
+  const locationsContext = `${auth.token ?? ""}:${auth.principal?.userId ?? ""}:${auth.principal?.locationIds.join(",") ?? ""}`;
   const [locationId, setLocationId] = useState("");
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
@@ -197,6 +201,7 @@ export function CreateRequestPage(): React.JSX.Element {
       return;
     }
     let active = true;
+    setLoadedLocationsContext("");
     setLocations([]);
     setLocationId("");
     setLocationsError("");
@@ -205,6 +210,7 @@ export function CreateRequestPage(): React.JSX.Element {
       .then((items) => {
         if (!active) return;
         setLocations(items);
+        setLoadedLocationsContext(locationsContext);
         setLocationId(items[0]?.id ?? "");
       })
       .catch((caught: unknown) => {
@@ -219,7 +225,7 @@ export function CreateRequestPage(): React.JSX.Element {
     return () => {
       active = false;
     };
-  }, [auth.token]);
+  }, [auth.token, locationsContext, locationsRetry]);
 
   useEffect(() => {
     setAssignees([]);
@@ -375,6 +381,21 @@ export function CreateRequestPage(): React.JSX.Element {
     }
   }
 
+  if (!locationsLoading && !locationsError && loadedLocationsContext === locationsContext && locations.length === 0) {
+    const executive = auth.principal?.roles.includes("EXECUTIVE_MANAGER");
+    return (
+      <section className="form-page">
+        <p className="eyebrow">CERERE NOUĂ</p>
+        <h1>{labels[kind]}</h1>
+        <SetupGuidance title="Nu ai acces la o locație pentru această cerere">
+          <p>{executive ? "Crearea unei locații nu îți acordă automat acces operațional." : "Solicită unui administrator acces la locația potrivită."}</p>
+          {executive ? <Link className="primary compact" to="/admin/users">Verifică accesul meu</Link> : null}
+          <Link className="secondary compact" to="/">Acasă</Link>
+        </SetupGuidance>
+      </section>
+    );
+  }
+
   return (
     <section className="form-page">
       <p className="eyebrow">CERERE NOUĂ</p>
@@ -422,6 +443,7 @@ export function CreateRequestPage(): React.JSX.Element {
             </select>
           )}
         </label>
+        {locationsError ? <button className="secondary compact" type="button" onClick={() => setLocationsRetry((value) => value + 1)}>Reîncarcă locațiile</button> : null}
         {kind === "PROBLEM_REPORT" ? (
           <>
             <label>

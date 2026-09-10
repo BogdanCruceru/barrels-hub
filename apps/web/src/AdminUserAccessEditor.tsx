@@ -1,4 +1,6 @@
 import type { AdminUserAccessStateDto, RoleCode } from "@barrels/contracts";
+import { Link } from "react-router-dom";
+import { SetupGuidance } from "./SetupGuidance";
 import {
   type AccessCatalog,
   type AccessCollection,
@@ -36,6 +38,12 @@ export function AdminUserAccessEditor({
   onChange,
 }: Props): React.JSX.Element {
   const desired = desiredAccess(draft);
+  const validLocations = draft.locationIds.length > 0 && draft.locationIds.every((id) =>
+    catalog.locations.some((location) => location.id === id && location.active));
+  const usableDivision = catalog.divisions.some((division) => division.active &&
+    (draft.mode === "simple" ? draft.locationIds.every((locationId) =>
+      pairContextActive({ locationId, divisionId: division.id }, catalog)) :
+      draft.locationIds.some((locationId) => pairContextActive({ locationId, divisionId: division.id }, catalog))));
   const visibleLocations = [
     ...new Set([
       ...catalog.locations.filter((row) => row.active).map((row) => row.id),
@@ -78,6 +86,11 @@ export function AdminUserAccessEditor({
     return (
       <fieldset className="access-fieldset">
         <legend>{title}</legend>
+        <p className="fieldset-help">
+          {collection === "memberships"
+            ? "Alege unde poate primi taskuri. Selectează locația și divizia în care va lucra utilizatorul."
+            : "Configurează autoritatea managerială. Alege aria pe care o poate administra. Autoritatea managerială este separată de atribuirea taskurilor."}
+        </p>
         <p className="fieldset-help">
           Bifează accesul dorit. Modificările se aplică numai la salvarea formularului.
         </p>
@@ -228,6 +241,9 @@ export function AdminUserAccessEditor({
           <p className="fieldset-help">
             Divizia trebuie să fie disponibilă în toate locațiile selectate.
           </p>
+          {draft.type === "STAFF" ? (
+            <p className="fieldset-help">Alege unde poate primi taskuri. Selectează locația și divizia în care va lucra utilizatorul.</p>
+          ) : null}
           <div className="choice-grid">
             {catalog.divisions
               .filter((row) => row.active || draft.divisionIds.includes(row.id))
@@ -278,6 +294,15 @@ export function AdminUserAccessEditor({
             </p>
           ) : null}
         </fieldset>
+      ) : null}
+      {draft.mode === "simple" && (draft.type === "LOCATION_MANAGER" || draft.type === "DIVISION_MANAGER") ? (
+        <p className="fieldset-help">Configurează autoritatea managerială. Alege aria pe care o poate administra. Autoritatea managerială este separată de atribuirea taskurilor.</p>
+      ) : null}
+      {validLocations && !usableDivision && (draft.mode === "advanced" || draft.type === "STAFF" || draft.type === "DIVISION_MANAGER") ? (
+        <SetupGuidance title="Configurează diviziile și asocierile">
+          <p>Pentru atribuiri de lucru, divizia trebuie asociată locației selectate.</p>
+          <Link className="secondary compact" to="/admin/organization">Deschide organizarea</Link>
+        </SetupGuidance>
       ) : null}
       <fieldset className="access-fieldset">
         <legend>Funcții suplimentare</legend>

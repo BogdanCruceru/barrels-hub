@@ -1,7 +1,7 @@
 # Project orientation: Barrel Hub and Report & Track
 
 - Context status: MAINTAINED
-- Last context review: 2026-09-09
+- Last context review: 2026-09-11
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 
@@ -37,13 +37,29 @@ The Commercial Clean presentation instance starts with one Executive/Administrat
 
 Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospect self-service accounts, unattended trials and unrestricted public prospect access are not approved; they require a separate Product Owner decision and authentication/security review. This rule does not redesign authentication or claim implemented access controls.
 
+## Simple commercial candidate
+
+**Product Owner decision, 2026-09-11:** `commercial/simple-supabase` is a local development candidate based on `789fabf59f9effbd819123a09e398779e5d4e51f` (accepted Slice 1, schema v16). It retains the approved independent Web guidance/access-refresh and branding product updates. Original feature test/deployment records are historical evidence, not proof of this recombined candidate or a new deployed SHA.
+
+Commercial provisioning will use a new isolated Supabase project and the ordinary PostgreSQL application path. CLEAN initialization/provenance, `DATABASE_PROVIDER_PROFILE`, `supabase-clean-v1`, managed provider fingerprinting/certification, dedicated managed application-role verification and CLEAN-only First Administrator bootstrap are abandoned for this candidate. The previous work remains preserved on `feature/supabase-real-fingerprint-complete` at `ed82d21843ac7083c2cda5ad73401748a27dc057`; it is not merged here. This is a development branch, not a permanent customer-specific code fork.
+
+The existing v1-v16 startup/migrations remain unchanged. Three legacy Location seeds and their startup checks remain; creating the first production Administrator without an existing admin remains a separate follow-up. Neither is solved by Web guidance or branding. No cloud resources, live SQL, push or deployment are authorized by this source reconciliation. Existing instance isolation, backend authorization, operator-controlled presentation and separate customer Production rules remain in force.
+
 ## Slice 1: operational Location catalog
 
 **Implemented in Slice 1:** PostgreSQL/PGlite operational Location existence and listing use persisted organization data through the existing repository. New active Locations created in Administration can participate in Request creation, assignment/assignee lookup and scoped filters/reports when the actor has explicit legitimate location access and satisfies the applicable backend policy. Creating a Location grants no access automatically; empty access returns zero operational Locations. Inactive/nonexistent Locations are rejected for new work where required, while historical read/replay policies remain unchanged. See the [runtime architecture](ARCHITECTURE.md#organization-and-work).
 
-**Still pending:** zero-location Commercial Clean initialization, changes to the legacy v12 seed/startup requirements, first-Administrator bootstrap, clean-start UX and configurable branding. Slice 1 leaves the three legacy Location seeds and startup verification unchanged; Commercial Clean is not fully implemented. See the [remaining implementation gaps](REPORT-TRACK-COMMERCIAL-CLEAN.md#current-implementation-gaps).
+**Still pending:** separate decisions for the three legacy Location seeds/startup requirements and first-Administrator provisioning, plus verification and later hosted acceptance of the independent product updates. Slice 1 leaves database initialization unchanged. See the [remaining implementation gaps](REPORT-TRACK-COMMERCIAL-CLEAN.md#current-implementation-gaps).
 
 Slice 1 source and tests were verified on **2026-09-09** on `feature/report-track-location-catalog`, based on `3ad6fc168acde1015954ec8829cc8aac94d097ad`. Development/Test promotion to `e84673bbacf6998c1be4251917e6925ff59a46ac`, successful API deployment and Product Owner manual acceptance are now recorded in the [dated Slice 1 close-out](INSTANCE-REGISTRY.md#developmenttest-slice-1-close-out). Web deployment was skipped for that promotion; the existing Web remains successful. This is not Client Production or Commercial Clean deployment evidence.
+
+## Slice 4: Commercial Clean Start UX
+
+**2026-09-10 — IMPLEMENTED / LOCAL TESTS PASS; NOT PROMOTED.** The isolated `feature/report-track-clean-start-ux` branch starts at approved shared source `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`. [Slice 4](SLICE-4-CLEAN-START-UX.md) adds one Executive Home card after a confirmed empty Administration Location catalog, contextual organization/user guidance and a compact Create Request view after confirmed empty authorized Location options. Failed reads are unknown, never empty. Guidance derives from persisted responses, without a wizard, new route, progress flags or CLEAN/LEGACY frontend flag.
+
+After an explicit own-Location access save, the Administrator can choose **Reîncarcă accesul**. The existing authentication restoration verifies the principal with the server; no local access grant is inferred. A transient reload failure preserves the confirmed save and last verified session view with retry. Invalid sessions use existing authentication handling. Membership and Management Scope remain separate, backend authorization is unchanged, and server-authorized personal/history records remain visible under existing policies.
+
+Web typecheck/build and two full Web runs passed (60 files, 982 tests each). No API, contracts, migration, environment or dependency changes were needed. The repository has no configured real-browser acceptance tooling; mounted tests and responsive CSS review do not prove browser geometry. Desktop and 320/360/390px manual acceptance remain pending after separately authorized promotion. No live database, Client Production, Storage or hosted configuration was accessed or changed; this source work is not Development/Test runtime PASS or Commercial provisioning evidence.
 
 ## Verified source observation and historical differences
 
@@ -56,7 +72,7 @@ Historical records remain intact:
 - [PROJECT-CURRENT-STATE.md](PROJECT-CURRENT-STATE.md) records an earlier technical gate with manual sign-off and a real Development/Test backup pending. Its branch/phase labels and test counts are dated evidence.
 - A later closeout on `origin/docs/manual-testing-stabilization-closeout`, commit `c139cf9f3f94a8280bbf80198b9637190ba056f4`, records manual stabilization closed and a completed Development/Test database backup for the application checkpoint above. That documentation commit is not an application release. Its file is not present on this source line; inspect it without switching branches with `git show c139cf9f3f94a8280bbf80198b9637190ba056f4:docs/manual-testing-stabilization-closeout-2026-09-07.md`.
 - That later backup evidence does not establish a binary Storage backup, a restore test of the real archive, or current backup coverage. Do not erase earlier dated evidence or treat any of it as current Production verification.
-- [ARCHITECTURE.md](ARCHITECTURE.md) describes the database-backed operational catalog after Slice 1 alongside the unchanged legacy v12 seed/startup requirements. Commercial Clean initialization and configurable branding remain pending implementation.
+- [ARCHITECTURE.md](ARCHITECTURE.md) describes the database-backed operational catalog after Slice 1 alongside the unchanged legacy v12 seed/startup requirements. The simple commercial candidate excludes CLEAN initialization; seed removal/avoidance and first-Administrator provisioning remain separate follow-ups.
 - The older [permission matrix](PERMISSIONS.md) and numbered planning documents need current endpoint code and the later executive-first rules alongside them. They do not authorize broad manager access or new functionality.
 
 ## Safe development and deployment

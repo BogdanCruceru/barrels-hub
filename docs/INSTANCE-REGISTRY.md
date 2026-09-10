@@ -6,6 +6,8 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 
 ## Existing and planned instances
 
+**Simple commercial source candidate, 2026-09-11:** `commercial/simple-supabase` starts from the accepted Slice 1 v16 source and retains independent product updates. This is local source work, not promotion or runtime evidence. The dated deployment records below remain historical and were not reverified. No Client Production or Commercial infrastructure state was inspected or changed. See the [candidate architecture](AI-PROJECT-CONTEXT.md#simple-commercial-candidate).
+
 | Field | Development/Test | Existing Client Production | Report & Track Commercial | Future customer Production |
 |---|---|---|---|---|
 | Instance | Development/Test | Existing client | Commercial Clean, planned | Template only; no customer/resource asserted |

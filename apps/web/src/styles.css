@@ -1640,6 +1640,32 @@ textarea:focus {
   display: grid;
   gap: 4px;
 }
+.setup-guidance {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  margin-block: 16px;
+  padding: 16px;
+  border: 1px solid #ddd5c9;
+  border-radius: 16px;
+  background: #fffdf8;
+  overflow-wrap: anywhere;
+}
+.setup-guidance h2 { margin: 0; font-size: 1.1rem; }
+.setup-guidance p { margin: 0; }
+.setup-guidance > a, .setup-guidance > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  max-width: 100%;
+  white-space: normal;
+  text-align: center;
+  text-decoration: none;
+}
+@media (min-width: 720px) {
+  .setup-guidance > a, .setup-guidance > button { justify-self: start; }
+}
 .organization-page {
   padding-bottom: 18px;
 }

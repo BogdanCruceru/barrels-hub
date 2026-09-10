@@ -18,6 +18,7 @@ import {
   updateAdminLocation,
 } from "./api";
 import { useAuth } from "./auth";
+import { SetupGuidance } from "./SetupGuidance";
 
 type CatalogEntity = AdminDivisionDto | AdminLocationDto;
 type OrganizationSection = "divisions" | "locations";
@@ -494,11 +495,23 @@ export function AdminOrganizationPage(): React.JSX.Element {
               <p className="eyebrow">CATALOG</p>
               <h2>Locații</h2>
             </div>
-            <button className="primary compact" onClick={openLocationCreate} type="button">
+            {locations.length > 0 || locationEditor ? <button className="primary compact" onClick={openLocationCreate} type="button">
               Adaugă locație
-            </button>
+            </button> : null}
           </div>
           {locationCreateForm}
+          {locations.length === 0 && !locationEditor ? (
+            <SetupGuidance title="Nu există încă locații">
+              <p>Adaugă prima locație pentru a începe configurarea organizației.</p>
+              <button className="primary compact" onClick={openLocationCreate} type="button">Adaugă locație</button>
+            </SetupGuidance>
+          ) : null}
+          {locations.length > 0 && divisions.length === 0 ? (
+            <SetupGuidance title="Continuă cu diviziile">
+              <p>Adaugă diviziile în care va lucra echipa.</p>
+              <button className="secondary compact" type="button" onClick={() => setSection("divisions")}>Deschide diviziile</button>
+            </SetupGuidance>
+          ) : null}
           <div className="organization-card-list">
             {locations.map((location) => {
               const editing =
@@ -567,6 +580,7 @@ export function AdminOrganizationPage(): React.JSX.Element {
           {!divisions.length && divisionEditor?.mode !== "create" ? (
             <div className="empty organization-empty">
               <p>Nu există încă divizii.</p>
+              <p>Adaugă diviziile în care va lucra echipa. După creare, asociază fiecare divizie cu locațiile potrivite.</p>
               <button className="primary compact" onClick={openDivisionCreate} type="button">
                 Adaugă prima divizie
               </button>
@@ -620,6 +634,13 @@ export function AdminOrganizationPage(): React.JSX.Element {
                   ) : null}
                   <fieldset className="access-fieldset mapping-fieldset">
                     <legend>Locații</legend>
+                    {division.active && locations.some((location) => location.active) &&
+                    !mappings.some((mapping) => mapping.divisionId === division.id && mapping.active &&
+                      locations.some((location) => location.id === mapping.locationId && location.active)) ? (
+                      <SetupGuidance title="Alege locațiile acestei divizii">
+                        <p>Bifează locațiile în care lucrează divizia.</p>
+                      </SetupGuidance>
+                    ) : null}
                     {!locations.length ? (
                       <p className="muted">Nu există locații disponibile.</p>
                     ) : (

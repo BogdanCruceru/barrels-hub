@@ -112,6 +112,16 @@ Check each exit code before continuing, preserve failed assertions, inspect skip
 
 ## Web and type/build gate
 
+### Report and Track Slice 4 clean-start gate
+
+Historical source evidence retained for the independent Web improvements. The simple commercial candidate requires fresh focused/type/build checks; this section does not claim those checks have run or authorize repeated full suites.
+
+**2026-09-10 local source gate:** `feature/report-track-clean-start-ux`, approved base `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`. Focused Administration, Create Request, auth/provider and navigation regressions: 13 files / 207 tests PASS. Full Web runs: **60 files / 982 tests PASS, twice**. Normal Web typecheck and production/PWA build PASS. No full API suite rerun: API and contracts source were unchanged; the normal Web typecheck ran its existing contracts build step.
+
+[Route-level clean-start tests](../apps/web/src/clean-start.mounted.spec.tsx) exercise real App, pages and AuthProvider with synthetic HTTP fixtures, including legacy/renewable access reload, failed reads, no automatic grants, role denial and zero-scope Request creation. Organization and auth suites additionally cover failed saves/associations and a late reload after logout/new login. Existing history/access regressions pass in the full suite.
+
+Reproduce with `pnpm --filter @barrels/web typecheck`, `pnpm --filter @barrels/web build` and two separate `pnpm --filter @barrels/web test` runs. Use `pnpm.cmd` in Windows PowerShell where required. Existing Vite configuration/chunk/deprecation notices and jsdom document-navigation notices are not physical-browser acceptance evidence. No repository real-browser acceptance tooling is configured; no dependency was added. Complete the [desktop/mobile checklist](SLICE-4-CLEAN-START-UX.md#manual-acceptance-after-authorized-promotion) after separately authorized promotion. Never manufacture a clean state by modifying live Development/Test organization data.
+
 ```powershell
 pnpm --filter @barrels/contracts typecheck
 pnpm --filter @barrels/contracts build
