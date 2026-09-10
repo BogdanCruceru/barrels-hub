@@ -122,17 +122,59 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
       expect(new Headers(options.headers).get("Authorization")).toBe("Bearer synthetic-token");
     }
   });
-  it("accepts safe API filenames for both products without altering bytes", async () => {
-    state.profile = id;
-    const filename = `${id}-requests-20260910-120000.xlsx`;
-    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([80, 75]), { headers: { "Content-Disposition": `attachment; filename="${filename}"` } })));
-    const download = await exportRequestReport("synthetic-token", requestQuery);
-    expect(download.filename).toBe(filename);
-    expect([...new Uint8Array(await download.blob.arrayBuffer())]).toEqual([80, 75]);
+  describe.each(["tasks", "requests"] as const)("%s export filename", (reportType) => {
+    it.each(["barrel-hub", "report-track"])("handles the %s server prefix without changing download bytes", async (receivedProfile) => {
+      state.profile = id;
+      const filename = `${receivedProfile}-${reportType}-20260910-120000.xlsx`;
+      const bytes = [80, 75, 3, 4, 0, 255, 13, 10];
+      vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(bytes), {
+        headers: { "Content-Disposition": `attachment; filename="${filename}"` },
+      })));
+      const download = reportType === "tasks"
+        ? await exportTaskReport("synthetic-token", taskQuery)
+        : await exportRequestReport("synthetic-token", requestQuery);
+      const fallback = `${id}-${reportType === "tasks" ? "taskuri" : "requests"}.xlsx`;
+      expect(download.filename).toBe(receivedProfile === id ? filename : fallback);
+      expect([...new Uint8Array(await download.blob.arrayBuffer())]).toEqual(bytes);
+    });
   });
-  it.each(['attachment; filename="../../bad.xlsx"', 'attachment; filename="bad.exe"', "attachment; filename*=UTF-8''%ZZ"])("retains safe Request fallback for %s", async (disposition) => {
+  it("recognizes opposite filename prefixes case-insensitively without changing profile selection", async () => {
     state.profile = id;
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("bytes", { headers: { "Content-Disposition": disposition } })));
+    const opposite = id === "barrel-hub" ? "REPORT-TRACK" : "BARREL-HUB";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bytes", {
+      headers: { "Content-Disposition": `attachment; filename="${opposite}-requests-20260910.xlsx"` },
+    })));
+    expect((await exportTaskReport("synthetic-token", taskQuery)).filename).toBe(`${id}-taskuri.xlsx`);
+    expect((await exportRequestReport("synthetic-token", requestQuery)).filename).toBe(`${id}-requests.xlsx`);
+  });
+  it("checks the Task prefix after decoding and existing sanitization", async () => {
+    state.profile = id;
+    const opposite = id === "barrel-hub" ? "report-track" : "barrel-hub";
+    const encoded = encodeURIComponent(`${opposite.slice(0, 3)}\u0000/\\${opposite.slice(3)}-tasks-20260910.xlsx`);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bytes", {
+      headers: { "Content-Disposition": `attachment; filename*=UTF-8''${encoded}` },
+    })));
+    expect((await exportTaskReport("synthetic-token", taskQuery)).filename).toBe(`${id}-taskuri.xlsx`);
+  });
+  it.each([
+    ["missing", null, null],
+    ["missing filename", "attachment", null],
+    ["malformed encoding", "attachment; filename*=UTF-8''%ZZ", null],
+    ["wrong extension", 'attachment; filename="file.txt"', null],
+    ["unsafe extension", 'attachment; filename="file.xlsx.exe"', null],
+    ["traversal-like path", 'attachment; filename="../../bad.xlsx"', "....bad.xlsx"],
+    ["backslash path", 'attachment; filename="folder\\safe.xlsx"', "foldersafe.xlsx"],
+    ["encoded controls", "attachment; filename*=UTF-8''safe%00%0A%7F.xlsx", "safe.xlsx"],
+    ["encoded quotes", "attachment; filename*=UTF-8''safe%22name.xlsx", 'safe"name.xlsx'],
+    ["unknown non-brand", 'attachment; filename="operations-summary.xlsx"', "operations-summary.xlsx"],
+    ["near-match non-brand", 'attachment; filename="report-tracker-summary.xlsx"', "report-tracker-summary.xlsx"],
+  ])("preserves existing Task/Request safety behavior: %s", async (_label, disposition, acceptedTaskName) => {
+    state.profile = id;
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("bytes", {
+      headers: disposition === null ? {} : { "Content-Disposition": disposition! },
+    })));
+    expect((await exportTaskReport("synthetic-token", taskQuery)).filename).toBe(acceptedTaskName ?? `${id}-taskuri.xlsx`);
+    // Requests already require the strict known-product filename pattern.
     expect((await exportRequestReport("synthetic-token", requestQuery)).filename).toBe(`${id}-requests.xlsx`);
   });
 });

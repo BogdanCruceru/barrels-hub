@@ -500,6 +500,12 @@ function taskReportQuery(
   return params;
 }
 
+// Apply only after the report-specific filename parsing and safety checks.
+function selectedProfileReportFilename(safeFilename: string, fallback: string): string {
+  const oppositePrefix = brand.exportPrefix === "barrel-hub" ? "report-track-" : "barrel-hub-";
+  return safeFilename.toLowerCase().startsWith(oppositePrefix) ? fallback : safeFilename;
+}
+
 function taskReportFilename(contentDisposition: string | null): string {
   if (!contentDisposition) return `${brand.exportPrefix}-taskuri.xlsx`;
   const encoded = /filename\*=UTF-8''([^;]+)/i.exec(contentDisposition)?.[1];
@@ -519,7 +525,8 @@ function taskReportFilename(contentDisposition: string | null): string {
     })
     .join("")
     .trim();
-  return safe.toLowerCase().endsWith(".xlsx") ? safe : `${brand.exportPrefix}-taskuri.xlsx`;
+  const fallback = `${brand.exportPrefix}-taskuri.xlsx`;
+  return safe.toLowerCase().endsWith(".xlsx") ? selectedProfileReportFilename(safe, fallback) : fallback;
 }
 
 export function getTaskReport(
@@ -606,10 +613,12 @@ export function exportRequestReport(
     true,
     async (response) => ({
       blob: await response.blob(),
-      filename:
+      filename: selectedProfileReportFilename(
         /^attachment; filename="((?:barrel-hub|report-track)-requests-[\w-]+\.xlsx)"$/i.exec(
           response.headers.get("Content-Disposition") ?? "",
         )?.[1] ?? `${brand.exportPrefix}-requests.xlsx`,
+        `${brand.exportPrefix}-requests.xlsx`,
+      ),
     }),
   );
 }
