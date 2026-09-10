@@ -76,7 +76,7 @@ Startup can write schema metadata. Do not point a newer API at an old live datab
 
 ## Clean initialization entrypoint
 
-**Implemented Slice 2 procedure:** the entrypoint is present in shared source; Development/Test used normal LEGACY startup, not this initializer. The commands below are not authorization to execute it live. Slice 6A.2 locally adds a [candidate managed target policy](MANAGED-SUPABASE-CLEAN.md), pending review/promotion; neither the earlier provider ACL fix nor disposable candidate tests certify managed Commercial CLEAN provisioning.
+**Implemented Slice 2 procedure:** the entrypoint is present in shared source; Development/Test used normal LEGACY startup, not this initializer. The commands below are not authorization to execute it live. The [Slice 6A candidate managed target policy](MANAGED-SUPABASE-CLEAN.md) is implemented and promoted at application `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62`; disposable security/regressions and independently verified Development/Test LEGACY runtime acceptance are PASS. The hosted API kept `DATABASE_PROVIDER_PROFILE` absent and did not select managed mode. Neither this LEGACY acceptance nor disposable managed tests certify real Commercial CLEAN provisioning; see the [dated close-out](INSTANCE-REGISTRY.md#developmenttest-slice-6a-close-out).
 
 The dedicated [initializer](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/initialize-clean.ts) constructs only DatabaseService/ConfigService. It does not load AppModule or dotenv, start HTTP, attachment/Push workers, outbound delivery, provisioning or credential discovery. With the reviewed API built, invoke from the repository root:
 

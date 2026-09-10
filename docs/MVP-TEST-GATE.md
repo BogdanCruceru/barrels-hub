@@ -278,9 +278,9 @@ During local validation, build selectors were supplied only to isolated child pr
 
 ## Slice 6A.2 managed CLEAN candidate gate
 
-**2026-09-10 — LOCAL PASS / UNCOMMITTED / NOT PROMOTED.** Source `e60607fb57958e12820be764a8e506b306e975d4`, branch `feature/managed-supabase-clean`. The [candidate guide](MANAGED-SUPABASE-CLEAN.md) records the policy and mandatory future real-new-Supabase read-only gate. No real Supabase certification or live SQL was performed.
+**Historical checkpoint, 2026-09-10 — LOCAL PASS / UNCOMMITTED / NOT PROMOTED at that point.** Source `e60607fb57958e12820be764a8e506b306e975d4`, branch `feature/managed-supabase-clean`. The [candidate guide](MANAGED-SUPABASE-CLEAN.md) records the policy and mandatory future real-new-Supabase read-only gate. No real Supabase certification or live SQL was performed.
 
-These original test results predate the security findings and do not establish complete effective-access isolation. The historical F1-only checkpoint is preserved below; the [F2 correction gate](#slice-6a4b-f2-effective-privilege-correction) records the subsequent current local evidence.
+These original test results predate the security findings and do not establish complete effective-access isolation. The historical F1-only checkpoint is preserved below; the [F2 correction gate](#slice-6a4b-f2-effective-privilege-correction) records the accepted final local evidence and the [Slice 6A close-out](#slice-6a-developmenttest-close-out) records subsequent review, promotion and hosted LEGACY acceptance.
 
 Node 22.23.2, pnpm 11.16.0, TypeScript 6.0.3, Vitest 4.1.10 and existing installed dependencies. Each final full run used three new owned, labeled local Docker containers with loopback-only random ports, tmpfs data, credential-free synthetic URLs and `bh103.disposable_cluster=on`. PostgreSQL 17.11 came from existing image `sha256:18cfe3ef5e6815560c98237d6216d1e5119702fb0f3894c8785dd58b8bbe5d73`; no image pull or cloud action occurred. All owned containers were removed after each run. The managed fixture has no real provider/customer data and is not a pristine Supabase fingerprint.
 
@@ -308,7 +308,7 @@ The new tests prove dedicated-role initialization, owner-only effective ACLs/def
 
 Intermediate findings were corrected before these final gates: a test dynamic import needed the repository's static-import style; the PostgreSQL `name[]` search-path result required a text projection rather than a JavaScript-array assumption. The latter caused 52 new-case failures in the initial focused run while all six existing suites passed. A preliminary full run passed 2,714 tests plus the two HEIC skips; final SQL review then qualified pre-policy catalog lookups and added the shadow-function regression. The final focused/typecheck/build and **both** full runs above include that correction. These are explained intermediate results, not hidden retries or claims that the earlier output was final.
 
-Review before commit must inspect every selector use, target binding, owner/ACL/default scope, provider boundary, rollback and documentation. No profile selects a database/customer/Storage/brand/authorization/tenant. No live credentials, provider mutation, backup archive access, commit, push or deployment occurred. Real project fingerprint, role provisioning, backup/restore and hosted acceptance remain separately authorized gates.
+At this historical checkpoint, review before commit remained required for every selector use, target binding, owner/ACL/default scope, provider boundary, rollback and documentation. No profile selects a database/customer/Storage/brand/authorization/tenant. No live credentials, provider mutation, backup archive access, commit, push or deployment occurred during that local test work. Real project fingerprint, role provisioning, managed backup/restore and hosted Commercial acceptance remain separately authorized gates.
 
 ## Slice 6A.4A F1 defensive correction
 
@@ -333,7 +333,7 @@ This is historical defensive local regression evidence only. F2 still required i
 
 ## Slice 6A.4B F2 effective privilege correction
 
-**2026-09-10 — F1/F2 CORRECTED LOCALLY / UNCOMMITTED / NOT PROMOTED.** Same approved source and branch as the historical checkpoints above. F2 adds pre-DDL transitive role checks and canonical effective object/namespace privilege verification. The Product Owner approved narrow accounting for exact built-in capability roles; the trusted provider administrator list was not expanded. See the [current managed policy](MANAGED-SUPABASE-CLEAN.md#effective-privileges-and-role-topology).
+**Historical local checkpoint, 2026-09-10 — F1/F2 CORRECTED LOCALLY / UNCOMMITTED / NOT PROMOTED at that point.** Same approved source and branch as the historical checkpoints above. F2 adds pre-DDL transitive role checks and canonical effective object/namespace privilege verification. The Product Owner approved narrow accounting for exact built-in capability roles; the trusted provider administrator list was not expanded. See the [current managed policy](MANAGED-SUPABASE-CLEAN.md#effective-privileges-and-role-topology). These accepted results were preserved in the subsequent reviewed commit and promotion below.
 
 | Final check | Result |
 |---|---|
@@ -356,7 +356,24 @@ Provider snapshots now include role attributes as well as memberships, schemas, 
 
 Intermediate evidence is retained accurately: the initial pre-DDL group passed 12 cases. The first complete F2 selection passed 47 and failed four fixture setups because PostgreSQL rejects ordinary LOGIN changes to reserved built-in roles. Those tests were corrected to assert PostgreSQL's refusal and unchanged catalog state, without changing production policy. The final F2 selection above passed all 51 cases. The original F2 regression remains an ordinary passing test; it was not removed, skipped or marked as an expected failure.
 
-This is defensive disposable-test evidence for a second security diff review, **NOT REAL SUPABASE CERTIFIED**. The new-project read-only fingerprint, separate provisioning authorization and hosted acceptance gates remain mandatory. Historical Slice 2 evidence is unchanged.
+This defensive disposable-test evidence supported the second security diff review, which subsequently passed with no required corrections. It remains **NOT REAL SUPABASE CERTIFIED**. The new-project read-only fingerprint, separate provisioning authorization and hosted Commercial acceptance gates remain mandatory. Historical Slice 2 evidence is unchanged.
+
+## Slice 6A Development/Test close-out
+
+**Recorded 2026-09-10 — IMPLEMENTED / DISPOSABLE SECURITY AND REGRESSION PASS / DEVELOPMENT/TEST LEGACY COMPATIBILITY AND HOSTED RUNTIME PASS.** The second security review passed with no required corrections. The exact reviewed 19-file implementation was committed as `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62` and fast-forwarded from `e60607fb57958e12820be764a8e506b306e975d4` to shared `feature/task-deadline` by normal push. The accepted F1 11, F2 51, managed 132, broader 392, two full API runs of 103 files / 2,777 PASS / two known HEIC skips, API typecheck and build evidence above remains unchanged. Tests were not rerun for this documentation-only close-out.
+
+| Independent Product Owner supplied verification | Result |
+|---|---|
+| API deployment | `13ef39b9-00d4-4afa-a89f-6be2bb2f76fe`, application SHA `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62`, **SUCCESS** |
+| API runtime | PostgreSQL connected, schema v17 ready, Nest successfully started |
+| Provider selector / hosted path | `DATABASE_PROVIDER_PROFILE` **NOT SET**; existing LEGACY startup **PASS**, managed policy not selected |
+| Web | Deployment for this application commit **SKIPPED**; existing Web active/unchanged |
+| Independent read-only database check | LEGACY, schema 17, ledger rows 17, v17 rows 1; users 9, Locations 4, Requests 45, Tasks 34; First Administrator bootstrap audits 0 |
+| Database acceptance | **NO DATABASE REGRESSION / NO MIGRATION / NO BOOTSTRAP / NO REPRESENTATIVE DATA CHANGE** |
+
+See the [dated instance record](INSTANCE-REGISTRY.md#developmenttest-slice-6a-close-out) for source/deployed-SHA separation. The later docs-only commit is expected to be skipped by API and Web, not to become a deployed application SHA. These expected skips are not fresh runtime observations. No live database, environment change, manual Railway action, Owners or Client Production access occurred during this documentation work.
+
+The candidate remains **NOT REAL SUPABASE CERTIFIED**. The Commercial Report & Track Supabase project is **NOT YET CREATED / NOT YET INITIALIZED**; the [real new-project gate](MANAGED-SUPABASE-CLEAN.md#future-real-project-read-only-gate) remains mandatory before any managed CLEAN write. Hosted LEGACY acceptance does not exercise or certify real managed CLEAN initialization.
 
 ## Docker packaging and exclusion gate
 

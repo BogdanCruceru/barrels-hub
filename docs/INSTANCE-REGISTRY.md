@@ -1,12 +1,12 @@
 # Instance registry
 
-This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1–5 verification is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
+This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1–6A verification is recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
 
 The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. [Slice 5](SLICE-5-BRANDING-PROFILES.md) branding capability is deployed and accepted on Development/Test using the missing-selector `barrel-hub` default. The explicit Report & Track profile has local validation only; no hosted Commercial instance is asserted.
 
 ## Existing and planned instances
 
-**Slice 5 close-out, recorded 2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS:** Web and API SUCCESS at application `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`, both selectors absent, hosted default Barrel Hub visually accepted by the Product Owner, and unchanged LEGACY schema v17/representative data. See the [dated evidence and limits](#developmenttest-slice-5-close-out). Earlier Slice 1–4 records remain historical evidence. No Client Production or Commercial infrastructure state was inspected or changed by this close-out.
+**Slice 6A close-out, recorded 2026-09-10 — MANAGED CLEAN CANDIDATE IMPLEMENTED / DEVELOPMENT/TEST LEGACY COMPATIBILITY AND HOSTED RUNTIME PASS:** API SUCCESS at application `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62` with `DATABASE_PROVIDER_PROFILE` NOT SET; Web skipped this commit and remained active/unchanged. Independent read-only verification confirms unchanged LEGACY schema v17, ledger and representative data, with no migration or bootstrap. See the [dated evidence and limits](#developmenttest-slice-6a-close-out). Earlier Slice 1–5 records remain historical evidence. Real Supabase managed CLEAN certification remains **NO**; the Commercial Supabase project is **NOT YET CREATED / NOT YET INITIALIZED**. No live infrastructure was accessed during this documentation close-out.
 
 | Field | Development/Test | Existing Client Production | Report & Track Commercial | Future customer Production |
 |---|---|---|---|---|
@@ -14,12 +14,12 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
 | Brand profile | **`barrel-hub` via missing selectors; hosted default presentation PASS**, Slice 5 Product Owner evidence | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` implemented and locally validated; hosted instance NOT yet deployed | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
-| Git SHA — last successful verified Web / API | Web **SUCCESS** / API **SUCCESS**, both `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` (Product Owner supplied Slice 5 evidence, recorded 2026-09-10) | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | v17, LEGACY origin, unchanged in supplied Slice 5 evidence; representative data unchanged. No new ledger recount or live query during this documentation close-out | UNVERIFIED | UNVERIFIED | UNVERIFIED |
-| Deployment verification date | Recorded 2026-09-10 from Product Owner supplied Slice 5 evidence; exact check time not supplied | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Git SHA — last successful verified Web / API | Web `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` (last verified SHA from Slice 5; active/unchanged after Slice 6A Web SKIPPED); API **SUCCESS** at `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62` (supplied Slice 6A evidence) | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v17, LEGACY origin; supplied independent Slice 6A check: 17 ledger rows, one v17 row, unchanged representative counts, zero bootstrap audits. No live query during this documentation close-out | UNVERIFIED | Not initialized; Commercial Supabase project not yet created | UNVERIFIED |
+| Deployment verification date | Recorded 2026-09-10 from Product Owner supplied Slice 6A evidence; exact check time not supplied | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Slice 5 IMPLEMENTED / DEVELOPMENT/TEST PASS; branding capability deployed, default compatibility proven. No migration, bootstrap or environment value change. Earlier slice evidence retained below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No Commercial resource or real Administrator provisioned; successful CLEAN bootstrap proven only on disposable targets | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 6A LEGACY runtime PASS with provider selector absent; no managed policy selected, migration, bootstrap or representative data change. Slice 5 default branding acceptance and earlier evidence retained below. Provider name `production` is not Client Production | Protected target; dedicated update workflow and fresh verification required | Commercial Supabase project NOT YET CREATED / NOT YET INITIALIZED; no real Administrator provisioned; managed candidate NOT REAL SUPABASE CERTIFIED | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
 
@@ -177,6 +177,33 @@ This closes Slice 4 within the [recorded acceptance scope](SLICE-4-CLEAN-START-U
 The close-out documentation commit advances shared Git source beyond `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; it is **not** a new deployed Web or API application SHA. README/docs-only changes are expected to be **SKIPPED** by both services, leaving the accepted application above active. These post-close-out skip results are expectations, not runtime observations performed here.
 
 This closes Slice 5 Development/Test acceptance for its intended legacy/default compatibility purpose. The explicit Report & Track profile must later be selected on a separately authorized isolated instance with both selectors reviewed together; no Commercial resources or customer readiness are asserted. Client Production was not accessed, upgraded or newly verified. No database, Storage, live environment/configuration or manual Railway action was performed during this documentation close-out.
+
+## Development/Test Slice 6A close-out
+
+**Recorded 2026-09-10 — MANAGED CLEAN CANDIDATE IMPLEMENTED / DISPOSABLE SECURITY AND REGRESSION PASS / DEVELOPMENT/TEST LEGACY COMPATIBILITY AND HOSTED RUNTIME PASS.** Runtime and post-deployment read-only database evidence below were independently verified and supplied by the Product Owner. They were not repeated as live checks during this documentation-only close-out. The exact runtime verification time was not supplied.
+
+| Check | Evidence / boundary |
+|---|---|
+| Shared source before documentation close-out | After `git fetch origin`, local and origin `feature/task-deadline` both equalled `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62`; ahead/behind **0 / 0**, working tree **CLEAN** |
+| Preserved promotion history | Shared base `e60607fb57958e12820be764a8e506b306e975d4` → reviewed application `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62`; one implementation commit, fast-forward and normal push, no force or merge commit |
+| Deployed API application | SHA `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62`, deployment `13ef39b9-00d4-4afa-a89f-6be2bb2f76fe`, **SUCCESS** |
+| API runtime logs | PostgreSQL connected, schema v17 ready, Nest application successfully started |
+| API provider selector | `DATABASE_PROVIDER_PROFILE` **NOT SET**; no variable added or managed policy selected |
+| Actual hosted path | Missing selector + existing LEGACY schema-v17 database → existing LEGACY startup **PASS**; no `supabase-clean-v1` footprint, dedicated managed-role, effective-access or role-graph policy applied |
+| Web for the application commit | **SKIPPED**; existing Web active/unchanged. Its last separately verified application SHA remains the Slice 5 `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` record above |
+| Database provenance / version | `origin=LEGACY`, `schema_version=17` |
+| Migration ledger | `ledger_rows=17`, `v17_rows=1` |
+| Representative application counts | `users=9`, `locations=4`, `work_requests=45`, `tasks=34` |
+| First Administrator bootstrap | `first_admin_bootstrap_audits=0`; no bootstrap or real Administrator creation |
+| Database acceptance | **NO DATABASE REGRESSION / NO MIGRATION / NO BOOTSTRAP / NO REPRESENTATIVE DATA CHANGE** |
+| F1 / F2 | Both **PASS** in accepted disposable PostgreSQL security tests; second security diff review passed with no required corrections |
+| Accepted regression evidence | F1 11, F2 51, managed 132, broader seven-file regression 392; API typecheck/build PASS; two full API runs each 103 files / 2,777 PASS / two unchanged HEIC skips. See the [retained test gate](MVP-TEST-GATE.md#slice-6a4b-f2-effective-privilege-correction); not rerun for this close-out |
+| Real Supabase managed CLEAN certification | **NO**; hosted Development/Test acceptance exercised LEGACY only |
+| Commercial Report & Track Supabase project | **NOT YET CREATED / NOT YET INITIALIZED** |
+
+The docs-only close-out commit advances shared source beyond `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62`; it must **not** be recorded as a deployed API or Web application SHA. Both services are expected to **SKIP** the docs-only push. The active API application should remain `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62`, and Web should remain unchanged. These post-close-out skips are expectations, not additional runtime observations.
+
+The candidate remains `supabase-clean-v1` and **NOT REAL SUPABASE CERTIFIED**. The future workflow is separately authorized new Supabase project creation → read-only fingerprint → compare against the candidate → STOP on mismatch → dedicated application-role provisioning approval → read-only application-role verification → explicit CLEAN initialization authorization. Provider isolation, Commercial backup/restore planning and hosted Commercial acceptance remain separate gates. No Owners or Client Production access, live SQL, Storage/environment change, Commercial cloud resource creation or manual Railway deployment occurred during this documentation close-out.
 
 ## Copyable record
 
