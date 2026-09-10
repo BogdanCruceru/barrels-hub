@@ -75,6 +75,8 @@ function AuthProbe(): React.JSX.Element {
       <output data-testid="auth-status">{auth.status}</output>
       <output data-testid="auth-token">{auth.token ?? "none"}</output>
       <output data-testid="auth-principal">{auth.principal?.displayName ?? "none"}</output>
+      <output data-testid="auth-locations">{auth.principal?.locationIds.length ?? 0}</output>
+      <button onClick={() => void auth.reloadAccess().catch(() => undefined)} type="button">Test reload access</button>
       <button onClick={() => void auth.login({ pin: "2468", username: "staff.pub" })} type="button">
         Test login
       </button>
@@ -132,6 +134,43 @@ describe("mounted authentication resilience", () => {
     await flushReact();
     return mounted;
   }
+
+  it("access reload remains stale on transient failure and applies only a verified principal", async () => {
+    storeSession();
+    apiMocks.getMe.mockResolvedValueOnce({ ...principal, locationIds: [] })
+      .mockRejectedValueOnce(new TypeError("Synthetic offline"))
+      .mockResolvedValueOnce(principal);
+    const mounted = await mountReact(createElement(AuthProvider, { mode: "legacy" }, createElement(AuthProbe)));
+    mountedRoots.push(mounted);
+    await flushReact();
+    await dispatchClick(buttonByText(mounted.container, "Test reload access"));
+    await flushReact();
+    expect(mounted.container.querySelector('[data-testid="auth-locations"]')?.textContent).toBe("0");
+    expect(mounted.container.querySelector('[data-testid="auth-status"]')?.textContent).toBe("authenticated");
+    await dispatchClick(buttonByText(mounted.container, "Test reload access"));
+    await flushReact();
+    expect(mounted.container.querySelector('[data-testid="auth-locations"]')?.textContent).toBe("1");
+  });
+
+  it("coalesces access reload and rejects a late result after logout and another login", async () => {
+    storeSession();
+    let resolve!: (value: AuthPrincipal) => void;
+    apiMocks.getMe.mockResolvedValueOnce(principal).mockReturnValueOnce(new Promise<AuthPrincipal>((done) => { resolve = done; }));
+    const mounted = await mountReact(createElement(AuthProvider, { mode: "legacy" }, createElement(AuthProbe)));
+    mountedRoots.push(mounted);
+    await flushReact();
+    await dispatchClick(buttonByText(mounted.container, "Test reload access"));
+    await dispatchClick(buttonByText(mounted.container, "Test reload access"));
+    expect(apiMocks.getMe).toHaveBeenCalledTimes(2);
+    await dispatchClick(buttonByText(mounted.container, "Test logout"));
+    apiMocks.login.mockResolvedValue({ accessToken: "new-synthetic-token", principal: { ...principal, displayName: "New session" } });
+    await dispatchClick(buttonByText(mounted.container, "Test login"));
+    await runInAct(() => resolve({ ...principal, displayName: "Obsolete reload", locationIds: [] }));
+    await flushReact();
+    expect(mounted.container.querySelector('[data-testid="auth-principal"]')?.textContent).toBe("New session");
+    expect(localStorage.getItem(tokenKey)).toBe("new-synthetic-token");
+    expect(JSON.parse(localStorage.getItem(principalKey)!).displayName).toBe("New session");
+  });
 
   it("renders Login after finding no stored token", async () => {
     const mounted = await mountApp();

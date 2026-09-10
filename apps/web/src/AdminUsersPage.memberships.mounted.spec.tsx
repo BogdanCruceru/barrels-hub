@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminUsersPage } from "./AdminUsersPage";
 import { accessTypes, type AccessType } from "./admin-user-access-model";
@@ -47,7 +48,7 @@ describe("Admin Users single-save creation and work access", () => {
     vi.unstubAllGlobals();
   });
   async function createForm() {
-    page = await mountReact(createElement(AdminUsersPage));
+    page = await mountReact(createElement(MemoryRouter, null, createElement(AdminUsersPage)));
     await settle();
     await dispatchClick(button(page.container, "Adaugă utilizator"));
     await settle();

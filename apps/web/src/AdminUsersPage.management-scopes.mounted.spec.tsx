@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { createElement } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AdminUsersPage } from "./AdminUsersPage";
 import { activeAccess } from "./admin-user-access-model";
@@ -50,7 +51,7 @@ describe("Admin Users coherent aggregate edits and historical authority", () => 
     vi.unstubAllGlobals();
   });
   async function open() {
-    page = await mountReact(createElement(AdminUsersPage));
+    page = await mountReact(createElement(MemoryRouter, null, createElement(AdminUsersPage)));
     await settle();
     await dispatchClick(button(page.container, "Editează accesul"));
     await settle();

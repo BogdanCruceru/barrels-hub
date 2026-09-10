@@ -99,13 +99,27 @@ The Executive can log in and configure the organization without fabricated Locat
 
 ## Current implementation gaps
 
-These findings describe the remaining gaps after the Slice 2 foundation and Slice 3 Development/Test acceptance on LEGACY v17, with successful CLEAN bootstrap separately tested on disposable targets, as recorded in [project orientation](AI-PROJECT-CONTEXT.md):
+### Slice 4 source implementation
+
+**2026-09-10 — LOCAL TESTS PASS; NOT PROMOTED / NOT HOSTED-ACCEPTED.** [Slice 4](SLICE-4-CLEAN-START-UX.md) implements the clean-start Web guidance on `feature/report-track-clean-start-ux`, based on shared source `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`:
+
+- One Executive-only Home setup card uses a successfully loaded empty Administration Location catalog. A persisted inactive Location also means the catalog is not empty. No forced redirect or new onboarding route.
+- Existing Location/Division forms and mapping checkboxes remain the configuration workflows. Users receives active-Location prerequisites and separate work eligibility / management authority explanations.
+- Confirmed zero authorized Location options show a compact Create Request blocked state. Non-Executives receive no Administration action. Failed reads remain errors, with retry, never an empty-scope claim.
+- After an explicit own-Location access save, **Reîncarcă accesul** uses existing server session verification. Failed reload retains the successful save and last verified principal with retry; no automatic access, Membership or Management Scope grants occur.
+- Guidance uses persisted data, not completion flags, percentages, a wizard or CLEAN/LEGACY frontend configuration. Existing Requests/Tasks/Reports/Inbox empty states and server-authorized history remain intact.
+
+Typecheck/build and both full Web runs passed (60 files / 982 tests each). No API/contracts/database/env/dependency changes. Hosted desktop and real 320/360/390px mobile acceptance remain pending; jsdom does not prove physical layout. Commercial infrastructure and real bootstrap remain separately authorized work.
+
+### Remaining boundaries
+
+These findings describe the remaining gaps after the Slice 2 foundation, Slice 3 Development/Test acceptance on LEGACY v17 and local Slice 4 Web implementation. Successful CLEAN bootstrap was separately tested on disposable targets, as recorded in [project orientation](AI-PROJECT-CONTEXT.md):
 
 1. Commercial Clean target provisioning, approved account identity and real initializer/bootstrap execution still require separate review and authorization. Source code supplies both commands; neither runs automatically. Explicit development/test demo mode remains limited to legacy workflows.
 2. [User create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) continue to require at least one Location. Slice 3 handles initial Executive creation only; after creating the organization, use normal administration to grant Location access. Bootstrap is not a credential-reset or account-edit command.
-3. [Location administration](../apps/web/src/AdminOrganizationPage.tsx), [Home](../apps/web/src/HomePage.tsx) and [request creation](../apps/web/src/CreateRequestPage.tsx) need clearer clean-start guidance. Existing empty Tasks, Requests, Inbox, approvals and report states should be preserved and tested.
+3. Clean-start Web guidance is now locally implemented and regression-tested in Slice 4. Its source promotion and hosted/manual acceptance remain pending; no Development/Test Slice 4 PASS or Commercial deployment is claimed.
 
-The existing [fresh legacy startup tests](../apps/api/src/database/database-clean-start.spec.ts) retain the three-location baseline. Historical [Slice 2 initialization tests](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/database-initialization.spec.ts) verified the zero-user/zero-location clean foundation and its history, security and restart rules; the [corrected test evidence](SLICE-2-V17-COMPATIBILITY.md#validation-and-promotion-boundary) adds provider-grant regressions. [Slice 3 tests](SLICE-3-FIRST-ADMINISTRATOR.md#validation-and-remaining-boundaries) now verify one-account bootstrap, CLI input and backend onboarding/authorization. Development/Test acceptance does not establish Commercial Clean provisioning; clean-start Web guidance remains future work.
+The existing [fresh legacy startup tests](../apps/api/src/database/database-clean-start.spec.ts) retain the three-location baseline. Historical [Slice 2 initialization tests](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/database-initialization.spec.ts) verified the zero-user/zero-location clean foundation and its history, security and restart rules; the [corrected test evidence](SLICE-2-V17-COMPATIBILITY.md#validation-and-promotion-boundary) adds provider-grant regressions. [Slice 3 tests](SLICE-3-FIRST-ADMINISTRATOR.md#validation-and-remaining-boundaries) now verify one-account bootstrap, CLI input and backend onboarding/authorization. Development/Test acceptance does not establish Commercial Clean provisioning; Slice 4 source/test evidence is separate from its pending runtime/manual acceptance.
 
 ## Future provisioning safeguards
 

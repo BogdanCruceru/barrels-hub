@@ -1,14 +1,30 @@
 import type { ManagerNotificationSummaryDto, TaskSummaryDto } from "@barrels/contracts";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getManagerNotificationSummary, getTaskSummary, listTasks } from "./api";
+import { getManagerNotificationSummary, getTaskSummary, listAdminLocations, listTasks } from "./api";
 import { useAuth } from "./auth";
 import { PushNotificationsCard } from "./PushNotificationsCard";
 import { InstallAppButton } from "./pwa";
+import { SetupGuidance } from "./SetupGuidance";
 
 export function HomePage(): React.JSX.Element {
   const auth = useAuth();
   const userId = auth.principal?.userId;
+  const executive = auth.principal?.roles.includes("EXECUTIVE_MANAGER") === true;
+  const catalogContext = `${auth.token ?? ""}:${userId ?? ""}:${executive}`;
+  const [catalogState, setCatalogState] = useState<{ context: string; state: "empty" | "populated" | "error" }>();
+  const [catalogRetry, setCatalogRetry] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setCatalogState(undefined);
+    if (auth.token && executive) {
+      void listAdminLocations(auth.token).then(
+        (locations) => { if (current) setCatalogState({ context: catalogContext, state: locations.length ? "populated" : "empty" }); },
+        () => { if (current) setCatalogState({ context: catalogContext, state: "error" }); },
+      );
+    }
+    return () => { current = false; };
+  }, [auth.token, executive, catalogContext, catalogRetry]);
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [singleActiveTaskId, setSingleActiveTaskId] = useState<string | null>(null);
   const [notificationSummary, setNotificationSummary] =
@@ -43,6 +59,18 @@ export function HomePage(): React.JSX.Element {
       <p className="eyebrow">BUN VENIT</p>
       <h1>Ce ai nevoie să faci?</h1>
       <p className="muted">Locațiile tale: {auth.principal?.locationIds.length ?? 0}</p>
+      {executive && catalogState?.context === catalogContext && catalogState.state === "empty" ? (
+        <SetupGuidance title="Configurează organizația">
+          <p>Începe cu prima locație, apoi adaugă diviziile și echipa.</p>
+          <Link className="primary compact" to="/admin/organization">Creează prima locație</Link>
+        </SetupGuidance>
+      ) : null}
+      {executive && catalogState?.context === catalogContext && catalogState.state === "error" ? (
+        <div className="setup-guidance" role="status">
+          <p>Organizarea nu a putut fi verificată.</p>
+          <button className="secondary compact" type="button" onClick={() => setCatalogRetry((value) => value + 1)}>Încearcă din nou</button>
+        </div>
+      ) : null}
       <InstallAppButton />
       {auth.token ? <PushNotificationsCard token={auth.token} /> : null}
       {notificationSummary?.unread ? (

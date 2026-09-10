@@ -4,6 +4,8 @@ Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administ
 
 ## Începe aici
 
+[Slice 4 — Commercial Clean Start UX](docs/SLICE-4-CLEAN-START-UX.md): implementat și verificat local pe branch-ul dedicat; promovarea și acceptanța Development/Test sunt încă în așteptare. Ghidaj contextual în ecranele existente, fără wizard sau modificări API/bază de date.
+
 [Contextul proiectului](docs/AI-PROJECT-CONTEXT.md) și [registrul instanțelor](docs/INSTANCE-REGISTRY.md#developmenttest-slice-3-close-out) descriu implementarea și verificarea Development/Test. [Checkpoint-ul anterior de stabilizare](docs/PROJECT-CURRENT-STATE.md) păstrează dovezile istorice. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
 
 - [Arhitectura implementată](docs/ARCHITECTURE.md)

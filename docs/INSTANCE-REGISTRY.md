@@ -6,6 +6,8 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 
 ## Existing and planned instances
 
+**Slice 4 source-only checkpoint, 2026-09-10:** clean-start Web UX is implemented and locally tested on `feature/report-track-clean-start-ux`, from approved shared source `db0c4049b4a9bc5d2f05b0e203c0527d226741b7`. It has not been pushed, promoted, deployed or runtime/manual-accepted. Development/Test Slice 4 status is **PENDING**, not PASS. The existing dated Slice 3 deployment record below remains the latest recorded runtime evidence; it was not reverified by this task. No Client Production or Commercial infrastructure state was inspected or changed. See the [Slice 4 acceptance boundary](SLICE-4-CLEAN-START-UX.md).
+
 | Field | Development/Test | Existing Client Production | Report & Track Commercial | Future customer Production |
 |---|---|---|---|---|
 | Instance | Development/Test | Existing client | Commercial Clean, planned | Template only; no customer/resource asserted |

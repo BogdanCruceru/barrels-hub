@@ -6,6 +6,7 @@ import {
   adminUpdateUserSchema,
 } from "@barrels/contracts";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import {
   ApiError,
   createAdminUser,
@@ -18,6 +19,7 @@ import {
 } from "./api";
 import { useAuth } from "./auth";
 import { AdminUserAccessEditor } from "./AdminUserAccessEditor";
+import { SetupGuidance } from "./SetupGuidance";
 import {
   type AccessCatalog,
   type AccessDraft,
@@ -118,6 +120,9 @@ export function AdminUsersPage(): React.JSX.Element {
   const [conflict, setConflict] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const [recovered, setRecovered] = useState<AdminUserDto | null>(null);
+  const [ownAccessSaved, setOwnAccessSaved] = useState<string | null>(null);
+  const [accessReloading, setAccessReloading] = useState(false);
+  const [accessReloadError, setAccessReloadError] = useState("");
   const revision = useRef(0);
   const busy = useRef(false);
 
@@ -131,6 +136,7 @@ export function AdminUsersPage(): React.JSX.Element {
   useEffect(() => {
     let current = true;
     const generation = revision.current;
+    setCatalog(null);
     if (auth.token) {
       void listAdminUsers(auth.token)
         .then((rows) => {
@@ -294,6 +300,11 @@ export function AdminUsersPage(): React.JSX.Element {
       );
       if (editingId && saved.id !== editingId)
         throw new Error("Starea primită nu corespunde utilizatorului salvat.");
+      if (saved.id === auth.principal?.userId && snapshot &&
+          [...new Set(snapshot.locationIds)].sort().join(",") !== [...new Set(saved.locationIds)].sort().join(",")) {
+        setOwnAccessSaved(saved.id);
+        setAccessReloadError("");
+      }
       // Retain authoritative response/token even if list refresh fails.
       setSnapshot(saved);
       setForm(formFromUser(saved));
@@ -509,6 +520,22 @@ export function AdminUsersPage(): React.JSX.Element {
     </form>
   );
   const locationNames = new Map(catalog?.locations.map((row) => [row.id, row.name]) ?? []);
+  async function reloadOwnAccess(): Promise<void> {
+    if (busy.current) return;
+    busy.current = true;
+    setAccessReloading(true);
+    setAccessReloadError("");
+    try {
+      await auth.reloadAccess();
+      setOwnAccessSaved(null);
+      setSuccess("Accesul a fost salvat și reverificat.");
+    } catch {
+      setAccessReloadError("Salvarea este confirmată, dar accesul sesiunii nu a putut fi reverificat. Încearcă din nou.");
+    } finally {
+      busy.current = false;
+      setAccessReloading(false);
+    }
+  }
   return (
     <section className="admin-page">
       <div className="admin-heading">
@@ -537,6 +564,21 @@ export function AdminUsersPage(): React.JSX.Element {
         <p className="success" role="status">
           {success}
         </p>
+      ) : null}
+      {ownAccessSaved === auth.principal?.userId ? (
+        <SetupGuidance title="Accesul a fost salvat">
+          <p>Reîncarcă accesul pentru a folosi locațiile actualizate.</p>
+          {accessReloadError ? <p className="error" role="alert">{accessReloadError}</p> : null}
+          <button className="primary compact" type="button" disabled={pending || accessReloading} onClick={() => void reloadOwnAccess()}>
+            {accessReloading ? "Se verifică accesul…" : "Reîncarcă accesul"}
+          </button>
+        </SetupGuidance>
+      ) : null}
+      {catalog && !catalog.locations.some((location) => location.active) ? (
+        <SetupGuidance title="Configurează mai întâi o locație">
+          <p>Un utilizator nou are nevoie de acces la cel puțin o locație activă.</p>
+          <Link className="secondary compact" to="/admin/organization">Deschide organizarea</Link>
+        </SetupGuidance>
       ) : null}
       {formOpen && !editingId ? editor : null}
       <div className="admin-user-list">

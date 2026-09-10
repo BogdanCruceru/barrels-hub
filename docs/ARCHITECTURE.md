@@ -15,6 +15,14 @@ Browser/PWA → React Web (Vite build, Caddy serving) → NestJS /api/v1
 - [API module map](../apps/api/src/app.module.ts): modular NestJS monolith, not microservices. HTTP prefix/CORS/validation in [main.ts](../apps/api/src/main.ts). Shared [contracts](../packages/contracts/src/index.ts) define DTOs and Zod input constraints. Guards/services/repositories provide actual authorization and transaction boundaries.
 - [DatabaseService](../apps/api/src/database/database.service.ts): `postgres` via `pg`, default local `pglite`, optional nonpersistent `memory`. PostgreSQL pool connectivity is checked at startup. PostgreSQL transactions use one checked-out client; PGlite transactions use its transaction mechanism. Memory behavior is not an equivalent scope-authority store.
 
+## Slice 4 Web guidance and access reload
+
+[Slice 4](SLICE-4-CLEAN-START-UX.md) is locally implemented/tested on its isolated branch, not deployed or accepted on Development/Test. Existing Web routes host contextual guidance: Home reads the Executive-only Administration Location catalog; Organization and Users use their persisted catalogs; Create Request distinguishes confirmed empty authorized options from unavailable reads. No schema-provenance flag, wizard, persisted progress or global account scan is introduced.
+
+An explicit own-Location access save offers **Reîncarcă accesul**. `AuthProvider.reloadAccess()` reuses existing stored/renewable session restoration and server `/me` verification. Transient failure retains the saved account result and previous verified principal; the page provides retry. Invalid authentication still expires normally. Delayed results cannot overwrite a newer login or its stored session. No save response or locally selected Location becomes an authentication grant. Backend authorization, Membership/Management Scope validation and historical visibility policies remain unchanged; API, contracts, schema, dependencies and environment settings are unchanged.
+
+Mounted tests and responsive CSS review passed. The [manual acceptance checklist](SLICE-4-CLEAN-START-UX.md#manual-acceptance-after-authorized-promotion) remains required, including real 320/360/390px rendering. No live target was inspected or changed for this implementation.
+
 ## Identity and authorization
 
 [IdentityService](../apps/api/src/auth/identity.service.ts) owns application users and PIN/secret verification; this is **not Supabase Auth**. Legacy bearer JWT lifetime is two hours, with current identity validation. Demo users are opt-in only in explicit development/test mode. JWT configuration fails closed outside those modes.
