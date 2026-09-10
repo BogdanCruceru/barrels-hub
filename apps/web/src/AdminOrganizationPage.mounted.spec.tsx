@@ -145,6 +145,15 @@ async function settle(cycles = 6): Promise<void> {
   for (let index = 0; index < cycles; index += 1) await flushReact();
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+  return { promise, resolve, reject };
+}
+
+const catalogConflict = () => new ApiError("Synthetic stale mutation", 409, "catalog_state_conflict");
+
 describe("AdminOrganizationPage", () => {
   let mounted: MountedReact | undefined;
   let restoreActEnvironment: (() => void) | undefined;
@@ -180,6 +189,146 @@ describe("AdminOrganizationPage", () => {
     await page.rerender(createElement(MemoryRouter, null, createElement(AdminOrganizationPage)));
     await settle();
   }
+
+  describe("conflict recovery eligibility", () => {
+    it.each(["token", "principal"])("ignores an old conflict after newer success on %s change", async (change) => {
+      const mutation = deferred<AdminLocationDto>();
+      mocks.deactivateAdminLocation.mockReturnValueOnce(mutation.promise);
+      const page = await mountPage();
+      await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+      mocks.listAdminLocations.mockResolvedValue([restaurantNava]);
+      if (change === "principal") session.userId = "10000000-0000-4000-8000-000000000099";
+      else session.token = "synthetic.new.session";
+      await page.rerender(createElement(MemoryRouter, null, createElement(AdminOrganizationPage)));
+      await settle();
+      expect(card(page.container, "Restaurant Nava")).toBeTruthy();
+      const currentView = page.container.innerHTML;
+
+      await runInAct(() => mutation.reject(catalogConflict()));
+      await settle();
+
+      expect(page.container.innerHTML).toBe(currentView);
+      expect(page.container.textContent).not.toMatch(/Se încarcă organizarea|Nu există încă locații/);
+      expect(page.container.querySelector('[role="alert"]')).toBeNull();
+      expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+      expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(2);
+      expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["pending", "ready"])("ignores an old conflict when a newer same-session read is %s", async (state) => {
+      const olderMutation = deferred<AdminLocationDto>();
+      const newerRead = deferred<AdminLocationDto[]>();
+      mocks.deactivateAdminLocation.mockReturnValueOnce(olderMutation.promise)
+        .mockRejectedValueOnce(catalogConflict());
+      const page = await mountPage();
+      mocks.listAdminLocations.mockReturnValueOnce(newerRead.promise);
+      await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+      // A second current mutation's conflict starts R2 without changing session identity.
+      await dispatchClick(button(card(page.container, "Restaurant Nava"), "Dezactivează"));
+      await settle();
+      expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+      expect(page.container.textContent).toContain("Se încarcă organizarea");
+      if (state === "ready") {
+        await runInAct(() => newerRead.resolve([cornerPub]));
+        await settle();
+      }
+      const currentView = page.container.innerHTML;
+
+      await runInAct(() => olderMutation.reject(catalogConflict()));
+      await settle();
+
+      expect(page.container.innerHTML).toBe(currentView);
+      expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+      expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(2);
+      expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(2);
+      if (state === "pending") {
+        await runInAct(() => newerRead.resolve([cornerPub]));
+        await settle();
+      }
+      expect(card(page.container, "Corner Pub")).toBeTruthy();
+      expect(page.container.textContent).not.toMatch(/Se încarcă organizarea|Nu există încă locații/);
+    });
+
+    it("allows exactly one current recovery load and applies its successful result", async () => {
+      const mutation = deferred<AdminLocationDto>();
+      const recovery = deferred<AdminLocationDto[]>();
+      mocks.deactivateAdminLocation.mockReturnValueOnce(mutation.promise);
+      const page = await mountPage();
+      mocks.listAdminLocations.mockReturnValueOnce(recovery.promise);
+      await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+      await runInAct(() => mutation.reject(catalogConflict()));
+      await settle();
+      expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+      expect(page.container.textContent).toContain("Se încarcă organizarea");
+
+      await runInAct(() => recovery.resolve([{ ...barrelsPub, active: false }]));
+      await settle();
+
+      expect(card(page.container, "Barrels Pub").textContent).toContain("Inactivă");
+      expect(page.container.textContent).toContain("Catalogul a fost reîncărcat.");
+      expect(page.container.textContent).not.toContain("Se încarcă organizarea");
+      expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
+    });
+
+    it("ends a failed current recovery with an actionable retry and no false empty/success", async () => {
+      mocks.deactivateAdminLocation.mockRejectedValueOnce(catalogConflict());
+      const page = await mountPage();
+      mocks.listAdminLocations.mockRejectedValueOnce(new Error("Synthetic recovery unavailable"));
+      await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+      await settle();
+
+      expect(page.container.textContent).toContain("Synthetic recovery unavailable");
+      expect(page.container.textContent).not.toMatch(/Se încarcă organizarea|Nu există încă locații|Catalogul a fost reîncărcat/);
+      await dispatchClick(button(page.container, "Încearcă din nou"));
+      await settle();
+      expect(card(page.container, "Barrels Pub")).toBeTruthy();
+      expect(page.container.querySelector('[role="alert"]')).toBeNull();
+      expect(mocks.listAdminLocations).toHaveBeenCalledTimes(3);
+    });
+
+    it("does not start recovery or apply state after unmount", async () => {
+      const mutation = deferred<AdminLocationDto>();
+      mocks.deactivateAdminLocation.mockReturnValueOnce(mutation.promise);
+      const page = await mountPage();
+      await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+      await page.unmount();
+      const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      await runInAct(() => mutation.reject(catalogConflict()));
+      await settle();
+
+      expect(mocks.listAdminLocations).toHaveBeenCalledTimes(1);
+      expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(1);
+      expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(1);
+      expect(page.container.innerHTML).toBe("");
+      expect(consoleError).not.toHaveBeenCalled();
+    });
+
+    it.each(["success", "failure"])("ignores a superseded accepted recovery's late %s and finalization", async (outcome) => {
+      const recovery = deferred<AdminLocationDto[]>();
+      const currentMutation = deferred<AdminLocationDto>();
+      mocks.deactivateAdminLocation.mockRejectedValueOnce(catalogConflict())
+        .mockReturnValueOnce(currentMutation.promise);
+      const page = await mountPage();
+      mocks.listAdminLocations.mockReturnValueOnce(recovery.promise);
+      await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+      await settle();
+      await rotateSession(page);
+      await dispatchClick(button(card(page.container, "Barrels Pub"), "Dezactivează"));
+      expect(button(card(page.container, "Barrels Pub"), "Dezactivează").disabled).toBe(true);
+      const currentView = page.container.innerHTML;
+
+      await runInAct(() => outcome === "success" ? recovery.resolve([]) : recovery.reject(new Error("Obsolete recovery failure")));
+      await settle();
+
+      expect(page.container.innerHTML).toBe(currentView);
+      expect(mocks.listAdminLocations).toHaveBeenCalledTimes(3);
+      expect(page.container.textContent).not.toMatch(/Nu există încă locații|Obsolete recovery failure/);
+      await runInAct(() => currentMutation.resolve({ ...barrelsPub, active: false }));
+      await settle();
+      expect(card(page.container, "Barrels Pub").textContent).toContain("Inactivă");
+    });
+  });
 
   it("R1: a late old empty catalog cannot replace the current populated catalog", async () => {
     let resolveOld!: (rows: AdminLocationDto[]) => void;

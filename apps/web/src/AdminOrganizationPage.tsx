@@ -1,5 +1,5 @@
 import type { AdminDivisionDto, AdminLocationDto, LocationDivisionDto } from "@barrels/contracts";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import {
   ApiError,
   activateAdminDivision,
@@ -23,6 +23,7 @@ import { useSessionRequestGuard } from "./useSessionRequestGuard";
 
 type CatalogEntity = AdminDivisionDto | AdminLocationDto;
 type OrganizationSection = "divisions" | "locations";
+type CatalogRequestCurrent = () => boolean;
 type Editor<T extends CatalogEntity> = { entity?: T; mode: "create" | "edit" };
 
 interface CatalogFormProps {
@@ -203,28 +204,38 @@ export function AdminOrganizationPage(): React.JSX.Element {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [pendingKey, setPendingKey] = useState<string | null>(null);
+  const catalogRequest = useRef<CatalogRequestCurrent>(() => false);
 
   const loadCatalog = useCallback(
-    async (): Promise<void> => {
+    async (expected?: CatalogRequestCurrent): Promise<CatalogRequestCurrent | null> => {
+      // Recovery must prove eligibility before begin() can supersede a newer read.
+      if (expected && !expected()) return null;
       const current = begin();
+      catalogRequest.current = current;
+      // The accepted read owns loading; superseded mutations must not finalize it.
+      setPendingKey(null);
+      setError("");
+      setSuccess("");
       setCatalogLoad({ context, status: "loading" });
-      if (!auth.token) return;
+      if (!auth.token) return null;
       try {
         const [nextLocations, nextDivisions, nextMappings] = await Promise.all([
           listAdminLocations(auth.token),
           listAdminDivisions(auth.token),
           listAdminLocationDivisions(auth.token),
         ]);
-        if (!current()) return;
+        if (!current()) return null;
         setLocations(nextLocations);
         setDivisions(nextDivisions);
         setMappings(nextMappings);
         setCatalogLoad({ context, status: "ready" });
+        return current;
       } catch (caught) {
-        if (!current()) return;
+        if (!current()) return null;
         setCatalogLoad({ context, status: "error", error: caught instanceof Error
             ? caught.message
             : "Catalogul de organizare nu a putut fi încărcat." });
+        return null;
       }
     },
     [auth.token, begin, context],
@@ -241,25 +252,32 @@ export function AdminOrganizationPage(): React.JSX.Element {
     successMessage: string,
     refreshOnConflict = false,
   ): Promise<void> {
+    // Capture the read epoch at mutation start, including its opaque session context.
+    const current = catalogRequest.current;
+    if (!catalogReady || !current()) return;
     setPendingKey(key);
     setError("");
     setSuccess("");
     try {
       const saved = await action();
+      if (!current()) return;
       apply(saved);
       setSuccess(successMessage);
     } catch (caught) {
+      if (!current()) return;
       if (
         refreshOnConflict &&
         caught instanceof ApiError &&
         caught.stableCode &&
         staleCatalogCodes.has(caught.stableCode)
       ) {
-        await loadCatalog();
+        const recovered = await loadCatalog(current);
+        if (recovered?.()) setError(organizationErrorMessage(caught));
+        return;
       }
       setError(organizationErrorMessage(caught));
     } finally {
-      setPendingKey(null);
+      if (current()) setPendingKey((pending) => pending === key ? null : pending);
     }
   }
 
