@@ -23,16 +23,25 @@ The original implementation commit `e20edf7e76b8481c0c2e82730f941b8d7f3eb715` re
 
 Focused mounted regressions reproduce the old empty/error ordering, token/principal and selected-user changes, failed re-read, preserved/removed draft choices, blocked submission and current empty results. A dedicated failed-Division-create test verifies retained input and unchanged persisted guidance. These supplement the original 60-file / 982-test runs, which did not cover the defects found in final review.
 
+## Organization conflict-recovery correction
+
+Combined review of `e20edf7e76b8481c0c2e82730f941b8d7f3eb715` and `bc9b92b7f5e35b2cfab2ed48a344be490a22366c` reproduced a remaining race: an obsolete mutation conflict could start a catalog reload, supersede a newer read and leave Organization loading. Both commits remain preserved. The subsequent correction is local to [Organization](../apps/web/src/AdminOrganizationPage.tsx); the shared request guard, Users and Create Request production code are unchanged.
+
+Each mutation captures the active catalog request's validity check, which includes its opaque session/principal context, read generation and mounted lifetime. Recovery checks that captured eligibility synchronously before beginning a new load or writing any state. A newer read, including one in the same session, makes the older mutation ineligible. Obsolete completion/error/finalization performs no state application or recovery request. A legitimate recovery starts one catalog load and rechecks its validity before showing a reload result; failure ends in error with retry and does not claim successful reload. Existing confirmed arrays are retained during a legitimate refresh, while the existing UI gate requires current ready data before exposing catalog forms or empty guidance. Obsolete recovery leaves the current populated view untouched.
+
+Nine new [mounted production-component cases](../apps/web/src/AdminOrganizationPage.mounted.spec.tsx), using the real guard, cover token/principal replacement, newer same-session reads pending or ready, legitimate recovery success/failure, unmount and superseded recovery completion/finalization. Eight failed before the fix; the legitimate-success case already passed. All nine pass after it. Earlier 61-file / 997-test runs are retained as historical R1–R3 evidence and did not cover this recovery gap. The validation below was rerun after the local correction on 2026-09-10.
+
 ## Validation
 
 | Check | Result |
 |---|---|
-| R1–R3 and failed Division create focused run | PASS — 2 files, 29 tests |
-| Focused pages, Administration, auth and navigation | PASS — 14 files, 222 tests |
+| New Organization recovery cases | PASS — 1 file, 9 selected tests |
+| Organization, R2/R3 freshness and failed Division create | PASS — 2 files, 38 tests |
+| Administration, Create Request and auth/session regressions | PASS — 14 files, 240 tests |
 | Web typecheck | PASS — existing contracts build included |
 | Web production/PWA build | PASS |
-| Full Web run 1 after corrections | PASS — 61 files, 997 tests |
-| Full Web run 2 after corrections | PASS — 61 files, 997 tests |
+| Full Web run 1 after recovery correction | PASS — 61 files, 1006 tests |
+| Full Web run 2 after recovery correction | PASS — 61 files, 1006 tests |
 | Full API suite | Not rerun; API/contracts source unchanged |
 | Responsive CSS / mounted actions | Reviewed / PASS |
 | Physical browser geometry / hosted acceptance | NOT PERFORMED; required after promotion |
@@ -51,6 +60,7 @@ Desktop:
 - Explicitly change the current Administrator's Location access, save, then choose **Reîncarcă accesul**. Confirm Home and Reports reflect server-verified access. Test a reload failure: save remains confirmed, retry is offered, no update is repeated. Another-user edit must not offer self reload.
 - Zero authorized Location options show compact Create Request guidance without request/photo inputs. Failed options show an error/retry instead. Valid populated options retain the normal form.
 - During same-user Location revalidation, keep the draft choice while submission is blocked. Retry must retain that choice when authorized or require explicit reselection when removed; another principal must not inherit it. Delayed catalog responses must not replace newer Organization/Users state or establish empty guidance after failure.
+- An older Organization mutation conflict must not replace a newer pending or populated catalog read, start another recovery or leave loading stuck. A current conflict must still reload successfully or expose a reachable retry on reload failure.
 - Verify populated Requests, Tasks, Reports and Inbox, including personal/history records permitted by the backend despite empty current Location scope.
 - Verify session expiry and a page reload midway through setup; guidance follows persisted data without completion flags.
 
