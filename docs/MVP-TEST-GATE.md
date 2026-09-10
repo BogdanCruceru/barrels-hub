@@ -141,6 +141,34 @@ Validated the uncommitted implementation on `feature/report-track-clean-initiali
 
 Each final full run used a new main container and a separate new role-bootstrap container, pinned to the verified local Docker endpoint, credential-free loopback test URLs and the explicit disposable-cluster marker. Owned containers and temporary test data were cleaned. The 66 new initialization tests explain this slice's test-count increase; no legacy assertions were removed. An earlier focused run exposed a new PGlite test fixture using a single-statement query for multi-statement DDL; it was corrected to use the engine executor. Review also added default-privilege parity and UUID-case retry coverage before both final full runs. Web code was unchanged; Web tests/build and live health/deployment were not run for this slice.
 
+## Report and Track Slice 3 first Administrator gate
+
+**2026-09-10 — source/test validation only**, on `feature/report-track-first-admin-bootstrap` from `9056f474a8ba2389390d0b21006b82d5bd3bb743`. The [technical guide](SLICE-3-FIRST-ADMINISTRATOR.md) records the implemented operator CLI and remaining live-target boundaries. No promotion, deployment, real account or live database write occurred.
+
+Toolchain: Node **22.23.2**, pnpm **11.16.0**, TypeScript **6.0.3**, Vitest **4.1.10**, PGlite **0.5.4**, disposable PostgreSQL **17.6**. Each final full run used a new main cluster and a separate new role-bootstrap cluster, loopback-only publication, the disposable-cluster marker and a non-superuser/BYPASSRLS `postgres` role. The local PostgreSQL image was initialized into fresh temporary storage; no live database or credentials were copied. Owned containers and temporary PGlite databases were cleaned.
+
+| Check | Result |
+|---|---|
+| Focused bootstrap unit/integration | 146 passed with PostgreSQL/PGlite enabled, followed by 1 independently selected real connection-loss regression; all 147 are included in each final full run |
+| Focused identity, authorization, organization and normal user-provisioning regressions | 428 passed across 12 files before the final isolation/connection-loss refinements; final behavior also covered by both full runs below |
+| Final full API run 1 | **101 files; 2634 passed, 0 failed, 2 known HEIC skips**; 457.87 s; exit 0 |
+| Final full API run 2, unchanged implementation | **101 files; 2634 passed, 0 failed, 2 known HEIC skips**; 449.65 s; exit 0 |
+| API typecheck / API build / contracts build | PASS, exit 0 |
+| Built CLI import/help and source comparison | AppModule not loaded; historical SQL and existing methods unchanged except the narrow connection-helper extension; normal authentication/provisioning/contracts unchanged |
+
+The two new bootstrap suites add 147 tests to the previous 2487-pass baseline. They cover canonical non-echoing PIN input and cancellation, all zero-data categories, provenance/LEGACY rejection, exact records, backend onboarding, random salted hashing/login/lockout, different-username concurrency, inherited repeatable-read defaults, ordinary writer contention, lock timeout, real checked-out connection loss, phase rollback, uncertain acknowledgement and restart. The connection-loss-only invocation intentionally excluded unrelated tests by name; the only skips in either full gate are the two documented HEIC fixtures.
+
+Early validation corrected disposable Docker bridge authentication and a test database-prefix mismatch. Review added explicit read-committed isolation and safe checked-out PostgreSQL error handling before both final full runs. The complete implementation was unchanged between those runs. Web, historical migrations, v17 baseline/classification, dependencies and runtime configuration files were unchanged; Web and live-runtime checks were not performed for this slice.
+
+```powershell
+# With the approved disposable PostgreSQL routing above; never substitute live targets.
+pnpm --filter @barrels/api test src/auth/first-administrator.spec.ts src/auth/first-administrator.integration.spec.ts --maxWorkers=2
+pnpm --filter @barrels/api typecheck
+pnpm --filter @barrels/api build
+pnpm --filter @barrels/api test --maxWorkers=2
+# Clean resources, provision new main/role clusters, then repeat the full API command.
+```
+
 ## Web and type/build gate
 
 ```powershell

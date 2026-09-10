@@ -32,6 +32,12 @@ Web: `http://localhost:5173`. API: `http://localhost:3000/api/v1`. Prima pornire
 
 În afara modurilor explicite development/test, `JWT_SECRET` valid este obligatoriu. Nu seta `NODE_ENV=development` într-un deployment pentru a evita validarea. Renewable sessions și funcțiile de storage/push au configurări separate; vezi inventarul și documentele de subsistem.
 
+## Primul Administrator pe o instalare CLEAN
+
+Slice 3 implementează un [CLI explicit de operator](docs/SLICE-3-FIRST-ADMINISTRATOR.md) pentru o bază CLEAN v17 deja inițializată și verificată. Creează un Executive activ, cu acces la Locații gol, și un audit tehnic, într-o singură tranzacție. PIN-ul numeric de 4 cifre este modelul final aprobat; introducerea și confirmarea sunt interactive, fără afișarea caracterelor. Regulile normale de autentificare și administrare rămân neschimbate.
+
+Status: cod și teste validate; fără promovare sau Administrator real creat. Comanda nu pornește API-ul, workers, migrări sau inițializatorul CLEAN. Ghidul descrie binding-ul, limitele și recuperarea; execuția pe o țintă reală cere autorizare separată.
+
 ## Verificare și recuperare
 
 Comenzile de test/typecheck/build și provisioning-ul PostgreSQL sigur sunt în [MVP test gate](docs/MVP-TEST-GATE.md). Testele PostgreSQL nu se rulează pe baze live. HTTP health este disponibilitate, nu dovadă completă de autorizare sau integritate.

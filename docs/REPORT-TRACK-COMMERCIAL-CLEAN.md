@@ -9,6 +9,7 @@ Present the existing product to prospective customers and configure their organi
 | Initial item | Required count/state |
 |---|---|
 | Executive/Administrator account | Exactly **one** active account using the existing `EXECUTIVE_MANAGER` role |
+| Technical bootstrap audit | Exactly **one** `user.first_administrator_bootstrapped` event after Slice 3 bootstrap |
 | Additional operational users | **Zero** |
 | Locations | **Zero** |
 | Divisions | **Zero** |
@@ -84,18 +85,26 @@ Clean-origin startup rejects demo seeding, verifies schema/security/provenance a
 
 Use the [fresh-target procedure and supported-target limits](ARCHITECTURE.md#clean-initialization-entrypoint). The reset/reuse rule above remains unchanged; no reset mechanism, first-Administrator bootstrap, Web UX, branding or infrastructure provisioning is implemented by Slice 2.
 
+## Implemented: Slice 3 first Administrator bootstrap
+
+**2026-09-10 — source and tests PASS; not promoted or executed on a real target.** The [operator CLI and technical guide](SLICE-3-FIRST-ADMINISTRATOR.md) implement the one-account step after Slice 2 initialization. Explicit target binding, matching CLEAN receipt, effective v17, the frozen baseline and all zero-data/unused-sequence conditions are rechecked after locks. One guarded transaction creates one active Executive with empty location access and one technical audit event, leaving organization, Memberships, Management Scopes and operational data empty. It rejects LEGACY, used or malformed targets and never calls startup migrations or the initializer.
+
+The existing **4-digit numeric PIN is the approved final product authentication model**, including Administrators. The operator chooses it through non-echoing PIN/confirmation prompts. Existing scrypt hashing, timing-safe verification, lockout and session protections remain intact; no default/shared PIN or credential-hardening follow-up is introduced. Bootstrap has no public endpoint or automatic startup behavior.
+
+The Executive can log in and configure the organization without fabricated Location access or relationships. Normal create/update rules still require valid Locations; explicitly grant access before operational use. Repeat bootstrap is rejected, and post-commit mistakes require separately reviewed account recovery. Successful source/disposable tests do not establish a commercial deployment, real Administrator, empty Object Storage or Production readiness.
+
 ## Current implementation gaps
 
-These findings describe the remaining gaps after the implemented Slice 2 foundation and verified Development/Test LEGACY upgrade, as recorded in [project orientation](AI-PROJECT-CONTEXT.md):
+These findings describe the remaining gaps after the Slice 2 foundation, verified Development/Test LEGACY upgrade and source/tested Slice 3 bootstrap, as recorded in [project orientation](AI-PROJECT-CONTEXT.md):
 
-1. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. There is no dedicated first-Administrator command. Explicit development/test demo mode remains available for legacy workflows. The separate clean initializer and its clean-origin safeguards are implemented; Commercial Clean target provisioning/execution requires separate review and authorization.
-2. [User create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) require at least one location. Initial Executive provisioning/editing needs a narrowly scoped solution; do not relax operational authorization.
+1. Commercial Clean target provisioning, approved account identity and real initializer/bootstrap execution still require separate review and authorization. Source code supplies both commands; neither runs automatically. Explicit development/test demo mode remains limited to legacy workflows.
+2. [User create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) continue to require at least one Location. Slice 3 handles initial Executive creation only; after creating the organization, use normal administration to grant Location access. Bootstrap is not a credential-reset or account-edit command.
 3. [Location administration](../apps/web/src/AdminOrganizationPage.tsx), [Home](../apps/web/src/HomePage.tsx) and [request creation](../apps/web/src/CreateRequestPage.tsx) need clearer clean-start guidance. Existing empty Tasks, Requests, Inbox, approvals and report states should be preserved and tested.
 
-The existing [fresh legacy startup tests](../apps/api/src/database/database-clean-start.spec.ts) retain the three-location baseline. Historical [Slice 2 initialization tests](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/database-initialization.spec.ts) verified the zero-user/zero-location clean foundation and its history, security and restart rules; the [corrected test evidence](SLICE-2-V17-COMPATIBILITY.md#validation-and-promotion-boundary) adds provider-grant regressions. Development/Test acceptance does not establish Commercial Clean provisioning. One-account bootstrap and its authorization/UX tests remain future work.
+The existing [fresh legacy startup tests](../apps/api/src/database/database-clean-start.spec.ts) retain the three-location baseline. Historical [Slice 2 initialization tests](https://github.com/BogdanCruceru/barrels-hub/blob/5da1919fb19c75ddb5f6e6377bcb3e4e7b07e02d/apps/api/src/database/database-initialization.spec.ts) verified the zero-user/zero-location clean foundation and its history, security and restart rules; the [corrected test evidence](SLICE-2-V17-COMPATIBILITY.md#validation-and-promotion-boundary) adds provider-grant regressions. [Slice 3 tests](SLICE-3-FIRST-ADMINISTRATOR.md#validation-and-remaining-boundaries) now verify one-account bootstrap, CLI input and backend onboarding/authorization. Development/Test acceptance does not establish Commercial Clean provisioning; clean-start Web guidance remains future work.
 
 ## Future provisioning safeguards
 
-The clean database initializer is implemented, but this document does not authorize executing it against a live target, including Development/Test. Commercial Clean provisioning remains separate. A future transaction-safe, operator-controlled one-Executive bootstrap must verify clean provenance and the intended target, reject nonempty/duplicate account provisioning, avoid default/shared credentials and preserve existing-instance behavior.
+The clean database initializer and first-Executive bootstrap are implemented, but this document does not authorize executing them against a live target, including Development/Test. Commercial Clean provisioning remains separate. The operator-controlled bootstrap verifies provenance and target identity, rejects nonempty/duplicate provisioning and preserves existing-instance behavior. No real account or commercial target has been provisioned by this implementation task.
 
 Use separate deployment, PostgreSQL, Object Storage, secrets and domain. Never derive the new instance from a client backup or enable live-client delivery/storage credentials. Record independent verification in [INSTANCE-REGISTRY.md](INSTANCE-REGISTRY.md). Account identity, protected credential provisioning and approved asset integration remain prerequisites before presentation use.

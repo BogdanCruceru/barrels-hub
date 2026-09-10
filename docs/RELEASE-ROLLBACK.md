@@ -38,6 +38,12 @@ Before rollback: stop uncontrolled writes if required by the incident plan, iden
 
 Do not recommend `git reset --hard`, force push or force-with-lease as routine rollback of shared branches. Do not “fix” migration compatibility by deleting ledger rows, dropping columns, or restoring a dump over live data. A database recovery requires the separate [restore runbook](BACKUP-RESTORE.md), a fresh isolated target and a reviewed cutover plan. Never roll back to weaker authorization without explicitly assessing access exposure.
 
+## Slice 3 first Administrator rollback
+
+The [Slice 3 CLI](SLICE-3-FIRST-ADMINISTRATOR.md) is implemented/tested only; it has not been promoted or run against a real target. No live database backup or rollback was needed for this coding phase, and the retained pre-v17 Development/Test recovery checkpoint was untouched. Future source promotion and real bootstrap execution require separate target-specific review; ordinary API startup does not run bootstrap.
+
+On an authorized CLEAN target, failure before commit rolls back the user and audit together. An uncertain commit acknowledgement or interrupted command requires read-only verification of the exact target, receipt, account and technical audit; do not retry automatically or retrieve credential hashes. After successful commit, code rollback must retain both records. Incorrect account details or lost access require separately reviewed account management/recovery, not DELETE, credential overwrite by bootstrap, database reset or automatic reprovisioning. Preserve the v17 ledger and CLEAN receipt; the pre-Slice-2 compatibility restriction below still applies.
+
 ## Slice 2 initialization and v17 rollback
 
 **Historical emergency rollback, 2026-09-10:** the [runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback) records API `initialization_metadata_schema_invalid` and Product Owner verification of v16 with no committed v17 row. The authorized response restored pre-Slice-2 application content through a normal revert while preserving the pre-v17 recovery checkpoint. The Product Owner subsequently verified rollback recovery. The [compatibility investigation](SLICE-2-V17-COMPATIBILITY.md) records the reproduced default-grant cause and corrected implementation; the failed attempt and recovery remain historical evidence.
