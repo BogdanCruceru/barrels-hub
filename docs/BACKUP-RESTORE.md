@@ -19,7 +19,7 @@ Slice 2 adds initialization metadata to source; this is not evidence that any li
 
 Verify origin and effective coverage after restore. A legacy v17 database has its original 1–16 ledger rows/timestamps plus 17 and a `LEGACY` receipt. A clean-origin v17 database has only ledger row 17 and a `CLEAN_BASELINE` receipt with the pinned baseline ID/checksum/coverage 16. Do not backfill 1–16 or delete metadata to satisfy an old version check. Use the [effective schema rules](ARCHITECTURE.md#migration-and-packaging) and [rollback restrictions](RELEASE-ROLLBACK.md#slice-2-initialization-and-v17-rollback).
 
-A populated clean-origin database remains populated after recovery. Initialization zero counts are not restore/restart requirements after onboarding. The baseline checksum verifies the reviewed schema artifact; it is not the backup archive's SHA-256 and does not attest archive custody. Archive readability, archive checksum, successful isolated restore and separate Object Storage recovery remain distinct checks. The retained 2026-09-09 Development/Test checkpoint below remains **VERIFIED READABLE / NOT RESTORE-TESTED**; none of its bytes, manifest or ACLs were changed by Slice 2.
+A populated clean-origin database remains populated after recovery. Initialization zero counts are not restore/restart requirements after onboarding. The baseline checksum verifies the reviewed schema artifact; it is not the backup archive's SHA-256 and does not attest archive custody. Archive readability, archive checksum, successful isolated restore and separate Object Storage recovery remain distinct checks. The earlier pre-Slice-1 Development/Test checkpoint (`20260909-155703`) below remains **VERIFIED READABLE / NOT RESTORE-TESTED**; none of its bytes, manifest or ACLs were changed by Slice 2.
 
 ## Approved Windows Development/Test database backup
 
@@ -236,3 +236,24 @@ Previously verified external pre-flight schema evidence was v16 with exactly one
 After the Slice 2 implementation passed its initializer tests and API typecheck/build, the updated [disposable helper](../scripts/disposable-restore-drill.cjs) completed a final **legacy-origin v17 synthetic drill** using PostgreSQL **17.11**. Source initialization used the real DatabaseService without AppModule/workers. A separate fresh target restored the custom-format archive successfully. All **18** public-table counts/fingerprints matched, including one LEGACY receipt and real ledger versions 1–17; constraints, RLS/grants/default privileges, sequences and checked relationships matched, with zero checked orphans.
 
 The final temporary archive was **74,377 bytes**, SHA-256 `2e6bdaf68d18001845e269d3f49d72a3a7ab56b13d220acd6f123593f4eb7e1f`. Helper exit **0**; owned containers and the temporary archive were removed. No backup was retained. This is synthetic database-recovery evidence only, not a restore test of the retained real Development/Test archive, a clean-origin restored-runtime acceptance test, binary Storage recovery or Client Production evidence. No live database, real backup/manifest/ACL or hosted configuration was accessed or changed.
+
+## Pre-v17 Development/Test recovery checkpoint
+
+**Verified 2026-09-09 at 20:18:32 +03:00 (Europe/Bucharest).** This is a real Development/Test database checkpoint retained before v17 promotion. The older records above retain their historical scope and status.
+
+| Check | Evidence |
+|---|---|
+| Directory | `C:\Backups\BarrelHub\Development-Test\Database\20260909-195222` |
+| Archive | `barrels-hub-devtest-db-20260909-195222.dump` |
+| Non-secret verification manifest | `backup-verification.txt` in the same protected directory, outside Git |
+| Archive size | **528,913 bytes** |
+| SHA-256 | `B1B89F5DF11780E9C6A941357E8E94651AC982F17AFCB271403F1DEB07EB79FF` |
+| Status | **VERIFIED READABLE / RESTORE-TESTED** |
+
+The Product Owner completed a full custom-format dump using PostgreSQL **17.11**, interactive `pg_dump -W` and `sslmode=require`, without credential persistence. Independent local verification confirmed PGDMP, pg_restore **17.11** catalog listing exit **0**, and all **17** expected application TABLE/TABLE DATA entries, including `public.schema_migrations`.
+
+A fresh owned disposable PostgreSQL **17.6** target restored the full archive with exit **0** and no warnings/errors. Networking was disabled; no API, application worker or migration runner was started. The reviewed local role plan used NOLOGIN provider roles and `--no-owner`; archive grants were retained without object or ACL exclusions. The restored ledger contained exactly versions **1–16**, exactly **one v16 row**, **zero v17 rows** and no `schema_initialization` table. All **51** archived table-data counts and **four** sequence states matched the restored database; application data, structure, constraints and indexes were verified. This comparison used the local archive, not a live source query.
+
+Disposable restore resources and temporary files were removed; only the archive and manifest were retained. Directory/archive/manifest ACLs grant Full Control only to the operator, SYSTEM and Administrators. The directory was protected before dumping; the archive then retained those three grants with inheritance disabled. Archive bytes and checksum remained unchanged, and older backups were not modified.
+
+This is **PRE-V17 recovery evidence only**, not evidence of a v17 deployment, Slice 2 Development/Test acceptance or Commercial Clean deployment. No Client Production state was inspected or established. Object Storage backup/recovery remains separate and unchanged; this database archive does not cover object bytes. See the [registry checkpoint](INSTANCE-REGISTRY.md#developmenttest-pre-v17-recovery-evidence) and [rollback boundaries](RELEASE-ROLLBACK.md#slice-2-initialization-and-v17-rollback).

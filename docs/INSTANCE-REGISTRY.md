@@ -56,6 +56,14 @@ These are Product Owner observations, not additional manual tests performed duri
 
 The accepted pre-promotion checkpoint is `C:\Backups\BarrelHub\Development-Test\Database\20260909-155703\`, containing `barrels-hub-devtest-db-20260909-155703.dump` and `backup-verification.txt`, outside Git. Archive status: **VERIFIED READABLE / NOT RESTORE-TESTED**. The [dated backup evidence](BACKUP-RESTORE.md#actual-backup-status--evidence-recorded-2026-09-09) records the checksum, catalog reconciliation and ACL verification. This is retained pre-flight evidence, not a new archive verification or restore test during close-out; object Storage backup remains separate.
 
+## Development/Test pre-v17 recovery evidence
+
+**Verified 2026-09-09 — PRE-V17 recovery evidence only.** The new Development/Test checkpoint is `C:\Backups\BarrelHub\Development-Test\Database\20260909-195222\`, containing `barrels-hub-devtest-db-20260909-195222.dump` and the non-secret `backup-verification.txt`. Status: **VERIFIED READABLE / RESTORE-TESTED**. See the [checkpoint details and checksum](BACKUP-RESTORE.md#pre-v17-developmenttest-recovery-checkpoint).
+
+The full restore to a new owned disposable PostgreSQL **17.6** target exited **0**. Its ledger was **v16**, with exactly **one v16 row** and **zero v17 rows**; data, structure, constraints, indexes and sequences were verified. Disposable resources were removed, and archive/manifest ACLs were restricted to the operator, SYSTEM and Administrators. The earlier Slice 1 backup remains separate historical evidence.
+
+This record does not advance the deployed Web/API SHAs or certify v17 deployment, Slice 2 Development/Test PASS or Commercial Clean deployment. Client Production remains unverified by this checkpoint. Object Storage recovery is separate and unchanged; runtime/schema verification after promotion must be recorded independently.
+
 ## Copyable record
 
 | Field | Value |
