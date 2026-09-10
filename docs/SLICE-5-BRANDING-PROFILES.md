@@ -77,7 +77,14 @@ There is one manifest and one worker. Manifest `id`, `scope`, `start_url` and `d
 
 Task push title/icon follows the Web profile. Request titles/bodies stay generic, and internal notification tags stay unchanged. API push payloads and delivery authorization are unchanged.
 
-API XLSX generators change filenames only; report bytes/content generation, authorization, metadata, timestamps and query behavior are unchanged. Web Request parsing accepts the two known prefixes with its existing strict filename pattern; Task sanitization remains unchanged. Selected-profile fallbacks prevent legacy branding when a Report & Track response lacks a usable filename. Configuration mismatch remains a promotion check, not a reason to route to a different API.
+The API still emits its configured profile's XLSX filenames; report bytes/content generation, authorization, metadata, timestamps and query behavior are unchanged. The active Web profile owns the visible browser filename. After the existing report-specific parsing/sanitization, a safe matching-profile filename is preserved; a recognized opposite-product prefix uses the active profile's safe fallback. Prefix recognition is case-insensitive for filenames only; exact selector validation is unchanged. This does not modify the Blob or XLSX bytes.
+
+| Active Web profile | Opposite received prefix | Task fallback | Request fallback |
+|---|---|---|---|
+| `report-track` | `barrel-hub-` | `report-track-taskuri.xlsx` | `report-track-requests.xlsx` |
+| `barrel-hub` | `report-track-` | `barrel-hub-taskuri.xlsx` | `barrel-hub-requests.xlsx` |
+
+Unknown non-brand filenames keep pre-Slice-5 behavior: Task accepts otherwise safe XLSX names; Request's strict recognized-prefix pattern uses its existing fallback. Task decoding, separator/control removal and extension checks remain unchanged; Request does not loosen its pattern. The mismatch check never trusts raw Content-Disposition. Selector mismatch remains an operational configuration error and promotion gate, but no longer exposes a recognized opposite-product prefix in the browser filename; it never selects another API/data target or changes the resolved Web profile. This correction is local source work, not a hosted deployment.
 
 ## Local validation and remaining acceptance
 

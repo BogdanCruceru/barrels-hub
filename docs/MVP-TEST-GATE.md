@@ -143,7 +143,7 @@ Focused reporting Web example: `pnpm --filter @barrels/web test src/AdminReports
 
 ## Report and Track Slice 5 branding gate
 
-**2026-09-10 — LOCAL IMPLEMENTATION VALIDATION; hosted acceptance pending.** Branch `feature/report-track-branding`, parent/shared source `88552330359abff6e9785b836dc1538d8d35461f`. Node 22.23.2, pnpm 11.16.0, installed lockfile dependencies. The [Slice 5 guide](SLICE-5-BRANDING-PROFILES.md) records selectors, assets, contrast and acceptance boundaries.
+**2026-09-10 — ORIGINAL LOCAL IMPLEMENTATION VALIDATION; hosted acceptance pending.** Original commit `1b60d78e9f291c7c15fe5178f8124a617539d889`, branch `feature/report-track-branding`, parent/shared source `88552330359abff6e9785b836dc1538d8d35461f`. Node 22.23.2, pnpm 11.16.0, installed lockfile dependencies. The [Slice 5 guide](SLICE-5-BRANDING-PROFILES.md) records selectors, assets, contrast and acceptance boundaries. The subsequent export correction has separate evidence below.
 
 | Check | Result |
 |---|---|
@@ -177,6 +177,25 @@ Final Web production matrix runs `pnpm --filter @barrels/web build` in isolated 
 Non-blocking build warnings remain: Vite's future native config-loader import-extension warning, application chunk size above 500 kB, and the PWA tool's deprecated `inlineDynamicImports` option. No dependency or unrelated bundling changes were made. Initial new-test harness issues (filesystem URL resolution, missing DOM stub and typed query fixtures) were corrected before the passing final gates; an accidentally empty selector in the build harness correctly failed and was corrected to genuine absence. Temporary API gate script errors were corrected before container creation; no product/test failure was bypassed.
 
 Asset dimensions/hashes and unchanged legacy bytes were checked; regular/maskable icons were visually inspected. DOM/CSS checks do not certify exact browser geometry. Hosted/manual acceptance remains required at 320/360/390 and desktop, including Login/recovery, header/navigation, primary actions and fresh/update installed-PWA identity. No browser automation dependency, push or deployment was introduced.
+
+### Selected-profile export filename correction
+
+**2026-09-10 — LOCAL CORRECTION PASS; Product Owner review pending.** The original commit above is preserved. Only Web `api.ts` production code changes: after existing report-specific parsing/sanitization, a recognized opposite-brand prefix uses the active Web profile's existing safe fallback. Matching safe filenames are preserved. Unknown non-brand names retain the prior Task acceptance / strict Request fallback behavior. No download/Blob bytes, API code, selectors, auth, shared request helpers, Slice 4 logic, assets, styles, PWA or push behavior changes. Selector mismatch remains a promotion configuration error; browser export names no longer expose the recognized opposite-product prefix.
+
+[Production-handler regressions](../apps/web/src/branding.spec.tsx) exercise all eight Task/Request matching/mismatched profile combinations and compare exact response bytes, plus uppercase filename prefixes, decoding/sanitization ordering, separators, traversal-like names, controls, quotes, missing/malformed headers, unsafe extensions and unknown/near-match non-brand names. Eight new assertions failed before the fix; all pass after it.
+
+| Check | Result |
+|---|---|
+| Focused branding / Task / Request download tests | PASS: 3 files / 70 tests |
+| Shared Web API, both reporting pages and brand-style regressions | PASS: 4 files / 87 tests |
+| Web typecheck | PASS |
+| Full Web correction run 1 | PASS: 63 files / 1,072 tests, no skips; 11.96 seconds |
+| Full Web correction run 2 | PASS: 63 files / 1,072 tests, no skips; 12.43 seconds |
+| Web build matrix | Absent, explicit `barrel-hub`, explicit `report-track`: exit 0; invalid: expected exit 1 |
+
+Focused commands: `pnpm --filter @barrels/web test src/branding.spec.tsx src/api.reporting.spec.ts src/api.request-reporting.spec.ts` and `pnpm --filter @barrels/web test src/api.spec.ts src/AdminReportsPage.mounted.spec.tsx src/AdminRequestReportsPage.mounted.spec.tsx src/branding-styles.spec.ts`. Then `pnpm --filter @barrels/web typecheck`, `pnpm --filter @barrels/web test` twice and `pnpm --filter @barrels/web build` for each matrix case. Full Web runs include the unchanged Slice 4 freshness/recovery and authorization regressions. No full API rerun: API source is unchanged and its accepted evidence above remains applicable.
+
+Build selectors were supplied only to isolated child processes; no persistent/live environment configuration changed. Each valid build's HTML, manifest, icon references and compiled-worker notifications were checked. Original non-blocking Vite/PWA warnings remain unchanged; jsdom's navigation-not-implemented messages do not replace real-browser download acceptance. No push/deployment occurred; Commercial Report & Track remains undeployed.
 
 ## Two unchanged HEIC skips
 
