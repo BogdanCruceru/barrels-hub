@@ -1,22 +1,23 @@
 # Report & Track Commercial Clean
 
-**Status: approved product concept; not yet an implemented or verified deployment.** The application needs the changes below before this baseline can be claimed. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
+**Status: approved product concept; not yet an implemented or verified deployment.** The source includes a locally validated first-Executive operator command; the installation steps below require separate target authorization and verification before this baseline can be claimed. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
 
 ## Current architecture decision
 
 **2026-09-11 — simple commercial candidate:** the Product Owner selected the pre-CLEAN v16 product plus independent Web/product improvements on `commercial/simple-supabase`. The commercial target will use a new isolated Supabase project and the normal PostgreSQL connection path. CLEAN initialization/provenance, managed profiles/fingerprints/certification, dedicated managed application-role verification and CLEAN-only bootstrap are excluded. The preserved previous branch is fallback source only. See [project context](AI-PROJECT-CONTEXT.md#simple-commercial-candidate).
 
-The presentation baseline below remains a product target, not the result of current startup. The three legacy Location seeds and first production Administrator provisioning are explicitly deferred. Original Slice 4/5 validation records concern their original source; this recombined candidate requires its own checks and later release authorization.
+The presentation baseline below remains a product target, not the result of startup alone. The approved simple flow preserves normal v1-v16 migrations, provisions one Executive through the [operator command](FIRST-EXECUTIVE-OPERATOR.md), then deactivates the three legacy Locations through existing Administration. Original Slice 4/5 validation records concern their original source; this recombined candidate requires its own checks and later release authorization.
 
 ## Purpose and initial baseline
 
-Present the existing product to prospective customers and configure their organization together from scratch. No fake demo organization is seeded and no current-client data is copied.
+Present the existing product to prospective customers and configure their real organization together from scratch. No current-client data is copied and demo users remain disabled. Normal migrations retain three legacy technical Locations, which the operator deactivates before presentation use.
 
 | Initial item | Required count/state |
 |---|---|
 | Executive/Administrator account | Exactly **one** active account using the existing `EXECUTIVE_MANAGER` role |
 | Additional operational users | **Zero** |
-| Locations | **Zero** |
+| Active operational Locations | **Zero** |
+| Legacy technical Location rows | Exactly **three**, inactive: BP / RN / CP |
 | Divisions | **Zero** |
 | Location-Division mappings | **Zero** |
 | Memberships | **Zero** |
@@ -29,7 +30,7 @@ Present the existing product to prospective customers and configure their organi
 | Historical operational data | **None** |
 | Object Storage | **Empty**, including staging/quarantine objects |
 
-The initial Executive has empty location access; this must never grant global operational access. Necessary schema/migration metadata is permitted and is not a fake organization. No Location, Division or mapping is an approved mandatory system placeholder.
+The initial Executive has empty location access; this must never grant global operational access. Necessary schema/migration metadata is permitted. The three inactive legacy Location identities remain for existing startup verification; no active Location, Division or mapping is required as an operational placeholder.
 
 The baseline describes the installation before presentation activity. Login and setup legitimately create system audit/session records; do not disable security auditing to keep every technical table empty. Creating the first customer scenario naturally changes the operational counts. The one-account requirement is the initial baseline, not a permanent restriction on creating users during onboarding.
 
@@ -41,7 +42,9 @@ Such prospect access requires a separate Product Owner decision and authenticati
 
 ## Presentation onboarding
 
-Administrator login → Locations → Divisions → Location-Division mappings → Users → Memberships → Management Scopes → first operational scenario.
+Normal v1-v16 initialization → first-Executive operator command once → Administrator login → deactivate BP/RN/CP → real Locations → Divisions → Location-Division mappings → Users → Memberships → Management Scopes → first operational scenario. See the [operator procedure](FIRST-EXECUTIVE-OPERATOR.md). The command never deletes or deactivates Locations itself.
+
+The inactive seeds remain visible and reactivatable in Administration and reserve their codes. The Home empty-catalog setup card does not appear with these physical rows present. These accepted presentation limitations do not prevent creating real Locations or obtaining zero active operational Locations; historical access/reporting behavior is unchanged.
 
 Explicitly grant the Executive the intended location access after creating locations and before operating there. Do not infer an access grant from creating a catalog entry. Memberships configure work eligibility; Management Scopes configure role-compatible authority. Do not manufacture management scopes for the Executive simply to obtain administrative access.
 
@@ -72,7 +75,7 @@ A Commercial Clean reset must never target or modify Existing Client Production,
 
 Slice 1 removed fixed `pilotLocations` as the runtime authority for operational Location existence/listing in PostgreSQL/PGlite. [OrganizationService](../apps/api/src/organization/organization.service.ts) now reads the existing persisted organization repository. New active Locations created in Administration can be used in Request creation and assignment/assignee lookup when the actor has explicit legitimate location access and meets the applicable backend policy. Creating a Location still grants no access automatically; empty access never grants global access. Inactive/nonexistent Locations remain rejected for new operational work where required, and historical read/replay policies remain unchanged.
 
-The [operational integration tests](../apps/api/src/organization/organization.locations.postgres.spec.ts) verify Administration-created Locations, all three legacy Locations, authorization, assignment and scoped filters/reports. This [verified source behavior](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog) also passed [Development/Test deployment verification and Product Owner manual acceptance on 2026-09-09](INSTANCE-REGISTRY.md#developmenttest-slice-1-close-out). It does not implement Commercial Clean zero-location initialization or initial Executive/bootstrap provisioning: legacy v12 seeds and startup verification remain unchanged.
+The [operational integration tests](../apps/api/src/organization/organization.locations.postgres.spec.ts) verify Administration-created Locations, all three legacy Locations, authorization, assignment and scoped filters/reports. This [verified source behavior](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog) also passed [Development/Test deployment verification and Product Owner manual acceptance on 2026-09-09](INSTANCE-REGISTRY.md#developmenttest-slice-1-close-out). Slice 1 by itself does not implement Commercial Clean zero-location initialization or initial Executive/bootstrap provisioning: legacy v12 seeds and startup verification remain unchanged.
 
 ### Slice 4 source implementation
 
@@ -96,17 +99,17 @@ This removes the source-level configurable-branding gap. It does not provision o
 
 ## Current implementation gaps
 
-These remaining findings describe the source after Slice 1, as recorded in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
+These findings describe current source and remaining installation work, as recorded in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
 
-1. [DatabaseService](../apps/api/src/database/database.service.ts) migration v12 inserts three legacy client locations. Startup also verifies their IDs/codes. Removing seed inserts alone will not produce a valid zero-location installation; removing existing rows is not the approved solution.
-2. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. Explicit development/test demo mode seeds six users and is unsuitable for the one-Administrator baseline. There is no dedicated production first-Administrator command.
-3. [User create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) require at least one location. Initial Executive provisioning/editing needs a narrowly scoped solution; do not relax operational authorization.
+1. [DatabaseService](../apps/api/src/database/database.service.ts) migration v12 inserts three legacy client Locations and startup verifies their IDs/codes. After initial migration, inactive rows are accepted. Keep all migrations unchanged and deactivate these rows manually through Administration; do not delete them.
+2. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. Demo mode remains unsuitable. The new [first-Executive command](FIRST-EXECUTIVE-OPERATOR.md) reuses identity creation and transactional auditing, enforces empty application state, and creates exactly one active Executive with empty access. Local validation passed; review and real target execution remain pending.
+3. Normal [user create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) still require at least one location. The operator command is limited to first-account creation; subsequent user editing follows normal organization setup and does not relax operational authorization.
 4. Independent Web guidance and access refresh are retained from Slice 4; their recombined candidate validation and later hosted acceptance remain separate from source history.
 
-Current [clean-start tests](../apps/api/src/database/database-clean-start.spec.ts) enforce the legacy three-location baseline. Future work needs separate legacy and Commercial Clean tests, including restart, one-account bootstrap, empty authorized catalogs, onboarding and authorization regression.
+Existing [clean-start tests](../apps/api/src/database/database-clean-start.spec.ts) retain the legacy three-location baseline. The [operator tests](../apps/api/src/operator/create-first-executive.spec.ts) cover first-account creation, empty access, no operational side effects, concurrency/repeat rejection, transactional rollback and credential redaction. Identity/audit/database regressions and API typecheck/build passed locally. Hosted onboarding and integrated acceptance remain separate work.
 
 ## Future provisioning safeguards
 
-Use the ordinary PostgreSQL application path on a separately authorized new isolated project. Decide how to avoid/remove the three legacy Location seeds and provision the first Administrator in separate tasks; do not introduce CLEAN provenance or managed provider certification. No migration, account creation or cloud execution is authorized by this document update.
+Use the ordinary PostgreSQL application path on a separately authorized new isolated project. Follow the bounded operator procedure once, then deactivate the legacy Locations through Administration. Do not introduce CLEAN provenance, managed provider certification or automatic reset/cleanup. No hosted migration, account creation or cloud execution is authorized by this document update.
 
 Use separate deployment, PostgreSQL, Object Storage, secrets and domain. Never derive the new instance from a client backup or enable live-client delivery/storage credentials. Record independent verification in [INSTANCE-REGISTRY.md](INSTANCE-REGISTRY.md). Account identity, protected credential provisioning and hosted acceptance of the integrated approved brand assets remain prerequisites before presentation use.

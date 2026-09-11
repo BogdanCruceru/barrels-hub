@@ -1143,6 +1143,19 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     return "pglite";
   }
 
+  /** Operator connection only: never initializes, migrates or seeds a database. */
+  async connectExistingPostgres(): Promise<void> {
+    if (this.storage !== "postgres" || this.pool || this.pglite) {
+      throw new Error("operator_postgres_connection_required");
+    }
+    const connectionString = this.config.get<string>("DATABASE_URL");
+    if (!connectionString) throw new Error("operator_postgres_connection_required");
+    this.pool = new Pool({ connectionString, connectionTimeoutMillis: 10_000, max: 1 });
+    // Foreground query failures reach the operator's redacted error handler.
+    this.pool.on("error", () => undefined);
+    await this.pool.query("SELECT 1");
+  }
+
   async onModuleInit(): Promise<void> {
     if (!this.enabled) {
       this.logger.warn("DATA_STORE=memory: datele se reseteaza la repornirea API-ului.");
