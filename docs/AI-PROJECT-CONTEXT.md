@@ -93,6 +93,47 @@ Verify the approved source, branch, SHA, tracking state and working tree before 
 
 Follow analysis → plan → isolated branch → implementation → focused tests → full relevant tests → review → commit → later controlled deployment. Review automatic deployment triggers before pushing. Keep Client Production promotion separate from Commercial infrastructure work. API startup runs migrations; running it against a live database is not a read-only inspection. Destructive work requires impact inspection, backup and rollback/recovery planning. Never expose secrets.
 
+## Proven path first
+
+Before designing a workflow, script, provisioning method, deployment procedure, recovery process, database operation or operational workaround, determine whether the same or a substantially similar task has already succeeded in this project. **Reuse the proven working path by default.** Use this priority order:
+
+1. Known working project path.
+2. Smallest safe adaptation of that path.
+3. New procedure.
+4. New architecture.
+
+Do not replace a proven workflow because another method is technically possible, appears more elegant or is easier to invent from scratch. Before deviating, explicitly state the concrete blocker, why deviation is necessary, additional risk, additional complexity, expected additional time and rollback/fallback. **Without a concrete blocker, do not deviate.**
+
+If a supposedly simple operation encounters more than 1–2 unexpected tooling, environment or mechanical problems, **STOP** trying variants and reassess. Re-check previous project runbooks, repository history, existing deployment configuration, actual infrastructure and the prior successful operating procedure within the authorized scope. Reuse the established path unless a demonstrated blocker requires deviation.
+
+Debug through **SYMPTOM → EVIDENCE → ROOT CAUSE → SMALLEST FIX → VERIFY**. A failed first attempt alone does not justify changing the workflow or architecture.
+
+Before important operations, verify the actual repository, branch, HEAD, working tree, deployment state, database state and relevant configuration for the authorized target. Real code and infrastructure override stale documentation or old AI conversation context. Confirm a proven path against current real project state before reuse; never copy stale procedures blindly. Documentation-only work does not require live infrastructure access.
+
+### Manual-operation simplicity
+
+Do not ask the Product Owner to manually reproduce infrastructure behavior when an existing project tool, deployment platform, script or proven workflow already performs the operation safely. Prefer existing project automation over long manual terminal procedures. If a proposed manual procedure is more complicated than the previously successful project procedure, **STOP and justify the deviation before continuing**.
+
+When an operation has already succeeded through the project's deployment/infrastructure workflow, reuse it; do not invent a parallel local/manual workflow without a concrete blocker.
+
+## Time / cost control gate
+
+Apply this gate together with **Proven path first**. Before recommending or starting work likely to exceed approximately 20–30 minutes, establish and communicate to the Product Owner:
+
+1. The exact problem.
+2. Why it needs to be solved now.
+3. The expected benefit.
+4. The risk if deferred.
+5. The estimated duration.
+6. The maximum time budget.
+7. Concrete success criteria.
+8. The stopping condition.
+9. A simpler fallback.
+
+Explain whether the expected benefit justifies the time/cost before starting. At the time budget or stopping condition, or after approximately 1–2 meaningful unsuccessful analysis/fix/review cycles, **STOP and reassess**. Do not continue open-ended investigation loops or move from mechanism to mechanism without resolving the concrete blocker and reconsidering the proven path or simpler fallback.
+
+Engineering priorities remain data protection → security → correctness → rollback → stability → simplicity. Security work must remain proportional to actual product risk and commercial value. **Time and cost are explicit engineering constraints; a technically possible investigation is not automatically justified.** These operating rules do not waive safety requirements, unresolved blocking findings or separate target-specific authorization for database, infrastructure, push or deployment actions.
+
 ## Context maintenance and freshness
 
 1. Repository documentation is a maintained snapshot, not a substitute for real-state verification. Keep verified implemented behavior distinct from approved future behavior.
