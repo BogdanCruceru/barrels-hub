@@ -2455,6 +2455,11 @@ textarea:focus {
   background: var(--rt-navy-deep);
   box-shadow: var(--brand-shadow);
 }
+[data-brand="report-track"] .topbar-logo {
+  width: 64px;
+  height: 64px;
+  border-radius: 8px;
+}
 [data-brand="report-track"] .topbar .eyebrow {
   color: var(--rt-surface);
   font-size: 0.875rem;
@@ -2563,6 +2568,10 @@ textarea:focus {
   box-shadow: var(--brand-shadow);
 }
 @media (max-width: 719px) {
+  [data-brand="report-track"] .topbar-logo {
+    width: 56px;
+    height: 56px;
+  }
   [data-brand="report-track"] .mobile-admin-menu-items {
     background: var(--brand-surface);
     border-color: var(--brand-border);

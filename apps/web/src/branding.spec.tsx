@@ -74,12 +74,15 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
     expect(page.querySelector('input[type="password"]')?.getAttribute("pattern")).toBe("[0-9]{4}");
     if (id === "report-track") expect(page.textContent).not.toMatch(/Barrels|Barrel Hub|OPERATIONS HUB/);
   });
-  it("uses a compact header and preserves user/routes without a tagline", () => {
+  it("uses the selected header logo and preserves the user, legacy label and routes", () => {
     state.profile = id;
+    const brand = resolveBrandProfile(id);
     const page = render(AppShell);
-    expect(page.querySelector(".topbar .eyebrow")?.textContent).toBe(resolveBrandProfile(id).headerLabel);
-    expect(page.textContent).toContain("Synthetic Operator");
-    expect(page.querySelectorAll(".topbar-logo")).toHaveLength(id === "barrel-hub" ? 1 : 0);
+    expect(page.querySelector(".topbar .eyebrow")?.textContent).toBe(id === "barrel-hub" ? "OPERATIONS HUB" : undefined);
+    expect(page.querySelector(".topbar-brand strong")?.textContent).toBe("Synthetic Operator");
+    expect(page.querySelectorAll(".topbar-logo")).toHaveLength(1);
+    expect(page.querySelector(".topbar-logo")?.getAttribute("src")).toBe(brand.logo.src);
+    expect(page.querySelector(".topbar-logo")?.getAttribute("alt")).toBe(brand.logo.alt);
     expect(page.querySelector(".topbar")?.textContent).not.toContain("Report. Assign.");
     expect([...page.querySelectorAll(".bottom-nav a")].map(a => a.getAttribute("href"))).toEqual(["/", "/new", "/requests", "/tasks", "/inbox"]);
   });

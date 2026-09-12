@@ -25,13 +25,13 @@ No role, authorization, Location access, Membership, Management Scope, API targe
 |---|---|---|
 | Login / browser / full PWA / task push title | `Barrels Hub` | `Report & Track` |
 | Session connection copy | `Barrel Hub` | `Report & Track` |
-| Header label | `OPERATIONS HUB`, existing compact logo | `REPORT & TRACK`, text only; signed-in user retained |
+| Authenticated header | `OPERATIONS HUB`, existing compact logo | Existing Report & Track logo beside the signed-in user; no separate text label |
 | Login supporting copy | `Taskuri, cereri și decizii într-un singur loc.` | `Report. Assign. Resolve. Verify.` |
 | PWA short name | `Barrels` | `R&Track` |
 | PWA description | `Platforma operațională Barrels` | Approved tagline |
 | Export prefix | `barrel-hub` | `report-track` |
 
-The full approved logo is used on a light Login/recovery panel, without placing a white square on navy. The compact header has no logo or tagline. Home wording, action order, setup guidance, routes, forms, PIN mechanics and authorization are unchanged. The long Romanian marketing positioning is not inserted into operational UI.
+The full approved logo is used on the unchanged light Login/recovery panel. The 2026-09-12 header update reuses that asset as a compact 64px logo (56px at widths up to 719px) beside the signed-in user's name, with meaningful alternative text and no separate header label or tagline text. Barrel Hub's header is unchanged. Home wording, action order, setup guidance, routes, forms, PIN mechanics and authorization are unchanged. The long Romanian marketing positioning is not inserted into operational UI.
 
 The existing stylesheet remains the default; a scoped `[data-brand="report-track"]` token/override layer changes identity presentation only. No cloned stylesheet or full redesign. Legacy rules, warm colors, assets and layout are retained. Report & Track uses a cool background, white panels, blue primary actions, navy header, restrained shadows and existing responsive structure. The three Home actions retain order/function and use navy, blue and dark green. Read/selected/editing and operational error/status distinctions remain visible.
 
