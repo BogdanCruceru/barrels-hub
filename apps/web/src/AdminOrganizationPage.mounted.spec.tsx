@@ -116,10 +116,10 @@ function button(container: HTMLElement, label: string): HTMLButtonElement {
   return result;
 }
 
-async function expandInactiveLocations(container: HTMLElement): Promise<void> {
-  const toggle = container.querySelector<HTMLButtonElement>(".organization-inactive-toggle");
-  if (!toggle) throw new Error("Inactive Location toggle is missing.");
-  if (toggle.getAttribute("aria-expanded") === "false") await dispatchClick(toggle);
+function expectNoInactiveLocationUi(container: HTMLElement): void {
+  expect(container.querySelector(".organization-inactive-toggle, #inactive-locations")).toBeNull();
+  expect(container.textContent).not.toMatch(/Arată locațiile inactive|Ascunde locațiile inactive|Reactivează/);
+  expect(container.querySelector('[role="tabpanel"] [aria-expanded]')).toBeNull();
 }
 
 function card(container: HTMLElement, heading: string): HTMLElement {
@@ -214,7 +214,7 @@ describe("AdminOrganizationPage", () => {
       await settle();
 
       expect(page.container.innerHTML).toBe(currentView);
-      expect(page.container.textContent).not.toMatch(/Se încarcă organizarea|Nu există încă locații/);
+      expect(page.container.textContent).not.toMatch(/Se încarcă organizarea|Nu există locații active\./);
       expect(page.container.querySelector('[role="alert"]')).toBeNull();
       expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
       expect(mocks.listAdminDivisions).toHaveBeenCalledTimes(2);
@@ -251,9 +251,9 @@ describe("AdminOrganizationPage", () => {
         await runInAct(() => newerRead.resolve([cornerPub]));
         await settle();
       }
-      await expandInactiveLocations(page.container);
-      expect(card(page.container, "Corner Pub")).toBeTruthy();
-      expect(page.container.textContent).not.toMatch(/Se încarcă organizarea|Nu există încă locații/);
+      expect(page.container.textContent).not.toContain("Corner Pub");
+      expect(page.container.textContent).toContain("Nu există locații active.");
+      expect(page.container.textContent).not.toContain("Se încarcă organizarea");
     });
 
     it("allows exactly one current recovery load and applies its successful result", async () => {
@@ -271,8 +271,8 @@ describe("AdminOrganizationPage", () => {
       await runInAct(() => recovery.resolve([{ ...barrelsPub, active: false }]));
       await settle();
 
-      await expandInactiveLocations(page.container);
-      expect(card(page.container, "Barrels Pub").textContent).toContain("Inactivă");
+      expect(page.container.textContent).not.toContain("Barrels Pub");
+      expect(page.container.textContent).toContain("Nu există locații active.");
       expect(page.container.textContent).toContain("Catalogul a fost reîncărcat.");
       expect(page.container.textContent).not.toContain("Se încarcă organizarea");
       expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
@@ -286,7 +286,7 @@ describe("AdminOrganizationPage", () => {
       await settle();
 
       expect(page.container.textContent).toContain("Synthetic recovery unavailable");
-      expect(page.container.textContent).not.toMatch(/Se încarcă organizarea|Nu există încă locații|Catalogul a fost reîncărcat/);
+      expect(page.container.textContent).not.toMatch(/Se încarcă organizarea|Nu există locații active\.|Catalogul a fost reîncărcat/);
       await dispatchClick(button(page.container, "Încearcă din nou"));
       await settle();
       expect(card(page.container, "Barrels Pub")).toBeTruthy();
@@ -331,11 +331,11 @@ describe("AdminOrganizationPage", () => {
 
       expect(page.container.innerHTML).toBe(currentView);
       expect(mocks.listAdminLocations).toHaveBeenCalledTimes(3);
-      expect(page.container.textContent).not.toMatch(/Nu există încă locații|Obsolete recovery failure/);
+      expect(page.container.textContent).not.toMatch(/Nu există locații active\.|Obsolete recovery failure/);
       await runInAct(() => currentMutation.resolve({ ...barrelsPub, active: false }));
       await settle();
-      await expandInactiveLocations(page.container);
-      expect(card(page.container, "Barrels Pub").textContent).toContain("Inactivă");
+      expect(page.container.textContent).not.toContain("Barrels Pub");
+      expect(card(page.container, "Restaurant Nava")).toBeTruthy();
     });
   });
 
@@ -343,13 +343,13 @@ describe("AdminOrganizationPage", () => {
     let resolveOld!: (rows: AdminLocationDto[]) => void;
     mocks.listAdminLocations.mockReturnValueOnce(new Promise<AdminLocationDto[]>((resolve) => { resolveOld = resolve; }));
     const page = await mountPage();
-    expect(page.container.textContent).not.toContain("Nu există încă locații");
+    expect(page.container.textContent).not.toContain("Nu există locații active.");
     await rotateSession(page);
     expect(page.container.textContent).toContain("Barrels Pub");
     await runInAct(() => resolveOld([]));
     await settle();
     expect(page.container.textContent).toContain("Barrels Pub");
-    expect(page.container.textContent).not.toContain("Nu există încă locații");
+    expect(page.container.textContent).not.toContain("Nu există locații active.");
   });
 
   it("R1: old rejection cannot complete a newer pending load or replace its result", async () => {
@@ -364,7 +364,7 @@ describe("AdminOrganizationPage", () => {
     await settle();
     expect(page.container.textContent).toContain("Se încarcă organizarea");
     expect(page.container.textContent).not.toContain("Obsolete catalog failure");
-    expect(page.container.textContent).not.toContain("Nu există încă locații");
+    expect(page.container.textContent).not.toContain("Nu există locații active.");
     await runInAct(() => resolveNew(locations));
     await settle();
     expect(page.container.textContent).toContain("Barrels Pub");
@@ -374,10 +374,10 @@ describe("AdminOrganizationPage", () => {
     mocks.listAdminLocations.mockRejectedValueOnce(new Error("Current catalog failure")).mockResolvedValueOnce([]);
     const page = await mountPage();
     expect(page.container.textContent).toContain("Current catalog failure");
-    expect(page.container.textContent).not.toContain("Nu există încă locații");
+    expect(page.container.textContent).not.toContain("Nu există locații active.");
     await dispatchClick(button(page.container, "Încearcă din nou"));
     await settle();
-    expect(page.container.textContent).toContain("Nu există încă locații");
+    expect(page.container.textContent).toContain("Nu există locații active.");
   });
 
   it("failed Division creation retains input and does not advance persisted guidance", async () => {
@@ -401,7 +401,7 @@ describe("AdminOrganizationPage", () => {
     mocks.createAdminLocation.mockRejectedValueOnce(new Error("Salvare indisponibilă."))
       .mockResolvedValueOnce(barrelsPub);
     const page = await mountPage();
-    expect(page.container.textContent).toContain("Nu există încă locații");
+    expect(page.container.textContent).toContain("Nu există locații active.");
     await dispatchClick(button(page.container, "Adaugă locație"));
     await setInputValue(input(page.container, "Cod locație"), "BP");
     await setInputValue(input(page.container, "Nume locație"), "Barrels Pub");
@@ -451,10 +451,8 @@ describe("AdminOrganizationPage", () => {
     expect(page.container.textContent).toContain("Barrels Pub");
     expect(page.container.textContent).toContain("Restaurant Nava");
     expect(page.container.textContent).not.toContain("Corner Pub");
-    await expandInactiveLocations(page.container);
-    expect(page.container.textContent).toContain("Corner Pub");
     expect(card(page.container, "Barrels Pub").textContent).toContain("Activă");
-    expect(card(page.container, "Corner Pub").textContent).toContain("Inactivă");
+    expectNoInactiveLocationUi(page.container);
     expect(page.container.textContent).not.toMatch(/șterge|delete/i);
   });
 
@@ -464,77 +462,90 @@ describe("AdminOrganizationPage", () => {
 
     afterEach(() => { delete document.documentElement.dataset.brand; });
 
-    it.each(["barrel-hub", "report-track"])("hides, counts and expands generic inactive Locations for %s", async (brand) => {
+    it.each(["barrel-hub", "report-track"])("renders only active Locations without inactive controls or counts for %s", async (brand) => {
       document.documentElement.dataset.brand = brand;
       const archived = [inactive, ...[1, 2].map((n) => ({ ...inactive, id: `archived-${n}`, code: `ARCHIVE_${n}`, name: `Archive ${n}` }))];
       mocks.listAdminLocations.mockResolvedValue([active, ...archived]);
       const page = await mountPage();
       expect(card(page.container, active.name)).toBeTruthy();
-      for (const location of archived) expect(page.container.textContent).not.toContain(location.name);
-      const toggle = button(page.container, "Arată locațiile inactive (3)");
-      expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(page.container.querySelector(`#${toggle.getAttribute("aria-controls")}`)).not.toBeNull();
-      await dispatchClick(toggle);
-      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(button(card(page.container, active.name), "Editează")).toBeTruthy();
+      expect(button(card(page.container, active.name), "Dezactivează")).toBeTruthy();
+      expect(page.container.querySelectorAll(".organization-card")).toHaveLength(1);
       for (const location of archived) {
-        expect(button(card(page.container, location.name), "Editează")).toBeTruthy();
-        expect(button(card(page.container, location.name), "Reactivează").disabled).toBe(false);
+        expect(page.container.textContent).not.toContain(location.name);
+        expect(page.container.textContent).not.toContain(location.code);
       }
-      await dispatchClick(button(page.container, "Ascunde locațiile inactive (3)"));
-      for (const location of archived) expect(page.container.textContent).not.toContain(location.name);
-      expect(card(page.container, active.name)).toBeTruthy();
+      expectNoInactiveLocationUi(page.container);
+      expect(page.container.textContent).not.toContain("(3)");
+      expect(page.container.textContent).not.toContain("Nu există locații active.");
       expect(mocks.activateAdminLocation).not.toHaveBeenCalled();
       expect(mocks.deactivateAdminLocation).not.toHaveBeenCalled();
     });
 
-    it.each([{ catalog: [] }, { catalog: [active] }])("omits the toggle when no inactive Locations exist: %j", async ({ catalog }) => {
+    it.each([
+      { brand: "barrel-hub", catalog: [] },
+      { brand: "barrel-hub", catalog: [inactive] },
+      { brand: "report-track", catalog: [] },
+      { brand: "report-track", catalog: [inactive] },
+    ])("shows the active empty state for %j", async ({ brand, catalog }) => {
+      document.documentElement.dataset.brand = brand;
       mocks.listAdminLocations.mockResolvedValue(catalog);
       const page = await mountPage();
-      expect(page.container.querySelector(".organization-inactive-toggle")).toBeNull();
-      expect(page.container.textContent?.includes("Nu există încă locații")).toBe(catalog.length === 0);
-    });
-
-    it("keeps an inactive-only catalog distinct from an empty catalog and permits reactivation", async () => {
-      mocks.listAdminLocations.mockResolvedValue([inactive]);
-      mocks.activateAdminLocation.mockRejectedValueOnce(new Error("Reactivare indisponibilă."))
-        .mockResolvedValueOnce({ ...inactive, active: true });
-      const page = await mountPage();
+      expect(page.container.querySelectorAll(".organization-card")).toHaveLength(0);
       expect(page.container.textContent).toContain("Nu există locații active.");
-      expect(page.container.textContent).not.toContain("Nu există încă locații");
+      expect(page.container.textContent).not.toContain(inactive.name);
+      expect(page.container.textContent).not.toContain("Continuă cu diviziile");
       expect(button(page.container, "Adaugă locație")).toBeTruthy();
-      await expandInactiveLocations(page.container);
-      await dispatchClick(button(card(page.container, inactive.name), "Reactivează"));
-      await settle();
-      expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("Reactivare indisponibilă.");
-      expect(button(page.container, "Ascunde locațiile inactive (1)")).toBeTruthy();
-      await dispatchClick(button(card(page.container, inactive.name), "Reactivează"));
-      await settle();
-      expect(mocks.activateAdminLocation).toHaveBeenLastCalledWith(session.token, inactive.id);
-      expect(card(page.container, inactive.name).textContent).toContain("Activă");
-      expect(button(card(page.container, inactive.name), "Dezactivează")).toBeTruthy();
-      expect(page.container.querySelector(".organization-inactive-toggle")).toBeNull();
-      expect(page.container.textContent).not.toContain("Nu există locații active.");
+      expectNoInactiveLocationUi(page.container);
+      expect(mocks.activateAdminLocation).not.toHaveBeenCalled();
+      expect(mocks.deactivateAdminLocation).not.toHaveBeenCalled();
     });
 
-    it("edits an expanded inactive Location through the existing name-only update", async () => {
+    it("creates an active Location while stored inactive Locations remain absent", async () => {
       mocks.listAdminLocations.mockResolvedValue([inactive]);
-      mocks.updateAdminLocation.mockResolvedValue({ ...inactive, name: "Archive renamed" });
+      mocks.createAdminLocation.mockResolvedValue(active);
       const page = await mountPage();
-      await expandInactiveLocations(page.container);
-      await dispatchClick(button(card(page.container, inactive.name), "Editează"));
-      expect(input(page.container, "Cod locație").readOnly).toBe(true);
-      await setInputValue(input(page.container, "Nume locație"), "Archive renamed");
+      await dispatchClick(button(page.container, "Adaugă locație"));
+      await setInputValue(input(page.container, "Cod locație"), active.code);
+      await setInputValue(input(page.container, "Nume locație"), active.name);
       await submit(input(page.container, "Nume locație").closest("form")!);
-      expect(mocks.updateAdminLocation).toHaveBeenCalledWith(session.token, inactive.id, { name: "Archive renamed" });
-      expect(button(card(page.container, "Archive renamed"), "Reactivează")).toBeTruthy();
+      expect(mocks.createAdminLocation).toHaveBeenCalledExactlyOnceWith(session.token, { code: active.code, name: active.name });
+      expect(button(card(page.container, active.name), "Editează")).toBeTruthy();
+      expect(page.container.textContent).not.toContain(inactive.name);
+      expect(page.container.textContent).not.toContain("Nu există locații active.");
+      expectNoInactiveLocationUi(page.container);
+      expect(mocks.activateAdminLocation).not.toHaveBeenCalled();
+      expect(mocks.deactivateAdminLocation).not.toHaveBeenCalled();
     });
 
-    it("collapses inactive Locations when the session context changes", async () => {
+    it.each([false, true])("shows the active empty state after deactivating the last active Location, editing=%s", async (editing) => {
+      mocks.listAdminLocations.mockResolvedValue([active, inactive]);
+      mocks.deactivateAdminLocation.mockResolvedValue({ ...active, active: false });
       const page = await mountPage();
-      await expandInactiveLocations(page.container);
+      if (editing) await dispatchClick(button(card(page.container, active.name), "Editează"));
+      await dispatchClick(button(card(page.container, active.name), "Dezactivează"));
+      await settle();
+      expect(mocks.deactivateAdminLocation).toHaveBeenCalledExactlyOnceWith(session.token, active.id);
+      expect(page.container.querySelectorAll(".organization-card")).toHaveLength(0);
+      expect(page.container.textContent).toContain("Nu există locații active.");
+      expect(page.container.textContent).not.toContain(active.name);
+      expect(page.container.textContent).not.toContain(inactive.name);
+      expectNoInactiveLocationUi(page.container);
+      expect(button(page.container, "Adaugă locație")).toBeTruthy();
+      expect(page.container.querySelector("form")).toBeNull();
+    });
+
+    it("keeps inactive Locations absent after revisiting the tab and refreshing the session", async () => {
+      mocks.listAdminLocations.mockResolvedValue([active, inactive]);
+      const page = await mountPage();
+      await dispatchClick(button(page.container, "Divizii"));
+      await dispatchClick(button(page.container, "Locații"));
+      expect(page.container.textContent).not.toContain(inactive.name);
+      expectNoInactiveLocationUi(page.container);
       await rotateSession(page);
-      expect(button(page.container, "Arată locațiile inactive (1)").getAttribute("aria-expanded")).toBe("false");
-      expect(page.container.querySelector("#inactive-locations article")).toBeNull();
+      expect(card(page.container, active.name)).toBeTruthy();
+      expect(page.container.textContent).not.toContain(inactive.name);
+      expectNoInactiveLocationUi(page.container);
     });
   });
 
@@ -559,12 +570,11 @@ describe("AdminOrganizationPage", () => {
     expect(page.container.textContent).not.toContain("raw backend message");
   });
 
-  it("edits only the location name and handles deactivate/reactivate explicitly", async () => {
+  it("edits only the active location name and removes its card after confirmed deactivation", async () => {
     const page = await mountPage();
     const updated = { ...barrelsPub, name: "Barrels Pub Central" };
     mocks.updateAdminLocation.mockResolvedValue(updated);
     mocks.deactivateAdminLocation.mockResolvedValue({ ...updated, active: false });
-    mocks.activateAdminLocation.mockResolvedValue({ ...cornerPub, active: true });
 
     await dispatchClick(button(card(page.container, "Barrels Pub"), "Editează"));
     const codeControl = input(page.container, "Cod locație");
@@ -598,13 +608,10 @@ describe("AdminOrganizationPage", () => {
       barrelsPub.id,
     );
 
-    await expandInactiveLocations(page.container);
-    await dispatchClick(button(card(page.container, "Corner Pub"), "Reactivează"));
-    await settle();
-    expect(mocks.activateAdminLocation).toHaveBeenCalledWith(
-      "header.current.signature",
-      cornerPub.id,
-    );
+    expect(page.container.textContent).not.toContain("Barrels Pub Central");
+    expect(page.container.textContent).not.toContain("Corner Pub");
+    expectNoInactiveLocationUi(page.container);
+    expect(mocks.activateAdminLocation).not.toHaveBeenCalled();
   });
 
   it("refreshes a location after a stale lifecycle conflict", async () => {
@@ -622,8 +629,8 @@ describe("AdminOrganizationPage", () => {
 
     expect(mocks.listAdminLocations).toHaveBeenCalledTimes(2);
     expect(mocks.listAdminLocationDivisions).toHaveBeenCalledTimes(2);
-    await expandInactiveLocations(page.container);
-    expect(card(page.container, "Barrels Pub").textContent).toContain("Inactivă");
+    expect(page.container.textContent).not.toContain("Barrels Pub");
+    expect(card(page.container, "Restaurant Nava")).toBeTruthy();
     expect(page.container.textContent).toContain(
       "Starea catalogului s-a schimbat între timp. Catalogul a fost reîncărcat.",
     );

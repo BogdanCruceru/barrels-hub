@@ -82,7 +82,7 @@ describe("Commercial clean-start production routes", () => {
     expect(guidance("Configurează organizația")).not.toBeNull();
     expect(container.textContent).toContain("Locațiile tale: 0");
     await link("/admin/organization");
-    expect(guidance("Nu există încă locații")).not.toBeNull();
+    expect(guidance("Nu există locații active.")).not.toBeNull();
   });
 
   it.each([true, false])("any persisted Location hides the Home card, active=%s", async (active) => {

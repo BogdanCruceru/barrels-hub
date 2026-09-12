@@ -1706,13 +1706,6 @@ textarea:focus {
   display: grid;
   gap: 14px;
 }
-.organization-inactive-toggle {
-  justify-self: start;
-  max-width: 100%;
-  min-height: 44px;
-  white-space: normal;
-  text-align: left;
-}
 .organization-card {
   display: grid;
   gap: 18px;

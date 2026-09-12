@@ -30,7 +30,7 @@ Web uses non-secret build-time `VITE_BRAND_PROFILE`; API uses non-secret startup
 
 The Web profile consistently controls application name, logo/alternative text, favicon/app icons, browser title, HTML/PWA metadata, brand colors, push presentation and branded export filenames. Preserve default behavior. Add organization-facing support identity only when a corresponding product surface is approved. Branding never changes data access or infrastructure targets.
 
-Report & Track Organization tabs and Inbox management Stare/Categorie filters use white inactive buttons with navy text/borders and blue selected buttons with white text, plus hover and keyboard-focus feedback. Inbox options wrap on narrow screens. These styles are brand-scoped; Barrel Hub retains its existing colors. The counted inactive-Location show/hide control in Organization is shared generic UX for both profiles, with existing editing/reactivation preserved.
+Report & Track Organization tabs and Inbox management Stare/Categorie filters use white inactive buttons with navy text/borders and blue selected buttons with white text, plus hover and keyboard-focus feedback. Inbox options wrap on narrow screens. These styles are brand-scoped; Barrel Hub retains its existing colors. The Organization Locations view shows only active Locations for both profiles, preserving creation/editing and exposing no inactive cards, counts or reveal/reactivation controls.
 
 ## Assets and integration points
 

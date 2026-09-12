@@ -185,7 +185,6 @@ export function AdminOrganizationPage(): React.JSX.Element {
   const auth = useAuth();
   const { context, begin } = useSessionRequestGuard();
   const [section, setSection] = useState<OrganizationSection>("locations");
-  const [showInactiveLocations, setShowInactiveLocations] = useState(false);
   const [locations, setLocations] = useState<AdminLocationDto[]>([]);
   const [divisions, setDivisions] = useState<AdminDivisionDto[]>([]);
   const [mappings, setMappings] = useState<LocationDivisionDto[]>([]);
@@ -243,7 +242,6 @@ export function AdminOrganizationPage(): React.JSX.Element {
   );
 
   useEffect(() => {
-    setShowInactiveLocations(false);
     void loadCatalog();
   }, [loadCatalog]);
 
@@ -482,7 +480,6 @@ export function AdminOrganizationPage(): React.JSX.Element {
   }
 
   const activeLocations = locations.filter((location) => location.active);
-  const inactiveLocations = locations.filter((location) => !location.active);
 
   const locationCreateForm =
     locationEditor?.mode === "create" ? (
@@ -573,45 +570,26 @@ export function AdminOrganizationPage(): React.JSX.Element {
               <p className="eyebrow">CATALOG</p>
               <h2>Locații</h2>
             </div>
-            {locations.length > 0 || locationEditor ? <button className="primary compact" onClick={openLocationCreate} type="button">
+            {activeLocations.length > 0 || locationEditor?.mode === "create" ? <button className="primary compact" onClick={openLocationCreate} type="button">
               Adaugă locație
             </button> : null}
           </div>
           {locationCreateForm}
-          {locations.length === 0 && !locationEditor ? (
-            <SetupGuidance title="Nu există încă locații">
+          {activeLocations.length === 0 && locationEditor?.mode !== "create" ? (
+            <SetupGuidance title="Nu există locații active.">
               <p>Adaugă prima locație pentru a începe configurarea organizației.</p>
               <button className="primary compact" onClick={openLocationCreate} type="button">Adaugă locație</button>
             </SetupGuidance>
           ) : null}
-          {locations.length > 0 && divisions.length === 0 ? (
+          {activeLocations.length > 0 && divisions.length === 0 ? (
             <SetupGuidance title="Continuă cu diviziile">
               <p>Adaugă diviziile în care va lucra echipa.</p>
               <button className="secondary compact" type="button" onClick={() => setSection("divisions")}>Deschide diviziile</button>
             </SetupGuidance>
           ) : null}
-          {locations.length > 0 && activeLocations.length === 0 ? (
-            <p className="muted">Nu există locații active.</p>
-          ) : null}
           <div className="organization-card-list">
             {activeLocations.map(renderLocation)}
           </div>
-          {inactiveLocations.length > 0 ? (
-            <div className="organization-section">
-              <button
-                aria-controls="inactive-locations"
-                aria-expanded={showInactiveLocations}
-                className="secondary compact organization-inactive-toggle"
-                onClick={() => setShowInactiveLocations((visible) => !visible)}
-                type="button"
-              >
-                {showInactiveLocations ? "Ascunde locațiile inactive" : "Arată locațiile inactive"} ({inactiveLocations.length})
-              </button>
-              <div className="organization-card-list" id="inactive-locations">
-                {showInactiveLocations ? inactiveLocations.map(renderLocation) : null}
-              </div>
-            </div>
-          ) : null}
         </div>
       ) : null}
 
