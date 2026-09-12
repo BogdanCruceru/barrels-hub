@@ -2458,7 +2458,6 @@ textarea:focus {
 [data-brand="report-track"] .topbar-logo {
   width: 64px;
   height: 64px;
-  border-radius: 8px;
 }
 [data-brand="report-track"] .topbar .eyebrow {
   color: var(--rt-surface);
