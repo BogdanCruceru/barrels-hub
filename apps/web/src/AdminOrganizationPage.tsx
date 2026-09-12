@@ -185,6 +185,7 @@ export function AdminOrganizationPage(): React.JSX.Element {
   const auth = useAuth();
   const { context, begin } = useSessionRequestGuard();
   const [section, setSection] = useState<OrganizationSection>("locations");
+  const [showInactiveLocations, setShowInactiveLocations] = useState(false);
   const [locations, setLocations] = useState<AdminLocationDto[]>([]);
   const [divisions, setDivisions] = useState<AdminDivisionDto[]>([]);
   const [mappings, setMappings] = useState<LocationDivisionDto[]>([]);
@@ -242,6 +243,7 @@ export function AdminOrganizationPage(): React.JSX.Element {
   );
 
   useEffect(() => {
+    setShowInactiveLocations(false);
     void loadCatalog();
   }, [loadCatalog]);
 
@@ -430,6 +432,58 @@ export function AdminOrganizationPage(): React.JSX.Element {
     );
   }
 
+  function renderLocation(location: AdminLocationDto): React.JSX.Element {
+    const editing =
+      locationEditor?.mode === "edit" && locationEditor.entity?.id === location.id;
+    return (
+      <article
+        className={`organization-card ${location.active ? "" : "inactive"} ${editing ? "editing" : ""}`}
+        key={location.id}
+      >
+        <div className="user-card-heading">
+          <div>
+            <StatusBadge active={location.active} />
+            <h3>{location.name}</h3>
+            <p className="catalog-code">Cod: {location.code}</p>
+          </div>
+          <div className="action-row">
+            <button
+              className="secondary compact"
+              onClick={() => openLocationEdit(location)}
+              type="button"
+            >
+              Editează
+            </button>
+            <button
+              className="secondary compact"
+              disabled={pendingKey === `location-lifecycle-${location.id}`}
+              onClick={() => changeLocationLifecycle(location)}
+              type="button"
+            >
+              {location.active ? "Dezactivează" : "Reactivează"}
+            </button>
+          </div>
+        </div>
+        {editing ? (
+          <CatalogForm
+            code={locationCode}
+            editing
+            entityLabel="locație"
+            name={locationName}
+            onCancel={closeLocationEditor}
+            onCodeChange={setLocationCode}
+            onNameChange={setLocationName}
+            onSubmit={(event) => void saveLocation(event)}
+            pending={pendingKey === "location-save"}
+          />
+        ) : null}
+      </article>
+    );
+  }
+
+  const activeLocations = locations.filter((location) => location.active);
+  const inactiveLocations = locations.filter((location) => !location.active);
+
   const locationCreateForm =
     locationEditor?.mode === "create" ? (
       <CatalogForm
@@ -536,56 +590,28 @@ export function AdminOrganizationPage(): React.JSX.Element {
               <button className="secondary compact" type="button" onClick={() => setSection("divisions")}>Deschide diviziile</button>
             </SetupGuidance>
           ) : null}
+          {locations.length > 0 && activeLocations.length === 0 ? (
+            <p className="muted">Nu există locații active.</p>
+          ) : null}
           <div className="organization-card-list">
-            {locations.map((location) => {
-              const editing =
-                locationEditor?.mode === "edit" && locationEditor.entity?.id === location.id;
-              return (
-                <article
-                  className={`organization-card ${location.active ? "" : "inactive"} ${editing ? "editing" : ""}`}
-                  key={location.id}
-                >
-                  <div className="user-card-heading">
-                    <div>
-                      <StatusBadge active={location.active} />
-                      <h3>{location.name}</h3>
-                      <p className="catalog-code">Cod: {location.code}</p>
-                    </div>
-                    <div className="action-row">
-                      <button
-                        className="secondary compact"
-                        onClick={() => openLocationEdit(location)}
-                        type="button"
-                      >
-                        Editează
-                      </button>
-                      <button
-                        className="secondary compact"
-                        disabled={pendingKey === `location-lifecycle-${location.id}`}
-                        onClick={() => changeLocationLifecycle(location)}
-                        type="button"
-                      >
-                        {location.active ? "Dezactivează" : "Reactivează"}
-                      </button>
-                    </div>
-                  </div>
-                  {editing ? (
-                    <CatalogForm
-                      code={locationCode}
-                      editing
-                      entityLabel="locație"
-                      name={locationName}
-                      onCancel={closeLocationEditor}
-                      onCodeChange={setLocationCode}
-                      onNameChange={setLocationName}
-                      onSubmit={(event) => void saveLocation(event)}
-                      pending={pendingKey === "location-save"}
-                    />
-                  ) : null}
-                </article>
-              );
-            })}
+            {activeLocations.map(renderLocation)}
           </div>
+          {inactiveLocations.length > 0 ? (
+            <div className="organization-section">
+              <button
+                aria-controls="inactive-locations"
+                aria-expanded={showInactiveLocations}
+                className="secondary compact organization-inactive-toggle"
+                onClick={() => setShowInactiveLocations((visible) => !visible)}
+                type="button"
+              >
+                {showInactiveLocations ? "Ascunde locațiile inactive" : "Arată locațiile inactive"} ({inactiveLocations.length})
+              </button>
+              <div className="organization-card-list" id="inactive-locations">
+                {showInactiveLocations ? inactiveLocations.map(renderLocation) : null}
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

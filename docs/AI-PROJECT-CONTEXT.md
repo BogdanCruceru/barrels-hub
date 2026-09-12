@@ -35,6 +35,8 @@ The approved commercial evolution is **Report & Track**, using one codebase with
 
 The Commercial Clean presentation target starts with one Executive/Administrator, zero active operational Locations, three inactive legacy technical Location rows, and no Divisions/mappings/memberships/scopes or operational data. The inactive seeds remain after normal v1-v16 initialization and a separate Administration deactivation step. Configure the customer's real organization together, then create the first scenario. Never populate it from a Client Production backup or enable demo users. See the [exact baseline and implementation gaps](REPORT-TRACK-COMMERCIAL-CLEAN.md).
 
+Administration → Organization → Locations shows active Locations by default and offers a counted show/hide control for inactive Locations, retaining Edit/Reactivate. This is generic presentation behavior for all brands; it does not remove records, alter access or change the Home empty-catalog prerequisite.
+
 Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospect self-service accounts, unattended trials and unrestricted public prospect access are not approved; they require a separate Product Owner decision and authentication/security review. This rule does not redesign authentication or claim implemented access controls.
 
 ## Simple commercial candidate

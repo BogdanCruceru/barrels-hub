@@ -44,7 +44,7 @@ Such prospect access requires a separate Product Owner decision and authenticati
 
 Normal v1-v16 initialization → first-Executive operator command once → Administrator login → deactivate BP/RN/CP → real Locations → Divisions → Location-Division mappings → Users → Memberships → Management Scopes → first operational scenario. See the [operator procedure](FIRST-EXECUTIVE-OPERATOR.md). The command never deletes or deactivates Locations itself.
 
-The inactive seeds remain visible and reactivatable in Administration and reserve their codes. The Home empty-catalog setup card does not appear with these physical rows present. These accepted presentation limitations do not prevent creating real Locations or obtaining zero active operational Locations; historical access/reporting behavior is unchanged.
+Inactive Locations are hidden by default in Administration → Organization → Locations for every brand. When any exist, a counted show/hide control reveals their existing Edit/Reactivate actions; the records remain stored and reserve their codes. This generic UI behavior does not depend on seed IDs or customer identities. The Home empty-catalog setup card still does not appear with these physical rows present. That remaining presentation limitation does not prevent creating real Locations or obtaining zero active operational Locations; historical access/reporting behavior is unchanged.
 
 Explicitly grant the Executive the intended location access after creating locations and before operating there. Do not infer an access grant from creating a catalog entry. Memberships configure work eligibility; Management Scopes configure role-compatible authority. Do not manufacture management scopes for the Executive simply to obtain administrative access.
 

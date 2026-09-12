@@ -17,6 +17,45 @@ function contrast(a: string, b: string): number {
 afterEach(() => { document.head.innerHTML = ""; document.body.innerHTML = ""; delete document.documentElement.dataset.brand; });
 
 describe("limited brand styling", () => {
+  it.each(["organization-page", "inbox-filters"])("allows %s to fit a narrow Report & Track viewport without changing other pages", (className) => {
+    const style = document.createElement("style"); style.textContent = css; document.head.append(style);
+    document.body.innerHTML = `<section class="${className}"></section>`;
+    expect(getComputedStyle(document.body).minWidth).toBe("320px");
+    document.documentElement.dataset.brand = "report-track";
+    expect(getComputedStyle(document.body).minWidth).toBe("0px");
+    document.documentElement.dataset.brand = "barrel-hub";
+    expect(getComputedStyle(document.body).minWidth).toBe("320px");
+    document.documentElement.dataset.brand = "report-track";
+    document.body.innerHTML = "<section>Another page</section>";
+    expect(getComputedStyle(document.body).minWidth).toBe("320px");
+  });
+  it.each(["organization-tabs", "inbox-filter-options"])("gives Report & Track %s distinct button states without changing Barrel Hub", (className) => {
+    // jsdom does not resolve these CSS custom properties; retain the real cascade
+    // while substituting token values declared in the stylesheet for this check.
+    const properties = Object.fromEntries([...css.matchAll(/(--(?:rt|brand)-[\w-]+):\s*([^;]+);/g)].map(m => [m[1], m[2]!]));
+    let resolvedCss = css;
+    for (let step = 0; step < 3; step++) resolvedCss = resolvedCss.replace(/var\((--(?:rt|brand)-[\w-]+)\)/g, (value, name: string) => properties[name] ?? value);
+    const style = document.createElement("style"); style.textContent = resolvedCss; document.head.append(style);
+    document.body.innerHTML = `<div class="${className}"><button>Inactive</button><button class="active">Selected</button></div>`;
+    const controls = [...document.querySelectorAll("button")];
+    const appearance = () => controls.map((el) => {
+      const computed = getComputedStyle(el);
+      return [computed.backgroundColor, computed.color, computed.borderTopWidth, computed.borderTopColor];
+    });
+    const legacy = appearance();
+    document.documentElement.dataset.brand = "report-track";
+    const commercial = appearance();
+    expect(["var(--rt-surface)", "rgb(255, 255, 255)"]).toContain(commercial[0]![0]);
+    expect(["var(--rt-navy)", "rgb(6, 58, 120)"]).toContain(commercial[0]![1]);
+    expect(commercial[0]![2]).toBe("1px");
+    expect(["var(--rt-navy)", "rgb(6, 58, 120)"]).toContain(commercial[0]![3]);
+    expect(["var(--brand-primary)", "rgb(11, 99, 206)"]).toContain(commercial[1]![0]);
+    expect(["var(--rt-surface)", "rgb(255, 255, 255)"]).toContain(commercial[1]![1]);
+    expect(commercial[0]).not.toEqual(commercial[1]);
+    document.documentElement.dataset.brand = "barrel-hub";
+    expect(appearance()).toEqual(legacy);
+    expect(legacy[1]!.slice(0, 2)).toEqual(["rgb(255, 253, 248)", "rgb(125, 50, 31)"]);
+  });
   it.each(["navy", "navy-deep", "blue", "green-strong"])("keeps white text on %s at AA contrast", token => {
     expect(contrast(tokens[token]!, tokens.surface!)).toBeGreaterThanOrEqual(4.5);
   });

@@ -30,6 +30,8 @@ Web uses non-secret build-time `VITE_BRAND_PROFILE`; API uses non-secret startup
 
 The Web profile consistently controls application name, logo/alternative text, favicon/app icons, browser title, HTML/PWA metadata, brand colors, push presentation and branded export filenames. Preserve default behavior. Add organization-facing support identity only when a corresponding product surface is approved. Branding never changes data access or infrastructure targets.
 
+Report & Track Organization tabs and Inbox management Stare/Categorie filters use white inactive buttons with navy text/borders and blue selected buttons with white text, plus hover and keyboard-focus feedback. Inbox options wrap on narrow screens. These styles are brand-scoped; Barrel Hub retains its existing colors. The counted inactive-Location show/hide control in Organization is shared generic UX for both profiles, with existing editing/reactivation preserved.
+
 ## Assets and integration points
 
 The selected Report & Track visual identity is supplied by the Product Owner. **Do not create, approximate or replace the selected logo.** Slice 5 preserves the [approved master](../apps/web/public/branding/report-track/report-track-logo.png) byte-for-byte and generates regular/maskable icons with existing local image tooling. Checksums, dimensions and the full palette are recorded in the [Slice 5 guide](SLICE-5-BRANDING-PROFILES.md#approved-assets).

@@ -1706,6 +1706,13 @@ textarea:focus {
   display: grid;
   gap: 14px;
 }
+.organization-inactive-toggle {
+  justify-self: start;
+  max-width: 100%;
+  min-height: 44px;
+  white-space: normal;
+  text-align: left;
+}
 .organization-card {
   display: grid;
   gap: 18px;
@@ -2547,7 +2554,7 @@ textarea:focus {
   background: var(--brand-surface);
   border-color: var(--brand-border);
 }
-[data-brand="report-track"] :is(.bottom-nav a, .report-tabs [role="tab"], .organization-tabs button) {
+[data-brand="report-track"] :is(.bottom-nav a, .report-tabs [role="tab"]) {
   color: var(--rt-text-muted);
 }
 [data-brand="report-track"] :is(.bottom-nav a.active, .admin-link.active,
@@ -2559,6 +2566,42 @@ textarea:focus {
 [data-brand="report-track"] .bottom-nav a.active :is(.task-badge:not(.overdue), .notification-badge) {
   color: var(--rt-navy);
   background: var(--rt-surface);
+}
+[data-brand="report-track"] .inbox-filter-options {
+  flex-wrap: wrap;
+  overflow: visible;
+  background: var(--rt-background);
+}
+[data-brand="report-track"] body:has(.organization-page, .inbox-filters) {
+  min-width: 0;
+}
+[data-brand="report-track"] .inbox-filter-label {
+  color: var(--rt-navy);
+}
+[data-brand="report-track"] :is(.organization-tabs button, .inbox-filter-options button) {
+  border: 1px solid var(--rt-navy);
+  background: var(--rt-surface);
+  color: var(--rt-navy);
+}
+[data-brand="report-track"] .inbox-filter-options button {
+  min-height: 44px;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+[data-brand="report-track"] :is(.organization-tabs button, .inbox-filter-options button):hover {
+  border-color: var(--brand-primary);
+  background: var(--rt-background);
+}
+[data-brand="report-track"] :is(.organization-tabs button.active, .inbox-filter-options button.active) {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary);
+  color: var(--rt-surface);
+  box-shadow: none;
+}
+[data-brand="report-track"] :is(.organization-tabs button.active, .inbox-filter-options button.active):hover {
+  border-color: var(--rt-navy);
+  background: var(--rt-navy);
 }
 [data-brand="report-track"] .pwa-update-notice {
   color: var(--rt-text);
