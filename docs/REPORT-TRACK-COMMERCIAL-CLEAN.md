@@ -1,12 +1,27 @@
 # Report & Track Commercial Clean
 
-**Status: approved product concept; not yet an implemented or verified deployment.** The source includes a locally validated first-Executive operator command; the installation steps below require separate target authorization and verification before this baseline can be claimed. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
+**Status as of 2026-09-12: commercial recovery checkpoint verified locally, not restore-tested; scoped production visual acceptance PASS.** The dated evidence below supersedes earlier source-only status for those checks. Installation steps still require separate target authorization and verification for each new instance. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
 
 ## Current architecture decision
 
 **2026-09-11 — simple commercial candidate:** the Product Owner selected the pre-CLEAN v16 product plus independent Web/product improvements on `commercial/simple-supabase`. The commercial target will use a new isolated Supabase project and the normal PostgreSQL connection path. CLEAN initialization/provenance, managed profiles/fingerprints/certification, dedicated managed application-role verification and CLEAN-only bootstrap are excluded. The preserved previous branch is fallback source only. See [project context](AI-PROJECT-CONTEXT.md#simple-commercial-candidate).
 
 The presentation baseline below remains a product target, not the result of startup alone. The approved simple flow preserves normal v1-v16 migrations, provisions one Executive through the [operator command](FIRST-EXECUTIVE-OPERATOR.md), then deactivates the three legacy Locations through existing Administration. Original Slice 4/5 validation records concern their original source; this recombined candidate requires its own checks and later release authorization.
+
+## Commercial checkpoint and visual acceptance — 2026-09-12
+
+The commercial installation has a **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED** at source/remote SHA `254b2862d45aa186f91c8bc67d4c22b20eab27f0` on `commercial/simple-supabase`. See the [recovery record](BACKUP-RESTORE.md#report--track-commercial-checkpoint--2026-09-12) for the local backup path and verified source archive, Git history bundle, PostgreSQL dump, migrations 1–16, 17 application tables and checksums. Object backup was not required at this checkpoint. The observed database had one active Executive, zero active Locations and three inactive Locations, with no operational records or Storage objects.
+
+The Product Owner confirms an AES-256 encrypted 7z copy was created and tested successfully, stored in Google Drive, and the local original preserved. Credentials and secrets are intentionally excluded from recovery metadata and held separately. No commit, deployment or production mutation occurred during backup creation; the working tree remained clean.
+
+**Production visual acceptance after `254b286`: PASS**, based on the Product Owner's manual verification:
+
+- Inactive Locations no longer appear in the normal Organization Locations view.
+- The inactive-Location toggle and count no longer appear.
+- Report & Track Organization controls are visually correct.
+- Inbox state/category controls are visually correct.
+
+This acceptance covers the listed UI changes. Remaining non-blocking recovery work: perform a real restore test in an isolated environment before relying on the backup as fully restore-tested, and periodically create new checkpoints as the application evolves. Testing the encrypted 7z archive does not satisfy the database restore test.
 
 ## Purpose and initial baseline
 
@@ -99,10 +114,10 @@ This removes the source-level configurable-branding gap. It does not provision o
 
 ## Current implementation gaps
 
-These findings describe current source and remaining installation work, as recorded in [project orientation](AI-PROJECT-CONTEXT.md), not live data:
+These source constraints and pre-provisioning follow-ups were recorded for the 2026-09-11 candidate in [project orientation](AI-PROJECT-CONTEXT.md). The dated commercial checkpoint above supplies later observed installation and scoped visual evidence; the safeguards still apply to new instances:
 
 1. [DatabaseService](../apps/api/src/database/database.service.ts) migration v12 inserts three legacy client Locations and startup verifies their IDs/codes. After initial migration, inactive rows are accepted. Keep all migrations unchanged and deactivate these rows manually through Administration; do not delete them.
-2. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. Demo mode remains unsuitable. The new [first-Executive command](FIRST-EXECUTIVE-OPERATOR.md) reuses identity creation and transactional auditing, enforces empty application state, and creates exactly one active Executive with empty access. Local validation passed; review and real target execution remain pending.
+2. [IdentityService](../apps/api/src/auth/identity.service.ts) creates no users by default. Demo mode remains unsuitable. The new [first-Executive command](FIRST-EXECUTIVE-OPERATOR.md) reuses identity creation and transactional auditing, enforces empty application state, and creates exactly one active Executive with empty access. Local validation passed; review and real target execution were pending at that source checkpoint. The 2026-09-12 database observation confirms one active Executive in the commercial installation.
 3. Normal [user create/update contracts](../packages/contracts/src/index.ts) and the [Web access model](../apps/web/src/admin-user-access-model.ts) still require at least one location. The operator command is limited to first-account creation; subsequent user editing follows normal organization setup and does not relax operational authorization.
 4. Independent Web guidance and access refresh are retained from Slice 4; their recombined candidate validation and later hosted acceptance remain separate from source history.
 

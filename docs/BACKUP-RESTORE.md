@@ -222,3 +222,32 @@ The archive was initially created under inherited Windows permissions broader th
 Independent local verification passed: 526,067 bytes, PGDMP, pg_restore 17.11 listing exit 0, 51 TABLE DATA entries, all 17 expected application tables with TABLE and TABLE DATA, and restricted directory/archive ACLs. The 697 normal output lines comprise 682 ordinary entries and 15 comment/header lines; verbose listing exposes all 689 archive-declared entries, including the seven metadata entries described above. SHA-256: `B935FBA4F40A74CBE5881F368DFB35A7B6E3F3DF459FA666BF8A27876968CFD2`.
 
 Previously verified external pre-flight schema evidence was v16 with exactly one v16 ledger row; local catalog inspection did not inspect those dumped row contents. No database connection or restore was performed during local verification. This is dated evidence for one Development/Test database checkpoint, not ongoing backup coverage, object recovery or Client Production verification. Do not summarize these results as “backup complete”.
+
+## Report & Track commercial checkpoint — 2026-09-12
+
+**VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED.** This record concerns Report & Track Commercial only; it does not change the historical Development/Test or Client Production evidence above.
+
+| Item | Checkpoint evidence |
+|---|---|
+| Local backup root | `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260912-151425` |
+| Source branch | `commercial/simple-supabase` |
+| Source SHA | `254b2862d45aa186f91c8bc67d4c22b20eab27f0` |
+| Remote SHA | `254b2862d45aa186f91c8bc67d4c22b20eab27f0`; source/remote match, ahead/behind 0/0 at verification |
+| Tracked source | `tracked-source-254b286.zip`: verified, all 384 tracked files; Git's Windows line-ending conversion accounted for |
+| Git history | `source-history.bundle`: verified complete history of the commercial branch, preserving exact Git objects |
+| Database | `report-track-commercial.dump`: verified PostgreSQL custom format / PGDMP, 280,470 bytes; pg_dump/pg_restore 17.11, server 17.6 |
+| Schema | Migrations 1–16 verified; 16 ledger rows, exactly one v16 row; all 17 application tables present |
+| Archive evidence | pg_restore catalog and full offline stream read PASS; 51 TABLE DATA entries; 519 declared/verbose entries reconciled with 513 ordinary entries and six metadata entries |
+| Checksums | PASS for 16 checkpoint artefacts, with checksum-file/sidecar verification; retained in `SHA256SUMS.txt` and `SHA256SUMS.txt.sha256` |
+| Object Storage | No backup required at this checkpoint: zero application attachments, Storage objects and buckets; recheck for every later checkpoint |
+| Recovery metadata | `RECOVERY-MANIFEST.json`, `RESTORE-NOTES.md` and verification evidence retained outside Git alongside the archives |
+
+The dump's SHA-256 is `7D3AE43B0DF7D85DAF47DDB71EDBCD8853919FE1FFC0D31734EE70827F26E9B2`. The manifest retains backup scope, ownership/ACL restoration notes and the resolved local wrapper failure; the successful verification did not overwrite or rerun the dump. Post-dump aggregate SQL observations are separate from the dump's transaction snapshot. No actual restore was performed.
+
+**Product Owner custody confirmation:** an AES-256 encrypted 7z copy was created and tested successfully, then stored in Google Drive. The local original backup was preserved. This is Product Owner-reported evidence; the encrypted copy was not independently reinspected during this documentation task. Testing the encrypted archive establishes neither a successful database restore nor encryption of the local original.
+
+Connection passwords, complete database connection URLs, JWT signing secrets, tokens and encryption passwords are intentionally excluded from documentation and recovery metadata; recovery requires separately stored secrets. The database dump remains sensitive application data. The local checkpoint ACLs were verified to allow only the operator, SYSTEM and Administrators.
+
+During backup creation the working tree remained clean, with no commit, push, deployment or production mutation. The Product Owner subsequently reported [production visual acceptance PASS for the Organization and Inbox changes after this SHA](REPORT-TRACK-COMMERCIAL-CLEAN.md#commercial-checkpoint-and-visual-acceptance--2026-09-12).
+
+Remaining non-blocking recovery work: perform a real restore test in a new isolated environment before claiming this backup is fully restore-tested, and periodically create fresh recovery checkpoints as the application evolves. This dated checkpoint does not establish an automatic backup schedule or replace future database/object verification.
