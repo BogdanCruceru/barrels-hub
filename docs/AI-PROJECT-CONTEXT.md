@@ -128,6 +128,8 @@ When an operation has already succeeded through the project's deployment/infrast
 
 ## Time / cost control gate
 
+Apply this gate together with **Proven path first**. **For every technical operation or user action requested from the Product Owner, communicate an estimated duration before the step starts**, even when the operation is small. Use a simple range such as **1–2 minutes**, **5–10 minutes** or **15–30 minutes**. When several steps form one workflow, also give an estimated total duration when useful. If the estimate changes materially while working, state the revised estimate and why.
+
 Apply this gate together with **Proven path first**. Before recommending or starting work likely to exceed approximately 20–30 minutes, establish and communicate to the Product Owner:
 
 1. The exact problem.
@@ -143,6 +145,8 @@ Apply this gate together with **Proven path first**. Before recommending or star
 Explain whether the expected benefit justifies the time/cost before starting. At the time budget or stopping condition, or after approximately 1–2 meaningful unsuccessful analysis/fix/review cycles, **STOP and reassess**. Do not continue open-ended investigation loops or move from mechanism to mechanism without resolving the concrete blocker and reconsidering the proven path or simpler fallback.
 
 Engineering priorities remain data protection → security → correctness → rollback → stability → simplicity. Security work must remain proportional to actual product risk and commercial value. **Time and cost are explicit engineering constraints; a technically possible investigation is not automatically justified.** These operating rules do not waive safety requirements, unresolved blocking findings or separate target-specific authorization for database, infrastructure, push or deployment actions.
+
+For short steps, the minimum required time communication is the **estimated duration**. For longer, risky or multi-stage work, include the full control gate above. Do not hide uncertainty: estimates are planning ranges, not guarantees.
 
 ## Context maintenance and freshness
 
