@@ -46,4 +46,6 @@ This strategy does not assert that any future resource exists. Record verified d
 
 Use the [release/rollback process](RELEASE-ROLLBACK.md) for its stated Development/Test target. Client Production and other instances require their own explicit target authorization and verified promotion configuration; do not copy a Development/Test push command as a customer deployment procedure.
 
+Apply the permanent [Development/Test-first rule](AI-PROJECT-CONTEXT.md#developmenttest-first): implement and validate features, fixes, stabilization and behavioral changes in Development/Test before any separately authorized, verified and rollback-capable customer promotion. Production instances are not first-validation environments; only an explicitly authorized emergency hotfix may use the documented exception and it must be reconciled back into Development/Test immediately.
+
 Review database compatibility, migration effects and backup evidence before release. A code rollback is not a schema or data rollback. Never turn a client database into Commercial Clean by deleting its data. Keep recovery jobs and external delivery isolated according to [BACKUP-RESTORE.md](BACKUP-RESTORE.md).

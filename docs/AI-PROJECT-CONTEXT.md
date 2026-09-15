@@ -101,6 +101,16 @@ Historical records remain intact:
 
 Verify the approved source, branch, SHA, tracking state and working tree before implementation. Verify the logical target, actual deployed service SHAs, schema, configuration and isolation before any separately authorized deployment. Never infer Client Production state from a source branch, historical record or another instance. Important infrastructure-dependent actions require safely verified current evidence; documentation-only work does not require a live connection.
 
+### Development/Test first
+
+All new features, bug fixes, stabilization work and behavioral changes must be implemented and validated in Development/Test first, even when the issue was discovered in Client Production or another customer instance.
+
+Client Production and customer instances must not be used as experimentation or first-validation environments. Investigation of a production incident may use read-only evidence from that production instance, but the fix itself must be developed and tested in Development/Test first.
+
+After Development/Test acceptance, the exact approved change may be promoted separately to Commercial and/or Client Production only through an explicitly authorized, verified and rollback-capable promotion.
+
+An emergency production hotfix may bypass the normal sequence only when explicitly authorized because waiting for the normal Development/Test cycle creates a greater operational or data-safety risk. The hotfix must still be reproduced, tested and reconciled back into Development/Test immediately afterward.
+
 Follow analysis → plan → isolated branch → implementation → focused tests → full relevant tests → review → commit → later controlled deployment. Review automatic deployment triggers before pushing. Keep Client Production promotion separate from Commercial infrastructure work. API startup runs migrations; running it against a live database is not a read-only inspection. Destructive work requires impact inspection, backup and rollback/recovery planning. Never expose secrets.
 
 ## Proven path first
