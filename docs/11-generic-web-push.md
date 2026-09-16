@@ -18,20 +18,38 @@ Permisiunea browserului este cerută numai după acțiunea explicită a utilizat
 
 ## 2. Tipuri de notificări validate
 
-Titlul generic afișat de service worker este `Barrels Hub`. Payloadurile nu includ titlul, descrierea, locația sau alte date operaționale ale taskului.
+Pentru notificările de Task, titlul generic afișat de service worker este numele produsului din profilul de brand selectat la build/deployment. Iconul provine din același profil. Notificările de Cerere folosesc titlurile generice specifice tipului de eveniment. Payloadurile nu includ titlul, descrierea, locația sau alte date operaționale ale Taskului ori Cererii.
 
 | Tip | Destinatar | Text | URL permis |
 |---|---|---|---|
 | `TASK_ASSIGNED` | Executantul nou | „Ai primit un task nou.” | `/tasks?taskId=<UUID>` |
 | `TASK_REASSIGNED` | Noul executant | „Ți-a fost reatribuit un task.” | `/tasks?taskId=<UUID>` |
+| `TASK_RESUME_PLAN_CONFIRMED` | Executantul curent | „Managerul a confirmat planul de reluare.” | `/tasks?taskId=<UUID>` |
+| `TASK_DEADLINE_UPDATED` | Executantul curent | „Termenul taskului tău a fost actualizat.” | `/tasks?taskId=<UUID>` |
 | `TASK_DEADLINE_OVERDUE` | Executantul curent | „Un task atribuit ție are termenul depășit.” | `/tasks?taskId=<UUID>` |
 | `TASK_BLOCKED` | Executive Manager și Division Manager activi, eligibili și cu acces la locație | „Un task blocat necesită atenția ta.” | `/tasks?taskId=<UUID>` |
+| `TASK_BLOCKAGE_REVIEW_SCHEDULED` | Executantul curent | „Managerul a luat act de blocaj și a programat reverificarea.” | `/tasks?taskId=<UUID>` |
+| `TASK_BLOCKAGE_REVIEW_DUE` | Executive Manager și Division Manager activi, eligibili și cu acces la locație | „Un blocaj necesită reevaluare.” | `/tasks?taskId=<UUID>` |
+| `TASK_RESUMED` | Managerii operaționali activi, autorizați pentru locație | „Lucrul la un task a fost reluat cu un termen nou.” | `/tasks?taskId=<UUID>` |
 | `TASK_RESOLVED` | Managerii activi eligibili pentru verificare conform rolului și locației, inclusiv excepția de self-verification pentru Executive Manager | „Un task raportat ca rezolvat așteaptă verificarea.” | `/inbox?taskId=<UUID>` |
 | `TASK_REOPENED` | Executantul curent | „Un task a fost redeschis și necesită atenție.” | `/tasks?taskId=<UUID>` |
 | `TASK_CLOSED` | Executantul curent | „Rezolvarea unui task a fost confirmată.” | `/tasks?taskId=<UUID>` |
 | `TASK_ADMIN_CLOSED` | Executantul curent | „Un task a fost închis administrativ.” | `/tasks?taskId=<UUID>` |
 
-Toate cele opt tipuri au fost validate într-un flux real, de la evenimentul sursă până la livrarea acceptată de provider și afișarea pe telefon.
+Tipurile curente de notificări pentru Cereri sunt:
+
+| Tip | Destinatar | Text | URL permis |
+|---|---|---|---|
+| `APPROVAL_REQUEST_SUBMITTED` | Utilizatorii activi autorizați să decidă Cererea | „Ai o cerere nouă care necesită atenție.” | `/inbox?requestId=<UUID>` |
+| `PROBLEM_REPORT_SUBMITTED` | Utilizatorii activi autorizați pentru atenția/managementul Cererii | „Ai o problemă nouă care necesită atenție.” | `/inbox?requestId=<UUID>` |
+| `SUGGESTION_SUBMITTED` | Utilizatorii activi autorizați să decidă Cererea | „Ai o sugestie nouă care necesită atenție.” | `/inbox?requestId=<UUID>` |
+| `APPROVAL_REQUEST_APPROVED` | Autorul activ al Cererii | „Cererea ta de aprobare a fost aprobată.” | `/inbox?requestId=<UUID>` |
+| `APPROVAL_REQUEST_REJECTED` | Autorul activ al Cererii | „Cererea ta de aprobare a fost respinsă.” | `/inbox?requestId=<UUID>` |
+| `APPROVAL_FULFILLMENT_COMPLETED` | Autorul activ al Cererii | „Acțiunea pentru aprobarea ta a fost finalizată și verificată.” | `/inbox?requestId=<UUID>` |
+| `SUGGESTION_ACCEPTED` | Autorul activ al Cererii | „Sugestia ta a fost acceptată.” | `/inbox?requestId=<UUID>` |
+| `SUGGESTION_REJECTED` | Autorul activ al Cererii | „Sugestia ta a fost respinsă.” | `/inbox?requestId=<UUID>` |
+
+Eligibilitatea destinatarilor este revalidată prin politicile backend canonice înainte de livrare. Dovezile istorice de livrare reală pentru cele opt tipuri Task inițiale rămân valabile în domeniul lor; tipurile extinse Task și Request au acoperire automată în source și nu trebuie prezentate ca acceptare live pentru o instanță neverificată.
 
 ## 3. Evenimente care nu produc Push
 
@@ -40,13 +58,11 @@ Sistemul nu trimite Web Push pentru:
 - `MARK_SEEN`;
 - `task.acknowledge`;
 - `task.start`;
-- `task.resume`;
 - simpla vizualizare a unei pagini;
 - schimbări read/unread în Inbox;
-- polling sau summary;
-- `request.created`.
+- polling sau summary.
 
-Aceste excluderi sunt intenționate pentru a limita notification fatigue. Inboxul din aplicație și Web Push rămân mecanisme distincte.
+`task.resume` produce `TASK_RESUMED` pentru managerii operaționali autorizați, iar `request.created` produce unul dintre `APPROVAL_REQUEST_SUBMITTED`, `PROBLEM_REPORT_SUBMITTED` sau `SUGGESTION_SUBMITTED`, în funcție de tipul Cererii. Inboxul din aplicație și Web Push rămân mecanisme distincte.
 
 ## 4. Arhitectură și flux
 
@@ -55,7 +71,7 @@ Fluxul generic este:
 ```text
 business lifecycle
   -> lifecycle event în outbox_events
-  -> eveniment derivat push.task.*
+  -> eveniment derivat push.task.* sau push.request.*
   -> push_deliveries, câte unul pentru fiecare subscripție eligibilă
   -> worker claim/lease
   -> revalidare imediat înainte de trimitere
@@ -76,6 +92,16 @@ tasks.due_at
 ```
 
 Baza de date este sursa de adevăr. Nu există câte un timer în memorie pentru fiecare task. Ciclul generic rulează periodic, iar instanțele multiple se coordonează prin claim/lease în PostgreSQL.
+
+Pentru fluxurile stabilizate, persistența lifecycle este atomică:
+
+- `RESOLVE` persistă Taskul, Cererea sursă, notificarea managerială, auditul și evenimentul outbox în aceeași tranzacție;
+- `CONFIRM_CLOSE` și `REOPEN` persistă Taskul, Cererea sursă, read-state-ul managerului care decide, auditul și evenimentul outbox în aceeași tranzacție;
+- la închiderea unui Task de fulfillment, efectele de fulfillment și evenimentul lifecycle final fac parte din aceeași tranzacție.
+
+Un eșec în oricare dintre aceste etape face rollback întregului flux stabilizat. Relația canonică dintre Task și Cererea sursă este `tasks.source_request_id`; fluxul atomic nu depinde de câmpul payload `request.assignedTaskId`.
+
+În Inbox, notificarea `TASK_ADMIN_CLOSED` este considerată citită pentru managerul care a efectuat închiderea, inclusiv pentru înregistrările istorice fără read-state persistat. După selecția celei mai recente notificări per Task, un `TASK_RESOLVED` devine ne-unread pentru toți managerii când Taskul nu mai așteaptă verificarea — de exemplu după `CONFIRM_CLOSE` sau `REOPEN` — astfel încât un semnal depășit să nu reapară pentru managerii existenți sau viitori.
 
 ## 5. Cutover și protecția istoricului
 
@@ -230,9 +256,9 @@ Valorile lipsă, goale, neîntregi sau nepozitive pentru parametrii numerici cad
 - Body-ul de subscribe nu acceptă `userId`; ownerul este derivat din sesiunea autentificată.
 - Un endpoint asociat utilizatorului A nu poate fi reasociat utilizatorului B.
 - Endpointurile sunt validate ca URL HTTPS public; adresele locale/private sunt refuzate.
-- Payloadul livrat browserului conține numai versiune, tip generic, ID de eveniment, ID de task și URL allowlisted.
+- Payloadul livrat browserului conține numai versiune, tip generic, ID de eveniment, ID de Task sau Cerere și URL allowlisted.
 - Payloadul nu conține titlu task, descriere, locație, nume, PIN, JWT sau alte credentiale.
-- `notificationclick` acceptă numai same-origin și exact `/tasks?taskId=<UUID>` sau `/inbox?taskId=<UUID>`.
+- `notificationclick` acceptă numai same-origin și exact `/tasks?taskId=<UUID>`, `/inbox?taskId=<UUID>` sau `/inbox?requestId=<UUID>`.
 - PWA nu face runtime caching pentru `/api/*`, răspunsuri autentificate sau credentiale.
 
 ## 14. Kill switch și incident response
@@ -266,7 +292,7 @@ Interfața folosește `vite-plugin-pwa` cu strategia `injectManifest` și un ser
 - Fetch handlerul servește din cache numai căile precache-uite, same-origin și `GET`.
 - `/api/*` este exclus explicit din cache.
 - Service workerul conține handler-ele `push` și `notificationclick`.
-- Notificările folosesc iconul Barrels din PWA.
+- Notificările de Task folosesc numele produsului drept titlu generic; toate notificările folosesc iconul PWA din profilul de brand selectat la build/deployment.
 - La click, aplicația navighează și focalizează un client existent sau deschide un client nou numai pentru o țintă allowlisted.
 
 ## 17. Monitoring și troubleshooting
@@ -290,7 +316,7 @@ Dacă o notificare nu ajunge:
 
 Următoarele puncte trebuie adresate înainte de scalare sau de un pilot mare, dar nu blochează MVP-ul curent:
 
-1. Unele mutații business și append-urile audit/outbox nu sunt încă executate într-o singură tranzacție. Un update business poate reuși, iar append-ul outbox poate eșua.
+1. Garanția atomică documentată acoperă explicit `RESOLVE`, `CONFIRM_CLOSE`, `REOPEN` și închiderea fulfillment asociată. Alte fluxuri lifecycle trebuie evaluate și testate individual înainte de a li se atribui aceeași garanție.
 2. Web Push este at-least-once: providerul poate accepta mesajul înainte ca baza de date să persiste `SENT`.
 3. Eligibilitatea istorică exactă a managerilor nu poate fi reconstruită perfect dacă rolurile sau locațiile sunt schimbate ulterior.
 4. Limita de subscripții active per utilizator poate necesita serializare mai strictă pentru cereri perfect simultane.
