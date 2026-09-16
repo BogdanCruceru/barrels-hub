@@ -39,13 +39,17 @@ Administration → Organization → Locations shows only active Locations, with 
 
 Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospect self-service accounts, unattended trials and unrestricted public prospect access are not approved; they require a separate Product Owner decision and authentication/security review. This rule does not redesign authentication or claim implemented access controls.
 
-## Commercial recovery checkpoint — 2026-09-12
+## Commercial recovery checkpoint — 2026-09-16
 
-On `commercial/simple-supabase`, local source and remote both matched `254b2862d45aa186f91c8bc67d4c22b20eab27f0` at the checkpoint. Status: **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**. The [backup record](BACKUP-RESTORE.md#report--track-commercial-checkpoint--2026-09-12) preserves the local path, verified tracked-source archive, full branch-history bundle, PostgreSQL custom dump, migrations 1–16, 17 application tables and checksum PASS. No object backup was required at this checkpoint; credentials/secrets remain separately held. Backup creation left the working tree clean and performed no commit, deployment or production mutation.
+The current Report & Track Commercial production source is `commercial/simple-supabase` at `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Notification Reliability stabilization is promoted and manually accepted in Production. The preferred recovery checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260916-192903`, with status **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**. The [backup record](BACKUP-RESTORE.md#report--track-commercial-checkpoint--2026-09-16) records the exact-SHA source archive, 384 tracked entries, verified Git bundle, PostgreSQL custom dump, v16 schema, empty Storage result, isolated restore PASS, zero aggregate differences, application-aware verification PASS and 18-artifact checksum PASS.
 
-The Product Owner confirms an AES-256 encrypted 7z copy was created, tested successfully and stored in Google Drive; the local original was preserved. This archive test is not a database restore test. Non-blocking follow-up is an actual isolated restore test before claiming fully restore-tested recovery, plus periodic new checkpoints as the application evolves.
+This checkpoint did not modify Production data or schema, contains no secret values and does not claim a cloud/off-site copy. No migration was part of Notification Reliability stabilization. Schema remains v16. The 2026-09-12 checkpoint remains preserved as the historical fallback and is **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**.
 
 **Production visual acceptance after `254b286`: PASS**, reported by the Product Owner for the [Organization and Inbox controls](REPORT-TRACK-COMMERCIAL-CLEAN.md#commercial-checkpoint-and-visual-acceptance--2026-09-12). Earlier dated candidate/Slice source-only and acceptance-pending records remain historical; this later evidence supersedes them only for the checks explicitly recorded.
+
+### Historical Commercial recovery checkpoint — 2026-09-12
+
+On `commercial/simple-supabase`, local source and remote both matched `254b2862d45aa186f91c8bc67d4c22b20eab27f0` at that checkpoint. Status: **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**. The [historical backup record](BACKUP-RESTORE.md#report--track-commercial-checkpoint--2026-09-12) preserves its local path, verified tracked-source archive, full branch-history bundle, PostgreSQL custom dump, migrations 1–16, 17 application tables and checksum PASS. No object backup was required at that checkpoint; credentials/secrets remain separately held. The Product Owner-reported encrypted 7z copy remains historical custody evidence and is not a database restore test.
 
 ## Simple commercial candidate
 

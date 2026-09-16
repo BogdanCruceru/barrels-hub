@@ -251,3 +251,26 @@ Connection passwords, complete database connection URLs, JWT signing secrets, to
 During backup creation the working tree remained clean, with no commit, push, deployment or production mutation. The Product Owner subsequently reported [production visual acceptance PASS for the Organization and Inbox changes after this SHA](REPORT-TRACK-COMMERCIAL-CLEAN.md#commercial-checkpoint-and-visual-acceptance--2026-09-12).
 
 Remaining non-blocking recovery work: perform a real restore test in a new isolated environment before claiming this backup is fully restore-tested, and periodically create fresh recovery checkpoints as the application evolves. This dated checkpoint does not establish an automatic backup schedule or replace future database/object verification.
+
+## Report & Track Commercial checkpoint — 2026-09-16
+
+**VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED.** This later checkpoint supersedes the 2026-09-12 checkpoint as the preferred Commercial recovery checkpoint. The 2026-09-12 checkpoint remains preserved as a historical, not-restore-tested fallback.
+
+| Item | Checkpoint evidence |
+|---|---|
+| Local backup root | `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260916-192903` |
+| Created | 2026-09-16 19:29:03 +03:00 |
+| Production branch | `commercial/simple-supabase` |
+| Production SHA | `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` |
+| Tracked source | PASS; exact-SHA archive with 384 tracked entries |
+| Git history | PASS; reachable-history bundle and `git bundle verify` PASS |
+| Database | PostgreSQL custom format / PGDMP, 372,205 bytes; server 17.6; PostgreSQL 17.11 tooling |
+| Schema | v16; all 17 expected application tables and table-data entries present |
+| Storage | Zero attachment records, relevant bucket rows and relevant object rows; `STORAGE EMPTY / NO OBJECT COPY REQUIRED` |
+| Restore test | PASS in a disposable local Supabase PostgreSQL container using tmpfs and no network; aggregate counts matched with zero differences |
+| Application-aware checks | PASS for work requests, tasks, users, memberships, scopes, notifications, audit, outbox, attachments, constraints and RLS-table status |
+| Cleanup | PASS; disposable resources removed; no production or Client Production writes |
+| Checksums | PASS for 18 permanent artifacts; `SHA256SUMS.txt` and checksum sidecar verified |
+| Recovery metadata | `RECOVERY-MANIFEST.json`, `RESTORE-NOTES.md` and verification evidence retained outside Git |
+
+The checkpoint contains no secret values and does not claim a cloud/off-site copy. The previous checkpoint remains at `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260912-151425` and remains **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**.

@@ -1,6 +1,6 @@
 # Report & Track Commercial Clean
 
-**Status as of 2026-09-12: commercial recovery checkpoint verified locally, not restore-tested; scoped production visual acceptance PASS.** The dated evidence below supersedes earlier source-only status for those checks. Installation steps still require separate target authorization and verification for each new instance. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
+**Status as of 2026-09-16: preferred Commercial recovery checkpoint verified locally and restore-tested; scoped production visual acceptance PASS.** The 2026-09-12 checkpoint remains preserved as a historical, not-restore-tested fallback. Installation steps still require separate target authorization and verification for each new instance. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
 
 ## Current architecture decision
 
@@ -21,7 +21,22 @@ The Product Owner confirms an AES-256 encrypted 7z copy was created and tested s
 - Report & Track Organization controls are visually correct.
 - Inbox state/category controls are visually correct.
 
-This acceptance covers the listed UI changes. Remaining non-blocking recovery work: perform a real restore test in an isolated environment before relying on the backup as fully restore-tested, and periodically create new checkpoints as the application evolves. Testing the encrypted 7z archive does not satisfy the database restore test.
+This acceptance covers the listed UI changes. For the 2026-09-12 checkpoint, the database restore test remained pending; that limitation was addressed by the separate 2026-09-16 restore-tested checkpoint below. Testing the encrypted 7z archive did not satisfy the database restore test.
+
+## Commercial recovery checkpoint — 2026-09-16
+
+The preferred Report & Track Commercial recovery checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260916-192903` at production SHA `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` on `commercial/simple-supabase`. It is **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**.
+
+- Tracked source archive: PASS, exact SHA, 384 tracked entries.
+- Git bundle and bundle verification: PASS.
+- PostgreSQL custom-format dump: 372,205 bytes; server 17.6; PostgreSQL 17.11 tooling; schema v16.
+- Storage: zero attachment metadata, relevant bucket rows and relevant object rows; no object copy required.
+- Restore: PASS in a disposable local Supabase PostgreSQL container using tmpfs and no network.
+- Verification: schema v16, aggregate counts with zero differences and application-aware checks all PASS.
+- Checksums: 18 permanent artifacts, SHA-256 file and sidecar PASS.
+- Security/cleanup: no secrets stored, no Production writes, no Client Production access and disposable resources removed.
+
+The previous fallback checkpoint remains preserved at `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260912-151425` and remains **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**. The new checkpoint is a protected local recovery copy; these records do not claim a cloud/off-site copy.
 
 ## Purpose and initial baseline
 
