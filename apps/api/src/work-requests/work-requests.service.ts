@@ -846,6 +846,9 @@ export class WorkRequestsService {
     if (transition.action === "BLOCK") {
       return this.blockTask(task, transition, principal);
     }
+    if (transition.action === "RESOLVE" && this.repository.persistent) {
+      return this.resolveTaskAtomically(task, transition, principal);
+    }
     const now = timestampAfter(task.updatedAt);
     if (transition.action === "MARK_SEEN") {
       if (task.seenAt) return task;
@@ -1380,6 +1383,7 @@ export class WorkRequestsService {
     request: WorkRequestDto,
     transition: TaskTransitionInput,
     createdAt: string,
+    transaction?: DatabaseTransaction,
   ): Promise<void> {
     const blocked = transition.action === "BLOCK";
     await this.repository.saveManagerNotification({
@@ -1397,7 +1401,7 @@ export class WorkRequestsService {
       taskId: task.id,
       title: task.title,
       type: blocked ? "TASK_BLOCKED" : "TASK_RESOLVED",
-    });
+    }, transaction);
   }
 
   private async toManagerNotificationDto(
@@ -1730,6 +1734,70 @@ export class WorkRequestsService {
     } catch (error) {
       if (error instanceof TaskVerificationConflictError) {
         throw new ConflictException("Taskul a fost modificat între timp. Reîncarcă și încearcă din nou.");
+      }
+      throw error;
+    }
+  }
+
+  private async resolveTaskAtomically(
+    expected: TaskDto,
+    transition: TaskTransitionInput,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    try {
+      return await this.repository.withTaskForUpdate(expected.id, async (current, transaction) => {
+        if (
+          !current ||
+          !transaction ||
+          current.assigneeId !== principal.userId ||
+          current.status !== expected.status ||
+          current.updatedAt !== expected.updatedAt
+        ) {
+          throw new TaskStateConflictError();
+        }
+        if (isTaskOverdue(current)) {
+          throw new ConflictException(
+            "Termenul taskului este depășit. Raportează obligatoriu motivul blocajului.",
+          );
+        }
+
+        const now = timestampAfter(current.updatedAt);
+        const updated = this.applyTaskTransition(current, transition, now, false);
+        const saved = await this.repository.updateTask(
+          updated,
+          { status: current.status, updatedAt: current.updatedAt },
+          transaction,
+        );
+        const request = await this.repository.findById(current.sourceRequestId, transaction, true);
+        if (!request) throw new TaskStateConflictError();
+        await this.repository.update({ ...request, status: "RESOLVED", updatedAt: now }, transaction);
+        await this.createManagerNotification(saved, request, transition, now, transaction);
+        await this.audit.record({
+          action: "task.resolve",
+          actorId: principal.userId,
+          metadata: { note: transition.note, status: saved.status },
+          resourceId: saved.id,
+          resourceType: "task",
+        }, transaction);
+        await this.outbox.append({
+          aggregateId: saved.id,
+          payload: {
+            assigneeId: saved.assigneeId,
+            resolvedAt: saved.resolvedAt,
+            status: saved.status,
+            taskCode: saved.code,
+            taskUpdatedAt: saved.updatedAt,
+          },
+          type: "task.resolve",
+        }, transaction);
+        return saved;
+      });
+    } catch (error) {
+      if (error instanceof TaskStateConflictError) {
+        throw new ConflictException({
+          error: "task_state_changed",
+          message: "Taskul a fost modificat între timp. Reîncarcă și încearcă din nou.",
+        });
       }
       throw error;
     }
