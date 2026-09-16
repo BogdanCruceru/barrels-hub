@@ -170,6 +170,39 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
     };
   }
 
+  async function addExecutive(locationId: string, displayName: string): Promise<AuthPrincipal> {
+    const principal: AuthPrincipal = {
+      userId: randomUUID(),
+      displayName,
+      roles: ["EXECUTIVE_MANAGER"],
+      locationIds: [locationId],
+    };
+    await database.query(`INSERT INTO users
+      (id, display_name, employee_code, secret_hash, roles, location_ids, active, created_at, updated_at)
+      VALUES ($1::uuid, $2, $1::text, 'test-hash', $3::jsonb, $4::jsonb, true, now(), now())`,
+    [principal.userId, principal.displayName, JSON.stringify(principal.roles), JSON.stringify(principal.locationIds)]);
+    return principal;
+  }
+
+  async function resolvedFixture() {
+    const prepared = await fixture();
+    const assignee: AuthPrincipal = {
+      userId: prepared.task.assigneeId,
+      displayName: prepared.task.assigneeName,
+      locationIds: [prepared.task.locationId],
+      roles: ["TECHNICAL"],
+    };
+    const service = serviceFor();
+    await service.transitionTask(prepared.task.id, { action: "ACKNOWLEDGE" }, assignee);
+    await service.transitionTask(prepared.task.id, { action: "START" }, assignee);
+    const task = await service.transitionTask(
+      prepared.task.id,
+      { action: "RESOLVE", note: "Rezolvare sintetică pentru verificare." },
+      assignee,
+    );
+    return { ...prepared, assignee, task };
+  }
+
   function interceptedRepository(
     intercept: (
       transaction: DatabaseTransaction,
@@ -597,6 +630,145 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
       expect(state.outbox.filter((row) => row.event_type === "task.resolve")).toHaveLength(1);
     });
 
+    it.each([
+      ["CONFIRM_CLOSE", "RESOLVED", "CLOSED", "task.closed"],
+      ["REOPEN", "IN_PROGRESS", "REOPENED", "task.reopened"],
+    ] as const)(
+      "atomically persists %s and makes the resolved signal obsolete for every manager",
+      async (action, taskStatus, requestStatus, eventType) => {
+        const { manager, request, task } = await resolvedFixture();
+        const observingManager = await addExecutive(task.locationId, "Manager observator");
+        expect(await serviceFor().getManagerNotificationSummary(observingManager)).toMatchObject({
+          resolved: 1,
+          unread: 1,
+        });
+
+        const verified = await serviceFor().verifyTaskResolution(
+          task.id,
+          { action, reason: "Decizie managerială sintetică." },
+          manager,
+        );
+
+        expect(verified).toMatchObject({
+          managerDecision: action === "CONFIRM_CLOSE" ? "CLOSED" : "REOPENED",
+          status: taskStatus,
+          verifiedById: manager.userId,
+        });
+        expect(await repository.findById(request.id)).toMatchObject({ status: requestStatus });
+        const state = await snapshot(task);
+        expect(state.audit.filter((row) => row.action === eventType)).toHaveLength(1);
+        expect(state.outbox.filter((row) => row.event_type === eventType)).toHaveLength(1);
+        expect(state.inbox).toHaveLength(1);
+        expect(state.inbox[0]?.payload.readAtByUserId).toHaveProperty(manager.userId);
+        expect(state.inbox[0]?.payload.readAtByUserId).not.toHaveProperty(observingManager.userId);
+        expect(await serviceFor().getManagerNotificationSummary(observingManager)).toMatchObject({
+          resolved: 0,
+          unread: 0,
+        });
+        expect(await serviceFor().listManagerNotifications(observingManager)).toMatchObject([
+          { taskId: task.id, type: "TASK_RESOLVED", read: true },
+        ]);
+
+        const futureManager = await addExecutive(task.locationId, "Manager viitor");
+        expect(await serviceFor().getManagerNotificationSummary(futureManager)).toMatchObject({
+          resolved: 0,
+          unread: 0,
+        });
+        expect(await serviceFor().listManagerNotifications(futureManager)).toMatchObject([
+          { taskId: task.id, type: "TASK_RESOLVED", read: true },
+        ]);
+      },
+    );
+
+    it.each([
+      ["CONFIRM_CLOSE", "task", "UPDATE tasks"],
+      ["CONFIRM_CLOSE", "source request", "UPDATE work_requests"],
+      ["CONFIRM_CLOSE", "notification read-state", "UPDATE manager_notifications"],
+      ["CONFIRM_CLOSE", "audit", "INSERT INTO audit_events"],
+      ["CONFIRM_CLOSE", "outbox", "INSERT INTO outbox_events"],
+      ["REOPEN", "task", "UPDATE tasks"],
+      ["REOPEN", "source request", "UPDATE work_requests"],
+      ["REOPEN", "notification read-state", "UPDATE manager_notifications"],
+      ["REOPEN", "audit", "INSERT INTO audit_events"],
+      ["REOPEN", "outbox", "INSERT INTO outbox_events"],
+    ] as const)("rolls back %s after an injected %s failure", async (action, _stage, statement) => {
+      const { manager, task } = await resolvedFixture();
+      const before = await snapshot(task);
+      const failing = interceptedRepository(async (_transaction, text) => {
+        if (text.includes(statement)) throw new Error(`injected_${statement}`);
+      }, true);
+
+      await expect(
+        serviceFor(failing).verifyTaskResolution(
+          task.id,
+          { action, reason: "Rollback managerial sintetic." },
+          manager,
+        ),
+      ).rejects.toThrow(`injected_${statement}`);
+      expect(await snapshot(task)).toEqual(before);
+    });
+
+    it.each(["CONFIRM_CLOSE", "REOPEN"] as const)(
+      "allows one complete %s retry after an injected rollback",
+      async (action) => {
+        const { manager, task } = await resolvedFixture();
+        const failing = interceptedRepository(async (_transaction, text) => {
+          if (text.includes("INSERT INTO outbox_events")) throw new Error("injected_verify_retry");
+        }, true);
+        await expect(
+          serviceFor(failing).verifyTaskResolution(
+            task.id,
+            { action, reason: "Prima încercare." },
+            manager,
+          ),
+        ).rejects.toThrow("injected_verify_retry");
+
+        await expect(
+          serviceFor().verifyTaskResolution(
+            task.id,
+            { action, reason: "Reîncercare completă." },
+            manager,
+          ),
+        ).resolves.toMatchObject({
+          managerDecision: action === "CONFIRM_CLOSE" ? "CLOSED" : "REOPENED",
+        });
+        const eventType = action === "CONFIRM_CLOSE" ? "task.closed" : "task.reopened";
+        const state = await snapshot(task);
+        expect(state.audit.filter((row) => row.action === eventType)).toHaveLength(1);
+        expect(state.outbox.filter((row) => row.event_type === eventType)).toHaveLength(1);
+      },
+    );
+
+    it("serializes concurrent verification into one coherent winner and one read owner", async () => {
+      const { manager, task } = await resolvedFixture();
+      const competingManager = await addExecutive(task.locationId, "Manager concurent");
+      const outcomes = await Promise.allSettled([
+        serviceFor(new WorkRequestsRepository(database)).verifyTaskResolution(
+          task.id,
+          { action: "CONFIRM_CLOSE", reason: "Închidere concurentă." },
+          manager,
+        ),
+        serviceFor(new WorkRequestsRepository(database)).verifyTaskResolution(
+          task.id,
+          { action: "REOPEN", reason: "Redeschidere concurentă." },
+          competingManager,
+        ),
+      ]);
+      expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+      expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+      const winner = outcomes[0]?.status === "fulfilled" ? manager : competingManager;
+      const loser = winner.userId === manager.userId ? competingManager : manager;
+      const state = await snapshot(task);
+      expect(
+        state.audit.filter((row) => ["task.closed", "task.reopened"].includes(row.action)),
+      ).toHaveLength(1);
+      expect(
+        state.outbox.filter((row) => ["task.closed", "task.reopened"].includes(row.event_type)),
+      ).toHaveLength(1);
+      expect(state.inbox[0]?.payload.readAtByUserId).toHaveProperty(winner.userId);
+      expect(state.inbox[0]?.payload.readAtByUserId).not.toHaveProperty(loser.userId);
+    });
+
     it("rejects stale admin-close when the actual ACKNOWLEDGE service commits first", async () => {
       const { task, manager } = await fixture();
       const closeRepository = new WorkRequestsRepository(database);
@@ -757,7 +929,10 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
           },
         });
         expect(state.inbox).toHaveLength(1);
-        expect(state.inbox[0]).toMatchObject({ notification_type: "TASK_ADMIN_CLOSED" });
+        expect(state.inbox[0]).toMatchObject({
+          notification_type: "TASK_ADMIN_CLOSED",
+          payload: { readAtByUserId: { [manager.userId]: closed.closedAt } },
+        });
         expect(state.outbox).toHaveLength(1);
         expect(state.outbox[0]).toMatchObject({
           event_type: "task.admin_closed",

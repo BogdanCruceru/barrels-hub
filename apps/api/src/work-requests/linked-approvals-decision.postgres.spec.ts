@@ -59,6 +59,7 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
   let db: DatabaseService;
   let repo: WorkRequestsRepository;
   let audit: AuditService;
+  let outbox: OutboxService;
   let linked: LinkedApprovalsService;
   let work: WorkRequestsService;
   let catalog: AdminTaskResponsibleDivisionRepository;
@@ -68,11 +69,12 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     await db.onModuleInit();
     repo = new WorkRequestsRepository(db);
     audit = new AuditService(db);
+    outbox = new OutboxService(db);
     catalog = new AdminTaskResponsibleDivisionRepository(db, repo);
     const eligibility = new AssignmentEligibilityRepository(db);
     const identity = new IdentityService(new ConfigService({ NODE_ENV: "test" }), db);
     linked = new LinkedApprovalsService(repo, catalog, new TaskManagementScopeAuthorization(new AuthorizationService()), audit, eligibility, identity);
-    work = new WorkRequestsService(audit, new AuthorizationService(), new OrganizationService(), new OutboxService(db), repo, identity, undefined, catalog, eligibility);
+    work = new WorkRequestsService(audit, new AuthorizationService(), new OrganizationService(), outbox, repo, identity, undefined, catalog, eligibility);
   }, 60_000);
   afterAll(async () => { if (created) await harness.closeAndDrop(created, [db]); });
   async function fixture() {
@@ -405,6 +407,20 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
       for(const action of ["ACKNOWLEDGE","START","RESOLVE"] as const)await work.transitionTask(id,{action,...(action==="RESOLVE"?{note:"Synthetic"}:{})},f.assignee);
       const before=await snapshot(f);const spy=vi.spyOn(repo,"publishLinkedEvents").mockRejectedValueOnce(new Error("Synthetic delivery failure"));
       await expect(work.verifyTaskResolution(id,{action:"CONFIRM_CLOSE",reason:"Synthetic"},f.executive)).rejects.toThrow("Synthetic delivery failure");
+      spy.mockRestore();expect(await snapshot(f)).toEqual(before);
+    });
+    it("fulfillment completion rolls back when the final task event cannot be persisted",async()=>{
+      const f=await fixture();const a=await create(f,{fulfillmentDivisionId:f.fulfillmentDivisionId});
+      const approved=await decision(f,a.id,fulfillmentInput(f));
+      if (!approved.fulfillmentTask) throw new Error("Synthetic fulfillment task missing");
+      const id=approved.fulfillmentTask.id;
+      for(const action of ["ACKNOWLEDGE","START","RESOLVE"] as const)await work.transitionTask(id,{action,...(action==="RESOLVE"?{note:"Synthetic"}:{})},f.assignee);
+      const before=await snapshot(f);const append=outbox.append.bind(outbox);
+      const spy=vi.spyOn(outbox,"append").mockImplementation(async(event,tx)=>{
+        if(event.type==="task.closed")throw new Error("Synthetic final outbox failure");
+        return append(event,tx);
+      });
+      await expect(work.verifyTaskResolution(id,{action:"CONFIRM_CLOSE",reason:"Synthetic"},f.executive)).rejects.toThrow("Synthetic final outbox failure");
       spy.mockRestore();expect(await snapshot(f)).toEqual(before);
     });
     it("decision, child, audit and personal/assignment events roll back together",async()=>{

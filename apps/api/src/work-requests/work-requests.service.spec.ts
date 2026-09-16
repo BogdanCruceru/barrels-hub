@@ -1089,6 +1089,19 @@ describe("WorkRequestsService", () => {
       const notifications = (await repository.listManagerNotifications())
         .filter((event) => event.type === "TASK_ADMIN_CLOSED");
       expect(notifications).toHaveLength(1);
+      const notification = notifications[0];
+      if (!notification) throw new Error("Notificarea de închidere administrativă lipsește.");
+      await repository.saveManagerNotification({
+        ...notification,
+        // Simulate a historical row created before actor read-state was persisted.
+        readAtByUserId: {},
+      });
+      expect(await service.listManagerNotifications(manager)).toMatchObject([
+        { taskId: task.id, type: "TASK_ADMIN_CLOSED", read: true },
+      ]);
+      expect(
+        await service.listManagerNotifications({ ...executive, userId: crypto.randomUUID() }),
+      ).toMatchObject([{ taskId: task.id, type: "TASK_ADMIN_CLOSED", read: false }]);
       const outboxEvents = (await outbox.list()).filter((event) => event.type === "task.admin_closed");
       expect(outboxEvents).toHaveLength(1);
       expect(outboxEvents[0]?.payload).toMatchObject({
@@ -2988,6 +3001,14 @@ describe("WorkRequestsService", () => {
     expect(closed.managerDecision).toBe("CLOSED");
     expect((await service.get(request.id, executive)).status).toBe("CLOSED");
     expect((await service.getManagerNotificationSummary(executive)).resolved).toBe(0);
+    const laterManager = { ...executive, userId: crypto.randomUUID() };
+    expect(await service.getManagerNotificationSummary(laterManager)).toMatchObject({
+      resolved: 0,
+      unread: 0,
+    });
+    expect(await service.listManagerNotifications(laterManager)).toMatchObject([
+      { taskId: task.id, type: "TASK_RESOLVED", read: true },
+    ]);
   });
 
   it("reopens a rejected resolution for the assignee", async () => {

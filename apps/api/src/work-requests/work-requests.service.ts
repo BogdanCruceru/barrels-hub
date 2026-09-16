@@ -1102,7 +1102,7 @@ export class WorkRequestsService {
       id: randomUUID(),
       locationId: task.locationId,
       message: `Task închis administrativ: ${input.closureReason}`,
-      readAtByUserId: {},
+      readAtByUserId: { [principal.userId]: now },
       requestCode: request.code,
       requestId: request.id,
       taskCode: task.code,
@@ -1156,6 +1156,9 @@ export class WorkRequestsService {
     }
     if (task.status !== "RESOLVED" || task.managerDecision === "CLOSED") {
       throw new ConflictException("Rezolvarea nu mai așteaptă verificarea managerului.");
+    }
+    if (this.repository.persistent) {
+      return this.verifyTaskResolutionAtomically(task, decision, principal, selfVerification);
     }
 
     const request = await this.repository.findById(task.sourceRequestId);
@@ -1415,6 +1418,11 @@ export class WorkRequestsService {
   ): Promise<ManagerNotificationDto> {
     const readAt = notification.readAtByUserId[userId];
     const task = await this.repository.findTaskById(notification.taskId);
+    const administrativeClosePerformedByCurrentUser =
+      notification.type === "TASK_ADMIN_CLOSED" && task?.closedById === userId;
+    const obsoleteResolution =
+      notification.type === "TASK_RESOLVED" &&
+      !(task?.status === "RESOLVED" && !task.managerDecision);
     const resumePlan =
       notification.type === "TASK_RESUMED" && task
         ? this.toTaskResumePlan(task, notification, false)
@@ -1428,7 +1436,7 @@ export class WorkRequestsService {
       id: notification.id,
       locationId: notification.locationId,
       message: notification.message,
-      read: Boolean(readAt),
+      read: Boolean(readAt) || administrativeClosePerformedByCurrentUser || obsoleteResolution,
       readAt,
       requestCode: notification.requestCode,
       requestId: notification.requestId,
@@ -1808,6 +1816,117 @@ export class WorkRequestsService {
     }
   }
 
+  private async verifyTaskResolutionAtomically(
+    expected: TaskDto,
+    decision: TaskVerificationInput,
+    principal: AuthPrincipal,
+    selfVerification: boolean,
+  ): Promise<TaskDto> {
+    try {
+      return await this.repository.withTaskForUpdate(expected.id, async (current, transaction) => {
+        if (
+          !current ||
+          !transaction ||
+          current.status !== "RESOLVED" ||
+          current.managerDecision ||
+          current.updatedAt !== expected.updatedAt
+        ) {
+          throw new TaskVerificationConflictError();
+        }
+        const request = await this.repository.findById(current.sourceRequestId, transaction, true);
+        if (!request) throw new TaskVerificationConflictError();
+        const latestUpdatedAt =
+          Date.parse(request.updatedAt) > Date.parse(current.updatedAt)
+            ? request.updatedAt
+            : current.updatedAt;
+        const now = timestampAfter(latestUpdatedAt);
+        const reopened = decision.action === "REOPEN";
+        const savedTask = await this.repository.updateTaskAfterResolution(
+          reopened
+            ? {
+                ...current,
+                managerDecision: "REOPENED",
+                reopenedAt: now,
+                reopenReason: decision.reason,
+                seenAt: undefined,
+                status: "IN_PROGRESS",
+                updatedAt: now,
+                verifiedAt: undefined,
+                verifiedById: principal.userId,
+              }
+            : {
+                ...current,
+                managerDecision: "CLOSED",
+                updatedAt: now,
+                verificationNote: decision.reason,
+                verifiedAt: now,
+                verifiedById: principal.userId,
+              },
+          transaction,
+        );
+        await this.repository.update(
+          reopened
+            ? {
+                ...request,
+                reopenedAt: now,
+                reopenReason: decision.reason,
+                status: "REOPENED",
+                updatedAt: now,
+                verifiedById: principal.userId,
+              }
+            : {
+                ...request,
+                closedAt: now,
+                status: "CLOSED",
+                updatedAt: now,
+                verifiedById: principal.userId,
+              },
+          transaction,
+        );
+        await this.markTaskResolutionNotificationsRead(
+          current.id,
+          principal.userId,
+          now,
+          transaction,
+        );
+        const eventType = reopened ? "task.reopened" : "task.closed";
+        await this.audit.record({
+          action: eventType,
+          actorId: principal.userId,
+          metadata: {
+            assigneeId: current.assigneeId,
+            reason: decision.reason,
+            result: reopened ? "REOPENED" : "CLOSED",
+            selfVerified: selfVerification,
+            taskId: current.id,
+            verifierId: principal.userId,
+          },
+          resourceId: current.id,
+          resourceType: "task",
+        }, transaction);
+        await this.outbox.append({
+          aggregateId: current.id,
+          payload: {
+            assigneeId: savedTask.assigneeId,
+            reason: decision.reason,
+            reopenedAt: reopened ? savedTask.reopenedAt : undefined,
+            requestId: request.id,
+            taskCode: current.code,
+            taskUpdatedAt: savedTask.updatedAt,
+            verifiedAt: reopened ? undefined : savedTask.verifiedAt,
+          },
+          type: eventType,
+        }, transaction);
+        return savedTask;
+      });
+    } catch (error) {
+      if (error instanceof TaskVerificationConflictError) {
+        throw new ConflictException("Rezolvarea a fost deja verificată de alt manager.");
+      }
+      throw error;
+    }
+  }
+
   private latestManagerNotificationPerTask(
     notifications: ManagerNotificationRecord[],
   ): ManagerNotificationRecord[] {
@@ -1831,12 +1950,14 @@ export class WorkRequestsService {
     taskId: string,
     userId: string,
     readAt: string,
+    transaction?: DatabaseTransaction,
   ): Promise<void> {
-    for (const notification of await this.repository.listManagerNotifications()) {
-      if (notification.taskId === taskId && notification.type === "TASK_RESOLVED") {
-        await this.repository.markManagerNotificationRead(notification.id, userId, readAt);
-      }
-    }
+    await this.repository.markTaskResolutionNotificationsRead(
+      taskId,
+      userId,
+      readAt,
+      transaction,
+    );
   }
 
   private async persistTaskTransition(updated: TaskDto, expected: TaskDto): Promise<TaskDto> {
