@@ -2133,7 +2133,7 @@ export class WorkRequestsRepository {
           id: randomUUID(),
           locationId: current.locationId,
           message: `Task închis administrativ: ${input.closureReason}`,
-          readAtByUserId: {},
+          readAtByUserId: { [input.actorId]: closedAt },
           requestCode: request.code,
           requestId: request.id,
           taskCode: current.code,
@@ -2186,15 +2186,23 @@ export class WorkRequestsRepository {
     }, false);
   }
 
-  async updateTaskAfterResolution(task: TaskDto): Promise<TaskDto> {
-    return this.withTaskForUpdate(task.id, async (_current, transaction) => {
-      if (task.managerDecision === "CLOSED") await this.assertCompletionGate(task.id, transaction);
-      const saved = await this.writeTaskAfterResolution(task, transaction);
+  async updateTaskAfterResolution(
+    task: TaskDto,
+    transaction?: DatabaseTransaction,
+  ): Promise<TaskDto> {
+    const persist = async (currentTransaction: DatabaseTransaction | undefined): Promise<TaskDto> => {
+      if (task.managerDecision === "CLOSED") {
+        await this.assertCompletionGate(task.id, currentTransaction);
+      }
+      const saved = await this.writeTaskAfterResolution(task, currentTransaction);
       if (saved.status === "RESOLVED" && saved.managerDecision === "CLOSED") {
-        await this.fulfillmentCompleted(saved, transaction);
+        await this.fulfillmentCompleted(saved, currentTransaction);
       }
       return saved;
-    }, false);
+    };
+    if (transaction) return persist(transaction);
+    return this.withTaskForUpdate(task.id, (_current, currentTransaction) =>
+      persist(currentTransaction), false);
   }
 
   private async fulfillmentCompleted(task: TaskDto, transaction?: DatabaseTransaction): Promise<void> {
@@ -2357,9 +2365,14 @@ export class WorkRequestsRepository {
       .map((notification) => structuredClone(notification));
   }
 
-  async markManagerNotificationRead(id: string, userId: string, readAt: string): Promise<void> {
+  async markManagerNotificationRead(
+    id: string,
+    userId: string,
+    readAt: string,
+    transaction?: DatabaseTransaction,
+  ): Promise<void> {
     if (this.database?.enabled) {
-      await this.database.query(
+      await (transaction ?? this.database).query(
         `UPDATE manager_notifications
          SET payload = jsonb_set(payload, ARRAY['readAtByUserId', $2], to_jsonb($3::text), true)
          WHERE id = $1`,
@@ -2370,6 +2383,28 @@ export class WorkRequestsRepository {
     const notification = this.managerNotifications.get(id);
     if (!notification) return;
     notification.readAtByUserId[userId] = readAt;
+  }
+
+  async markTaskResolutionNotificationsRead(
+    taskId: string,
+    userId: string,
+    readAt: string,
+    transaction?: DatabaseTransaction,
+  ): Promise<void> {
+    if (this.database?.enabled) {
+      await (transaction ?? this.database).query(
+        `UPDATE manager_notifications
+         SET payload = jsonb_set(payload, ARRAY['readAtByUserId', $2], to_jsonb($3::text), true)
+         WHERE task_id = $1 AND notification_type = 'TASK_RESOLVED'`,
+        [taskId, userId, readAt],
+      );
+      return;
+    }
+    for (const notification of this.managerNotifications.values()) {
+      if (notification.taskId === taskId && notification.type === "TASK_RESOLVED") {
+        notification.readAtByUserId[userId] = readAt;
+      }
+    }
   }
 
   async nextRequestCode(transaction?: DatabaseTransaction): Promise<string> {
