@@ -494,6 +494,107 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
         "task.resolve",
         "task.start",
       ]);
+      expect(state.inbox.map((row) => row.notification_type)).toEqual(["TASK_RESOLVED"]);
+    });
+
+    it.each([
+      ["source request", "UPDATE work_requests"],
+      ["manager notification", "INSERT INTO manager_notifications"],
+      ["audit", "INSERT INTO audit_events"],
+      ["outbox", "INSERT INTO outbox_events"],
+    ])("rolls back RESOLVE after an injected %s failure", async (_stage, statement) => {
+      const { task } = await fixture();
+      const principal: AuthPrincipal = {
+        userId: task.assigneeId,
+        displayName: task.assigneeName,
+        locationIds: [task.locationId],
+        roles: ["TECHNICAL"],
+      };
+      const service = serviceFor();
+      await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, principal);
+      await service.transitionTask(task.id, { action: "START" }, principal);
+      const current = await repository.findTaskById(task.id);
+      if (!current) throw new Error("Taskul de test lipsește după START.");
+      const before = await snapshot(current);
+      const failing = interceptedRepository(async (_transaction, text) => {
+        if (text.includes(statement)) throw new Error(`injected_${statement}`);
+      }, true);
+
+      await expect(
+        serviceFor(failing).transitionTask(
+          task.id,
+          { action: "RESOLVE", note: "Rezolvare atomică sintetică." },
+          principal,
+        ),
+      ).rejects.toThrow(`injected_${statement}`);
+      expect(await snapshot(current)).toEqual(before);
+    });
+
+    it("allows a complete RESOLVE retry after an injected rollback", async () => {
+      const { task } = await fixture();
+      const principal: AuthPrincipal = {
+        userId: task.assigneeId,
+        displayName: task.assigneeName,
+        locationIds: [task.locationId],
+        roles: ["TECHNICAL"],
+      };
+      const service = serviceFor();
+      await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, principal);
+      await service.transitionTask(task.id, { action: "START" }, principal);
+      const failing = interceptedRepository(async (_transaction, text) => {
+        if (text.includes("INSERT INTO outbox_events")) throw new Error("injected_retry");
+      }, true);
+      await expect(
+        serviceFor(failing).transitionTask(
+          task.id,
+          { action: "RESOLVE", note: "Prima încercare." },
+          principal,
+        ),
+      ).rejects.toThrow("injected_retry");
+
+      await expect(
+        serviceFor().transitionTask(
+          task.id,
+          { action: "RESOLVE", note: "Reîncercare completă." },
+          principal,
+        ),
+      ).resolves.toMatchObject({ status: "RESOLVED" });
+      const state = await snapshot(task);
+      expect(state.audit.filter((row) => row.action === "task.resolve")).toHaveLength(1);
+      expect(state.inbox.filter((row) => row.notification_type === "TASK_RESOLVED")).toHaveLength(1);
+      expect(state.outbox.filter((row) => row.event_type === "task.resolve")).toHaveLength(1);
+    });
+
+    it("serializes concurrent RESOLVE attempts into one coherent winner", async () => {
+      const { task } = await fixture();
+      const principal: AuthPrincipal = {
+        userId: task.assigneeId,
+        displayName: task.assigneeName,
+        locationIds: [task.locationId],
+        roles: ["TECHNICAL"],
+      };
+      const service = serviceFor();
+      await service.transitionTask(task.id, { action: "ACKNOWLEDGE" }, principal);
+      await service.transitionTask(task.id, { action: "START" }, principal);
+
+      const outcomes = await Promise.allSettled([
+        serviceFor(new WorkRequestsRepository(database)).transitionTask(
+          task.id,
+          { action: "RESOLVE", note: "Rezolvare concurentă A." },
+          principal,
+        ),
+        serviceFor(new WorkRequestsRepository(database)).transitionTask(
+          task.id,
+          { action: "RESOLVE", note: "Rezolvare concurentă B." },
+          principal,
+        ),
+      ]);
+      expect(outcomes.filter((outcome) => outcome.status === "fulfilled")).toHaveLength(1);
+      expect(outcomes.filter((outcome) => outcome.status === "rejected")).toHaveLength(1);
+      const state = await snapshot(task);
+      expect(state.audit.filter((row) => row.action === "task.resolve")).toHaveLength(1);
+      expect(state.inbox.filter((row) => row.notification_type === "TASK_RESOLVED")).toHaveLength(1);
+      expect(state.outbox.filter((row) => row.event_type === "task.resolve")).toHaveLength(1);
     });
 
     it("rejects stale admin-close when the actual ACKNOWLEDGE service commits first", async () => {

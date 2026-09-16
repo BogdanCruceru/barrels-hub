@@ -473,10 +473,14 @@ export class WorkRequestsRepository {
       : this.canAccessIndependentRequest(principal, request, "personal");
   }
 
-  async findById(id: string): Promise<WorkRequestDto | undefined> {
+  async findById(
+    id: string,
+    transaction?: DatabaseTransaction,
+    forUpdate = false,
+  ): Promise<WorkRequestDto | undefined> {
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<WorkRequestDto>>(
-        `SELECT ${requestReadProjection} FROM work_requests WHERE id = $1`,
+      const result = await (transaction ?? this.database).query<PayloadRow<WorkRequestDto>>(
+        `SELECT ${requestReadProjection} FROM work_requests WHERE id = $1${forUpdate ? " FOR UPDATE" : ""}`,
         [id],
       );
       return result.rows[0]?.payload;
@@ -939,15 +943,26 @@ export class WorkRequestsRepository {
   async updateTask(
     task: TaskDto,
     expected?: Pick<TaskDto, "updatedAt" | "status">,
+    transaction?: DatabaseTransaction,
   ): Promise<TaskDto> {
     if (task.status === "RESOLVED" || task.status === "ADMIN_CLOSED") {
-      return this.withTaskForUpdate(task.id, async (current, transaction) => {
+      const persist = async (
+        current: TaskDto | undefined,
+        currentTransaction: DatabaseTransaction | undefined,
+      ): Promise<TaskDto> => {
         // Metadata-only writes on already-terminal tasks are not completion attempts.
-        if (current?.status !== task.status) await this.assertCompletionGate(task.id, transaction);
-        return this.writeTask(task, expected, transaction);
-      }, false);
+        if (current?.status !== task.status) {
+          await this.assertCompletionGate(task.id, currentTransaction);
+        }
+        return this.writeTask(task, expected, currentTransaction);
+      };
+      if (transaction) {
+        const current = await this.findTaskById(task.id, transaction, true);
+        return persist(current, transaction);
+      }
+      return this.withTaskForUpdate(task.id, persist, false);
     }
-    return this.writeTask(task, expected);
+    return this.writeTask(task, expected, transaction);
   }
 
   private async writeTask(task: TaskDto, expected?: Pick<TaskDto, "updatedAt" | "status">,
@@ -2252,9 +2267,10 @@ export class WorkRequestsRepository {
 
   async saveManagerNotification(
     notification: ManagerNotificationRecord,
+    transaction?: DatabaseTransaction,
   ): Promise<ManagerNotificationRecord> {
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<ManagerNotificationRecord>>(
+      const result = await (transaction ?? this.database).query<PayloadRow<ManagerNotificationRecord>>(
         `INSERT INTO manager_notifications
            (id, task_id, location_id, notification_type, payload, created_at)
          VALUES ($1, $2, $3, $4, $5::jsonb, $6)
