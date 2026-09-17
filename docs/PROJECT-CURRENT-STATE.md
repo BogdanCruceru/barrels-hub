@@ -30,9 +30,15 @@ Completed stabilization includes Task lifecycle and assignment/responsible divis
 
 - Local: PGlite by default; PostgreSQL for disposable technical proof. Memory mode is nonpersistent and not a production substitute.
 - Development/Test: Railway `talented-wisdom`, environment **named `production`**, services `@barrels/api` and `@barrels/web`. This label is **not Client Production**.
-- Client Production: separate, protected `https://hub.foodstation.ro`; DO NOT TOUCH without separate explicit Client Production authorization. Slice 5 does not authorize a release there.
+- Client Production: separate, protected `https://hub.foodstation.ro`; DO NOT TOUCH without separate explicit Client Production authorization. A later, separately authorized Client Owners session-stability validation is recorded below; this documentation commit is not a deployment.
 
 User-supplied verified evidence at the Slice 3 base: API deployment SUCCESS, build/startup PASS, PostgreSQL connected, schema v16 ready. Web SKIPPED for that SHA because no relevant Web runtime source changed. This work does not independently revalidate deployment or live variables. See [environment registry](ENVIRONMENTS.md).
+
+### Client Owners session-stability closeout — 2026-09-17
+
+User-supplied production evidence for `https://hub.foodstation.ro` confirms **CLIENT OWNERS SESSION STABILITY — PASS** after the Web build API base was corrected from a separate public Railway API domain to `/api/v1`, while the instance-specific internal proxy remained in place. Renewable Web/API modes stayed enabled. Following the 15-minute access-token expiry, same-host refresh returned HTTP 200, `/me` succeeded immediately afterward, authenticated Tasks/Inbox/notification requests continued successfully, and later refreshes also returned HTTP 200.
+
+Client schema remained v16; no database migration was required. The detailed configuration names, secret-handling rule and rollback order are recorded in [renewable Web authentication](12-renewable-web-auth-dormant.md#client-owners--incident-și-validare-production-2026-09-17). This is accepted user-supplied production evidence, not a live infrastructure check performed by this documentation edit.
 
 ### Accepted final Railway verification
 
@@ -91,7 +97,7 @@ The isolated gate checkout had no source changes; disposable containers, gate im
 
 - **TECHNICALLY DONE: YES.**
 - **OPERATIONAL SIGN-OFF PENDING: YES.** Real Development/Test DB backup **NOT EXECUTED**; real attachment/object backup **NOT EXECUTED**; Product Owner manual validation **PENDING**.
-- **Client Production (`https://hub.foodstation.ro`): NOT TOUCHED. No release performed.** Development/Test MVP technical completion does **not** authorize a Client Production release.
+- **Client Production (`https://hub.foodstation.ro`):** protected and separately authorized. The 2026-09-17 Client Owners session-stability record above documents a later production validation; this documentation commit performed no deployment. Development/Test technical completion does **not** by itself authorize a Client Production release.
 
 Demonstrated non-blocking **POST-MVP** technical debt: main Web bundle code splitting; Vite future config-loader compatibility warning; PWA `inlineDynamicImports` deprecation. Caddyfile formatting cleanup is not added as a finding because it was not observed in the final local gate. No security or data-correctness defect is deferred under this classification.
 

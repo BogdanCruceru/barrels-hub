@@ -38,6 +38,20 @@ Before rollback: stop uncontrolled writes if required by the incident plan, iden
 
 Do not recommend `git reset --hard`, force push or force-with-lease as routine rollback of shared branches. Do not “fix” migration compatibility by deleting ledger rows, dropping columns, or restoring a dump over live data. A database recovery requires the separate [restore runbook](BACKUP-RESTORE.md), a fresh isolated target and a reviewed cutover plan. Never roll back to weaker authorization without explicitly assessing access exposure.
 
+## Renewable-session rollback and same-origin proxy rule
+
+For customer instances using the same-origin Web proxy architecture, the validated Web build value is normally `VITE_API_URL=/api/v1`. `API_PROXY_UPSTREAM` is runtime Web-proxy configuration and must point to that instance's own internal Railway API service; never copy another customer's internal hostname blindly. `VITE_AUTH_RENEWABLE_SESSIONS_MODE` is build-time and `AUTH_RENEWABLE_SESSIONS_MODE` is API runtime configuration.
+
+If renewable Web behavior must be disabled, use this order:
+
+1. Set Web `VITE_AUTH_RENEWABLE_SESSIONS_MODE=disabled`.
+2. Rebuild/redeploy Web and verify it is healthy and using legacy auth.
+3. Only then set API `AUTH_RENEWABLE_SESSIONS_MODE=disabled`.
+
+Do not disable the API first while Web renewable mode remains enabled. A flags-only rollback does not require database cleanup; do not delete session families or refresh-token rows as part of this rollback. Preserve the instance-specific secrets unless a separate, reviewed rotation or recovery procedure requires invalidating them.
+
+For a rollback of only `VITE_API_URL`, the previous public API URL may be restored temporarily during incident recovery, but it reintroduces the known domain/cookie risk when renewable sessions expect same-origin routing. `/api/v1` remains the validated production configuration.
+
 ## Restored environments and external effects
 
 Keep Web/API traffic, attachment processing, cleanup and Push delivery disabled/disconnected while validating a recovered database. Restored pending outbox rows, subscriptions and sessions can replay effects or resurrect stale access. Do not reuse live object credentials or enable workers until the recovery/security owner approves the target, session invalidation, job handling and object consistency plan.

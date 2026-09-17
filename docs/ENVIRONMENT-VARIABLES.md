@@ -1,6 +1,6 @@
-# Environment-variable inventory (names only)
+# Environment-variable inventory and safe policy records
 
-Derived from tracked code/config at the [base checkpoint](PROJECT-CURRENT-STATE.md). No live Railway/Supabase variable values were read. No tracked `.env.example`/`.env.template` or pre-existing operational scripts were found. Do not open local `.env` files to populate this inventory.
+Derived from tracked code/config at the [base checkpoint](PROJECT-CURRENT-STATE.md). No live Railway/Supabase variable values were read by repository inspection. Dated user-supplied validation records may include non-secret policy values; secret contents are never recorded. No tracked `.env.example`/`.env.template` or pre-existing operational scripts were found. Do not open local `.env` files to populate this inventory.
 
 R = runtime; B = build; T = test/operations process. “Public” means non-secret configuration, not necessarily something to publish. URLs, paths and user allowlists can still be sensitive operational information. All actual secret values belong in protected operator/hosting configuration, never Web builds, Git, command transcripts or chats.
 
@@ -18,11 +18,13 @@ R = runtime; B = build; T = test/operations process. “Public” means non-secr
 | `API_PORT` | API R | Optional | Public | API fallback port |
 | `WEB_ORIGIN` | API R | Required appropriately for deployment | Public | CORS origins; not renewable refresh origin policy |
 | `BLOCKAGE_INITIAL_REVIEW_HOURS` | API R | Optional | Public | Positive elapsed-hour interval for initial blockage reevaluation |
-| `VITE_API_URL` | Web B | Set correctly for hosted legacy client | Public | Legacy API base URL; embedded into bundle |
+| `VITE_API_URL` | Web B | Set correctly for the deployment; normally `/api/v1` with the same-origin customer proxy | Public | Web API base URL; embedded into the bundle |
 | `VITE_AUTH_RENEWABLE_SESSIONS_MODE` | Web B | Optional, dormant default | Public | Explicit enabled/pilot selection; unknown values use legacy |
-| `API_PROXY_UPSTREAM` | Caddy R | Required for configured API proxy | Public/internal target | Same-origin API forwarding, needed by renewable client; not a browser secret |
+| `API_PROXY_UPSTREAM` | Caddy R | Required for configured API proxy | Public/internal target | Same-origin forwarding to that instance's internal API service; not a browser secret |
 
 Sources: [main](../apps/api/src/main.ts), [DatabaseService](../apps/api/src/database/database.service.ts), [JWT config](../apps/api/src/auth/auth.module.ts), [identity](../apps/api/src/auth/identity.service.ts), [Web API](../apps/web/src/api.ts), [Docker Web](../Dockerfile.web), [Caddy](../Caddyfile).
+
+For customer instances using the same-origin Web proxy architecture, `VITE_API_URL` should normally be `/api/v1`, and `API_PROXY_UPSTREAM` should point to that instance's internal Railway API service. Do not copy an internal Railway hostname from Client Owners into another instance; each instance has its own service target. `VITE_API_URL` and `VITE_AUTH_RENEWABLE_SESSIONS_MODE` are browser/build-time values. `API_PROXY_UPSTREAM` is runtime Web-proxy configuration.
 
 ## Renewable sessions — separate activation, not enabled by this slice
 
@@ -44,7 +46,26 @@ All below are API runtime settings. Missing/disabled activation does not require
 | `AUTH_SESSION_HISTORY_RETENTION_DAYS` | Optional | Public | Optional history-cleanup policy input; not proof of a scheduled production cleanup job |
 | `AUTH_SESSION_CLEANUP_BATCH_SIZE` | Optional | Public | Optional cleanup batch input |
 
-See [renewable session behavior](12-renewable-web-auth-dormant.md). API and Web mode must be coordinated; this documentation does not assert live flag values.
+See [renewable session behavior and the Client Owners validation](12-renewable-web-auth-dormant.md). API and Web mode must be coordinated. The repository records names and safe policy values only; actual secret contents are never documented.
+
+### Validated Client Owners policy — 2026-09-17
+
+The following non-secret values were validated for Client Owners at `https://hub.foodstation.ro`:
+
+| Variable | Validated value |
+|---|---|
+| `VITE_API_URL` | `/api/v1` |
+| `VITE_AUTH_RENEWABLE_SESSIONS_MODE` | `enabled` |
+| `AUTH_RENEWABLE_SESSIONS_MODE` | `enabled` |
+| `AUTH_RENEWABLE_ACCESS_TTL_SECONDS` | `900` |
+| `AUTH_REFRESH_IDLE_TTL_SECONDS` | `604800` |
+| `AUTH_REFRESH_ABSOLUTE_TTL_SECONDS` | `2592000` |
+| `AUTH_REFRESH_GRACE_SECONDS` | `30` |
+| `AUTH_SESSION_MAX_ACTIVE_FAMILIES` | `10` |
+| `AUTH_RENEWABLE_ALLOWED_ORIGINS` | `https://hub.foodstation.ro` |
+| `AUTH_REFRESH_HMAC_CURRENT_KEY_VERSION` | `1` |
+
+`AUTH_RENEWABLE_ACCESS_JWT_SECRET` and `AUTH_REFRESH_HMAC_KEYS_JSON` are instance-specific secrets. Their contents belong only in protected environment-secret storage, must never be committed to Git, and must not be copied between customer instances unless a documented key-rotation or recovery procedure explicitly requires it. `API_PROXY_UPSTREAM` is also instance-specific infrastructure configuration and must not be copied blindly; the Client Owners value is recorded in the dated incident record, not as a cross-instance default.
 
 ## Attachments and push
 

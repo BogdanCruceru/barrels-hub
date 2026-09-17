@@ -6,7 +6,7 @@ Never select a target using the word “production” alone. Verify project, ser
 |---|---|---|
 | LOCAL | `C:\Dev\barrels-hub`; Web development server + API; PGlite default, optional local PostgreSQL | Developer/test data only. `compose.yaml` is a persistent local convenience service, **not automatically disposable**. |
 | DEVELOPMENT/TEST | Railway project `talented-wisdom`, environment named **`production`**, `@barrels/api`, `@barrels/web` | This is logically Development/Test, not Client Production. DB and object-store access still require task-specific authorization. |
-| CLIENT PRODUCTION | `https://hub.foodstation.ro`, separate active environment/database | PROTECTED. Explicit Client Production release/maintenance authorization required. Not accessed or runtime-validated by Slice 3. |
+| CLIENT PRODUCTION | `https://hub.foodstation.ro`, separate active environment/database | PROTECTED. Explicit Client Production release/maintenance authorization required. Historical Slice 3 evidence is not live evidence; the dated Client Owners session-stability validation below is a later user-supplied production record. |
 
 Development/Test public addresses previously supplied in the approved project context: Web `https://barrelsweb-production.up.railway.app/`; API `https://barrelsapi-production.up.railway.app/api/v1`. They are health/navigation references, never restore destinations. Slice 3 performs no live HTTP or provider operations.
 
@@ -33,3 +33,9 @@ The test harness additionally requires test-named URLs; role bootstrap requires 
 ## Deployment evidence
 
 At the Slice 3 base: user-confirmed API SUCCESS / PostgreSQL connected / v16 ready; Web SKIPPED for the test-only Slice 2 commit. See [current state](PROJECT-CURRENT-STATE.md). No Railway variables, watch paths, provider backup policies, live renewable-session flags or storage activation were re-read. Unknown live state must stay unknown, not inferred from repository defaults.
+
+## Client Owners session-stability validation — 2026-09-17
+
+User-supplied production evidence for `https://hub.foodstation.ro` records a renewable-session stability PASS after changing the Web build API base to `/api/v1` and redeploying Web. The API and Web renewable modes remained enabled; the existing Client Owners internal proxy target remained instance-specific. After a 15-minute access-token expiry, same-host `POST /api/v1/auth/refresh` returned HTTP 200, followed by successful `GET /api/v1/me`; authenticated Tasks, Inbox, notification summary and subsequent refreshes also succeeded.
+
+Client schema remained v16 and no migration was required. This repository documentation commit records the supplied evidence; it does not itself access or modify Client Production. See the detailed [renewable-session incident and rollback record](12-renewable-web-auth-dormant.md#client-owners--incident-și-validare-production-2026-09-17).
