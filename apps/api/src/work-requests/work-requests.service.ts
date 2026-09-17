@@ -185,7 +185,7 @@ export class WorkRequestsService {
     const input: CreateWorkRequestInput = parsed.data;
     const existing = await this.repository.findByIdempotency(principal.userId, idempotencyKey);
     if (existing) return this.authorizeRequestReplay(existing, input, principal);
-    if (!this.organization.locationExists(input.locationId)) {
+    if (!(await this.organization.locationExists(input.locationId))) {
       throw new BadRequestException("Locația nu există.");
     }
     if (!(await this.repository.canAccessRequestLocation(principal, input.locationId))) {
@@ -347,8 +347,10 @@ export class WorkRequestsService {
 
   async managementLocations(principal: AuthPrincipal): Promise<string[]> {
     const allowed: string[] = [];
+    if (principal.locationIds.length === 0) return allowed;
+    const available = new Set((await this.organization.listLocations()).map((location) => location.id));
     for (const id of principal.locationIds) {
-      if (await this.repository.canAccessRequestLocation(principal, id, true)) allowed.push(id);
+      if (available.has(id) && await this.repository.canAccessRequestLocation(principal, id, true)) allowed.push(id);
     }
     return allowed;
   }
@@ -546,10 +548,13 @@ export class WorkRequestsService {
     locationId: string,
     principal: AuthPrincipal,
   ): Promise<DirectoryUserDto[]> {
-    if (!this.organization.locationExists(locationId)) {
+    if (!(await this.organization.locationExists(locationId))) {
       throw new BadRequestException("Locația nu există.");
     }
     this.authorization.assertCanCreateRequest(principal, locationId);
+    if (!(await this.repository.canAccessRequestLocation(principal, locationId))) {
+      throw new ForbiddenException({ error: "request_forbidden" });
+    }
     return this.identity.listAssignableUsers(locationId);
   }
 

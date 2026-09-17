@@ -10,8 +10,9 @@ export class OrganizationController {
   constructor(private readonly organization: OrganizationService) {}
 
   @Get()
-  list(@CurrentPrincipal() principal: AuthPrincipal): LocationDto[] {
+  async list(@CurrentPrincipal() principal: AuthPrincipal): Promise<LocationDto[]> {
     const allowed = new Set(principal.locationIds);
-    return this.organization.listLocations().filter((location) => allowed.has(location.id));
+    if (allowed.size === 0) return [];
+    return (await this.organization.listLocations()).filter((location) => allowed.has(location.id));
   }
 }

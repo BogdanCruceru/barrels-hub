@@ -186,8 +186,10 @@ export class AdminUsersService {
     const added = locationIds.filter((id) => !previous.has(id));
     if (!context.transaction) {
       // Memory/demo mode has no persisted catalog. Keep its existing pilot catalog.
-      if (added.some((id) => !this.organization.locationExists(id)))
-        throw new BadRequestException("Una dintre locații nu există.");
+      for (const id of added) {
+        if (!(await this.organization.locationExists(id)))
+          throw new BadRequestException("Una dintre locații nu există.");
+      }
       return;
     }
     if (!this.catalog)
