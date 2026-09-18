@@ -264,7 +264,7 @@ This is **PRE-V17 recovery evidence only**, not evidence of a v17 deployment, Sl
 
 ## Current Development/Test recovery checkpoint — 2026-09-17
 
-**VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED.** The current preferred checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, sourced from `feature/task-deadline` at `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. Deployed API `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` and deployed Web `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` are separate service records; the Web SHA is not required to equal branch/API source.
+**VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED.** The current preferred checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`. The Development/Test branch is `feature/task-deadline`; its verified application/recovery source baseline for this checkpoint is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. Deployed API `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` and deployed Web `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` are separate service records. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 
 | Item | Checkpoint evidence |
 |---|---|

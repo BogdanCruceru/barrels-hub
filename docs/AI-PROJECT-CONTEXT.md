@@ -111,7 +111,7 @@ The [managed CLEAN guide](MANAGED-SUPABASE-CLEAN.md) retains the mandatory real-
 
 ## Current Development/Test recovery checkpoint — 2026-09-17
 
-The current approved/live remote source is `feature/task-deadline` at `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. The deployed API SHA is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`; the deployed Web SHA is `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`. These service values are recorded separately: the Web SHA is not required to equal the branch or API SHA.
+The Development/Test branch is `feature/task-deadline`. Its verified application/recovery source baseline for this checkpoint is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. The deployed API SHA is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`; the deployed Web SHA is `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 
 The current preferred Development/Test checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, **VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED**. Tracked source archive, Git bundle and database dump verification passed; the migration ledger through v17, isolated database restore, application-aware verification and `schema_initialization` v17 verification all passed. Checksum coverage and checksum sidecar, ACL security after removal of the unresolved root-only SID, secret scan and preservation of prior backups all passed. Migration 17 is the `schema_initialization` provenance metadata with immutability and PostgreSQL security controls, implemented in `apps/api/src/database/database-initialization.ts`.
 
