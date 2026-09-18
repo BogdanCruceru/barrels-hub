@@ -40,6 +40,14 @@ User-supplied production evidence for `https://hub.foodstation.ro` confirms **CL
 
 Client schema remained v16; no database migration was required. The detailed configuration names, secret-handling rule and rollback order are recorded in [renewable Web authentication](12-renewable-web-auth-dormant.md#client-owners--incident-și-validare-production-2026-09-17). This is accepted user-supplied production evidence, not a live infrastructure check performed by this documentation edit.
 
+### Client Owners persisted Location catalog and recovery checkpoint — 2026-09-17
+
+The Client Owners source is `owners-release` at `22db005dddadb6e1671404295ae065f1dfe13e43`, schema v16. The operational Location catalog uses persisted Locations; the location-catalog production fix was promoted and manually accepted in Production. Authorization remains explicit: `users.location_ids` controls operational Location visibility/access; creating a Location does not grant access automatically; `EXECUTIVE_MANAGER` does not receive global operational Location access automatically; memberships and Management Scopes do not replace `users.location_ids`; and inactive or nonexistent Locations remain rejected for new operational work where required.
+
+The current preferred checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260917-190445`, **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**. Source archive, Git bundle and PostgreSQL recovery archive verification; isolated restore; and application-aware verification all passed. Object Storage is included: attachment-to-Storage mapping passed, required-object and application-owned-orphan counts were both zero, and Storage size/checksum verification passed. Checksum coverage, ACL security and secret scan passed; previous backups remain preserved.
+
+The associated AES-encrypted archive `client-owners-recovery-20260917-190445.7z` passed its local 7-Zip test with **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This records current recovery status only: it neither independently verifies a Drive hash nor claims that Google Drive itself was restore-tested.
+
 ### Accepted final Railway verification
 
 After the local Slice 5 gate, ChatGPT independently verified Railway Development/Test; the final PASS below is accepted evidence supplied for this close-out, not a new infrastructure check performed during this documentation edit.
@@ -88,7 +96,7 @@ The isolated gate checkout had no source changes; disposable containers, gate im
 - Slice 3: COMPLETE. Operational documentation and **synthetic disposable** database restore drill PASS: PostgreSQL 17.11, schema v16 → v16, real pg_dump / pg_restore, all 17 table counts/fingerprints matched, relationships/orphans, sequences, RLS/ACL and audit/outbox PASS; cleanup PASS. **SYNTHETIC RESTORE PROOF != REAL DEVELOPMENT/TEST BACKUP.** See [backup/restore and drill evidence](BACKUP-RESTORE.md).
 - Slice 4: COMPLETE. AppShell badge polling stabilized with per-endpoint and cross-context single-flight, no polling-only serialized request storm, stale success/error isolation, semantic role/location context normalization, transient-error state preservation, recovery, and StrictMode/unmount safety. Focused Escape/focus improvement completed; bottom navigation investigated, with no demonstrated code change required.
 - Slice 5: **COMPLETE — MVP TECHNICAL GATE PASS**. Complete local gate and subsequent independent ChatGPT Railway verification PASS; final technical evidence is recorded above against the historical gated SHA.
-- OPERATIONAL SIGN-OFF PENDING: real Development/Test DB backup **NOT EXECUTED**; real Development/Test object/attachment backup **NOT EXECUTED**; Product Owner manual sign-off **PENDING**. Client Production backup **NOT EXECUTED / DO NOT ACCESS**.
+- OPERATIONAL SIGN-OFF PENDING: real Development/Test DB backup **NOT EXECUTED**; real Development/Test object/attachment backup **NOT EXECUTED**; Product Owner manual sign-off **PENDING**. The later, separately authorized Client Owners recovery checkpoint is recorded above; it does not authorize further Client Production access.
 - Backup frequency, retention, RPO/RTO and object-backup automation remain explicit operational decisions, not completed capabilities.
 
 ## Final technical verdict and classification
@@ -96,7 +104,7 @@ The isolated gate checkout had no source changes; disposable containers, gate im
 **MVP TECHNICAL GATE PASS — DEVELOPMENT/TEST READY AS MVP STABLE CANDIDATE**
 
 - **TECHNICALLY DONE: YES.**
-- **OPERATIONAL SIGN-OFF PENDING: YES.** Real Development/Test DB backup **NOT EXECUTED**; real attachment/object backup **NOT EXECUTED**; Product Owner manual validation **PENDING**.
+- **OPERATIONAL SIGN-OFF PENDING: YES.** Real Development/Test DB backup **NOT EXECUTED**; real attachment/object backup **NOT EXECUTED**; Product Owner manual validation **PENDING**. The separately authorized Client Owners recovery checkpoint above records the current Client recovery status only.
 - **Client Production (`https://hub.foodstation.ro`):** protected and separately authorized. The 2026-09-17 Client Owners session-stability record above documents a later production validation; this documentation commit performed no deployment. Development/Test technical completion does **not** by itself authorize a Client Production release.
 
 Demonstrated non-blocking **POST-MVP** technical debt: main Web bundle code splitting; Vite future config-loader compatibility warning; PWA `inlineDynamicImports` deprecation. Caddyfile formatting cleanup is not added as a finding because it was not observed in the final local gate. No security or data-correctness defect is deferred under this classification.

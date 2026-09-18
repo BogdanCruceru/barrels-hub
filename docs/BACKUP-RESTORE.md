@@ -169,6 +169,19 @@ After the correction, **one complete drill PASS**: PostgreSQL **17.11**, real `D
 | Disposable synthetic DB restore drill | Post-readiness-correction complete drill PASS; historical failed attempt retained above |
 | Real Development/Test DB backup | NOT EXECUTED |
 | Real Development/Test object backup | NOT EXECUTED |
-| Client Production backup | DO NOT ACCESS / NOT EXECUTED |
+| Client Production backup | DO NOT ACCESS / NOT EXECUTED in this 2026-09-06 Slice 3 record; see the later Client Owners checkpoint below |
 
 Do not summarize these results as “backup complete”.
+
+## Client Owners recovery checkpoint — 2026-09-17
+
+The table above is historical Slice 3 evidence. It does not describe the later, separately authorized Client Owners recovery work. The current preferred Client Owners checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260917-190445`, from `owners-release` at source SHA `22db005dddadb6e1671404295ae065f1dfe13e43`, schema v16. Its status is **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**.
+
+- Tracked source archive, Git bundle and PostgreSQL recovery archive: verified.
+- Isolated database restore and application-aware verification: PASS.
+- Object Storage backup: included. Attachment-to-Storage mapping: PASS; missing required objects: 0; application-owned orphans: 0; Storage size/checksum verification: PASS.
+- Checksum coverage, ACL security and secret scan: PASS. Previous backups remain preserved.
+
+The associated local encrypted archive is `client-owners-recovery-20260917-190445.7z`. Its AES-encrypted 7z local test passed with 7-Zip reporting **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified.
+
+This later checkpoint supersedes earlier Client recovery records only for current recovery status. It does not alter the historical Slice 3 evidence above, authorize any further Client Production action, or claim that Google Drive itself was restore-tested.
