@@ -109,6 +109,16 @@ Product Owner supplied independent runtime evidence records API deployment `13ef
 
 The [managed CLEAN guide](MANAGED-SUPABASE-CLEAN.md) retains the mandatory real-project gate: separately authorized new project creation → read-only fingerprint → compare with `supabase-clean-v1` → STOP on mismatch → dedicated application-role provisioning approval → read-only application-role verification → explicit CLEAN initialization authorization. The Report & Track Commercial Supabase project is **NOT YET CREATED / NOT YET INITIALIZED**. This Development/Test acceptance is **NOT REAL SUPABASE CERTIFIED**; Commercial provisioning and hosted acceptance remain separate. No live SQL, environment changes, manual deployment, Owners or Client Production access occurred during this documentation close-out.
 
+## Current Development/Test recovery checkpoint — 2026-09-17
+
+The current approved/live remote source is `feature/task-deadline` at `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. The deployed API SHA is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`; the deployed Web SHA is `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`. These service values are recorded separately: the Web SHA is not required to equal the branch or API SHA.
+
+The current preferred Development/Test checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, **VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED**. Tracked source archive, Git bundle and database dump verification passed; the migration ledger through v17, isolated database restore, application-aware verification and `schema_initialization` v17 verification all passed. Checksum coverage and checksum sidecar, ACL security after removal of the unresolved root-only SID, secret scan and preservation of prior backups all passed. Migration 17 is the `schema_initialization` provenance metadata with immutability and PostgreSQL security controls, implemented in `apps/api/src/database/database-initialization.ts`.
+
+Development/Test contains 17 attachment metadata rows and 17 observed Storage objects. Their binaries were intentionally excluded as disposable test data with Product Owner acceptance. This checkpoint restores the documented source and database scope, but does not restore those 17 attachment binaries and must not be described as full Object Storage recovery.
+
+The associated local encrypted archive is `development-test-recovery-20260917-110700.7z`, using 7zAES; its local 7-Zip test passed with **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not claim independent Drive hash verification, Drive restore testing or binary Storage inclusion.
+
 ## Verified source observation and historical differences
 
 Repository inspection on **2026-09-09**, after fetching origin, verified the Development/Test source `origin/feature/task-deadline` at **`f9d77c13d20234c61d93fb89b4f45bc32ab4c924`**. This is the original documentation source observation, not an evergreen latest SHA or a live deployed SHA. No live infrastructure was inspected during that original documentation task; later verified Development/Test source and deployment evidence is recorded separately in the [instance registry](INSTANCE-REGISTRY.md#developmenttest-slice-6a-close-out). Other instances require separate evidence.
@@ -128,6 +138,16 @@ Historical records remain intact:
 Verify the approved source, branch, SHA, tracking state and working tree before implementation. Verify the logical target, actual deployed service SHAs, schema, configuration and isolation before any separately authorized deployment. Never infer Client Production state from a source branch, historical record or another instance. Important infrastructure-dependent actions require safely verified current evidence; documentation-only work does not require a live connection.
 
 Follow analysis → plan → isolated branch → implementation → focused tests → full relevant tests → review → commit → later controlled deployment. Review automatic deployment triggers before pushing. Keep Client Production promotion separate from Commercial infrastructure work. API startup runs migrations; running it against a live database is not a read-only inspection. Destructive work requires impact inspection, backup and rollback/recovery planning. Never expose secrets.
+
+### Development/Test first
+
+All new features, bug fixes, stabilization work and behavioral changes must be implemented and validated in Development/Test first, even when the issue was discovered in Client Production or another customer instance.
+
+Client Production and customer instances must not be used as experimentation or first-validation environments. Investigation of a production incident may use read-only evidence from that production instance, but the fix itself must be developed and tested in Development/Test first.
+
+After Development/Test acceptance, the exact approved change may be promoted separately to Commercial and/or Client Production only through an explicitly authorized, verified and rollback-capable promotion.
+
+An emergency production hotfix may bypass the normal sequence only when explicitly authorized because waiting for the normal Development/Test cycle creates a greater operational or data-safety risk. The hotfix must still be reproduced, tested and reconciled back into Development/Test immediately afterward.
 
 ## Context maintenance and freshness
 

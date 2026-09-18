@@ -13,8 +13,8 @@ As-built reference inspected on 2026-09-06. Actual repository and verified infra
 | Slice 3 historical checkpoint | `8c7bd327ca9e4148142325e1cc46c2c7af8cb7a8` — completed, reviewed, committed and promoted |
 | Slice 4 historical checkpoint | `08493c4518f819e7cc790a67f67b0aa2f6530c52` — completed, reviewed, committed and promoted |
 | Final technical gate candidate / historical gated SHA | `36119baf2c0777bcdad96d84a027e4ce3046f30c` — complete local gate executed on this exact candidate |
-| Current phase | Slice 5 COMPLETE — MVP TECHNICAL GATE PASS; operational sign-off pending |
-| Application schema | v16, ledger `public.schema_migrations` |
+| Current phase | Historical Slice 5 technical gate complete; current Development/Test recovery checkpoint recorded below |
+| Application schema | v17, ledger `public.schema_migrations` through migration 17 |
 
 The SHAs above are historical checkpoints, not evergreen “latest SHA” claims. Authoritative current repository state comes from Git: `git rev-parse HEAD`, `git rev-parse origin/feature/task-deadline`, `git status --short`, and `git rev-list --left-right --count HEAD...origin/feature/task-deadline`. Verify deployment source SHAs separately. Record each resulting promotion SHA in its release record; this document does not predict its own future commit SHA.
 
@@ -33,6 +33,16 @@ Completed stabilization includes Task lifecycle and assignment/responsible divis
 - Client Production: separate, protected `https://hub.foodstation.ro`; DO NOT TOUCH without separate explicit Client Production authorization. Slice 5 does not authorize a release there.
 
 User-supplied verified evidence at the Slice 3 base: API deployment SUCCESS, build/startup PASS, PostgreSQL connected, schema v16 ready. Web SKIPPED for that SHA because no relevant Web runtime source changed. This work does not independently revalidate deployment or live variables. See [environment registry](ENVIRONMENTS.md).
+
+### Current Development/Test source and recovery checkpoint — 2026-09-17
+
+Current approved/live remote source: `feature/task-deadline` at `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. Deployed API: `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`. Deployed Web: `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`. The Web SHA is a separate deployment value and is not required to equal branch/API source.
+
+The current preferred checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, **VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED**. Tracked source archive, Git bundle, DB dump, v17 migration ledger, isolated DB restore, application-aware verification, `schema_initialization` v17 verification, checksum coverage/sidecar, ACL security and secret scan all passed; prior backups remain preserved. Migration 17 adds `schema_initialization` provenance metadata with immutability and PostgreSQL security controls.
+
+Development/Test contains 17 attachment metadata rows and 17 observed Storage objects. Their binaries were intentionally excluded as disposable test data with Product Owner acceptance. This checkpoint restores the documented source and database scope, but does not restore those 17 attachment binaries and must not be described as full Object Storage recovery.
+
+Local encrypted archive `development-test-recovery-20260917-110700.7z` uses 7zAES and passed its local 7-Zip test with **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified.
 
 ### Accepted final Railway verification
 
@@ -82,7 +92,7 @@ The isolated gate checkout had no source changes; disposable containers, gate im
 - Slice 3: COMPLETE. Operational documentation and **synthetic disposable** database restore drill PASS: PostgreSQL 17.11, schema v16 → v16, real pg_dump / pg_restore, all 17 table counts/fingerprints matched, relationships/orphans, sequences, RLS/ACL and audit/outbox PASS; cleanup PASS. **SYNTHETIC RESTORE PROOF != REAL DEVELOPMENT/TEST BACKUP.** See [backup/restore and drill evidence](BACKUP-RESTORE.md).
 - Slice 4: COMPLETE. AppShell badge polling stabilized with per-endpoint and cross-context single-flight, no polling-only serialized request storm, stale success/error isolation, semantic role/location context normalization, transient-error state preservation, recovery, and StrictMode/unmount safety. Focused Escape/focus improvement completed; bottom navigation investigated, with no demonstrated code change required.
 - Slice 5: **COMPLETE — MVP TECHNICAL GATE PASS**. Complete local gate and subsequent independent ChatGPT Railway verification PASS; final technical evidence is recorded above against the historical gated SHA.
-- OPERATIONAL SIGN-OFF PENDING: real Development/Test DB backup **NOT EXECUTED**; real Development/Test object/attachment backup **NOT EXECUTED**; Product Owner manual sign-off **PENDING**. Client Production backup **NOT EXECUTED / DO NOT ACCESS**.
+- Historical 2026-09-09 technical-gate status: real Development/Test DB backup **NOT EXECUTED**; real Development/Test object/attachment backup **NOT EXECUTED**; Product Owner manual sign-off **PENDING**. The current 2026-09-17 checkpoint above supersedes only the stated Development/Test DB recovery evidence; Client Production backup remains **NOT EXECUTED / DO NOT ACCESS**.
 - Backup frequency, retention, RPO/RTO and object-backup automation remain explicit operational decisions, not completed capabilities.
 
 ## Final technical verdict and classification
@@ -90,7 +100,7 @@ The isolated gate checkout had no source changes; disposable containers, gate im
 **MVP TECHNICAL GATE PASS — DEVELOPMENT/TEST READY AS MVP STABLE CANDIDATE**
 
 - **TECHNICALLY DONE: YES.**
-- **OPERATIONAL SIGN-OFF PENDING: YES.** Real Development/Test DB backup **NOT EXECUTED**; real attachment/object backup **NOT EXECUTED**; Product Owner manual validation **PENDING**.
+- **Historical operational-sign-off status: PENDING.** At the 2026-09-09 technical gate, real Development/Test DB backup and attachment/object backup were not executed and Product Owner manual validation was pending. The current 2026-09-17 checkpoint establishes DB restore-tested evidence only; its intentional Object Storage exclusion remains in force.
 - **Client Production (`https://hub.foodstation.ro`): NOT TOUCHED. No release performed.** Development/Test MVP technical completion does **not** authorize a Client Production release.
 
 Demonstrated non-blocking **POST-MVP** technical debt: main Web bundle code splitting; Vite future config-loader compatibility warning; PWA `inlineDynamicImports` deprecation. Caddyfile formatting cleanup is not added as a finding because it was not observed in the final local gate. No security or data-correctness defect is deferred under this classification.

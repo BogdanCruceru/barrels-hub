@@ -261,3 +261,20 @@ A fresh owned disposable PostgreSQL **17.6** target restored the full archive wi
 Disposable restore resources and temporary files were removed; only the archive and manifest were retained. Directory/archive/manifest ACLs grant Full Control only to the operator, SYSTEM and Administrators. The directory was protected before dumping; the archive then retained those three grants with inheritance disabled. Archive bytes and checksum remained unchanged, and older backups were not modified.
 
 This is **PRE-V17 recovery evidence only**, not evidence of a v17 deployment, Slice 2 Development/Test acceptance or Commercial Clean deployment. No Client Production state was inspected or established. Object Storage backup/recovery remains separate and unchanged; this database archive does not cover object bytes. See the [registry checkpoint](INSTANCE-REGISTRY.md#developmenttest-pre-v17-recovery-evidence) and [rollback boundaries](RELEASE-ROLLBACK.md#slice-2-initialization-and-v17-rollback).
+
+## Current Development/Test recovery checkpoint — 2026-09-17
+
+**VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED.** The current preferred checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, sourced from `feature/task-deadline` at `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. Deployed API `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` and deployed Web `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` are separate service records; the Web SHA is not required to equal branch/API source.
+
+| Item | Checkpoint evidence |
+|---|---|
+| Source / Git | Tracked source archive PASS; Git bundle PASS |
+| Database / migration | Database dump PASS; schema v17; migration ledger through v17; `schema_initialization` provenance metadata with immutability and PostgreSQL security controls verified PASS |
+| Restore / application verification | Isolated database restore PASS; application-aware verification PASS |
+| Integrity / security | Checksum coverage PASS; checksum sidecar PASS; ACL security PASS after removal of the unresolved root-only SID; secret scan PASS |
+| Retention | Earlier Development/Test backups preserved as dated historical evidence |
+| Encrypted off-site archive | `development-test-recovery-20260917-110700.7z`; 7zAES local test PASS, **Everything is Ok** |
+
+Development/Test contains 17 attachment metadata rows and 17 observed Storage objects. Their binaries were intentionally excluded as disposable test data with Product Owner acceptance. This checkpoint restores the documented source and database scope, but does not restore those 17 attachment binaries and must not be described as full Object Storage recovery.
+
+Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not claim independent Drive SHA-256 verification, Drive restore testing, provider backup/PITR certification or binary Storage recovery.
