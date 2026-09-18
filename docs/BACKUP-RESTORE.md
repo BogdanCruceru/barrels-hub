@@ -175,7 +175,7 @@ Do not summarize these results as “backup complete”.
 
 ## Client Owners recovery checkpoint — 2026-09-17
 
-The table above is historical Slice 3 evidence. It does not describe the later, separately authorized Client Owners recovery work. The current preferred Client Owners checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260917-190445`, from `owners-release` at source SHA `22db005dddadb6e1671404295ae065f1dfe13e43`, schema v16. Its status is **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**.
+The table above is historical Slice 3 evidence. It does not describe the later, separately authorized Client Owners recovery work. The current preferred Client Owners checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260917-190445`. The Owners branch is `owners-release`; its verified application/recovery source baseline for this checkpoint is `22db005dddadb6e1671404295ae065f1dfe13e43`, schema v16. Later docs-only commits may advance branch HEAD without changing this baseline or deployed application code. Its status is **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**.
 
 - Tracked source archive, Git bundle and PostgreSQL recovery archive: verified.
 - Isolated database restore and application-aware verification: PASS.
