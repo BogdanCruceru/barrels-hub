@@ -39,11 +39,17 @@ Administration → Organization → Locations shows only active Locations, with 
 
 Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospect self-service accounts, unattended trials and unrestricted public prospect access are not approved; they require a separate Product Owner decision and authentication/security review. This rule does not redesign authentication or claim implemented access controls.
 
-## Commercial recovery checkpoint — 2026-09-16
+## Current Commercial recovery checkpoint — 2026-09-17
 
-The current Report & Track Commercial production source is `commercial/simple-supabase` at `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Notification Reliability stabilization is promoted and manually accepted in Production. The preferred recovery checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260916-192903`, with status **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**. The [backup record](BACKUP-RESTORE.md#report--track-commercial-checkpoint--2026-09-16) records the exact-SHA source archive, 384 tracked entries, verified Git bundle, PostgreSQL custom dump, v16 schema, empty Storage result, isolated restore PASS, zero aggregate differences, application-aware verification PASS and 18-artifact checksum PASS.
+The current live remote source is `commercial/simple-supabase` at `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. Its deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; its deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. These service-specific deployment SHAs are recorded separately from the current branch source and are not required to equal it.
 
-This checkpoint did not modify Production data or schema, contains no secret values and does not claim a cloud/off-site copy. No migration was part of Notification Reliability stabilization. Schema remains v16. The 2026-09-12 checkpoint remains preserved as the historical fallback and is **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**.
+The current preferred Report & Track Commercial recovery checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`, **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**. Source archive, Git bundle and PostgreSQL dump verification; isolated restore; application-aware verification; and zero unexplained aggregate differences all passed. Storage was empty, so no binary Object Storage backup was required for this checkpoint. Checksum and checksum-sidecar verification, ACL/security evidence and preservation of earlier Commercial checkpoints all passed.
+
+The associated local encrypted archive is `report-track-commercial-recovery-20260917-104436.7z`, using 7zAES; its local 7-Zip test passed with **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not claim independent Drive hash verification, Drive restore testing, or provider backup/PITR certification.
+
+### Historical Commercial recovery checkpoint — 2026-09-16
+
+At that date, `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260916-192903` at `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` was the preferred **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED** record. Its source archive, Git bundle, v16 PostgreSQL dump, empty Storage result, isolated restore, zero aggregate differences, application-aware verification and 18-artifact checksum evidence remain preserved as historical/fallback evidence. The 2026-09-12 checkpoint remains the earlier historical, not-restore-tested fallback.
 
 **Production visual acceptance after `254b286`: PASS**, reported by the Product Owner for the [Organization and Inbox controls](REPORT-TRACK-COMMERCIAL-CLEAN.md#commercial-checkpoint-and-visual-acceptance--2026-09-12). Earlier dated candidate/Slice source-only and acceptance-pending records remain historical; this later evidence supersedes them only for the checks explicitly recorded.
 

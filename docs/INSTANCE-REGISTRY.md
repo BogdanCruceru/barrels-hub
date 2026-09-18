@@ -6,22 +6,28 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 
 ## Existing and planned instances
 
-**Simple commercial source candidate, 2026-09-11:** `commercial/simple-supabase` starts from the accepted Slice 1 v16 source and retains independent product updates. This is local source work, not promotion or runtime evidence. The dated deployment records below remain historical and were not reverified. No Client Production or Commercial infrastructure state was inspected or changed. See the [candidate architecture](AI-PROJECT-CONTEXT.md#simple-commercial-candidate).
+**Simple commercial source candidate, 2026-09-11:** `commercial/simple-supabase` starts from the accepted Slice 1 v16 source and retains independent product updates. This is historical source context. The current Commercial recovery/deployment evidence is recorded below; no provider resource identifier, credential or unverified infrastructure value is inferred by this registry update. See the [candidate architecture](AI-PROJECT-CONTEXT.md#simple-commercial-candidate).
 
 | Field | Development/Test | Existing Client Production | Report & Track Commercial | Future customer Production |
 |---|---|---|---|---|
-| Instance | Development/Test | Existing client | Commercial Clean, planned | Template only; no customer/resource asserted |
+| Instance | Development/Test | Existing client | Report & Track Commercial, current hosted recovery evidence | Template only; no customer/resource asserted |
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
 | Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` implemented locally; hosted selection/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
-| Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
-| Git SHA — deployed Web / API | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | v16; exactly one v16 ledger row | UNVERIFIED | UNVERIFIED | UNVERIFIED |
-| Deployment verification date | 2026-09-09, checks completed at 14:37 UTC | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | REPORT & TRACK COMMERCIAL; detailed provider identity UNVERIFIED | CUSTOMER PRODUCTION, planned |
+| Git SHA — deployed Web / API | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | `f8095d5ad816008c62d2e51b3de2b483452a12df` / `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v16; exactly one v16 ledger row | UNVERIFIED | v16; recorded in the 2026-09-17 recovery evidence | UNVERIFIED |
+| Deployment verification date | 2026-09-09, checks completed at 14:37 UTC | UNVERIFIED | Source/recovery evidence dated 2026-09-17; provider metadata not independently reverified | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Slice 1 Development/Test PASS; see dated evidence below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | No provisioned resource or working clean bootstrap is claimed | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 1 Development/Test PASS; see dated evidence below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | Current source `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`; checkpoint `report-track-commercial-20260917-104436` is restore-tested. Separate database, Storage, secrets and domain boundaries remain required; provider details stay UNVERIFIED where not recorded. | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
+
+## Report & Track Commercial — current recovery and deployment evidence
+
+The current live remote source is `commercial/simple-supabase` at `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`; this is distinct from deployed Web `f8095d5ad816008c62d2e51b3de2b483452a12df` and deployed API `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Schema is v16. The current preferred checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`, **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**: source archive, Git bundle, PostgreSQL dump, isolated restore, application-aware verification, zero unexplained aggregate differences, checksum/sidecar and ACL/security evidence all passed. Storage was empty, so no binary Object Storage backup was required.
+
+The associated 7zAES archive `report-track-commercial-recovery-20260917-104436.7z` passed its local 7-Zip test with **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. The 2026-09-16 and 2026-09-12 checkpoints remain dated historical evidence. This record does not certify provider backup/PITR, invent missing provider details or weaken the permanent Development/Test-first rule.
 
 ## Development/Test Slice 1 close-out
 

@@ -1,6 +1,6 @@
 # Report & Track Commercial Clean
 
-**Status as of 2026-09-16: preferred Commercial recovery checkpoint verified locally and restore-tested; scoped production visual acceptance PASS.** The 2026-09-12 checkpoint remains preserved as a historical, not-restore-tested fallback. Installation steps still require separate target authorization and verification for each new instance. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
+**Status as of 2026-09-17: current preferred Commercial recovery checkpoint verified locally and restore-tested; scoped production visual acceptance remains recorded as dated evidence.** The 2026-09-16 and 2026-09-12 checkpoints remain preserved as historical evidence. Installation steps still require separate target authorization and verification for each new instance. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
 
 ## Current architecture decision
 
@@ -23,9 +23,17 @@ The Product Owner confirms an AES-256 encrypted 7z copy was created and tested s
 
 This acceptance covers the listed UI changes. For the 2026-09-12 checkpoint, the database restore test remained pending; that limitation was addressed by the separate 2026-09-16 restore-tested checkpoint below. Testing the encrypted 7z archive did not satisfy the database restore test.
 
-## Commercial recovery checkpoint — 2026-09-16
+## Current Commercial recovery checkpoint — 2026-09-17
 
-The preferred Report & Track Commercial recovery checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260916-192903` at production SHA `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` on `commercial/simple-supabase`. It is **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**.
+The current live remote source is `commercial/simple-supabase` at `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. The deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; the deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. These service deployment SHAs are distinct from the current branch source.
+
+The current preferred checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`, **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**. Source archive, Git bundle and PostgreSQL dump verification; isolated restore; application-aware verification; and zero unexplained aggregate differences passed. Storage was empty, so no binary Object Storage backup was required. Checksum coverage and checksum sidecar, ACL/security evidence and retention of earlier Commercial checkpoints all passed.
+
+The local encrypted archive `report-track-commercial-recovery-20260917-104436.7z` uses 7zAES and passed its local 7-Zip test with **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not assert independent Drive hash verification, Drive restore testing or provider backup/PITR certification.
+
+## Historical Commercial recovery checkpoint — 2026-09-16
+
+At that date, the preferred Report & Track Commercial recovery checkpoint was `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260916-192903` at `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` on `commercial/simple-supabase`. It is **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED** and remains historical/fallback evidence.
 
 - Tracked source archive: PASS, exact SHA, 384 tracked entries.
 - Git bundle and bundle verification: PASS.
@@ -36,7 +44,7 @@ The preferred Report & Track Commercial recovery checkpoint is `C:\Backups\Barre
 - Checksums: 18 permanent artifacts, SHA-256 file and sidecar PASS.
 - Security/cleanup: no secrets stored, no Production writes, no Client Production access and disposable resources removed.
 
-The previous fallback checkpoint remains preserved at `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260912-151425` and remains **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**. The new checkpoint is a protected local recovery copy; these records do not claim a cloud/off-site copy.
+The previous fallback checkpoint remains preserved at `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260912-151425` and remains **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**. This historical record is a protected local recovery copy; its dated facts do not claim a cloud/off-site copy.
 
 ## Purpose and initial baseline
 

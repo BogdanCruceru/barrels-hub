@@ -252,9 +252,9 @@ During backup creation the working tree remained clean, with no commit, push, de
 
 Remaining non-blocking recovery work: perform a real restore test in a new isolated environment before claiming this backup is fully restore-tested, and periodically create fresh recovery checkpoints as the application evolves. This dated checkpoint does not establish an automatic backup schedule or replace future database/object verification.
 
-## Report & Track Commercial checkpoint — 2026-09-16
+## Historical Report & Track Commercial checkpoint — 2026-09-16
 
-**VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED.** This later checkpoint supersedes the 2026-09-12 checkpoint as the preferred Commercial recovery checkpoint. The 2026-09-12 checkpoint remains preserved as a historical, not-restore-tested fallback.
+**VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED.** At that date, this checkpoint superseded the 2026-09-12 checkpoint as the preferred Commercial recovery checkpoint. Both records remain preserved as historical evidence; the 2026-09-17 checkpoint below is now current.
 
 | Item | Checkpoint evidence |
 |---|---|
@@ -274,3 +274,19 @@ Remaining non-blocking recovery work: perform a real restore test in a new isola
 | Recovery metadata | `RECOVERY-MANIFEST.json`, `RESTORE-NOTES.md` and verification evidence retained outside Git |
 
 The checkpoint contains no secret values and does not claim a cloud/off-site copy. The previous checkpoint remains at `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260912-151425` and remains **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**.
+
+## Current Report & Track Commercial checkpoint — 2026-09-17
+
+**VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED.** The current preferred checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`. Its current live remote source is `commercial/simple-supabase` at `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. The deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; the deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. These deployment values are distinct evidence and do not imply that branch HEAD must equal either service SHA.
+
+| Item | Checkpoint evidence |
+|---|---|
+| Source / Git | Source archive and Git bundle: PASS |
+| Database | PostgreSQL dump verified; schema v16 |
+| Restore / application verification | Isolated restore PASS; application-aware verification PASS; zero unexplained aggregate differences |
+| Storage | Empty; no binary Object Storage backup required for this checkpoint |
+| Integrity / security | Checksum and checksum-sidecar verification PASS; ACL/security evidence PASS |
+| Retention | Earlier 2026-09-16 and 2026-09-12 Commercial checkpoints preserved as historical evidence |
+| Encrypted off-site archive | `report-track-commercial-recovery-20260917-104436.7z`; 7zAES local test PASS, **Everything is Ok** |
+
+Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not claim independent Drive hash verification, Drive restore testing or provider backup/PITR certification. No password or other secret value is recorded here.
