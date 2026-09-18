@@ -41,7 +41,7 @@ Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospec
 
 ## Current Commercial recovery checkpoint — 2026-09-17
 
-The current live remote source is `commercial/simple-supabase` at `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. Its deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; its deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. These service-specific deployment SHAs are recorded separately from the current branch source and are not required to equal it.
+The Commercial branch is `commercial/simple-supabase`. Its verified application/recovery source baseline for this checkpoint is `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. Its deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; its deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 
 The current preferred Report & Track Commercial recovery checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`, **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**. Source archive, Git bundle and PostgreSQL dump verification; isolated restore; application-aware verification; and zero unexplained aggregate differences all passed. Storage was empty, so no binary Object Storage backup was required for this checkpoint. Checksum and checksum-sidecar verification, ACL/security evidence and preservation of earlier Commercial checkpoints all passed.
 

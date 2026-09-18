@@ -277,7 +277,7 @@ The checkpoint contains no secret values and does not claim a cloud/off-site cop
 
 ## Current Report & Track Commercial checkpoint — 2026-09-17
 
-**VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED.** The current preferred checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`. Its current live remote source is `commercial/simple-supabase` at `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. The deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; the deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. These deployment values are distinct evidence and do not imply that branch HEAD must equal either service SHA.
+**VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED.** The current preferred checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`. The Commercial branch is `commercial/simple-supabase`; its verified application/recovery source baseline for this checkpoint is `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. The deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; the deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 
 | Item | Checkpoint evidence |
 |---|---|
