@@ -881,6 +881,12 @@ textarea:focus {
 .assignment-panel label {
   max-width: 520px;
 }
+.assignment-deadline-picker {
+  width: min(100%, 360px);
+}
+.assignment-deadline-picker .ant-picker-input > input {
+  min-width: 0;
+}
 .proposal-summary {
   display: grid;
   gap: 5px;

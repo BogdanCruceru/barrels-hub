@@ -184,6 +184,22 @@ pnpm --filter @barrels/api test --maxWorkers=2
 
 ## Web and type/build gate
 
+### TaskDeadlinePicker browser-only cancellation coverage
+
+The compact Ant Design `TaskDeadlinePicker` retains automated jsdom coverage for five-minute increments, explicit confirmation, exact payload parts, parent-value synchronization, non-grid existing minutes and clear/reset semantics. The normal jsdom suite does **not** claim automated Escape-cancellation coverage: the current synthetic jsdom keyboard interaction does not trigger rc-picker's `onOpenChange(false)`, so it cannot reliably verify the unconfirmed-close lifecycle. Production code is not changed to accommodate that test-environment limitation.
+
+The Product Owner manually verified the real component in isolated local Chrome on **2026-09-21** using the temporary preview at `http://127.0.0.1:5174/task-deadline-picker-preview.html`. The exact scenario was:
+
+1. Start the dedicated preview from `C:\Dev\barrels-hub-antd-poc\apps\web` with `pnpm.cmd exec vite --config .\vite.task-deadline-preview.config.ts`.
+2. Verify the initial synthetic deadline `03.09.2030 17:00`.
+3. Select `04.09.2030 18:25` and confirm with OK.
+4. Verify the confirmation count is exactly `1`.
+5. Reopen the picker, select temporary `17:35` without confirmation and press Escape.
+6. Verify the popup closes, the visible value returns to `04.09.2030 18:25`, the committed parent fields remain `04.09.2030`, `18`, `25`, and reopening starts from `18:25`.
+7. Clear the picker and verify empty date/hour with minute `00`.
+
+The Product Owner reported **PASS** for every step above. This is browser-manual evidence, not automated Vitest evidence. It must be repeated in the isolated preview until an approved real-browser test capability exists. Do not label the jsdom test as Escape coverage or add a mock/workaround; automate this scenario later only if suitable browser testing capability is introduced.
+
 ### Report and Track Slice 4 clean-start gate
 
 **2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS:** Product Owner verification records Web SUCCESS at `ebccb796ec3f26186ed15fb620f5fb404cd9f0df`, API SKIPPED and unchanged LEGACY schema v17. Hosted desktop regression passed: normal Executive Home, **Locațiile tale: 4**, no inappropriate setup card, usable navigation and no obvious layout regression. Real-device mobile visual/interaction acceptance passed on the tested physical phone. Exact 320/360/390 widths were not separately certified and no exhaustive device matrix was performed; the Product Owner accepted this limitation for Slice 4 closure alongside responsive code/test coverage. CLEAN-specific empty-state acceptance remains automated production-component evidence, not manual execution on a modified LEGACY target. See the [acceptance scope](SLICE-4-CLEAN-START-UX.md#hosted-acceptance-and-limits) and [instance record](INSTANCE-REGISTRY.md#developmenttest-slice-4-close-out). Accepted automated evidence below was not rerun for documentation-only close-out; R1/R2/R3/P2 remain PASS.
