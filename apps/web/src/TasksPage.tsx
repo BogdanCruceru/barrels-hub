@@ -38,6 +38,7 @@ import {
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
+import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { TaskFilters } from "./TaskFilters";
 import { filterAndSortTasks, isTaskOverdue, parseTaskFilters, serializeTaskFilters, taskFilterOptions, type TaskFilters as TaskFilterState } from "./task-filters";
 
@@ -56,12 +57,6 @@ const taskCardStatusClasses: Partial<Record<TaskStatus, string>> = {
   IN_PROGRESS: "task-card-in-progress",
   RESOLVED: "task-card-resolved",
 };
-
-const deadlineHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
-const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
-  String(index * 5).padStart(2, "0"),
-);
-const reviewMinutes = Array.from({ length: 60 }, (_, minute) => String(minute).padStart(2, "0"));
 
 function localDateInputValue(date: Date): string {
   const year = date.getFullYear();
@@ -465,42 +460,20 @@ function TaskActions({
               <div className="deadline-grid">
                 <label>
                   Data noului termen
-                  <input
-                    min={localDateInputValue(new Date())}
-                    onChange={(event) => setResumeDueDate(event.target.value)}
-                    required
-                    type="date"
-                    value={resumeDueDate}
+                  <TaskDeadlinePicker
+                    disabled={pending}
+                    onClear={() => {
+                      setResumeDueDate("");
+                      setResumeDueHour("");
+                      setResumeDueMinute("00");
+                    }}
+                    onConfirm={({ date, hour, minute }) => {
+                      setResumeDueDate(date);
+                      setResumeDueHour(hour);
+                      setResumeDueMinute(minute);
+                    }}
+                    value={{ date: resumeDueDate, hour: resumeDueHour, minute: resumeDueMinute }}
                   />
-                </label>
-                <label>
-                  Ora
-                  <select
-                    onChange={(event) => setResumeDueHour(event.target.value)}
-                    required
-                    value={resumeDueHour}
-                  >
-                    <option value="">--</option>
-                    {deadlineHours.map((hour) => (
-                      <option key={hour} value={hour}>
-                        {hour}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Minute
-                  <select
-                    onChange={(event) => setResumeDueMinute(event.target.value)}
-                    value={resumeDueMinute}
-                  >
-                    <option value="">--</option>
-                    {deadlineMinutes.map((minute) => (
-                      <option key={minute} value={minute}>
-                        {minute}
-                      </option>
-                    ))}
-                  </select>
                 </label>
               </div>
               {resumeDueDate && resumeDueHour && resumeDueMinute && !resumeDueAt ? (
@@ -638,10 +611,6 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const selectedIsEligible = assignees.some((user) => user.userId === assigneeId);
   const controlsDisabled = pending || !ready || assignees.length === 0;
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
-  const minuteOptions =
-    dueMinute && !deadlineMinutes.includes(dueMinute)
-      ? [...deadlineMinutes, dueMinute].sort((left, right) => Number(left) - Number(right))
-      : deadlineMinutes;
   async function submit(): Promise<void> {
     if (pendingRef.current || !selectedIsEligible || !dueAt) return;
     pendingRef.current = true;
@@ -712,35 +681,20 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       </label>
       <label>
         Data termenului
-        <input
+        <TaskDeadlinePicker
           disabled={controlsDisabled}
-          min={localDateInputValue(new Date())}
-          onChange={(event) => setDueDate(event.target.value)}
-          type="date"
-          value={dueDate}
+          onClear={() => {
+            setDueDate("");
+            setDueHour("");
+            setDueMinute("00");
+          }}
+          onConfirm={({ date, hour, minute }) => {
+            setDueDate(date);
+            setDueHour(hour);
+            setDueMinute(minute);
+          }}
+          value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
         />
-      </label>
-      <label>
-        Ora
-        <select disabled={controlsDisabled} onChange={(event) => setDueHour(event.target.value)} value={dueHour}>
-          <option value="">Selectează ora</option>
-          {deadlineHours.map((hour) => (
-            <option key={hour} value={hour}>
-              {hour}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Minute
-        <select disabled={controlsDisabled} onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
-          <option value="">Selectează minutele</option>
-          {minuteOptions.map((minute) => (
-            <option key={minute} value={minute}>
-              {minute}
-            </option>
-          ))}
-        </select>
       </label>
       <button
         className="secondary compact"
@@ -856,10 +810,6 @@ function ResumePlanActions({
     candidateDueAt && Date.parse(candidateDueAt) > Date.now() ? candidateDueAt : undefined;
   const dirty =
     assigneeId !== snapshot.assigneeId || !sameInstant(candidateDueAt, snapshot.dueAt);
-  const exactMinute = String(new Date(snapshot.dueAt).getMinutes()).padStart(2, "0");
-  const minuteOptions = deadlineMinutes.includes(exactMinute)
-    ? deadlineMinutes
-    : [...deadlineMinutes, exactMinute].sort((left, right) => Number(left) - Number(right));
   const currentAssigneeMissing = !assignees.some((assignee) => assignee.id === snapshot.assigneeId);
 
   async function submit(): Promise<void> {
@@ -917,32 +867,20 @@ function ResumePlanActions({
       </label>
       <label>
         Data termenului
-        <input
-          min={localDateInputValue(new Date())}
-          onChange={(event) => setDueDate(event.target.value)}
-          type="date"
-          value={dueDate}
+        <TaskDeadlinePicker
+          disabled={pending}
+          onClear={() => {
+            setDueDate("");
+            setDueHour("");
+            setDueMinute("");
+          }}
+          onConfirm={({ date, hour, minute }) => {
+            setDueDate(date);
+            setDueHour(hour);
+            setDueMinute(minute);
+          }}
+          value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
         />
-      </label>
-      <label>
-        Ora
-        <select onChange={(event) => setDueHour(event.target.value)} value={dueHour}>
-          {deadlineHours.map((hour) => (
-            <option key={hour} value={hour}>
-              {hour}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label>
-        Minute
-        <select onChange={(event) => setDueMinute(event.target.value)} value={dueMinute}>
-          {minuteOptions.map((minute) => (
-            <option key={minute} value={minute}>
-              {minute}
-            </option>
-          ))}
-        </select>
       </label>
       {!validDueAt ? (
         <p className="error">Termenul trebuie să fie în viitor înainte de confirmare.</p>
@@ -1117,21 +1055,21 @@ function KeepBlockedActions({
           <div className="deadline-grid">
             <label>
               Data reverificării
-              <input min={localDateInputValue(new Date())} onChange={(event) => setReviewDate(event.target.value)} required type="date" value={reviewDate} />
-            </label>
-            <label>
-              Ora
-              <select onChange={(event) => setReviewHour(event.target.value)} required value={reviewHour}>
-                <option value="">--</option>
-                {deadlineHours.map((hour) => <option key={hour} value={hour}>{hour}</option>)}
-              </select>
-            </label>
-            <label>
-              Minute
-              <select onChange={(event) => setReviewMinute(event.target.value)} value={reviewMinute}>
-                <option value="">--</option>
-                {reviewMinutes.map((minute) => <option key={minute} value={minute}>{minute}</option>)}
-              </select>
+              <TaskDeadlinePicker
+                minuteStep={1}
+                disabled={pending}
+                onClear={() => {
+                  setReviewDate("");
+                  setReviewHour("");
+                  setReviewMinute("00");
+                }}
+                onConfirm={({ date, hour, minute }) => {
+                  setReviewDate(date);
+                  setReviewHour(hour);
+                  setReviewMinute(minute);
+                }}
+                value={{ date: reviewDate, hour: reviewHour, minute: reviewMinute }}
+              />
             </label>
           </div>
           <label>

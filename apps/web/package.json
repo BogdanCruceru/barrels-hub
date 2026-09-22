@@ -11,6 +11,8 @@
   },
   "dependencies": {
     "@barrels/contracts": "workspace:*",
+    "antd": "6.5.0",
+    "dayjs": "1.11.23",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "react-router-dom": "7.18.2"

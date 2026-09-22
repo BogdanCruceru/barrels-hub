@@ -22,6 +22,7 @@ import {
   InitialRequestPhotoUploader,
 } from "./attachments/InitialRequestPhotoUploader";
 import { useAuth } from "./auth";
+import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 
 interface LocationOption {
   id: string;
@@ -80,18 +81,6 @@ function createdRequestPath(request: WorkRequestDto, focus = false): string {
   if (focus) params.set("requestId", request.id);
   return `/requests?${params}`;
 }
-
-function localDateInputValue(date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
-const deadlineHours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0"));
-const deadlineMinutes = Array.from({ length: 12 }, (_, index) =>
-  String(index * 5).padStart(2, "0"),
-);
 
 function toDueAtIso(
   dateValue: string,
@@ -184,7 +173,6 @@ export function CreateRequestPage(): React.JSX.Element {
   const dueAt = isDirectProblemAssignment
     ? toDueAtIso(dueDate, dueHour, dueMinute)
     : undefined;
-  const today = localDateInputValue();
   const locationsMessage = locationLoadMessage(
     locationsLoading,
     locationsError,
@@ -539,42 +527,20 @@ export function CreateRequestPage(): React.JSX.Element {
                 </label>
                 <label>
                   Data termenului
-                  <input
-                    min={today}
-                    onChange={(event) => setDueDate(event.target.value)}
-                    required
-                    type="date"
-                    value={dueDate}
+                  <TaskDeadlinePicker
+                    disabled={pending}
+                    onClear={() => {
+                      setDueDate("");
+                      setDueHour("");
+                      setDueMinute("00");
+                    }}
+                    onConfirm={({ date, hour, minute }) => {
+                      setDueDate(date);
+                      setDueHour(hour);
+                      setDueMinute(minute);
+                    }}
+                    value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
                   />
-                </label>
-                <label>
-                  Ora
-                  <select
-                    onChange={(event) => setDueHour(event.target.value)}
-                    required
-                    value={dueHour}
-                  >
-                    <option value="">Selectează ora</option>
-                    {deadlineHours.map((hour) => (
-                      <option key={hour} value={hour}>
-                        {hour}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Minute
-                  <select
-                    onChange={(event) => setDueMinute(event.target.value)}
-                    value={dueMinute}
-                  >
-                    <option value="">Selectează minutele</option>
-                    {deadlineMinutes.map((minute) => (
-                      <option key={minute} value={minute}>
-                        {minute}
-                      </option>
-                    ))}
-                  </select>
                 </label>
               </>
             ) : (

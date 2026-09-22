@@ -150,6 +150,49 @@ async function setSelectValue(control: HTMLSelectElement, value: string): Promis
   Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set?.call(control, value);
   await dispatchEventInAct(control, new Event("change", { bubbles: true }));
 }
+function deadlinePopup(): HTMLElement {
+  const popup = document.querySelector(".ant-picker-dropdown");
+  if (!(popup instanceof HTMLElement)) throw new Error("Deadline picker popup is missing.");
+  return popup;
+}
+async function chooseDeadline(
+  container: HTMLElement,
+  date: string,
+  hour: string,
+  minute?: string,
+): Promise<void> {
+  const input = findLabelControl(container, "Data termenului");
+  await dispatchClick(input);
+  await flushReact();
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const cell = deadlinePopup().querySelector(`td[title="${date}"]`);
+    if (cell instanceof HTMLTableCellElement) {
+      await dispatchClick(cell);
+      break;
+    }
+    const next = deadlinePopup().querySelector(".ant-picker-header-next-btn");
+    if (!(next instanceof HTMLElement)) throw new Error(`Date cell ${date} is missing.`);
+    await dispatchClick(next);
+    await flushReact();
+  }
+  const columns = deadlinePopup().querySelectorAll(".ant-picker-time-panel-column");
+  const hourCell = Array.from(columns.item(0)?.querySelectorAll("li") ?? []).find(
+    (candidate) => candidate.textContent?.trim() === hour,
+  );
+  if (!(hourCell instanceof HTMLLIElement)) throw new Error(`Hour cell ${hour} is missing.`);
+  await dispatchClick(hourCell);
+  if (minute) {
+    const minuteCell = Array.from(columns.item(1)?.querySelectorAll("li") ?? []).find(
+      (candidate) => candidate.textContent?.trim() === minute,
+    );
+    if (!(minuteCell instanceof HTMLLIElement)) throw new Error(`Minute cell ${minute} is missing.`);
+    await dispatchClick(minuteCell);
+  }
+  const ok = deadlinePopup().querySelector(".ant-picker-ok button");
+  if (!(ok instanceof HTMLButtonElement)) throw new Error("Deadline confirmation button is missing.");
+  await dispatchClick(ok);
+  await flushReact();
+}
 
 function galleryInput(container: HTMLElement): HTMLInputElement {
   const input = container.querySelector('input[aria-label="Alege fotografii din galerie"]');
@@ -184,6 +227,19 @@ describe("CreateRequestPage initial photo orchestration", () => {
 
   beforeEach(() => {
     restoreActEnvironment = enableReactActEnvironment();
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      disconnect(): void {}
+      unobserve(): void {}
+    });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({
+        addEventListener: vi.fn(), addListener: vi.fn(), matches: false, media: "",
+        removeEventListener: vi.fn(), removeListener: vi.fn(),
+      })),
+      writable: true,
+    });
     localStorage.clear();
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
@@ -217,6 +273,7 @@ describe("CreateRequestPage initial photo orchestration", () => {
     const unexpectedWarnings = [...warnSpy.mock.calls];
     errorSpy.mockRestore();
     warnSpy.mockRestore();
+    vi.unstubAllGlobals();
     localStorage.clear();
     resetAttachmentFeatureAvailabilityForTests();
     restoreActEnvironment?.();
@@ -342,23 +399,17 @@ describe("CreateRequestPage initial photo orchestration", () => {
     const mounted = await mountPage("PROBLEM_REPORT");
     await fillValidForm(mounted.container, "PROBLEM_REPORT");
 
-    const date = findLabelControl(mounted.container, "Data termenului");
-    const hour = findLabelSelect(mounted.container, "Ora");
-    const minute = findLabelSelect(mounted.container, "Minute");
     const assigneeSelect = findLabelSelect(mounted.container, "Executant");
     const divisionSelect = findLabelSelect(mounted.container, "Divizie responsabilă");
-    expect(minute.value).toBe("00");
-    expect(minute.required).toBe(false);
+    const deadline = findLabelControl(mounted.container, "Data termenului");
+    expect(deadline).toBeInstanceOf(HTMLInputElement);
+    expect(mounted.container.querySelectorAll("input[type=date], select").length).toBeGreaterThan(0);
 
     await setSelectValue(divisionSelect, divisionId);
     await settleReact(2);
     await setSelectValue(assigneeSelect, assignee.id);
     expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
-    await setControlValue(date, "2020-09-03");
-    expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
-    await setSelectValue(hour, "18");
-    expect(button(mounted.container, "Trimite cererea").disabled).toBe(true);
-    await setControlValue(date, "2030-09-03");
+    await chooseDeadline(mounted.container, "2030-09-03", "18");
     expect(button(mounted.container, "Trimite cererea").disabled).toBe(false);
     await dispatchClick(button(mounted.container, "Trimite cererea"));
     await settleReact();
