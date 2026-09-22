@@ -24,7 +24,13 @@ const parentUpdatedDeadline: TaskDeadlineParts = {
   minute: "10",
 };
 
-function Harness({ initial = initialDeadline }: { initial?: TaskDeadlineParts }): React.JSX.Element {
+function Harness({
+  initial = initialDeadline,
+  minuteStep = 5,
+}: {
+  initial?: TaskDeadlineParts;
+  minuteStep?: 1 | 5;
+}): React.JSX.Element {
   const [value, setValue] = useState(initial);
   const [confirmed, setConfirmed] = useState("");
   const [confirmCount, setConfirmCount] = useState(0);
@@ -33,6 +39,7 @@ function Harness({ initial = initialDeadline }: { initial?: TaskDeadlineParts })
     "div",
     null,
     createElement(TaskDeadlinePicker, {
+      minuteStep,
       onClear: () => {
         setValue(emptyDeadline);
         setConfirmed("");
@@ -90,6 +97,13 @@ function timeCell(column: HTMLElement, value: string): HTMLLIElement {
   return cell;
 }
 
+function timeLabels(): string[] {
+  return Array.from(
+    popup().querySelectorAll(".assignment-deadline-time-label"),
+    (label) => label.textContent?.trim() ?? "",
+  );
+}
+
 describe("TaskDeadlinePicker", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -131,6 +145,7 @@ describe("TaskDeadlinePicker", () => {
     await dispatchClick(input);
     await flushReact();
 
+    expect(timeLabels()).toEqual(["Oră", "Min."]);
     const minuteValues = Array.from(timeColumn(1).querySelectorAll("li"), (cell) =>
       cell.textContent?.trim(),
     );
@@ -156,6 +171,24 @@ describe("TaskDeadlinePicker", () => {
     );
     expect(mounted.container.querySelector('[data-testid="confirm-count"]')?.textContent).toBe("1");
     expect(input.value).toBe("04.09.2030 18:25");
+  });
+
+  it("keeps all minute values available for the review scheduler mode", async () => {
+    const mounted = await mountReact(createElement(Harness, { minuteStep: 1 }));
+    mountedRoots.push(mounted);
+    const input = mounted.container.querySelector("input");
+    if (!(input instanceof HTMLInputElement)) throw new Error("Deadline input is missing.");
+
+    await dispatchClick(input);
+    await flushReact();
+
+    expect(timeLabels()).toEqual(["Oră", "Min."]);
+    const minuteValues = Array.from(timeColumn(1).querySelectorAll("li"), (cell) =>
+      cell.textContent?.trim(),
+    );
+    expect(minuteValues).toHaveLength(60);
+    expect(minuteValues[0]).toBe("00");
+    expect(minuteValues[59]).toBe("59");
   });
 
   it("starts a new deadline at minute 00", async () => {

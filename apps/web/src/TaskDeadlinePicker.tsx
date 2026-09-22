@@ -1,6 +1,6 @@
 import dayjs, { type Dayjs } from "dayjs";
 import { DatePicker } from "antd";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 export interface TaskDeadlineParts {
   date: string;
@@ -18,6 +18,18 @@ interface TaskDeadlinePickerProps {
 
 const deadlineDisplayFormat = "DD.MM.YYYY HH:mm";
 type PickerValue = Dayjs | Dayjs[] | null | undefined;
+
+function renderDeadlinePanel(panel: ReactNode): ReactNode {
+  return (
+    <div className="assignment-deadline-panel">
+      <div className="assignment-deadline-time-labels" aria-label="Etichete timp">
+        <span className="assignment-deadline-time-label">Oră</span>
+        <span className="assignment-deadline-time-label">Min.</span>
+      </div>
+      {panel}
+    </div>
+  );
+}
 
 function toDayjs(value: TaskDeadlineParts): Dayjs | null {
   if (!value.date || !value.hour || !value.minute) return null;
@@ -98,6 +110,7 @@ export function TaskDeadlinePicker({
       onOpenChange={handleOpenChange}
       onOk={handleConfirm}
       open={open}
+      panelRender={renderDeadlinePanel}
       placeholder={deadlineDisplayFormat}
       showTime={{
         defaultValue: dayjs().startOf("day"),

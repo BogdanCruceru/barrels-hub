@@ -887,6 +887,24 @@ textarea:focus {
 .assignment-deadline-picker .ant-picker-input > input {
   min-width: 0;
 }
+.assignment-deadline-panel {
+  --assignment-deadline-time-column-width: 56px;
+}
+.assignment-deadline-time-labels {
+  display: flex;
+  justify-content: flex-end;
+  min-height: 24px;
+  padding-inline-end: 8px;
+  color: var(--ant-color-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 24px;
+  pointer-events: none;
+}
+.assignment-deadline-time-label {
+  flex: 0 0 var(--assignment-deadline-time-column-width);
+  text-align: center;
+}
 .proposal-summary {
   display: grid;
   gap: 5px;
