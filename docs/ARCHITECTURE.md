@@ -1,5 +1,9 @@
 # As-built architecture — schema v17; Development/Test LEGACY
 
+## Web component standard — 2026-09-22
+
+Ant Design `6.5.0` is the preferred library for new Web controls, forms and reusable interface elements. Reuse existing shared components before creating new ones; this is not a prescription to convert stable existing UI or add another UI library. `TaskDeadlinePicker` is the shared standard for compatible editable date-time inputs, using `dayjs` `1.11.23`. Standard flows use `minuteStep=5`; exact-minute flows such as blocked-task review scheduling explicitly use `minuteStep=1`. Existing brand profiles, validation, authorization, payloads, browser-local-to-UTC conversion, OK/cancel and clear/reset behavior remain application contracts. Real-browser desktop/mobile acceptance remains required for popup geometry and focus-sensitive behavior.
+
 Scope: the implemented Slice 2 foundation includes the [Slice 1 operational Location catalog](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog); Slice 3 adds first-Administrator bootstrap. Application `5862d7dec85d6e678f9ba37aaf450f7e9f935636` is **IMPLEMENTED / DEVELOPMENT/TEST PASS**, with ordinary API startup, unchanged LEGACY v17 state and no bootstrap independently verified by the Product Owner on 2026-09-10; see the [dated Slice 3 close-out](INSTANCE-REGISTRY.md#developmenttest-slice-3-close-out). The [Slice 2 acceptance](INSTANCE-REGISTRY.md#developmenttest-slice-2-close-out), first [runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback), original design/test details and [compatibility investigation](SLICE-2-V17-COMPATIBILITY.md) remain historical evidence. Earlier [technical gate evidence](PROJECT-CURRENT-STATE.md) remains dated. This documentation records supplied runtime evidence; it is not a new live audit or proof of Commercial Clean/Client Production deployment.
 
 ```text

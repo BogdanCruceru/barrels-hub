@@ -69,3 +69,7 @@ Managed initialization failure rolls back app objects/defaults, receipt and ledg
 ## Restored environments and external effects
 
 Keep Web/API traffic, attachment processing, cleanup and Push delivery disabled/disconnected while validating a recovered database. Restored pending outbox rows, subscriptions and sessions can replay effects or resurrect stale access. Do not reuse live object credentials or enable workers until the recovery/security owner approves the target, session invalidation, job handling and object consistency plan.
+
+## Ant Design release close-out — 2026-09-22
+
+The accepted Development/Test Web/API release is `f1b5e01b7ae65628f23e2679a041120809e9b73b` / `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` at schema v17. Client Production and Report & Track Commercial were accepted separately at the SHAs recorded in [INSTANCE-REGISTRY.md](INSTANCE-REGISTRY.md). These are service-specific deployed identities, not the SHA of a future documentation commit. Any later rollback remains a reviewed history-preserving forward revert; a code rollback is not a database or Storage rollback.

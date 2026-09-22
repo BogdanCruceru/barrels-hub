@@ -16,3 +16,9 @@ Read [docs/AI-PROJECT-CONTEXT.md](docs/AI-PROJECT-CONTEXT.md) first as the maste
 - Do not perform destructive database work without impact inspection, a verified backup, a reviewed rollback/recovery plan and target-specific authorization. A code rollback is not a database rollback.
 - Use isolated branches, focused tests, relevant regression checks and review before promotion. A feature reaches a customer only through explicitly authorized promotion/deployment to that instance; check automatic deployment triggers before pushing.
 - Never expose secrets in source, documentation, logs, tool output or conversation. Keep credentials and backups outside the repository; do not copy live data into commercial/demo instances.
+
+## Web UI standard — 2026-09-22
+
+- Ant Design `6.5.0` is the preferred Web UI library for new controls, forms and reusable interface elements. Reuse existing shared components and preserve the established brand presentation; do not convert the whole UI or add another UI library without explicit approval.
+- `TaskDeadlinePicker` is the shared standard for compatible editable date-time controls. It uses `dayjs` `1.11.23` aligned with Ant Design. Preserve browser-local date/time semantics, existing validation, authorization, payloads and clear/confirm/cancel behavior.
+- Standard date-time selection uses `minuteStep=5`; flows that require exact all-minute precision, including blocked-task review scheduling, explicitly use `minuteStep=1`. Preserve existing non-grid minute values without rounding.

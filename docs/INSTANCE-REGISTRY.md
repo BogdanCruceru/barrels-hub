@@ -233,3 +233,13 @@ The candidate remains `supabase-clean-v1` and **NOT REAL SUPABASE CERTIFIED**. T
 Populate only from target-specific authorized verification. Record Web/API SHAs separately because services may deploy or skip independently. Use the actual verification time, not a commit/document date. Keep dated release evidence when superseding an entry; do not rewrite historical records as if freshly checked.
 
 Keep this registry free of secret values, passwords, connection strings, API keys, authentication material, signed URLs and storage credentials. Record only non-secret identifiers and safe evidence references; secrets belong in the protected per-instance configuration system. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md), [release/rollback](RELEASE-ROLLBACK.md) and [backup/restore](BACKUP-RESTORE.md).
+
+## Accepted Ant Design releases and recovery records — 2026-09-22
+
+| Instance | Branch | Web / API SHA | Schema | Current checkpoint |
+|---|---|---|---|---|
+| Development/Test | `feature/task-deadline` | `f1b5e01b7ae65628f23e2679a041120809e9b73b` / `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` | v17 | `C:\Backups\BarrelHub\Development-Test\devtest-20260922-102535` |
+| Client Production | `owners-release` | `b0e5f459d38f75876b7c064dbac04846d27c1d82` / `b0e5f459d38f75876b7c064dbac04846d27c1d82` | v16 | `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236` |
+| Report & Track Commercial | `commercial/simple-supabase` | `ba567824a6209d6a3791e93757717e3c44c7d514` / `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` | v16 | `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405` |
+
+These are dated accepted release records; future documentation commits must not be substituted for the deployed service SHAs. The detailed recovery scope, archive names and verified local/Drive SHA-256 values are in [BACKUP-RESTORE.md](BACKUP-RESTORE.md). The wrong-target Development/Test directory `C:\Backups\BarrelHub\Development-Test\devtest-20260922-101405` is preserved and excluded.

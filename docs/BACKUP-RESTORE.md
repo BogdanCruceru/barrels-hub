@@ -278,3 +278,17 @@ This is **PRE-V17 recovery evidence only**, not evidence of a v17 deployment, Sl
 Development/Test contains 17 attachment metadata rows and 17 observed Storage objects. Their binaries were intentionally excluded as disposable test data with Product Owner acceptance. This checkpoint restores the documented source and database scope, but does not restore those 17 attachment binaries and must not be described as full Object Storage recovery.
 
 Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not claim independent Drive SHA-256 verification, Drive restore testing, provider backup/PITR certification or binary Storage recovery.
+
+## Current three-instance recovery archive record — 2026-09-22
+
+The following records are the accepted current checkpoints. They are outside Git and remain protected recovery material.
+
+| Instance | Local checkpoint | Source/release identity | Database / schema | Object Storage scope | Encrypted archive | Local = Drive SHA-256 |
+|---|---|---|---|---|---|---|
+| Client Production | `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236` | `owners-release`, Web/API `b0e5f459d38f75876b7c064dbac04846d27c1d82` | PostgreSQL custom dump; v16; isolated restore PASS | 1 attachment row, 1 required object, 1 retained unreferenced placeholder; consistency PASS | `client-owners-recovery-20260922-082236.7z`; Product Owner-reported 7-Zip **Everything is Ok** | `3C32A151EE69C88E0398ABAAF8E14F932105D65BBE8CC11A870029131F24F014` |
+| Report & Track Commercial | `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405` | `commercial/simple-supabase`, Web `ba567824a6209d6a3791e93757717e3c44c7d514`, API `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` | PostgreSQL custom dump; v16; isolated restore PASS | **Explicit NO-STORAGE scope:** attachments disabled, 0 attachment rows; provider-side objects not independently enumerable | `report-track-commercial-recovery-20260922-101405.7z`; Product Owner-reported 7-Zip **Everything is Ok** | `9D77ABE0502B7BE0DE3561ADF9C6533E37B74FC35C48F1AEF2E6AE1F996401FB` |
+| Development/Test | `C:\Backups\BarrelHub\Development-Test\devtest-20260922-102535` | `feature/task-deadline`, Web `f1b5e01b7ae65628f23e2679a041120809e9b73b`, API `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` | PostgreSQL custom dump; v17; isolated restore PASS | 17 attachment rows and 17 required objects; consistency PASS | `development-test-recovery-20260922-102535.7z`; Product Owner-reported 7-Zip **Everything is Ok** | `3681EA1567E958F0FBEAE88230EC43C27864D3E7778B62BE884C80E9D9DF84C4` |
+
+The archive copies were found in `G:\My Drive\Barrels Hub\Barrels Hub Backups\Last recovery`; the hashes above were read and matched against the local encrypted archives during this documentation close-out. This is not an independent server-side Drive restore test. The local checkpoint directories, manifests and checksum files remain the source recovery evidence.
+
+The directory `C:\Backups\BarrelHub\Development-Test\devtest-20260922-101405` is the wrong Railway target. It is preserved unchanged and excluded from the Development/Test checkpoint and all three current archives.

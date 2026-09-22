@@ -181,3 +181,21 @@ When any of these documents changes materially and the change is committed or pr
 | Existing implementation and permissions | [Architecture](ARCHITECTURE.md), [permissions](PERMISSIONS.md) |
 | Configuration names and operational checks | [Environment variables](ENVIRONMENT-VARIABLES.md), [troubleshooting](TROUBLESHOOTING.md) |
 | Release, recovery and validation | [Release/rollback](RELEASE-ROLLBACK.md), [backup/restore](BACKUP-RESTORE.md), [test gate](MVP-TEST-GATE.md) |
+
+## Ant Design Web standard and three-instance close-out — 2026-09-22
+
+Ant Design `6.5.0` is the preferred Web UI library for new controls and reusable interface elements. The shared `TaskDeadlinePicker` is the standard for compatible editable date-time fields. The documented implementation uses `dayjs` `1.11.23`, preserves each existing brand profile, browser-local-to-UTC conversion, validation, authorization, payloads, explicit OK/cancel behavior and clear/reset semantics, and does not prescribe a whole-UI conversion or a new UI library. Standard flows use `minuteStep=5`; blocked-task review scheduling uses `minuteStep=1` to preserve all-minute precision. Existing non-grid minutes are preserved exactly.
+
+The accepted releases below are separate service/deployment records; a documentation commit must not be confused with a deployed Web or API SHA:
+
+| Logical instance | Branch | Accepted Web SHA | Accepted API SHA | Schema | Acceptance |
+|---|---|---|---|---|---|
+| Development/Test | `feature/task-deadline` | `f1b5e01b7ae65628f23e2679a041120809e9b73b` | `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` | v17 | Product Owner accepted desktop/phone picker behavior |
+| Client Production | `owners-release` | `b0e5f459d38f75876b7c064dbac04846d27c1d82` | `b0e5f459d38f75876b7c064dbac04846d27c1d82` | v16 | Product Owner accepted Client UI |
+| Report & Track Commercial | `commercial/simple-supabase` | `ba567824a6209d6a3791e93757717e3c44c7d514` | `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` | v16 | Product Owner accepted Commercial UI |
+
+The three current recovery checkpoints and archive/hash evidence are recorded in [BACKUP-RESTORE.md](BACKUP-RESTORE.md). The wrong-target `C:\Backups\BarrelHub\Development-Test\devtest-20260922-101405` remains preserved but is explicitly excluded from the Development/Test recovery set. Archive SHA-256 values are recorded only where the local archive and its Drive copy were read and compared; no password, secret, customer data or independent Drive restore claim is recorded.
+
+### Browser acceptance remains operational coverage
+
+Automated tests cover the picker state and business behavior. Real-browser acceptance remains required for popup geometry, focus, Escape cancellation and desktop/mobile layout. Repeat it using the isolated local preview procedure documented in the relevant dated release notes; do not treat jsdom Escape limitations as a product behavior change.
