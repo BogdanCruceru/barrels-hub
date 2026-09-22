@@ -185,3 +185,17 @@ The table above is historical Slice 3 evidence. It does not describe the later, 
 The associated local encrypted archive is `client-owners-recovery-20260917-190445.7z`. Its AES-encrypted 7z local test passed with 7-Zip reporting **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified.
 
 This later checkpoint supersedes earlier Client recovery records only for current recovery status. It does not alter the historical Slice 3 evidence above, authorize any further Client Production action, or claim that Google Drive itself was restore-tested.
+
+## Current Client Production checkpoint — 2026-09-22
+
+**VERIFIED LOCAL RECOVERY CHECKPOINT — ACCEPTED RELEASE / RESTORE-TESTED.** The current checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236`, for branch `owners-release` and accepted Web/API SHA `b0e5f459d38f75876b7c064dbac04846d27c1d82`, schema v16.
+
+| Item | Evidence |
+|---|---|
+| Database | PostgreSQL custom dump; isolated network-disabled restore PASS; v16 |
+| Object Storage | 1 attachment row; 1 required object; consistency PASS; 1 retained unreferenced placeholder object remains explicitly preserved |
+| Checksums | Checksum manifest present; archive and manifest evidence retained outside Git |
+| Encrypted archive | `client-owners-recovery-20260922-082236.7z`; Product Owner-reported 7-Zip **Everything is Ok** |
+| Drive copy | Same filename in `G:\My Drive\Barrels Hub\Barrels Hub Backups\Last recovery`; local/Drive SHA-256 `3C32A151EE69C88E0398ABAAF8E14F932105D65BBE8CC11A870029131F24F014` |
+
+The hash was read from both copies during this documentation close-out. It does not claim independent server-side Drive restore testing. No password, secret, customer record or connection value is recorded. Older checkpoints remain preserved.

@@ -132,3 +132,9 @@ Demonstrated non-blocking **POST-MVP** technical debt: main Web bundle code spli
 [Architecture](ARCHITECTURE.md) · [Permissions](PERMISSIONS.md) · [Environments](ENVIRONMENTS.md) · [Variable inventory](ENVIRONMENT-VARIABLES.md) · [Release/rollback](RELEASE-ROLLBACK.md) · [Backup/restore](BACKUP-RESTORE.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Test gate](MVP-TEST-GATE.md).
 
 Numbered 01–10 documents are preserved historical plans/decisions, not current operational authority. [Push details](11-generic-web-push.md) and [renewable auth](12-renewable-web-auth-dormant.md) are subsystem references; deployment activation must still be verified separately.
+
+## Client Ant Design close-out — 2026-09-22
+
+Ant Design `6.5.0` with `dayjs` `1.11.23` is the preferred Web standard for new controls. The shared `TaskDeadlinePicker` is the standard for compatible editable date-time fields; standard flows use `minuteStep=5`, while exact-minute flows such as blocked-task review scheduling explicitly use `minuteStep=1`. Existing non-grid minutes, browser-local-to-UTC conversion, validation, payloads, confirmation/cancellation, clear/reset behavior, Client branding and PWA behavior remain preserved. Real-browser desktop/mobile acceptance remains required for popup geometry and focus-sensitive behavior.
+
+Client Production accepted release: branch `owners-release`, Web/API SHA `b0e5f459d38f75876b7c064dbac04846d27c1d82`, schema v16. The current recovery checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236`; detailed database, Storage and archive evidence is in [BACKUP-RESTORE.md](BACKUP-RESTORE.md). This record is separate from Development/Test and Commercial.

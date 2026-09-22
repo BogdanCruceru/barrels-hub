@@ -55,3 +55,7 @@ For a rollback of only `VITE_API_URL`, the previous public API URL may be restor
 ## Restored environments and external effects
 
 Keep Web/API traffic, attachment processing, cleanup and Push delivery disabled/disconnected while validating a recovered database. Restored pending outbox rows, subscriptions and sessions can replay effects or resurrect stale access. Do not reuse live object credentials or enable workers until the recovery/security owner approves the target, session invalidation, job handling and object consistency plan.
+
+## Client Ant Design release close-out — 2026-09-22
+
+The accepted Client Production Web/API release is `b0e5f459d38f75876b7c064dbac04846d27c1d82` at schema v16. Client owners-release may redeploy Web and API for a branch push, including documentation-only changes; do not publish documentation without separate authorization. Any later rollback must be target-specific and history-preserving, and a code rollback is not a database or Storage rollback.
