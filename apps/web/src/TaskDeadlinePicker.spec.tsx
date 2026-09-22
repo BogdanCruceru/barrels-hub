@@ -158,6 +158,29 @@ describe("TaskDeadlinePicker", () => {
     expect(input.value).toBe("04.09.2030 18:25");
   });
 
+  it("starts a new deadline at minute 00", async () => {
+    const mounted = await mountReact(createElement(Harness, { initial: emptyDeadline }));
+    mountedRoots.push(mounted);
+    const input = mounted.container.querySelector("input");
+    if (!(input instanceof HTMLInputElement)) throw new Error("Deadline input is missing.");
+
+    await dispatchClick(input);
+    await flushReact();
+    const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000);
+    const title = `${tomorrow.getFullYear()}-${String(tomorrow.getMonth() + 1).padStart(2, "0")}-${String(tomorrow.getDate()).padStart(2, "0")}`;
+    const dateCell = popup().querySelector(`td[title="${title}"]`);
+    if (!(dateCell instanceof HTMLTableCellElement)) throw new Error("Tomorrow date cell is missing.");
+    await dispatchClick(dateCell);
+    const ok = popup().querySelector(".ant-picker-ok button");
+    if (!(ok instanceof HTMLButtonElement)) throw new Error("DatePicker confirmation button is missing.");
+    await dispatchClick(ok);
+    await flushReact();
+
+    expect(mounted.container.querySelector('[data-testid="deadline"]')?.textContent).toContain(
+      '"minute":"00"',
+    );
+  });
+
   it("keeps an unconfirmed change out of the committed parent state", async () => {
     const mounted = await mountReact(createElement(Harness));
     mountedRoots.push(mounted);

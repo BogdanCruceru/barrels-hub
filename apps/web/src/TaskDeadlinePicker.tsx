@@ -10,6 +10,7 @@ export interface TaskDeadlineParts {
 
 interface TaskDeadlinePickerProps {
   disabled?: boolean;
+  minuteStep?: 1 | 5;
   onClear(): void;
   onConfirm(value: TaskDeadlineParts): void;
   value: TaskDeadlineParts;
@@ -34,6 +35,7 @@ function toParts(value: Dayjs): TaskDeadlineParts {
 
 export function TaskDeadlinePicker({
   disabled = false,
+  minuteStep = 5,
   onClear,
   onConfirm,
   value,
@@ -98,8 +100,9 @@ export function TaskDeadlinePicker({
       open={open}
       placeholder={deadlineDisplayFormat}
       showTime={{
+        defaultValue: dayjs().startOf("day"),
         format: "HH:mm",
-        minuteStep: 5,
+        minuteStep,
         showSecond: false,
       }}
       showNow={false}

@@ -136,12 +136,73 @@ async function changeValue(
   await flushReact();
 }
 
+function deadlinePopup(): HTMLElement {
+  const popup = document.querySelector(".ant-picker-dropdown");
+  if (!(popup instanceof HTMLElement)) throw new Error("Deadline picker popup is missing.");
+  return popup;
+}
+
+function nextYearDeadlineDate(): string {
+  const date = new Date();
+  date.setFullYear(date.getFullYear() + 1);
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, "0"), String(date.getDate()).padStart(2, "0")].join("-");
+}
+
+async function chooseDeadline(
+  container: HTMLElement,
+  date: string,
+  hour: string,
+  minute: string,
+): Promise<void> {
+  await dispatchClick(labelControl(container, "Data termenului"));
+  await flushReact();
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const cell = deadlinePopup().querySelector(`td[title="${date}"]`);
+    if (cell instanceof HTMLTableCellElement) {
+      await dispatchClick(cell);
+      break;
+    }
+    const next = deadlinePopup().querySelector(".ant-picker-header-next-btn");
+    if (!(next instanceof HTMLElement)) throw new Error(`Date cell ${date} is missing.`);
+    await dispatchClick(next);
+    await flushReact();
+  }
+  const columns = deadlinePopup().querySelectorAll(".ant-picker-time-panel-column");
+  const hourCell = Array.from(columns.item(0)?.querySelectorAll("li") ?? []).find(
+    (candidate) => candidate.textContent?.trim() === hour,
+  );
+  if (!(hourCell instanceof HTMLLIElement)) throw new Error(`Hour cell ${hour} is missing.`);
+  await dispatchClick(hourCell);
+  const minuteCell = Array.from(columns.item(1)?.querySelectorAll("li") ?? []).find(
+    (candidate) => candidate.textContent?.trim() === minute,
+  );
+  if (!(minuteCell instanceof HTMLLIElement)) throw new Error(`Minute cell ${minute} is missing.`);
+  await dispatchClick(minuteCell);
+  const ok = deadlinePopup().querySelector(".ant-picker-ok button");
+  if (!(ok instanceof HTMLButtonElement)) throw new Error("Deadline confirmation button is missing.");
+  await dispatchClick(ok);
+  await flushReact();
+}
+
 describe("CreateRequestPage Responsible Division assignment", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
 
   beforeEach(() => {
     restoreActEnvironment = enableReactActEnvironment();
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      disconnect(): void {}
+      unobserve(): void {}
+    });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({
+        addEventListener: vi.fn(), addListener: vi.fn(), matches: false, media: "",
+        removeEventListener: vi.fn(), removeListener: vi.fn(),
+      })),
+      writable: true,
+    });
     localStorage.clear();
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     saveStoredAuthSession(localStorage, { principal: manager, token: "test-token" });
@@ -167,6 +228,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
   afterEach(async () => {
     for (const mounted of mountedRoots.splice(0).reverse()) await mounted.unmount();
     localStorage.clear();
+    vi.unstubAllGlobals();
     restoreActEnvironment?.();
     vi.restoreAllMocks();
   });
@@ -197,8 +259,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
   }
 
   async function fillDetails(container: HTMLElement): Promise<void> {
-    await changeValue(labelControl(container, "Data termenului"), "2030-09-03");
-    await changeValue(labelSelect(container, "Ora"), "18");
+    await chooseDeadline(container, nextYearDeadlineDate(), "18", "00");
     await changeValue(labelControl(container, "Titlu"), "Synthetic problem");
     await changeValue(labelControl(container, "Descriere"), "Synthetic request");
   }
@@ -293,7 +354,8 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(container.textContent).toContain("Selectează executantul.");
     expect(apiMocks.createRequest).not.toHaveBeenCalled();
     await changeValue(labelSelect(container, "Executant"), assigneeId);
-    await changeValue(labelSelect(container, "Minute"), "15");
+    const deadlineDate = nextYearDeadlineDate();
+    await chooseDeadline(container, deadlineDate, "18", "15");
     expect(labelSelect(container, "Divizie responsabilă").value).toBe(divisionB);
     expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenCalledTimes(2);
     await submitForm(container);
@@ -303,7 +365,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
         locationId: locationA,
         responsibleDivisionId: divisionB,
         assigneeId,
-        dueAt: new Date("2030-09-03T18:15").toISOString(),
+        dueAt: new Date(`${deadlineDate}T18:15`).toISOString(),
       }),
       expect.any(String),
     );
@@ -482,8 +544,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
       expect(mounted.container.textContent).toContain("Selectează divizia responsabilă.");
       await changeValue(labelSelect(mounted.container, "Divizie responsabilă"), divisionA);
       await changeValue(labelSelect(mounted.container, "Executant"), assigneeId);
-      await changeValue(labelControl(mounted.container, "Data termenului"), "2030-09-03");
-      await changeValue(labelSelect(mounted.container, "Ora"), "18");
+      await chooseDeadline(mounted.container, nextYearDeadlineDate(), "18", "00");
       await changeValue(labelControl(mounted.container, "Titlu"), "Synthetic problem");
       await changeValue(labelControl(mounted.container, "Descriere"), "Synthetic request");
       await dispatchClick(exactButton(mounted.container, "Trimite cererea"));

@@ -200,6 +200,23 @@ The Product Owner manually verified the real component in isolated local Chrome 
 
 The Product Owner reported **PASS** for every step above. This is browser-manual evidence, not automated Vitest evidence. It must be repeated in the isolated preview until an approved real-browser test capability exists. Do not label the jsdom test as Escape coverage or add a mock/workaround; automate this scenario later only if suitable browser testing capability is introduced.
 
+### Shared date-time picker expansion
+
+The shared compact Ant Design picker is used for compatible user-editable deadline
+flows: direct problem-report assignment, blocked-task resume, ordinary task
+reassignment, resume-plan decisions, approval fulfillment and blocked-task
+review scheduling. These flows retain browser-local date/time conversion,
+future-deadline validation, explicit confirmation, clear/reset to empty
+date/hour plus minute `00`, and exact existing stored minutes.
+
+New selections in the standard deadline flows remain `00, 05, …, 55`.
+
+The blocked-task review scheduler also uses the shared picker with its
+precision-preserving one-minute mode. It supports all 60 minute values,
+including arbitrary stored review times, without changing its browser-local
+conversion, future validation or scheduling payload. Other new deadline
+selections remain on the standard five-minute grid.
+
 ### Report and Track Slice 4 clean-start gate
 
 **2026-09-10 — IMPLEMENTED / DEVELOPMENT/TEST PASS:** Product Owner verification records Web SUCCESS at `ebccb796ec3f26186ed15fb620f5fb404cd9f0df`, API SKIPPED and unchanged LEGACY schema v17. Hosted desktop regression passed: normal Executive Home, **Locațiile tale: 4**, no inappropriate setup card, usable navigation and no obvious layout regression. Real-device mobile visual/interaction acceptance passed on the tested physical phone. Exact 320/360/390 widths were not separately certified and no exhaustive device matrix was performed; the Product Owner accepted this limitation for Slice 4 closure alongside responsive code/test coverage. CLEAN-specific empty-state acceptance remains automated production-component evidence, not manual execution on a modified LEGACY target. See the [acceptance scope](SLICE-4-CLEAN-START-UX.md#hosted-acceptance-and-limits) and [instance record](INSTANCE-REGISTRY.md#developmenttest-slice-4-close-out). Accepted automated evidence below was not rerun for documentation-only close-out; R1/R2/R3/P2 remain PASS.

@@ -129,6 +129,19 @@ let mounted: MountedReact;
 let restore: () => void;
 beforeEach(() => {
   restore = enableReactActEnvironment();
+  vi.stubGlobal("ResizeObserver", class {
+    observe(): void {}
+    disconnect(): void {}
+    unobserve(): void {}
+  });
+  Object.defineProperty(window, "matchMedia", {
+    configurable: true,
+    value: vi.fn(() => ({
+      addEventListener: vi.fn(), addListener: vi.fn(), matches: false, media: "",
+      removeEventListener: vi.fn(), removeListener: vi.fn(),
+    })),
+    writable: true,
+  });
   vi.resetAllMocks();
   api.listTaskApprovals.mockResolvedValue([]);
   api.getTaskApprovalDecisionOptions.mockResolvedValue({
@@ -147,6 +160,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await mounted?.unmount();
+  vi.unstubAllGlobals();
   restore();
 });
 async function render(user = principal, current = task) {
@@ -180,6 +194,47 @@ async function fill(label: string, value: string) {
     node,
     new Event(node instanceof HTMLSelectElement ? "change" : "input", { bubbles: true }),
   );
+}
+function deadlinePopup(): HTMLElement {
+  const popup = document.querySelector(".ant-picker-dropdown");
+  if (!(popup instanceof HTMLElement)) throw new Error("Deadline picker popup is missing.");
+  return popup;
+}
+function nextYearDeadlineDate(): string {
+  const date = new Date();
+  date.setFullYear(date.getFullYear() + 1);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+async function chooseDeadline(label: string, date: string, hour: string, minute: string): Promise<void> {
+  const input = control<HTMLInputElement>(label);
+  await dispatchClick(input);
+  await flushReact();
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const cell = deadlinePopup().querySelector(`td[title="${date}"]`);
+    if (cell instanceof HTMLTableCellElement) {
+      await dispatchClick(cell);
+      break;
+    }
+    const next = deadlinePopup().querySelector(".ant-picker-header-next-btn");
+    if (!(next instanceof HTMLElement)) throw new Error(`Date cell ${date} is missing.`);
+    await dispatchClick(next);
+    await flushReact();
+  }
+  const columns = deadlinePopup().querySelectorAll(".ant-picker-time-panel-column");
+  const selectTime = async (columnIndex: number, value: string) => {
+    const column = columns.item(columnIndex);
+    const cell = Array.from(column?.querySelectorAll("li") ?? []).find(
+      (candidate) => candidate.textContent?.trim() === value,
+    );
+    if (!(cell instanceof HTMLLIElement)) throw new Error(`Time cell ${value} is missing.`);
+    await dispatchClick(cell);
+  };
+  await selectTime(0, hour);
+  await selectTime(1, minute);
+  const ok = deadlinePopup().querySelector(".ant-picker-ok button");
+  if (!(ok instanceof HTMLButtonElement)) throw new Error("Deadline confirmation button is missing.");
+  await dispatchClick(ok);
+  await flushReact();
 }
 async function submit() {
   await dispatchEventInAct(
@@ -296,7 +351,7 @@ describe("Task approvals UI", () => {
       expect(control("Data termenului")).toBeDefined();
       await dispatchClick(none.closest("label")!); await flushReact();
       expect([none.checked, divisionChoice.checked]).toEqual([true, false]);
-      expect(mounted.container.querySelector("form select, form input[type=date]")).toBeNull();
+      expect(mounted.container.querySelector(".approval-fulfillment-fields")).toBeNull();
       await submit();
       expect(api.decideTaskApproval).toHaveBeenCalledWith("test", task.id, approval.id, {
         decision: "APPROVE", fulfillmentDivisionId: null,
@@ -315,11 +370,11 @@ describe("Task approvals UI", () => {
       expect(api.getTaskApprovalDecisionOptions).toHaveBeenLastCalledWith("test", task.id, approval.id, custom.divisionId);
       await fill("Executant", "actor");
       expect(button("Confirmă aprobarea").disabled).toBe(true);
-      await fill("Data termenului", "2099-01-01"); await fill("Ora", "10"); await fill("Minute", "35");
+      await chooseDeadline("Data termenului", nextYearDeadlineDate(), "10", "35");
       await submit();
       expect(api.decideTaskApproval).toHaveBeenCalledWith("test", task.id, approval.id, {
         decision: "APPROVE", fulfillmentDivisionId: custom.divisionId, fulfillmentAssigneeId: "actor",
-        fulfillmentDueAt: new Date("2099-01-01T10:35").toISOString(),
+        fulfillmentDueAt: new Date(`${nextYearDeadlineDate()}T10:35`).toISOString(),
       });
       expect(api.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
     });
@@ -429,17 +484,13 @@ describe("Task approvals UI", () => {
     await dispatchClick(button("Aprobă"));
     expect(mounted.container.querySelector(".approval-fulfillment-fields")).not.toBeNull();
     await fill("Executant", "actor");
-    await fill("Data termenului", "2099-01-01");
-    await fill("Ora", "10");
-    await fill("Minute", "35");
+    await chooseDeadline("Data termenului", nextYearDeadlineDate(), "10", "35");
     await fill("Motivul deciziei", "Temporary reason");
     await dispatchClick(button("Anulează"));
     expect(mounted.container.querySelector("form")).toBeNull();
     await dispatchClick(button("Aprobă"));
     expect(control("Executant").value).toBe("");
     expect(control("Data termenului").value).toBe("");
-    expect(control("Ora").value).toBe("");
-    expect(control("Minute").value).toBe("00");
     expect(control("Motivul deciziei").value).toBe("");
     await dispatchClick(button("Anulează"));
     await dispatchClick(button("Respinge"));
@@ -712,14 +763,12 @@ describe("Task approvals UI", () => {
     );
     expect(button("Confirmă aprobarea").disabled).toBe(true);
     await fill("Executant", "actor");
-    await fill("Data termenului", "2099-01-01");
-    await fill("Ora", "10");
-    await fill("Minute", "35");
+    await chooseDeadline("Data termenului", nextYearDeadlineDate(), "10", "35");
     await submit();
     expect(api.decideTaskApproval.mock.calls[0]![3]).toEqual({
       decision: "APPROVE",
       fulfillmentAssigneeId: "actor",
-      fulfillmentDueAt: new Date("2099-01-01T10:35").toISOString(),
+      fulfillmentDueAt: new Date(`${nextYearDeadlineDate()}T10:35`).toISOString(),
     });
   });
   it("eligibility failure has no fallback and 403 decision hides internals", async () => {
@@ -786,11 +835,10 @@ describe("Task approvals UI", () => {
     await render();
     await dispatchClick(button("Aprobă"));
     await fill("Executant", "actor");
-    await fill("Data termenului", "2000-01-01");
-    await fill("Ora", "10");
+    await submit();
     await submit();
     expect(api.decideTaskApproval).not.toHaveBeenCalled();
-    await fill("Data termenului", "2099-01-01");
+    await chooseDeadline("Data termenului", nextYearDeadlineDate(), "10", "00");
     const pending = deferred<LinkedApprovalDto>();
     api.decideTaskApproval.mockReturnValueOnce(pending.promise);
     await submit();
