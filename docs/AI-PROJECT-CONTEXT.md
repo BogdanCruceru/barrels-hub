@@ -199,3 +199,9 @@ When any of these documents changes materially and the change is committed or pr
 | Existing implementation and permissions | [Architecture](ARCHITECTURE.md), [permissions](PERMISSIONS.md) |
 | Configuration names and operational checks | [Environment variables](ENVIRONMENT-VARIABLES.md), [troubleshooting](TROUBLESHOOTING.md) |
 | Release, recovery and validation | [Release/rollback](RELEASE-ROLLBACK.md), [backup/restore](BACKUP-RESTORE.md), [test gate](MVP-TEST-GATE.md) |
+
+## Commercial Ant Design close-out — 2026-09-22
+
+Ant Design `6.5.0` with aligned `dayjs` `1.11.23` is the preferred Report & Track Web standard for new controls. The shared `TaskDeadlinePicker` is the standard for compatible editable date-time controls. Standard flows use `minuteStep=5`; blocked-task review scheduling explicitly uses `minuteStep=1`. Existing exact minute values, local-to-UTC conversion, validation, authorization, API payloads, confirmation/cancellation, clear/reset behavior, branding and PWA behavior remain preserved. Real-browser desktop/mobile acceptance remains required for popup geometry and focus.
+
+Accepted Commercial release: branch `commercial/simple-supabase`, Web SHA `ba567824a6209d6a3791e93757717e3c44c7d514`, API SHA `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`, schema v16. The current checkpoint and explicit no-Storage scope are recorded in [BACKUP-RESTORE.md](BACKUP-RESTORE.md). The Commercial record does not certify provider-side Storage objects beyond the documented evidence.

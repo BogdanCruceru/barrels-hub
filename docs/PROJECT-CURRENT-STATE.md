@@ -118,3 +118,9 @@ Demonstrated non-blocking **POST-MVP** technical debt: main Web bundle code spli
 [Architecture](ARCHITECTURE.md) · [Permissions](PERMISSIONS.md) · [Environments](ENVIRONMENTS.md) · [Variable inventory](ENVIRONMENT-VARIABLES.md) · [Release/rollback](RELEASE-ROLLBACK.md) · [Backup/restore](BACKUP-RESTORE.md) · [Troubleshooting](TROUBLESHOOTING.md) · [Test gate](MVP-TEST-GATE.md).
 
 Numbered 01–10 documents are preserved historical plans/decisions, not current operational authority. [Push details](11-generic-web-push.md) and [renewable auth](12-renewable-web-auth-dormant.md) are subsystem references; deployment activation must still be verified separately.
+
+## Commercial Ant Design close-out — 2026-09-22
+
+Ant Design `6.5.0` and `dayjs` `1.11.23` are the approved Web standard for new controls. `TaskDeadlinePicker` is the shared compatible date-time standard, with five-minute selection by default and explicit one-minute selection where exact all-minute precision is required. The accepted Commercial release is branch `commercial/simple-supabase`, Web `ba567824a6209d6a3791e93757717e3c44c7d514`, API `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`, schema v16. Existing Report & Track behavior, validation, payloads, branding, PWA and browser-local timestamp semantics remain preserved.
+
+The current recovery checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405`. It has an explicit **NO-STORAGE scope**: attachments are disabled and the database contains zero attachment rows; provider-side bucket contents were not independently enumerable. See [BACKUP-RESTORE.md](BACKUP-RESTORE.md).

@@ -86,3 +86,11 @@ Report & Track branding is retained as independent product functionality on the 
 Populate only from target-specific authorized verification. Record Web/API SHAs separately because services may deploy or skip independently. Use the actual verification time, not a commit/document date. Keep dated release evidence when superseding an entry; do not rewrite historical records as if freshly checked.
 
 Keep this registry free of secret values, passwords, connection strings, API keys, authentication material, signed URLs and storage credentials. Record only non-secret identifiers and safe evidence references; secrets belong in the protected per-instance configuration system. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md), [release/rollback](RELEASE-ROLLBACK.md) and [backup/restore](BACKUP-RESTORE.md).
+
+## Accepted Commercial Ant Design release and recovery record — 2026-09-22
+
+| Instance | Branch | Web / API SHA | Schema | Current checkpoint |
+|---|---|---|---|---|
+| Report & Track Commercial | `commercial/simple-supabase` | `ba567824a6209d6a3791e93757717e3c44c7d514` / `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` | v16 | `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405` |
+
+The checkpoint has explicit NO-STORAGE scope: attachments are disabled and zero attachment rows were observed; provider-side Storage objects were not independently enumerable. Detailed archive and checksum evidence is in [BACKUP-RESTORE.md](BACKUP-RESTORE.md). This dated record does not change the separate Client Production or Development/Test registries.

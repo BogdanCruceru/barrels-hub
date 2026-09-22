@@ -290,3 +290,17 @@ The checkpoint contains no secret values and does not claim a cloud/off-site cop
 | Encrypted off-site archive | `report-track-commercial-recovery-20260917-104436.7z`; 7zAES local test PASS, **Everything is Ok** |
 
 Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not claim independent Drive hash verification, Drive restore testing or provider backup/PITR certification. No password or other secret value is recorded here.
+
+## Current Report & Track Commercial checkpoint — 2026-09-22
+
+**VERIFIED LOCAL RECOVERY CHECKPOINT — ACCEPTED RELEASE / RESTORE-TESTED WITH EXPLICIT NO-STORAGE SCOPE.** The current checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405`, for branch `commercial/simple-supabase`, Web SHA `ba567824a6209d6a3791e93757717e3c44c7d514`, API SHA `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`, schema v16.
+
+| Item | Evidence |
+|---|---|
+| Database | PostgreSQL custom dump; isolated network-disabled restore PASS; v16 |
+| Object Storage | **NO-STORAGE scope:** attachments disabled, 0 attachment rows; storage configuration absent; provider-side objects not independently enumerable |
+| Checksums | Checksum manifest present; archive and manifest evidence retained outside Git |
+| Encrypted archive | `report-track-commercial-recovery-20260922-101405.7z`; Product Owner-reported 7-Zip **Everything is Ok** |
+| Drive copy | Same filename in `G:\My Drive\Barrels Hub\Barrels Hub Backups\Last recovery`; local/Drive SHA-256 `9D77ABE0502B7BE0DE3561ADF9C6533E37B74FC35C48F1AEF2E6AE1F996401FB` |
+
+The Commercial checkpoint must not be described as a verified backup of all possible provider-side Storage objects. The hash was read from both archive copies during this documentation close-out; no independent server-side Drive restore test, password or secret is recorded. Earlier Commercial checkpoints remain preserved.

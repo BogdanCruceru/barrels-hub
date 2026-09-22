@@ -41,3 +41,7 @@ Do not recommend `git reset --hard`, force push or force-with-lease as routine r
 ## Restored environments and external effects
 
 Keep Web/API traffic, attachment processing, cleanup and Push delivery disabled/disconnected while validating a recovered database. Restored pending outbox rows, subscriptions and sessions can replay effects or resurrect stale access. Do not reuse live object credentials or enable workers until the recovery/security owner approves the target, session invalidation, job handling and object consistency plan.
+
+## Commercial Ant Design release close-out — 2026-09-22
+
+The accepted Report & Track Commercial release is Web `ba567824a6209d6a3791e93757717e3c44c7d514`, API `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`, schema v16. The current recovery checkpoint has explicit NO-STORAGE scope. Any later rollback must be reviewed and history-preserving; a code rollback is not a database or Storage rollback.

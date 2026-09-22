@@ -1,5 +1,9 @@
 # As-built architecture — schema v16
 
+## Web component standard — 2026-09-22
+
+Ant Design `6.5.0` is the preferred library for new Web controls, forms and reusable interface elements. Reuse existing shared components before creating new ones; this is not a prescription to convert stable existing UI or add another UI library. `TaskDeadlinePicker` is the shared standard for compatible editable date-time inputs, using `dayjs` `1.11.23`. Standard flows use `minuteStep=5`; exact-minute flows such as blocked-task review scheduling explicitly use `minuteStep=1`. Existing Report & Track branding, validation, authorization, payloads, browser-local-to-UTC conversion, OK/cancel and clear/reset behavior remain application contracts. Real-browser desktop/mobile acceptance remains required for popup geometry and focus-sensitive behavior.
+
 Scope: repository at the historical [Slice 3 base](PROJECT-CURRENT-STATE.md), with the [Slice 1 operational Location catalog update](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog). This is source-level documentation, not a live infrastructure audit or evidence of promotion/deployment.
 
 ```text
