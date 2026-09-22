@@ -178,6 +178,74 @@ async function changeValue(
   await dispatchEventInAct(element, new Event("change", { bubbles: true }));
   await flushReact();
 }
+function deadlineInput(form: ParentNode, labelText: string): HTMLInputElement {
+  const label = Array.from(form.querySelectorAll("label")).find((candidate) =>
+    candidate.textContent?.includes(labelText),
+  );
+  const input = label?.querySelector("input");
+  if (!(input instanceof HTMLInputElement)) throw new Error(`${labelText} input is missing.`);
+  return input;
+}
+function deadlinePopup(): HTMLElement {
+  const popup = document.querySelector(".ant-picker-dropdown");
+  if (!(popup instanceof HTMLElement)) throw new Error("Deadline picker popup is missing.");
+  return popup;
+}
+async function chooseDeadline(
+  form: ParentNode,
+  labelText: string,
+  date: string,
+  hour: string,
+  minute: string,
+): Promise<void> {
+  await dispatchClick(deadlineInput(form, labelText));
+  await flushReact();
+  await chooseOpenDeadline(date, hour, minute);
+}
+async function chooseOpenDeadline(date: string, hour: string, minute: string): Promise<void> {
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const cell = deadlinePopup().querySelector(`td[title="${date}"]`);
+    if (cell instanceof HTMLTableCellElement) {
+      await dispatchClick(cell);
+      break;
+    }
+    const next = deadlinePopup().querySelector(".ant-picker-header-next-btn");
+    if (!(next instanceof HTMLElement)) throw new Error(`Date cell ${date} is missing.`);
+    await dispatchClick(next);
+    await flushReact();
+  }
+  const columns = deadlinePopup().querySelectorAll(".ant-picker-time-panel-column");
+  for (const [index, value] of [[0, hour], [1, minute]] as const) {
+    const cell = Array.from(columns.item(index)?.querySelectorAll("li") ?? []).find(
+      (candidate) => candidate.textContent?.trim() === value,
+    );
+    if (!(cell instanceof HTMLLIElement)) throw new Error(`Time cell ${value} is missing.`);
+    await dispatchClick(cell);
+  }
+  const ok = deadlinePopup().querySelector(".ant-picker-ok button");
+  if (!(ok instanceof HTMLButtonElement)) throw new Error("Deadline confirmation button is missing.");
+  await dispatchClick(ok);
+  await flushReact();
+}
+async function chooseDeadlineDate(form: ParentNode, labelText: string, date: string): Promise<void> {
+  await dispatchClick(deadlineInput(form, labelText));
+  await flushReact();
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const cell = deadlinePopup().querySelector(`td[title="${date}"]`);
+    if (cell instanceof HTMLTableCellElement) {
+      await dispatchClick(cell);
+      break;
+    }
+    const next = deadlinePopup().querySelector(".ant-picker-header-next-btn");
+    if (!(next instanceof HTMLElement)) throw new Error(`Date cell ${date} is missing.`);
+    await dispatchClick(next);
+    await flushReact();
+  }
+  const ok = deadlinePopup().querySelector(".ant-picker-ok button");
+  if (!(ok instanceof HTMLButtonElement)) throw new Error("Deadline confirmation button is missing.");
+  await dispatchClick(ok);
+  await flushReact();
+}
 
 function taskCard(container: HTMLElement, currentTaskId = taskId): HTMLElement {
   const card = container.querySelector(`#task-${currentTaskId}`);
@@ -214,6 +282,19 @@ describe("TasksPage mounted attachment integration", () => {
 
   beforeEach(() => {
     restoreActEnvironment = enableReactActEnvironment();
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      disconnect(): void {}
+      unobserve(): void {}
+    });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({
+        addEventListener: vi.fn(), addListener: vi.fn(), matches: false, media: "",
+        removeEventListener: vi.fn(), removeListener: vi.fn(),
+      })),
+      writable: true,
+    });
     localStorage.clear();
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
@@ -267,6 +348,7 @@ describe("TasksPage mounted attachment integration", () => {
     const unexpectedWarnings = [...warnSpy.mock.calls];
     errorSpy.mockRestore();
     warnSpy.mockRestore();
+    vi.unstubAllGlobals();
     localStorage.clear();
     resetAttachmentFeatureAvailabilityForTests();
     restoreActEnvironment?.();
@@ -1072,14 +1154,13 @@ describe("TasksPage mounted attachment integration", () => {
     if (!(form instanceof HTMLElement)) throw new Error("Resume-plan form is missing.");
     const selects = form.querySelectorAll("select");
     const assigneeSelect = selects[0];
-    const minuteSelect = selects[2];
     if (!(assigneeSelect instanceof HTMLSelectElement)) throw new Error("Assignee is missing.");
-    if (!(minuteSelect instanceof HTMLSelectElement)) throw new Error("Minute is missing.");
 
     expect(assigneeSelect.value).toBe(resumedTask.assigneeId);
     expect(assigneeSelect.textContent).toContain(`${resumedTask.assigneeName} (inactiv)`);
-    expect(minuteSelect.value).toBe("07");
-    expect(Array.from(minuteSelect.options, (option) => option.value)).toContain("07");
+    const currentDeadline = new Date(resumedTask.dueAt!);
+    const expectedDeadline = `${String(currentDeadline.getDate()).padStart(2, "0")}.${String(currentDeadline.getMonth() + 1).padStart(2, "0")}.${currentDeadline.getFullYear()} ${String(currentDeadline.getHours()).padStart(2, "0")}:${String(currentDeadline.getMinutes()).padStart(2, "0")}`;
+    expect(deadlineInput(form, "Data termenului").value).toBe(expectedDeadline);
     expect(exactButton(form, "Confirmă planul")).toBeInstanceOf(HTMLButtonElement);
     expect(card.textContent).not.toContain("Reatribuie taskul");
 
@@ -1131,18 +1212,7 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(exactButton(card, "Reia lucrul"));
     const resumeForm = card.querySelector(".task-action-section .task-blockage-form");
     if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
-    const dateInput = resumeForm.querySelector('input[type="date"]');
-    const timeSelects = resumeForm.querySelectorAll("select");
-    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Resume date input is missing.");
-    if (
-      !(timeSelects[0] instanceof HTMLSelectElement) ||
-      !(timeSelects[1] instanceof HTMLSelectElement)
-    ) {
-      throw new Error("Resume time inputs are missing.");
-    }
-    await changeValue(dateInput, "2030-08-24");
-    await changeValue(timeSelects[0], "12");
-    expect(timeSelects[1].value).toBe("00");
+    await chooseDeadline(resumeForm, "Data noului termen", "2030-08-24", "12", "00");
     await dispatchClick(exactButton(resumeForm, "Confirmă reluarea"));
     await flushReact();
 
@@ -1234,18 +1304,7 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(exactButton(card, "Reia lucrul"));
     const resumeForm = card.querySelector(".task-action-section .task-blockage-form");
     if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
-    const dateInput = resumeForm.querySelector('input[type="date"]');
-    const timeSelects = resumeForm.querySelectorAll("select");
-    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Resume date input is missing.");
-    if (
-      !(timeSelects[0] instanceof HTMLSelectElement) ||
-      !(timeSelects[1] instanceof HTMLSelectElement)
-    ) {
-      throw new Error("Resume time inputs are missing.");
-    }
-    await changeValue(dateInput, "2030-08-24");
-    await changeValue(timeSelects[0], "12");
-    expect(timeSelects[1].value).toBe("00");
+    await chooseDeadline(resumeForm, "Data noului termen", "2030-08-24", "12", "00");
     await dispatchClick(exactButton(resumeForm, "Confirmă reluarea"));
     await flushReact();
 
@@ -1312,28 +1371,15 @@ describe("TasksPage mounted attachment integration", () => {
     const form = taskCard(mounted.container).querySelector(".resume-plan-actions");
     if (!(form instanceof HTMLElement)) throw new Error("Resume-plan form is missing.");
     const assigneeSelect = form.querySelector("select");
-    const dateInput = form.querySelector('input[type="date"]');
-    const timeSelects = form.querySelectorAll("select");
     if (!(assigneeSelect instanceof HTMLSelectElement)) throw new Error("Assignee is missing.");
-    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
-    if (
-      !(timeSelects[1] instanceof HTMLSelectElement) ||
-      !(timeSelects[2] instanceof HTMLSelectElement)
-    ) {
-      throw new Error("Deadline time inputs are missing.");
-    }
-    await changeValue(dateInput, "2030-08-25");
-    await changeValue(timeSelects[1], "13");
-    await changeValue(timeSelects[2], "05");
+    await chooseDeadline(form, "Data termenului", "2030-08-25", "13", "05");
 
     assignees.resolve([replacement]);
     await flushReact();
 
     expect(assigneeSelect.value).toBe(resumedTask.assigneeId);
     expect(Array.from(assigneeSelect.options, (option) => option.value)).toContain(replacement.id);
-    expect(dateInput.value).toBe("2030-08-25");
-    expect(timeSelects[1].value).toBe("13");
-    expect(timeSelects[2].value).toBe("05");
+    expect(deadlineInput(form, "Data termenului").value).toBe("25.08.2030 13:05");
     expect(exactButton(form, "Salvează modificările")).toBeInstanceOf(HTMLButtonElement);
   });
 
@@ -1673,9 +1719,7 @@ describe("TasksPage mounted attachment integration", () => {
     const mounted = await mountTasks(manager, [resumedTask], `/tasks?taskId=${taskId}`);
     const form = taskCard(mounted.container).querySelector(".resume-plan-actions");
     if (!(form instanceof HTMLElement)) throw new Error("Resume-plan form is missing.");
-    const dateInput = form.querySelector('input[type="date"]');
-    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
-    await changeValue(dateInput, "2030-08-24");
+    await chooseDeadlineDate(form, "Data termenului", "2030-08-24");
     await dispatchClick(exactButton(form, "Salvează modificările"));
     await flushReact();
     const card = taskCard(mounted.container);
@@ -1758,23 +1802,13 @@ describe("TasksPage mounted attachment integration", () => {
       `/tasks?taskId=${taskId}`,
     );
     const form = actionForm(taskCard(mounted.container), "Reatribuie taskul");
-    const date = form.querySelector('input[type="date"]');
     const selects = form.querySelectorAll("select");
-    if (!(date instanceof HTMLInputElement)) throw new Error("Reassignment date is missing.");
-    if (
-      !(selects[0] instanceof HTMLSelectElement) ||
-      !(selects[1] instanceof HTMLSelectElement) ||
-      !(selects[2] instanceof HTMLSelectElement)
-    ) {
-      throw new Error("Reassignment controls are missing.");
-    }
+    if (!(selects[0] instanceof HTMLSelectElement)) throw new Error("Reassignment assignee is missing.");
     const submit = exactButton(form, "Reatribuie");
-    expect(selects[2].value).toBe("00");
+    expect(deadlineInput(form, "Data termenului").value).toBe("");
     expect(submit.disabled).toBe(true);
     await changeValue(selects[0], replacement.id);
-    await changeValue(date, "2030-09-03");
-    expect(submit.disabled).toBe(true);
-    await changeValue(selects[1], "18");
+    await chooseDeadline(form, "Data termenului", "2030-09-03", "18", "00");
     expect(submit.disabled).toBe(false);
     await dispatchClick(submit);
     await flushReact();
@@ -1810,20 +1844,9 @@ describe("TasksPage mounted attachment integration", () => {
     });
     const mounted = await mountTasks(manager, [currentTask], `/tasks?taskId=${taskId}`);
     const form = actionForm(taskCard(mounted.container), "Reatribuie taskul");
-    const date = form.querySelector('input[type="date"]');
     const selects = form.querySelectorAll("select");
-    if (!(date instanceof HTMLInputElement)) throw new Error("Reassignment date is missing.");
-    if (
-      !(selects[0] instanceof HTMLSelectElement) ||
-      !(selects[1] instanceof HTMLSelectElement) ||
-      !(selects[2] instanceof HTMLSelectElement)
-    ) {
-      throw new Error("Reassignment controls are missing.");
-    }
-    expect(date.value).toBe("2030-09-03");
-    expect(selects[1].value).toBe("18");
-    expect(selects[2].value).toBe("13");
-    expect(Array.from(selects[2].options, (option) => option.value)).toContain("13");
+    if (!(selects[0] instanceof HTMLSelectElement)) throw new Error("Reassignment assignee is missing.");
+    expect(deadlineInput(form, "Data termenului").value).toBe("03.09.2030 18:13");
     await changeValue(selects[0], replacement.id);
     await dispatchClick(exactButton(form, "Reatribuie"));
     await flushReact();
@@ -1853,24 +1876,13 @@ describe("TasksPage mounted attachment integration", () => {
     ]);
     const mounted = await mountTasks(manager, [overdueTask], `/tasks?taskId=${taskId}`);
     const form = actionForm(taskCard(mounted.container), "Reatribuie taskul");
-    const date = form.querySelector('input[type="date"]');
     const selects = form.querySelectorAll("select");
-    if (!(date instanceof HTMLInputElement)) throw new Error("Reassignment date is missing.");
-    if (
-      !(selects[0] instanceof HTMLSelectElement) ||
-      !(selects[1] instanceof HTMLSelectElement) ||
-      !(selects[2] instanceof HTMLSelectElement)
-    ) {
-      throw new Error("Reassignment controls are missing.");
-    }
-    expect(date.value).toBe("2020-09-03");
-    expect(selects[1].value).toBe("18");
-    expect(selects[2].value).toBe("13");
-    expect(Array.from(selects[2].options, (option) => option.value)).toContain("13");
+    if (!(selects[0] instanceof HTMLSelectElement)) throw new Error("Reassignment assignee is missing.");
+    expect(deadlineInput(form, "Data termenului").value).toBe("03.09.2020 18:13");
     await changeValue(selects[0], replacement.id);
     expect(exactButton(form, "Reatribuie").disabled).toBe(true);
     expect(apiMocks.reassignTask).not.toHaveBeenCalled();
-    await changeValue(date, "2030-09-03");
+    await chooseDeadlineDate(form, "Data termenului", "2030-09-03");
     expect(exactButton(form, "Reatribuie").disabled).toBe(false);
   });
 
@@ -1977,18 +1989,9 @@ describe("TasksPage mounted attachment integration", () => {
     expect(openedCard.textContent).toContain("Stabilește noul termen estimat de finalizare.");
     const resumeForm = openedCard.querySelector(".task-action-section .task-blockage-form");
     if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
-    const dateInput = resumeForm.querySelector('input[type="date"]');
-    const selects = resumeForm.querySelectorAll("select");
-    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Resume date input is missing.");
-    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
-      throw new Error("Resume time inputs are missing.");
-    }
     const confirm = exactButton(resumeForm, "Confirmă reluarea");
     expect(confirm.disabled).toBe(true);
-    await changeValue(dateInput, "2030-08-24");
-    await changeValue(selects[0], "12");
-    expect(selects[1].value).toBe("00");
-    expect(selects[1].required).toBe(false);
+    await chooseDeadline(resumeForm, "Data noului termen", "2030-08-24", "12", "00");
     expect(confirm.disabled).toBe(false);
     await dispatchClick(confirm);
     await flushReact();
@@ -2020,15 +2023,8 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(exactButton(openedCard, "Reia lucrul"));
     let form = openedCard.querySelector(".task-action-section .task-blockage-form");
     if (!(form instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
-    let date = form.querySelector('input[type="date"]');
-    let selects = form.querySelectorAll("select");
-    if (!(date instanceof HTMLInputElement)) throw new Error("Resume date input is missing.");
-    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
-      throw new Error("Resume time inputs are missing.");
-    }
-    expect(selects[1].value).toBe("00");
-    await changeValue(date, "2030-09-03");
-    await changeValue(selects[0], "18");
+    expect(deadlineInput(form, "Data noului termen").value).toBe("");
+    await chooseDeadline(form, "Data noului termen", "2030-09-03", "18", "00");
     await dispatchClick(exactButton(form, "Confirmă reluarea"));
     await flushReact();
 
@@ -2037,15 +2033,7 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(exactButton(openedCard, "Reia lucrul"));
     form = openedCard.querySelector(".task-action-section .task-blockage-form");
     if (!(form instanceof HTMLElement)) throw new Error("Reset resume form is missing.");
-    date = form.querySelector('input[type="date"]');
-    selects = form.querySelectorAll("select");
-    if (!(date instanceof HTMLInputElement)) throw new Error("Reset resume date is missing.");
-    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
-      throw new Error("Reset resume time inputs are missing.");
-    }
-    expect(date.value).toBe("");
-    expect(selects[0].value).toBe("");
-    expect(selects[1].value).toBe("00");
+    expect(deadlineInput(form, "Data noului termen").value).toBe("");
   });
 
   it("lets an authorized manager reschedule a blocked review with exact CAS fields", async () => {
@@ -2077,20 +2065,21 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
     const form = openedCard.querySelector(".blockage-review-actions .task-blockage-form");
     if (!(form instanceof HTMLElement)) throw new Error("Blockage review form is missing.");
-    const dateInput = form.querySelector('input[type="date"]');
-    const selects = form.querySelectorAll("select");
+    const dateInput = deadlineInput(form, "Data reverificării");
     const note = form.querySelector("textarea");
-    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Review date is missing.");
-    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
-      throw new Error("Review time is missing.");
-    }
     if (!(note instanceof HTMLTextAreaElement)) throw new Error("Review note is missing.");
-    expect(dateInput.value).toBe("2030-08-24");
-    expect(selects[0].value).toBe("12");
-    expect(selects[1].value).toBe("17");
-    await changeValue(dateInput, "2031-09-25");
-    await changeValue(selects[0], "13");
-    await changeValue(selects[1], "47");
+    expect(dateInput.value).toBe("24.08.2030 12:17");
+    await dispatchClick(dateInput);
+    await flushReact();
+    const minuteValues = Array.from(
+      deadlinePopup().querySelectorAll(".ant-picker-time-panel-column").item(1)?.querySelectorAll("li") ?? [],
+      (cell) => cell.textContent?.trim(),
+    );
+    expect(minuteValues).toHaveLength(60);
+    expect(minuteValues).toContain("00");
+    expect(minuteValues).toContain("17");
+    expect(minuteValues).toContain("47");
+    await chooseOpenDeadline("2031-09-25", "13", "47");
     const noteSetter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set;
     noteSetter?.call(note, "Reverificare după livrare.");
     await dispatchEventInAct(note, new Event("change", { bubbles: true }));
@@ -2131,21 +2120,26 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
     const form = openedCard.querySelector(".blockage-review-actions .task-blockage-form");
     if (!(form instanceof HTMLElement)) throw new Error("Blockage review form is missing.");
-    const date = form.querySelector('input[type="date"]');
-    const selects = form.querySelectorAll("select");
-    if (!(date instanceof HTMLInputElement)) throw new Error("Review date is missing.");
-    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
-      throw new Error("Review time is missing.");
-    }
-    expect(selects[1].value).toBe("00");
-    expect(selects[1].required).toBe(false);
+    const date = deadlineInput(form, "Data reverificării");
+    expect(date.value).toBe("");
     expect(exactButton(form, "Programează reverificarea").disabled).toBe(true);
-    await changeValue(date, "2020-09-03");
+    await dispatchClick(date);
+    await flushReact();
+    const pastCell = deadlinePopup().querySelector("td.ant-picker-cell-disabled");
+    if (!(pastCell instanceof HTMLTableCellElement)) throw new Error("Past review date is missing.");
+    await dispatchClick(pastCell);
+    await flushReact();
+    expect(date.value).toBe("");
     expect(exactButton(form, "Programează reverificarea").disabled).toBe(true);
-    await changeValue(selects[0], "18");
-    expect(exactButton(form, "Programează reverificarea").disabled).toBe(true);
-    await changeValue(date, "2030-09-03");
+    await chooseOpenDeadline("2030-09-03", "18", "00");
     expect(exactButton(form, "Programează reverificarea").disabled).toBe(false);
+    const clear = form.querySelector(".ant-picker-clear");
+    if (!(clear instanceof HTMLElement)) throw new Error("Review clear control is missing.");
+    await dispatchClick(clear);
+    await flushReact();
+    expect(date.value).toBe("");
+    expect(exactButton(form, "Programează reverificarea").disabled).toBe(true);
+    await chooseDeadline(form, "Data reverificării", "2030-09-03", "18", "00");
     await dispatchClick(exactButton(form, "Programează reverificarea"));
     await flushReact();
 
@@ -2234,7 +2228,7 @@ describe("TasksPage mounted attachment integration", () => {
     ).not.toContain("Menține blocat");
   });
 
-  it("rejects a past resume deadline in the UI and guards Confirm from duplicate submission", async () => {
+  it("requires a future resume deadline and guards Confirm from duplicate submission", async () => {
     const blockedTask: TaskDto = {
       ...task,
       blockReason: "Aștept o piesă.",
@@ -2255,21 +2249,11 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
     const resumeForm = openedCard.querySelector(".task-action-section .task-blockage-form");
     if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
-    const dateInput = resumeForm.querySelector('input[type="date"]');
-    const selects = resumeForm.querySelectorAll("select");
-    if (!(dateInput instanceof HTMLInputElement)) throw new Error("Resume date input is missing.");
-    if (!(selects[0] instanceof HTMLSelectElement) || !(selects[1] instanceof HTMLSelectElement)) {
-      throw new Error("Resume time inputs are missing.");
-    }
-    await changeValue(dateInput, "2020-08-24");
-    await changeValue(selects[0], "12");
-    expect(selects[1].value).toBe("00");
     const confirm = exactButton(resumeForm, "Confirmă reluarea");
     expect(confirm.disabled).toBe(true);
-    expect(resumeForm.textContent).toContain("Noul termen trebuie să fie în viitor.");
     expect(apiMocks.transitionTask).not.toHaveBeenCalled();
 
-    await changeValue(dateInput, "2030-08-24");
+    await chooseDeadline(resumeForm, "Data noului termen", "2030-08-24", "12", "00");
     await dispatchClick(confirm);
     await dispatchClick(confirm);
     expect(apiMocks.transitionTask).toHaveBeenCalledTimes(1);

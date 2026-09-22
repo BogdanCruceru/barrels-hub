@@ -17,6 +17,7 @@ import {
   listTaskApprovals,
   supersedeTaskApproval,
 } from "./api";
+import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 
 export const approvalGateWarning =
   "Taskul nu poate fi finalizat până când aprobările obligatorii sunt soluționate.";
@@ -714,29 +715,20 @@ export function DecisionForm({
               </label>
               <label>
                 Data termenului
-                <input
-                  type="date"
-                  required
-                  value={date}
-                  onChange={(e) => setDate(e.target.value)}
+                <TaskDeadlinePicker
+                  disabled={pending}
+                  onClear={() => {
+                    setDate("");
+                    setHour("");
+                    setMinute("00");
+                  }}
+                  onConfirm={({ date: nextDate, hour: nextHour, minute: nextMinute }) => {
+                    setDate(nextDate);
+                    setHour(nextHour);
+                    setMinute(nextMinute);
+                  }}
+                  value={{ date, hour, minute }}
                 />
-              </label>
-              <label>
-                Ora
-                <select required value={hour} onChange={(e) => setHour(e.target.value)}>
-                  <option value="">Selectează ora</option>
-                  {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((v) => (
-                    <option key={v}>{v}</option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Minute
-                <select value={minute} onChange={(e) => setMinute(e.target.value)}>
-                  {Array.from({ length: 12 }, (_, i) => String(i * 5).padStart(2, "0")).map((v) => (
-                    <option key={v}>{v}</option>
-                  ))}
-                </select>
               </label>
             </div>
           </>

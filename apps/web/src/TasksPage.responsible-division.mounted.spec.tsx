@@ -135,6 +135,43 @@ async function changeSelect(select: HTMLSelectElement, value: string): Promise<v
   await dispatchEventInAct(select, new Event("change", { bubbles: true }));
   await flushReact();
 }
+function deadlinePopup(): HTMLElement {
+  const popup = document.querySelector(".ant-picker-dropdown");
+  if (!(popup instanceof HTMLElement)) throw new Error("Deadline picker popup is missing.");
+  return popup;
+}
+async function chooseDeadline(form: ParentNode, date: string, hour: string, minute: string): Promise<void> {
+  const label = Array.from(form.querySelectorAll("label")).find((candidate) =>
+    candidate.textContent?.includes("Data termenului"),
+  );
+  const input = label?.querySelector("input");
+  if (!(input instanceof HTMLInputElement)) throw new Error("Deadline input is missing.");
+  await dispatchClick(input);
+  await flushReact();
+  for (let attempt = 0; attempt < 120; attempt += 1) {
+    const cell = deadlinePopup().querySelector(`td[title="${date}"]`);
+    if (cell instanceof HTMLTableCellElement) {
+      await dispatchClick(cell);
+      break;
+    }
+    const next = deadlinePopup().querySelector(".ant-picker-header-next-btn");
+    if (!(next instanceof HTMLElement)) throw new Error(`Date cell ${date} is missing.`);
+    await dispatchClick(next);
+    await flushReact();
+  }
+  const columns = deadlinePopup().querySelectorAll(".ant-picker-time-panel-column");
+  for (const [index, value] of [[0, hour], [1, minute]] as const) {
+    const cell = Array.from(columns.item(index)?.querySelectorAll("li") ?? []).find(
+      (candidate) => candidate.textContent?.trim() === value,
+    );
+    if (!(cell instanceof HTMLLIElement)) throw new Error(`Time cell ${value} is missing.`);
+    await dispatchClick(cell);
+  }
+  const ok = deadlinePopup().querySelector(".ant-picker-ok button");
+  if (!(ok instanceof HTMLButtonElement)) throw new Error("Deadline confirmation button is missing.");
+  await dispatchClick(ok);
+  await flushReact();
+}
 
 function deferred<T>(): { promise: Promise<T>; resolve(value: T): void } {
   let resolvePromise: (value: T) => void = () => undefined;
@@ -152,6 +189,19 @@ describe("TasksPage Responsible Division classification", () => {
 
   beforeEach(() => {
     restoreActEnvironment = enableReactActEnvironment();
+    vi.stubGlobal("ResizeObserver", class {
+      observe(): void {}
+      disconnect(): void {}
+      unobserve(): void {}
+    });
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: vi.fn(() => ({
+        addEventListener: vi.fn(), addListener: vi.fn(), matches: false, media: "",
+        removeEventListener: vi.fn(), removeListener: vi.fn(),
+      })),
+      writable: true,
+    });
     localStorage.clear();
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(executive);
@@ -190,6 +240,7 @@ describe("TasksPage Responsible Division classification", () => {
     const unexpectedWarnings = [...warnSpy.mock.calls];
     errorSpy.mockRestore();
     warnSpy.mockRestore();
+    vi.unstubAllGlobals();
     localStorage.clear();
     resetAttachmentFeatureAvailabilityForTests();
     restoreActEnvironment?.();
@@ -296,10 +347,7 @@ describe("TasksPage Responsible Division classification", () => {
     const form = card.querySelector<HTMLElement>(".task-reassignment-actions")!;
     const select = form.querySelector("select")!;
     await changeSelect(select, commonUser.userId);
-    const date = form.querySelector<HTMLInputElement>('input[type="date"]')!;
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(date, "2031-09-03");
-    await dispatchEventInAct(date, new Event("change", { bubbles: true }));
-    await flushReact();
+    await chooseDeadline(form, "2031-09-03", "18", "00");
     expect(exactButton(form, "Reatribuie").disabled).toBe(false);
     await classifyBar(card);
     expect(card.querySelector(".task-reassignment-actions")).toBe(form);
@@ -314,7 +362,8 @@ describe("TasksPage Responsible Division classification", () => {
     await flushReact();
     expect(form.textContent).toContain(commonUser.displayName);
     expect(select.value).toBe("");
-    expect(date.value).toBe("2031-09-03");
+    const input = form.querySelector<HTMLInputElement>(".assignment-deadline-picker input");
+    expect(input?.value).toBe("03.09.2031 18:00");
     expect(exactButton(form, "Reatribuie").disabled).toBe(true);
     expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenLastCalledWith("test-token", locationId, barId);
     expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();

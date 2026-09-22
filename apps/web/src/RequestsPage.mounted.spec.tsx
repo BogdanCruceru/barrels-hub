@@ -7,7 +7,7 @@ import type {
   TaskDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { createElement } from "react";
+import { createElement, type ChangeEvent } from "react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
@@ -18,6 +18,7 @@ import {
 import { AuthProvider } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { RequestsPage } from "./RequestsPage";
+import type { TaskDeadlineParts } from "./TaskDeadlinePicker";
 import {
   dispatchClick,
   dispatchEventInAct,
@@ -65,6 +66,44 @@ vi.mock("./api", async (importOriginal) => ({
   markRequestDecisionRead: apiMocks.markRequestDecisionRead,
   takeRequestForReview: apiMocks.takeRequestForReview,
 }));
+
+vi.mock("./TaskDeadlinePicker", () => {
+  function MockTaskDeadlinePicker({
+    disabled,
+    onClear,
+    onConfirm,
+    value,
+  }: {
+    disabled?: boolean;
+    onClear(): void;
+    onConfirm(value: TaskDeadlineParts): void;
+    value: TaskDeadlineParts;
+  }): React.JSX.Element {
+    function update(event: ChangeEvent<HTMLInputElement>): void {
+      const match = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/.exec(event.currentTarget.value);
+      if (!match) throw new Error("Malformed deadline test value.");
+      const [, date, hour, minute] = match;
+      if (date === undefined || hour === undefined || minute === undefined) {
+        throw new Error("Deadline test value is missing a required capture group.");
+      }
+      onConfirm({ date, hour, minute });
+    }
+
+    return createElement(
+      "div",
+      { className: "assignment-deadline-picker", "data-minute": value.minute },
+      createElement("input", {
+        "aria-label": "Termen",
+        disabled,
+        onChange: update,
+        value: value.date ? `${value.date} ${value.hour}:${value.minute}` : "",
+      }),
+      createElement("button", { disabled, onClick: onClear, type: "button" }, "Curăță termenul"),
+    );
+  }
+
+  return { TaskDeadlinePicker: MockTaskDeadlinePicker };
+});
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
 const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
@@ -431,13 +470,10 @@ describe("RequestsPage mounted attachment integration", () => {
 
       const panel = mounted.container.querySelector(".assignment-panel");
       if (!(panel instanceof HTMLElement)) throw new Error("Assignment panel is missing.");
-      const date = panel.querySelector('input[type="date"]');
-      if (!(date instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
-      const hour = labelSelect(panel, "Ora");
-      const minute = labelSelect(panel, "Minute");
+      const deadline = panel.querySelector('.assignment-deadline-picker input[aria-label="Termen"]');
+      if (!(deadline instanceof HTMLInputElement)) throw new Error("Deadline picker is missing.");
       const selectedDivision = labelSelect(panel, "Divizie responsabilă");
-      expect(minute.value).toBe("00");
-      expect(minute.required).toBe(false);
+      expect(panel.querySelector(".assignment-deadline-picker")?.getAttribute("data-minute")).toBe("00");
       const label =
         mode === "direct"
           ? "Atribuie direct"
@@ -454,11 +490,9 @@ describe("RequestsPage mounted attachment integration", () => {
         );
       }
       expect(exactButton(panel, label).disabled).toBe(true);
-      await changeValue(date, "2020-09-03");
+      await changeValue(deadline, "2020-09-03 18:00");
       expect(exactButton(panel, label).disabled).toBe(true);
-      await changeValue(hour, "18");
-      expect(exactButton(panel, label).disabled).toBe(true);
-      await changeValue(date, "2030-09-03");
+      await changeValue(deadline, "2030-09-03 18:00");
       expect(exactButton(panel, label).disabled).toBe(false);
       await dispatchClick(exactButton(panel, label));
       await flushReact();
@@ -483,9 +517,8 @@ describe("RequestsPage mounted attachment integration", () => {
               },
         );
       }
-      expect(date.value).toBe("");
-      expect(hour.value).toBe("");
-      expect(minute.value).toBe("00");
+      expect(deadline.value).toBe("");
+      expect(panel.querySelector(".assignment-deadline-picker")?.getAttribute("data-minute")).toBe("00");
     },
   );
 

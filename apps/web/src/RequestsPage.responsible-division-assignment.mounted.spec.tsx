@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import type { AuthPrincipal, DirectoryUserDto, WorkRequestDto } from "@barrels/contracts";
-import { createElement } from "react";
+import { createElement, type ChangeEvent } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
 import { AuthProvider } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { RequestsPage } from "./RequestsPage";
+import type { TaskDeadlineParts } from "./TaskDeadlinePicker";
 import {
   dispatchClick,
   dispatchEventInAct,
@@ -41,6 +42,44 @@ vi.mock("./api", async (importOriginal) => ({
   listManagerNotifications: apiMocks.listManagerNotifications,
   listTasks: apiMocks.listTasks,
 }));
+
+vi.mock("./TaskDeadlinePicker", () => {
+  function MockTaskDeadlinePicker({
+    disabled,
+    onClear,
+    onConfirm,
+    value,
+  }: {
+    disabled?: boolean;
+    onClear(): void;
+    onConfirm(value: TaskDeadlineParts): void;
+    value: TaskDeadlineParts;
+  }): React.JSX.Element {
+    function update(event: ChangeEvent<HTMLInputElement>): void {
+      const match = /^(\d{4}-\d{2}-\d{2}) (\d{2}):(\d{2})$/.exec(event.currentTarget.value);
+      if (!match) throw new Error("Malformed deadline test value.");
+      const [, date, hour, minute] = match;
+      if (date === undefined || hour === undefined || minute === undefined) {
+        throw new Error("Deadline test value is missing a required capture group.");
+      }
+      onConfirm({ date, hour, minute });
+    }
+
+    return createElement(
+      "div",
+      { className: "assignment-deadline-picker", "data-minute": value.minute },
+      createElement("input", {
+        "aria-label": "Termen",
+        disabled,
+        onChange: update,
+        value: value.date ? `${value.date} ${value.hour}:${value.minute}` : "",
+      }),
+      createElement("button", { disabled, onClick: onClear, type: "button" }, "Curăță termenul"),
+    );
+  }
+
+  return { TaskDeadlinePicker: MockTaskDeadlinePicker };
+});
 
 vi.mock("./attachments/AttachmentPanel", () => ({
   AttachmentPanel: () => createElement("div", null, "Fotografii test"),
@@ -183,10 +222,9 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
   }
 
   async function fillDeadline(panel: HTMLElement): Promise<void> {
-    const date = panel.querySelector('input[type="date"]');
-    if (!(date instanceof HTMLInputElement)) throw new Error("Deadline is missing.");
-    await changeValue(date, "2030-09-03");
-    await changeValue(labelSelect(panel, "Ora"), "18");
+    const deadline = panel.querySelector('.assignment-deadline-picker input[aria-label="Termen"]');
+    if (!(deadline instanceof HTMLInputElement)) throw new Error("Deadline picker is missing.");
+    await changeValue(deadline, "2030-09-03 18:00");
   }
 
   function twoDivisions(): void {
@@ -617,12 +655,11 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
     const mounted = await mountPage([assignmentRequest(requestA, locationA)]);
     const panel = mounted.container.querySelector(".assignment-panel");
     if (!(panel instanceof HTMLElement)) throw new Error("Assignment panel is missing.");
-    const date = panel.querySelector('input[type="date"]');
-    if (!(date instanceof HTMLInputElement)) throw new Error("Deadline date is missing.");
+    const deadline = panel.querySelector('.assignment-deadline-picker input[aria-label="Termen"]');
+    if (!(deadline instanceof HTMLInputElement)) throw new Error("Deadline picker is missing.");
     await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
     await changeValue(labelSelect(panel, "Executant"), assigneeId);
-    await changeValue(date, "2030-09-03");
-    await changeValue(labelSelect(panel, "Ora"), "18");
+    await changeValue(deadline, "2030-09-03 18:00");
     await dispatchClick(exactButton(panel, "Atribuie direct"));
     await flushReact();
     await flushReact();
