@@ -13,6 +13,7 @@ import { OrganizationService } from "../organization/organization.service";
 import { DatabaseService } from "./database.service";
 import {
   APPLICATION_TABLES,
+  CLEAN_BASELINE_APPLICATION_TABLES,
   CLEAN_BASELINE_CHECKSUM,
   CLEAN_BASELINE_ID,
   assertFreshTarget,
@@ -40,6 +41,7 @@ const internals = (db: DatabaseService) =>
     connect(): Promise<void>;
     schemaExecutor(): SchemaExecutor;
     runSchemaMigrationV17(): Promise<void>;
+    runSchemaMigrationV18(): Promise<void>;
     initializationPhase(phase: string): Promise<void>;
   };
 async function fixture(engine: Engine) {
@@ -129,8 +131,10 @@ for (const engine of ["pglite", "postgres"] as const) {
           async (kind) => {
             const { db } = await start();
             const skip = vi.spyOn(internals(db), "runSchemaMigrationV17").mockResolvedValue(undefined);
+            const skipV18 = vi.spyOn(internals(db), "runSchemaMigrationV18").mockResolvedValue(undefined);
             await db.onModuleInit();
             skip.mockRestore();
+            skipV18.mockRestore();
             await executor(db).exec(`DO $$ BEGIN
               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN
                 CREATE ROLE service_role NOLOGIN;
@@ -142,12 +146,12 @@ for (const engine of ["pglite", "postgres"] as const) {
             if (kind !== "table") await db.query(
               "ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO service_role",
             );
-            const before = await readSchemaContract(executor(db), APPLICATION_TABLES);
+            const before = await readSchemaContract(executor(db), CLEAN_BASELINE_APPLICATION_TABLES);
             const locations = (await db.query("SELECT * FROM locations ORDER BY id")).rows;
             const ledger = (await db.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
             await db.onModuleInit();
             expect(await readMetadataContract(executor(db))).toEqual(metadataContracts.postgres);
-            expect(await readSchemaContract(executor(db), APPLICATION_TABLES)).toEqual(before);
+            expect(await readSchemaContract(executor(db), CLEAN_BASELINE_APPLICATION_TABLES)).toEqual(before);
             expect((await db.query("SELECT * FROM locations ORDER BY id")).rows).toEqual(locations);
             expect((await db.query("SELECT * FROM schema_migrations WHERE version<=16 ORDER BY version")).rows).toEqual(ledger);
             expect((await db.query("SELECT count(*)::int AS count FROM schema_migrations WHERE version=17")).rows[0]?.count).toBe(1);
@@ -160,8 +164,10 @@ for (const engine of ["pglite", "postgres"] as const) {
         it("refuses unreviewed metadata default grantees and rolls back v17 atomically", async () => {
           const { db } = await start();
           const skip = vi.spyOn(internals(db), "runSchemaMigrationV17").mockResolvedValue(undefined);
+          const skipV18 = vi.spyOn(internals(db), "runSchemaMigrationV18").mockResolvedValue(undefined);
           await db.onModuleInit();
           skip.mockRestore();
+          skipV18.mockRestore();
           await executor(db).exec(`DO $$ BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='bh103_unreviewed_metadata') THEN
               CREATE ROLE bh103_unreviewed_metadata NOLOGIN;
@@ -217,10 +223,10 @@ for (const engine of ["pglite", "postgres"] as const) {
         ).resolves.toEqual({ status: "INITIALIZED" });
         expect(
           (await db.query("SELECT version FROM schema_migrations ORDER BY version")).rows,
-        ).toEqual([{ version: 17 }]);
+        ).toEqual([{ version: 17 }, { version: 18 }]);
         expect(await db.schemaState()).toMatchObject({
           origin: "CLEAN_BASELINE",
-          version: 17,
+          version: 18,
           receipt: {
             baseline_id: CLEAN_BASELINE_ID,
             baseline_checksum: CLEAN_BASELINE_CHECKSUM,
@@ -228,9 +234,13 @@ for (const engine of ["pglite", "postgres"] as const) {
           },
         });
         await assertZeroOperationalRows(executor(db));
-        expect(await readSchemaContract(executor(db), APPLICATION_TABLES)).toEqual(
-          cleanBaselineContract(engine),
-        );
+        const unchanged = CLEAN_BASELINE_APPLICATION_TABLES.filter((table) => table !== "tasks");
+        const expected = Object.fromEntries(Object.entries(cleanBaselineContract(engine)).map(([key, rows]) => [
+          key,
+          (rows as Array<{ table_name?: string; name?: string }>).filter((row) =>
+            row.table_name !== "tasks" && row.name !== "tasks"),
+        ]));
+        expect(await readSchemaContract(executor(db), unchanged)).toEqual(expected);
         await expect(new AttachmentsRepository(db).assertSchemaVersion9()).resolves.toBeUndefined();
         expect(
           await new OrganizationService(db, new AdminOrganizationRepository(db)).listLocations(),
@@ -243,17 +253,19 @@ for (const engine of ["pglite", "postgres"] as const) {
         await restarted.onModuleInit();
         await assertZeroOperationalRows(executor(restarted));
         expect(await restarted.hasSchemaCapability(16)).toBe(true);
-        expect(await restarted.hasSchemaCapability(18)).toBe(false);
+        expect(await restarted.hasSchemaCapability(18)).toBe(true);
         expect((await restarted.query("SELECT version FROM schema_migrations")).rows).toEqual([
-          { version: 17 },
+          { version: 17 }, { version: 18 },
         ]);
       }, 60_000);
 
       it("preserves populated legacy v16, original ledger timestamps, edits and added Locations on v17 upgrade", async () => {
         const { db, make, binding } = await start();
         const skip = vi.spyOn(internals(db), "runSchemaMigrationV17").mockResolvedValue(undefined);
+        const skipV18 = vi.spyOn(internals(db), "runSchemaMigrationV18").mockResolvedValue(undefined);
         await db.onModuleInit();
         skip.mockRestore();
+        skipV18.mockRestore();
         const beforeLedger = (await db.query("SELECT * FROM schema_migrations ORDER BY version"))
           .rows;
         expect(beforeLedger.map((r) => r.version)).toEqual(
@@ -297,8 +309,9 @@ for (const engine of ["pglite", "postgres"] as const) {
       it("compares the frozen baseline with an independently executed historical migration chain", async () => {
         const { db } = await start();
         vi.spyOn(internals(db), "runSchemaMigrationV17").mockResolvedValue(undefined);
+        vi.spyOn(internals(db), "runSchemaMigrationV18").mockResolvedValue(undefined);
         await db.onModuleInit();
-        expect(await readSchemaContract(executor(db), APPLICATION_TABLES)).toEqual(
+        expect(await readSchemaContract(executor(db), CLEAN_BASELINE_APPLICATION_TABLES)).toEqual(
           cleanBaselineContract(engine),
         );
       }, 60_000);
@@ -320,7 +333,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         expect((await restarted.schemaState()).origin).toBe("CLEAN_BASELINE");
       }, 60_000);
 
-      it.each(["after-binding", "before-baseline", "after-baseline", "after-v17", "before-commit"])(
+      it.each(["after-binding", "before-baseline", "after-baseline", "after-v17", "after-v18", "before-commit"])(
         "rolls back the entire initialization after %s failure",
         async (phase) => {
           const { db, binding } = await start();
@@ -449,7 +462,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         );
         await assertZeroOperationalRows(executor(db));
         expect((await db.query("SELECT version FROM schema_migrations")).rows).toEqual([
-          { version: 17 },
+          { version: 17 }, { version: 18 },
         ]);
       }, 60_000);
 
@@ -527,7 +540,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         await db.query("UPDATE schema_migrations SET version=16 WHERE version=17");
         await expect(db.onModuleInit()).rejects.toThrow("initialization_clean_history_invalid");
         expect((await db.query("SELECT version FROM schema_migrations")).rows).toEqual([
-          { version: 16 },
+          { version: 16 }, { version: 18 },
         ]);
       }, 60_000);
 
@@ -603,7 +616,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         await db.query("ALTER TABLE schema_initialization RENAME TO missing_receipt");
         await expect(db.onModuleInit()).rejects.toThrow("initialization_unmarked_history_invalid");
         expect((await db.query("SELECT version FROM schema_migrations")).rows).toEqual([
-          { version: 17 },
+          { version: 17 }, { version: 18 },
         ]);
         expect(
           (await db.query("SELECT count(*)::int AS count FROM locations")).rows[0]?.count,

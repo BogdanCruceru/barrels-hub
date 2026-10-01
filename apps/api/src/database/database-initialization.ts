@@ -3,14 +3,15 @@ import baseline from "./clean-baseline-v16.json";
 import metadataContracts from "./initialization-v17.contracts.json";
 import { readSchemaContract, type SchemaExecutor } from "./schema-contract";
 import { verifyManagedApplication, verifyManagedDefaults, verifyManagedFootprint, type ManagedCleanProfile } from "./managed-clean-profile";
+import { verifySchemaMigrationV18 } from "./schema-v18";
 
-export const CURRENT_SCHEMA_VERSION = 17;
+export const CURRENT_SCHEMA_VERSION = 18;
 export const CLEAN_BASELINE_ID = "report-track-clean-v16-v1";
 export const CLEAN_BASELINE_CHECKSUM =
   "60650e7aa4a8ed09711bdf16cad960cd6b622f2b15a783f3d7235fcdf7ba522c";
 export const INITIALIZATION_LOCK = "SELECT pg_catalog.pg_advisory_lock(103, 1700)";
 export const INITIALIZATION_UNLOCK = "SELECT pg_catalog.pg_advisory_unlock(103, 1700)";
-export const APPLICATION_TABLES = Object.freeze([
+export const CLEAN_BASELINE_APPLICATION_TABLES = Object.freeze([
   "attachments",
   "audit_events",
   "auth_refresh_tokens",
@@ -29,6 +30,13 @@ export const APPLICATION_TABLES = Object.freeze([
   "users",
   "work_requests",
 ]);
+export const APPLICATION_TABLES = Object.freeze([
+  ...CLEAN_BASELINE_APPLICATION_TABLES,
+  "task_operational_events",
+]);
+const CLEAN_BASELINE_UNCHANGED_TABLES = Object.freeze(
+  CLEAN_BASELINE_APPLICATION_TABLES.filter((table) => table !== "tasks"),
+);
 export type PersistentEngine = "postgres" | "pglite";
 export type InitializationOrigin = "LEGACY" | "CLEAN_BASELINE";
 export interface InitializationReceipt {
@@ -213,15 +221,25 @@ export async function verifyCleanSchema(
   db: SchemaExecutor,
   engine: PersistentEngine,
   profile?: ManagedCleanProfile,
+  includesV18 = false,
 ): Promise<void> {
   verifyBaselineArtifact();
   if (profile) await verifyManagedApplication(db);
+  const baselineTables = includesV18 ? CLEAN_BASELINE_UNCHANGED_TABLES : CLEAN_BASELINE_APPLICATION_TABLES;
+  const expectedBaselineContract = includesV18
+    ? Object.fromEntries(Object.entries(cleanBaselineContract(engine)).map(([key, rows]) => [
+      key,
+      (rows as Array<{ table_name?: string; name?: string }>).filter((row) =>
+        row.table_name !== "tasks" && row.name !== "tasks"),
+    ]))
+    : cleanBaselineContract(engine);
   if (
-    JSON.stringify(await readSchemaContract(db, APPLICATION_TABLES, !!profile)) !==
-    JSON.stringify(cleanBaselineContract(engine))
+    JSON.stringify(await readSchemaContract(db, baselineTables, !!profile)) !==
+    JSON.stringify(expectedBaselineContract)
   ) {
     initializationFailure("clean_baseline_schema_mismatch");
   }
+  if (includesV18) await verifySchemaMigrationV18(db, engine === "postgres");
   // No shadow application objects, foreign tables, views or extra public routines are accepted.
   const expectedNames = new Set<string>([
     ...APPLICATION_TABLES,
@@ -268,16 +286,19 @@ export async function classifySchema(
         receipt.baseline_id !== null ||
         receipt.baseline_checksum !== null ||
         receipt.baseline_version !== null ||
-        versions.length !== 17 ||
-        versions.some((v, i) => v !== i + 1)
+        !(
+          (versions.length === 17 && versions.every((v, i) => v === i + 1)) ||
+          (versions.length === 18 && versions.every((v, i) => v === i + 1))
+        )
       )
         initializationFailure("initialization_legacy_history_invalid");
+      if (versions.length === 18) await verifySchemaMigrationV18(db, engine === "postgres");
     } else if (receipt.origin === "CLEAN_BASELINE") {
       if (
         receipt.baseline_id !== CLEAN_BASELINE_ID ||
         receipt.baseline_checksum !== CLEAN_BASELINE_CHECKSUM ||
         receipt.baseline_version !== 16 ||
-        JSON.stringify(versions) !== "[17]"
+        !(JSON.stringify(versions) === "[17]" || JSON.stringify(versions) === "[17,18]")
       )
         initializationFailure("initialization_clean_history_invalid");
       if (!profile) {
@@ -285,9 +306,9 @@ export async function classifySchema(
           WHERE nspname NOT IN ('public','information_schema') AND nspname NOT LIKE 'pg_%'`);
         if (extra.rows.length) initializationFailure("clean_provider_profile_required_or_unexpected_schema");
       }
-      await verifyCleanSchema(db, engine, profile);
+      await verifyCleanSchema(db, engine, profile, versions.length === 2);
     } else initializationFailure("initialization_origin_unknown");
-    return { origin: receipt.origin, version: 17, receipt };
+    return { origin: receipt.origin, version: versions[versions.length - 1]!, receipt };
   }
   if (profile) initializationFailure("managed_clean_receipt_required");
   if (!ledgerObject) {

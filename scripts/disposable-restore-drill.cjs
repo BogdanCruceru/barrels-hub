@@ -240,7 +240,7 @@ async function provision(suffix) {
   return container;
 }
 async function seed(db) {
-  const ids = Object.fromEntries(['location', 'division', 'mapping', 'manager', 'worker', 'membership', 'scope', 'request', 'parent', 'approval', 'successor', 'child'].map((key) => [key, randomUUID()]));
+  const ids = Object.fromEntries(['location', 'division', 'mapping', 'manager', 'worker', 'membership', 'scope', 'request', 'parent', 'followup', 'grandfollowup', 'approval', 'successor', 'child'].map((key) => [key, randomUUID()]));
   const stamp = '2026-01-01T00:00:00.000Z';
   await db.transaction(async (tx) => {
     await tx.query("INSERT INTO locations(id,code,name) VALUES($1,'DRILL','Synthetic restore location')", [ids.location]);
@@ -259,16 +259,18 @@ async function seed(db) {
         title: `Synthetic ${key}`, description: 'Synthetic restore proof only', createdAt: stamp, updatedAt: stamp };
       await tx.query('INSERT INTO work_requests(id,reporter_id,idempotency_key,payload,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$5)', [ids[key],ids.manager,`drill-${key}`,payload,stamp]);
     }
-    async function task(key, source, fulfillment) {
+    async function task(key, source, fulfillment, predecessor = null) {
       const payload = { id: ids[key], code: `BT-DRILL-${await dbSequence(tx, 'task_code_seq')}`, sourceRequestId: ids[source],
         locationId: ids.location, responsibleDivisionId: ids.division, assigneeId: ids.worker, assigneeName: 'Synthetic worker',
         title: `Synthetic ${key}`, status: fulfillment ? 'RESOLVED' : 'ASSIGNED',
         ...(fulfillment ? { managerDecision: 'CLOSED' } : {}), createdAt: stamp, updatedAt: stamp };
-      await tx.query(`INSERT INTO tasks(id,source_request_id,assignee_id,location_id,responsible_division_id,fulfillment_approval_id,payload,created_at,updated_at)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8)`, [ids[key],ids[source],ids.worker,ids.location,ids.division,fulfillment ? ids[source] : null,payload,stamp]);
+      await tx.query(`INSERT INTO tasks(id,source_request_id,assignee_id,location_id,responsible_division_id,fulfillment_approval_id,predecessor_task_id,payload,created_at,updated_at)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$9)`, [ids[key],ids[source],ids.worker,ids.location,ids.division,fulfillment ? ids[source] : null,predecessor ? ids[predecessor] : null,payload,stamp]);
     }
     await request('request','PROBLEM_REPORT','ASSIGNED');
     await task('parent','request',false);
+    await task('followup','request',false,'parent');
+    await task('grandfollowup','request',false,'followup');
     for (const key of ['approval','successor']) {
       await request(key,'APPROVAL_REQUEST',key === 'approval' ? 'REJECTED' : 'APPROVED');
       await tx.query(`UPDATE work_requests SET source_task_id=$2,approval_location_id=$3,approval_authority_type='DIVISION',
@@ -277,6 +279,10 @@ async function seed(db) {
         [ids[key],ids.parent,ids.location,ids.division,ids.manager,stamp,key === 'successor' ? ids.approval : null]);
     }
     await task('child','successor',true);
+    await tx.query(`INSERT INTO task_operational_events
+      (id,task_id,event_type,actor_id,instruction_text,follow_up_task_id,idempotency_key,payload_fingerprint,created_at)
+      VALUES($1,$2,'FOLLOW_UP_CREATED',$3,'Synthetic follow-up instruction',$4,'drill-followup-1','drill-followup-fingerprint-1',$5)`,
+      [randomUUID(),ids.parent,ids.manager,ids.followup,stamp]);
     for (const key of ['parent','child']) {
       await tx.query(`INSERT INTO audit_events(id,actor_id,action,resource_id,resource_type,occurred_at,metadata)
         VALUES($1,$2,'drill.synthetic',$3,'task',$4,'{"synthetic":true}')`, [randomUUID(),ids.manager,ids[key],stamp]);
@@ -297,7 +303,7 @@ async function snapshot(pool) {
     fingerprints[tablename] = row.hash;
   }
   const ledger = (await pool.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r) => r.version);
-  assert.deepEqual(ledger, Array.from({length:17},(_,i)=>i+1));
+  assert.deepEqual(ledger, Array.from({length:18},(_,i)=>i+1));
   assert.equal(counts.schema_initialization,1);
   assert.equal((await pool.query('SELECT origin FROM schema_initialization')).rows[0].origin,'LEGACY');
   // NULL relacl means PostgreSQL's default owner-only ACL, not missing protection.
@@ -330,7 +336,83 @@ async function snapshot(pool) {
     JOIN users u ON u.id=r.approval_decided_by_id WHERE r.blocks_completion`)).rows[0].n;
   assert.equal(linked,2);
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM tasks t JOIN work_requests r ON r.id=t.fulfillment_approval_id AND t.source_request_id=r.id WHERE r.supersedes_approval_id IS NOT NULL')).rows[0].n,1);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM tasks child
+    JOIN tasks parent ON parent.id=child.predecessor_task_id
+    WHERE child.source_request_id=parent.source_request_id`)).rows[0].n,5);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM task_operational_events e
+    JOIN tasks child ON child.id=e.follow_up_task_id AND child.predecessor_task_id=e.task_id
+    WHERE e.event_type='FOLLOW_UP_CREATED'`)).rows[0].n,2);
+  const v18Objects = await pool.query(`SELECT c.relname,c.relrowsecurity,
+    coalesce(c.relacl,acldefault('r',c.relowner))::text AS effective_acl
+    FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    WHERE n.nspname='public' AND c.relname='task_operational_events'`);
+  assert.deepEqual(v18Objects.rows.map((r)=>r.relrowsecurity),[true]);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM pg_constraint
+    WHERE conname IN ('tasks_v18_predecessor_source_fk','tasks_v18_predecessor_not_self_check',
+      'task_operational_events_follow_up_direct_child_fk','task_operational_events_idempotency_shape_check')`)).rows[0].n,4);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
+    WHERE c.relname IN ('tasks_v18_one_direct_child_unique','task_operational_events_idempotency_unique')
+      AND i.indisunique AND i.indisvalid AND i.indisready`)).rows[0].n,2);
   return {ledger,counts,fingerprints,security,constraints,policies,defaultPrivileges,sequences};
+}
+async function assertV18Behavior(db, pool) {
+  const ids = Object.fromEntries(['user','location','division','mapping','request','otherRequest','parent','child','grandchild','crossParent','raceParent','racerOne','racerTwo'].map((key) => [key, randomUUID()]));
+  const stamp = '2026-10-01T10:00:00.000Z';
+  await db.query(`INSERT INTO locations(id,code,name) VALUES($1,'V18','V18 synthetic location')`, [ids.location]);
+  await db.query(`INSERT INTO divisions(id,code,name) VALUES($1,'V18','V18 synthetic division')`, [ids.division]);
+  await db.query(`INSERT INTO location_divisions(id,location_id,division_id) VALUES($1,$2,$3)`, [ids.mapping,ids.location,ids.division]);
+  await db.query(`INSERT INTO users(id,display_name,email,secret_hash,roles,location_ids,created_at,updated_at)
+    VALUES($1,'V18 synthetic actor','v18-actor@example.invalid','SYNTHETIC-NOT-A-LOGIN-HASH','["EXECUTIVE_MANAGER"]'::jsonb,$2::jsonb,$3,$3)`, [ids.user,JSON.stringify([ids.location]),stamp]);
+  for (const key of ['request','otherRequest']) await db.query(`INSERT INTO work_requests(id,reporter_id,idempotency_key,payload,created_at,updated_at)
+    VALUES($1,$2,$3,'{"kind":"PROBLEM_REPORT","status":"ASSIGNED"}'::jsonb,$4,$4)`, [ids[key],ids.user,`v18-${key}`,stamp]);
+  const task = (id, source, predecessor = null) => db.query(`INSERT INTO tasks
+    (id,source_request_id,assignee_id,location_id,responsible_division_id,predecessor_task_id,payload,created_at,updated_at)
+    VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$8)`, [id,source,ids.user,ids.location,ids.division,predecessor,JSON.stringify({id,sourceRequestId:source,assigneeId:ids.user,status:'ASSIGNED'}),stamp]);
+  await task(ids.parent,ids.request);
+  await task(ids.child,ids.request,ids.parent);
+  await task(ids.grandchild,ids.request,ids.child);
+  await assert.rejects(db.query('UPDATE tasks SET predecessor_task_id=id WHERE id=$1',[ids.parent]),(error)=>error.code==='23514');
+  await task(ids.crossParent,ids.request);
+  await assert.rejects(task(randomUUID(),ids.otherRequest,ids.crossParent),(error)=>error.code==='23503');
+  await assert.rejects(task(randomUUID(),ids.request,ids.parent),(error)=>error.code==='23505');
+  const event = (id, fingerprint, followUp = ids.child, key = 'v18-idempotency') => db.query(`INSERT INTO task_operational_events
+    (id,task_id,event_type,actor_id,instruction_text,follow_up_task_id,idempotency_key,payload_fingerprint,created_at)
+    VALUES($1,$2,'FOLLOW_UP_CREATED',$3,'Synthetic idempotency proof',$4,$5,$6,$7)`, [id,ids.parent,ids.user,followUp,key,fingerprint,stamp]);
+  await event(randomUUID(),'v18-fingerprint-a');
+  await assert.rejects(event(randomUUID(),'v18-fingerprint-b'),(error)=>error.code==='23505');
+  await assert.rejects(event(randomUUID(),'v18-invalid-followup',ids.parent,'v18-invalid-followup'),(error)=>error.code==='23503');
+  await task(ids.raceParent,ids.otherRequest);
+  const results = await Promise.allSettled([task(ids.racerOne,ids.otherRequest,ids.raceParent),task(ids.racerTwo,ids.otherRequest,ids.raceParent)]);
+  assert.equal(results.filter((result)=>result.status==='fulfilled').length,1);
+  assert.equal(results.filter((result)=>result.status==='rejected' && result.reason?.code==='23505').length,1);
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM task_operational_events
+    WHERE idempotency_key='v18-idempotency' AND payload_fingerprint='v18-fingerprint-a'`)).rows[0].n,1);
+}
+async function proveV18Rollback(container, Pool, ConfigService, DatabaseService) {
+  const db = new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:container.url}));
+  const original = db.runSchemaMigrationV18.bind(db);
+  db.runSchemaMigrationV18 = async () => undefined;
+  try { await db.onModuleInit(); } finally { db.runSchemaMigrationV18 = original; }
+  await db.query('CREATE TABLE task_operational_events (id uuid PRIMARY KEY)');
+  await assert.rejects(db.onModuleInit());
+  const pool = new Pool({connectionString:container.url});
+  try {
+    assert.deepEqual((await pool.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r)=>r.version),Array.from({length:17},(_,i)=>i+1),'v18 rollback ledger');
+    assert.equal((await pool.query(`SELECT count(*)::int AS n FROM information_schema.columns
+      WHERE table_schema='public' AND table_name='tasks' AND column_name='predecessor_task_id'`)).rows[0].n,0,'v18 rollback predecessor column');
+  } finally { await pool.end(); await db.onApplicationShutdown(); }
+}
+async function proveCleanV18(container, Pool, ConfigService, DatabaseService) {
+  const db = new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:container.url}));
+  const pool = new Pool({connectionString:container.url});
+  try {
+    const identity = (await pool.query("SELECT current_database() AS database,current_user AS user,host(inet_server_addr()) AS address,inet_server_port() AS port")).rows[0];
+    await db.initializeClean({engine:'postgres',database:container.db,user:identity.user,serverAddress:identity.address,
+      serverPort:identity.port,initializationId:randomUUID(),exclusiveProvisioning:true});
+    assert.deepEqual((await pool.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r)=>r.version),[17,18]);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public'")).rows[0].n,19);
+    assert.equal((await pool.query('SELECT count(*)::int AS n FROM task_operational_events')).rows[0].n,0);
+  } finally { await pool.end(); await db.onApplicationShutdown(); }
 }
 async function main() {
   localDocker = createLocalDocker();
@@ -349,18 +431,37 @@ async function main() {
     const source = await provision('source');
     stage = 'provision target';
     const target = await provision('target');
+    const rollback = await provision('rollback');
+    const clean = await provision('clean');
     assert.notEqual(source.id, target.id);
     stage = 'source migration and synthetic seed';
     database = new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:source.url}));
-    await database.onModuleInit(); // Real migration path only; no identity seed, server or workers.
+    const originalV18 = database.runSchemaMigrationV18.bind(database);
+    database.runSchemaMigrationV18 = async () => undefined;
+    try { await database.onModuleInit(); } finally { database.runSchemaMigrationV18 = originalV18; }
+    const legacyUser = randomUUID(), legacyRequest = randomUUID(), legacyTask = randomUUID(), legacyLocation = randomUUID(), legacyDivision = randomUUID(), legacyMapping = randomUUID();
+    await database.query(`INSERT INTO locations(id,code,name) VALUES($1,'LG18','Legacy v17 synthetic location')`,[legacyLocation]);
+    await database.query(`INSERT INTO divisions(id,code,name) VALUES($1,'LG18','Legacy v17 synthetic division')`,[legacyDivision]);
+    await database.query(`INSERT INTO location_divisions(id,location_id,division_id) VALUES($1,$2,$3)`,[legacyMapping,legacyLocation,legacyDivision]);
+    await database.query(`INSERT INTO users(id,display_name,email,secret_hash,roles,location_ids,created_at,updated_at)
+      VALUES($1,'Legacy synthetic actor','legacy-v17@example.invalid','SYNTHETIC-NOT-A-LOGIN-HASH','["EXECUTIVE_MANAGER"]'::jsonb,'[]'::jsonb,now(),now())`,[legacyUser]);
+    await database.query(`INSERT INTO work_requests(id,reporter_id,idempotency_key,payload,created_at,updated_at)
+      VALUES($1,$2,'legacy-v17-request','{"kind":"PROBLEM_REPORT","status":"ASSIGNED"}'::jsonb,now(),now())`,[legacyRequest,legacyUser]);
+    await database.query(`INSERT INTO tasks(id,source_request_id,assignee_id,location_id,responsible_division_id,payload,created_at,updated_at)
+      VALUES($1,$2,$3,$4,$5,$6::jsonb,now(),now())`,[legacyTask,legacyRequest,legacyUser,legacyLocation,legacyDivision,JSON.stringify({id:legacyTask,sourceRequestId:legacyRequest,assigneeId:legacyUser,status:'ASSIGNED'})]);
+    await database.onModuleInit();
+    assert.equal((await database.query('SELECT predecessor_task_id FROM tasks WHERE id=$1',[legacyTask])).rows[0].predecessor_task_id,null);
     await seed(database);
+    const sourcePool = new Pool({connectionString:source.url}); pools.push(sourcePool);
+    await assertV18Behavior(database,sourcePool);
     await database.onApplicationShutdown();
     database = undefined;
-    const sourcePool = new Pool({connectionString:source.url}); pools.push(sourcePool);
+    await proveV18Rollback(rollback,Pool,ConfigService,DatabaseService);
+    await proveCleanV18(clean,Pool,ConfigService,DatabaseService);
     const before = await snapshot(sourcePool);
-    assert.equal(before.counts.users,2); assert.equal(before.counts.locations,4); // Three v12 canonical seed rows + one synthetic.
-    assert.equal(before.counts.work_requests,3); assert.equal(before.counts.tasks,2);
-    console.log(JSON.stringify({phase:'source',version:sql(source,source.db,'SHOW server_version'),schema:17,counts:before.counts}));
+    assert.equal(before.counts.users,4); assert.equal(before.counts.locations,6); // Three v12 canonical seed rows plus legacy, drill and v18 synthetic locations.
+    assert.equal(before.counts.work_requests,6); assert.equal(before.counts.tasks,11);
+    console.log(JSON.stringify({phase:'source',version:sql(source,source.db,'SHOW server_version'),schema:18,counts:before.counts,v18Behavior:'PASS',cleanInitialization:'PASS',rollback:'PASS',concurrency:'one_success_one_23505'}));
     stage = 'dump and archive validation';
     directory.validate();
     docker('exec',source.id,'pg_dump','-U','postgres','-d',source.db,'--format=custom','--file=/tmp/drill.dump');
@@ -378,7 +479,7 @@ async function main() {
     const targetPool = new Pool({connectionString:target.url}); pools.push(targetPool);
     const after = await snapshot(targetPool);
     assert.deepEqual(after,before);
-    console.log(JSON.stringify({phase:'restored',schema:17,counts:after.counts,allTableFingerprintsMatch:true,
+    console.log(JSON.stringify({phase:'restored',schema:18,counts:after.counts,allTableFingerprintsMatch:true,
       constraintsSecuritySequencesMatch:true,orphans:0,archiveBytes:statSync(archive).size,archiveSha256:digest,result:'PASS'}));
   }, async () => {
     stage = 'cleanup';

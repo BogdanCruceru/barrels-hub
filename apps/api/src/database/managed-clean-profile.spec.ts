@@ -579,7 +579,7 @@ describe.skipIf(!harness.target.allowed)(
       expect(await readMetadataContract(asExecutor(f.app))).toEqual(metadata.postgres);
       await assertZeroOperationalRows(asExecutor(f.app));
       expect((await f.app.query("SELECT version FROM schema_migrations")).rows).toEqual([
-        { version: 17 },
+        { version: 17 }, { version: 18 },
       ]);
       expect(await f.make().initializeClean(f.binding)).toEqual({ status: "ALREADY_INITIALIZED" });
       await expect(
@@ -733,7 +733,7 @@ describe.skipIf(!harness.target.allowed)(
         code: "managed_default_privileges_invalid",
       });
     });
-    it.each(["after-baseline", "after-v17", "before-commit"])(
+    it.each(["after-baseline", "after-v17", "after-v18", "before-commit"])(
       "O/P: %s failure rolls back all app objects/defaults",
       async (phase) => {
         const f = await start();

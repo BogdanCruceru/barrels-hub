@@ -17,6 +17,14 @@ The Product Owner/operations owner must choose acceptable data loss (RPO), resto
 
 Store timestamped backups outside the repository and outside AI chat attachments, with restricted filesystem/access permissions, encryption at rest/in transit, a separately recoverable encryption key and an independent protected copy. Treat even DB-only dumps as sensitive: user hashes, sessions, subscription endpoints and business data may be included. Record environment identity, source SHA/schema, timestamps, tool/server versions, checksum, scope and operator; never record credentials. A checksum detects accidental modification, not trusted provenance.
 
+## Uncommitted v18 source expectation
+
+Slice A adds `task_operational_events` and `tasks.predecessor_task_id` in feature source only. It has not migrated Development/Test, Client Production or Commercial. A v18 isolated restore must preserve the exact 19-table public set: the 18 `APPLICATION_TABLES` (`task_operational_events` included) plus `schema_initialization`. Verify the v18 ledger, predecessor/same-Request/direct-child constraints, event FK and idempotency constraints, RLS, direct client-role ACL revocations, representative predecessor/event rows, orphan checks, row counts and fingerprints. Code rollback is not a database-schema downgrade.
+
+The repository's synthetic helper is hardcoded for its intentional synthetic dataset but dynamically inventories public tables for counts and fingerprints. Its v18 source expectations are separate from all dated v16/v17 evidence below; those historical records must remain unchanged.
+
+On 2026-10-01, the uncommitted v18 source drill passed locally on disposable PostgreSQL 17.11: fresh/current and CLEAN initialization, preserved representative v17 Task with a NULL predecessor, v17-to-v18 migration, predecessor and event constraint matrix, idempotency conflict/fingerprint lookup basis, one-winner direct-child concurrency, migration rollback, dump/restore, 19-table row counts/fingerprints, RLS and ordinary-role ACL checks. The helper removed its labelled temporary containers and archive. This is not a Development/Test migration, a real-backup restore, deployment, Client Production change or Commercial change.
+
 ## Schema provenance in v17 backups
 
 The historical Slice 2 implementation added initialization metadata; it was rolled back after the [2026-09-10 runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback). Development/Test remained v16 with no committed v17 row according to Product Owner verification. The following applies only to separately verified v17 backups, not the current v16 recovery checkpoint. Preserve the complete database, including `schema_initialization` TABLE/TABLE DATA, its protection function and enabled triggers, constraints, RLS/grants/default privileges, ledger and code sequences. Restore to a fresh isolated target with a reviewed role/ownership plan. Startup is not a read-only restore check.
@@ -82,7 +90,7 @@ Verification after the operator's dump uses the local archive and retained evide
 
 1. The exact archive exists outside the repository, with a non-zero, plausible size and the five-byte `PGDMP` signature.
 2. `pg_restore --list <ARCHIVE>` reads the catalog and exits **0**. Inspect warnings securely; do not expose dumped row contents.
-3. Expected application tables have TABLE and TABLE DATA entries, including `public.schema_migrations`. Schema v16 has 17 expected public tables; v17 adds `public.schema_initialization`, for 18. Reverify the expected set and origin against the approved source for the actual backup. Count all TABLE DATA entries separately from application tables and rows. Check applicable sequences, indexes and constraints.
+3. Expected application tables have TABLE and TABLE DATA entries, including `public.schema_migrations`. Schema v16 has 17 expected public tables; v17 adds `public.schema_initialization`, for 18; uncommitted v18 source adds `public.task_operational_events`, for 19. Reverify the expected set and origin against the approved source for the actual backup. Count all TABLE DATA entries separately from application tables and rows. Check applicable sequences, indexes and constraints.
 4. Calculate SHA-256, record it and compare it with any retained expected checksum. A mismatch requires investigation, not silently replacing the expected value.
 5. Directory/archive ACLs meet the restrictions above. Record the exact path, size, versions, catalog checks and checksum in the non-secret manifest below.
 

@@ -10,6 +10,7 @@ import {
   CURRENT_SCHEMA_VERSION, INITIALIZATION_LOCK, INITIALIZATION_UNLOCK,
   InitializationError, initializationFailure, type SchemaState,
 } from "./database-initialization";
+import { applySchemaMigrationV18, POSTGRES_SCHEMA_V18_LOCK_SQL } from "./schema-v18";
 import { acquirePgliteOwnership, validateBinding, verifyTargetBinding, type CleanTargetBinding } from "./clean-target";
 import { parseProviderProfile, verifyManagedApplication, type ManagedCleanProfile } from "./managed-clean-profile";
 import type { SchemaExecutor } from "./schema-contract";
@@ -1173,10 +1174,12 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       const state = await classifySchema(this.schemaExecutor(), this.persistentEngine(), profile);
       if (state.origin === "CLEAN_BASELINE") {
         this.assertCleanDemoDisabled();
+        await this.runSchemaMigrationV18();
         return;
       }
       await this.runLegacyMigrations();
       await this.runSchemaMigrationV17();
+      await this.runSchemaMigrationV18();
     });
     this.logger.log(this.storage + " conectat; schema v" + CURRENT_SCHEMA_VERSION + " este pregatita.");
   }
@@ -1291,6 +1294,25 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
   }
 
+  private async runSchemaMigrationV18(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V18_LOCK_SQL);
+        await applySchemaMigrationV18(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+    if (this.pglite) await this.pgliteTransaction((executor) => applySchemaMigrationV18(executor, false));
+  }
+
   /** The single authority for migration coverage; never fabricate historical ledger entries. */
   async schemaState(): Promise<SchemaState> {
     return classifySchema(this.schemaExecutor(), this.persistentEngine(), this.providerProfile());
@@ -1352,6 +1374,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         if (profile) await verifyManagedApplication(db);
         await applyV17(db, this.persistentEngine(), "CLEAN_BASELINE", binding.initializationId, profile);
         await this.initializationPhase("after-v17");
+        await applySchemaMigrationV18(db, this.persistentEngine() === "postgres");
+        await this.initializationPhase("after-v18");
         await assertZeroOperationalRows(db);
         await this.initializationPhase("before-commit");
         return { status: "INITIALIZED" as const };
@@ -1421,7 +1445,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         try {
           await verifyTargetBinding(db, binding, this.pgliteDirectory);
           before = await classifySchema(db, binding.engine, profile);
-          if (before.origin !== "CLEAN_BASELINE" || before.version !== 17 ||
+          if (before.origin !== "CLEAN_BASELINE" || before.version !== 18 ||
               before.receipt?.initialization_id !== binding.initializationId.toLowerCase()) {
             throw new Error();
           }

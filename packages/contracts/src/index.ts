@@ -955,6 +955,8 @@ export interface TaskFilterCatalogDto {
 export interface TaskDto {
   /** Response-only identity from the canonical approval fulfillment relation. */
   readonly fulfillmentApprovalId?: string;
+  /** Response-only identity from the canonical linear follow-up relation. */
+  readonly predecessorTaskId?: string | null;
   acknowledgedAt?: string;
   assigneeId: string;
   assigneeName: string;

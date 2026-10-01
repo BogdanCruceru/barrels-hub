@@ -173,7 +173,7 @@ type TaskPayload = Omit<
 
 // A scalar LEFT JOIN projection also works in RETURNING and keeps FOR UPDATE
 // locking the Task only. Missing/inactive catalog rows must never hide a Task.
-const taskDisplayProjection = `fulfillment_approval_id, (SELECT jsonb_build_object(
+const taskDisplayProjection = `fulfillment_approval_id, predecessor_task_id, (SELECT jsonb_build_object(
   'locationCode', location.code, 'locationName', location.name,
   'responsibleDivisionCode', division.code, 'responsibleDivisionName', division.name)
   FROM (VALUES (1)) AS display_root(value)
@@ -183,6 +183,7 @@ const taskDisplayProjection = `fulfillment_approval_id, (SELECT jsonb_build_obje
 
 interface TaskRow {
   fulfillment_approval_id?: string | null;
+  predecessor_task_id?: string | null;
   assignee_id: string;
   blocked_review_at: Date | string | null;
   due_at: string | null;
@@ -199,6 +200,7 @@ function taskFromRow(row: TaskRow): TaskDto {
   const task = {
     ...payload,
     ...(row.fulfillment_approval_id ? { fulfillmentApprovalId: row.fulfillment_approval_id } : {}),
+    predecessorTaskId: row.predecessor_task_id ?? null,
     assigneeId: row.assignee_id ?? row.payload.assigneeId,
     locationId: row.location_id ?? row.payload.locationId,
     locationCode: row.display_metadata?.locationCode ?? null,
@@ -219,6 +221,7 @@ function taskFromRow(row: TaskRow): TaskDto {
 function taskPayload(task: TaskDto): TaskPayload {
   const {
     fulfillmentApprovalId: _fulfillmentApprovalId,
+    predecessorTaskId: _predecessorTaskId,
     blockedReviewAt: _blockedReviewAt,
     dueAt: _dueAt,
     responsibleDivisionId: _responsibleDivisionId,
@@ -915,8 +918,8 @@ export class WorkRequestsRepository {
       const result = await (transaction ?? this.database).query<TaskRow>(
         `INSERT INTO tasks
            (id, source_request_id, assignee_id, location_id, responsible_division_id,
-            due_at, blocked_review_at, payload, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
+            predecessor_task_id, due_at, blocked_review_at, payload, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
          RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
                    responsible_division_id, source_request_id, ${taskDisplayProjection}`,
         [
@@ -925,6 +928,7 @@ export class WorkRequestsRepository {
           task.assigneeId,
           task.locationId,
           task.responsibleDivisionId ?? null,
+          task.predecessorTaskId ?? null,
           task.dueAt ?? null,
           task.blockedReviewAt,
           JSON.stringify(taskPayload(task)),
@@ -936,6 +940,21 @@ export class WorkRequestsRepository {
     }
     this.tasks.set(task.id, structuredClone(task));
     return this.memoryTaskProjection(task);
+  }
+
+  async listTaskFollowUps(predecessorTaskId: string, transaction?: DatabaseTransaction): Promise<TaskDto[]> {
+    if (this.database?.enabled) {
+      const result = await (transaction ?? this.database).query<TaskRow>(
+        `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                responsible_division_id, source_request_id, ${taskDisplayProjection}
+         FROM tasks WHERE predecessor_task_id = $1 ORDER BY created_at ASC`,
+        [predecessorTaskId],
+      );
+      return result.rows.map(taskFromRow);
+    }
+    return [...this.tasks.values()]
+      .filter((task) => task.predecessorTaskId === predecessorTaskId)
+      .map((task) => this.memoryTaskProjection(task));
   }
 
   // Lifecycle callers supply the source snapshot; the unguarded form remains
