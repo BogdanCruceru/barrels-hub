@@ -53,6 +53,8 @@ import type {
   TaskBlockageReviewInput,
   TaskDto,
   TaskFilterCatalogDto,
+  TaskManagerClarificationInput,
+  TaskOperationalHistoryEntryDto,
   TaskReassignmentInput,
   TaskReportAssigneeOptionDto,
   TaskReportAssigneeOptionsQuery,
@@ -846,6 +848,27 @@ export function reassignTask(
   return request<TaskDto>(
     `/requests/tasks/${taskId}/reassign`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function clarifyBlockedTask(
+  token: string,
+  taskId: string,
+  input: TaskManagerClarificationInput,
+): Promise<TaskDto> {
+  return request<TaskDto>(
+    `/requests/tasks/${taskId}/blocked-clarification`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function listTaskOperationalHistory(
+  token: string,
+  taskId: string,
+): Promise<TaskOperationalHistoryEntryDto[]> {
+  return request<TaskOperationalHistoryEntryDto[]>(
+    `/requests/tasks/${taskId}/operational-history`,
+    authorized(token),
   );
 }
 

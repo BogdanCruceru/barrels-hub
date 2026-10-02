@@ -2,7 +2,7 @@
 
 Status: **IMPLEMENTED IN LOCAL SOURCE ONLY — NOT DEPLOYED**
 
-Schema v18 is an additive persistence foundation for later Task follow-up and manager-instruction slices. It does not add a Web control, endpoint, authorization grant, Push behavior, reporting change or user-facing workflow. No Development/Test, Client Production or Commercial database has been connected to, migrated or deployed by this Slice A work.
+Schema v18 is an additive persistence foundation. Slice B uses its `BLOCKED_CLARIFICATION` event for the implemented manager clarification command; follow-up creation and resolution correction remain later work. No Development/Test, Client Production or Commercial database has been connected to, migrated or deployed by this work.
 
 ## Task lineage
 
@@ -21,6 +21,14 @@ The partial unique index on non-null `predecessor_task_id` permits at most one d
 `FOLLOW_UP_CREATED` must reference a direct child of its Task; the other current foundation event types cannot supply a related Task. The partial unique idempotency index scopes retries to actor, Task, event type and key. Later compound commands must compare the stored fingerprint before replaying a matching key.
 
 The table is protected by PostgreSQL RLS and privilege revocation following the existing application-table convention. It is a business-readable operational history, separate from generic audit and outbox records; it is not a workflow engine or chat system.
+
+## Slice B blocked-task clarification
+
+For a currently `BLOCKED` Task, `POST /requests/tasks/:taskId/blocked-clarification` is the dedicated manager command. It requires a non-blank instruction, optimistic Task version and actor/Task/type-scoped idempotency key. A matching fingerprint replays the result; a different fingerprint with the same key is rejected. The command is atomic in PostgreSQL/PGlite: Task and source Request update, one `BLOCKED_CLARIFICATION` event, audit record and exactly one outbox record commit or roll back together.
+
+Only an Executive with location access or a Division Manager with active exact Task Location + responsible-Division scope can invoke it. Location Manager, Department Manager and executor status do not grant it. `CONTINUE` changes `BLOCKED` to `IN_PROGRESS`, retains the current assignee and due date (including an overdue date), and clears the review schedule. `REASSIGN` uses the existing active, location/division-eligible assignee and future-due-date validation and returns the Task to `ASSIGNED`. The Web shows a narrow descriptive history projection; it does not expose raw fingerprints or audit/outbox payloads. Push delivery remains asynchronous and targets the affected executor once per successful action.
+
+Slice B does not create a follow-up Task, implement resolution correction, add reporting/XLSX data, grant new broad authorization, or change existing endpoint behavior.
 
 ## Migration and rollback boundary
 

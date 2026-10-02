@@ -30,6 +30,7 @@ const apiMocks = vi.hoisted(() => ({
   listTaskApprovals: vi.fn(),
   getTaskApprovalOptions: vi.fn(),
   adminCloseTask: vi.fn(),
+  clarifyBlockedTask: vi.fn(),
   decideTaskResumePlan: vi.fn(),
   getAttachmentDownload: vi.fn(),
   getTaskResponsibleDivisionOptions: vi.fn(),
@@ -41,6 +42,7 @@ const apiMocks = vi.hoisted(() => ({
   listAssignmentEligibleAssignees: vi.fn(),
   listTaskAttachments: vi.fn(),
   listTaskBlockageHistory: vi.fn(),
+  listTaskOperationalHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
   reassignTask: vi.fn(),
@@ -55,6 +57,7 @@ vi.mock("./api", async (importOriginal) => ({
   listTaskApprovals: apiMocks.listTaskApprovals,
   getTaskApprovalOptions: apiMocks.getTaskApprovalOptions,
   adminCloseTask: apiMocks.adminCloseTask,
+  clarifyBlockedTask: apiMocks.clarifyBlockedTask,
   decideTaskResumePlan: apiMocks.decideTaskResumePlan,
   getAttachmentDownload: apiMocks.getAttachmentDownload,
   getTaskResponsibleDivisionOptions: apiMocks.getTaskResponsibleDivisionOptions,
@@ -66,6 +69,7 @@ vi.mock("./api", async (importOriginal) => ({
   listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listTaskAttachments: apiMocks.listTaskAttachments,
   listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
+  listTaskOperationalHistory: apiMocks.listTaskOperationalHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
   reassignTask: apiMocks.reassignTask,
@@ -318,6 +322,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.listTaskAttachments.mockResolvedValue([]);
     apiMocks.listTasks.mockResolvedValue([task]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
+    apiMocks.listTaskOperationalHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
     apiMocks.reassignTask.mockResolvedValue(task);
     apiMocks.scheduleTaskBlockageReview.mockResolvedValue(task);
@@ -1166,6 +1171,30 @@ describe("TasksPage mounted attachment integration", () => {
 
     await changeValue(assigneeSelect, replacement.id);
     expect(exactButton(form, "Salvează modificările")).toBeInstanceOf(HTMLButtonElement);
+  });
+
+  it("submits a manager continuation with the current Task version and shows durable history", async () => {
+    const manager: AuthPrincipal = { ...principal, displayName: "Synthetic Executive", roles: ["EXECUTIVE_MANAGER"] };
+    const blockedTask: TaskDto = { ...task, assigneeId: "other-assignee", assigneeName: "Other assignee",
+      blockReason: "Awaiting a replacement part.", blockedAt: "2026-08-29T09:00:00.000Z", status: "BLOCKED",
+      updatedAt: "2026-08-29T09:00:00.000Z" };
+    apiMocks.listTaskOperationalHistory.mockResolvedValue([
+      { action: "CONTINUE", actorName: manager.displayName, createdAt: blockedTask.updatedAt, instructionText: "Continue after the part arrives." },
+    ]);
+    apiMocks.clarifyBlockedTask.mockResolvedValue({ ...blockedTask, blockedReviewAt: null, status: "IN_PROGRESS",
+      updatedAt: "2026-08-29T10:00:00.000Z" });
+    const mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
+    const panel = actionForm(taskCard(mounted.container), "Clarificare managerială");
+    const instruction = panel.querySelector("textarea");
+    if (!(instruction instanceof HTMLTextAreaElement)) throw new Error("Clarification field is missing.");
+    await changeValue(instruction, "Continue after the part arrives.");
+    await dispatchClick(exactButton(panel, "Clarifică și continuă"));
+    await flushReact();
+    expect(apiMocks.clarifyBlockedTask).toHaveBeenCalledWith("test-token", taskId, expect.objectContaining({
+      action: "CONTINUE", clarification: "Continue after the part arrives.", expectedTaskUpdatedAt: blockedTask.updatedAt,
+      idempotencyKey: expect.any(String),
+    }));
+    expect(taskCard(mounted.container).textContent).toContain("Continue after the part arrives.");
   });
 
   it("invalidates a cached plan before rendering a newer task version", async () => {

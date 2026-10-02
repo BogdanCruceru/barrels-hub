@@ -7,6 +7,7 @@ import type {
   TaskAssignmentDivisionOptionDto,
   TaskDto,
   TaskFilterCatalogDto,
+  TaskOperationalHistoryEntryDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
   TaskSummaryDto,
@@ -135,6 +136,23 @@ export class WorkRequestsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<TaskDto> {
     return this.requests.reassignTask(taskId, input, principal);
+  }
+
+  @Post("tasks/:taskId/blocked-clarification")
+  clarifyBlockedTask(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    return this.requests.clarifyBlockedTask(taskId, input, principal);
+  }
+
+  @Get("tasks/:taskId/operational-history")
+  taskOperationalHistory(
+    @Param("taskId") taskId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskOperationalHistoryEntryDto[]> {
+    return this.requests.listTaskOperationalHistory(taskId, principal);
   }
 
   @Post("tasks/:taskId/blockage-review")

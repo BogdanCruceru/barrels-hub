@@ -57,9 +57,11 @@ Application authorization uses current user/access state and canonical entity fi
 
 **Implemented source and verified Development/Test:** DatabaseService retains historical v1–v16 migrations and adds v17 classification, seedless initialization and effective-schema capabilities. Development/Test completed the LEGACY upgrade: one v17 row, unchanged historical ledger fingerprint and owner-only metadata ACLs. The new-object security step additionally revokes `service_role` table/function access; historical migrations, baseline and contracts are unchanged. Metadata mismatch errors name safe invariant identifiers. See the [compatibility investigation](SLICE-2-V17-COMPATIBILITY.md). No CLEAN execution or additional live migration is authorized by this document.
 
-### Slice A v18 local persistence foundation
+### v18 local persistence foundation and Slice B clarification
 
-Schema v18 is implemented in local source only and is **not** live Development/Test, Client Production or Commercial evidence. It adds nullable Task predecessor lineage and typed append-only [`task_operational_events`](TASK-FOLLOWUP-PERSISTENCE-V18.md), with same-source-Request, no-self-reference and one-direct-child constraints. Legacy v17 appends 18; CLEAN initialization executes 17 then 18 while retaining the immutable v16 baseline. It changes no user-facing Blocked, correction or follow-up behavior, authorization, Push or reporting. See the [v18 foundation record](TASK-FOLLOWUP-PERSISTENCE-V18.md).
+Schema v18 is implemented in feature source only and is **not** live Development/Test, Client Production or Commercial evidence. It adds nullable Task predecessor lineage and typed append-only [`task_operational_events`](TASK-FOLLOWUP-PERSISTENCE-V18.md), with same-source-Request, no-self-reference and one-direct-child constraints. Legacy v17 appends 18; CLEAN initialization executes 17 then 18 while retaining the immutable v16 baseline.
+
+Slice B adds one dedicated manager command for a currently BLOCKED Task. The command locks the Task and source Request, rechecks the existing exact Task-write scope, writes one v18 `BLOCKED_CLARIFICATION` event plus audit/outbox, and either commits the complete chain or rolls it back. CONTINUE preserves assignee/due date and changes only lifecycle/review state; REASSIGN applies existing eligible-assignee and future-deadline rules. A compact operational-history projection and asynchronous executor push are read from those durable records. It does not create a successor Task, amend a resolution, alter reports, or broaden authorization. See the [v18 foundation record](TASK-FOLLOWUP-PERSISTENCE-V18.md).
 
 ### Historical Slice 2 migration design
 

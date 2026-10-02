@@ -749,6 +749,33 @@ export const taskReassignmentSchema = z.object({
 });
 export type TaskReassignmentInput = z.infer<typeof taskReassignmentSchema>;
 
+export const taskManagerClarificationSchema = z
+  .object({
+    action: z.enum(["CONTINUE", "REASSIGN"]),
+    assigneeId: z.string().uuid().optional(),
+    clarification: z.string().trim().min(1).max(2000),
+    dueAt: z.string().datetime({ offset: true }).optional(),
+    expectedTaskUpdatedAt: z.string().datetime({ offset: true }),
+    idempotencyKey: z.string().trim().min(1).max(200),
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.action === "REASSIGN" && !value.assigneeId) {
+      context.addIssue({ code: "custom", message: "Executantul nou este obligatoriu.", path: ["assigneeId"] });
+    }
+    if (value.action === "REASSIGN" && !value.dueAt) {
+      context.addIssue({ code: "custom", message: "Termenul este obligatoriu la reatribuire.", path: ["dueAt"] });
+    }
+    if (value.action === "CONTINUE" && (value.assigneeId || value.dueAt)) {
+      context.addIssue({
+        code: "custom",
+        message: "Continuarea păstrează executantul și termenul curent.",
+        path: value.assigneeId ? ["assigneeId"] : ["dueAt"],
+      });
+    }
+  });
+export type TaskManagerClarificationInput = z.infer<typeof taskManagerClarificationSchema>;
+
 export const taskResumePlanDecisionSchema = z
   .object({
     assigneeId: z.string().uuid(),
@@ -1069,6 +1096,14 @@ export interface TaskBlockageEpisodeDto {
   reason: string;
 }
 
+export interface TaskOperationalHistoryEntryDto {
+  action: "CONTINUE" | "REASSIGN";
+  actorName: string;
+  createdAt: string;
+  instructionText: string;
+  reassignedToName?: string;
+}
+
 export interface TaskSummaryDto {
   active: number;
   assigned: number;
@@ -1254,6 +1289,7 @@ export interface PushConfigurationDto {
 export const taskPushNotificationTypes = [
   "TASK_ASSIGNED",
   "TASK_REASSIGNED",
+  "TASK_BLOCKED_CLARIFICATION",
   "TASK_RESUME_PLAN_CONFIRMED",
   "TASK_DEADLINE_UPDATED",
   "TASK_DEADLINE_OVERDUE",

@@ -17,6 +17,7 @@ As-built at the [recorded base](PROJECT-CURRENT-STATE.md). All grants remain sub
 |---|---|---|---|---|
 | Read Tasks | Authorized locations | Active location-wide scope | Active exact scope for Task's canonical Division | Assigned Task; also own independent source Request's Task, with location access |
 | Reassign, admin-close, resume-plan decision, blockage review | Location access + lifecycle validation | No LM-only management grant | Exact active Task Location + Division scope; unclassified denied | No management grant from assignment/membership |
+| BLOCKED clarification: continue or clarify-and-reassign | Location access + currently BLOCKED lifecycle validation | No | Exact active Task Location + responsible Division scope; unclassified denied | No; being the current executor is insufficient |
 | Perform assignee lifecycle actions | Only when endpoint's assignee conditions apply | Same | Same | Current assignee + access + allowed state |
 | Independent Request read | Authorized locations | Location-wide scope | Own reporter access only, unless another independently valid role grants access | Own reporter access |
 | Independent Request manage / Problem Report assignment | Authorized locations | Active location-wide scope | No DM-only broad management | No broad management |

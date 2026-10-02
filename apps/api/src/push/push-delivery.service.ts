@@ -79,6 +79,10 @@ const taskSourceMapping: Partial<
     derivedType: "push.task.reassigned",
     notificationType: "TASK_REASSIGNED",
   },
+  "task.blocked_clarification": {
+    derivedType: "push.task.blocked_clarification",
+    notificationType: "TASK_BLOCKED_CLARIFICATION",
+  },
   "task.resume_plan_confirmed": {
     derivedType: "push.task.resume_plan_confirmed",
     notificationType: "TASK_RESUME_PLAN_CONFIRMED",
@@ -125,6 +129,13 @@ function expectedState(source: LifecycleOutboxEvent): PushExpectedState | null {
       return assignmentExpected(source.payload.assigneeId, source.payload.taskUpdatedAt);
     case "task.reassigned":
       return assignmentExpected(source.payload.newAssigneeId, source.payload.taskUpdatedAt);
+    case "task.blocked_clarification": {
+      const assigneeId = requiredString(source.payload.assigneeId);
+      const taskUpdatedAt = canonicalIso(source.payload.taskUpdatedAt);
+      return assigneeId && taskUpdatedAt
+        ? { assigneeId, kind: "BLOCKED_CLARIFICATION", taskUpdatedAt }
+        : null;
+    }
     case "task.resume_plan_confirmed": {
       const assigneeId = requiredString(source.payload.assigneeId);
       const dueAt = canonicalIso(source.payload.dueAt);
@@ -355,6 +366,8 @@ function validExpected(value: unknown): value is PushExpectedState {
   if (!isRecord(value) || typeof value.kind !== "string") return false;
   switch (value.kind) {
     case "ASSIGNMENT":
+      return Boolean(requiredString(value.assigneeId) && canonicalIso(value.taskUpdatedAt));
+    case "BLOCKED_CLARIFICATION":
       return Boolean(requiredString(value.assigneeId) && canonicalIso(value.taskUpdatedAt));
     case "DEADLINE":
       return Boolean(requiredString(value.assigneeId) && canonicalIso(value.dueAt));
@@ -589,6 +602,14 @@ export function revalidationFailure(
         sameInstant(updatedAt, expected.taskUpdatedAt)
         ? null
         : "ASSIGNMENT_CHANGED";
+    case "TASK_BLOCKED_CLARIFICATION":
+      return expected.kind === "BLOCKED_CLARIFICATION" &&
+        task.status === "IN_PROGRESS" &&
+        task.assigneeId === parsed.recipientUserId &&
+        task.assigneeId === expected.assigneeId &&
+        sameInstant(updatedAt, expected.taskUpdatedAt)
+        ? null
+        : "BLOCKED_CLARIFICATION_STATE_CHANGED";
     case "TASK_DEADLINE_OVERDUE":
       return expected.kind === "DEADLINE" &&
         task.assigneeId === parsed.recipientUserId &&

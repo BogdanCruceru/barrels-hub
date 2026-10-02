@@ -145,6 +145,11 @@ const sourceCases: Array<{
     sourceType: "task.reassigned",
   },
   {
+    payload: { assigneeId: recipientId, taskUpdatedAt: stateTime },
+    pushType: "TASK_BLOCKED_CLARIFICATION",
+    sourceType: "task.blocked_clarification",
+  },
+  {
     payload: { assigneeId: recipientId, dueAt, taskUpdatedAt: stateTime },
     pushType: "TASK_RESUME_PLAN_CONFIRMED",
     sourceType: "task.resume_plan_confirmed",
@@ -251,6 +256,7 @@ function validContext(type: TaskPushNotificationType): PushDeliveryContext {
     task.status = "BLOCKED";
   } else if (
     type === "TASK_RESUMED" ||
+    type === "TASK_BLOCKED_CLARIFICATION" ||
     type === "TASK_RESUME_PLAN_CONFIRMED" ||
     type === "TASK_DEADLINE_UPDATED"
   ) {

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   type AssignmentDecisionInput,
   type AuthPrincipal,
@@ -17,6 +17,8 @@ import {
   type TaskBlockageReviewInput,
   type TaskDto,
   type TaskFilterCatalogDto,
+  type TaskManagerClarificationInput,
+  type TaskOperationalHistoryEntryDto,
   type TaskReassignmentInput,
   type TaskResumePlanDecisionDto,
   type TaskResumePlanDecisionInput,
@@ -27,6 +29,7 @@ import {
   type TaskVerificationInput,
   taskAdminClosureSchema,
   taskBlockageReviewSchema,
+  taskManagerClarificationSchema,
   taskReassignmentSchema,
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
@@ -56,11 +59,13 @@ import {
 } from "./admin-task-responsible-division.repository";
 import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import { BlockageReviewConfig } from "./blockage-review.config";
+import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
 import type { ManagerNotificationRecord } from "./work-requests.repository";
 import {
   TaskAdminClosureConflictError,
   TaskBlockageReviewConflictError,
   TaskBlockageReviewDeadlineError,
+  TaskClarificationIdempotencyConflictError,
   TaskReassignmentAssigneeError,
   TaskReassignmentConflictError,
   TaskResumeConflictError,
@@ -163,6 +168,7 @@ export class WorkRequestsService {
     private readonly assignmentEligibility?: AssignmentEligibilityRepository,
     @Optional()
     private readonly taskWriteScopes: TaskManagementScopeAuthorization = new TaskManagementScopeAuthorization(authorization),
+    @Optional() private readonly operationalEvents?: TaskOperationalEventsRepository,
   ) {}
 
   async create(
@@ -1023,6 +1029,150 @@ export class WorkRequestsService {
       type: "task.reassigned",
     });
     return saved;
+  }
+
+  async clarifyBlockedTask(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const parsed = taskManagerClarificationSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const input: TaskManagerClarificationInput = parsed.data;
+    if (input.action === "REASSIGN" && input.dueAt) this.assertFutureDueAt(input.dueAt);
+    const assignee = input.action === "REASSIGN" && input.assigneeId
+      ? await this.identity.findDirectoryUser(input.assigneeId)
+      : undefined;
+    if (input.action === "REASSIGN" && !assignee) {
+      throw new BadRequestException("Responsabilul nu există.");
+    }
+    const dueAt = input.dueAt ? new Date(input.dueAt).toISOString() : undefined;
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({
+        action: input.action,
+        assigneeId: input.assigneeId ?? null,
+        clarification: input.clarification,
+        dueAt: dueAt ?? null,
+        expectedTaskUpdatedAt: input.expectedTaskUpdatedAt,
+      }))
+      .digest("hex");
+
+    let result;
+    try {
+      result = await this.repository.clarifyBlockedTask({
+        action: input.action,
+        actorId: principal.userId,
+        assigneeId: assignee?.id,
+        assigneeName: assignee?.displayName,
+        authorizeTaskWrite: (current, transaction) =>
+          this.taskWriteScopes.assertCanWrite(principal, current, transaction),
+        dueAt,
+        eventId: randomUUID(),
+        expectedTaskUpdatedAt: input.expectedTaskUpdatedAt,
+        idempotencyKey: input.idempotencyKey,
+        instructionText: input.clarification,
+        payloadFingerprint: fingerprint,
+        taskId,
+        validateEligibility: async (current, transaction) => {
+          if (!assignee) throw new TaskReassignmentAssigneeError();
+          if (!current.responsibleDivisionId) {
+            throw new ConflictException({
+              error: "task_responsible_division_required",
+              message: "Selectează divizia responsabilă a taskului înainte de reatribuire.",
+            });
+          }
+          await this.validateResponsibleDivision(current.locationId, current.responsibleDivisionId, transaction);
+          if (!transaction) await this.getAssignableUser(assignee.id, current.locationId);
+          if (!(await this.getAssignmentEligibilityRepository().hasActiveMembership(
+            assignee.id,
+            current.locationId,
+            current.responsibleDivisionId,
+            transaction,
+          ))) throw this.assigneeNotEligibleForDivision();
+        },
+      });
+    } catch (error) {
+      if (error instanceof TaskClarificationIdempotencyConflictError) {
+        throw new ConflictException({ error: "idempotency_conflict" });
+      }
+      if (error instanceof TaskResumePlanLockedError) {
+        throw new ConflictException({ error: "resume_plan_locked" });
+      }
+      if (error instanceof TaskReassignmentAssigneeError) {
+        throw new BadRequestException("Responsabilul nu este activ sau nu aparține locației.");
+      }
+      if (error instanceof TaskReassignmentConflictError) {
+        throw new ConflictException({
+          error: "task_state_changed",
+          message: "Taskul nu mai este blocat în versiunea curentă. Reîncarcă și încearcă din nou.",
+        });
+      }
+      throw error;
+    }
+
+    if (!result.replayed && !this.repository.persistent) {
+      const eventId = randomUUID();
+      await this.operationalEvents?.append({
+        actorId: principal.userId,
+        createdAt: result.task.updatedAt,
+        eventType: "BLOCKED_CLARIFICATION",
+        followUpTaskId: null,
+        id: eventId,
+        idempotencyKey: input.idempotencyKey,
+        instructionText: input.clarification,
+        payloadFingerprint: fingerprint,
+        taskId: result.task.id,
+      });
+      await this.audit.record({
+        action: input.action === "CONTINUE" ? "task.blocked_clarification_continued" : "task.blocked_clarification_reassigned",
+        actorId: principal.userId,
+        metadata: { operationalEventId: eventId, clarification: input.clarification,
+          ...(input.action === "REASSIGN" ? { newAssigneeName: result.task.assigneeName } : {}) },
+        resourceId: result.task.id,
+        resourceType: "task",
+      });
+      await this.outbox.append({
+        aggregateId: result.task.id,
+        payload: input.action === "REASSIGN"
+          ? { newAssigneeId: result.task.assigneeId, taskUpdatedAt: result.task.updatedAt }
+          : { assigneeId: result.task.assigneeId, taskUpdatedAt: result.task.updatedAt },
+        type: input.action === "REASSIGN" ? "task.reassigned" : "task.blocked_clarification",
+      });
+    }
+    return result.task;
+  }
+
+  async listTaskOperationalHistory(
+    taskId: string,
+    principal: AuthPrincipal,
+  ): Promise<TaskOperationalHistoryEntryDto[]> {
+    const task = await this.repository.findTaskById(taskId);
+    if (!task || !(await this.repository.canReadTask(principal, task))) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
+    const events = await this.operationalEvents?.listForTask(taskId) ?? [];
+    const auditByEventId = new Map(
+      (await this.audit.list())
+        .filter((entry) => entry.resourceType === "task" && entry.resourceId === taskId)
+        .map((entry) => [typeof entry.metadata?.operationalEventId === "string" ? entry.metadata.operationalEventId : "", entry]),
+    );
+    return Promise.all(events.filter((event) => event.eventType === "BLOCKED_CLARIFICATION").map(async (event) => {
+      const audit = auditByEventId.get(event.id);
+      const actor = await this.identity.findDirectoryUser(event.actorId);
+      return {
+        action: audit?.action === "task.blocked_clarification_reassigned" ? "REASSIGN" : "CONTINUE",
+        actorName: actor?.displayName ?? "Manager",
+        createdAt: event.createdAt,
+        instructionText: event.instructionText,
+        ...(typeof audit?.metadata?.newAssigneeName === "string"
+          ? { reassignedToName: audit.metadata.newAssigneeName } : {}),
+      };
+    }));
   }
 
   async adminCloseTask(

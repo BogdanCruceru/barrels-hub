@@ -208,6 +208,7 @@ describe("PushRecipientResolver", () => {
 
   it.each([
     ["task.assigned", { assigneeId }, assigneeId],
+    ["task.blocked_clarification", { assigneeId }, assigneeId],
     ["task.resume_plan_confirmed", { assigneeId }, assigneeId],
     ["task.deadline_updated", { assigneeId }, assigneeId],
     ["task.deadline_overdue", { assigneeId }, assigneeId],
