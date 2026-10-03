@@ -17,6 +17,43 @@ Read [docs/AI-PROJECT-CONTEXT.md](docs/AI-PROJECT-CONTEXT.md) first as the maste
 - Use isolated branches, focused tests, relevant regression checks and review before promotion. A feature reaches a customer only through explicitly authorized promotion/deployment to that instance; check automatic deployment triggers before pushing.
 - Never expose secrets in source, documentation, logs, tool output or conversation. Keep credentials and backups outside the repository; do not copy live data into commercial/demo instances.
 
+## Efficient working protocol — 2026-10-03
+
+This is the canonical protocol; other project documents should reference it rather than duplicate it.
+
+### Normal flow and real STOP boundaries
+
+For normal application work: inspect → concise plan → implement → focused tests → directly relevant regressions → diff review → commit when the Product Owner prompt explicitly authorizes it → concise report. Use an isolated branch. Batch safe, reversible internal operations; do not stop after each such operation.
+
+STOP for a genuine material boundary: unexpected repository/source drift; unrelated dirty work; unapproved schema/design expansion; a material test defect; authorization/security broadening; destructive action; live DB/infrastructure/configuration work outside the prompt; or a new risk materially different from the authorized scope. Preserve unrelated changes and evidence; do not automatically repair drift.
+
+### Product Owner authorization by sent prompt
+
+When preparing the next technical prompt for the Product Owner, explain what it will do, its risk, rollback, estimated duration, and provide the exact Codex prompt. The Product Owner decides whether to send it; no separate conversation turn asking “Do you authorize?” is required.
+
+A sent prompt clearly authorizing specific commit/push/deploy/live operations authorizes **only those explicitly listed operations**. Do not ask again for the same authorization inside that scope. This is not blanket permission: a new live database mutation, destructive SQL, live restore/overwrite, credential/secret/configuration change, Railway/Supabase infrastructure change, unlisted deployment/push, or Client Production/Commercial access requires a new explicit prompt covering that action.
+
+### Git, database and security
+
+- Before modifications verify branch, HEAD, origin and clean/dirty state. Before promotion verify the exact source, destination, topology and automatic deployment triggers.
+- Preserve history. No force push, `reset --hard`, shared-history rebase or branch deletion unless specifically reviewed and authorized as an exceptional case. Prefer fast-forward promotion and a reviewed `git revert` for shared rollback.
+- Inspect database impact first; prefer additive, reversible migrations. Never rewrite historical migrations or edit migration-ledger rows to manufacture compatibility. Destructive DB work requires impact analysis, a verified backup, recovery/rollback plan and exact-target authorization. Code rollback is not DB rollback.
+- Backend authorization is authoritative; UI hiding is not authorization. Never expose or persist secrets in source, documentation, logs or conversation.
+
+### Proportional testing and time/cost control
+
+- Run focused tests and directly relevant regressions, plus typecheck/build when relevant. Do not automatically run expensive unrelated full suites for a narrow change or documentation-only work.
+- Broaden testing when shared infrastructure/contracts/persistence changed, security/authorization risk requires it, or regression evidence indicates wider impact.
+- Before every technical action requested of the Product Owner, communicate an estimated duration.
+- For work likely to exceed about 20–30 minutes, state the problem, why now, expected benefit, risk if deferred, estimate, maximum time budget, success criteria, stopping condition and simpler fallback.
+- After 1–2 meaningful failed cycles, STOP and reassess rather than retry mechanisms indefinitely. A new approach must remain within authorization; do not weaken safety gates to finish.
+
+### Reporting and source of truth
+
+Default concise report: STATE / CHANGES / TESTS / REVIEW / SAFETY / GIT / DEPLOYMENT / VERDICT. Expand only when risk or failure needs detail. Report documentation impact under the permanent rules above, and distinguish technical PASS from Product Owner acceptance and deployed evidence.
+
+Real repository, real deployed state and real infrastructure override chats and stale documentation. Codex executes and verifies; Codex is not the final source of truth.
+
 ## Web UI standard — 2026-09-22
 
 - Ant Design `6.5.0` is the preferred Web UI library for new controls, forms and reusable interface elements. Reuse existing shared components and preserve the established brand presentation; do not convert the whole UI or add another UI library without explicit approval.

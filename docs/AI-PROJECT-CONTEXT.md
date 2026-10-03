@@ -1,7 +1,7 @@
 # Project orientation: Barrel Hub and Report & Track
 
 - Context status: MAINTAINED
-- Last context review: 2026-09-10
+- Last context review: 2026-10-03
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 
@@ -109,11 +109,19 @@ Product Owner supplied independent runtime evidence records API deployment `13ef
 
 The [managed CLEAN guide](MANAGED-SUPABASE-CLEAN.md) retains the mandatory real-project gate: separately authorized new project creation → read-only fingerprint → compare with `supabase-clean-v1` → STOP on mismatch → dedicated application-role provisioning approval → read-only application-role verification → explicit CLEAN initialization authorization. The Report & Track Commercial Supabase project is **NOT YET CREATED / NOT YET INITIALIZED**. This Development/Test acceptance is **NOT REAL SUPABASE CERTIFIED**; Commercial provisioning and hosted acceptance remain separate. No live SQL, environment changes, manual deployment, Owners or Client Production access occurred during this documentation close-out.
 
-## Current Development/Test recovery checkpoint — 2026-09-17
+## Development/Test v18 and Slice B close-out — 2026-10-03
+
+**V18 + SLICE B CLOSED — PRODUCT OWNER MANUAL ACCEPTANCE PASS.** Accepted deployed Web is `01fe53e54cf706687eb549b9bb70f5e6119ee014`; API is `897facb74e97da3f90d2636bc006d3f987a1ba57`. Later Web-only deadline-feedback fixes correctly skipped API. Accepted live schema is v18 with one v17 row and one v18 row; v18 objects/RLS were verified read-only during promotion. This documentation close-out connects to no database and performs no migration. The [canonical release record](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out) separates application/deployed SHAs from later documentation commits and records Slice B, past-deadline UX and representative TaskDeadlinePicker manual PASS. Slice C remains unimplemented; no Client Production or Commercial verification is claimed.
+
+The accepted [pre-v18 database-only checkpoint](BACKUP-RESTORE.md#developmenttest-pre-v18-database-only-checkpoint) is `C:\Backups\BarrelHub\Development-Test\pre-v18-20261002-121523`: protected archive, catalog and provider-compatible isolated restore PASS. It restores v17, not current v18 data. Object Storage binaries are excluded; it is not complete application/attachment recovery. Earlier dated checkpoints remain preserved.
+
+## Historical Development/Test recovery checkpoint — 2026-09-17
+
+The following records the preferred checkpoint at that date, not today's preferred pre-v18 database checkpoint.
 
 The Development/Test branch is `feature/task-deadline`. Its verified application/recovery source baseline for this checkpoint is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. The deployed API SHA is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`; the deployed Web SHA is `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 
-The current preferred Development/Test checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, **VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED**. Tracked source archive, Git bundle and database dump verification passed; the migration ledger through v17, isolated database restore, application-aware verification and `schema_initialization` v17 verification all passed. Checksum coverage and checksum sidecar, ACL security after removal of the unresolved root-only SID, secret scan and preservation of prior backups all passed. Migration 17 is the `schema_initialization` provenance metadata with immutability and PostgreSQL security controls, implemented in `apps/api/src/database/database-initialization.ts`.
+The preferred Development/Test checkpoint at that date was `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, **VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED**. Tracked source archive, Git bundle and database dump verification passed; the migration ledger through v17, isolated database restore, application-aware verification and `schema_initialization` v17 verification all passed. Checksum coverage and checksum sidecar, ACL security after removal of the unresolved root-only SID, secret scan and preservation of prior backups all passed. Migration 17 is the `schema_initialization` provenance metadata with immutability and PostgreSQL security controls, implemented in `apps/api/src/database/database-initialization.ts`.
 
 Development/Test contains 17 attachment metadata rows and 17 observed Storage objects. Their binaries were intentionally excluded as disposable test data with Product Owner acceptance. This checkpoint restores the documented source and database scope, but does not restore those 17 attachment binaries and must not be described as full Object Storage recovery.
 
@@ -137,7 +145,7 @@ Historical records remain intact:
 
 Verify the approved source, branch, SHA, tracking state and working tree before implementation. Verify the logical target, actual deployed service SHAs, schema, configuration and isolation before any separately authorized deployment. Never infer Client Production state from a source branch, historical record or another instance. Important infrastructure-dependent actions require safely verified current evidence; documentation-only work does not require a live connection.
 
-Follow analysis → plan → isolated branch → implementation → focused tests → full relevant tests → review → commit → later controlled deployment. Review automatic deployment triggers before pushing. Keep Client Production promotion separate from Commercial infrastructure work. API startup runs migrations; running it against a live database is not a read-only inspection. Destructive work requires impact inspection, backup and rollback/recovery planning. Never expose secrets.
+Follow the [canonical efficient working protocol](../AGENTS.md#efficient-working-protocol--2026-10-03): batch safe work, stop at genuine risk boundaries, use proportional tests and treat the Product Owner's explicitly scoped sent prompt as authorization only for the listed operations. The protocol also governs estimates, time budgets and concise reporting. Review automatic deployment triggers before pushing. Keep Client Production promotion separate from Commercial infrastructure work. API startup runs migrations; running it against a live database is not a read-only inspection. Destructive work requires impact inspection, backup and rollback/recovery planning. Never expose secrets.
 
 ### Development/Test first
 
@@ -194,7 +202,7 @@ The accepted releases below are separate service/deployment records; a documenta
 | Client Production | `owners-release` | `b0e5f459d38f75876b7c064dbac04846d27c1d82` | `b0e5f459d38f75876b7c064dbac04846d27c1d82` | v16 | Product Owner accepted Client UI |
 | Report & Track Commercial | `commercial/simple-supabase` | `ba567824a6209d6a3791e93757717e3c44c7d514` | `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` | v16 | Product Owner accepted Commercial UI |
 
-The three current recovery checkpoints and archive/hash evidence are recorded in [BACKUP-RESTORE.md](BACKUP-RESTORE.md). The wrong-target `C:\Backups\BarrelHub\Development-Test\devtest-20260922-101405` remains preserved but is explicitly excluded from the Development/Test recovery set. Archive SHA-256 values are recorded only where the local archive and its Drive copy were read and compared; no password, secret, customer data or independent Drive restore claim is recorded.
+The three dated 2026-09-22 recovery checkpoints and archive/hash evidence remain recorded in [BACKUP-RESTORE.md](BACKUP-RESTORE.md); the later pre-v18 database-only checkpoint is separate and does not include Storage binaries. The wrong-target `C:\Backups\BarrelHub\Development-Test\devtest-20260922-101405` remains preserved but is explicitly excluded from the Development/Test recovery set. The 2026-09-22 archive SHA-256 values were recorded where the local archive and its Drive copy were read and compared; no password, secret, customer data or independent Drive restore claim is recorded.
 
 ### Browser acceptance remains operational coverage
 

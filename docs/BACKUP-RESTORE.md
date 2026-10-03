@@ -17,9 +17,30 @@ The Product Owner/operations owner must choose acceptable data loss (RPO), resto
 
 Store timestamped backups outside the repository and outside AI chat attachments, with restricted filesystem/access permissions, encryption at rest/in transit, a separately recoverable encryption key and an independent protected copy. Treat even DB-only dumps as sensitive: user hashes, sessions, subscription endpoints and business data may be included. Record environment identity, source SHA/schema, timestamps, tool/server versions, checksum, scope and operator; never record credentials. A checksum detects accidental modification, not trusted provenance.
 
-## v18 feature-source restore expectation
+## Development/Test pre-v18 database-only checkpoint
 
-Slice A adds `task_operational_events` and `tasks.predecessor_task_id` in feature source only. Slice B persists one `BLOCKED_CLARIFICATION` event with its Task/Request/audit/outbox chain, still without migrating Development/Test, Client Production or Commercial. A v18 isolated restore must preserve the exact 19-table public set: the 18 `APPLICATION_TABLES` (`task_operational_events` included) plus `schema_initialization`. Verify the v18 ledger, predecessor/same-Request/direct-child constraints, event FK and idempotency constraints, RLS, direct client-role ACL revocations, representative predecessor/event rows, orphan checks, row counts and fingerprints. For a restored Slice B action, verify that the event, audit and one outbox record agree with the restored Task/Request lifecycle; do not replay delivery while validating recovery. Code rollback is not a database-schema downgrade.
+**Accepted 2026-10-03 — PROTECTED DATABASE-ONLY CHECKPOINT / PROVIDER-COMPATIBLE ISOLATED RESTORE PASS.** This is the accepted pre-v18 Development/Test database recovery checkpoint for the [v18 + Slice B release](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out); it is not a post-v18 backup. Object Storage binaries are **EXCLUDED**. It is not a full backup, complete application recovery, complete attachment recovery or full hosted-provider recovery.
+
+| Evidence | Retained value |
+|---|---|
+| Protected checkpoint root | `C:\Backups\BarrelHub\Development-Test\pre-v18-20261002-121523` |
+| Archive | `barrels-hub-devtest-pre-v18-20261002-121523.dump` |
+| Archive SHA-256 | `B49AA0919134E3F43D5D8C4941784675AFCE1D18FAD71A90BA03DFEA16DA57DA` |
+| Retained restore evidence | `C:\Backups\BarrelHub\Development-Test\pre-v18-20261002-121523\provider-restore-validation-20261003-090230.md` |
+| Scope / restored ledger | Database only; LEGACY v17, versions 1–17, one v17 row, zero v18 rows |
+| Custody | Archive/evidence preserved; protected ACL principals SYSTEM, Administrators and operator only |
+
+The retained archive-verification evidence establishes PGDMP/catalog PASS. The named restore report, read without alteration for this close-out, records PostgreSQL/provider fingerprint compatibility PASS on a local isolated provider-compatible PostgreSQL 17.6 target; exactly one full transactional restore PASS; source ↔ restored database parity PASS for all 18 public tables, row counts/fingerprints, sequences and v17 provenance. The source snapshot was captured after the dump, not as an exported dump-transaction snapshot; captured application fingerprints nevertheless matched exactly.
+
+Constraints/indexes, RLS, ACL/default-privilege and ownership checks PASS. The raw default-privilege aggregate fingerprint differed; the retained report preserves that discrepancy and records canonical semantic parity instead: 70 default-privilege statements, 24 public ACL statements and 136 ownership statements matched, with no missing/extra statements. This is not a claim that the raw aggregate matched.
+
+All 34 public foreign keys, including 8 composite keys, passed with zero real orphan violations. The corrected MATCH SIMPLE check excludes partial-NULL child keys: the earlier broad checker counted one permitted partial-NULL Task key, whereas the strict check found zero violations. Verification logic was corrected, not live data. Provider objects/fingerprint checks passed; no full Supabase platform recovery is claimed.
+
+Disposable fingerprint/restore containers and their temporary data were cleaned by exact owned resources; archive and prior evidence remain preserved. The report's pre-promotion statements (“not pushed/deployed” and live v17) describe its validation stage, not today's separately accepted v18 release. No restore/backup/hash drill was rerun, no backup directory/ACL was modified and no live DB was connected to for this documentation task. This checkpoint excludes subsequent writes/v18 events; any live overwrite/cutover needs a new exact-target prompt and reviewed recovery plan. Earlier dated checkpoints remain preserved, with their original distinct source/Storage scopes.
+
+## v18 restore expectation
+
+Slice A adds `task_operational_events` and `tasks.predecessor_task_id`; Slice B persists one `BLOCKED_CLARIFICATION` event with its Task/Request/audit/outbox chain. Development/Test v18 is now accepted in the [dated release record](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out); Client Production and Commercial are not verified by it. A v18 isolated restore must preserve the exact 19-table public set: the 18 `APPLICATION_TABLES` (`task_operational_events` included) plus `schema_initialization`. Verify the v18 ledger, predecessor/same-Request/direct-child constraints, event FK and idempotency constraints, RLS, direct client-role ACL revocations, representative predecessor/event rows, orphan checks, row counts and fingerprints. For a restored Slice B action, verify that the event, audit and one outbox record agree with the restored Task/Request lifecycle; do not replay delivery while validating recovery. Code rollback is not a database-schema downgrade.
 
 The repository's synthetic helper is hardcoded for its intentional synthetic dataset but dynamically inventories public tables for counts and fingerprints. Its v18 source expectations are separate from all dated v16/v17 evidence below; those historical records must remain unchanged.
 
@@ -27,7 +48,7 @@ On 2026-10-01, the v18 feature-source drill passed locally on disposable Postgre
 
 ## Schema provenance in v17 backups
 
-The historical Slice 2 implementation added initialization metadata; it was rolled back after the [2026-09-10 runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback). Development/Test remained v16 with no committed v17 row according to Product Owner verification. The following applies only to separately verified v17 backups, not the current v16 recovery checkpoint. Preserve the complete database, including `schema_initialization` TABLE/TABLE DATA, its protection function and enabled triggers, constraints, RLS/grants/default privileges, ledger and code sequences. Restore to a fresh isolated target with a reviewed role/ownership plan. Startup is not a read-only restore check.
+The historical Slice 2 implementation added initialization metadata; it was rolled back after the [2026-09-10 runtime failure and rollback](INSTANCE-REGISTRY.md#developmenttest-slice-2-runtime-failure-and-rollback). At that historical recovery stage Development/Test remained v16 with no committed v17 row according to Product Owner verification; the later successful v17 promotion and current v18 close-out are separate records. The following applies only to separately verified v17 backups, not the historical pre-v17 recovery checkpoint. Preserve the complete database, including `schema_initialization` TABLE/TABLE DATA, its protection function and enabled triggers, constraints, RLS/grants/default privileges, ledger and code sequences. Restore to a fresh isolated target with a reviewed role/ownership plan. Startup is not a read-only restore check.
 
 Verify origin and effective coverage after restore. A legacy v17 database has its original 1–16 ledger rows/timestamps plus 17 and a `LEGACY` receipt. A clean-origin v17 database has only ledger row 17 and a `CLEAN_BASELINE` receipt with the pinned baseline ID/checksum/coverage 16. Do not backfill 1–16 or delete metadata to satisfy an old version check. Use the [effective schema rules](ARCHITECTURE.md#migration-and-packaging) and [rollback restrictions](RELEASE-ROLLBACK.md#slice-2-initialization-and-v17-rollback).
 
@@ -90,7 +111,7 @@ Verification after the operator's dump uses the local archive and retained evide
 
 1. The exact archive exists outside the repository, with a non-zero, plausible size and the five-byte `PGDMP` signature.
 2. `pg_restore --list <ARCHIVE>` reads the catalog and exits **0**. Inspect warnings securely; do not expose dumped row contents.
-3. Expected application tables have TABLE and TABLE DATA entries, including `public.schema_migrations`. Schema v16 has 17 expected public tables; v17 adds `public.schema_initialization`, for 18; uncommitted v18 source adds `public.task_operational_events`, for 19. Reverify the expected set and origin against the approved source for the actual backup. Count all TABLE DATA entries separately from application tables and rows. Check applicable sequences, indexes and constraints.
+3. Expected application tables have TABLE and TABLE DATA entries, including `public.schema_migrations`. Schema v16 has 17 expected public tables; v17 adds `public.schema_initialization`, for 18; v18 adds `public.task_operational_events`, for 19. Reverify the expected set and origin against the approved source for the actual backup. Count all TABLE DATA entries separately from application tables and rows. Check applicable sequences, indexes and constraints.
 4. Calculate SHA-256, record it and compare it with any retained expected checksum. A mismatch requires investigation, not silently replacing the expected value.
 5. Directory/archive ACLs meet the restrictions above. Record the exact path, size, versions, catalog checks and checksum in the non-secret manifest below.
 
@@ -270,9 +291,11 @@ Disposable restore resources and temporary files were removed; only the archive 
 
 This is **PRE-V17 recovery evidence only**, not evidence of a v17 deployment, Slice 2 Development/Test acceptance or Commercial Clean deployment. No Client Production state was inspected or established. Object Storage backup/recovery remains separate and unchanged; this database archive does not cover object bytes. See the [registry checkpoint](INSTANCE-REGISTRY.md#developmenttest-pre-v17-recovery-evidence) and [rollback boundaries](RELEASE-ROLLBACK.md#slice-2-initialization-and-v17-rollback).
 
-## Current Development/Test recovery checkpoint — 2026-09-17
+## Historical Development/Test recovery checkpoint — 2026-09-17
 
-**VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED.** The current preferred checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`. The Development/Test branch is `feature/task-deadline`; its verified application/recovery source baseline for this checkpoint is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. Deployed API `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` and deployed Web `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` are separate service records. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
+The following preferred-checkpoint statements record that historical date, not the later pre-v18 checkpoint above.
+
+**VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED.** The preferred checkpoint at that date was `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`. The Development/Test branch is `feature/task-deadline`; its verified application/recovery source baseline for this checkpoint is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. Deployed API `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` and deployed Web `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` are separate service records. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 
 | Item | Checkpoint evidence |
 |---|---|
@@ -287,9 +310,9 @@ Development/Test contains 17 attachment metadata rows and 17 observed Storage ob
 
 Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not claim independent Drive SHA-256 verification, Drive restore testing, provider backup/PITR certification or binary Storage recovery.
 
-## Current three-instance recovery archive record — 2026-09-22
+## Historical three-instance recovery archive record — 2026-09-22
 
-The following records are the accepted current checkpoints. They are outside Git and remain protected recovery material.
+The following records were the accepted checkpoints at that date. They remain outside Git as protected historical recovery material, with their original distinct Storage scopes. The later Development/Test pre-v18 checkpoint above is database-only. Client Production and Commercial records below are not reverified or accessed by the 2026-10-03 close-out.
 
 | Instance | Local checkpoint | Source/release identity | Database / schema | Object Storage scope | Encrypted archive | Local = Drive SHA-256 |
 |---|---|---|---|---|---|---|

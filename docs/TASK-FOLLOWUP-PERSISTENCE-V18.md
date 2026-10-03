@@ -1,8 +1,8 @@
 # Task follow-up persistence foundation — v18
 
-Status: **IMPLEMENTED IN LOCAL SOURCE ONLY — NOT DEPLOYED**
+Status: **IMPLEMENTED / DEVELOPMENT/TEST v18 + SLICE B ACCEPTED — 2026-10-03**
 
-Schema v18 is an additive persistence foundation. Slice B uses its `BLOCKED_CLARIFICATION` event for the implemented manager clarification command; follow-up creation and resolution correction remain later work. No Development/Test, Client Production or Commercial database has been connected to, migrated or deployed by this work.
+Schema v18 is an additive persistence foundation. Slice B uses its `BLOCKED_CLARIFICATION` event for the implemented manager clarification command; follow-up creation and resolution correction remain later work. The original local implementation gate preceded separately authorized Development/Test promotion; the [dated release close-out](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out) records live v18 and Product Owner Slice B/UX acceptance. This documentation update performs no live DB connection or mutation and claims no Client Production or Commercial verification. Slice C remains unimplemented.
 
 ## Task lineage
 

@@ -1,6 +1,6 @@
 # Instance registry
 
-This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later Development/Test Slice 1–6A and current recovery evidence are recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists.
+This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later dated evidence and the 2026-10-03 Development/Test v18 + Slice B close-out are recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists. Older sections are historical snapshots, not current deployed-SHA claims.
 
 The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. [Slice 5](SLICE-5-BRANDING-PROFILES.md) branding capability is deployed and accepted on Development/Test using the missing-selector `barrel-hub` default. The explicit Report & Track profile has local validation only; no hosted Commercial instance is asserted.
 
@@ -14,20 +14,48 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
 | Brand profile | **`barrel-hub` via missing selectors; hosted default presentation PASS**, Slice 5 Product Owner evidence | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` implemented and locally validated; hosted instance NOT yet deployed | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | COMMERCIAL PRESENTATION, planned | CUSTOMER PRODUCTION, planned |
-| Git SHA — application/recovery baseline / deployed Web / API | Baseline `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`; Web `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; API `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`. Web remains a separately recorded deployed SHA | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | v17; migration ledger through v17. Current checkpoint verifies `schema_initialization` v17 evidence; detailed provider values remain unrecorded here | UNVERIFIED | Not initialized; Commercial Supabase project not yet created | UNVERIFIED |
-| Deployment/recovery verification date | Current source/recovery evidence dated 2026-09-17; historical Slice 6A deployment evidence dated 2026-09-10 | UNVERIFIED | UNVERIFIED | UNVERIFIED |
+| Git SHA — accepted application checkpoint / deployed Web / API | Application checkpoint before docs close-out `01fe53e54cf706687eb549b9bb70f5e6119ee014`; Web `01fe53e54cf706687eb549b9bb70f5e6119ee014`; API `897facb74e97da3f90d2636bc006d3f987a1ba57`. Later docs-only HEAD is not a runtime SHA | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v18; accepted max version 18, one v17 row and one v18 row; v18 objects/RLS verified read-only during promotion | UNVERIFIED | Not initialized; Commercial Supabase project not yet created | UNVERIFIED |
+| Deployment/recovery verification date | Release close-out 2026-10-03; pre-v18 provider-compatible restore validation 2026-10-03 | UNVERIFIED | UNVERIFIED | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Current checkpoint `devtest-20260917-110700` is DB restore-tested; Object Storage is intentionally excluded. Slice 6A/Slice 5 and earlier evidence remains dated history. Provider name `production` is not Client Production | Protected target; dedicated update workflow and fresh verification required | Commercial Supabase project NOT YET CREATED / NOT YET INITIALIZED; no real Administrator provisioned; managed candidate NOT REAL SUPABASE CERTIFIED | Create a distinct evidence-backed record per future customer |
+| Notes | Accepted pre-v18 checkpoint `pre-v18-20261002-121523` restores v17 and is DB-only, restore-tested; Object Storage binaries excluded. Earlier checkpoints preserved. Provider name `production` is not Client Production | Protected target; dedicated update workflow and fresh verification required | Commercial Supabase project NOT YET CREATED / NOT YET INITIALIZED; no real Administrator provisioned; managed candidate NOT REAL SUPABASE CERTIFIED | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
 
-## Current Development/Test recovery and deployment evidence — 2026-09-17
+## Development/Test v18 and Slice B close-out
+
+**Close-out date: 2026-10-03 — V18 + SLICE B CLOSED / PRODUCT OWNER MANUAL ACCEPTANCE PASS.** Only Development/Test is in scope. Real Git preflight confirmed shared `feature/task-deadline` at `01fe53e54cf706687eb549b9bb70f5e6119ee014`, clean and equal to origin. A later documentation commit advances source only; retrieve its exact SHA from Git, not from deployed-service metadata.
+
+| Release component | Reviewed application commit |
+|---|---|
+| Slice A persistence/recovery foundation | `504266d81e1d9e379c34e8d44ce573328bbd60ea` |
+| Slice B BLOCKED manager clarification | `897facb74e97da3f90d2636bc006d3f987a1ba57` |
+| Create Request past-deadline feedback | `829ff8bf3d39267a860eb881010349e290cc00b4` |
+| Task-flow deadline-feedback consistency | `01fe53e54cf706687eb549b9bb70f5e6119ee014` |
+
+Read-only Railway inspection for this close-out confirmed project `talented-wisdom` (`a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`), provider environment `production` (`d1e67287-4880-47c7-aae5-f98f48141298`), both services sourced from `feature/task-deadline`:
+
+| Service | Accepted deployed SHA / observed state |
+|---|---|
+| Web `424378c4-f2a9-48b1-a95c-620871339aa8` | `01fe53e54cf706687eb549b9bb70f5e6119ee014`, SUCCESS; deployment `b0a66085-5077-46ad-9b5e-fe1941ecc967` |
+| API `c1bb2912-88df-49d1-9d47-d8de2338050c` | `897facb74e97da3f90d2636bc006d3f987a1ba57`, SUCCESS; deployment `fc3b3eb3-f601-432a-bee5-bb1cbbbd2bb8` |
+
+The different SHAs are legitimate: both later application commits changed only Web paths and API was correctly SKIPPED for each. Actual watch patterns remain `/apps/web/**` and `/apps/api/**`; AGENTS/docs-only promotion should skip both services. That future skip is an expectation until separately observed after push, not a replacement runtime SHA. No manual deployment or Railway configuration/variable change is part of this close-out.
+
+Accepted promotion/database evidence, **not rerun during this docs task**: live schema max version 18, one v17 row, one v18 row; predecessor/operational-event objects, expected constraints/indexes and RLS verified read-only. v18 was applied through the authorized normal migration path, not manual schema/ledger mutation. The later Web-only promotion retained an identical 18-row migration-ledger fingerprint before/after; no additional migration ran. Web root/current JS asset returned HTTP 200 and no important build/runtime errors were observed during that promotion.
+
+Product Owner acceptance supplied for this close-out: **Slice B manual PASS; past-deadline UX manual PASS; representative TaskDeadlinePicker flows PASS.** This is not blanket acceptance of every historic MVP checklist item. Technical evidence remains retained: Slice A disposable PostgreSQL/restore, PGlite, First Administrator, lifecycle/authorization and typecheck/build PASS; Slice B atomicity/idempotency/clarification authorization regressions PASS; final deadline UX Web regressions 327 tests / 11 files PASS, 19 focused tests each under Bucharest and UTC PASS, Web typecheck/build and diff review PASS. Expensive suites/drills were not rerun for documentation.
+
+Recovery evidence is canonical in the [protected pre-v18 database-only checkpoint](BACKUP-RESTORE.md#developmenttest-pre-v18-database-only-checkpoint). It restores v17, excludes Object Storage binaries and does not preserve later v18 actions. This close-out performs no live database connection or mutation, no Client Production or Commercial access, and no Slice C implementation. Their state is not reverified or promoted by this record.
+
+## Historical Development/Test recovery and deployment evidence — 2026-09-17
+
+The preferred checkpoint and service SHAs below describe that date only; the later release/checkpoint records above supersede current-state interpretation without changing the historical evidence.
 
 The Development/Test branch is `feature/task-deadline`. Its verified application/recovery source baseline for this checkpoint is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`, schema v17. Deployed API is `a85c01f43653937e96d91dbc46bed63cbe2ae9fe`; deployed Web is `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA. Migration 17 provides `schema_initialization` provenance metadata with immutability and PostgreSQL security controls.
 
-The current preferred checkpoint is `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, **VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED**. Tracked source archive, Git bundle, DB dump, migration ledger through v17, isolated DB restore, application-aware verification, `schema_initialization` v17 verification, checksum coverage/sidecar, ACL security after removal of the unresolved root-only SID and secret scan all passed. Previous backups remain preserved.
+The preferred checkpoint at that date was `C:\Backups\BarrelHub\Development-Test\devtest-20260917-110700`, **VERIFIED DEVELOPMENT CHECKPOINT — DB RESTORE-TESTED / OBJECT STORAGE INTENTIONALLY EXCLUDED**. Tracked source archive, Git bundle, DB dump, migration ledger through v17, isolated DB restore, application-aware verification, `schema_initialization` v17 verification, checksum coverage/sidecar, ACL security after removal of the unresolved root-only SID and secret scan all passed. Previous backups remain preserved.
 
 Development/Test contains 17 attachment metadata rows and 17 observed Storage objects. Their binaries were intentionally excluded as disposable test data with Product Owner acceptance. This checkpoint restores the documented source and database scope, but does not restore those 17 attachment binaries and must not be described as full Object Storage recovery.
 
@@ -236,7 +264,7 @@ Keep this registry free of secret values, passwords, connection strings, API key
 
 ## Accepted Ant Design releases and recovery records — 2026-09-22
 
-| Instance | Branch | Web / API SHA | Schema | Current checkpoint |
+| Instance | Branch | Web / API SHA | Schema | Checkpoint at that date |
 |---|---|---|---|---|
 | Development/Test | `feature/task-deadline` | `f1b5e01b7ae65628f23e2679a041120809e9b73b` / `a85c01f43653937e96d91dbc46bed63cbe2ae9fe` | v17 | `C:\Backups\BarrelHub\Development-Test\devtest-20260922-102535` |
 | Client Production | `owners-release` | `b0e5f459d38f75876b7c064dbac04846d27c1d82` / `b0e5f459d38f75876b7c064dbac04846d27c1d82` | v16 | `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236` |
