@@ -1,6 +1,6 @@
 # Barrel Hub — operational current state
 
-As-built reference updated on 2026-10-03 for the accepted Development/Test v18 + Slice B release. Earlier dated stabilization evidence remains historical. Actual repository and verified infrastructure state override stale documentation. This is an operational map, not a product roadmap or a claim that every business flow has passed manual acceptance.
+As-built reference updated on 2026-10-03 for the accepted Development/Test Slice C release on v18, following v18 + Slice B. Earlier dated stabilization evidence remains historical. Actual repository and verified infrastructure state override stale documentation. This is an operational map, not a product roadmap or a claim that every business flow has passed manual acceptance.
 
 ## Checkpoint identity
 
@@ -13,10 +13,10 @@ As-built reference updated on 2026-10-03 for the accepted Development/Test v18 +
 | Slice 3 historical checkpoint | `8c7bd327ca9e4148142325e1cc46c2c7af8cb7a8` — completed, reviewed, committed and promoted |
 | Slice 4 historical checkpoint | `08493c4518f819e7cc790a67f67b0aa2f6530c52` — completed, reviewed, committed and promoted |
 | Final technical gate candidate / historical gated SHA | `36119baf2c0777bcdad96d84a027e4ce3046f30c` — complete local gate executed on this exact candidate |
-| Current phase | Development/Test v18 + Slice B closed; C1 deployed/manually accepted per Product Owner; C2A follow-up backend local only, not deployed/accepted; follow-up Web UI pending |
+| Current phase | Development/Test v18 + Slice B and Slice C closed; C1 and C2 implemented, deployed and manually accepted |
 | Application schema | Development/Test v18; accepted max ledger version 18, one v17 row and one v18 row |
-| Shared application checkpoint before this docs close-out | `01fe53e54cf706687eb549b9bb70f5e6119ee014`; later docs-only HEAD is not a deployed application SHA |
-| Accepted deployed Web / API | Web `01fe53e54cf706687eb549b9bb70f5e6119ee014`; API `897facb74e97da3f90d2636bc006d3f987a1ba57` |
+| Shared application checkpoint before this docs close-out | `00a2621e17685834ab10763fd79abf13d43159b6`; later docs-only HEAD is not a deployed application SHA |
+| Accepted deployed Web / API | Both `00a2621e17685834ab10763fd79abf13d43159b6`; schema remains v18, no additional migration |
 
 The SHAs above are historical checkpoints, not evergreen “latest SHA” claims. Authoritative current repository state comes from Git: `git rev-parse HEAD`, `git rev-parse origin/feature/task-deadline`, `git status --short`, and `git rev-list --left-right --count HEAD...origin/feature/task-deadline`. Verify deployment source SHAs separately. Record each resulting promotion SHA in its release record; this document does not predict its own future commit SHA.
 
@@ -24,7 +24,7 @@ The SHAs above are historical checkpoints, not evergreen “latest SHA” claims
 
 React/PWA Web, modular NestJS API, shared Zod/TypeScript contracts; persistent users and JWT authentication; optional renewable sessions; Admin Users, Locations, Divisions, mappings, memberships and Management Scopes; scoped Task visibility and writes; scoped independent Work Requests; linked approvals, decisions, supersession and fulfillment completion gates; image attachments; generic Web Push with PostgreSQL outbox; Task and Request preview/XLSX reporting; audit and idempotency/concurrency protection. Development/Test now has accepted Slice B manager clarification of a currently BLOCKED Task with durable v18 event/history, atomic Task/Request/audit/outbox persistence and affected-executor push. The historical v18/Slice B release recorded above predates Slice C behavior; it is not the latest deployment claim.
 
-C2A follows shared source `b12e5f9d4c55f23cbcf890c0b0a7ae3810c2beac`. The Product Owner states C1 is deployed and manually accepted; this local work does not reverify infrastructure or change C1. Follow-up backend creation is now implemented locally only, not promoted/deployed or manually accepted. Web UI is pending. See [C2A boundaries](TASK-FOLLOWUP-PERSISTENCE-V18.md#slice-c2a-follow-up-backend--local-source-only): independent Problem Reports only, atomic acceptance/child/event/pointer/audit/outbox, existing v18 constraints, unchanged report columns. This is not final Slice C close-out.
+Slice C1/C2 are implemented, deployed and manually accepted on Development/Test. Correction keeps the same Task with durable `RESOLUTION_CORRECTION` history and unchanged review authority. Shared Inbox/Task detail review supports close, correction and authorized follow-up. BLOCKED continuation preserves a future deadline; an expired deadline requires explicit future replacement, never automatic extension. Independent Problem Report follow-up atomically accepts the predecessor, creates one linked child and moves canonical Request `assignedTaskId`; the Request stays operational. Executive Location access or active exact Division Manager scope is required; Location/Department Managers gain no follow-up permission. Capability reads expose minimal options without broadening Request read access. Correction stays on one Task report row, follow-up adds a Task row, Request remains one row, columns/order unchanged. Memory follow-up mutation remains unsupported (503); PostgreSQL/PGlite transactions are supported. See [implemented behavior](TASK-FOLLOWUP-PERSISTENCE-V18.md) and [accepted release](INSTANCE-REGISTRY.md#developmenttest-slice-c-close-out).
 
 Membership is assignment eligibility, not management authority. Roles, current user location access and active Management Scopes have distinct purposes. See [permissions](PERMISSIONS.md), not the original role matrix, for current behavior. API authorization is not replaced by hidden Web controls.
 
@@ -38,7 +38,11 @@ Completed stabilization includes Task lifecycle and assignment/responsible divis
 
 User-supplied verified evidence at the Slice 3 base: API deployment SUCCESS, build/startup PASS, PostgreSQL connected, schema v16 ready. Web SKIPPED for that SHA because no relevant Web runtime source changed. This work does not independently revalidate deployment or live variables. See [environment registry](ENVIRONMENTS.md).
 
-### Development/Test v18 and Slice B close-out — 2026-10-03
+### Development/Test Slice C close-out — 2026-10-03
+
+Product Owner manual acceptance is **C1 PASS / C2 PASS** for correction, shared review actions, BLOCKED clarification/deadline UX, linked follow-up, refresh/no duplicates, operational Request, Task/Request reporting and role visibility/authorization. Both deployed services are `00a2621e17685834ab10763fd79abf13d43159b6`; schema remains v18, with no new migration or manual DB mutation. Promotion verified API PostgreSQL/persistent health, Web root/current JS HTTP 200 and no important startup/runtime errors. This documentation commit advances shared source only; manual acceptance is supplied by the Product Owner, not inferred from deployment SUCCESS. Project Sources refresh remains pending.
+
+### Historical Development/Test v18 and Slice B close-out — 2026-10-03
 
 Product Owner manual acceptance is **PASS** for Slice B, past-deadline UX and representative TaskDeadlinePicker flows. Web/API legitimately have different deployed SHAs because the later deadline-feedback commits were Web-only and API was correctly skipped. See the [canonical release evidence](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out), including accepted read-only v18 migration/object/RLS verification. The current docs task does not rerun suites or connect to the live database.
 
