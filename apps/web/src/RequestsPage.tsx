@@ -25,7 +25,6 @@ import {
   markManagerNotificationRead,
   markRequestDecisionRead,
   takeRequestForReview,
-  verifyTaskResolution,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
@@ -34,6 +33,7 @@ import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { watchRequestAccess } from "./request-access-refresh";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
+import { ResolvedTaskReview } from "./ResolvedTaskReview";
 import { LinkedApprovalInboxActions } from "./TaskApprovalsPanel";
 
 import {
@@ -149,109 +149,11 @@ interface ResolutionVerificationProps {
   token: string;
 }
 
-export interface ResolutionVerificationPolicy {
-  canConfirmClose: boolean;
-  canReopen: boolean;
-  selfVerificationBlocked: boolean;
-}
+export { resolutionVerificationPolicy } from "./ResolvedTaskReview";
+export type { ResolutionVerificationPolicy } from "./ResolvedTaskReview";
 
-export function resolutionVerificationPolicy(
-  notification: ManagerNotificationDto,
-  principal: AuthPrincipal,
-): ResolutionVerificationPolicy {
-  const selfVerification = notification.assigneeId === principal.userId;
-  const executiveSelfClose =
-    selfVerification &&
-    principal.roles.includes("EXECUTIVE_MANAGER") &&
-    notification.taskStatus === "RESOLVED";
-  return {
-    canConfirmClose: !selfVerification || executiveSelfClose,
-    canReopen: !selfVerification,
-    selfVerificationBlocked: selfVerification && !executiveSelfClose,
-  };
-}
-
-export function ResolutionVerification({
-  notification,
-  onDecision,
-  principal,
-  token,
-}: ResolutionVerificationProps): React.JSX.Element {
-  const [reason, setReason] = useState("");
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  const policy = resolutionVerificationPolicy(notification, principal);
-  const correctionAttempt = useRef<{ notificationId: string; reason: string; key: string; expectedTaskUpdatedAt?: string } | null>(null);
-  const decisionPending = useRef(false);
-
-  async function decide(action: "CONFIRM_CLOSE" | "REOPEN"): Promise<void> {
-    if (decisionPending.current) return;
-    decisionPending.current = true;
-    setError("");
-    setPending(true);
-    try {
-      const instruction = reason.trim();
-      if (action === "REOPEN" && (correctionAttempt.current?.reason !== instruction || correctionAttempt.current.notificationId !== notification.id)) {
-        correctionAttempt.current = { notificationId: notification.id, reason: instruction, key: crypto.randomUUID(), expectedTaskUpdatedAt: notification.taskUpdatedAt };
-      }
-      const updated = await verifyTaskResolution(token, notification.taskId, {
-        action,
-        reason: instruction || undefined,
-        ...(action === "REOPEN" && correctionAttempt.current?.expectedTaskUpdatedAt ? {
-          expectedTaskUpdatedAt: correctionAttempt.current.expectedTaskUpdatedAt,
-          idempotencyKey: correctionAttempt.current!.key,
-        } : {}),
-      });
-      if (updated.managerDecision) onDecision(updated.id, updated.managerDecision);
-      window.dispatchEvent(new Event("barrels:notifications-changed"));
-      window.dispatchEvent(new Event("barrels:tasks-changed"));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
-    } finally {
-      decisionPending.current = false;
-      setPending(false);
-    }
-  }
-
-  return (
-    <div className="verification-panel">
-      {policy.canConfirmClose ? (
-        <button
-          className="primary compact"
-          disabled={pending}
-          onClick={() => void decide("CONFIRM_CLOSE")}
-          type="button"
-        >
-          Confirmă și închide
-        </button>
-      ) : null}
-      {policy.canReopen ? (
-        <>
-          <label>
-            Instrucțiune de corectare
-            <textarea
-              onChange={(event) => setReason(event.target.value)}
-              placeholder="Descrie corectarea necesară"
-              rows={2}
-              value={reason}
-            />
-          </label>
-          <button
-            className="danger compact"
-            disabled={pending || !reason.trim()}
-            onClick={() => void decide("REOPEN")}
-            type="button"
-          >
-            Trimite pentru corectare
-          </button>
-        </>
-      ) : null}
-      {policy.selfVerificationBlocked ? (
-        <p className="muted">Responsabilul nu își poate verifica propria rezolvare.</p>
-      ) : null}
-      {error ? <p className="error">{error}</p> : null}
-    </div>
-  );
+export function ResolutionVerification(props: ResolutionVerificationProps): React.JSX.Element {
+  return <ResolvedTaskReview {...props} />;
 }
 
 function ManagerNotificationItem({

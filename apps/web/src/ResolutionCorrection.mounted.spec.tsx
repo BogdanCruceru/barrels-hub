@@ -14,6 +14,15 @@ let mounted: MountedReact | undefined, restore: () => void;
 beforeEach(() => { restore = enableReactActEnvironment(); mocks.verifyTaskResolution.mockReset(); });
 afterEach(async () => { await mounted?.unmount(); mounted = undefined; restore(); });
 describe("Existing resolution review correction", () => {
+  it("keeps Inbox confirm-close on the same endpoint and callback", async () => {
+    mocks.verifyTaskResolution.mockResolvedValue({ id: "task", managerDecision: "CLOSED" });
+    const decided = vi.fn();
+    mounted = await mountReact(createElement(ResolutionVerification, { notification, principal, token: "test", onDecision: decided }));
+    const button = [...mounted.container.querySelectorAll("button")].find(x => x.textContent === "Confirmă și închide")!;
+    await dispatchClick(button); await flushReact();
+    expect(mocks.verifyTaskResolution).toHaveBeenCalledWith("test", "task", { action: "CONFIRM_CLOSE", reason: undefined });
+    expect(decided).toHaveBeenCalledWith("task", "CLOSED");
+  });
   it("uses the existing reason and stable retry key without duplicate text fields", async () => {
     mocks.verifyTaskResolution.mockRejectedValueOnce(new Error("Conexiune întreruptă")).mockResolvedValueOnce({ id: "task", managerDecision: "REOPENED" });
     const decided = vi.fn();

@@ -49,6 +49,7 @@ const apiMocks = vi.hoisted(() => ({
   scheduleTaskBlockageReview: vi.fn(),
   setTaskResponsibleDivision: vi.fn(),
   transitionTask: vi.fn(),
+  verifyTaskResolution: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => ({
@@ -76,6 +77,7 @@ vi.mock("./api", async (importOriginal) => ({
   scheduleTaskBlockageReview: apiMocks.scheduleTaskBlockageReview,
   setTaskResponsibleDivision: apiMocks.setTaskResponsibleDivision,
   transitionTask: apiMocks.transitionTask,
+  verifyTaskResolution: apiMocks.verifyTaskResolution,
 }));
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
@@ -394,6 +396,74 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
     return taskCard(mounted.container, currentTaskId);
   }
+
+  it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER"] as const)("shows the existing resolved review actions for %s without BLOCKED controls", async role => {
+    const viewer: AuthPrincipal = { ...principal, roles: [role] };
+    const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolutionNotes: "Rezolvare originală" };
+    const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
+    expect(exactButton(mounted.container, "Confirmă și închide").disabled).toBe(false);
+    expect(exactButton(mounted.container, "Trimite pentru corectare").disabled).toBe(true);
+    expect(mounted.container.textContent).toContain("Instrucțiune de corectare");
+    expect(mounted.container.querySelector('[aria-label="Clarificare managerială"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain("Trimite clarificarea");
+  });
+
+  it("confirms resolution from Task detail using the existing endpoint and updates the Task", async () => {
+    const viewer: AuthPrincipal = { ...principal, roles: ["LOCATION_MANAGER"] };
+    const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED" };
+    const closed: TaskDto = { ...resolved, managerDecision: "CLOSED", updatedAt: "2026-10-03T11:00:00Z" };
+    apiMocks.verifyTaskResolution.mockResolvedValue(closed);
+    const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
+    await dispatchClick(exactButton(mounted.container, "Confirmă și închide"));
+    await flushReact();
+    expect(apiMocks.verifyTaskResolution).toHaveBeenCalledWith("test-token", taskId, { action: "CONFIRM_CLOSE", reason: undefined });
+    expect(mounted.container.textContent).toContain("Managerul a confirmat rezolvarea");
+    expect(mounted.container.textContent).not.toContain("Trimite pentru corectare");
+  });
+
+  it("sends correction from Task detail and reads durable correction history after refresh", async () => {
+    const viewer: AuthPrincipal = { ...principal, roles: ["LOCATION_MANAGER"] };
+    const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolutionNotes: "Rezolvare originală" };
+    const corrected: TaskDto = { ...resolved, status: "IN_PROGRESS", managerDecision: "REOPENED", reopenReason: "Verifică etanșarea.", updatedAt: "2026-10-03T11:00:00Z" };
+    apiMocks.verifyTaskResolution.mockImplementation(async () => {
+      apiMocks.listTaskOperationalHistory.mockResolvedValue([{ action: "RESOLUTION_CORRECTION", actorName: viewer.displayName,
+        instructionText: corrected.reopenReason, createdAt: corrected.updatedAt }]);
+      return corrected;
+    });
+    const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
+    const panel = mounted.container.querySelector(".verification-panel")!;
+    await changeValue(panel.querySelector("textarea")!, "   ");
+    expect(exactButton(panel, "Trimite pentru corectare").disabled).toBe(true);
+    await changeValue(panel.querySelector("textarea")!, "Verifică etanșarea.");
+    await dispatchClick(exactButton(panel, "Trimite pentru corectare"));
+    await flushReact();
+    expect(apiMocks.verifyTaskResolution).toHaveBeenCalledWith("test-token", taskId, expect.objectContaining({ action: "REOPEN", reason: corrected.reopenReason,
+      expectedTaskUpdatedAt: resolved.updatedAt, idempotencyKey: expect.any(String) }));
+    expect(mounted.container.textContent).toContain("Corectare solicitată");
+    expect(mounted.container.textContent).toContain(corrected.reopenReason);
+    await mounted.unmount();
+    const refreshed = await mountTasks(viewer, [corrected], `/tasks?taskId=${taskId}`);
+    expect(refreshed.container.textContent).toContain("Corectare solicitată");
+    expect(refreshed.container.textContent).toContain(corrected.reopenReason);
+  });
+
+  it.each([
+    { ...principal, roles: ["STAFF"] },
+    { ...principal, roles: ["ACCOUNTING"] },
+    { ...principal, roles: ["EXECUTIVE_MANAGER"], locationIds: [] },
+    { ...principal, roles: ["LOCATION_MANAGER"], locationIds: ["other-location"] },
+  ] as AuthPrincipal[])("does not show resolved review without the existing role and Location access (%j)", async viewer => {
+    const mounted = await mountTasks(viewer, [{ ...task, assigneeId: "another-executor", status: "RESOLVED" }], `/tasks?taskId=${taskId}`);
+    expect(mounted.container.querySelector(".verification-panel")).toBeNull();
+    expect(apiMocks.verifyTaskResolution).not.toHaveBeenCalled();
+  });
+
+  it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER"] as const)("preserves self-review restrictions in Task detail for %s", async role => {
+    const mounted = await mountTasks({ ...principal, roles: [role] }, [{ ...task, status: "RESOLVED" }], `/tasks?taskId=${taskId}`);
+    expect(mounted.container.textContent).not.toContain("Trimite pentru corectare");
+    expect(mounted.container.textContent.includes("Confirmă și închide")).toBe(role === "EXECUTIVE_MANAGER");
+    expect(apiMocks.verifyTaskResolution).not.toHaveBeenCalled();
+  });
 
   it("shows correction history to a Location Manager without clarification-write controls after refresh", async () => {
     apiMocks.listTaskOperationalHistory.mockResolvedValue([{ action: "RESOLUTION_CORRECTION", actorName: "Manager",

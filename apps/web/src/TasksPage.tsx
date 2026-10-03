@@ -44,6 +44,7 @@ import { watchTaskAccess } from "./task-access-refresh";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 import { TaskFilters } from "./TaskFilters";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
+import { canReviewTaskResolution, ResolvedTaskReview } from "./ResolvedTaskReview";
 import { filterAndSortTasks, isTaskOverdue, parseTaskFilters, serializeTaskFilters, taskFilterOptions, type TaskFilters as TaskFilterState } from "./task-filters";
 
 const statusLabels: Record<TaskStatus, string> = {
@@ -1856,7 +1857,16 @@ export function TasksPage(): React.JSX.Element {
                 />
               ) : null}
               {isOpen && auth.token ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
-              {isOpen && canManageAssignment && auth.token ? (
+              {isOpen && task.status === "RESOLVED" && task.managerDecision !== "CLOSED" && auth.token && auth.principal && canReviewTaskResolution(auth.principal, task.locationId) ? (
+                <ResolvedTaskReview
+                  key={`resolved-review:${task.id}:${auth.token}`}
+                  notification={{ id: task.id, taskId: task.id, assigneeId: task.assigneeId, taskStatus: task.status, taskUpdatedAt: task.updatedAt }}
+                  onUpdated={updateTask}
+                  principal={auth.principal}
+                  token={auth.token}
+                />
+              ) : null}
+              {isOpen && task.status !== "RESOLVED" && canManageAssignment && auth.token ? (
                 <ManagerClarificationPanel
                   key={`clarification:${task.id}:${task.updatedAt}`}
                   onUpdated={updateTask}

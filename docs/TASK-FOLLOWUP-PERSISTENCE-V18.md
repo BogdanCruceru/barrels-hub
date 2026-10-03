@@ -40,6 +40,8 @@ Optional paired `idempotencyKey` and `expectedTaskUpdatedAt` enable matching ret
 
 No migration, follow-up creation, report-column change or generalized descendant model is introduced. Push reuses existing `task.reopened` delivery.
 
+The local, not-yet-promoted RESOLVED review UX consistency fix reuses one Web review component in Inbox and open Task detail. Both surfaces keep the existing `CONFIRM_CLOSE` / `REOPEN` endpoint, Romanian labels, required correction instruction and self-review restrictions. Task detail exposes these controls only to the existing review-manager roles with Location access, hides them once closed, and does not render the BLOCKED clarification panel for RESOLVED Tasks. Operational history remains independently readable under the existing Task-read policy; no API, schema or authorization policy change is introduced.
+
 ## Migration and rollback boundary
 
 Legacy v17 databases retain migrations 1–17 unchanged and append 18 transactionally. CLEAN initialization still uses the immutable v16 baseline, then executes v17 provenance and v18. A code rollback does not remove v18 data, constraints or its ledger row. Any future live promotion requires separate target verification, backup/recovery review and authorization; there is no routine down migration.
