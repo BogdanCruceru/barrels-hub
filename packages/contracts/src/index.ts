@@ -766,11 +766,11 @@ export const taskManagerClarificationSchema = z
     if (value.action === "REASSIGN" && !value.dueAt) {
       context.addIssue({ code: "custom", message: "Termenul este obligatoriu la reatribuire.", path: ["dueAt"] });
     }
-    if (value.action === "CONTINUE" && (value.assigneeId || value.dueAt)) {
+    if (value.action === "CONTINUE" && value.assigneeId) {
       context.addIssue({
         code: "custom",
-        message: "Continuarea păstrează executantul și termenul curent.",
-        path: value.assigneeId ? ["assigneeId"] : ["dueAt"],
+        message: "Continuarea păstrează executantul curent.",
+        path: ["assigneeId"],
       });
     }
   });

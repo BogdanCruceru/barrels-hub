@@ -9,7 +9,7 @@ import type {
   TaskResumePlanDecisionDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { ConflictException, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
@@ -352,6 +352,17 @@ function reassignedTask(
 
 @Injectable()
 export class WorkRequestsRepository {
+  private continuationDeadline(task: TaskDto, replacement: string | undefined, now: string): string | undefined {
+    if (!task.dueAt || Date.parse(task.dueAt) > Date.parse(now)) {
+      if (replacement) throw new BadRequestException("Continuarea păstrează termenul curent dacă acesta nu a expirat.");
+      return task.dueAt;
+    }
+    if (!replacement) throw new BadRequestException("Termenul actual a expirat. Alege un termen nou pentru a continua taskul.");
+    if (!Number.isFinite(Date.parse(replacement)) || Date.parse(replacement) <= Date.parse(now)) {
+      throw new BadRequestException("Termenul trebuie să fie în viitor.");
+    }
+    return replacement;
+  }
   private operationalHistory?: TaskOperationalEventsRepository;
 
   getOperationalEventsRepository(): TaskOperationalEventsRepository {
@@ -2175,7 +2186,7 @@ export class WorkRequestsRepository {
         );
         const changedAt = new Date(clock.rows[0]?.current_time ?? Date.now()).toISOString();
         const updated = input.action === "CONTINUE"
-          ? { ...current, blockedReviewAt: null, seenAt: current.seenAt ?? changedAt, status: "IN_PROGRESS" as const, updatedAt: changedAt }
+          ? { ...current, dueAt: this.continuationDeadline(current, input.dueAt, changedAt), blockedReviewAt: null, seenAt: current.seenAt ?? changedAt, status: "IN_PROGRESS" as const, updatedAt: changedAt }
           : reassignedTask(current, nextAssigneeId, nextAssigneeName, input.dueAt!, changedAt);
         const updatedRequest: WorkRequestDto = { ...request, status: input.action === "CONTINUE" ? "IN_PROGRESS" : "ASSIGNED", updatedAt: changedAt };
         const taskUpdate = await transaction.query<TaskRow>(
@@ -2209,6 +2220,7 @@ export class WorkRequestsRepository {
             clarification: input.instructionText,
             previousAssigneeId: current.assigneeId,
             previousDueAt: current.dueAt,
+            ...(input.action === "CONTINUE" && input.dueAt ? { newDueAt: saved.dueAt } : {}),
             ...(input.action === "REASSIGN" ? { newAssigneeId: saved.assigneeId, newAssigneeName: saved.assigneeName, newDueAt: saved.dueAt } : {}),
           })],
         );
@@ -2244,7 +2256,7 @@ export class WorkRequestsRepository {
         let saved: TaskDto;
         const changedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
         if (input.action === "CONTINUE") {
-          saved = { ...current, blockedReviewAt: null, seenAt: current.seenAt ?? changedAt, status: "IN_PROGRESS", updatedAt: changedAt };
+          saved = { ...current, dueAt: this.continuationDeadline(current, input.dueAt, changedAt), blockedReviewAt: null, seenAt: current.seenAt ?? changedAt, status: "IN_PROGRESS", updatedAt: changedAt };
         } else {
           if (!input.assigneeId || !input.assigneeName || !input.dueAt || !input.validateEligibility) {
             throw new TaskReassignmentConflictError();

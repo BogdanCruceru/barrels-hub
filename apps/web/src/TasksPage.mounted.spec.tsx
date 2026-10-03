@@ -1196,25 +1196,65 @@ describe("TasksPage mounted attachment integration", () => {
     const manager: AuthPrincipal = { ...principal, displayName: "Synthetic Executive", roles: ["EXECUTIVE_MANAGER"] };
     const blockedTask: TaskDto = { ...task, assigneeId: "other-assignee", assigneeName: "Other assignee",
       blockReason: "Awaiting a replacement part.", blockedAt: "2026-08-29T09:00:00.000Z", status: "BLOCKED",
-      dueAt: new Date("2020-09-03T08:00").toISOString(),
+      dueAt: new Date("2030-09-03T08:00").toISOString(),
       updatedAt: "2026-08-29T09:00:00.000Z" };
     apiMocks.listTaskOperationalHistory.mockResolvedValue([
       { action: "CONTINUE", actorName: manager.displayName, createdAt: blockedTask.updatedAt, instructionText: "Continue after the part arrives." },
     ]);
-    apiMocks.clarifyBlockedTask.mockResolvedValue({ ...blockedTask, blockedReviewAt: null, status: "IN_PROGRESS",
+    apiMocks.clarifyBlockedTask.mockRejectedValueOnce(new Error("Synthetic ambiguous response")).mockResolvedValue({ ...blockedTask, blockedReviewAt: null, status: "IN_PROGRESS",
       updatedAt: "2026-08-29T10:00:00.000Z" });
     const mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
     const panel = actionForm(taskCard(mounted.container), "Clarificare managerială");
     const instruction = panel.querySelector("textarea");
     if (!(instruction instanceof HTMLTextAreaElement)) throw new Error("Clarification field is missing.");
     await changeValue(instruction, "Continue after the part arrives.");
-    await dispatchClick(exactButton(panel, "Clarifică și continuă"));
+    expect(panel.querySelectorAll("textarea")).toHaveLength(1);
+    expect(panel.textContent).toContain("Continuă cu același executant");
+    expect(panel.textContent).toContain("Reatribuie altui executant");
+    expect(panel.textContent).not.toContain("Autorizația se verifică");
+    expect(panel.textContent).not.toContain("Termenul actual a expirat.");
+    expect(taskCard(mounted.container).textContent).not.toContain("Reatribuie taskul");
+    await dispatchClick(exactButton(panel, "Trimite clarificarea"));
     await flushReact();
+    expect(panel.textContent).toContain("Clarificarea nu a putut fi salvată. Încearcă din nou.");
+    await dispatchClick(exactButton(panel, "Trimite clarificarea"));
+    await flushReact();
+    expect(apiMocks.clarifyBlockedTask.mock.calls[1]![2]).toEqual(apiMocks.clarifyBlockedTask.mock.calls[0]![2]);
     expect(apiMocks.clarifyBlockedTask).toHaveBeenCalledWith("test-token", taskId, expect.objectContaining({
       action: "CONTINUE", clarification: "Continue after the part arrives.", expectedTaskUpdatedAt: blockedTask.updatedAt,
       idempotencyKey: expect.any(String),
     }));
     expect(taskCard(mounted.container).textContent).toContain("Continue after the part arrives.");
+    expect(apiMocks.clarifyBlockedTask.mock.calls[0]![2]).not.toHaveProperty("dueAt");
+  });
+
+  it("requires a future deadline for overdue continuation and clears inline feedback immediately", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T10:12:00"));
+    const manager: AuthPrincipal = { ...principal, roles: ["EXECUTIVE_MANAGER"] };
+    const blockedTask: TaskDto = { ...task, status: "BLOCKED", assigneeId: "other", assigneeName: "Current executor",
+      dueAt: new Date("2026-10-03T08:00").toISOString() };
+    const dueAt = new Date("2026-10-03T11:05").toISOString();
+    apiMocks.clarifyBlockedTask.mockResolvedValue({ ...blockedTask, dueAt, status: "IN_PROGRESS", updatedAt: "2026-10-03T09:06:00Z" });
+    const mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
+    const panel = actionForm(taskCard(mounted.container), "Clarificare managerială");
+    await changeValue(panel.querySelector("textarea")!, "Check the part and continue");
+    expect(panel.textContent).toContain("Current executor");
+    expect(panel.textContent).toContain("Termenul actual a expirat. Alege un termen nou pentru a continua taskul.");
+    expect(exactButton(panel, "Trimite clarificarea").disabled).toBe(true);
+    await dispatchClick(exactButton(panel, "Trimite clarificarea"));
+    expect(apiMocks.clarifyBlockedTask).not.toHaveBeenCalled();
+    await chooseDeadline(panel, "Termen nou", "2026-10-03", "08", "00");
+    const errorId = `task-clarification-continue-deadline-error-${taskId}`;
+    expect(panel.querySelector(`#${errorId}`)?.textContent).toBe("Termenul trebuie să fie în viitor.");
+    expect(deadlineInput(panel, "Termen nou").getAttribute("aria-invalid")).toBe("true");
+    expect(exactButton(panel, "Trimite clarificarea").disabled).toBe(true);
+    await chooseDeadline(panel, "Termen nou", "2026-10-03", "11", "05");
+    expect(panel.querySelector(`#${errorId}`)).toBeNull();
+    expect(exactButton(panel, "Trimite clarificarea").disabled).toBe(false);
+    await dispatchClick(exactButton(panel, "Trimite clarificarea"));
+    expect(apiMocks.clarifyBlockedTask).toHaveBeenCalledWith("test-token", taskId, expect.objectContaining({ action: "CONTINUE", dueAt }));
+    expect(apiMocks.clarifyBlockedTask.mock.calls[0]![2]).not.toHaveProperty("assigneeId");
   });
 
   it("explains a past clarification reassignment deadline without changing continuation or eligibility", async () => {
@@ -1253,7 +1293,7 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(exactButton(panel, "Clarifică și reatribuie"));
     expect(apiMocks.clarifyBlockedTask).not.toHaveBeenCalled();
 
-    expect(exactButton(panel, "Clarifică și continuă").disabled).toBe(false);
+    expect(exactButton(panel, "Trimite clarificarea").disabled).toBe(false);
     await chooseDeadline(panel, "Data termenului pentru reatribuire", "2026-10-03", "11", "05");
     expect(panel.querySelector(`#${errorId}`)).toBeNull();
     expect(deadline.hasAttribute("aria-describedby")).toBe(false);
@@ -1310,7 +1350,8 @@ describe("TasksPage mounted attachment integration", () => {
 
     mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
     let card = taskCard(mounted.container);
-    expect(card.textContent).toContain("Reatribuie taskul");
+    expect(card.textContent).not.toContain("Reatribuie taskul");
+    expect(card.textContent).toContain("Reatribuie altui executant");
     expect(card.textContent).toContain("Închide administrativ");
     await dispatchClick(exactButton(card, "Reia lucrul"));
     const resumeForm = card.querySelector(".task-action-section .task-blockage-form");
@@ -1403,7 +1444,8 @@ describe("TasksPage mounted attachment integration", () => {
     const mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
     let card = taskCard(mounted.container);
     expect(card.textContent).toContain("Se încarcă planul de reluare…");
-    expect(card.textContent).toContain("Reatribuie taskul");
+    expect(card.textContent).not.toContain("Reatribuie taskul");
+    expect(card.textContent).toContain("Reatribuie altui executant");
     await dispatchClick(exactButton(card, "Reia lucrul"));
     const resumeForm = card.querySelector(".task-action-section .task-blockage-form");
     if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");

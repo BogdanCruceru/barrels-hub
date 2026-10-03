@@ -562,7 +562,7 @@ export function TaskOperationalHistory({ task, token }: Pick<TaskActionsProps, "
   </section>;
 }
 
-function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+function ManagerClarificationPanel({ onUpdated, task, token, currentTime }: TaskActionsProps & { currentTime: number }): React.JSX.Element {
   const [clarification, setClarification] = useState("");
   const [assignees, setAssignees] = useState<TaskAssignmentAssigneeOptionDto[]>([]);
   const [assigneeId, setAssigneeId] = useState<string>();
@@ -572,6 +572,12 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
+  const clarificationAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [continuationDeadline, setContinuationDeadline] = useState({ date: "", hour: "", minute: "00" });
+  const continuationDueAt = toDueAtIso(continuationDeadline.date, continuationDeadline.hour, continuationDeadline.minute);
+  const deadlineExpired = Boolean(task.dueAt && Date.parse(task.dueAt) <= currentTime);
+  const continuationInvalid = Boolean(continuationDeadline.date && continuationDeadline.hour && continuationDeadline.minute && !continuationDueAt);
+  const continuationErrorId = `task-clarification-continue-deadline-error-${task.id}`;
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
   const selectable = assignees.some((candidate) => candidate.userId === assigneeId);
   const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !dueAt);
@@ -596,18 +602,21 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
   }, [task.dueAt, task.id]);
 
   async function submit(action: "CONTINUE" | "REASSIGN"): Promise<void> {
-    if (pendingRef.current || !clarification.trim() || (action === "REASSIGN" && (!selectable || !dueAt))) return;
+    if (pendingRef.current || !clarification.trim() || (action === "CONTINUE" && deadlineExpired && !continuationDueAt) || (action === "REASSIGN" && (!selectable || !dueAt))) return;
     pendingRef.current = true;
     setPending(true);
     setError("");
     try {
-      const updated = await clarifyBlockedTask(token, task.id, {
+      const command = {
         action,
-        clarification,
+        clarification: clarification.trim(),
         expectedTaskUpdatedAt: task.updatedAt,
-        idempotencyKey: crypto.randomUUID(),
         ...(action === "REASSIGN" ? { assigneeId, dueAt } : {}),
-      });
+        ...(action === "CONTINUE" && deadlineExpired ? { dueAt: continuationDueAt } : {}),
+      };
+      const fingerprint = JSON.stringify(command);
+      if (clarificationAttempt.current?.fingerprint !== fingerprint) clarificationAttempt.current = { fingerprint, key: crypto.randomUUID() };
+      const updated = await clarifyBlockedTask(token, task.id, { ...command, idempotencyKey: clarificationAttempt.current.key });
       onUpdated(updated);
       setClarification("");
       window.dispatchEvent(new Event("barrels:tasks-changed"));
@@ -625,7 +634,6 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
       {task.status === "BLOCKED" ? (
         <>
           <p><strong>Motivul blocajului:</strong> {task.blockReason || "Motiv indisponibil"}</p>
-          <p className="muted">Autorizația se verifică pe rol, locație și scope-ul exact al diviziei responsabile.</p>
           <label>
             Instrucțiune pentru executant
             <Input.TextArea
@@ -636,10 +644,30 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
               value={clarification}
             />
           </label>
-          <Button disabled={pending || !clarification.trim()} onClick={() => void submit("CONTINUE")} type="primary">
-            Clarifică și continuă
-          </Button>
           <div className="task-action-section">
+            <h4>Continuă cu același executant</h4>
+            <p>Executant: {task.assigneeName}</p>
+            <p>Termen actual: {task.dueAt ? new Date(task.dueAt).toLocaleString("ro-RO") : "Termen nestabilit"}</p>
+            {deadlineExpired ? <>
+              <p className="muted">Termenul actual a expirat. Alege un termen nou pentru a continua taskul.</p>
+              <label>Termen nou
+                <TaskDeadlinePicker
+                  aria-describedby={continuationInvalid ? continuationErrorId : undefined}
+                  disabled={pending}
+                  onClear={() => setContinuationDeadline({ date: "", hour: "", minute: "00" })}
+                  onConfirm={setContinuationDeadline}
+                  status={continuationInvalid ? "error" : undefined}
+                  value={continuationDeadline}
+                />
+                {continuationInvalid ? <small className="error" id={continuationErrorId} role="alert">Termenul trebuie să fie în viitor.</small> : null}
+              </label>
+            </> : null}
+            <Button disabled={pending || !clarification.trim() || (deadlineExpired && !continuationDueAt)} onClick={() => void submit("CONTINUE")} type="primary">
+              Trimite clarificarea
+            </Button>
+          </div>
+          <div className="task-action-section">
+            <h4>Reatribuie altui executant</h4>
             <label>
               Executant nou
               <Select
@@ -1833,10 +1861,11 @@ export function TasksPage(): React.JSX.Element {
                   key={`clarification:${task.id}:${task.updatedAt}`}
                   onUpdated={updateTask}
                   task={task}
+                  currentTime={currentTime}
                   token={auth.token}
                 />
               ) : null}
-              {isOpen && canShowOrdinaryReassignment && auth.token ? (
+              {isOpen && canShowOrdinaryReassignment && task.status !== "BLOCKED" && auth.token ? (
                 <ReassignmentActions key={`reassign:${task.id}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
               {isOpen && canAdminClose && auth.token ? (
