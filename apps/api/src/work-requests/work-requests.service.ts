@@ -30,6 +30,8 @@ import {
   taskAdminClosureSchema,
   taskBlockageReviewSchema,
   taskManagerClarificationSchema,
+  taskFollowUpSchema,
+  type TaskFollowUpResultDto,
   taskReassignmentSchema,
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
@@ -45,6 +47,7 @@ import {
   Injectable,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
@@ -1029,6 +1032,93 @@ export class WorkRequestsService {
       type: "task.reassigned",
     });
     return saved;
+  }
+
+  async createTaskFollowUp(taskId: string, rawInput: unknown, principal: AuthPrincipal): Promise<TaskFollowUpResultDto> {
+    const parsed = taskFollowUpSchema.safeParse(rawInput);
+    if (!parsed.success) throw new BadRequestException({ error: "validation_failed", fields: parsed.error.flatten().fieldErrors });
+    const input = parsed.data;
+    // Unlike legacy memory commands, this compound action requires real rollback.
+    if (!this.repository.persistent) throw new ServiceUnavailableException({ error: "follow_up_persistence_required" });
+    const dueAt = new Date(input.dueAt).toISOString();
+    const expectedTaskUpdatedAt = new Date(input.expectedTaskUpdatedAt).toISOString();
+    const fingerprint = createHash("sha256").update(JSON.stringify({ instruction: input.instruction,
+      assigneeId: input.assigneeId, responsibleDivisionId: input.responsibleDivisionId, dueAt, expectedTaskUpdatedAt })).digest("hex");
+    return this.repository.withTaskForUpdate(taskId, async (current, transaction) => {
+      if (!current) throw new NotFoundException("Taskul nu a fost găsit.");
+      if (!transaction) throw new ServiceUnavailableException({ error: "follow_up_persistence_required" });
+      const request = await this.repository.findById(current.sourceRequestId, transaction, true);
+      if (!request) throw new ConflictException({ error: "follow_up_state_changed" });
+      // Existing order: Task -> Request -> sorted users -> catalogs/memberships.
+      const divisions = [...new Set([current.responsibleDivisionId, input.responsibleDivisionId].filter((id): id is string => Boolean(id)))].sort();
+      for (const divisionId of divisions) await this.repository.lockIndependentAssignmentContext(
+        transaction, principal.userId, current.locationId, input.assigneeId, divisionId);
+      const actor = (await transaction.query<{ active: boolean; roles: AuthPrincipal["roles"]; location_ids: string[] }>(
+        "SELECT active,roles,location_ids FROM users WHERE id=$1", [principal.userId])).rows[0];
+      if (!actor?.active) throw new ForbiddenException({ error: "follow_up_forbidden" });
+      const canonicalPrincipal = { ...principal, roles: actor.roles, locationIds: actor.location_ids };
+      // Both supplied session access and current canonical access must allow this Location.
+      await this.taskWriteScopes.assertCanWrite(principal, current, transaction);
+      await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, current, transaction);
+      await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, { ...current, responsibleDivisionId: input.responsibleDivisionId }, transaction);
+      if (current.assigneeId === principal.userId && !canonicalPrincipal.roles.includes("EXECUTIVE_MANAGER")) {
+        throw new ForbiddenException("Responsabilul nu își poate verifica propria rezolvare.");
+      }
+      const prior = await this.operationalEvents.findByIdempotency(principal.userId, current.id, "FOLLOW_UP_CREATED", input.idempotencyKey, transaction);
+      if (prior) {
+        if (prior.payloadFingerprint !== fingerprint) throw new ConflictException({ error: "idempotency_conflict" });
+        const child = prior.followUpTaskId && await this.repository.findTaskById(prior.followUpTaskId, transaction);
+        if (!child || child.predecessorTaskId !== current.id || child.sourceRequestId !== request.id) {
+          throw new ConflictException({ error: "follow_up_state_changed" });
+        }
+        return { predecessor: current, task: child };
+      }
+      if (current.status !== "RESOLVED" || current.managerDecision || !sameInstant(current.updatedAt, expectedTaskUpdatedAt)
+        || request.assignedTaskId !== current.id || request.status !== "RESOLVED") {
+        throw new ConflictException({ error: "follow_up_state_changed" });
+      }
+      const linked = (await transaction.query("SELECT id FROM work_requests WHERE source_task_id=$1 LIMIT 1", [current.id])).rows.length > 0;
+      if (request.kind !== "PROBLEM_REPORT" || request.sourceTaskId || current.fulfillmentApprovalId || linked || request.locationId !== current.locationId) {
+        throw new ConflictException({ error: "follow_up_scope_not_supported" });
+      }
+      if ((await this.repository.listTaskFollowUps(current.id, transaction)).length) throw new ConflictException({ error: "follow_up_already_exists" });
+      const division = await this.validateResponsibleDivision(current.locationId, input.responsibleDivisionId, transaction);
+      if (!(await this.getAssignmentEligibilityRepository().hasActiveMembership(input.assigneeId, current.locationId, division.id, transaction))) {
+        throw this.assigneeNotEligibleForDivision();
+      }
+      const assignee = (await transaction.query<{ id: string; display_name: string }>(
+        "SELECT id,display_name FROM users WHERE id=$1 AND active=true", [input.assigneeId])).rows[0];
+      if (!assignee) throw this.assigneeNotEligibleForDivision();
+      const clock = (await transaction.query<{ now: Date | string }>(
+        "SELECT GREATEST(clock_timestamp(),$1::timestamptz + interval '1 millisecond',$2::timestamptz + interval '1 millisecond') AS now",
+        [current.updatedAt, request.updatedAt])).rows[0]!;
+      const now = new Date(clock.now).toISOString();
+      if (Date.parse(dueAt) <= Date.parse(now)) throw new BadRequestException("Termenul trebuie să fie în viitor.");
+      // Keep existing acceptance/completion gates and evidence on the predecessor.
+      const predecessor = await this.repository.updateTaskAfterResolution({ ...current, managerDecision: "CLOSED",
+        verifiedAt: now, verifiedById: principal.userId, updatedAt: now }, transaction);
+      const child = await this.repository.saveTask({ id: randomUUID(), code: await this.repository.nextTaskCode(transaction),
+        title: current.title, description: input.instruction, predecessorTaskId: current.id,
+        sourceRequestId: request.id, sourceRequestCode: request.code, locationId: current.locationId,
+        responsibleDivisionId: division.id, assigneeId: assignee.id, assigneeName: assignee.display_name,
+        dueAt, status: "ASSIGNED", blockedReviewAt: null, createdAt: now, updatedAt: now }, transaction);
+      const event = await this.operationalEvents.append({ id: randomUUID(), actorId: principal.userId, taskId: current.id,
+        eventType: "FOLLOW_UP_CREATED", followUpTaskId: child.id, instructionText: input.instruction,
+        idempotencyKey: input.idempotencyKey, payloadFingerprint: fingerprint, createdAt: now }, transaction);
+      await this.repository.update({ ...request, assignedTaskId: child.id, status: "ASSIGNED", updatedAt: now }, transaction);
+      await this.markTaskResolutionNotificationsRead(current.id, principal.userId, now, transaction);
+      await this.audit.record({ action: "task.closed", actorId: principal.userId, resourceId: current.id, resourceType: "task",
+        metadata: { assigneeId: current.assigneeId, result: "CLOSED", selfVerified: current.assigneeId === principal.userId,
+          taskId: current.id, verifierId: principal.userId, followUpTaskId: child.id } }, transaction);
+      await this.audit.record({ action: "task.follow_up_created", actorId: principal.userId, resourceId: child.id, resourceType: "task",
+        metadata: { predecessorTaskId: current.id, operationalEventId: event.id, instruction: input.instruction,
+          assigneeId: child.assigneeId, responsibleDivisionId: division.id, dueAt } }, transaction);
+      await this.outbox.append({ aggregateId: current.id, type: "task.closed", payload: { assigneeId: current.assigneeId,
+        requestId: request.id, taskCode: current.code, taskUpdatedAt: predecessor.updatedAt, verifiedAt: now } }, transaction);
+      await this.outbox.append({ aggregateId: child.id, type: "task.assigned", payload: { assigneeId: child.assigneeId,
+        requestId: request.id, taskCode: child.code, taskUpdatedAt: child.updatedAt } }, transaction);
+      return { predecessor, task: child };
+    });
   }
 
   async clarifyBlockedTask(

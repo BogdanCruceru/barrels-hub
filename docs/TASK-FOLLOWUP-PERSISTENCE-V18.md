@@ -2,7 +2,7 @@
 
 Status: **IMPLEMENTED / DEVELOPMENT/TEST v18 + SLICE B ACCEPTED — 2026-10-03**
 
-Schema v18 is an additive persistence foundation. Slice B uses its `BLOCKED_CLARIFICATION` event for the implemented manager clarification command. Slice C1 resolution correction is now implemented in local feature source only, not promoted/deployed; follow-up creation remains unimplemented. The [dated release close-out](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out) still records the accepted live v18/Slice B release, not C1 deployment. No live DB/configuration or Client Production/Commercial access is part of C1.
+Schema v18 is an additive persistence foundation. Slice B uses its `BLOCKED_CLARIFICATION` event; C1 uses `RESOLUTION_CORRECTION`. Slice C2A adds the follow-up backend in local feature source only, not promoted/deployed or manually accepted. No follow-up Web UI is implemented. The [dated release close-out](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out) remains a historical release record, not C2A deployment evidence. C2A does not change C1 behavior or access live DB/configuration, Client Production or Commercial.
 
 ## Task lineage
 
@@ -34,6 +34,8 @@ Slice B does not create a follow-up Task, implement resolution correction, add r
 
 ## Slice C1 resolution correction — local source only
 
+The heading preserves the original implementation-boundary link. C1 is now deployed/manually accepted according to the Product Owner's C2A authorization; this local backend task neither revalidates that deployment nor changes C1 behavior.
+
 The existing verification command keeps its `REOPEN` action and required `reason`; no duplicate instruction field exists. A successful correction keeps the same Task, description and current resolution evidence, applies existing Task `IN_PROGRESS` / Request `REOPENED` semantics, and appends one `RESOLUTION_CORRECTION` event with actor, Task, instruction and timestamp. PostgreSQL/PGlite event persistence shares the existing Task/Request/notification-read-state/audit/outbox transaction. Repeated correction cycles append separate instructions; the existing resolution audit preserves prior resolution notes when the current notes are later replaced by a new resolution.
 
 Optional paired `idempotencyKey` and `expectedTaskUpdatedAt` enable matching retry replay under the Task lock; changed fingerprints conflict and stale new commands fail. Existing callers without these fields remain valid and lifecycle/CAS rejects repeated writes. Review authority remains the existing Executive/Division/Location/Department manager role plus Location access, including existing self-review restrictions; Slice B's narrower exact-scope write policy is not substituted. History includes blocked clarifications and corrections and is independently visible to authorized Task readers, without granting clarification writes or broader Task read access. The memory development store retains its existing non-durable sequential review behavior; it is not evidence of PostgreSQL atomicity.
@@ -41,6 +43,18 @@ Optional paired `idempotencyKey` and `expectedTaskUpdatedAt` enable matching ret
 No migration, follow-up creation, report-column change or generalized descendant model is introduced. Push reuses existing `task.reopened` delivery.
 
 The local, not-yet-promoted RESOLVED review UX consistency fix reuses one Web review component in Inbox and open Task detail. Both surfaces keep the existing `CONFIRM_CLOSE` / `REOPEN` endpoint, Romanian labels, required correction instruction and self-review restrictions. Task detail exposes these controls only to the existing review-manager roles with Location access, hides them once closed, and does not render the BLOCKED clarification panel for RESOLVED Tasks. Operational history remains independently readable under the existing Task-read policy; no API, schema or authorization policy change is introduced.
+
+## Slice C2A follow-up backend — local source only
+
+`POST /requests/tasks/:taskId/follow-up` accepts `instruction`, `assigneeId`, `responsibleDivisionId`, future `dueAt`, `expectedTaskUpdatedAt` and `idempotencyKey`. This is a dedicated compound command, not ordinary assignment. Only the current, unaccepted `RESOLVED` Task of an independent `PROBLEM_REPORT` is eligible. Approval Requests, fulfillment Tasks and Tasks with linked approval flows are excluded.
+
+An Executive needs applicable Location access. A Division Manager needs active exact Location + responsible-Division scope on both predecessor and proposed child; changing Division does not bypass authority. Location/Department Manager and ordinary executor roles do not grant follow-up permission. Canonical active-user, Location, Division, mapping and assignee membership checks remain authoritative. Existing CONFIRM_CLOSE/REOPEN permissions and self-review restrictions are unchanged.
+
+One PostgreSQL/PGlite transaction locks Task, Request, sorted users and assignment context. It accepts the predecessor through existing completion/close semantics, preserves its description/evidence, creates a fresh `ASSIGNED` child with a new instruction and same Request/Location, appends one `FOLLOW_UP_CREATED` event, moves the sole Request `assignedTaskId` to the child and keeps the Request `ASSIGNED`, then persists resolution-notification read-state, close/create audits and existing `task.closed` / `task.assigned` outbox effects. Every write rolls back together on failure. The non-transactional memory store is explicitly rejected with `follow_up_persistence_required` (503).
+
+The existing v18 one-child index and same-Request/self-link constraints are sufficient: no migration or generalized descendant model is added. Task locking serializes concurrent commands. Matching actor/Task/type/key fingerprints return the same child without repeating side effects, including after its deadline expires or the chain advances; changed payloads conflict. Current authorization is rechecked on retries. New commands require the current Task version and Request pointer.
+
+Existing reports retain their columns/order: accepted predecessor and new child are separate Task rows; the Request remains one row pointing to its current child. C1 correction remains on the same Task row. The existing narrow Web operational-history projection remains clarification/correction only; C2A persists follow-up history but does not introduce follow-up controls or a new Web history presentation. Verification uses synthetic disposable PostgreSQL and PGlite, never live data. Slice C close-out and deployment/manual acceptance remain pending separate authorization.
 
 ## Migration and rollback boundary
 

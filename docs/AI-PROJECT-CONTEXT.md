@@ -115,9 +115,9 @@ The [managed CLEAN guide](MANAGED-SUPABASE-CLEAN.md) retains the mandatory real-
 
 The accepted [pre-v18 database-only checkpoint](BACKUP-RESTORE.md#developmenttest-pre-v18-database-only-checkpoint) is `C:\Backups\BarrelHub\Development-Test\pre-v18-20261002-121523`: protected archive, catalog and provider-compatible isolated restore PASS. It restores v17, not current v18 data. Object Storage binaries are excluded; it is not complete application/attachment recovery. Earlier dated checkpoints remain preserved.
 
-### Slice C1 local feature-source boundary
+### Slice C local implementation boundaries
 
-C1 resolution correction is implemented in local feature source using existing REOPEN input/authority and v18 operational events; it is not promoted/deployed and does not change the accepted runtime record above. Follow-up Task creation remains unimplemented. Read [the narrow C1 implementation boundary](TASK-FOLLOWUP-PERSISTENCE-V18.md#slice-c1-resolution-correction--local-source-only); no new migration, live DB/configuration action or report-column change is part of this work.
+C1 resolution correction uses existing REOPEN input/authority and v18 operational events; C2A does not change that behavior. Follow-up backend creation is now implemented in local feature source only, not promoted/deployed or manually accepted; follow-up Web UI remains unimplemented. Read [the narrow C2A implementation boundary](TASK-FOLLOWUP-PERSISTENCE-V18.md#slice-c2a-follow-up-backend--local-source-only). It does not change the accepted runtime record above, add a migration, access live DB/configuration or change report columns. This is not final Slice C close-out.
 
 ## Historical Development/Test recovery checkpoint — 2026-09-17
 

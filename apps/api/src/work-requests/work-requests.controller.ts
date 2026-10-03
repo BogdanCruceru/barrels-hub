@@ -7,6 +7,7 @@ import type {
   TaskAssignmentDivisionOptionDto,
   TaskDto,
   TaskFilterCatalogDto,
+  TaskFollowUpResultDto,
   TaskOperationalHistoryEntryDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
@@ -145,6 +146,15 @@ export class WorkRequestsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<TaskDto> {
     return this.requests.clarifyBlockedTask(taskId, input, principal);
+  }
+
+  @Post("tasks/:taskId/follow-up")
+  createTaskFollowUp(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskFollowUpResultDto> {
+    return this.requests.createTaskFollowUp(taskId, input, principal);
   }
 
   @Get("tasks/:taskId/operational-history")

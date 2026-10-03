@@ -776,6 +776,20 @@ export const taskManagerClarificationSchema = z
   });
 export type TaskManagerClarificationInput = z.infer<typeof taskManagerClarificationSchema>;
 
+export const taskFollowUpSchema = z.object({
+  instruction: z.string().trim().min(1).max(5000),
+  assigneeId: z.string().uuid(),
+  responsibleDivisionId: z.string().uuid(),
+  dueAt: z.string().datetime({ offset: true }),
+  expectedTaskUpdatedAt: z.string().datetime({ offset: true }),
+  idempotencyKey: z.string().trim().min(1).max(200),
+}).strict();
+export type TaskFollowUpInput = z.infer<typeof taskFollowUpSchema>;
+export interface TaskFollowUpResultDto {
+  predecessor: TaskDto;
+  task: TaskDto;
+}
+
 export const taskResumePlanDecisionSchema = z
   .object({
     assigneeId: z.string().uuid(),
