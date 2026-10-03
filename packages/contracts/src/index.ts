@@ -806,8 +806,16 @@ export const taskVerificationSchema = z
   .object({
     action: z.enum(["CONFIRM_CLOSE", "REOPEN"]),
     reason: z.string().trim().max(2000).optional(),
+    expectedTaskUpdatedAt: z.string().datetime({ offset: true }).optional(),
+    idempotencyKey: z.string().trim().min(1).max(200).optional(),
   })
   .superRefine((value, context) => {
+    if (Boolean(value.idempotencyKey) !== Boolean(value.expectedTaskUpdatedAt)) {
+      context.addIssue({ code: "custom", message: "Cheia de reîncercare necesită versiunea taskului.", path: ["idempotencyKey"] });
+    }
+    if (value.action !== "REOPEN" && value.idempotencyKey) {
+      context.addIssue({ code: "custom", message: "Cheia este disponibilă numai pentru corectare.", path: ["idempotencyKey"] });
+    }
     if (value.action === "REOPEN" && !value.reason) {
       context.addIssue({
         code: "custom",
@@ -1097,7 +1105,7 @@ export interface TaskBlockageEpisodeDto {
 }
 
 export interface TaskOperationalHistoryEntryDto {
-  action: "CONTINUE" | "REASSIGN";
+  action: "CONTINUE" | "REASSIGN" | "RESOLUTION_CORRECTION";
   actorName: string;
   createdAt: string;
   instructionText: string;
@@ -1167,6 +1175,7 @@ export const managerNotificationTypes = [
 export type ManagerNotificationType = (typeof managerNotificationTypes)[number];
 
 export interface ManagerNotificationDto {
+  taskUpdatedAt?: string;
   assigneeId?: string;
   assigneeName: string;
   blockedReviewAt?: string | null;

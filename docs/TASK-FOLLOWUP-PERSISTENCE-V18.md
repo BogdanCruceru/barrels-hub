@@ -2,7 +2,7 @@
 
 Status: **IMPLEMENTED / DEVELOPMENT/TEST v18 + SLICE B ACCEPTED — 2026-10-03**
 
-Schema v18 is an additive persistence foundation. Slice B uses its `BLOCKED_CLARIFICATION` event for the implemented manager clarification command; follow-up creation and resolution correction remain later work. The original local implementation gate preceded separately authorized Development/Test promotion; the [dated release close-out](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out) records live v18 and Product Owner Slice B/UX acceptance. This documentation update performs no live DB connection or mutation and claims no Client Production or Commercial verification. Slice C remains unimplemented.
+Schema v18 is an additive persistence foundation. Slice B uses its `BLOCKED_CLARIFICATION` event for the implemented manager clarification command. Slice C1 resolution correction is now implemented in local feature source only, not promoted/deployed; follow-up creation remains unimplemented. The [dated release close-out](INSTANCE-REGISTRY.md#developmenttest-v18-and-slice-b-close-out) still records the accepted live v18/Slice B release, not C1 deployment. No live DB/configuration or Client Production/Commercial access is part of C1.
 
 ## Task lineage
 
@@ -29,6 +29,14 @@ For a currently `BLOCKED` Task, `POST /requests/tasks/:taskId/blocked-clarificat
 Only an Executive with location access or a Division Manager with active exact Task Location + responsible-Division scope can invoke it. Location Manager, Department Manager and executor status do not grant it. `CONTINUE` changes `BLOCKED` to `IN_PROGRESS`, retains the current assignee and due date (including an overdue date), and clears the review schedule. `REASSIGN` uses the existing active, location/division-eligible assignee and future-due-date validation and returns the Task to `ASSIGNED`. The Web shows a narrow descriptive history projection; it does not expose raw fingerprints or audit/outbox payloads. Push delivery remains asynchronous and targets the affected executor once per successful action.
 
 Slice B does not create a follow-up Task, implement resolution correction, add reporting/XLSX data, grant new broad authorization, or change existing endpoint behavior.
+
+## Slice C1 resolution correction — local source only
+
+The existing verification command keeps its `REOPEN` action and required `reason`; no duplicate instruction field exists. A successful correction keeps the same Task, description and current resolution evidence, applies existing Task `IN_PROGRESS` / Request `REOPENED` semantics, and appends one `RESOLUTION_CORRECTION` event with actor, Task, instruction and timestamp. PostgreSQL/PGlite event persistence shares the existing Task/Request/notification-read-state/audit/outbox transaction. Repeated correction cycles append separate instructions; the existing resolution audit preserves prior resolution notes when the current notes are later replaced by a new resolution.
+
+Optional paired `idempotencyKey` and `expectedTaskUpdatedAt` enable matching retry replay under the Task lock; changed fingerprints conflict and stale new commands fail. Existing callers without these fields remain valid and lifecycle/CAS rejects repeated writes. Review authority remains the existing Executive/Division/Location/Department manager role plus Location access, including existing self-review restrictions; Slice B's narrower exact-scope write policy is not substituted. History includes blocked clarifications and corrections and is independently visible to authorized Task readers, without granting clarification writes or broader Task read access. The memory development store retains its existing non-durable sequential review behavior; it is not evidence of PostgreSQL atomicity.
+
+No migration, follow-up creation, report-column change or generalized descendant model is introduced. Push reuses existing `task.reopened` delivery.
 
 ## Migration and rollback boundary
 

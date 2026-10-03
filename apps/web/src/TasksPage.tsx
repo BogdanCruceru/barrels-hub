@@ -537,10 +537,33 @@ function taskManagementError(caught: unknown, fallback: string): string {
   return fallback;
 }
 
-function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
-  const [clarification, setClarification] = useState("");
+export function TaskOperationalHistory({ task, token }: Pick<TaskActionsProps, "task" | "token">): React.JSX.Element {
   const [history, setHistory] = useState<TaskOperationalHistoryEntryDto[]>([]);
   const [historyError, setHistoryError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setHistory([]);
+    setHistoryError(false);
+    void listTaskOperationalHistory(token, task.id)
+      .then((entries) => { if (active) setHistory(entries); })
+      .catch(() => { if (active) setHistoryError(true); });
+    return () => { active = false; };
+  }, [task.id, task.updatedAt, token]);
+  return <section className="task-actions" aria-label="Istoric operațional">
+    <h4>Istoric operațional</h4>
+    {historyError ? <p className="error">Istoricul nu a putut fi încărcat.</p> : null}
+    {!historyError && history.length === 0 ? <p className="muted">Nu există instrucțiuni manageriale.</p> : null}
+    {history.map((entry) => <div className="decision-note" key={`${entry.createdAt}:${entry.instructionText}`}>
+      <strong>{entry.action === "RESOLUTION_CORRECTION" ? "Corectare solicitată" : entry.action === "CONTINUE" ? "Continuare" : "Reatribuire"}</strong>
+      <span> · {entry.actorName} · {new Date(entry.createdAt).toLocaleString("ro-RO")}</span>
+      <p>{entry.instructionText}</p>
+      {entry.reassignedToName ? <p>Executant nou: {entry.reassignedToName}</p> : null}
+    </div>)}
+  </section>;
+}
+
+function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+  const [clarification, setClarification] = useState("");
   const [assignees, setAssignees] = useState<TaskAssignmentAssigneeOptionDto[]>([]);
   const [assigneeId, setAssigneeId] = useState<string>();
   const [dueDate, setDueDate] = useState("");
@@ -554,16 +577,6 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
   const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !dueAt);
   const deadlineErrorId = `task-clarification-deadline-error-${task.id}`;
 
-  const loadHistory = useCallback(async (): Promise<void> => {
-    try {
-      setHistory(await listTaskOperationalHistory(token, task.id));
-      setHistoryError(false);
-    } catch {
-      setHistoryError(true);
-    }
-  }, [task.id, token]);
-
-  useEffect(() => { void loadHistory(); }, [loadHistory]);
   useEffect(() => {
     if (task.status !== "BLOCKED" || !task.responsibleDivisionId) return;
     let active = true;
@@ -598,7 +611,6 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
       onUpdated(updated);
       setClarification("");
       window.dispatchEvent(new Event("barrels:tasks-changed"));
-      await loadHistory();
     } catch (caught) {
       setError(taskManagementError(caught, "Clarificarea nu a putut fi salvată. Încearcă din nou."));
     } finally {
@@ -661,17 +673,6 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
         </>
       ) : null}
       {error ? <p className="error" role="alert">{error}</p> : null}
-      <h4>Istoric operațional</h4>
-      {historyError ? <p className="error">Istoricul nu a putut fi încărcat.</p> : null}
-      {!historyError && history.length === 0 ? <p className="muted">Nu există clarificări manageriale.</p> : null}
-      {history.map((entry) => (
-        <div className="decision-note" key={`${entry.createdAt}:${entry.instructionText}`}>
-          <strong>{entry.action === "CONTINUE" ? "Continuare" : "Reatribuire"}</strong>
-          <span> · {entry.actorName} · {new Date(entry.createdAt).toLocaleString("ro-RO")}</span>
-          <p>{entry.instructionText}</p>
-          {entry.reassignedToName ? <p>Executant nou: {entry.reassignedToName}</p> : null}
-        </div>
-      ))}
     </section>
   );
 }
@@ -1826,6 +1827,7 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
+              {isOpen && auth.token ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
               {isOpen && canManageAssignment && auth.token ? (
                 <ManagerClarificationPanel
                   key={`clarification:${task.id}:${task.updatedAt}`}

@@ -47,7 +47,7 @@ describe("RequestsPage resolution verification", () => {
       }),
     );
     expect(html).toContain("Confirmă și închide");
-    expect(html).not.toContain("Respinge și redeschide");
+    expect(html).not.toContain("Trimite pentru corectare");
     expect(html).not.toContain("Responsabilul nu își poate verifica propria rezolvare.");
   });
 

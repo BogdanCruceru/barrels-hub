@@ -751,7 +751,7 @@ describe("WorkRequestsService", () => {
 
     const task = await repository.findTaskById(taskPayload.id);
 
-    expect(task).toEqual({ ...taskPayload, responsibleDivisionId: null,
+    expect(task).toEqual({ ...taskPayload, responsibleDivisionId: null, predecessorTaskId: null,
       locationCode: null, locationName: null, responsibleDivisionCode: null, responsibleDivisionName: null });
     expect(task).not.toHaveProperty("dueAt");
   });
@@ -785,10 +785,11 @@ describe("WorkRequestsService", () => {
 
     const saved = await repository.saveTask(task);
     const insertParams = query.mock.calls[0]?.[1] as unknown[];
-    const persistedPayload = JSON.parse(String(insertParams[7])) as Record<string, unknown>;
+    const persistedPayload = JSON.parse(String(insertParams[8])) as Record<string, unknown>;
 
     expect(insertParams[4]).toBeNull();
-    expect(insertParams[5]).toBe(dueAt);
+    expect(insertParams[5]).toBeNull();
+    expect(insertParams[6]).toBe(dueAt);
     expect(persistedPayload).not.toHaveProperty("dueAt");
     expect(persistedPayload).not.toHaveProperty("blockedReviewAt");
     expect(saved.dueAt).toBe(dueAt);

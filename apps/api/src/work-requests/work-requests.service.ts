@@ -168,7 +168,7 @@ export class WorkRequestsService {
     private readonly assignmentEligibility?: AssignmentEligibilityRepository,
     @Optional()
     private readonly taskWriteScopes: TaskManagementScopeAuthorization = new TaskManagementScopeAuthorization(authorization),
-    @Optional() private readonly operationalEvents?: TaskOperationalEventsRepository,
+    @Optional() private readonly operationalEvents: TaskOperationalEventsRepository = repository.getOperationalEventsRepository(),
   ) {}
 
   async create(
@@ -1161,11 +1161,12 @@ export class WorkRequestsService {
         .filter((entry) => entry.resourceType === "task" && entry.resourceId === taskId)
         .map((entry) => [typeof entry.metadata?.operationalEventId === "string" ? entry.metadata.operationalEventId : "", entry]),
     );
-    return Promise.all(events.filter((event) => event.eventType === "BLOCKED_CLARIFICATION").map(async (event) => {
+    return Promise.all(events.filter((event) => event.eventType === "BLOCKED_CLARIFICATION" || event.eventType === "RESOLUTION_CORRECTION").map(async (event) => {
       const audit = auditByEventId.get(event.id);
       const actor = await this.identity.findDirectoryUser(event.actorId);
       return {
-        action: audit?.action === "task.blocked_clarification_reassigned" ? "REASSIGN" : "CONTINUE",
+        action: event.eventType === "RESOLUTION_CORRECTION" ? "RESOLUTION_CORRECTION" as const
+          : audit?.action === "task.blocked_clarification_reassigned" ? "REASSIGN" as const : "CONTINUE" as const,
         actorName: actor?.displayName ?? "Manager",
         createdAt: event.createdAt,
         instructionText: event.instructionText,
@@ -1304,8 +1305,15 @@ export class WorkRequestsService {
     if (selfVerification && !executiveSelfClose) {
       throw new ForbiddenException("Responsabilul nu își poate verifica propria rezolvare.");
     }
+    if (decision.action === "REOPEN" && this.repository.persistent) {
+      return this.verifyTaskResolutionAtomically(task, decision, principal, selfVerification);
+    }
+    if (decision.action === "REOPEN" && await this.replayResolutionCorrection(task, decision, principal)) return task;
     if (task.status !== "RESOLVED" || task.managerDecision === "CLOSED") {
       throw new ConflictException("Rezolvarea nu mai așteaptă verificarea managerului.");
+    }
+    if (decision.expectedTaskUpdatedAt && !sameInstant(task.updatedAt, decision.expectedTaskUpdatedAt)) {
+      throw new ConflictException("Rezolvarea a fost deja verificată de alt manager.");
     }
     if (this.repository.persistent) {
       return this.verifyTaskResolutionAtomically(task, decision, principal, selfVerification);
@@ -1367,6 +1375,7 @@ export class WorkRequestsService {
     await this.markTaskResolutionNotificationsRead(task.id, principal.userId, now);
 
     const eventType = reopened ? "task.reopened" : "task.closed";
+    if (reopened) await this.appendResolutionCorrection(savedTask, decision, principal);
     await this.audit.record({
       action: eventType,
       actorId: principal.userId,
@@ -1579,6 +1588,7 @@ export class WorkRequestsService {
         : undefined;
     return {
       assigneeId: task?.assigneeId,
+      taskUpdatedAt: task?.updatedAt,
       assigneeName: notification.assigneeName,
       blockedReviewAt: task?.status === "BLOCKED" ? task.blockedReviewAt : null,
       createdAt: notification.createdAt,
@@ -1974,12 +1984,20 @@ export class WorkRequestsService {
   ): Promise<TaskDto> {
     try {
       return await this.repository.withTaskForUpdate(expected.id, async (current, transaction) => {
+        if (current && transaction && decision.action === "REOPEN") {
+          // Keep the existing review authority, not Slice B's narrower write policy.
+          if (!this.authorization.canReceiveTaskNotifications(principal, current.locationId) || current.assigneeId === principal.userId) {
+            throw new ForbiddenException("Nu poți verifica acest task.");
+          }
+          if (await this.replayResolutionCorrection(current, decision, principal, transaction)) return current;
+        }
         if (
           !current ||
           !transaction ||
           current.status !== "RESOLVED" ||
           current.managerDecision ||
-          current.updatedAt !== expected.updatedAt
+          current.updatedAt !== expected.updatedAt ||
+          (decision.expectedTaskUpdatedAt && !sameInstant(current.updatedAt, decision.expectedTaskUpdatedAt))
         ) {
           throw new TaskVerificationConflictError();
         }
@@ -2040,6 +2058,7 @@ export class WorkRequestsService {
           transaction,
         );
         const eventType = reopened ? "task.reopened" : "task.closed";
+        if (reopened) await this.appendResolutionCorrection(savedTask, decision, principal, transaction);
         await this.audit.record({
           action: eventType,
           actorId: principal.userId,
@@ -2075,6 +2094,38 @@ export class WorkRequestsService {
       }
       throw error;
     }
+  }
+
+  private correctionFingerprint(decision: TaskVerificationInput): string {
+    return createHash("sha256").update(JSON.stringify({
+      reason: decision.reason,
+      expectedTaskUpdatedAt: decision.expectedTaskUpdatedAt
+        ? new Date(decision.expectedTaskUpdatedAt).toISOString() : null,
+    })).digest("hex");
+  }
+
+  private async replayResolutionCorrection(task: TaskDto, decision: TaskVerificationInput,
+    principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<boolean> {
+    if (!decision.idempotencyKey) return false;
+    const prior = await this.operationalEvents.findByIdempotency(
+      principal.userId, task.id, "RESOLUTION_CORRECTION", decision.idempotencyKey, transaction,
+    );
+    if (!prior) return false;
+    if (prior.payloadFingerprint !== this.correctionFingerprint(decision)) {
+      throw new ConflictException({ error: "idempotency_conflict" });
+    }
+    return true;
+  }
+
+  private async appendResolutionCorrection(task: TaskDto, decision: TaskVerificationInput,
+    principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<void> {
+    await this.operationalEvents.append({
+      id: randomUUID(), taskId: task.id, actorId: principal.userId,
+      eventType: "RESOLUTION_CORRECTION", instructionText: decision.reason!,
+      createdAt: task.updatedAt, followUpTaskId: null,
+      idempotencyKey: decision.idempotencyKey ?? null,
+      payloadFingerprint: decision.idempotencyKey ? this.correctionFingerprint(decision) : null,
+    }, transaction);
   }
 
   private latestManagerNotificationPerTask(

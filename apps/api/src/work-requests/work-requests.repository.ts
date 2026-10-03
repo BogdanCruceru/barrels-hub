@@ -12,6 +12,7 @@ import type {
 import { ConflictException, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
+import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
 import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import { independentRequestAccess, memoryRequestAccess, requestLocationAccess } from "../authorization/independent-request.policy";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
@@ -351,6 +352,11 @@ function reassignedTask(
 
 @Injectable()
 export class WorkRequestsRepository {
+  private operationalHistory?: TaskOperationalEventsRepository;
+
+  getOperationalEventsRepository(): TaskOperationalEventsRepository {
+    return this.operationalHistory ??= new TaskOperationalEventsRepository(this.database);
+  }
   private readonly blockedClarificationIdempotency = new Map<string, { fingerprint: string; taskId: string }>();
   private readonly idempotency = new Map<string, string>();
   private readonly managerNotifications = new Map<string, ManagerNotificationRecord>();

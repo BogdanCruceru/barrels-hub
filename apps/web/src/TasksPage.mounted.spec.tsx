@@ -395,6 +395,23 @@ describe("TasksPage mounted attachment integration", () => {
     return taskCard(mounted.container, currentTaskId);
   }
 
+  it("shows correction history to a Location Manager without clarification-write controls after refresh", async () => {
+    apiMocks.listTaskOperationalHistory.mockResolvedValue([{ action: "RESOLUTION_CORRECTION", actorName: "Manager",
+      instructionText: "Verifică etanșarea.", createdAt: task.updatedAt }]);
+    const viewer: AuthPrincipal = { ...principal, roles: ["LOCATION_MANAGER"] };
+    const mounted = await mountTasks(viewer);
+    await openMountedTask(mounted);
+    await flushReact();
+    expect(mounted.container.textContent).toContain("Corectare solicitată");
+    expect(mounted.container.textContent).toContain("Verifică etanșarea.");
+    expect(mounted.container.querySelector('[aria-label="Clarificare managerială"]')).toBeNull();
+    await mounted.unmount();
+    const refreshed = await mountTasks(viewer);
+    await openMountedTask(refreshed);
+    await flushReact();
+    expect(refreshed.container.textContent).toContain("Verifică etanșarea.");
+  });
+
   describe("local Task filters", () => {
     const second: TaskDto = { ...task, id: "second", code: "BT-SECOND", title: "Ușă blocată", locationId: "loc-b", locationName: "Nava",
       responsibleDivisionId: null, responsibleDivisionName: null, responsibleDivisionCode: "INTERNAL_SECRET",

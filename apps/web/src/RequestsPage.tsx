@@ -181,14 +181,26 @@ export function ResolutionVerification({
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const policy = resolutionVerificationPolicy(notification, principal);
+  const correctionAttempt = useRef<{ notificationId: string; reason: string; key: string; expectedTaskUpdatedAt?: string } | null>(null);
+  const decisionPending = useRef(false);
 
   async function decide(action: "CONFIRM_CLOSE" | "REOPEN"): Promise<void> {
+    if (decisionPending.current) return;
+    decisionPending.current = true;
     setError("");
     setPending(true);
     try {
+      const instruction = reason.trim();
+      if (action === "REOPEN" && (correctionAttempt.current?.reason !== instruction || correctionAttempt.current.notificationId !== notification.id)) {
+        correctionAttempt.current = { notificationId: notification.id, reason: instruction, key: crypto.randomUUID(), expectedTaskUpdatedAt: notification.taskUpdatedAt };
+      }
       const updated = await verifyTaskResolution(token, notification.taskId, {
         action,
-        reason: reason || undefined,
+        reason: instruction || undefined,
+        ...(action === "REOPEN" && correctionAttempt.current?.expectedTaskUpdatedAt ? {
+          expectedTaskUpdatedAt: correctionAttempt.current.expectedTaskUpdatedAt,
+          idempotencyKey: correctionAttempt.current!.key,
+        } : {}),
       });
       if (updated.managerDecision) onDecision(updated.id, updated.managerDecision);
       window.dispatchEvent(new Event("barrels:notifications-changed"));
@@ -196,6 +208,7 @@ export function ResolutionVerification({
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
     } finally {
+      decisionPending.current = false;
       setPending(false);
     }
   }
@@ -215,10 +228,10 @@ export function ResolutionVerification({
       {policy.canReopen ? (
         <>
           <label>
-            Motivul redeschiderii
+            Instrucțiune de corectare
             <textarea
               onChange={(event) => setReason(event.target.value)}
-              placeholder="Explică ce nu a fost rezolvat"
+              placeholder="Descrie corectarea necesară"
               rows={2}
               value={reason}
             />
@@ -229,7 +242,7 @@ export function ResolutionVerification({
             onClick={() => void decide("REOPEN")}
             type="button"
           >
-            Respinge și redeschide
+            Trimite pentru corectare
           </button>
         </>
       ) : null}

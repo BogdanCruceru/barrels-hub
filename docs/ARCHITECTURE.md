@@ -63,6 +63,8 @@ Schema v18 and Slice B are implemented and Development/Test accepted on 2026-10-
 
 Slice B adds one dedicated manager command for a currently BLOCKED Task. The command locks the Task and source Request, rechecks the existing exact Task-write scope, writes one v18 `BLOCKED_CLARIFICATION` event plus audit/outbox, and either commits the complete chain or rolls it back. CONTINUE preserves assignee/due date and changes only lifecycle/review state; REASSIGN applies existing eligible-assignee and future-deadline rules. A compact operational-history projection and asynchronous executor push are read from those durable records. It does not create a successor Task, amend a resolution, alter reports, or broaden authorization. See the [v18 foundation record](TASK-FOLLOWUP-PERSISTENCE-V18.md).
 
+Slice C1 correction is implemented in local feature source only, not deployed: existing REOPEN `reason` is appended as a v18 `RESOLUTION_CORRECTION` event inside the persistent review transaction. Description/evidence and existing review authority/self-review rules remain intact; history reads are separate from Slice B write permission. Optional paired retry/version fields deduplicate correction commands. Follow-up creation remains unimplemented; no migration or report-column change is included.
+
 ### Historical Slice 2 migration design
 
 The following preserves the design from implementation `5da1919` before its 2026-09-10 rollback. That design remains in the corrected implementation, with the additional new-object provider-grant hardening described above; the pinned historical links retain the original evidence.

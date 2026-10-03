@@ -13,7 +13,7 @@ As-built reference updated on 2026-10-03 for the accepted Development/Test v18 +
 | Slice 3 historical checkpoint | `8c7bd327ca9e4148142325e1cc46c2c7af8cb7a8` — completed, reviewed, committed and promoted |
 | Slice 4 historical checkpoint | `08493c4518f819e7cc790a67f67b0aa2f6530c52` — completed, reviewed, committed and promoted |
 | Final technical gate candidate / historical gated SHA | `36119baf2c0777bcdad96d84a027e4ce3046f30c` — complete local gate executed on this exact candidate |
-| Current phase | Development/Test v18 + Slice B closed; deadline-feedback UX accepted; Slice C not implemented |
+| Current phase | Development/Test v18 + Slice B closed; deadline-feedback UX accepted; C1 correction in local feature source only, not deployed; follow-up not implemented |
 | Application schema | Development/Test v18; accepted max ledger version 18, one v17 row and one v18 row |
 | Shared application checkpoint before this docs close-out | `01fe53e54cf706687eb549b9bb70f5e6119ee014`; later docs-only HEAD is not a deployed application SHA |
 | Accepted deployed Web / API | Web `01fe53e54cf706687eb549b9bb70f5e6119ee014`; API `897facb74e97da3f90d2636bc006d3f987a1ba57` |
@@ -22,7 +22,9 @@ The SHAs above are historical checkpoints, not evergreen “latest SHA” claims
 
 ## What is implemented
 
-React/PWA Web, modular NestJS API, shared Zod/TypeScript contracts; persistent users and JWT authentication; optional renewable sessions; Admin Users, Locations, Divisions, mappings, memberships and Management Scopes; scoped Task visibility and writes; scoped independent Work Requests; linked approvals, decisions, supersession and fulfillment completion gates; image attachments; generic Web Push with PostgreSQL outbox; Task and Request preview/XLSX reporting; audit and idempotency/concurrency protection. Development/Test now has accepted Slice B manager clarification of a currently BLOCKED Task with durable v18 event/history, atomic Task/Request/audit/outbox persistence and affected-executor push. Slice C follow-up creation/resolution-correction behavior is not implemented.
+React/PWA Web, modular NestJS API, shared Zod/TypeScript contracts; persistent users and JWT authentication; optional renewable sessions; Admin Users, Locations, Divisions, mappings, memberships and Management Scopes; scoped Task visibility and writes; scoped independent Work Requests; linked approvals, decisions, supersession and fulfillment completion gates; image attachments; generic Web Push with PostgreSQL outbox; Task and Request preview/XLSX reporting; audit and idempotency/concurrency protection. Development/Test now has accepted Slice B manager clarification of a currently BLOCKED Task with durable v18 event/history, atomic Task/Request/audit/outbox persistence and affected-executor push. The accepted deployed release does not include Slice C follow-up creation/resolution-correction behavior.
+
+Local feature source now implements C1 resolution-correction history using existing REOPEN semantics; it is not promoted/deployed. Follow-up Task creation remains unimplemented. See [C1 boundaries](TASK-FOLLOWUP-PERSISTENCE-V18.md#slice-c1-resolution-correction--local-source-only).
 
 Membership is assignment eligibility, not management authority. Roles, current user location access and active Management Scopes have distinct purposes. See [permissions](PERMISSIONS.md), not the original role matrix, for current behavior. API authorization is not replaced by hidden Web controls.
 
