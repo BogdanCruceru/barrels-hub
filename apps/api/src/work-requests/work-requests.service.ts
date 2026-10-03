@@ -32,6 +32,7 @@ import {
   taskManagerClarificationSchema,
   taskFollowUpSchema,
   type TaskFollowUpResultDto,
+  type TaskFollowUpOptionsDto,
   taskReassignmentSchema,
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
@@ -1053,17 +1054,7 @@ export class WorkRequestsService {
       const divisions = [...new Set([current.responsibleDivisionId, input.responsibleDivisionId].filter((id): id is string => Boolean(id)))].sort();
       for (const divisionId of divisions) await this.repository.lockIndependentAssignmentContext(
         transaction, principal.userId, current.locationId, input.assigneeId, divisionId);
-      const actor = (await transaction.query<{ active: boolean; roles: AuthPrincipal["roles"]; location_ids: string[] }>(
-        "SELECT active,roles,location_ids FROM users WHERE id=$1", [principal.userId])).rows[0];
-      if (!actor?.active) throw new ForbiddenException({ error: "follow_up_forbidden" });
-      const canonicalPrincipal = { ...principal, roles: actor.roles, locationIds: actor.location_ids };
-      // Both supplied session access and current canonical access must allow this Location.
-      await this.taskWriteScopes.assertCanWrite(principal, current, transaction);
-      await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, current, transaction);
-      await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, { ...current, responsibleDivisionId: input.responsibleDivisionId }, transaction);
-      if (current.assigneeId === principal.userId && !canonicalPrincipal.roles.includes("EXECUTIVE_MANAGER")) {
-        throw new ForbiddenException("Responsabilul nu își poate verifica propria rezolvare.");
-      }
+      await this.assertFollowUpAuthority(current, principal, transaction, input.responsibleDivisionId);
       const prior = await this.operationalEvents.findByIdempotency(principal.userId, current.id, "FOLLOW_UP_CREATED", input.idempotencyKey, transaction);
       if (prior) {
         if (prior.payloadFingerprint !== fingerprint) throw new ConflictException({ error: "idempotency_conflict" });
@@ -1073,12 +1064,10 @@ export class WorkRequestsService {
         }
         return { predecessor: current, task: child };
       }
-      if (current.status !== "RESOLVED" || current.managerDecision || !sameInstant(current.updatedAt, expectedTaskUpdatedAt)
-        || request.assignedTaskId !== current.id || request.status !== "RESOLVED") {
+      if (!this.isCurrentFollowUpPredecessor(current, request) || !sameInstant(current.updatedAt, expectedTaskUpdatedAt)) {
         throw new ConflictException({ error: "follow_up_state_changed" });
       }
-      const linked = (await transaction.query("SELECT id FROM work_requests WHERE source_task_id=$1 LIMIT 1", [current.id])).rows.length > 0;
-      if (request.kind !== "PROBLEM_REPORT" || request.sourceTaskId || current.fulfillmentApprovalId || linked || request.locationId !== current.locationId) {
+      if (!(await this.supportsTaskFollowUp(current, request, transaction))) {
         throw new ConflictException({ error: "follow_up_scope_not_supported" });
       }
       if ((await this.repository.listTaskFollowUps(current.id, transaction)).length) throw new ConflictException({ error: "follow_up_already_exists" });
@@ -1118,6 +1107,56 @@ export class WorkRequestsService {
       await this.outbox.append({ aggregateId: child.id, type: "task.assigned", payload: { assigneeId: child.assigneeId,
         requestId: request.id, taskCode: child.code, taskUpdatedAt: child.updatedAt } }, transaction);
       return { predecessor, task: child };
+    });
+  }
+
+  private isCurrentFollowUpPredecessor(task: TaskDto, request: WorkRequestDto): boolean {
+    return task.status === "RESOLVED" && !task.managerDecision && request.status === "RESOLVED" && request.assignedTaskId === task.id;
+  }
+
+  private async supportsTaskFollowUp(task: TaskDto, request: WorkRequestDto, transaction: DatabaseTransaction): Promise<boolean> {
+    const linked = (await transaction.query("SELECT id FROM work_requests WHERE source_task_id=$1 LIMIT 1", [task.id])).rows.length > 0;
+    return request.kind === "PROBLEM_REPORT" && !request.sourceTaskId && !task.fulfillmentApprovalId && !linked && request.locationId === task.locationId;
+  }
+
+  private async assertFollowUpAuthority(task: TaskDto, principal: AuthPrincipal, transaction: DatabaseTransaction,
+    childDivisionId?: string): Promise<AuthPrincipal> {
+    const actor = (await transaction.query<{ active: boolean; roles: AuthPrincipal["roles"]; location_ids: string[] }>(
+      "SELECT active,roles,location_ids FROM users WHERE id=$1", [principal.userId])).rows[0];
+    if (!actor?.active) throw new ForbiddenException({ error: "follow_up_forbidden" });
+    const canonicalPrincipal = { ...principal, roles: actor.roles, locationIds: actor.location_ids };
+    // Both supplied session access and current canonical access must allow this Location.
+    await this.taskWriteScopes.assertCanWrite(principal, task, transaction);
+    await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, task, transaction);
+    if (childDivisionId) await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, { ...task, responsibleDivisionId: childDivisionId }, transaction);
+    if (task.assigneeId === principal.userId && !canonicalPrincipal.roles.includes("EXECUTIVE_MANAGER")) {
+      throw new ForbiddenException("Responsabilul nu își poate verifica propria rezolvare.");
+    }
+    return canonicalPrincipal;
+  }
+
+  async taskFollowUpOptions(taskId: string, principal: AuthPrincipal): Promise<TaskFollowUpOptionsDto> {
+    if (!isUuid(taskId)) throw new BadRequestException({ error: "task_id_invalid" });
+    return this.repository.withReadableTaskSnapshot(taskId, principal, async (task, transaction) => {
+      const unavailable: TaskFollowUpOptionsDto = { canCreateFollowUp: false, responsibleDivisions: [] };
+      if (!transaction) return unavailable;
+      let canonicalPrincipal: AuthPrincipal;
+      try { canonicalPrincipal = await this.assertFollowUpAuthority(task, principal, transaction); }
+      catch (error) { if (error instanceof ForbiddenException) return unavailable; throw error; }
+      const request = await this.repository.findById(task.sourceRequestId, transaction);
+      if (!request || !this.isCurrentFollowUpPredecessor(task, request) || !(await this.supportsTaskFollowUp(task, request, transaction))
+        || (await this.repository.listTaskFollowUps(task.id, transaction)).length) return unavailable;
+      const catalog = this.getResponsibleDivisionRepository();
+      if (!(await catalog.findLocationById(task.locationId, transaction))?.active) return unavailable;
+      const responsibleDivisions: TaskAssignmentDivisionOptionDto[] = [];
+      for (const division of await catalog.listSelectableDivisions(task.locationId, transaction)) {
+        try {
+          await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, { ...task, responsibleDivisionId: division.divisionId }, transaction);
+          responsibleDivisions.push(division);
+        } catch (error) { if (!(error instanceof ForbiddenException)) throw error; }
+      }
+      responsibleDivisions.sort((a, b) => a.name.localeCompare(b.name, "ro") || a.divisionId.localeCompare(b.divisionId));
+      return { canCreateFollowUp: responsibleDivisions.length > 0, responsibleDivisions };
     });
   }
 

@@ -8,6 +8,7 @@ import type {
   TaskDto,
   TaskFilterCatalogDto,
   TaskFollowUpResultDto,
+  TaskFollowUpOptionsDto,
   TaskOperationalHistoryEntryDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
@@ -155,6 +156,11 @@ export class WorkRequestsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<TaskFollowUpResultDto> {
     return this.requests.createTaskFollowUp(taskId, input, principal);
+  }
+
+  @Get("tasks/:taskId/follow-up-options")
+  taskFollowUpOptions(@Param("taskId") taskId: string, @CurrentPrincipal() principal: AuthPrincipal): Promise<TaskFollowUpOptionsDto> {
+    return this.requests.taskFollowUpOptions(taskId, principal);
   }
 
   @Get("tasks/:taskId/operational-history")

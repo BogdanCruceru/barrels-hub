@@ -5,6 +5,7 @@ import type {
   DirectoryUserDto,
   TaskAssignmentAssigneeOptionDto,
   TaskDto,
+  TaskFollowUpResultDto,
   TaskFilterCatalogDto,
   TaskOperationalHistoryEntryDto,
   TaskResumePlanDecisionResultDto,
@@ -43,7 +44,7 @@ import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 import { TaskFilters } from "./TaskFilters";
-import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
+import { TaskDeadlinePicker, toTaskDeadlineIso as toDueAtIso, toDateTimeIso } from "./TaskDeadlinePicker";
 import { canReviewTaskResolution, ResolvedTaskReview } from "./ResolvedTaskReview";
 import { filterAndSortTasks, isTaskOverdue, parseTaskFilters, serializeTaskFilters, taskFilterOptions, type TaskFilters as TaskFilterState } from "./task-filters";
 
@@ -68,22 +69,6 @@ function localDateInputValue(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
-}
-
-function toDueAtIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
-  const dueAt = toDateTimeIso(dateValue, hourValue, minuteValue);
-  return dueAt && Date.parse(dueAt) > Date.now() ? dueAt : undefined;
-}
-
-function toDateTimeIso(
-  dateValue: string,
-  hourValue: string,
-  minuteValue: string,
-): string | undefined {
-  if (!dateValue || !hourValue || !minuteValue) return undefined;
-  const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
-  if (Number.isNaN(date.getTime())) return undefined;
-  return date.toISOString();
 }
 
 function sameInstant(left: string | undefined, right: string | undefined): boolean {
@@ -1498,6 +1483,16 @@ export function TasksPage(): React.JSX.Element {
     });
   }
 
+  function recordFollowUp(result: TaskFollowUpResultDto): void {
+    ++taskReadSequence.current;
+    setItems(current => [result.task, ...current.filter(task => task.id !== result.task.id)
+      .map(task => task.id === result.predecessor.id ? result.predecessor : task)]);
+    const next = new URLSearchParams(searchParams);
+    next.set("taskId", result.task.id);
+    next.set("followUpCreated", result.task.code);
+    setSearchParams(next);
+  }
+
   function recordResumePlanDecision(result: TaskResumePlanDecisionResultDto): void {
     updateTask(result.task);
     setResumePlans((current) => ({
@@ -1609,6 +1604,8 @@ export function TasksPage(): React.JSX.Element {
     <section className="tasks-page">
       <p className="eyebrow">EXECUȚIE</p>
       <h1>Taskuri</h1>
+      {focusedTask && searchParams.get("followUpCreated") === focusedTask.code && focusedTask.predecessorTaskId ?
+        <p role="status">Lucrarea anterioară a fost acceptată. Taskul nou {focusedTask.code} a fost creat.</p> : null}
       <TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} />
       {currentCatalog?.error && <div role="alert" className="error">
         <p>{currentCatalog.error}</p>
@@ -1864,6 +1861,8 @@ export function TasksPage(): React.JSX.Element {
                   onUpdated={updateTask}
                   principal={auth.principal}
                   token={auth.token}
+                  locationId={task.locationId}
+                  onFollowUpCreated={recordFollowUp}
                 />
               ) : null}
               {isOpen && task.status !== "RESOLVED" && canManageAssignment && auth.token ? (

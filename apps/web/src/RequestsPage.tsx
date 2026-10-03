@@ -5,6 +5,7 @@ import type {
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
+  TaskFollowUpResultDto,
   WorkRequestDto,
   WorkRequestKind,
   WorkRequestStatus,
@@ -147,13 +148,14 @@ interface ResolutionVerificationProps {
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
   principal: AuthPrincipal;
   token: string;
+  onFollowUpCreated?(result: TaskFollowUpResultDto): void;
 }
 
 export { resolutionVerificationPolicy } from "./ResolvedTaskReview";
 export type { ResolutionVerificationPolicy } from "./ResolvedTaskReview";
 
 export function ResolutionVerification(props: ResolutionVerificationProps): React.JSX.Element {
-  return <ResolvedTaskReview {...props} />;
+  return <ResolvedTaskReview {...props} locationId={props.notification.locationId} />;
 }
 
 function ManagerNotificationItem({
@@ -161,6 +163,7 @@ function ManagerNotificationItem({
   notification,
   onDecision,
   onOpen,
+  onFollowUpCreated,
   principal,
   token,
 }: {
@@ -170,6 +173,7 @@ function ManagerNotificationItem({
   onOpen(notification: ManagerNotificationDto): void;
   principal: AuthPrincipal;
   token: string;
+  onFollowUpCreated(result: TaskFollowUpResultDto): void;
 }): React.JSX.Element {
   const blockageNotification = [
     "TASK_BLOCKED",
@@ -287,6 +291,7 @@ function ManagerNotificationItem({
             onDecision={onDecision}
             principal={principal}
             token={token}
+            onFollowUpCreated={onFollowUpCreated}
           />
         ) : null}
         {notification.taskManagerDecision ? (
@@ -1173,6 +1178,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                 notification={feedItem.item}
                 onDecision={recordDecision}
                 onOpen={(notification) => void openManagerTask(notification)}
+                onFollowUpCreated={result => navigate(`/tasks?taskId=${encodeURIComponent(result.task.id)}&followUpCreated=${encodeURIComponent(result.task.code)}`)}
                 principal={auth.principal}
                 token={auth.token}
               />

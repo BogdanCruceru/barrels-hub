@@ -4,14 +4,14 @@ import { createElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ResolutionVerification } from "./RequestsPage";
 import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, flushReact, mountReact, type MountedReact } from "./test/mounted-react";
-const mocks = vi.hoisted(() => ({ verifyTaskResolution: vi.fn() }));
-vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), verifyTaskResolution: mocks.verifyTaskResolution }));
+const mocks = vi.hoisted(() => ({ verifyTaskResolution: vi.fn(), getTaskFollowUpOptions: vi.fn() }));
+vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), ...mocks }));
 const principal: AuthPrincipal = { userId: "manager", displayName: "Manager", roles: ["LOCATION_MANAGER"], locationIds: ["location"] };
 const notification: ManagerNotificationDto = { id: "notification", taskId: "task", taskCode: "BT-1", requestId: "request", requestCode: "BR-1",
   assigneeId: "executor", assigneeName: "Executant", locationId: "location", taskStatus: "RESOLVED", taskUpdatedAt: "2026-10-03T09:00:00.000Z",
   createdAt: "2026-10-03T09:00:00.000Z", title: "Problemă", message: "Rezolvare", read: false, type: "TASK_RESOLVED" };
 let mounted: MountedReact | undefined, restore: () => void;
-beforeEach(() => { restore = enableReactActEnvironment(); mocks.verifyTaskResolution.mockReset(); });
+beforeEach(() => { restore = enableReactActEnvironment(); mocks.verifyTaskResolution.mockReset(); mocks.getTaskFollowUpOptions.mockResolvedValue({ canCreateFollowUp: false, responsibleDivisions: [] }); });
 afterEach(async () => { await mounted?.unmount(); mounted = undefined; restore(); });
 describe("Existing resolution review correction", () => {
   it("keeps Inbox confirm-close on the same endpoint and callback", async () => {

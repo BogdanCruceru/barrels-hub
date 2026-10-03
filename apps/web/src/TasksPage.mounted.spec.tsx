@@ -26,6 +26,7 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  getTaskFollowUpOptions: vi.fn(),
   getTaskFilterOptions: vi.fn(),
   listTaskApprovals: vi.fn(),
   getTaskApprovalOptions: vi.fn(),
@@ -54,6 +55,7 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  getTaskFollowUpOptions: apiMocks.getTaskFollowUpOptions,
   getTaskFilterOptions: apiMocks.getTaskFilterOptions,
   listTaskApprovals: apiMocks.listTaskApprovals,
   getTaskApprovalOptions: apiMocks.getTaskApprovalOptions,
@@ -305,6 +307,7 @@ describe("TasksPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.getTaskFollowUpOptions.mockResolvedValue({ canCreateFollowUp: false, responsibleDivisions: [] });
     apiMocks.getTaskFilterOptions.mockResolvedValue({ locations: [], divisions: [] });
     apiMocks.listTaskApprovals.mockResolvedValue([]);
     apiMocks.getTaskApprovalOptions.mockResolvedValue([]);

@@ -8,6 +8,18 @@ export interface TaskDeadlineParts {
   minute: string;
 }
 
+export function toDateTimeIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
+  if (!dateValue || !hourValue || !minuteValue) return undefined;
+  const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toISOString();
+}
+
+export function toTaskDeadlineIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
+  const dueAt = toDateTimeIso(dateValue, hourValue, minuteValue);
+  return dueAt && Date.parse(dueAt) > Date.now() ? dueAt : undefined;
+}
+
 interface TaskDeadlinePickerProps {
   "aria-describedby"?: string;
   disabled?: boolean;

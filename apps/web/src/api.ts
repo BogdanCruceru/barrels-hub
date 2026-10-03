@@ -53,6 +53,9 @@ import type {
   TaskBlockageReviewInput,
   TaskDto,
   TaskFilterCatalogDto,
+  TaskFollowUpInput,
+  TaskFollowUpOptionsDto,
+  TaskFollowUpResultDto,
   TaskManagerClarificationInput,
   TaskOperationalHistoryEntryDto,
   TaskReassignmentInput,
@@ -860,6 +863,14 @@ export function clarifyBlockedTask(
     `/requests/tasks/${taskId}/blocked-clarification`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
+}
+
+export function getTaskFollowUpOptions(token: string, taskId: string): Promise<TaskFollowUpOptionsDto> {
+  return request(`/requests/tasks/${taskId}/follow-up-options`, authorized(token));
+}
+
+export function createTaskFollowUp(token: string, taskId: string, input: TaskFollowUpInput): Promise<TaskFollowUpResultDto> {
+  return request(`/requests/tasks/${taskId}/follow-up`, authorized(token, { body: JSON.stringify(input), method: "POST" }));
 }
 
 export function listTaskOperationalHistory(

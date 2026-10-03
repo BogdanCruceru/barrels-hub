@@ -298,4 +298,80 @@ describe("C2A atomic independent follow-up command", () => {
     await expect(service().createTaskFollowUp(f.task.id, f.input, f.actor)).rejects.toMatchObject({ status: 403 });
     expect(await snapshot(f)).toEqual(before);
   });
+
+  it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"] as const)("returns minimal read-only capability for eligible %s", async role => {
+    const f = await seed(); await actorRole(f, role, role === "DIVISION_MANAGER");
+    const before = await snapshot(f), statements: string[] = [];
+    const tracked = new WorkRequestsRepository({ enabled: true, query: database.query.bind(database),
+      transaction: <T>(work: (tx: DatabaseTransaction) => Promise<T>) => database.transaction(tx => work({
+        query: async <Row extends QueryResultRow = QueryResultRow>(sql: string, values?: readonly unknown[]) => {
+          statements.push(sql); return tx.query<Row>(sql, values);
+        },
+      })),
+    } as unknown as DatabaseService);
+    const result = await new WorkRequestsController(service(tracked)).taskFollowUpOptions(f.task.id, f.actor);
+    expect(result).toEqual({ canCreateFollowUp: true, responsibleDivisions: [{ divisionId: f.input.responsibleDivisionId,
+      code: `D_${f.input.responsibleDivisionId.replaceAll("-", "").toUpperCase()}`, name: "Divizie sintetică" }] });
+    expect(statements[0]).toBe("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    expect(statements.filter(sql => /\b(INSERT|UPDATE|DELETE|FOR UPDATE|FOR SHARE)\b/i.test(sql))).toEqual([]);
+    expect(await snapshot(f)).toEqual(before);
+  });
+  it.each(["LOCATION_MANAGER", "DEPARTMENT_MANAGER", "STAFF", "wrong-scope", "inactive-scope", "location-wide-scope", "wrong-kind", "fulfillment", "linked-approval", "stale-pointer", "accepted", "inactive-location"])("returns false without Request leakage for readable %s", async scenario => {
+    const f = await seed();
+    // Reporter access proves that Task READ does not imply follow-up authority.
+    await database.query("UPDATE work_requests SET reporter_id=$2 WHERE id=$1", [f.request.id, f.actor.userId]);
+    if (["LOCATION_MANAGER", "DEPARTMENT_MANAGER", "STAFF"].includes(scenario)) await actorRole(f, scenario as AuthPrincipal["roles"][number]);
+    if (scenario.includes("scope")) {
+      await actorRole(f, "DIVISION_MANAGER", scenario !== "wrong-scope");
+      if (scenario === "inactive-scope") await database.query("UPDATE user_management_scopes SET active=false WHERE user_id=$1", [f.actor.userId]);
+      if (scenario === "location-wide-scope") await database.query("UPDATE user_management_scopes SET division_id=NULL WHERE user_id=$1", [f.actor.userId]);
+    }
+    if (scenario === "wrong-kind") await repository.update({ ...f.request, kind: "APPROVAL_REQUEST", reporterId: f.actor.userId });
+    if (scenario === "fulfillment") {
+      await database.query("UPDATE work_requests SET approval_location_id=$2 WHERE id=$1", [f.request.id, f.task.locationId]);
+      await database.query("UPDATE tasks SET fulfillment_approval_id=$2 WHERE id=$1", [f.task.id, f.request.id]);
+    }
+    if (scenario === "linked-approval") await database.query(`INSERT INTO work_requests (id,reporter_id,idempotency_key,payload,source_task_id,approval_location_id,approval_authority_type,blocks_completion,created_at,updated_at)
+      VALUES ($1::uuid,$2,$1::text,$3::jsonb,$4,$5,'EXECUTIVE',false,now(),now())`, [randomUUID(), f.task.assigneeId, JSON.stringify({ kind: "APPROVAL_REQUEST", status: "PENDING" }), f.task.id, f.task.locationId]);
+    if (scenario === "stale-pointer") await repository.update({ ...f.request, assignedTaskId: randomUUID(), reporterId: f.actor.userId });
+    if (scenario === "accepted") await service().createTaskFollowUp(f.task.id, f.input, f.actor);
+    if (scenario === "inactive-location") await database.query("UPDATE locations SET active=false WHERE id=$1", [f.task.locationId]);
+    const before = await snapshot(f);
+    expect(await service().taskFollowUpOptions(f.task.id, f.actor)).toEqual({ canCreateFollowUp: false, responsibleDivisions: [] });
+    expect(await snapshot(f)).toEqual(before);
+  });
+  it("keeps inaccessible Task reads hidden and does not broaden Request read access", async () => {
+    const f = await seed(); await actorRole(f, "DIVISION_MANAGER");
+    await expect(service().taskFollowUpOptions(f.task.id, f.actor)).rejects.toMatchObject({ status: 404 });
+    await actorRole(f, "DIVISION_MANAGER", true);
+    expect((await service().taskFollowUpOptions(f.task.id, f.actor)).canCreateFollowUp).toBe(true);
+    await expect(service().get(f.request.id, f.actor)).rejects.toMatchObject({ status: 404 });
+  });
+  it("returns only active mapped divisions within canonical follow-up scope", async () => {
+    const f = await seed(); await actorRole(f, "DIVISION_MANAGER", true);
+    const extra = randomUUID(), inactive = randomUUID(), unmapped = randomUUID();
+    for (const id of [extra, inactive, unmapped]) {
+      await database.query("INSERT INTO divisions (id,code,name) VALUES ($1,$2,'Altă divizie')", [id, `D_${id.replaceAll("-", "").toUpperCase()}`]);
+    }
+    for (const id of [extra, inactive]) await database.query("INSERT INTO location_divisions (id,location_id,division_id,active) VALUES ($1,$2,$3,$4)",
+      [randomUUID(), f.task.locationId, id, id !== inactive]);
+    expect((await service().taskFollowUpOptions(f.task.id, f.actor)).responsibleDivisions.map(d => d.divisionId)).toEqual([f.input.responsibleDivisionId]);
+    await actorRole(f, "EXECUTIVE_MANAGER");
+    expect((await service().taskFollowUpOptions(f.task.id, f.actor)).responsibleDivisions.map(d => d.divisionId).sort()).toEqual([extra, f.input.responsibleDivisionId].sort());
+    await database.query("UPDATE users SET roles='[\"DIVISION_MANAGER\"]'::jsonb WHERE id=$1", [f.actor.userId]);
+    expect((await service().taskFollowUpOptions(f.task.id, f.actor)).responsibleDivisions.map(d => d.divisionId)).toEqual([f.input.responsibleDivisionId]);
+  });
+  it("preserves canonical self-review restrictions in capability", async () => {
+    const f = await seed(); f.actor.userId = f.task.assigneeId;
+    await actorRole(f, "DIVISION_MANAGER", true);
+    expect(await service().taskFollowUpOptions(f.task.id, f.actor)).toEqual({ canCreateFollowUp: false, responsibleDivisions: [] });
+    await actorRole(f, "EXECUTIVE_MANAGER");
+    expect((await service().taskFollowUpOptions(f.task.id, f.actor)).canCreateFollowUp).toBe(true);
+  });
+  it("does not offer the persistent command in memory mode", async () => {
+    const f = await seed(), memory = new WorkRequestsRepository();
+    await memory.save(f.request, randomUUID()); await memory.saveTask(f.task);
+    expect(await service(memory).taskFollowUpOptions(f.task.id, f.actor)).toEqual({ canCreateFollowUp: false, responsibleDivisions: [] });
+    expect(await memory.findTaskById(f.task.id)).toEqual(f.task);
+  });
 });

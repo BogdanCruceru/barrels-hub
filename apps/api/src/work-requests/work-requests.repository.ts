@@ -9,7 +9,7 @@ import type {
   TaskResumePlanDecisionDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { BadRequestException, ConflictException, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
@@ -404,6 +404,23 @@ export class WorkRequestsRepository {
 
   async canReadTask(principal: AuthPrincipal, task: TaskDto): Promise<boolean> {
     return (await this.filterReadableTasks(principal, [task])).length === 1;
+  }
+
+  async withReadableTaskSnapshot<T>(taskId: string, principal: AuthPrincipal,
+    work: (task: TaskDto, transaction?: DatabaseTransaction) => Promise<T>): Promise<T> {
+    const read = async (transaction?: DatabaseTransaction): Promise<T> => {
+      const task = await this.findTaskById(taskId, transaction);
+      const readable = task && (transaction
+        ? (await readableTaskIds(transaction, principal.userId, [task.id])).has(task.id)
+        : await this.canReadTask(principal, task));
+      if (!task || !readable) throw new NotFoundException("Taskul nu a fost găsit.");
+      return work(task, transaction);
+    };
+    if (!this.database?.enabled) return read();
+    return this.database.transaction(async transaction => {
+      await transaction.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      return read(transaction);
+    });
   }
 
   async listReadableTasks(principal: AuthPrincipal): Promise<TaskDto[]> {

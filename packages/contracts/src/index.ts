@@ -789,6 +789,10 @@ export interface TaskFollowUpResultDto {
   predecessor: TaskDto;
   task: TaskDto;
 }
+export interface TaskFollowUpOptionsDto {
+  canCreateFollowUp: boolean;
+  responsibleDivisions: TaskAssignmentDivisionOptionDto[];
+}
 
 export const taskResumePlanDecisionSchema = z
   .object({
