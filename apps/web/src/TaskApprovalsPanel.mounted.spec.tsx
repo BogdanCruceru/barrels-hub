@@ -162,6 +162,7 @@ afterEach(async () => {
   await mounted?.unmount();
   vi.unstubAllGlobals();
   restore();
+  vi.useRealTimers();
 });
 async function render(user = principal, current = task) {
   mounted = await mountReact(<TaskApprovalsPanel task={current} principal={user} token="test" />);
@@ -249,6 +250,61 @@ async function openCreate() {
   await fill("Descriere", "Description");
   await fill("Ce trebuie aprobat", "Decision");
 }
+
+describe("Approval-created Task deadline feedback", () => {
+  it.each(["legacy", "executive-task", "executive-inbox"] as const)(
+    "explains a past deadline and preserves a valid %s approval workflow",
+    async (workflow) => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-10-03T10:12:00"));
+      const executiveFirst = workflow !== "legacy";
+      const current: LinkedApprovalDto = executiveFirst
+        ? { ...approval, linkedApprovalWorkflow: "EXECUTIVE_FIRST" }
+        : { ...approval, fulfillmentDivision: division };
+      api.listTaskApprovals.mockResolvedValue([current]);
+      if (workflow === "executive-inbox") {
+        mounted = await mountReact(<LinkedApprovalInboxActions approval={current} token="test" onSaved={vi.fn()} />);
+      } else await render();
+      await dispatchClick(button("Aprobă"));
+      await flushReact();
+      if (executiveFirst) {
+        await dispatchClick(control("Trimite spre o divizie"));
+        await flushReact();
+        await fill("Divizie", division.id);
+        await flushReact();
+      }
+      const errorId = `approval-task-deadline-error-${approval.id}`;
+      const deadline = control<HTMLInputElement>("Data termenului");
+      expect(deadline.value).toBe("");
+      expect(mounted.container.querySelector(`#${errorId}`)).toBeNull();
+      await fill("Executant", "actor");
+      await chooseDeadline("Data termenului", "2026-10-03", "08", "00");
+      expect(mounted.container.querySelector(`#${errorId}`)?.textContent).toBe("Termenul trebuie să fie în viitor.");
+      expect(deadline.getAttribute("aria-invalid")).toBe("true");
+      expect(deadline.getAttribute("aria-describedby")).toBe(errorId);
+      expect(mounted.container.querySelector(".ant-picker-status-error")).not.toBeNull();
+      expect(button("Confirmă aprobarea").disabled).toBe(true);
+      await submit();
+      expect(api.decideTaskApproval).not.toHaveBeenCalled();
+      await fill("Executant", "");
+      await chooseDeadline("Data termenului", "2026-10-03", "11", "05");
+      expect(mounted.container.querySelector(`#${errorId}`)).toBeNull();
+      expect(deadline.hasAttribute("aria-describedby")).toBe(false);
+      expect(deadline.getAttribute("aria-invalid")).not.toBe("true");
+      expect(mounted.container.querySelector(".ant-picker-status-error")).toBeNull();
+      expect(button("Confirmă aprobarea").disabled).toBe(true);
+      await fill("Executant", "actor");
+      expect(button("Confirmă aprobarea").disabled).toBe(false);
+      await submit();
+      expect(api.decideTaskApproval).toHaveBeenCalledExactlyOnceWith("test", task.id, approval.id, {
+        decision: "APPROVE",
+        ...(executiveFirst ? { fulfillmentDivisionId: division.id } : {}),
+        fulfillmentAssigneeId: "actor",
+        fulfillmentDueAt: new Date("2026-10-03T11:05").toISOString(),
+      });
+    },
+  );
+});
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((r) => {

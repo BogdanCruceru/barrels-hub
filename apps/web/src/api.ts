@@ -52,6 +52,11 @@ import type {
   TaskBlockageReviewInput,
   TaskDto,
   TaskFilterCatalogDto,
+  TaskFollowUpInput,
+  TaskFollowUpOptionsDto,
+  TaskFollowUpResultDto,
+  TaskManagerClarificationInput,
+  TaskOperationalHistoryEntryDto,
   TaskReassignmentInput,
   TaskReportAssigneeOptionDto,
   TaskReportAssigneeOptionsQuery,
@@ -836,6 +841,35 @@ export function reassignTask(
   return request<TaskDto>(
     `/requests/tasks/${taskId}/reassign`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function clarifyBlockedTask(
+  token: string,
+  taskId: string,
+  input: TaskManagerClarificationInput,
+): Promise<TaskDto> {
+  return request<TaskDto>(
+    `/requests/tasks/${taskId}/blocked-clarification`,
+    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+  );
+}
+
+export function getTaskFollowUpOptions(token: string, taskId: string): Promise<TaskFollowUpOptionsDto> {
+  return request(`/requests/tasks/${taskId}/follow-up-options`, authorized(token));
+}
+
+export function createTaskFollowUp(token: string, taskId: string, input: TaskFollowUpInput): Promise<TaskFollowUpResultDto> {
+  return request(`/requests/tasks/${taskId}/follow-up`, authorized(token, { body: JSON.stringify(input), method: "POST" }));
+}
+
+export function listTaskOperationalHistory(
+  token: string,
+  taskId: string,
+): Promise<TaskOperationalHistoryEntryDto[]> {
+  return request<TaskOperationalHistoryEntryDto[]>(
+    `/requests/tasks/${taskId}/operational-history`,
+    authorized(token),
   );
 }
 

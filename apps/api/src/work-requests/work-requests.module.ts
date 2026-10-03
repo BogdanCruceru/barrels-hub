@@ -11,10 +11,11 @@ import { LinkedApprovalsService } from "./linked-approvals.service";
 import { WorkRequestsController } from "./work-requests.controller";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
+import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
 
 @Module({
   controllers: [AdminTaskResponsibleDivisionController, LinkedApprovalsController, WorkRequestsController],
-  exports: [WorkRequestsRepository],
+  exports: [TaskOperationalEventsRepository, WorkRequestsRepository],
   imports: [AuthModule, OrganizationModule],
   providers: [
     LinkedApprovalsService,
@@ -22,6 +23,7 @@ import { WorkRequestsService } from "./work-requests.service";
     AdminTaskResponsibleDivisionService,
     AssignmentEligibilityRepository,
     BlockageReviewConfig,
+    TaskOperationalEventsRepository,
     WorkRequestsRepository,
     WorkRequestsService,
   ],

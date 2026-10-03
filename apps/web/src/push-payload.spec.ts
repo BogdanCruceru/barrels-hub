@@ -24,6 +24,7 @@ const cases = [
   ["TASK_DEADLINE_UPDATED", "Termenul taskului tău a fost actualizat.", "/tasks"],
   ["TASK_DEADLINE_OVERDUE", "Un task atribuit ție are termenul depășit.", "/tasks"],
   ["TASK_BLOCKED", "Un task blocat necesită atenția ta.", "/tasks"],
+  ["TASK_BLOCKED_CLARIFICATION", "Managerul a clarificat un blocaj; poți continua lucrul.", "/tasks"],
   ["TASK_BLOCKAGE_REVIEW_DUE", "Un blocaj necesită reevaluare.", "/tasks"],
   ["TASK_RESUMED", "Lucrul la un task a fost reluat cu un termen nou.", "/tasks"],
   ["TASK_RESOLVED", "Un task raportat ca rezolvat așteaptă verificarea.", "/inbox"],

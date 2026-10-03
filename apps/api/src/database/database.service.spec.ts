@@ -1,3 +1,4 @@
+import { HistoricalV16DatabaseService as DatabaseService } from "../../test/historical-v16-database";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import { ConfigService } from "@nestjs/config";
 import type { QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
-  DatabaseService,
   POSTGRES_SCHEMA_V6_LOCK_SQL,
   POSTGRES_SCHEMA_V6_SECURITY_SQL,
 } from "./database.service";

@@ -605,6 +605,8 @@ export function DecisionForm({
     due && Number.isFinite(due.getTime()) && due.getTime() > Date.now()
       ? due.toISOString()
       : undefined;
+  const dueDateInvalid = Boolean(needsTask && date && hour && minute && !validDue);
+  const deadlineErrorId = `approval-task-deadline-error-${approval.id}`;
   const valid =
     mode &&
     (mode !== "REJECT" || reason.trim()) &&
@@ -716,6 +718,7 @@ export function DecisionForm({
               <label>
                 Data termenului
                 <TaskDeadlinePicker
+                  aria-describedby={dueDateInvalid ? deadlineErrorId : undefined}
                   disabled={pending}
                   onClear={() => {
                     setDate("");
@@ -727,8 +730,14 @@ export function DecisionForm({
                     setHour(nextHour);
                     setMinute(nextMinute);
                   }}
+                  status={dueDateInvalid ? "error" : undefined}
                   value={{ date, hour, minute }}
                 />
+                {dueDateInvalid ? (
+                  <small className="error" id={deadlineErrorId} role="alert">
+                    Termenul trebuie să fie în viitor.
+                  </small>
+                ) : null}
               </label>
             </div>
           </>

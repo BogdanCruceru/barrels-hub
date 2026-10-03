@@ -1,3 +1,4 @@
+import { HistoricalV16DatabaseService as DatabaseService } from "../../test/historical-v16-database";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import { ConfigService } from "@nestjs/config";
 import type { QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
 import {
-  DatabaseService,
   INCONSISTENT_SCHEMA_MIGRATION_LEDGER,
   InconsistentSchemaMigrationLedgerError,
   POSTGRES_SCHEMA_V3_LOCK_SQL,

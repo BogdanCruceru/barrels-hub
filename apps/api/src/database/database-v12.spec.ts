@@ -1,3 +1,4 @@
+import { HistoricalV16DatabaseService as DatabaseService } from "../../test/historical-v16-database";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import type { QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
 import { PostgresTestHarness } from "../../test/postgres-test-harness";
 import {
-  DatabaseService,
   POSTGRES_SCHEMA_V12_LOCK_SQL,
   POSTGRES_SCHEMA_V12_SECURITY_SQL,
   SCHEMA_MIGRATION_V12_SQL,

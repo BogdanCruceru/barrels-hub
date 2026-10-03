@@ -16,7 +16,7 @@ import { WorkRequestsService } from "./work-requests.service";
 
 const harness = new PostgresTestHarness({ allowRemote: false, prefixRoot: "bh103_scopewrite",
   sourceConnectionString: process.env.BH103_V15_POSTGRES_URL });
-const actions = ["reassign", "admin-close", "resume-plan", "blockage-review"] as const;
+const actions = ["reassign", "admin-close", "resume-plan", "blockage-review", "blocked-clarification"] as const;
 type Action = typeof actions[number];
 const denied = { status: 403, response: { error: "management_scope_forbidden", message: "Nu ai autoritate managerială pentru acest task." } };
 function gate() {
@@ -69,7 +69,7 @@ describe.skipIf(!harness.target.allowed)("Phase 3A Management Scope Task writes 
       [randomUUID(), assigneeId, locationId, divisions.FOOD]);
     const createdAt = new Date(Date.now() - 60_000).toISOString();
     const dueAt = new Date(Date.now() + 86_400_000).toISOString();
-    const status = action === "blockage-review" ? "BLOCKED" : action === "resume-plan" ? "IN_PROGRESS" : "ASSIGNED";
+    const status = action === "blockage-review" || action === "blocked-clarification" ? "BLOCKED" : action === "resume-plan" ? "IN_PROGRESS" : "ASSIGNED";
     const taskId = randomUUID();
     const request: WorkRequestDto = { id: randomUUID(), assignedTaskId: taskId, code: `BH-${taskId}`, title: "Synthetic request", description: "Local test only",
       kind: "PROBLEM_REPORT", locationId, reporterId: actor.userId, createdAt, updatedAt: createdAt,
@@ -105,6 +105,10 @@ describe.skipIf(!harness.target.allowed)("Phase 3A Management Scope Task writes 
         expectedTaskUpdatedAt: task.updatedAt, resumeNotificationId: current.notificationId }, current.actor);
       case "blockage-review": return service.scheduleTaskBlockageReview(task.id, { reviewAt: task.dueAt,
         expectedTaskUpdatedAt: task.updatedAt, expectedBlockedAt: task.blockedAt, expectedBlockedReviewAt: task.blockedReviewAt }, current.actor);
+      case "blocked-clarification": return service.clarifyBlockedTask(task.id, {
+        action: "CONTINUE", clarification: "Continuă după clarificarea sintetică.",
+        expectedTaskUpdatedAt: task.updatedAt, idempotencyKey: `scope-${task.id}`,
+      }, current.actor);
     }
   }
   async function snapshot(task: TaskDto) {
@@ -126,7 +130,7 @@ describe.skipIf(!harness.target.allowed)("Phase 3A Management Scope Task writes 
     expect(after.audit).toHaveLength(1);
     expect(after.outbox).toHaveLength(1);
     expect(await repository.findTaskById(current.task.id)).toMatchObject({ responsibleDivisionId: current.divisions.FOOD,
-      status: action === "admin-close" ? "ADMIN_CLOSED" : current.task.status });
+      status: action === "admin-close" ? "ADMIN_CLOSED" : action === "blocked-clarification" ? "IN_PROGRESS" : current.task.status });
   });
 
   it.each(actions)("%s Executive succeeds without any scope (NULL retains existing rules)", async (action) => {

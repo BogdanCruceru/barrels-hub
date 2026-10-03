@@ -24,6 +24,7 @@ import {
 
 const apiMocks = vi.hoisted(() => ({
   decideTaskResumePlan: vi.fn(),
+  clarifyBlockedTask: vi.fn(),
   getAttachmentDownload: vi.fn(),
   getMe: vi.fn(),
   getTaskResponsibleDivisionOptions: vi.fn(),
@@ -34,6 +35,7 @@ const apiMocks = vi.hoisted(() => ({
   listAssignmentEligibleAssignees: vi.fn(),
   listTaskAttachments: vi.fn(),
   listTaskBlockageHistory: vi.fn(),
+  listTaskOperationalHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
   reassignTask: vi.fn(),
@@ -45,6 +47,7 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   decideTaskResumePlan: apiMocks.decideTaskResumePlan,
+  clarifyBlockedTask: apiMocks.clarifyBlockedTask,
   getAttachmentDownload: apiMocks.getAttachmentDownload,
   getMe: apiMocks.getMe,
   getTaskResponsibleDivisionOptions: apiMocks.getTaskResponsibleDivisionOptions,
@@ -55,6 +58,7 @@ vi.mock("./api", async (importOriginal) => ({
   listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listTaskAttachments: apiMocks.listTaskAttachments,
   listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
+  listTaskOperationalHistory: apiMocks.listTaskOperationalHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
   reassignTask: apiMocks.reassignTask,
@@ -213,6 +217,7 @@ describe("TasksPage Responsible Division classification", () => {
     apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([]);
     apiMocks.listTaskAttachments.mockResolvedValue([]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
+    apiMocks.listTaskOperationalHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
     apiMocks.listTasks.mockResolvedValue([baseTask]);
     apiMocks.reassignTask.mockResolvedValue(baseTask);

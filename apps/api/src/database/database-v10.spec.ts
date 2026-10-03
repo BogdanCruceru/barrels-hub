@@ -1,3 +1,4 @@
+import { HistoricalV16DatabaseService as DatabaseService } from "../../test/historical-v16-database";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -7,7 +8,6 @@ import type { QueryResultRow } from "pg";
 import { describe, expect, it } from "vitest";
 import { WorkRequestsRepository } from "../work-requests/work-requests.repository";
 import {
-  DatabaseService,
   POSTGRES_SCHEMA_V10_LOCK_SQL,
   SCHEMA_MIGRATION_V10_SQL,
 } from "./database.service";
@@ -169,6 +169,12 @@ describe("DatabaseService schema v10 blocked follow-up", () => {
         [taskId],
       );
       expect(task.rows[0]?.blocked_review_at).toBeNull();
+      // Preserve the historical v10 assertions, then execute real v17/v18 startup
+      // before asking the current repository to project its new Task columns.
+      await database.upgradeToCurrentSchema();
+      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
+      expect((await database.query("SELECT applied_at FROM schema_migrations WHERE version = 10")).rows)
+        .toEqual(after.rows);
       await expect(
         new WorkRequestsRepository(database).findTaskById(taskId),
       ).resolves.toMatchObject({
