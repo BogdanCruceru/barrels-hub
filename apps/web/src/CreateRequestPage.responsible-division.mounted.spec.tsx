@@ -231,6 +231,7 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     vi.unstubAllGlobals();
     restoreActEnvironment?.();
     vi.restoreAllMocks();
+    vi.useRealTimers();
   });
 
   async function mountPage(): Promise<MountedReact> {
@@ -313,6 +314,122 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(apiMocks.createRequest).toHaveBeenCalledWith("test-token", expect.objectContaining({
       responsibleDivisionId: divisionA,
       assigneeId,
+    }), expect.any(String));
+  });
+
+  it.each([
+    ["01", "00"],
+    ["09", "45"],
+  ])("explains a non-future deadline %s:%s and clears the error for a future local time", async (hour, minute) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T09:45:00"));
+    const { container } = await mountPage();
+    await changeValue(labelSelect(container, "Divizie responsabilă"), divisionA);
+    await changeValue(labelSelect(container, "Executant"), assigneeId);
+    await changeValue(labelControl(container, "Titlu"), "Synthetic problem");
+    await changeValue(labelControl(container, "Descriere"), "Synthetic request");
+    const deadline = labelControl(container, "Data termenului");
+    expect(deadline.value).toBe("");
+    expect(container.querySelector("#request-deadline-error")).toBeNull();
+    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+
+    await chooseDeadline(container, "2026-10-03", hour!, minute!);
+    expect(deadline.value).toBe(`03.10.2026 ${hour}:${minute}`);
+    const error = container.querySelector("#request-deadline-error");
+    expect(error?.textContent).toBe("Termenul trebuie să fie în viitor.");
+    expect(error?.closest("label")?.contains(deadline)).toBe(true);
+    expect(deadline.getAttribute("aria-invalid")).toBe("true");
+    expect(deadline.getAttribute("aria-describedby")).toBe("request-deadline-error");
+    expect(container.querySelector(".ant-picker-status-error")).not.toBeNull();
+    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    await submitForm(container);
+    expect(apiMocks.createRequest).not.toHaveBeenCalled();
+
+    await chooseDeadline(container, "2026-10-03", "09", "50");
+    expect(container.querySelector("#request-deadline-error")).toBeNull();
+    expect(deadline.getAttribute("aria-invalid")).not.toBe("true");
+    expect(deadline.hasAttribute("aria-describedby")).toBe(false);
+    expect(container.querySelector(".ant-picker-status-error")).toBeNull();
+    expect(exactButton(container, "Trimite cererea").disabled).toBe(false);
+    await submitForm(container);
+    expect(apiMocks.createRequest).toHaveBeenCalledWith("test-token", expect.objectContaining({
+      dueAt: new Date("2026-10-03T09:50:00").toISOString(),
+    }), expect.any(String));
+  });
+
+  it("keeps blank deadlines and other required fields invalid without a misleading past-time error", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T09:45:00"));
+    const { container } = await mountPage();
+    await changeValue(labelSelect(container, "Divizie responsabilă"), divisionA);
+    await changeValue(labelSelect(container, "Executant"), assigneeId);
+    await changeValue(labelControl(container, "Titlu"), "Synthetic problem");
+    await changeValue(labelControl(container, "Descriere"), "Synthetic request");
+    await chooseDeadline(container, "2026-10-03", "01", "00");
+    const clear = container.querySelector(".ant-picker-clear");
+    if (!(clear instanceof HTMLElement)) throw new Error("Deadline clear control is missing.");
+    await dispatchClick(clear);
+    await flushReact();
+    expect(labelControl(container, "Data termenului").value).toBe("");
+    expect(container.querySelector("#request-deadline-error")).toBeNull();
+    expect(container.querySelector(".ant-picker-status-error")).toBeNull();
+    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    await submitForm(container);
+    expect(apiMocks.createRequest).not.toHaveBeenCalled();
+
+    await chooseDeadline(container, "2026-10-03", "10", "00");
+    await changeValue(labelSelect(container, "Executant"), "");
+    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+    expect(container.querySelector("#request-deadline-error")).toBeNull();
+    await submitForm(container);
+    expect(apiMocks.createRequest).not.toHaveBeenCalled();
+    await changeValue(labelSelect(container, "Executant"), assigneeId);
+    await changeValue(labelControl(container, "Titlu"), "");
+    expect(labelControl(container, "Titlu").validity.valueMissing).toBe(true);
+    expect(container.querySelector("form")?.checkValidity()).toBe(false);
+    expect(container.querySelector("#request-deadline-error")).toBeNull();
+    await changeValue(labelControl(container, "Titlu"), "Synthetic problem");
+    await changeValue(labelControl(container, "Descriere"), "");
+    expect(labelControl(container, "Descriere").validity.valueMissing).toBe(true);
+    expect(container.querySelector("form")?.checkValidity()).toBe(false);
+  });
+
+  it("explains the existing midnight time default when today's date is confirmed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T09:45:00"));
+    const { container } = await mountPage();
+    const deadline = labelControl(container, "Data termenului");
+    expect(deadline.value).toBe("");
+    await dispatchClick(deadline);
+    await flushReact();
+    const today = deadlinePopup().querySelector('td[title="2026-10-03"]');
+    if (!(today instanceof HTMLElement)) throw new Error("Today's date is missing.");
+    await dispatchClick(today);
+    const ok = deadlinePopup().querySelector(".ant-picker-ok button");
+    if (!(ok instanceof HTMLButtonElement)) throw new Error("Deadline confirmation is missing.");
+    await dispatchClick(ok);
+    await flushReact();
+    expect(deadline.value).toBe("03.10.2026 00:00");
+    expect(container.querySelector("#request-deadline-error")?.textContent)
+      .toBe("Termenul trebuie să fie în viitor.");
+    expect(exactButton(container, "Trimite cererea").disabled).toBe(true);
+  });
+
+  it("preserves the selected local calendar date and UTC payload across midnight", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T23:45:00"));
+    const { container } = await mountPage();
+    await changeValue(labelSelect(container, "Divizie responsabilă"), divisionA);
+    await changeValue(labelSelect(container, "Executant"), assigneeId);
+    await changeValue(labelControl(container, "Titlu"), "Synthetic problem");
+    await changeValue(labelControl(container, "Descriere"), "Synthetic request");
+    await chooseDeadline(container, "2026-10-04", "00", "10");
+    expect(labelControl(container, "Data termenului").value).toBe("04.10.2026 00:10");
+    expect(container.querySelector("#request-deadline-error")).toBeNull();
+    expect(exactButton(container, "Trimite cererea").disabled).toBe(false);
+    await submitForm(container);
+    expect(apiMocks.createRequest).toHaveBeenCalledWith("test-token", expect.objectContaining({
+      dueAt: new Date("2026-10-04T00:10:00").toISOString(),
     }), expect.any(String));
   });
 

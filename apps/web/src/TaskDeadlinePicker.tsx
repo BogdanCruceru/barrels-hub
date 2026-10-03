@@ -9,10 +9,12 @@ export interface TaskDeadlineParts {
 }
 
 interface TaskDeadlinePickerProps {
+  "aria-describedby"?: string;
   disabled?: boolean;
   minuteStep?: 1 | 5;
   onClear(): void;
   onConfirm(value: TaskDeadlineParts): void;
+  status?: "error";
   value: TaskDeadlineParts;
 }
 
@@ -46,10 +48,12 @@ function toParts(value: Dayjs): TaskDeadlineParts {
 }
 
 export function TaskDeadlinePicker({
+  "aria-describedby": describedBy,
   disabled = false,
   minuteStep = 5,
   onClear,
   onConfirm,
+  status,
   value,
 }: TaskDeadlinePickerProps): React.JSX.Element {
   const committedValue = toDayjs(value);
@@ -97,6 +101,8 @@ export function TaskDeadlinePicker({
   return (
     <DatePicker
       allowClear
+      aria-describedby={describedBy}
+      aria-invalid={status === "error" || undefined}
       className="assignment-deadline-picker"
       disabled={disabled}
       disabledDate={(current) => current.valueOf() < dayjs().startOf("day").valueOf()}
@@ -119,6 +125,7 @@ export function TaskDeadlinePicker({
         showSecond: false,
       }}
       showNow={false}
+      status={status}
       value={draftValue}
     />
   );
