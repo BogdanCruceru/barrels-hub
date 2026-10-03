@@ -551,6 +551,8 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
   const pendingRef = useRef(false);
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
   const selectable = assignees.some((candidate) => candidate.userId === assigneeId);
+  const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !dueAt);
+  const deadlineErrorId = `task-clarification-deadline-error-${task.id}`;
 
   const loadHistory = useCallback(async (): Promise<void> => {
     try {
@@ -639,11 +641,18 @@ function ManagerClarificationPanel({ onUpdated, task, token }: TaskActionsProps)
             <label>
               Data termenului pentru reatribuire
               <TaskDeadlinePicker
+                aria-describedby={dueDateInvalid ? deadlineErrorId : undefined}
                 disabled={pending || !task.responsibleDivisionId}
                 onClear={() => { setDueDate(""); setDueHour(""); setDueMinute("00"); }}
                 onConfirm={({ date, hour, minute }) => { setDueDate(date); setDueHour(hour); setDueMinute(minute); }}
+                status={dueDateInvalid ? "error" : undefined}
                 value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
               />
+              {dueDateInvalid ? (
+                <small className="error" id={deadlineErrorId} role="alert">
+                  Termenul trebuie să fie în viitor.
+                </small>
+              ) : null}
             </label>
             <Button disabled={pending || !clarification.trim() || !selectable || !dueAt} onClick={() => void submit("REASSIGN")}>
               Clarifică și reatribuie
@@ -743,6 +752,8 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const selectedIsEligible = assignees.some((user) => user.userId === assigneeId);
   const controlsDisabled = pending || !ready || assignees.length === 0;
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
+  const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !dueAt);
+  const deadlineErrorId = `task-reassignment-deadline-error-${task.id}`;
   async function submit(): Promise<void> {
     if (pendingRef.current || !selectedIsEligible || !dueAt) return;
     pendingRef.current = true;
@@ -814,6 +825,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       <label>
         Data termenului
         <TaskDeadlinePicker
+          aria-describedby={dueDateInvalid ? deadlineErrorId : undefined}
           disabled={controlsDisabled}
           onClear={() => {
             setDueDate("");
@@ -825,8 +837,14 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
             setDueHour(hour);
             setDueMinute(minute);
           }}
+          status={dueDateInvalid ? "error" : undefined}
           value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
         />
+        {dueDateInvalid ? (
+          <small className="error" id={deadlineErrorId} role="alert">
+            Termenul trebuie să fie în viitor.
+          </small>
+        ) : null}
       </label>
       <button
         className="secondary compact"

@@ -657,6 +657,8 @@ function AssignmentActions({
   }
 
   const deadlineIsValid = Boolean(toDueAtIso(dueDate, dueHour, dueMinute));
+  const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !deadlineIsValid);
+  const deadlineErrorId = `request-assignment-deadline-error-${item.id}`;
   return (
     <div className="assignment-panel">
       <label>
@@ -783,6 +785,7 @@ function AssignmentActions({
       <label>
         Termen
         <TaskDeadlinePicker
+          aria-describedby={dueDateInvalid ? deadlineErrorId : undefined}
           disabled={pending}
           onClear={() => {
             setDueDate("");
@@ -794,8 +797,14 @@ function AssignmentActions({
             setDueHour(hour);
             setDueMinute(minute);
           }}
+          status={dueDateInvalid ? "error" : undefined}
           value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
         />
+        {dueDateInvalid ? (
+          <small className="error" id={deadlineErrorId} role="alert">
+            Termenul trebuie să fie în viitor.
+          </small>
+        ) : null}
       </label>
 
       <button
