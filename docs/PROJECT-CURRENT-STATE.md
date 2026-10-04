@@ -1,8 +1,18 @@
 # Barrel Hub — operational current state
 
-As-built reference inspected on 2026-09-06. Actual repository and verified infrastructure state override stale documentation. This is an operational map, not a product roadmap or a claim that every business flow has passed manual acceptance.
+Historical as-built reference inspected on 2026-09-06; Commercial current state updated 2026-10-04 below. Actual repository and verified infrastructure state override stale documentation. Earlier Development/Test records are dated history, not current Commercial acceptance claims.
 
-## Checkpoint identity
+## Accepted Commercial current state — 2026-10-04
+
+Commercial v18 + Slice C **IMPLEMENTED / DEPLOYED / PRODUCT OWNER MANUALLY ACCEPTED**. API/Web SHA `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2` on `commercial/simple-supabase`; both deployments SUCCESS, health/root/current JS HTTP 200, persistent PostgreSQL. Normal v16 → v17 → v18 and LEGACY provenance PASS; manual Supabase database verification **43/43 PASS**. Report & Track branding, renewable auth and public API routing preserved; attachments, S3 and demo users disabled.
+
+Slice B clarification preserves a future deadline or requires explicit future replacement if expired; no automatic extension. C1 correction preserves the same Task and evidence with durable correction history; Inbox/Task share RESOLVED review. C2 creates a new linked Task in a strict one-child linear chain, atomically accepts the predecessor and moves canonical Request `assignedTaskId`; Request remains open/operational. Independent PROBLEM_REPORT only; Executive with Location access / exact active Division Manager scope, not Location/Department Manager follow-up authority. Reporting columns/order unchanged; correction same Task row, follow-up separate Task row, Request one row. Capability GET is read-only/minimal and does not broaden Request reads; nonpersistent follow-up mutation remains 503.
+
+Product Owner smoke acceptance PASS: login/session, navigation, Create Request UI, Inbox, Tasks, Reports, Admin and branding; no important runtime/UI issues observed. Attachments intentionally disabled and not accepted as enabled functionality. [Full release/evidence](COMMERCIAL-V18-RELEASE-PREPARATION.md).
+
+Approved recovery boundary: v16 checkpoint `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405`, isolated restore/7 checksums PASS, encrypted archive/local–Drive identity preserved, explicit NO-STORAGE. Restore requires separate authorization; old-code startup/read compatibility is not exhaustive write certification. Project Sources refresh pending; no application/production changes in this documentation close-out.
+
+## Historical Development/Test checkpoint identity
 
 | Item | State |
 |---|---|

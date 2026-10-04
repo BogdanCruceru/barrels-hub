@@ -275,7 +275,9 @@ Remaining non-blocking recovery work: perform a real restore test in a new isola
 
 The checkpoint contains no secret values and does not claim a cloud/off-site copy. The previous checkpoint remains at `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260912-151425` and remains **VERIFIED LOCAL RECOVERY CHECKPOINT — NOT RESTORE-TESTED**.
 
-## Current Report & Track Commercial checkpoint — 2026-09-17
+## Historical Report & Track Commercial checkpoint — 2026-09-17
+
+“Current/preferred” in this dated record refers to 2026-09-17; the 2026-09-22 checkpoint below is the approved pre-v18 recovery boundary.
 
 **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED.** The current preferred checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`. The Commercial branch is `commercial/simple-supabase`; its verified application/recovery source baseline for this checkpoint is `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. The deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; the deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 
@@ -291,7 +293,17 @@ The checkpoint contains no secret values and does not claim a cloud/off-site cop
 
 Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This does not claim independent Drive hash verification, Drive restore testing or provider backup/PITR certification. No password or other secret value is recorded here.
 
-## Current Report & Track Commercial checkpoint — 2026-09-22
+## Approved Commercial pre-v18 recovery boundary — close-out 2026-10-04
+
+Accepted current Commercial API/Web application SHA is `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2`, schema v18 after normal v16 → v17 → v18 PASS. Product Owner manual application acceptance and Supabase post-migration **43/43 PASS** are recorded in [release evidence](COMMERCIAL-V18-RELEASE-PREPARATION.md); this close-out performs no live access or backup operations.
+
+The existing checkpoint below is **pre-upgrade v16**, not a backup of current v18/newer writes. Isolated restore PASS, **7/7 artifact checksums PASS**, encrypted archive/local–Drive SHA-256 match evidence preserved. Historical checkpoint attachments 0; explicit NO-STORAGE scope. Attachments/S3 remain disabled; no object backup completeness beyond that scope is claimed. Earlier checkpoints remain preserved.
+
+Pre-upgrade `auth_refresh_tokens` variance: checkpoint 18 versus live preflight 21; accepted session-only/non-business variance, with no business-data drift identified. Exact full database parity is not claimed.
+
+Old Commercial startup/read on a migrated v18 clone passed, not exhaustive old-code write compatibility. Schema downgrade is NOT normal rollback. DB restore requires separate explicit recovery authorization and may discard post-checkpoint session/token state and any newer writes; no zero-loss recovery guarantee. No archive password is stored here.
+
+## Pre-upgrade checkpoint evidence — 2026-09-22
 
 **VERIFIED LOCAL RECOVERY CHECKPOINT — ACCEPTED RELEASE / RESTORE-TESTED WITH EXPLICIT NO-STORAGE SCOPE.** The current checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405`, for branch `commercial/simple-supabase`, Web SHA `ba567824a6209d6a3791e93757717e3c44c7d514`, API SHA `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`, schema v16.
 

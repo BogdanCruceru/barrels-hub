@@ -2,14 +2,50 @@
 
 ## Status and identity
 
-**LOCAL RELEASE CANDIDATE ONLY — NOT PUSHED — NOT DEPLOYED — NOT COMMERCIAL MANUALLY ACCEPTED.**
+**COMMERCIAL v18 + SLICE C — DEPLOYED AND PRODUCT OWNER MANUALLY ACCEPTED, 2026-10-04.** Historical preparation/rehearsal evidence below remains intact. This documentation close-out uses supplied acceptance evidence without live access or production changes.
+
+## Accepted Commercial release — 2026-10-04
+
+- Production branch: `commercial/simple-supabase`; accepted API/Web application SHA `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2`.
+- API deployment `5244ab84-6f7c-4f06-9a70-31794d048d66`: SUCCESS at that SHA; health HTTP 200, persistent PostgreSQL, schema v18 ready.
+- Web deployment `4b01df3d-fcb1-49d7-89e5-7b02b785f487`: SUCCESS at that SHA; root/current JS HTTP 200. No important startup/runtime errors observed in the accepted checks.
+- Normal application migration **v16 → v17 → v18 PASS**, v17 LEGACY provenance PASS. No manual migration or ledger manipulation.
+- Report & Track branding, renewable authentication and public API routing preserved. Attachments, S3/Object Storage and demo users remain disabled. No configuration or permission changes in this close-out.
+
+### Manual database acceptance
+
+Product Owner supplied Commercial Supabase SQL Editor verification: **OVERALL 43/43 checks PASS**. This is manual post-migration evidence, not a query performed during documentation work.
+
+- Migration count/max 18, exactly one v17 and one v18; historical v1–v16 timestamps unchanged.
+- `schema_initialization` present with one LEGACY receipt and NULL baseline fields; `task_operational_events` present; nullable UUID `tasks.predecessor_task_id` with no default correct.
+- Required v18 constraints present/validated; indexes present/ready/valid with expected uniqueness; RLS/security PASS for both new tables.
+- Zero unvalidated public foreign keys; all eight checked orphan counts zero.
+- Verification-time counts: users 1, Locations 3, Requests 0, Tasks 0, attachments 0, operational events 0. These are dated aggregates, not permanent empty-data requirements.
+
+### Product Owner manual acceptance
+
+**PASS:** the Product Owner manually tested the deployed Commercial application and confirmed it is fully functional. Relevant smoke verification covered login/session, navigation, Create Request UI, Inbox, Tasks, Reports, Admin and Report & Track branding; no important runtime/UI issue observed. No additional populated workflow test cases are inferred beyond the supplied acceptance.
+
+Attachments were not expected/tested as an enabled capability because Commercial intentionally keeps attachments disabled.
+
+### Accepted recovery / rollback boundary
+
+Approved checkpoint: `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405`, schema v16; isolated restore PASS; artifact checksums **7/7 PASS**. Encrypted recovery archive and verified local/Drive hash match preserved; explicit **NO-STORAGE scope**, historical attachments 0. Earlier backups preserved. No archive password or credentials are recorded.
+
+Accepted pre-upgrade session-only variance: `auth_refresh_tokens` checkpoint 18 versus live preflight 21. No business-data drift identified; exact full database parity is not claimed. Refresh-token/session variance was accepted as non-business data.
+
+Old Commercial code startup/read compatibility on the migrated v18 clone passed; old-code write compatibility is **not exhaustively certified** and code-only rollback is not universally guaranteed. Schema downgrade is **not** normal rollback. DB restore requires separate explicit authorization and may discard post-checkpoint session/token state and any newer writes. The checkpoint is the pre-upgrade recovery boundary, not a zero-loss guarantee.
+
+Documentation close-out is local on `docs/commercial-v18-closeout`; Project Sources refresh remains pending. No push or deployment is authorized by this documentation task.
+
+## Historical preparation identity
 
 - Release branch: `release/commercial-v18-slice-c`.
 - Exact base: `6de80ea18438a826304327d2ca77bbb2e3e64283` (`origin/commercial/simple-supabase`, verified before preparation).
-- Candidate SHA: the single release-candidate commit containing this record; resolve with `git rev-parse release/commercial-v18-slice-c`. The exact post-commit SHA is recorded in the final preparation hand-off, rather than embedding a self-referential commit hash in its own content.
+- Candidate / subsequently accepted application SHA: `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2`.
 - Accepted functional reference: Development/Test application `00a2621e17685834ab10763fd79abf13d43159b6`; documentation close-out `00c8b383a155cec53b12f74572d5964dad96ef5a`.
 - Independently accepted equivalent Client application reference: `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c`. Used as implementation/test evidence only, not as a source of Client data, credentials or configuration.
-- Production remains the previously deployed Commercial instance; this preparation does not upgrade its live v16 database or certify hosted/manual v18 acceptance.
+- At preparation time Production remained v16; preparation alone did not certify hosted/manual v18 acceptance. The later accepted release above supersedes that status.
 
 ## Selective port and Commercial preservation
 
@@ -112,9 +148,9 @@ Complete selected-file inventory/reference comparison and semantic review PASS. 
 
 Focused secret scan: existing/synthetic test fixtures only; no live password/token/credential, backup dump/archive, recovery row contents or local recovery data is included. Git diff/staged checks must pass before the local commit.
 
-**DOCUMENTATION UPDATE REQUIRED:** fulfilled by this preparation-only evidence record. Permanent deployed/current-state close-out documents intentionally remain unchanged; they must be updated only after separately authorized Commercial promotion and Product Owner manual acceptance. Project Sources refresh remains pending for that future close-out.
+**DOCUMENTATION UPDATE REQUIRED — FULFILLED:** accepted release evidence and affected permanent documentation now record the Commercial close-out. Historical tests are retained; Project Sources refresh remains pending after the documentation commit.
 
-No production/provider/configuration changes. No push or deployment is authorized by this preparation task.
+Historical preparation scope: no production/provider/configuration changes; no push/deployment authorized by that task. Promotion and manual acceptance occurred later under separate authorization. This close-out makes only local documentation changes.
 
 ## Complete candidate inventory
 

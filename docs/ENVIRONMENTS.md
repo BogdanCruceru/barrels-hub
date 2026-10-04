@@ -9,12 +9,16 @@ Start with [project orientation](AI-PROJECT-CONTEXT.md). [Instance architecture]
 | LOCAL | `C:\Dev\barrels-hub`; Web development server + API; PGlite default, optional local PostgreSQL | Developer/test data only. `compose.yaml` is a persistent local convenience service, **not automatically disposable**. |
 | DEVELOPMENT/TEST | Railway project `talented-wisdom`, environment named **`production`**, `@barrels/api`, `@barrels/web` | This is logically Development/Test, not Client Production. DB and object-store access still require task-specific authorization. |
 | EXISTING CLIENT PRODUCTION | Historically documented at `https://hub.foodstation.ro`, separate client environment/database; current state UNVERIFIED | PROTECTED. Explicit Client Production release/maintenance authorization required. Not accessed or runtime-validated by Slice 3 or this documentation task. |
-| REPORT & TRACK COMMERCIAL — planned | Separate Commercial Clean presentation instance; resource identities and provisioning UNVERIFIED | Independent deployment, PostgreSQL, Object Storage, secrets and domain. Never reuse or expose client data. See [clean baseline](REPORT-TRACK-COMMERCIAL-CLEAN.md). |
+| REPORT & TRACK COMMERCIAL | Accepted v18 + Slice C application SHA `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2`, API/Web SUCCESS; manual acceptance and DB 43/43 PASS on 2026-10-04 | Separate deployment/PostgreSQL/secrets/routing; attachments/S3/demo users disabled. No Client data reuse. See [release evidence](COMMERCIAL-V18-RELEASE-PREPARATION.md). |
 | FUTURE CUSTOMER PRODUCTION — planned | One independently provisioned instance per future customer; no existing resources asserted | Independent deployment/data/storage/secrets/domain and explicit per-instance promotion. No permanent customer-specific code fork. |
 
 These logical classifications are independent of provider environment labels and process `NODE_ENV`. Development/Test, Existing Client Production, Commercial and future customer instances must stay separate. A shared source change reaches an instance only through its explicitly authorized promotion/deployment; inspect automatic deployment triggers before pushing. Planned rows are architecture requirements, not permission to provision resources.
 
 Development/Test public addresses previously supplied in the approved project context: Web `https://barrelsweb-production.up.railway.app/`; API `https://barrelsapi-production.up.railway.app/api/v1`. They are health/navigation references, never restore destinations. Slice 3 performs no live HTTP or provider operations.
+
+## Accepted Commercial state — 2026-10-04
+
+Supplied release/manual evidence confirms Report & Track branding, renewable auth, public API routing, HTTP health 200/persistent PostgreSQL and normal v16 → v17 → v18 migration PASS. No variables or infrastructure were accessed/changed during this documentation close-out. Current accepted SHA is distinct from the pre-upgrade v16 checkpoint `commercial-20260922-101405`; restore needs separate authorization. Future customer provisioning remains separately authorized, not implied by Commercial acceptance.
 
 ## Product profile selection
 

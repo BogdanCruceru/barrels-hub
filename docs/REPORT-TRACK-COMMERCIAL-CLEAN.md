@@ -1,6 +1,10 @@
 # Report & Track Commercial Clean
 
-**Status as of 2026-09-17: current preferred Commercial recovery checkpoint verified locally and restore-tested; scoped production visual acceptance remains recorded as dated evidence.** The 2026-09-16 and 2026-09-12 checkpoints remain preserved as historical evidence. Installation steps still require separate target authorization and verification for each new instance. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
+**Status as of 2026-10-04: Commercial v18 + Slice C DEPLOYED / PRODUCT OWNER MANUALLY ACCEPTED.** API/Web SHA `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2`, normal v16 → v17 → v18 PASS, LEGACY provenance and manual Supabase **43/43 PASS**. Report & Track branding, renewable auth/public API routing preserved; attachments, S3 and demo users disabled. Login/session, navigation, Create Request UI, Inbox, Tasks, Reports and Admin smoke acceptance PASS; no important runtime/UI issues observed. Attachments were not tested as enabled functionality. [Full release evidence](COMMERCIAL-V18-RELEASE-PREPARATION.md).
+
+Approved pre-upgrade boundary: `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405`, v16, isolated restore/7 checksums PASS, encrypted archive/local–Drive hash match preserved, explicit NO-STORAGE. Earlier checkpoints remain historical/fallback evidence. Restore requires separate authorization and can lose newer writes; schema downgrade is not normal rollback. Old-code startup/read passed, not exhaustive write certification. No live access or configuration change in this close-out.
+
+Installation steps below remain historical v16 provisioning guidance, not a certified new-instance v18 operator procedure; the existing first-Executive command remains v16-only. Each new instance needs separate target authorization/verification. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
 
 ## Current architecture decision
 
@@ -23,7 +27,9 @@ The Product Owner confirms an AES-256 encrypted 7z copy was created and tested s
 
 This acceptance covers the listed UI changes. For the 2026-09-12 checkpoint, the database restore test remained pending; that limitation was addressed by the separate 2026-09-16 restore-tested checkpoint below. Testing the encrypted 7z archive did not satisfy the database restore test.
 
-## Current Commercial recovery checkpoint — 2026-09-17
+## Historical Commercial recovery checkpoint — 2026-09-17
+
+The deployed/preferred values below refer only to that date, not the accepted v18 application or current pre-upgrade recovery boundary.
 
 The Commercial branch is `commercial/simple-supabase`. Its verified application/recovery source baseline for this checkpoint is `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. The deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; the deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 

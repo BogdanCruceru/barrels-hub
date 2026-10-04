@@ -42,6 +42,12 @@ Do not recommend `git reset --hard`, force push or force-with-lease as routine r
 
 Keep Web/API traffic, attachment processing, cleanup and Push delivery disabled/disconnected while validating a recovered database. Restored pending outbox rows, subscriptions and sessions can replay effects or resurrect stale access. Do not reuse live object credentials or enable workers until the recovery/security owner approves the target, session invalidation, job handling and object consistency plan.
 
-## Commercial Ant Design release close-out — 2026-09-22
+## Commercial v18 + Slice C close-out — 2026-10-04
+
+Accepted Commercial API/Web application SHA `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2`, schema v18 after normal v16 → v17 → v18 migration; both deployments SUCCESS, health HTTP 200/persistent PostgreSQL, manual database 43/43 PASS and Product Owner application acceptance PASS. [Exact deployment and acceptance evidence](COMMERCIAL-V18-RELEASE-PREPARATION.md). Attachments/S3/demo users remain disabled; branding, renewable auth and public API routing preserved.
+
+Approved recovery boundary: `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405` (v16, isolated restore/7 checksums PASS, encrypted archive/local–Drive hash match preserved, NO-STORAGE). Old Commercial code startup/read compatibility on a migrated v18 clone passed, but old-code write compatibility is not exhaustively certified. Code-only rollback is not universally guaranteed; schema downgrade is NOT normal rollback. DB restore requires separate explicit authorization and may discard post-checkpoint session/token state and any newer writes. No rollback, DB access, push or deployment is performed by this close-out.
+
+## Historical Commercial Ant Design release close-out — 2026-09-22
 
 The accepted Report & Track Commercial release is Web `ba567824a6209d6a3791e93757717e3c44c7d514`, API `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`, schema v16. The current recovery checkpoint has explicit NO-STORAGE scope. Any later rollback must be reviewed and history-preserving; a code rollback is not a database or Storage rollback.

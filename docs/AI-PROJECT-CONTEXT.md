@@ -1,7 +1,7 @@
 # Project orientation: Barrel Hub and Report & Track
 
 - Context status: MAINTAINED
-- Last context review: 2026-09-12
+- Last context review: 2026-10-04 (Commercial close-out only)
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 
@@ -39,7 +39,17 @@ Administration → Organization → Locations shows only active Locations, with 
 
 Commercial Clean v1 presentations are Product Owner/operator-controlled. Prospect self-service accounts, unattended trials and unrestricted public prospect access are not approved; they require a separate Product Owner decision and authentication/security review. This rule does not redesign authentication or claim implemented access controls.
 
-## Current Commercial recovery checkpoint — 2026-09-17
+## Accepted current Commercial release — 2026-10-04
+
+Commercial `commercial/simple-supabase` is deployed and Product Owner manually accepted at API/Web SHA `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2`, schema v18 after normal v16 → v17 → v18 migration. Manual Supabase verification **43/43 PASS**, including LEGACY provenance, historical timestamps, constraints/indexes/security and zero checked orphans. API/Web SUCCESS, health/root/current JS HTTP 200, persistent PostgreSQL. Report & Track branding, renewable auth and public API routing preserved; attachments, S3 and demo users remain disabled.
+
+The approved pre-upgrade boundary is `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405`: v16, isolated restore PASS, 7/7 checksums PASS, encrypted archive/local–Drive hash match preserved, explicit NO-STORAGE scope. Session-only variance (refresh tokens 18 versus 21) was accepted, not business-data drift. Restore needs separate explicit authorization and can lose newer writes; schema downgrade is not normal rollback. Old-code startup/read passed, not exhaustive write certification. See [accepted release](COMMERCIAL-V18-RELEASE-PREPARATION.md) and [recovery](BACKUP-RESTORE.md).
+
+Earlier records below remain dated history, not current Commercial SHAs. This documentation work uses supplied acceptance evidence without live access; Project Sources refresh remains pending.
+
+## Historical Commercial recovery checkpoint — 2026-09-17
+
+The following “current/preferred” wording describes that date only; the approved recovery boundary is now the 2026-09-22 checkpoint, while the accepted application is v18 as recorded above.
 
 The Commercial branch is `commercial/simple-supabase`. Its verified application/recovery source baseline for this checkpoint is `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`, schema v16. Its deployed Web SHA is `f8095d5ad816008c62d2e51b3de2b483452a12df`; its deployed API SHA is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA.
 

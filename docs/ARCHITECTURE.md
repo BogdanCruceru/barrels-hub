@@ -1,10 +1,26 @@
-# As-built architecture — schema v16
+# As-built architecture — schema v18
+
+## Accepted Commercial v18 + Slice C — 2026-10-04
+
+API/Web SHA `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2` is deployed and Product Owner manually accepted; schema v18, manual Supabase verification 43/43 PASS. Commercial uses persistent PostgreSQL, Report & Track branding, renewable auth and public API operational routing; attachment/S3/demo capabilities remain disabled. This is supplied acceptance evidence, not live access during documentation work. [Release evidence](COMMERCIAL-V18-RELEASE-PREPARATION.md).
+
+- v17 adds durable schema provenance; this upgraded instance has LEGACY origin and NULL CLEAN baseline fields. Shared CLEAN safeguards do not activate CLEAN initialization, provider profiles or bootstrap on Commercial.
+- v18 adds nullable Task predecessor linkage and durable `task_operational_events`; one direct child per predecessor and event idempotency are constrained in PostgreSQL. Both new tables have RLS and restricted exposed-role privileges.
+- Slice B BLOCKED clarification keeps the same Task; CONTINUE preserves assignee/future deadline exactly. Expired deadlines require an explicit future replacement, atomically with Task/Request/event/audit/read-state/outbox. No automatic extension; existing clarification authorization retained.
+- C1 uses existing REOPEN with durable RESOLUTION_CORRECTION instruction/history; original description/resolution evidence retained. Existing confirm/reopen authority and self-review restrictions unchanged. History follows Task read authority, not narrower clarification-write authority.
+- Shared RESOLVED review UI is reused by Inbox/Task detail. BLOCKED clarification is not rendered for RESOLVED; generic reassignment is hidden only where BLOCKED clarification already provides it. Past-deadline feedback reuses TaskDeadlinePicker/local-time → UTC semantics.
+- C2 atomically accepts the resolved predecessor, creates a new follow-up Task, appends FOLLOW_UP_CREATED, moves `work_requests.payload.assignedTaskId`, and writes audit/read-state/outbox. Same Request stays open/operational; no duplicate current pointer or generalized descendant workflow. Matching retries have no duplicate effects, changed payloads conflict, concurrent attempts yield at most one direct child.
+- Follow-up is independent PROBLEM_REPORT only, excluding approval/fulfillment paths. Executive with applicable Location access or Division Manager with exact active Location + Division scope only; Location/Department Managers keep review rights but gain no follow-up creation authority. Assignment eligibility remains separately validated.
+- Read-only capability response contains only `canCreateFollowUp` and `responsibleDivisions { divisionId, code, name }`, without broadening Request read permission; POST remains authoritative. Nonpersistent memory follow-up mutation returns 503; tested PGlite persistence supports transactions.
+- Reporting stays one row per Task/Request: correction same Task row, follow-up new Task row, Request one row. Existing columns/order unchanged.
+
+Older sections below retain dated source context where labelled; they do not override this accepted Commercial state. New-instance provisioning via the existing first-Executive operator remains v16-only and is not extended/certified for v18.
 
 ## Web component standard — 2026-09-22
 
 Ant Design `6.5.0` is the preferred library for new Web controls, forms and reusable interface elements. Reuse existing shared components before creating new ones; this is not a prescription to convert stable existing UI or add another UI library. `TaskDeadlinePicker` is the shared standard for compatible editable date-time inputs, using `dayjs` `1.11.23`. Standard flows use `minuteStep=5`; exact-minute flows such as blocked-task review scheduling explicitly use `minuteStep=1`. Existing Report & Track branding, validation, authorization, payloads, browser-local-to-UTC conversion, OK/cancel and clear/reset behavior remain application contracts. Real-browser desktop/mobile acceptance remains required for popup geometry and focus-sensitive behavior.
 
-Scope: repository at the historical [Slice 3 base](PROJECT-CURRENT-STATE.md), with the [Slice 1 operational Location catalog update](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog). This is source-level documentation, not a live infrastructure audit or evidence of promotion/deployment.
+Scope: accepted Commercial v18 source, with older [Slice 3](PROJECT-CURRENT-STATE.md) and [Slice 1](AI-PROJECT-CONTEXT.md#slice-1-operational-location-catalog) evidence retained as dated context. The accepted deployment evidence above is supplied; this documentation edit is not a new live infrastructure audit.
 
 ```text
 Browser/PWA → React Web (Vite build, Caddy serving) → NestJS /api/v1
@@ -21,7 +37,7 @@ Browser/PWA → React Web (Vite build, Caddy serving) → NestJS /api/v1
 
 ## Slice 4 Web guidance and access reload
 
-The [simple commercial candidate](AI-PROJECT-CONTEXT.md#simple-commercial-candidate) retains this Web product behavior with ordinary PostgreSQL v1-v16 startup. The following Slice 4 evidence refers to its original source checkpoint; no CLEAN initializer, provenance, managed profile or bootstrap command is included here.
+The historical [simple commercial candidate](AI-PROJECT-CONTEXT.md#simple-commercial-candidate) retained this Web behavior with v1-v16 startup. Current Commercial uses v1-v18 startup with LEGACY provenance; no managed profile/CLEAN bootstrap activation. The following Slice 4 evidence refers to its original source checkpoint.
 
 [Slice 4](SLICE-4-CLEAN-START-UX.md) is locally implemented/tested on its isolated branch, not deployed or accepted on Development/Test. Existing Web routes host contextual guidance: Home reads the Executive-only Administration Location catalog; Organization and Users use their persisted catalogs; Create Request distinguishes confirmed empty authorized options from unavailable reads. No schema-provenance flag, wizard, persisted progress or global account scan is introduced.
 
@@ -57,7 +73,7 @@ Application authorization uses current user/access state and canonical entity fi
 
 ## Migration and packaging
 
-Real schema SQL and invariant verification are in DatabaseService, not a Supabase CLI migration directory. `onModuleInit()` applies v1–v16 using the migration ledger and versioned PostgreSQL advisory-lock/transaction paths. Do not edit ledger rows or run a separate invented migration command. Startup may perform schema work; do not point a newer API at an old live DB merely to inspect it.
+Real schema SQL and invariant verification are in DatabaseService, not a Supabase CLI migration directory. `onModuleInit()` applies v1–v18 using the migration ledger and versioned PostgreSQL advisory-lock/transaction paths. Historical migration source is unchanged; accepted upgrade path is v16 → v17 → v18. Do not edit ledger rows or run a separate invented migration command. Startup may perform schema work; do not point a newer API at an old live DB merely to inspect it.
 
 Docker API builds on Node Alpine with HEIC-capable libvips/Sharp and starts `apps/api/dist/main.js`; Web builds Vite then serves via Caddy. [Dockerfile.api](../Dockerfile.api), [Dockerfile.web](../Dockerfile.web), [Caddyfile](../Caddyfile), [.dockerignore](../.dockerignore). API image copies the build workspace; documentation/scripts may be packaged by `COPY . .`, but no startup script invokes the restore helper. It runs only with its explicit CLI argument. Dumps/local credentials are excluded; exclusion is defense in depth, not permission to store secrets in the repo.
 

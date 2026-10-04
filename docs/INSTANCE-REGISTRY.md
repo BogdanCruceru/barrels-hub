@@ -12,18 +12,26 @@ The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SH
 |---|---|---|---|---|
 | Instance | Development/Test | Existing client | Report & Track Commercial, current hosted recovery evidence | Template only; no customer/resource asserted |
 | Purpose | Functional validation and stabilization | Existing client's operational work | Configure and present the product with prospective customers | Independent customer operations |
-| Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track` implemented locally; hosted selection/provisioning UNVERIFIED | `report-track` intended unless separately approved; UNVERIFIED |
+| Brand profile | `barrel-hub` baseline intent; deployed presentation UNVERIFIED | `barrel-hub` intent; preserve legacy; deployed presentation UNVERIFIED | `report-track`; manually accepted 2026-10-04 | `report-track` intended unless separately approved; UNVERIFIED |
 | Environment classification | DEVELOPMENT/TEST | EXISTING CLIENT PRODUCTION | REPORT & TRACK COMMERCIAL; detailed provider identity UNVERIFIED | CUSTOMER PRODUCTION, planned |
-| Git SHA — deployed Web / API | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | `f8095d5ad816008c62d2e51b3de2b483452a12df` / `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627` | UNVERIFIED / UNVERIFIED |
-| Schema version — live database | v16; exactly one v16 ledger row | UNVERIFIED | v16; recorded in the 2026-09-17 recovery evidence | UNVERIFIED |
-| Deployment verification date | 2026-09-09, checks completed at 14:37 UTC | UNVERIFIED | Source/recovery evidence dated 2026-09-17; provider metadata not independently reverified | UNVERIFIED |
+| Git SHA — deployed Web / API | `f9d77c13d20234c61d93fb89b4f45bc32ab4c924` / `e84673bbacf6998c1be4251917e6925ff59a46ac` | UNVERIFIED / UNVERIFIED | `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2` / `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2` | UNVERIFIED / UNVERIFIED |
+| Schema version — live database | v16; exactly one v16 ledger row | UNVERIFIED | v18; manual post-migration 43/43 PASS | UNVERIFIED |
+| Deployment verification date | 2026-09-09, checks completed at 14:37 UTC | UNVERIFIED | 2026-10-04 acceptance evidence; no fresh live access during docs close-out | UNVERIFIED |
 | Database isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate database required | UNVERIFIED; separate database required |
 | Storage isolation status | UNVERIFIED | UNVERIFIED | UNVERIFIED; separate Object Storage required | UNVERIFIED; separate Object Storage required |
-| Notes | Slice 1 Development/Test PASS; see dated evidence below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | Verified application/recovery source baseline `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`; checkpoint `report-track-commercial-20260917-104436` is restore-tested. Separate database, Storage, secrets and domain boundaries remain required; provider details stay UNVERIFIED where not recorded. | Create a distinct evidence-backed record per future customer |
+| Notes | Slice 1 Development/Test PASS; see dated evidence below. Provider name `production` is not Client Production; see environment guide | Protected target; dedicated update workflow and fresh verification required | v18 + Slice C manually accepted; pre-upgrade checkpoint `commercial-20260922-101405` is v16/restore-tested, explicit NO-STORAGE. Attachments/S3/demo users disabled. Instance isolation remains required. | Create a distinct evidence-backed record per future customer |
 
 Historically documented public/provider identities are in [ENVIRONMENTS.md](ENVIRONMENTS.md). Only the Development/Test targets identified in the dated verification below were revalidated here. Future instances have no invented service IDs, endpoints or credentials.
 
-## Report & Track Commercial — current recovery and deployment evidence
+## Report & Track Commercial — accepted v18 deployment
+
+Production branch `commercial/simple-supabase`, API/Web application SHA `4fe2a92e05db0b00d6f772ff6fcd2adc41ae39f2`. API deployment `5244ab84-6f7c-4f06-9a70-31794d048d66` and Web deployment `4b01df3d-fcb1-49d7-89e5-7b02b785f487`: SUCCESS. Health/root/current JS HTTP 200, persistent PostgreSQL, normal v16 → v17 → v18 PASS. Product Owner manual application acceptance PASS; manual Supabase post-migration **43/43 PASS**. Report & Track branding, renewable auth/public API routing preserved; attachments/S3/demo users disabled. Detailed evidence and snapshot counts: [Commercial release record](COMMERCIAL-V18-RELEASE-PREPARATION.md).
+
+Approved pre-upgrade recovery checkpoint `C:\Backups\BarrelHub\Report-Track-Commercial\commercial-20260922-101405`: schema v16, isolated restore and 7/7 checksums PASS, encrypted archive/local–Drive hash match preserved, explicit NO-STORAGE. Session-only refresh-token variance 18 versus 21 accepted; no business-data drift identified. Recovery requires separate authorization and may lose newer writes. This registry update uses supplied evidence without live inspection.
+
+## Report & Track Commercial — historical 2026-09-17 evidence
+
+The following deployed/preferred values describe 2026-09-17 only, superseded by the accepted v18 release and retained 2026-09-22 pre-upgrade checkpoint above.
 
 The Commercial branch is `commercial/simple-supabase`. Its verified application/recovery source baseline for this checkpoint is `c098b3f10d7c5d95ce6ac2c6b4d50d8d9750295f`; deployed Web is `f8095d5ad816008c62d2e51b3de2b483452a12df` and deployed API is `c2fbfdce8aa4caf95af0c0ec07dfcab098f9b627`. Schema is v16. Later docs-only commits may advance branch HEAD without changing this baseline or either deployed service SHA. The current preferred checkpoint is `C:\Backups\BarrelHub\Report-Track-Commercial\report-track-commercial-20260917-104436`, **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**: source archive, Git bundle, PostgreSQL dump, isolated restore, application-aware verification, zero unexplained aggregate differences, checksum/sidecar and ACL/security evidence all passed. Storage was empty, so no binary Object Storage backup was required.
 

@@ -2,6 +2,10 @@
 
 **2026-09-11: implemented and locally validated; pending review, not run against a hosted instance.** This command provisions one account on an already initialized ordinary PostgreSQL v16 installation. It does not initialize or migrate a database, start the API/workers, expose an HTTP route, or change Locations. See the [commercial baseline](REPORT-TRACK-COMMERCIAL-CLEAN.md) and [instance isolation rules](INSTANCE-AND-BRANDING-ARCHITECTURE.md).
 
+## v18 release boundary — 2026-10-04
+
+Commercial is now accepted at schema v18; this existing operator command remains deliberately **v16-only**. It refuses a v18 ledger with `schema_v16_required` and no user/audit/ledger writes (retained Commercial regression PASS). It is not a provisioning/repair procedure for the accepted v18 instance. The historical installation steps below require a reviewed v16 source and separate target authorization; do not bypass the gate or downgrade a schema. [Accepted release evidence](COMMERCIAL-V18-RELEASE-PREPARATION.md).
+
 ## Preconditions
 
 - Obtain target-specific authorization and independently verify the intended isolated installation and reviewed application source. Keep the API/workers stopped while provisioning. Do not target an existing customer installation.
