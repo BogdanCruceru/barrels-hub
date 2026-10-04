@@ -5,6 +5,7 @@ import type {
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
+  TaskFollowUpResultDto,
   WorkRequestDto,
   WorkRequestKind,
   WorkRequestStatus,
@@ -25,15 +26,15 @@ import {
   markManagerNotificationRead,
   markRequestDecisionRead,
   takeRequestForReview,
-  verifyTaskResolution,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
 import { canUploadReportForRequest } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
-import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { watchTaskAccess } from "./task-access-refresh";
 import { watchRequestAccess } from "./request-access-refresh";
+import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
+import { ResolvedTaskReview } from "./ResolvedTaskReview";
 import { LinkedApprovalInboxActions } from "./TaskApprovalsPanel";
 
 import {
@@ -147,98 +148,14 @@ interface ResolutionVerificationProps {
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
   principal: AuthPrincipal;
   token: string;
+  onFollowUpCreated?(result: TaskFollowUpResultDto): void;
 }
 
-export interface ResolutionVerificationPolicy {
-  canConfirmClose: boolean;
-  canReopen: boolean;
-  selfVerificationBlocked: boolean;
-}
+export { resolutionVerificationPolicy } from "./ResolvedTaskReview";
+export type { ResolutionVerificationPolicy } from "./ResolvedTaskReview";
 
-export function resolutionVerificationPolicy(
-  notification: ManagerNotificationDto,
-  principal: AuthPrincipal,
-): ResolutionVerificationPolicy {
-  const selfVerification = notification.assigneeId === principal.userId;
-  const executiveSelfClose =
-    selfVerification &&
-    principal.roles.includes("EXECUTIVE_MANAGER") &&
-    notification.taskStatus === "RESOLVED";
-  return {
-    canConfirmClose: !selfVerification || executiveSelfClose,
-    canReopen: !selfVerification,
-    selfVerificationBlocked: selfVerification && !executiveSelfClose,
-  };
-}
-
-export function ResolutionVerification({
-  notification,
-  onDecision,
-  principal,
-  token,
-}: ResolutionVerificationProps): React.JSX.Element {
-  const [reason, setReason] = useState("");
-  const [error, setError] = useState("");
-  const [pending, setPending] = useState(false);
-  const policy = resolutionVerificationPolicy(notification, principal);
-
-  async function decide(action: "CONFIRM_CLOSE" | "REOPEN"): Promise<void> {
-    setError("");
-    setPending(true);
-    try {
-      const updated = await verifyTaskResolution(token, notification.taskId, {
-        action,
-        reason: reason || undefined,
-      });
-      if (updated.managerDecision) onDecision(updated.id, updated.managerDecision);
-      window.dispatchEvent(new Event("barrels:notifications-changed"));
-      window.dispatchEvent(new Event("barrels:tasks-changed"));
-    } catch (caught) {
-      setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <div className="verification-panel">
-      {policy.canConfirmClose ? (
-        <button
-          className="primary compact"
-          disabled={pending}
-          onClick={() => void decide("CONFIRM_CLOSE")}
-          type="button"
-        >
-          Confirmă și închide
-        </button>
-      ) : null}
-      {policy.canReopen ? (
-        <>
-          <label>
-            Motivul redeschiderii
-            <textarea
-              onChange={(event) => setReason(event.target.value)}
-              placeholder="Explică ce nu a fost rezolvat"
-              rows={2}
-              value={reason}
-            />
-          </label>
-          <button
-            className="danger compact"
-            disabled={pending || !reason.trim()}
-            onClick={() => void decide("REOPEN")}
-            type="button"
-          >
-            Respinge și redeschide
-          </button>
-        </>
-      ) : null}
-      {policy.selfVerificationBlocked ? (
-        <p className="muted">Responsabilul nu își poate verifica propria rezolvare.</p>
-      ) : null}
-      {error ? <p className="error">{error}</p> : null}
-    </div>
-  );
+export function ResolutionVerification(props: ResolutionVerificationProps): React.JSX.Element {
+  return <ResolvedTaskReview {...props} locationId={props.notification.locationId} />;
 }
 
 function ManagerNotificationItem({
@@ -246,6 +163,7 @@ function ManagerNotificationItem({
   notification,
   onDecision,
   onOpen,
+  onFollowUpCreated,
   principal,
   token,
 }: {
@@ -255,6 +173,7 @@ function ManagerNotificationItem({
   onOpen(notification: ManagerNotificationDto): void;
   principal: AuthPrincipal;
   token: string;
+  onFollowUpCreated(result: TaskFollowUpResultDto): void;
 }): React.JSX.Element {
   const blockageNotification = [
     "TASK_BLOCKED",
@@ -372,6 +291,7 @@ function ManagerNotificationItem({
             onDecision={onDecision}
             principal={principal}
             token={token}
+            onFollowUpCreated={onFollowUpCreated}
           />
         ) : null}
         {notification.taskManagerDecision ? (
@@ -657,6 +577,8 @@ function AssignmentActions({
   }
 
   const deadlineIsValid = Boolean(toDueAtIso(dueDate, dueHour, dueMinute));
+  const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !deadlineIsValid);
+  const deadlineErrorId = `request-assignment-deadline-error-${item.id}`;
   return (
     <div className="assignment-panel">
       <label>
@@ -781,8 +703,9 @@ function AssignmentActions({
         </small>
       ) : null}
       <label>
-        Data termenului
+        Termen
         <TaskDeadlinePicker
+          aria-describedby={dueDateInvalid ? deadlineErrorId : undefined}
           disabled={pending}
           onClear={() => {
             setDueDate("");
@@ -794,8 +717,14 @@ function AssignmentActions({
             setDueHour(hour);
             setDueMinute(minute);
           }}
+          status={dueDateInvalid ? "error" : undefined}
           value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
         />
+        {dueDateInvalid ? (
+          <small className="error" id={deadlineErrorId} role="alert">
+            Termenul trebuie să fie în viitor.
+          </small>
+        ) : null}
       </label>
 
       <button
@@ -1249,6 +1178,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                 notification={feedItem.item}
                 onDecision={recordDecision}
                 onOpen={(notification) => void openManagerTask(notification)}
+                onFollowUpCreated={result => navigate(`/tasks?taskId=${encodeURIComponent(result.task.id)}&followUpCreated=${encodeURIComponent(result.task.code)}`)}
                 principal={auth.principal}
                 token={auth.token}
               />

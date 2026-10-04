@@ -1,0 +1,4575 @@
+{
+  "id": "report-track-clean-v16-v1",
+  "coverage": 16,
+  "sourceCommit": "789fabf59f9effbd819123a09e398779e5d4e51f",
+  "sql": "CREATE TABLE public.attachments (\n    id uuid NOT NULL,\n    work_request_id uuid,\n    task_id uuid,\n    uploaded_by_user_id uuid NOT NULL,\n    idempotency_key text NOT NULL,\n    staging_object_key text NOT NULL,\n    object_key text,\n    declared_mime_type text NOT NULL,\n    declared_size_bytes bigint NOT NULL,\n    detected_mime_type text,\n    normalized_mime_type text,\n    size_bytes bigint,\n    normalized_size_bytes bigint,\n    width integer,\n    height integer,\n    sha256 text,\n    attachment_role text NOT NULL,\n    caption text,\n    status text NOT NULL,\n    failure_code text,\n    processing_attempt_count integer DEFAULT 0 NOT NULL,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    updated_at timestamp with time zone DEFAULT now() NOT NULL,\n    uploaded_at timestamp with time zone,\n    processing_started_at timestamp with time zone,\n    available_at timestamp with time zone,\n    rejected_at timestamp with time zone,\n    cancelled_at timestamp with time zone,\n    attachment_purpose text,\n    blockage_started_at timestamp with time zone,\n    CONSTRAINT attachments_available_check CHECK (((status <> 'AVAILABLE'::text) OR ((object_key IS NOT NULL) AND (detected_mime_type IS NOT NULL) AND (normalized_mime_type IS NOT NULL) AND (normalized_size_bytes IS NOT NULL) AND (width IS NOT NULL) AND (height IS NOT NULL) AND (sha256 IS NOT NULL) AND (available_at IS NOT NULL)))),\n    CONSTRAINT attachments_blockage_evidence_check CHECK (\nCASE\n    WHEN (attachment_purpose IS NULL) THEN (blockage_started_at IS NULL)\n    WHEN (attachment_purpose = 'BLOCKAGE_EVIDENCE'::text) THEN ((attachment_role = 'PROGRESS'::text) AND (task_id IS NOT NULL) AND (work_request_id IS NULL) AND (blockage_started_at IS NOT NULL))\n    ELSE false\nEND),\n    CONSTRAINT attachments_declared_size_check CHECK (((declared_size_bytes > 0) AND (declared_size_bytes <= 10485760))),\n    CONSTRAINT attachments_exactly_one_target_check CHECK ((((work_request_id IS NOT NULL) AND (task_id IS NULL)) OR ((work_request_id IS NULL) AND (task_id IS NOT NULL)))),\n    CONSTRAINT attachments_height_check CHECK (((height IS NULL) OR (height > 0))),\n    CONSTRAINT attachments_normalized_size_check CHECK (((normalized_size_bytes IS NULL) OR (normalized_size_bytes > 0))),\n    CONSTRAINT attachments_pixel_count_check CHECK (((width IS NULL) OR (height IS NULL) OR (((width)::bigint * (height)::bigint) <= 20000000))),\n    CONSTRAINT attachments_processing_attempt_count_check CHECK ((processing_attempt_count >= 0)),\n    CONSTRAINT attachments_role_check CHECK ((attachment_role = ANY (ARRAY['REPORT'::text, 'PROGRESS'::text, 'RESOLUTION'::text]))),\n    CONSTRAINT attachments_size_check CHECK (((size_bytes IS NULL) OR ((size_bytes > 0) AND (size_bytes <= 10485760)))),\n    CONSTRAINT attachments_status_check CHECK ((status = ANY (ARRAY['INITIATED'::text, 'UPLOADED'::text, 'PROCESSING'::text, 'AVAILABLE'::text, 'REJECTED'::text, 'FAILED'::text, 'CANCELLED'::text]))),\n    CONSTRAINT attachments_width_check CHECK (((width IS NULL) OR (width > 0)))\n);\n\nCREATE TABLE public.audit_events (\n    id uuid NOT NULL,\n    actor_id uuid NOT NULL,\n    action text NOT NULL,\n    resource_id uuid NOT NULL,\n    resource_type text NOT NULL,\n    occurred_at timestamp with time zone NOT NULL,\n    metadata jsonb\n);\n\nCREATE TABLE public.auth_refresh_tokens (\n    id uuid NOT NULL,\n    family_id uuid NOT NULL,\n    token_hash bytea NOT NULL,\n    token_hash_key_version smallint NOT NULL,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    expires_at timestamp with time zone NOT NULL,\n    rotated_at timestamp with time zone,\n    grace_expires_at timestamp with time zone,\n    replaced_by uuid,\n    generation integer NOT NULL,\n    reuse_detected_at timestamp with time zone,\n    CONSTRAINT auth_refresh_tokens_expiry_check CHECK ((expires_at > created_at)),\n    CONSTRAINT auth_refresh_tokens_generation_positive_check CHECK ((generation > 0)),\n    CONSTRAINT auth_refresh_tokens_grace_order_check CHECK (((rotated_at IS NULL) OR (grace_expires_at >= rotated_at))),\n    CONSTRAINT auth_refresh_tokens_hash_key_version_positive_check CHECK ((token_hash_key_version > 0)),\n    CONSTRAINT auth_refresh_tokens_hash_length_check CHECK ((octet_length(token_hash) = 32)),\n    CONSTRAINT auth_refresh_tokens_no_self_replacement_check CHECK (((replaced_by IS NULL) OR (replaced_by <> id))),\n    CONSTRAINT auth_refresh_tokens_reuse_order_check CHECK (((reuse_detected_at IS NULL) OR (reuse_detected_at >= rotated_at))),\n    CONSTRAINT auth_refresh_tokens_reuse_requires_rotation_check CHECK (((reuse_detected_at IS NULL) OR (rotated_at IS NOT NULL))),\n    CONSTRAINT auth_refresh_tokens_rotation_fields_check CHECK ((((rotated_at IS NULL) AND (grace_expires_at IS NULL) AND (replaced_by IS NULL)) OR ((rotated_at IS NOT NULL) AND (grace_expires_at IS NOT NULL) AND (replaced_by IS NOT NULL))))\n);\n\nCREATE TABLE public.auth_session_families (\n    id uuid NOT NULL,\n    user_id uuid NOT NULL,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    last_used_at timestamp with time zone DEFAULT now() NOT NULL,\n    idle_expires_at timestamp with time zone NOT NULL,\n    absolute_expires_at timestamp with time zone NOT NULL,\n    revoked_at timestamp with time zone,\n    revocation_reason text,\n    version integer DEFAULT 1 NOT NULL,\n    CONSTRAINT auth_session_families_absolute_expiry_check CHECK ((absolute_expires_at > created_at)),\n    CONSTRAINT auth_session_families_idle_after_created_check CHECK ((idle_expires_at > created_at)),\n    CONSTRAINT auth_session_families_idle_within_absolute_check CHECK ((idle_expires_at <= absolute_expires_at)),\n    CONSTRAINT auth_session_families_last_used_check CHECK ((last_used_at >= created_at)),\n    CONSTRAINT auth_session_families_revocation_pair_check CHECK ((((revoked_at IS NULL) AND (revocation_reason IS NULL)) OR ((revoked_at IS NOT NULL) AND (revocation_reason IS NOT NULL)))),\n    CONSTRAINT auth_session_families_version_positive_check CHECK ((version > 0))\n);\n\nCREATE TABLE public.divisions (\n    id uuid NOT NULL,\n    code text NOT NULL,\n    name text NOT NULL,\n    active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    updated_at timestamp with time zone DEFAULT now() NOT NULL,\n    CONSTRAINT divisions_code_canonical_check CHECK ((code ~ '^[A-Z][A-Z0-9_]{0,63}$'::text)),\n    CONSTRAINT divisions_name_check CHECK (((name = btrim(name)) AND (char_length(name) >= 1) AND (char_length(name) <= 160))),\n    CONSTRAINT divisions_updated_at_check CHECK ((updated_at >= created_at))\n);\n\nCREATE TABLE public.location_divisions (\n    id uuid NOT NULL,\n    location_id uuid NOT NULL,\n    division_id uuid NOT NULL,\n    active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    updated_at timestamp with time zone DEFAULT now() NOT NULL,\n    CONSTRAINT location_divisions_updated_at_check CHECK ((updated_at >= created_at))\n);\n\nCREATE TABLE public.locations (\n    id uuid NOT NULL,\n    code text NOT NULL,\n    name text NOT NULL,\n    active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    updated_at timestamp with time zone DEFAULT now() NOT NULL,\n    CONSTRAINT locations_code_canonical_check CHECK ((code ~ '^[A-Z][A-Z0-9_]{0,63}$'::text)),\n    CONSTRAINT locations_name_check CHECK (((name = btrim(name)) AND (char_length(name) >= 1) AND (char_length(name) <= 160))),\n    CONSTRAINT locations_updated_at_check CHECK ((updated_at >= created_at))\n);\n\nCREATE TABLE public.manager_notifications (\n    id uuid NOT NULL,\n    task_id uuid NOT NULL,\n    location_id uuid NOT NULL,\n    notification_type text NOT NULL,\n    payload jsonb NOT NULL,\n    created_at timestamp with time zone NOT NULL\n);\n\nCREATE TABLE public.outbox_events (\n    id uuid NOT NULL,\n    aggregate_id uuid NOT NULL,\n    event_type text NOT NULL,\n    occurred_at timestamp with time zone NOT NULL,\n    payload jsonb NOT NULL,\n    published_at timestamp with time zone,\n    deduplication_key text\n);\n\nCREATE TABLE public.push_deliveries (\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    outbox_event_id uuid NOT NULL,\n    subscription_id uuid NOT NULL,\n    status text DEFAULT 'PENDING'::text NOT NULL,\n    attempt_count integer DEFAULT 0 NOT NULL,\n    available_at timestamp with time zone DEFAULT now() NOT NULL,\n    lease_owner text,\n    lease_expires_at timestamp with time zone,\n    last_attempt_at timestamp with time zone,\n    sent_at timestamp with time zone,\n    cancelled_at timestamp with time zone,\n    last_status_code integer,\n    last_error_code text,\n    cancellation_reason_code text,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    updated_at timestamp with time zone DEFAULT now() NOT NULL,\n    CONSTRAINT push_deliveries_attempt_count_nonnegative CHECK ((attempt_count >= 0)),\n    CONSTRAINT push_deliveries_status_valid CHECK ((status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text, 'SENT'::text, 'CANCELLED'::text, 'PERMANENT_FAILURE'::text])))\n);\n\nCREATE TABLE public.push_subscriptions (\n    endpoint text NOT NULL,\n    user_id uuid NOT NULL,\n    payload jsonb NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    id uuid DEFAULT gen_random_uuid() NOT NULL,\n    active boolean DEFAULT true NOT NULL,\n    expiration_time timestamp with time zone,\n    failure_count integer DEFAULT 0 NOT NULL,\n    last_success_at timestamp with time zone,\n    last_failure_at timestamp with time zone,\n    last_status_code integer,\n    last_error_code text,\n    disabled_at timestamp with time zone,\n    disabled_reason text,\n    CONSTRAINT push_subscriptions_failure_count_nonnegative CHECK ((failure_count >= 0))\n);\n\nCREATE TABLE public.schema_migrations (\n    version integer NOT NULL,\n    applied_at timestamp with time zone DEFAULT now() NOT NULL\n);\n\nCREATE SEQUENCE public.task_code_seq\n    START WITH 1\n    INCREMENT BY 1\n    NO MINVALUE\n    NO MAXVALUE\n    CACHE 1;\n\nCREATE TABLE public.tasks (\n    id uuid NOT NULL,\n    source_request_id uuid NOT NULL,\n    assignee_id uuid NOT NULL,\n    location_id uuid NOT NULL,\n    payload jsonb NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    due_at timestamp with time zone,\n    blocked_review_at timestamp with time zone,\n    responsible_division_id uuid,\n    fulfillment_approval_id uuid,\n    CONSTRAINT tasks_v16_fulfillment_identity_check CHECK (((fulfillment_approval_id IS NULL) OR (fulfillment_approval_id = source_request_id)))\n);\n\nCREATE TABLE public.user_location_divisions (\n    id uuid NOT NULL,\n    user_id uuid NOT NULL,\n    location_id uuid NOT NULL,\n    division_id uuid NOT NULL,\n    active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    updated_at timestamp with time zone DEFAULT now() NOT NULL,\n    CONSTRAINT user_location_divisions_updated_at_check CHECK ((updated_at >= created_at))\n);\n\nCREATE TABLE public.user_management_scopes (\n    id uuid NOT NULL,\n    user_id uuid NOT NULL,\n    location_id uuid NOT NULL,\n    division_id uuid,\n    active boolean DEFAULT true NOT NULL,\n    created_at timestamp with time zone DEFAULT now() NOT NULL,\n    updated_at timestamp with time zone DEFAULT now() NOT NULL,\n    CONSTRAINT user_management_scopes_updated_at_check CHECK ((updated_at >= created_at))\n);\n\nCREATE TABLE public.users (\n    id uuid NOT NULL,\n    display_name text NOT NULL,\n    email text,\n    employee_code text,\n    secret_hash text NOT NULL,\n    active boolean DEFAULT true NOT NULL,\n    roles jsonb NOT NULL,\n    location_ids jsonb NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    failed_login_attempts integer DEFAULT 0 NOT NULL,\n    locked_until timestamp with time zone,\n    CONSTRAINT users_login_identifier_required CHECK (((email IS NOT NULL) OR (employee_code IS NOT NULL)))\n);\n\nCREATE SEQUENCE public.work_request_code_seq\n    START WITH 1\n    INCREMENT BY 1\n    NO MINVALUE\n    NO MAXVALUE\n    CACHE 1;\n\nCREATE TABLE public.work_requests (\n    id uuid NOT NULL,\n    reporter_id uuid NOT NULL,\n    idempotency_key text NOT NULL,\n    payload jsonb NOT NULL,\n    created_at timestamp with time zone NOT NULL,\n    updated_at timestamp with time zone NOT NULL,\n    source_task_id uuid,\n    approval_location_id uuid,\n    approval_authority_type text,\n    approval_division_id uuid,\n    fulfillment_division_id uuid,\n    blocks_completion boolean DEFAULT false NOT NULL,\n    approval_decided_by_id uuid,\n    approval_decided_at timestamp with time zone,\n    approval_decision_reason text,\n    supersedes_approval_id uuid,\n    CONSTRAINT work_requests_v16_authority_check CHECK ((((approval_authority_type IS NULL) AND (approval_division_id IS NULL)) OR ((approval_authority_type IS NOT NULL) AND (((approval_authority_type = 'EXECUTIVE'::text) AND (approval_division_id IS NULL)) OR ((approval_authority_type = 'DIVISION'::text) AND (approval_division_id IS NOT NULL)))))),\n    CONSTRAINT work_requests_v16_blocking_check CHECK (((NOT blocks_completion) OR (source_task_id IS NOT NULL))),\n    CONSTRAINT work_requests_v16_decision_check CHECK (((approval_decided_by_id IS NULL) = (approval_decided_at IS NULL))),\n    CONSTRAINT work_requests_v16_link_location_check CHECK (((source_task_id IS NULL) OR (approval_location_id IS NOT NULL))),\n    CONSTRAINT work_requests_v16_supersedes_check CHECK (((supersedes_approval_id IS NULL) OR (supersedes_approval_id <> id)))\n);\n\nALTER TABLE ONLY public.attachments\n    ADD CONSTRAINT attachments_object_key_key UNIQUE (object_key);\n\nALTER TABLE ONLY public.attachments\n    ADD CONSTRAINT attachments_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.attachments\n    ADD CONSTRAINT attachments_staging_object_key_key UNIQUE (staging_object_key);\n\nALTER TABLE ONLY public.attachments\n    ADD CONSTRAINT attachments_uploader_idempotency_unique UNIQUE (uploaded_by_user_id, idempotency_key);\n\nALTER TABLE ONLY public.audit_events\n    ADD CONSTRAINT audit_events_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.auth_refresh_tokens\n    ADD CONSTRAINT auth_refresh_tokens_id_family_unique UNIQUE (id, family_id);\n\nALTER TABLE ONLY public.auth_refresh_tokens\n    ADD CONSTRAINT auth_refresh_tokens_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.auth_session_families\n    ADD CONSTRAINT auth_session_families_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.divisions\n    ADD CONSTRAINT divisions_code_unique UNIQUE (code);\n\nALTER TABLE ONLY public.divisions\n    ADD CONSTRAINT divisions_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.location_divisions\n    ADD CONSTRAINT location_divisions_location_division_unique UNIQUE (location_id, division_id);\n\nALTER TABLE ONLY public.location_divisions\n    ADD CONSTRAINT location_divisions_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.locations\n    ADD CONSTRAINT locations_code_unique UNIQUE (code);\n\nALTER TABLE ONLY public.locations\n    ADD CONSTRAINT locations_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.manager_notifications\n    ADD CONSTRAINT manager_notifications_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.outbox_events\n    ADD CONSTRAINT outbox_events_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.push_deliveries\n    ADD CONSTRAINT push_deliveries_event_subscription_unique UNIQUE (outbox_event_id, subscription_id);\n\nALTER TABLE ONLY public.push_deliveries\n    ADD CONSTRAINT push_deliveries_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.push_subscriptions\n    ADD CONSTRAINT push_subscriptions_pkey PRIMARY KEY (endpoint);\n\nALTER TABLE ONLY public.schema_migrations\n    ADD CONSTRAINT schema_migrations_pkey PRIMARY KEY (version);\n\nALTER TABLE ONLY public.tasks\n    ADD CONSTRAINT tasks_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.tasks\n    ADD CONSTRAINT tasks_v16_id_location_unique UNIQUE (id, location_id);\n\nALTER TABLE ONLY public.user_location_divisions\n    ADD CONSTRAINT user_location_divisions_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.user_location_divisions\n    ADD CONSTRAINT user_location_divisions_user_location_division_unique UNIQUE (user_id, location_id, division_id);\n\nALTER TABLE ONLY public.user_management_scopes\n    ADD CONSTRAINT user_management_scopes_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.users\n    ADD CONSTRAINT users_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_pkey PRIMARY KEY (id);\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_reporter_idempotency_unique UNIQUE (reporter_id, idempotency_key);\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_id_location_unique UNIQUE (id, approval_location_id);\n\nCREATE INDEX attachments_status_updated_idx ON public.attachments USING btree (status, updated_at);\n\nCREATE INDEX attachments_task_created_idx ON public.attachments USING btree (task_id, created_at);\n\nCREATE INDEX attachments_work_request_created_idx ON public.attachments USING btree (work_request_id, created_at);\n\nCREATE INDEX audit_events_resource_idx ON public.audit_events USING btree (resource_type, resource_id, occurred_at);\n\nCREATE UNIQUE INDEX auth_refresh_tokens_active_family_unique ON public.auth_refresh_tokens USING btree (family_id) WHERE (rotated_at IS NULL);\n\nCREATE UNIQUE INDEX auth_refresh_tokens_family_generation_unique ON public.auth_refresh_tokens USING btree (family_id, generation);\n\nCREATE UNIQUE INDEX auth_refresh_tokens_replaced_by_unique ON public.auth_refresh_tokens USING btree (replaced_by) WHERE (replaced_by IS NOT NULL);\n\nCREATE UNIQUE INDEX auth_refresh_tokens_token_hash_unique ON public.auth_refresh_tokens USING btree (token_hash);\n\nCREATE INDEX auth_session_families_active_user_created_idx ON public.auth_session_families USING btree (user_id, created_at DESC) WHERE (revoked_at IS NULL);\n\nCREATE INDEX location_divisions_division_location_idx ON public.location_divisions USING btree (division_id, location_id);\n\nCREATE INDEX manager_notifications_location_created_idx ON public.manager_notifications USING btree (location_id, created_at DESC);\n\nCREATE UNIQUE INDEX outbox_events_deduplication_key_unique ON public.outbox_events USING btree (deduplication_key) WHERE (deduplication_key IS NOT NULL);\n\nCREATE INDEX outbox_events_unpublished_idx ON public.outbox_events USING btree (occurred_at) WHERE (published_at IS NULL);\n\nCREATE INDEX push_deliveries_pending_idx ON public.push_deliveries USING btree (status, available_at, lease_expires_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text]));\n\nCREATE INDEX push_subscriptions_active_user_idx ON public.push_subscriptions USING btree (user_id) WHERE (active = true);\n\nCREATE UNIQUE INDEX push_subscriptions_id_unique ON public.push_subscriptions USING btree (id);\n\nCREATE INDEX push_subscriptions_user_idx ON public.push_subscriptions USING btree (user_id);\n\nCREATE INDEX tasks_assignee_idx ON public.tasks USING btree (assignee_id);\n\nCREATE INDEX tasks_blocked_review_due_idx ON public.tasks USING btree (blocked_review_at, id) WHERE ((blocked_review_at IS NOT NULL) AND ((payload ->> 'status'::text) = 'BLOCKED'::text));\n\nCREATE INDEX tasks_due_at_active_idx ON public.tasks USING btree (due_at) WHERE ((due_at IS NOT NULL) AND ((payload ->> 'status'::text) = ANY (ARRAY['ASSIGNED'::text, 'ACKNOWLEDGED'::text, 'IN_PROGRESS'::text])));\n\nCREATE INDEX tasks_location_idx ON public.tasks USING btree (location_id);\n\nCREATE INDEX tasks_status_idx ON public.tasks USING btree (((payload ->> 'status'::text)));\n\nCREATE UNIQUE INDEX tasks_v16_fulfillment_unique ON public.tasks USING btree (fulfillment_approval_id) WHERE (fulfillment_approval_id IS NOT NULL);\n\nCREATE INDEX user_location_divisions_active_location_division_user_idx ON public.user_location_divisions USING btree (location_id, division_id, user_id) WHERE active;\n\nCREATE UNIQUE INDEX user_management_scopes_location_wide_unique ON public.user_management_scopes USING btree (user_id, location_id) WHERE (division_id IS NULL);\n\nCREATE UNIQUE INDEX user_management_scopes_specific_unique ON public.user_management_scopes USING btree (user_id, location_id, division_id) WHERE (division_id IS NOT NULL);\n\nCREATE INDEX users_active_idx ON public.users USING btree (active);\n\nCREATE UNIQUE INDEX users_email_unique ON public.users USING btree (lower(email)) WHERE (email IS NOT NULL);\n\nCREATE UNIQUE INDEX users_employee_code_unique ON public.users USING btree (lower(employee_code)) WHERE (employee_code IS NOT NULL);\n\nCREATE INDEX work_requests_location_idx ON public.work_requests USING btree (((payload ->> 'locationId'::text)));\n\nCREATE INDEX work_requests_status_idx ON public.work_requests USING btree (((payload ->> 'status'::text)));\n\nCREATE INDEX work_requests_v16_blocking_idx ON public.work_requests USING btree (source_task_id) WHERE (blocks_completion AND (source_task_id IS NOT NULL));\n\nCREATE INDEX work_requests_v16_source_task_idx ON public.work_requests USING btree (source_task_id) WHERE (source_task_id IS NOT NULL);\n\nCREATE UNIQUE INDEX work_requests_v16_supersedes_unique ON public.work_requests USING btree (supersedes_approval_id) WHERE (supersedes_approval_id IS NOT NULL);\n\nALTER TABLE ONLY public.attachments\n    ADD CONSTRAINT attachments_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.tasks(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.attachments\n    ADD CONSTRAINT attachments_uploaded_by_user_id_fkey FOREIGN KEY (uploaded_by_user_id) REFERENCES public.users(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.attachments\n    ADD CONSTRAINT attachments_work_request_id_fkey FOREIGN KEY (work_request_id) REFERENCES public.work_requests(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.auth_refresh_tokens\n    ADD CONSTRAINT auth_refresh_tokens_family_id_fkey FOREIGN KEY (family_id) REFERENCES public.auth_session_families(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.auth_refresh_tokens\n    ADD CONSTRAINT auth_refresh_tokens_replacement_same_family_fkey FOREIGN KEY (replaced_by, family_id) REFERENCES public.auth_refresh_tokens(id, family_id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED;\n\nALTER TABLE ONLY public.auth_session_families\n    ADD CONSTRAINT auth_session_families_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.location_divisions\n    ADD CONSTRAINT location_divisions_division_id_fkey FOREIGN KEY (division_id) REFERENCES public.divisions(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.location_divisions\n    ADD CONSTRAINT location_divisions_location_id_fkey FOREIGN KEY (location_id) REFERENCES public.locations(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.manager_notifications\n    ADD CONSTRAINT manager_notifications_task_id_fkey FOREIGN KEY (task_id) REFERENCES public.tasks(id);\n\nALTER TABLE ONLY public.push_deliveries\n    ADD CONSTRAINT push_deliveries_outbox_event_id_fkey FOREIGN KEY (outbox_event_id) REFERENCES public.outbox_events(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.push_deliveries\n    ADD CONSTRAINT push_deliveries_subscription_id_fkey FOREIGN KEY (subscription_id) REFERENCES public.push_subscriptions(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.push_subscriptions\n    ADD CONSTRAINT push_subscriptions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.tasks\n    ADD CONSTRAINT tasks_location_responsible_division_fkey FOREIGN KEY (location_id, responsible_division_id) REFERENCES public.location_divisions(location_id, division_id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.tasks\n    ADD CONSTRAINT tasks_responsible_division_id_fkey FOREIGN KEY (responsible_division_id) REFERENCES public.divisions(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.tasks\n    ADD CONSTRAINT tasks_source_request_id_fkey FOREIGN KEY (source_request_id) REFERENCES public.work_requests(id);\n\nALTER TABLE ONLY public.tasks\n    ADD CONSTRAINT tasks_v16_fulfillment_fk FOREIGN KEY (fulfillment_approval_id) REFERENCES public.work_requests(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.tasks\n    ADD CONSTRAINT tasks_v16_fulfillment_location_fk FOREIGN KEY (fulfillment_approval_id, location_id) REFERENCES public.work_requests(id, approval_location_id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.user_location_divisions\n    ADD CONSTRAINT user_location_divisions_division_id_fkey FOREIGN KEY (division_id) REFERENCES public.divisions(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.user_location_divisions\n    ADD CONSTRAINT user_location_divisions_location_division_fkey FOREIGN KEY (location_id, division_id) REFERENCES public.location_divisions(location_id, division_id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.user_location_divisions\n    ADD CONSTRAINT user_location_divisions_location_id_fkey FOREIGN KEY (location_id) REFERENCES public.locations(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.user_location_divisions\n    ADD CONSTRAINT user_location_divisions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.user_management_scopes\n    ADD CONSTRAINT user_management_scopes_division_id_fkey FOREIGN KEY (division_id) REFERENCES public.divisions(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.user_management_scopes\n    ADD CONSTRAINT user_management_scopes_location_division_fkey FOREIGN KEY (location_id, division_id) REFERENCES public.location_divisions(location_id, division_id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.user_management_scopes\n    ADD CONSTRAINT user_management_scopes_location_id_fkey FOREIGN KEY (location_id) REFERENCES public.locations(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.user_management_scopes\n    ADD CONSTRAINT user_management_scopes_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_approval_division_fk FOREIGN KEY (approval_division_id) REFERENCES public.divisions(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_approval_mapping_fk FOREIGN KEY (approval_location_id, approval_division_id) REFERENCES public.location_divisions(location_id, division_id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_decided_by_fk FOREIGN KEY (approval_decided_by_id) REFERENCES public.users(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_fulfillment_division_fk FOREIGN KEY (fulfillment_division_id) REFERENCES public.divisions(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_fulfillment_mapping_fk FOREIGN KEY (approval_location_id, fulfillment_division_id) REFERENCES public.location_divisions(location_id, division_id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_location_fk FOREIGN KEY (approval_location_id) REFERENCES public.locations(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_parent_location_fk FOREIGN KEY (source_task_id, approval_location_id) REFERENCES public.tasks(id, location_id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_source_task_fk FOREIGN KEY (source_task_id) REFERENCES public.tasks(id) ON DELETE RESTRICT;\n\nALTER TABLE ONLY public.work_requests\n    ADD CONSTRAINT work_requests_v16_supersedes_fk FOREIGN KEY (supersedes_approval_id) REFERENCES public.work_requests(id) ON DELETE RESTRICT;\n",
+  "postgresSecurity": "ALTER TABLE public.attachments ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.audit_events ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.auth_refresh_tokens ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.auth_session_families ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.divisions ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.location_divisions ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.locations ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.manager_notifications ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.outbox_events ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.push_deliveries ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.push_subscriptions ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.schema_migrations ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.tasks ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.user_location_divisions ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.user_management_scopes ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.users ENABLE ROW LEVEL SECURITY;\nALTER TABLE public.work_requests ENABLE ROW LEVEL SECURITY;\nREVOKE ALL PRIVILEGES ON TABLE public.attachments FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.audit_events FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.auth_refresh_tokens FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.auth_session_families FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.divisions FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.location_divisions FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.locations FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.manager_notifications FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.outbox_events FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.push_deliveries FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.push_subscriptions FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.schema_migrations FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.tasks FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.user_location_divisions FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.user_management_scopes FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.users FROM PUBLIC;\nREVOKE ALL PRIVILEGES ON TABLE public.work_requests FROM PUBLIC;\nDO $$ DECLARE r text; BEGIN FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated') LOOP EXECUTE format('REVOKE ALL PRIVILEGES ON TABLE public.attachments, public.audit_events, public.auth_refresh_tokens, public.auth_session_families, public.divisions, public.location_divisions, public.locations, public.manager_notifications, public.outbox_events, public.push_deliveries, public.push_subscriptions, public.schema_migrations, public.tasks, public.user_location_divisions, public.user_management_scopes, public.users, public.work_requests FROM %I', r); END LOOP; END $$;\n\nDO $$ DECLARE client_role text; BEGIN\n  FOR client_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated') LOOP\n    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL PRIVILEGES ON TABLES FROM %I',client_role);\n    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL PRIVILEGES ON SEQUENCES FROM %I',client_role);\n    EXECUTE format('ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL PRIVILEGES ON FUNCTIONS FROM %I',client_role);\n  END LOOP;\nEND $$;\nALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;\n",
+  "contract": {
+    "tables": [
+      {
+        "name": "attachments",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "audit_events",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "auth_refresh_tokens",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "auth_session_families",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "divisions",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "location_divisions",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "locations",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "manager_notifications",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "outbox_events",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "push_deliveries",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "push_subscriptions",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "schema_migrations",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "tasks",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "user_location_divisions",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "user_management_scopes",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "users",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "work_requests",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": true,
+        "relforcerowsecurity": false
+      }
+    ],
+    "columns": [
+      {
+        "table_name": "attachments",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "work_request_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "task_id",
+        "attnum": 3,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "uploaded_by_user_id",
+        "attnum": 4,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "idempotency_key",
+        "attnum": 5,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "staging_object_key",
+        "attnum": 6,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "object_key",
+        "attnum": 7,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "declared_mime_type",
+        "attnum": 8,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "declared_size_bytes",
+        "attnum": 9,
+        "type": "bigint",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "detected_mime_type",
+        "attnum": 10,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "normalized_mime_type",
+        "attnum": 11,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "size_bytes",
+        "attnum": 12,
+        "type": "bigint",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "normalized_size_bytes",
+        "attnum": 13,
+        "type": "bigint",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "width",
+        "attnum": 14,
+        "type": "integer",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "height",
+        "attnum": 15,
+        "type": "integer",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "sha256",
+        "attnum": 16,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachment_role",
+        "attnum": 17,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "caption",
+        "attnum": 18,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "status",
+        "attnum": 19,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "failure_code",
+        "attnum": 20,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "processing_attempt_count",
+        "attnum": 21,
+        "type": "integer",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "0",
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "created_at",
+        "attnum": 22,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "updated_at",
+        "attnum": 23,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "uploaded_at",
+        "attnum": 24,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "processing_started_at",
+        "attnum": 25,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "available_at",
+        "attnum": 26,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "rejected_at",
+        "attnum": 27,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "cancelled_at",
+        "attnum": 28,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachment_purpose",
+        "attnum": 29,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "attachments",
+        "name": "blockage_started_at",
+        "attnum": 30,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "audit_events",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "audit_events",
+        "name": "actor_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "audit_events",
+        "name": "action",
+        "attnum": 3,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "audit_events",
+        "name": "resource_id",
+        "attnum": 4,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "audit_events",
+        "name": "resource_type",
+        "attnum": 5,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "audit_events",
+        "name": "occurred_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "audit_events",
+        "name": "metadata",
+        "attnum": 7,
+        "type": "jsonb",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "family_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "token_hash",
+        "attnum": 3,
+        "type": "bytea",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "token_hash_key_version",
+        "attnum": 4,
+        "type": "smallint",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "created_at",
+        "attnum": 5,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "expires_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "rotated_at",
+        "attnum": 7,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "grace_expires_at",
+        "attnum": 8,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "replaced_by",
+        "attnum": 9,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "generation",
+        "attnum": 10,
+        "type": "integer",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "reuse_detected_at",
+        "attnum": 11,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "user_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "created_at",
+        "attnum": 3,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "last_used_at",
+        "attnum": 4,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "idle_expires_at",
+        "attnum": 5,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "absolute_expires_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "revoked_at",
+        "attnum": 7,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "revocation_reason",
+        "attnum": 8,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "version",
+        "attnum": 9,
+        "type": "integer",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "1",
+        "column_acl": null
+      },
+      {
+        "table_name": "divisions",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "divisions",
+        "name": "code",
+        "attnum": 2,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "divisions",
+        "name": "name",
+        "attnum": 3,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "divisions",
+        "name": "active",
+        "attnum": 4,
+        "type": "boolean",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "true",
+        "column_acl": null
+      },
+      {
+        "table_name": "divisions",
+        "name": "created_at",
+        "attnum": 5,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "divisions",
+        "name": "updated_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "division_id",
+        "attnum": 3,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "active",
+        "attnum": 4,
+        "type": "boolean",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "true",
+        "column_acl": null
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "created_at",
+        "attnum": 5,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "updated_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "locations",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "locations",
+        "name": "code",
+        "attnum": 2,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "locations",
+        "name": "name",
+        "attnum": 3,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "locations",
+        "name": "active",
+        "attnum": 4,
+        "type": "boolean",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "true",
+        "column_acl": null
+      },
+      {
+        "table_name": "locations",
+        "name": "created_at",
+        "attnum": 5,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "locations",
+        "name": "updated_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "task_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "location_id",
+        "attnum": 3,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "notification_type",
+        "attnum": 4,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "payload",
+        "attnum": 5,
+        "type": "jsonb",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "created_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "aggregate_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "event_type",
+        "attnum": 3,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "occurred_at",
+        "attnum": 4,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "payload",
+        "attnum": 5,
+        "type": "jsonb",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "published_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "deduplication_key",
+        "attnum": 7,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "gen_random_uuid()",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "outbox_event_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "subscription_id",
+        "attnum": 3,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "status",
+        "attnum": 4,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "'PENDING'::text",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "attempt_count",
+        "attnum": 5,
+        "type": "integer",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "0",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "available_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "lease_owner",
+        "attnum": 7,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "lease_expires_at",
+        "attnum": 8,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "last_attempt_at",
+        "attnum": 9,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "sent_at",
+        "attnum": 10,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "cancelled_at",
+        "attnum": 11,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "last_status_code",
+        "attnum": 12,
+        "type": "integer",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "last_error_code",
+        "attnum": 13,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "cancellation_reason_code",
+        "attnum": 14,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "created_at",
+        "attnum": 15,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "updated_at",
+        "attnum": 16,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "endpoint",
+        "attnum": 1,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "user_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "payload",
+        "attnum": 3,
+        "type": "jsonb",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "created_at",
+        "attnum": 4,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "updated_at",
+        "attnum": 5,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "id",
+        "attnum": 6,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "gen_random_uuid()",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "active",
+        "attnum": 7,
+        "type": "boolean",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "true",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "expiration_time",
+        "attnum": 8,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "failure_count",
+        "attnum": 9,
+        "type": "integer",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "0",
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "last_success_at",
+        "attnum": 10,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "last_failure_at",
+        "attnum": 11,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "last_status_code",
+        "attnum": 12,
+        "type": "integer",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "last_error_code",
+        "attnum": 13,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "disabled_at",
+        "attnum": 14,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "disabled_reason",
+        "attnum": 15,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "schema_migrations",
+        "name": "version",
+        "attnum": 1,
+        "type": "integer",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "schema_migrations",
+        "name": "applied_at",
+        "attnum": 2,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "source_request_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "assignee_id",
+        "attnum": 3,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "location_id",
+        "attnum": 4,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "payload",
+        "attnum": 5,
+        "type": "jsonb",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "created_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "updated_at",
+        "attnum": 7,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "due_at",
+        "attnum": 8,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "blocked_review_at",
+        "attnum": 9,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "responsible_division_id",
+        "attnum": 10,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "tasks",
+        "name": "fulfillment_approval_id",
+        "attnum": 11,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "location_id",
+        "attnum": 3,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "division_id",
+        "attnum": 4,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "active",
+        "attnum": 5,
+        "type": "boolean",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "true",
+        "column_acl": null
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "created_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "updated_at",
+        "attnum": 7,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "location_id",
+        "attnum": 3,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "division_id",
+        "attnum": 4,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "active",
+        "attnum": 5,
+        "type": "boolean",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "true",
+        "column_acl": null
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "created_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "updated_at",
+        "attnum": 7,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "now()",
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "display_name",
+        "attnum": 2,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "email",
+        "attnum": 3,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "employee_code",
+        "attnum": 4,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "secret_hash",
+        "attnum": 5,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "active",
+        "attnum": 6,
+        "type": "boolean",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "true",
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "roles",
+        "attnum": 7,
+        "type": "jsonb",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "location_ids",
+        "attnum": 8,
+        "type": "jsonb",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "created_at",
+        "attnum": 9,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "updated_at",
+        "attnum": 10,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "failed_login_attempts",
+        "attnum": 11,
+        "type": "integer",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "0",
+        "column_acl": null
+      },
+      {
+        "table_name": "users",
+        "name": "locked_until",
+        "attnum": 12,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "id",
+        "attnum": 1,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "reporter_id",
+        "attnum": 2,
+        "type": "uuid",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "idempotency_key",
+        "attnum": 3,
+        "type": "text",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "payload",
+        "attnum": 4,
+        "type": "jsonb",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "created_at",
+        "attnum": 5,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "updated_at",
+        "attnum": 6,
+        "type": "timestamp with time zone",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "source_task_id",
+        "attnum": 7,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "approval_location_id",
+        "attnum": 8,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "approval_authority_type",
+        "attnum": 9,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "approval_division_id",
+        "attnum": 10,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "fulfillment_division_id",
+        "attnum": 11,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "blocks_completion",
+        "attnum": 12,
+        "type": "boolean",
+        "attnotnull": true,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": "false",
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "approval_decided_by_id",
+        "attnum": 13,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "approval_decided_at",
+        "attnum": 14,
+        "type": "timestamp with time zone",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "approval_decision_reason",
+        "attnum": 15,
+        "type": "text",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      },
+      {
+        "table_name": "work_requests",
+        "name": "supersedes_approval_id",
+        "attnum": 16,
+        "type": "uuid",
+        "attnotnull": false,
+        "attidentity": "",
+        "attgenerated": "",
+        "default_value": null,
+        "column_acl": null
+      }
+    ],
+    "constraints": [
+      {
+        "table_name": "attachments",
+        "name": "attachments_available_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((status <> 'AVAILABLE'::text) OR ((object_key IS NOT NULL) AND (detected_mime_type IS NOT NULL) AND (normalized_mime_type IS NOT NULL) AND (normalized_size_bytes IS NOT NULL) AND (width IS NOT NULL) AND (height IS NOT NULL) AND (sha256 IS NOT NULL) AND (available_at IS NOT NULL))))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_blockage_evidence_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (\nCASE\n    WHEN (attachment_purpose IS NULL) THEN (blockage_started_at IS NULL)\n    WHEN (attachment_purpose = 'BLOCKAGE_EVIDENCE'::text) THEN ((attachment_role = 'PROGRESS'::text) AND (task_id IS NOT NULL) AND (work_request_id IS NULL) AND (blockage_started_at IS NOT NULL))\n    ELSE false\nEND)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_declared_size_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((declared_size_bytes > 0) AND (declared_size_bytes <= 10485760)))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_exactly_one_target_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((((work_request_id IS NOT NULL) AND (task_id IS NULL)) OR ((work_request_id IS NULL) AND (task_id IS NOT NULL))))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_height_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((height IS NULL) OR (height > 0)))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_normalized_size_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((normalized_size_bytes IS NULL) OR (normalized_size_bytes > 0)))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_object_key_key",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (object_key)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_pixel_count_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((width IS NULL) OR (height IS NULL) OR (((width)::bigint * (height)::bigint) <= 20000000)))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_processing_attempt_count_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((processing_attempt_count >= 0))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_role_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((attachment_role = ANY (ARRAY['REPORT'::text, 'PROGRESS'::text, 'RESOLUTION'::text])))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_size_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((size_bytes IS NULL) OR ((size_bytes > 0) AND (size_bytes <= 10485760))))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_staging_object_key_key",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (staging_object_key)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_status_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((status = ANY (ARRAY['INITIATED'::text, 'UPLOADED'::text, 'PROCESSING'::text, 'AVAILABLE'::text, 'REJECTED'::text, 'FAILED'::text, 'CANCELLED'::text])))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_task_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (task_id) REFERENCES tasks(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_uploaded_by_user_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (uploaded_by_user_id) REFERENCES users(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_uploader_idempotency_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (uploaded_by_user_id, idempotency_key)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_width_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((width IS NULL) OR (width > 0)))"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_work_request_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (work_request_id) REFERENCES work_requests(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "audit_events",
+        "name": "audit_events_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_expiry_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((expires_at > created_at))"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_family_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (family_id) REFERENCES auth_session_families(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_generation_positive_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((generation > 0))"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_grace_order_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((rotated_at IS NULL) OR (grace_expires_at >= rotated_at)))"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_hash_key_version_positive_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((token_hash_key_version > 0))"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_hash_length_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((octet_length(token_hash) = 32))"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_id_family_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (id, family_id)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_no_self_replacement_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((replaced_by IS NULL) OR (replaced_by <> id)))"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_replacement_same_family_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": true,
+        "condeferred": true,
+        "definition": "FOREIGN KEY (replaced_by, family_id) REFERENCES auth_refresh_tokens(id, family_id) ON DELETE RESTRICT DEFERRABLE INITIALLY DEFERRED"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_reuse_order_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((reuse_detected_at IS NULL) OR (reuse_detected_at >= rotated_at)))"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_reuse_requires_rotation_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((reuse_detected_at IS NULL) OR (rotated_at IS NOT NULL)))"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_rotation_fields_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((((rotated_at IS NULL) AND (grace_expires_at IS NULL) AND (replaced_by IS NULL)) OR ((rotated_at IS NOT NULL) AND (grace_expires_at IS NOT NULL) AND (replaced_by IS NOT NULL))))"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_absolute_expiry_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((absolute_expires_at > created_at))"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_idle_after_created_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((idle_expires_at > created_at))"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_idle_within_absolute_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((idle_expires_at <= absolute_expires_at))"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_last_used_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((last_used_at >= created_at))"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_revocation_pair_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((((revoked_at IS NULL) AND (revocation_reason IS NULL)) OR ((revoked_at IS NOT NULL) AND (revocation_reason IS NOT NULL))))"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_user_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_version_positive_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((version > 0))"
+      },
+      {
+        "table_name": "divisions",
+        "name": "divisions_code_canonical_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((code ~ '^[A-Z][A-Z0-9_]{0,63}$'::text))"
+      },
+      {
+        "table_name": "divisions",
+        "name": "divisions_code_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (code)"
+      },
+      {
+        "table_name": "divisions",
+        "name": "divisions_name_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((name = btrim(name)) AND (char_length(name) >= 1) AND (char_length(name) <= 160)))"
+      },
+      {
+        "table_name": "divisions",
+        "name": "divisions_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "divisions",
+        "name": "divisions_updated_at_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((updated_at >= created_at))"
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_divisions_division_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (division_id) REFERENCES divisions(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_divisions_location_division_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (location_id, division_id)"
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_divisions_location_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_divisions_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_divisions_updated_at_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((updated_at >= created_at))"
+      },
+      {
+        "table_name": "locations",
+        "name": "locations_code_canonical_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((code ~ '^[A-Z][A-Z0-9_]{0,63}$'::text))"
+      },
+      {
+        "table_name": "locations",
+        "name": "locations_code_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (code)"
+      },
+      {
+        "table_name": "locations",
+        "name": "locations_name_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((name = btrim(name)) AND (char_length(name) >= 1) AND (char_length(name) <= 160)))"
+      },
+      {
+        "table_name": "locations",
+        "name": "locations_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "locations",
+        "name": "locations_updated_at_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((updated_at >= created_at))"
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "manager_notifications_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "manager_notifications_task_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (task_id) REFERENCES tasks(id)"
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "outbox_events_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_attempt_count_nonnegative",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((attempt_count >= 0))"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_event_subscription_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (outbox_event_id, subscription_id)"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_outbox_event_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (outbox_event_id) REFERENCES outbox_events(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_status_valid",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text, 'SENT'::text, 'CANCELLED'::text, 'PERMANENT_FAILURE'::text])))"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_subscription_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (subscription_id) REFERENCES push_subscriptions(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "push_subscriptions_failure_count_nonnegative",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((failure_count >= 0))"
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "push_subscriptions_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (endpoint)"
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "push_subscriptions_user_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "schema_migrations",
+        "name": "schema_migrations_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (version)"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_location_responsible_division_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (location_id, responsible_division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_responsible_division_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (responsible_division_id) REFERENCES divisions(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_source_request_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (source_request_id) REFERENCES work_requests(id)"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_v16_fulfillment_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (fulfillment_approval_id) REFERENCES work_requests(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_v16_fulfillment_identity_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((fulfillment_approval_id IS NULL) OR (fulfillment_approval_id = source_request_id)))"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_v16_fulfillment_location_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (fulfillment_approval_id, location_id) REFERENCES work_requests(id, approval_location_id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_v16_id_location_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (id, location_id)"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_division_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (division_id) REFERENCES divisions(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_location_division_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (location_id, division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_location_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_updated_at_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((updated_at >= created_at))"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_user_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_user_location_division_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (user_id, location_id, division_id)"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_division_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (division_id) REFERENCES divisions(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_location_division_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (location_id, division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_location_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (location_id) REFERENCES locations(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_updated_at_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((updated_at >= created_at))"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_user_id_fkey",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "users",
+        "name": "users_login_identifier_required",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((email IS NOT NULL) OR (employee_code IS NOT NULL)))"
+      },
+      {
+        "table_name": "users",
+        "name": "users_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_pkey",
+        "contype": "p",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "PRIMARY KEY (id)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_reporter_idempotency_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (reporter_id, idempotency_key)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_approval_division_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (approval_division_id) REFERENCES divisions(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_approval_mapping_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (approval_location_id, approval_division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_authority_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK ((((approval_authority_type IS NULL) AND (approval_division_id IS NULL)) OR ((approval_authority_type IS NOT NULL) AND (((approval_authority_type = 'EXECUTIVE'::text) AND (approval_division_id IS NULL)) OR ((approval_authority_type = 'DIVISION'::text) AND (approval_division_id IS NOT NULL))))))"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_blocking_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((NOT blocks_completion) OR (source_task_id IS NOT NULL)))"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_decided_by_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (approval_decided_by_id) REFERENCES users(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_decision_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((approval_decided_by_id IS NULL) = (approval_decided_at IS NULL)))"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_fulfillment_division_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (fulfillment_division_id) REFERENCES divisions(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_fulfillment_mapping_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (approval_location_id, fulfillment_division_id) REFERENCES location_divisions(location_id, division_id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_id_location_unique",
+        "contype": "u",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "UNIQUE (id, approval_location_id)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_link_location_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((source_task_id IS NULL) OR (approval_location_id IS NOT NULL)))"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_location_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (approval_location_id) REFERENCES locations(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_parent_location_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (source_task_id, approval_location_id) REFERENCES tasks(id, location_id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_source_task_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (source_task_id) REFERENCES tasks(id) ON DELETE RESTRICT"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_supersedes_check",
+        "contype": "c",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "CHECK (((supersedes_approval_id IS NULL) OR (supersedes_approval_id <> id)))"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_supersedes_fk",
+        "contype": "f",
+        "convalidated": true,
+        "condeferrable": false,
+        "condeferred": false,
+        "definition": "FOREIGN KEY (supersedes_approval_id) REFERENCES work_requests(id) ON DELETE RESTRICT"
+      }
+    ],
+    "indexes": [
+      {
+        "table_name": "attachments",
+        "name": "attachments_object_key_key",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX attachments_object_key_key ON public.attachments USING btree (object_key)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX attachments_pkey ON public.attachments USING btree (id)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_staging_object_key_key",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX attachments_staging_object_key_key ON public.attachments USING btree (staging_object_key)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_status_updated_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX attachments_status_updated_idx ON public.attachments USING btree (status, updated_at)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_task_created_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX attachments_task_created_idx ON public.attachments USING btree (task_id, created_at)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_uploader_idempotency_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX attachments_uploader_idempotency_unique ON public.attachments USING btree (uploaded_by_user_id, idempotency_key)"
+      },
+      {
+        "table_name": "attachments",
+        "name": "attachments_work_request_created_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX attachments_work_request_created_idx ON public.attachments USING btree (work_request_id, created_at)"
+      },
+      {
+        "table_name": "audit_events",
+        "name": "audit_events_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX audit_events_pkey ON public.audit_events USING btree (id)"
+      },
+      {
+        "table_name": "audit_events",
+        "name": "audit_events_resource_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX audit_events_resource_idx ON public.audit_events USING btree (resource_type, resource_id, occurred_at)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_active_family_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX auth_refresh_tokens_active_family_unique ON public.auth_refresh_tokens USING btree (family_id) WHERE (rotated_at IS NULL)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_family_generation_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX auth_refresh_tokens_family_generation_unique ON public.auth_refresh_tokens USING btree (family_id, generation)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_id_family_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX auth_refresh_tokens_id_family_unique ON public.auth_refresh_tokens USING btree (id, family_id)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX auth_refresh_tokens_pkey ON public.auth_refresh_tokens USING btree (id)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_replaced_by_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX auth_refresh_tokens_replaced_by_unique ON public.auth_refresh_tokens USING btree (replaced_by) WHERE (replaced_by IS NOT NULL)"
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "name": "auth_refresh_tokens_token_hash_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX auth_refresh_tokens_token_hash_unique ON public.auth_refresh_tokens USING btree (token_hash)"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_active_user_created_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX auth_session_families_active_user_created_idx ON public.auth_session_families USING btree (user_id, created_at DESC) WHERE (revoked_at IS NULL)"
+      },
+      {
+        "table_name": "auth_session_families",
+        "name": "auth_session_families_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX auth_session_families_pkey ON public.auth_session_families USING btree (id)"
+      },
+      {
+        "table_name": "divisions",
+        "name": "divisions_code_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX divisions_code_unique ON public.divisions USING btree (code)"
+      },
+      {
+        "table_name": "divisions",
+        "name": "divisions_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX divisions_pkey ON public.divisions USING btree (id)"
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_divisions_division_location_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX location_divisions_division_location_idx ON public.location_divisions USING btree (division_id, location_id)"
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_divisions_location_division_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX location_divisions_location_division_unique ON public.location_divisions USING btree (location_id, division_id)"
+      },
+      {
+        "table_name": "location_divisions",
+        "name": "location_divisions_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX location_divisions_pkey ON public.location_divisions USING btree (id)"
+      },
+      {
+        "table_name": "locations",
+        "name": "locations_code_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX locations_code_unique ON public.locations USING btree (code)"
+      },
+      {
+        "table_name": "locations",
+        "name": "locations_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX locations_pkey ON public.locations USING btree (id)"
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "manager_notifications_location_created_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX manager_notifications_location_created_idx ON public.manager_notifications USING btree (location_id, created_at DESC)"
+      },
+      {
+        "table_name": "manager_notifications",
+        "name": "manager_notifications_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX manager_notifications_pkey ON public.manager_notifications USING btree (id)"
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "outbox_events_deduplication_key_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX outbox_events_deduplication_key_unique ON public.outbox_events USING btree (deduplication_key) WHERE (deduplication_key IS NOT NULL)"
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "outbox_events_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX outbox_events_pkey ON public.outbox_events USING btree (id)"
+      },
+      {
+        "table_name": "outbox_events",
+        "name": "outbox_events_unpublished_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX outbox_events_unpublished_idx ON public.outbox_events USING btree (occurred_at) WHERE (published_at IS NULL)"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_event_subscription_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX push_deliveries_event_subscription_unique ON public.push_deliveries USING btree (outbox_event_id, subscription_id)"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_pending_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX push_deliveries_pending_idx ON public.push_deliveries USING btree (status, available_at, lease_expires_at) WHERE (status = ANY (ARRAY['PENDING'::text, 'PROCESSING'::text]))"
+      },
+      {
+        "table_name": "push_deliveries",
+        "name": "push_deliveries_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX push_deliveries_pkey ON public.push_deliveries USING btree (id)"
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "push_subscriptions_active_user_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX push_subscriptions_active_user_idx ON public.push_subscriptions USING btree (user_id) WHERE (active = true)"
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "push_subscriptions_id_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX push_subscriptions_id_unique ON public.push_subscriptions USING btree (id)"
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "push_subscriptions_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX push_subscriptions_pkey ON public.push_subscriptions USING btree (endpoint)"
+      },
+      {
+        "table_name": "push_subscriptions",
+        "name": "push_subscriptions_user_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX push_subscriptions_user_idx ON public.push_subscriptions USING btree (user_id)"
+      },
+      {
+        "table_name": "schema_migrations",
+        "name": "schema_migrations_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX schema_migrations_pkey ON public.schema_migrations USING btree (version)"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_assignee_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX tasks_assignee_idx ON public.tasks USING btree (assignee_id)"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_blocked_review_due_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX tasks_blocked_review_due_idx ON public.tasks USING btree (blocked_review_at, id) WHERE ((blocked_review_at IS NOT NULL) AND ((payload ->> 'status'::text) = 'BLOCKED'::text))"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_due_at_active_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX tasks_due_at_active_idx ON public.tasks USING btree (due_at) WHERE ((due_at IS NOT NULL) AND ((payload ->> 'status'::text) = ANY (ARRAY['ASSIGNED'::text, 'ACKNOWLEDGED'::text, 'IN_PROGRESS'::text])))"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_location_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX tasks_location_idx ON public.tasks USING btree (location_id)"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX tasks_pkey ON public.tasks USING btree (id)"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_status_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX tasks_status_idx ON public.tasks USING btree (((payload ->> 'status'::text)))"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_v16_fulfillment_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX tasks_v16_fulfillment_unique ON public.tasks USING btree (fulfillment_approval_id) WHERE (fulfillment_approval_id IS NOT NULL)"
+      },
+      {
+        "table_name": "tasks",
+        "name": "tasks_v16_id_location_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX tasks_v16_id_location_unique ON public.tasks USING btree (id, location_id)"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_active_location_division_user_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX user_location_divisions_active_location_division_user_idx ON public.user_location_divisions USING btree (location_id, division_id, user_id) WHERE active"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX user_location_divisions_pkey ON public.user_location_divisions USING btree (id)"
+      },
+      {
+        "table_name": "user_location_divisions",
+        "name": "user_location_divisions_user_location_division_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX user_location_divisions_user_location_division_unique ON public.user_location_divisions USING btree (user_id, location_id, division_id)"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_location_wide_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX user_management_scopes_location_wide_unique ON public.user_management_scopes USING btree (user_id, location_id) WHERE (division_id IS NULL)"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX user_management_scopes_pkey ON public.user_management_scopes USING btree (id)"
+      },
+      {
+        "table_name": "user_management_scopes",
+        "name": "user_management_scopes_specific_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX user_management_scopes_specific_unique ON public.user_management_scopes USING btree (user_id, location_id, division_id) WHERE (division_id IS NOT NULL)"
+      },
+      {
+        "table_name": "users",
+        "name": "users_active_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX users_active_idx ON public.users USING btree (active)"
+      },
+      {
+        "table_name": "users",
+        "name": "users_email_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX users_email_unique ON public.users USING btree (lower(email)) WHERE (email IS NOT NULL)"
+      },
+      {
+        "table_name": "users",
+        "name": "users_employee_code_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX users_employee_code_unique ON public.users USING btree (lower(employee_code)) WHERE (employee_code IS NOT NULL)"
+      },
+      {
+        "table_name": "users",
+        "name": "users_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX users_pkey ON public.users USING btree (id)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_location_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX work_requests_location_idx ON public.work_requests USING btree (((payload ->> 'locationId'::text)))"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_pkey",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": true,
+        "definition": "CREATE UNIQUE INDEX work_requests_pkey ON public.work_requests USING btree (id)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_reporter_idempotency_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX work_requests_reporter_idempotency_unique ON public.work_requests USING btree (reporter_id, idempotency_key)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_status_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX work_requests_status_idx ON public.work_requests USING btree (((payload ->> 'status'::text)))"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_blocking_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX work_requests_v16_blocking_idx ON public.work_requests USING btree (source_task_id) WHERE (blocks_completion AND (source_task_id IS NOT NULL))"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_id_location_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX work_requests_v16_id_location_unique ON public.work_requests USING btree (id, approval_location_id)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_source_task_idx",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": false,
+        "indisprimary": false,
+        "definition": "CREATE INDEX work_requests_v16_source_task_idx ON public.work_requests USING btree (source_task_id) WHERE (source_task_id IS NOT NULL)"
+      },
+      {
+        "table_name": "work_requests",
+        "name": "work_requests_v16_supersedes_unique",
+        "indisvalid": true,
+        "indisready": true,
+        "indisunique": true,
+        "indisprimary": false,
+        "definition": "CREATE UNIQUE INDEX work_requests_v16_supersedes_unique ON public.work_requests USING btree (supersedes_approval_id) WHERE (supersedes_approval_id IS NOT NULL)"
+      }
+    ],
+    "policies": [],
+    "triggers": [],
+    "rules": [],
+    "grants": [
+      {
+        "table_name": "attachments",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "attachments",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "attachments",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "attachments",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "attachments",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "attachments",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "attachments",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "attachments",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "audit_events",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "audit_events",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "audit_events",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "audit_events",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "audit_events",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "audit_events",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "audit_events",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "audit_events",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_refresh_tokens",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_session_families",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_session_families",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_session_families",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_session_families",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_session_families",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_session_families",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_session_families",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "auth_session_families",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "divisions",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "divisions",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "divisions",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "divisions",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "divisions",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "divisions",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "divisions",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "divisions",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "locations",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "locations",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "locations",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "locations",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "locations",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "locations",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "locations",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "locations",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "manager_notifications",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "manager_notifications",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "manager_notifications",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "manager_notifications",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "manager_notifications",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "manager_notifications",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "manager_notifications",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "manager_notifications",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "outbox_events",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "outbox_events",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "outbox_events",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "outbox_events",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "outbox_events",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "outbox_events",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "outbox_events",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "outbox_events",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_deliveries",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_deliveries",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_deliveries",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_deliveries",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_deliveries",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_deliveries",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_deliveries",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_deliveries",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_subscriptions",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_subscriptions",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_subscriptions",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_subscriptions",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_subscriptions",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_subscriptions",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_subscriptions",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "push_subscriptions",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "schema_migrations",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "schema_migrations",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "schema_migrations",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "schema_migrations",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "schema_migrations",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "schema_migrations",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "schema_migrations",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "schema_migrations",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "tasks",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "tasks",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "tasks",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "tasks",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "tasks",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "tasks",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "tasks",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "tasks",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_location_divisions",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_management_scopes",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_management_scopes",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_management_scopes",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_management_scopes",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_management_scopes",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_management_scopes",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_management_scopes",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "user_management_scopes",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "users",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "users",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "users",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "users",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "users",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "users",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "users",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "users",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "work_requests",
+        "grantee": "<owner>",
+        "privilege_type": "DELETE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "work_requests",
+        "grantee": "<owner>",
+        "privilege_type": "INSERT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "work_requests",
+        "grantee": "<owner>",
+        "privilege_type": "MAINTAIN",
+        "is_grantable": false
+      },
+      {
+        "table_name": "work_requests",
+        "grantee": "<owner>",
+        "privilege_type": "REFERENCES",
+        "is_grantable": false
+      },
+      {
+        "table_name": "work_requests",
+        "grantee": "<owner>",
+        "privilege_type": "SELECT",
+        "is_grantable": false
+      },
+      {
+        "table_name": "work_requests",
+        "grantee": "<owner>",
+        "privilege_type": "TRIGGER",
+        "is_grantable": false
+      },
+      {
+        "table_name": "work_requests",
+        "grantee": "<owner>",
+        "privilege_type": "TRUNCATE",
+        "is_grantable": false
+      },
+      {
+        "table_name": "work_requests",
+        "grantee": "<owner>",
+        "privilege_type": "UPDATE",
+        "is_grantable": false
+      }
+    ],
+    "sequences": [
+      {
+        "name": "task_code_seq",
+        "seqstart": "1",
+        "seqincrement": "1",
+        "seqmax": "9223372036854775807",
+        "seqmin": "1",
+        "seqcache": "1",
+        "seqcycle": false,
+        "acl": null
+      },
+      {
+        "name": "work_request_code_seq",
+        "seqstart": "1",
+        "seqincrement": "1",
+        "seqmax": "9223372036854775807",
+        "seqmin": "1",
+        "seqcache": "1",
+        "seqcycle": false,
+        "acl": null
+      }
+    ],
+    "defaultPrivileges": [
+      {
+        "owner": "<owner>",
+        "schema": "",
+        "defaclobjtype": "f",
+        "grantee": "<owner>",
+        "privilege_type": "EXECUTE",
+        "is_grantable": false
+      }
+    ]
+  },
+  "pgliteOverrides": {
+    "tables": [
+      {
+        "name": "attachments",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "audit_events",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "auth_refresh_tokens",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "auth_session_families",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "divisions",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "location_divisions",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "locations",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "manager_notifications",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "outbox_events",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "push_deliveries",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "push_subscriptions",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "schema_migrations",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "tasks",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "user_location_divisions",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "user_management_scopes",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "users",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      },
+      {
+        "name": "work_requests",
+        "relkind": "r",
+        "relpersistence": "p",
+        "relrowsecurity": false,
+        "relforcerowsecurity": false
+      }
+    ],
+    "defaultPrivileges": []
+  }
+}

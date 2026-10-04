@@ -5,23 +5,28 @@ import type {
   DirectoryUserDto,
   TaskAssignmentAssigneeOptionDto,
   TaskDto,
+  TaskFollowUpResultDto,
   TaskFilterCatalogDto,
+  TaskOperationalHistoryEntryDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
   TaskStatus,
   TaskTransitionInput,
 } from "@barrels/contracts";
+import { Button, Input, Select } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
   adminCloseTask,
   ApiError,
+  clarifyBlockedTask,
   decideTaskResumePlan,
   getTaskResponsibleDivisionOptions,
   getTaskFilterOptions,
   getTaskResumePlan,
   listAssignableUsers,
   listAssignmentEligibleAssignees,
+  listTaskOperationalHistory,
   listTasks,
   reassignTask,
   scheduleTaskBlockageReview,
@@ -38,8 +43,9 @@ import {
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
-import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { TaskFilters } from "./TaskFilters";
+import { TaskDeadlinePicker, toTaskDeadlineIso as toDueAtIso, toDateTimeIso } from "./TaskDeadlinePicker";
+import { canReviewTaskResolution, ResolvedTaskReview } from "./ResolvedTaskReview";
 import { filterAndSortTasks, isTaskOverdue, parseTaskFilters, serializeTaskFilters, taskFilterOptions, type TaskFilters as TaskFilterState } from "./task-filters";
 
 const statusLabels: Record<TaskStatus, string> = {
@@ -63,22 +69,6 @@ function localDateInputValue(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
-}
-
-function toDueAtIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
-  const dueAt = toDateTimeIso(dateValue, hourValue, minuteValue);
-  return dueAt && Date.parse(dueAt) > Date.now() ? dueAt : undefined;
-}
-
-function toDateTimeIso(
-  dateValue: string,
-  hourValue: string,
-  minuteValue: string,
-): string | undefined {
-  if (!dateValue || !hourValue || !minuteValue) return undefined;
-  const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
-  if (Number.isNaN(date.getTime())) return undefined;
-  return date.toISOString();
 }
 
 function sameInstant(left: string | undefined, right: string | undefined): boolean {
@@ -457,25 +447,23 @@ function TaskActions({
           {resumeExpanded ? (
             <div className="task-blockage-form">
               <p className="muted">Stabilește noul termen estimat de finalizare.</p>
-              <div className="deadline-grid">
-                <label>
-                  Data noului termen
-                  <TaskDeadlinePicker
-                    disabled={pending}
-                    onClear={() => {
-                      setResumeDueDate("");
-                      setResumeDueHour("");
-                      setResumeDueMinute("00");
-                    }}
-                    onConfirm={({ date, hour, minute }) => {
-                      setResumeDueDate(date);
-                      setResumeDueHour(hour);
-                      setResumeDueMinute(minute);
-                    }}
-                    value={{ date: resumeDueDate, hour: resumeDueHour, minute: resumeDueMinute }}
-                  />
-                </label>
-              </div>
+              <label>
+                Data noului termen
+                <TaskDeadlinePicker
+                  disabled={pending}
+                  onClear={() => {
+                    setResumeDueDate("");
+                    setResumeDueHour("");
+                    setResumeDueMinute("00");
+                  }}
+                  onConfirm={({ date, hour, minute }) => {
+                    setResumeDueDate(date);
+                    setResumeDueHour(hour);
+                    setResumeDueMinute(minute);
+                  }}
+                  value={{ date: resumeDueDate, hour: resumeDueHour, minute: resumeDueMinute }}
+                />
+              </label>
               {resumeDueDate && resumeDueHour && resumeDueMinute && !resumeDueAt ? (
                 <p className="error">Noul termen trebuie să fie în viitor.</p>
               ) : null}
@@ -533,6 +521,174 @@ function taskManagementError(caught: unknown, fallback: string): string {
     if (caught.status === 400) return "Verifică datele introduse și încearcă din nou.";
   }
   return fallback;
+}
+
+export function TaskOperationalHistory({ task, token }: Pick<TaskActionsProps, "task" | "token">): React.JSX.Element {
+  const [history, setHistory] = useState<TaskOperationalHistoryEntryDto[]>([]);
+  const [historyError, setHistoryError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setHistory([]);
+    setHistoryError(false);
+    void listTaskOperationalHistory(token, task.id)
+      .then((entries) => { if (active) setHistory(entries); })
+      .catch(() => { if (active) setHistoryError(true); });
+    return () => { active = false; };
+  }, [task.id, task.updatedAt, token]);
+  return <section className="task-actions" aria-label="Istoric operațional">
+    <h4>Istoric operațional</h4>
+    {historyError ? <p className="error">Istoricul nu a putut fi încărcat.</p> : null}
+    {!historyError && history.length === 0 ? <p className="muted">Nu există instrucțiuni manageriale.</p> : null}
+    {history.map((entry) => <div className="decision-note" key={`${entry.createdAt}:${entry.instructionText}`}>
+      <strong>{entry.action === "RESOLUTION_CORRECTION" ? "Corectare solicitată" : entry.action === "CONTINUE" ? "Continuare" : "Reatribuire"}</strong>
+      <span> · {entry.actorName} · {new Date(entry.createdAt).toLocaleString("ro-RO")}</span>
+      <p>{entry.instructionText}</p>
+      {entry.reassignedToName ? <p>Executant nou: {entry.reassignedToName}</p> : null}
+    </div>)}
+  </section>;
+}
+
+function ManagerClarificationPanel({ onUpdated, task, token, currentTime }: TaskActionsProps & { currentTime: number }): React.JSX.Element {
+  const [clarification, setClarification] = useState("");
+  const [assignees, setAssignees] = useState<TaskAssignmentAssigneeOptionDto[]>([]);
+  const [assigneeId, setAssigneeId] = useState<string>();
+  const [dueDate, setDueDate] = useState("");
+  const [dueHour, setDueHour] = useState("");
+  const [dueMinute, setDueMinute] = useState("00");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const pendingRef = useRef(false);
+  const clarificationAttempt = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [continuationDeadline, setContinuationDeadline] = useState({ date: "", hour: "", minute: "00" });
+  const continuationDueAt = toDueAtIso(continuationDeadline.date, continuationDeadline.hour, continuationDeadline.minute);
+  const deadlineExpired = Boolean(task.dueAt && Date.parse(task.dueAt) <= currentTime);
+  const continuationInvalid = Boolean(continuationDeadline.date && continuationDeadline.hour && continuationDeadline.minute && !continuationDueAt);
+  const continuationErrorId = `task-clarification-continue-deadline-error-${task.id}`;
+  const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
+  const selectable = assignees.some((candidate) => candidate.userId === assigneeId);
+  const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !dueAt);
+  const deadlineErrorId = `task-clarification-deadline-error-${task.id}`;
+
+  useEffect(() => {
+    if (task.status !== "BLOCKED" || !task.responsibleDivisionId) return;
+    let active = true;
+    void listAssignmentEligibleAssignees(token, task.locationId, task.responsibleDivisionId)
+      .then((users) => { if (active) setAssignees(users); })
+      .catch(() => { if (active) setAssignees([]); });
+    return () => { active = false; };
+  }, [task.locationId, task.responsibleDivisionId, task.status, token]);
+  useEffect(() => {
+    setAssigneeId(undefined);
+    if (!task.dueAt) return;
+    const due = new Date(task.dueAt);
+    if (Number.isNaN(due.getTime())) return;
+    setDueDate(localDateInputValue(due));
+    setDueHour(String(due.getHours()).padStart(2, "0"));
+    setDueMinute(String(due.getMinutes()).padStart(2, "0"));
+  }, [task.dueAt, task.id]);
+
+  async function submit(action: "CONTINUE" | "REASSIGN"): Promise<void> {
+    if (pendingRef.current || !clarification.trim() || (action === "CONTINUE" && deadlineExpired && !continuationDueAt) || (action === "REASSIGN" && (!selectable || !dueAt))) return;
+    pendingRef.current = true;
+    setPending(true);
+    setError("");
+    try {
+      const command = {
+        action,
+        clarification: clarification.trim(),
+        expectedTaskUpdatedAt: task.updatedAt,
+        ...(action === "REASSIGN" ? { assigneeId, dueAt } : {}),
+        ...(action === "CONTINUE" && deadlineExpired ? { dueAt: continuationDueAt } : {}),
+      };
+      const fingerprint = JSON.stringify(command);
+      if (clarificationAttempt.current?.fingerprint !== fingerprint) clarificationAttempt.current = { fingerprint, key: crypto.randomUUID() };
+      const updated = await clarifyBlockedTask(token, task.id, { ...command, idempotencyKey: clarificationAttempt.current.key });
+      onUpdated(updated);
+      setClarification("");
+      window.dispatchEvent(new Event("barrels:tasks-changed"));
+    } catch (caught) {
+      setError(taskManagementError(caught, "Clarificarea nu a putut fi salvată. Încearcă din nou."));
+    } finally {
+      pendingRef.current = false;
+      setPending(false);
+    }
+  }
+
+  return (
+    <section className="task-actions manager-clarification-panel" aria-label="Clarificare managerială">
+      <h3>Clarificare managerială</h3>
+      {task.status === "BLOCKED" ? (
+        <>
+          <p><strong>Motivul blocajului:</strong> {task.blockReason || "Motiv indisponibil"}</p>
+          <label>
+            Instrucțiune pentru executant
+            <Input.TextArea
+              disabled={pending}
+              onChange={(event) => setClarification(event.target.value)}
+              placeholder="Scrie clarificarea sau instrucțiunea de lucru"
+              rows={3}
+              value={clarification}
+            />
+          </label>
+          <div className="task-action-section">
+            <h4>Continuă cu același executant</h4>
+            <p>Executant: {task.assigneeName}</p>
+            <p>Termen actual: {task.dueAt ? new Date(task.dueAt).toLocaleString("ro-RO") : "Termen nestabilit"}</p>
+            {deadlineExpired ? <>
+              <p className="muted">Termenul actual a expirat. Alege un termen nou pentru a continua taskul.</p>
+              <label>Termen nou
+                <TaskDeadlinePicker
+                  aria-describedby={continuationInvalid ? continuationErrorId : undefined}
+                  disabled={pending}
+                  onClear={() => setContinuationDeadline({ date: "", hour: "", minute: "00" })}
+                  onConfirm={setContinuationDeadline}
+                  status={continuationInvalid ? "error" : undefined}
+                  value={continuationDeadline}
+                />
+                {continuationInvalid ? <small className="error" id={continuationErrorId} role="alert">Termenul trebuie să fie în viitor.</small> : null}
+              </label>
+            </> : null}
+            <Button disabled={pending || !clarification.trim() || (deadlineExpired && !continuationDueAt)} onClick={() => void submit("CONTINUE")} type="primary">
+              Trimite clarificarea
+            </Button>
+          </div>
+          <div className="task-action-section">
+            <h4>Reatribuie altui executant</h4>
+            <label>
+              Executant nou
+              <Select
+                disabled={pending || !task.responsibleDivisionId}
+                onChange={setAssigneeId}
+                options={assignees.map((assignee) => ({ label: assignee.displayName, value: assignee.userId }))}
+                placeholder="Selectează executantul eligibil"
+                value={assigneeId}
+              />
+            </label>
+            <label>
+              Data termenului pentru reatribuire
+              <TaskDeadlinePicker
+                aria-describedby={dueDateInvalid ? deadlineErrorId : undefined}
+                disabled={pending || !task.responsibleDivisionId}
+                onClear={() => { setDueDate(""); setDueHour(""); setDueMinute("00"); }}
+                onConfirm={({ date, hour, minute }) => { setDueDate(date); setDueHour(hour); setDueMinute(minute); }}
+                status={dueDateInvalid ? "error" : undefined}
+                value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
+              />
+              {dueDateInvalid ? (
+                <small className="error" id={deadlineErrorId} role="alert">
+                  Termenul trebuie să fie în viitor.
+                </small>
+              ) : null}
+            </label>
+            <Button disabled={pending || !clarification.trim() || !selectable || !dueAt} onClick={() => void submit("REASSIGN")}>
+              Clarifică și reatribuie
+            </Button>
+          </div>
+        </>
+      ) : null}
+      {error ? <p className="error" role="alert">{error}</p> : null}
+    </section>
+  );
 }
 
 function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
@@ -611,6 +767,8 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const selectedIsEligible = assignees.some((user) => user.userId === assigneeId);
   const controlsDisabled = pending || !ready || assignees.length === 0;
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
+  const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !dueAt);
+  const deadlineErrorId = `task-reassignment-deadline-error-${task.id}`;
   async function submit(): Promise<void> {
     if (pendingRef.current || !selectedIsEligible || !dueAt) return;
     pendingRef.current = true;
@@ -682,6 +840,7 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       <label>
         Data termenului
         <TaskDeadlinePicker
+          aria-describedby={dueDateInvalid ? deadlineErrorId : undefined}
           disabled={controlsDisabled}
           onClear={() => {
             setDueDate("");
@@ -693,8 +852,14 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
             setDueHour(hour);
             setDueMinute(minute);
           }}
+          status={dueDateInvalid ? "error" : undefined}
           value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
         />
+        {dueDateInvalid ? (
+          <small className="error" id={deadlineErrorId} role="alert">
+            Termenul trebuie să fie în viitor.
+          </small>
+        ) : null}
       </label>
       <button
         className="secondary compact"
@@ -872,7 +1037,7 @@ function ResumePlanActions({
           onClear={() => {
             setDueDate("");
             setDueHour("");
-            setDueMinute("");
+            setDueMinute("00");
           }}
           onConfirm={({ date, hour, minute }) => {
             setDueDate(date);
@@ -1052,26 +1217,24 @@ function KeepBlockedActions({
       {expanded ? (
         <div className="task-blockage-form">
           <p className="muted">Alege momentul la care managementul va reevalua blocajul.</p>
-          <div className="deadline-grid">
-            <label>
-              Data reverificării
-              <TaskDeadlinePicker
-                minuteStep={1}
-                disabled={pending}
-                onClear={() => {
-                  setReviewDate("");
-                  setReviewHour("");
-                  setReviewMinute("00");
-                }}
-                onConfirm={({ date, hour, minute }) => {
-                  setReviewDate(date);
-                  setReviewHour(hour);
-                  setReviewMinute(minute);
-                }}
-                value={{ date: reviewDate, hour: reviewHour, minute: reviewMinute }}
-              />
-            </label>
-          </div>
+          <label>
+            Data reverificării
+            <TaskDeadlinePicker
+              disabled={pending}
+              minuteStep={1}
+              onClear={() => {
+                setReviewDate("");
+                setReviewHour("");
+                setReviewMinute("00");
+              }}
+              onConfirm={({ date, hour, minute }) => {
+                setReviewDate(date);
+                setReviewHour(hour);
+                setReviewMinute(minute);
+              }}
+              value={{ date: reviewDate, hour: reviewHour, minute: reviewMinute }}
+            />
+          </label>
           <label>
             Notă opțională
             <textarea maxLength={2000} onChange={(event) => setNote(event.target.value)} rows={3} value={note} />
@@ -1320,6 +1483,16 @@ export function TasksPage(): React.JSX.Element {
     });
   }
 
+  function recordFollowUp(result: TaskFollowUpResultDto): void {
+    ++taskReadSequence.current;
+    setItems(current => [result.task, ...current.filter(task => task.id !== result.task.id)
+      .map(task => task.id === result.predecessor.id ? result.predecessor : task)]);
+    const next = new URLSearchParams(searchParams);
+    next.set("taskId", result.task.id);
+    next.set("followUpCreated", result.task.code);
+    setSearchParams(next);
+  }
+
   function recordResumePlanDecision(result: TaskResumePlanDecisionResultDto): void {
     updateTask(result.task);
     setResumePlans((current) => ({
@@ -1431,6 +1604,8 @@ export function TasksPage(): React.JSX.Element {
     <section className="tasks-page">
       <p className="eyebrow">EXECUȚIE</p>
       <h1>Taskuri</h1>
+      {focusedTask && searchParams.get("followUpCreated") === focusedTask.code && focusedTask.predecessorTaskId ?
+        <p role="status">Lucrarea anterioară a fost acceptată. Taskul nou {focusedTask.code} a fost creat.</p> : null}
       <TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} />
       {currentCatalog?.error && <div role="alert" className="error">
         <p>{currentCatalog.error}</p>
@@ -1678,7 +1853,28 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {isOpen && canShowOrdinaryReassignment && auth.token ? (
+              {isOpen && auth.token ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
+              {isOpen && task.status === "RESOLVED" && task.managerDecision !== "CLOSED" && auth.token && auth.principal && canReviewTaskResolution(auth.principal, task.locationId) ? (
+                <ResolvedTaskReview
+                  key={`resolved-review:${task.id}:${auth.token}`}
+                  notification={{ id: task.id, taskId: task.id, assigneeId: task.assigneeId, taskStatus: task.status, taskUpdatedAt: task.updatedAt }}
+                  onUpdated={updateTask}
+                  principal={auth.principal}
+                  token={auth.token}
+                  locationId={task.locationId}
+                  onFollowUpCreated={recordFollowUp}
+                />
+              ) : null}
+              {isOpen && task.status !== "RESOLVED" && canManageAssignment && auth.token ? (
+                <ManagerClarificationPanel
+                  key={`clarification:${task.id}:${task.updatedAt}`}
+                  onUpdated={updateTask}
+                  task={task}
+                  currentTime={currentTime}
+                  token={auth.token}
+                />
+              ) : null}
+              {isOpen && canShowOrdinaryReassignment && task.status !== "BLOCKED" && auth.token ? (
                 <ReassignmentActions key={`reassign:${task.id}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} />
               ) : null}
               {isOpen && canAdminClose && auth.token ? (

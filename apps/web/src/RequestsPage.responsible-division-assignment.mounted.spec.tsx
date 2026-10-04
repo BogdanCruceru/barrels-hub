@@ -252,7 +252,7 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
       label.childNodes[0]?.textContent?.trim(),
     );
     expect(labels.indexOf("Divizie responsabilă")).toBeLessThan(labels.indexOf("Executant"));
-    expect(labels.indexOf("Executant")).toBeLessThan(labels.indexOf("Data termenului"));
+    expect(labels.indexOf("Executant")).toBeLessThan(labels.indexOf("Termen"));
     await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
     expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenCalledWith(
       "test-token",
@@ -359,7 +359,7 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
       labels.findIndex((label) => label?.includes("Alt executant eligibil")),
     );
     expect(labels.findIndex((label) => label?.includes("Alt executant eligibil"))).toBeLessThan(
-      labels.findIndex((label) => label?.includes("Data termenului")),
+      labels.findIndex((label) => label?.includes("Termen")),
     );
     await changeValue(labelSelect(panel, "Divizie responsabilă"), divisionA);
     await changeValue(labelSelect(panel, "Alt executant eligibil"), manager.userId);

@@ -325,10 +325,11 @@ export class AttachmentsRepository {
   }
 
   async assertSchemaVersion9(): Promise<void> {
+    if (!(await this.database.hasSchemaCapability(9))) {
+      throw new AttachmentSchemaNotReadyError("Attachment schema v9 is not ready.");
+    }
     const result = await this.database.query<{ ready: boolean }>(
-      `SELECT EXISTS (
-         SELECT 1 FROM schema_migrations WHERE version = 9
-       ) AND to_regclass('attachments') IS NOT NULL
+      `SELECT to_regclass('attachments') IS NOT NULL
          AND EXISTS (
            SELECT 1 FROM information_schema.columns
            WHERE table_schema = current_schema()

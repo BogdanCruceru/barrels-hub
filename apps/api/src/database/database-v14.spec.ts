@@ -1,3 +1,4 @@
+import { HistoricalV16DatabaseService as DatabaseService } from "../../test/historical-v16-database";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -8,7 +9,6 @@ import { describe, expect, it } from "vitest";
 import { PostgresTestHarness } from "../../test/postgres-test-harness";
 import { WorkRequestsRepository } from "../work-requests/work-requests.repository";
 import {
-  DatabaseService,
   POSTGRES_SCHEMA_V14_LOCK_SQL,
   SCHEMA_MIGRATION_V14_SQL,
 } from "./database.service";
@@ -294,9 +294,11 @@ describe("DatabaseService schema v14 responsible division foundation", () => {
         { payload_contains_relation: false, responsible_division_id: null },
       ]);
       // The migration assertions above exercise v14 alone. The current repository
-      // additionally projects the v16 fulfillment relation, so finish startup before its read.
+      // additionally projects v16/v18 relations, so finish real startup before its read.
       await internals(database).runSchemaMigrationV15();
       await internals(database).runSchemaMigrationV16();
+      await database.upgradeToCurrentSchema();
+      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
       expect(await taskSnapshot(database, sentinel.taskId)).toEqual(before);
       await expect(
         new WorkRequestsRepository(database).findTaskById(sentinel.taskId),
@@ -392,6 +394,8 @@ describe("DatabaseService schema v14 responsible division foundation", () => {
         divisionId,
       ]);
       const repository = new WorkRequestsRepository(database);
+      await database.upgradeToCurrentSchema();
+      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
       const current = await repository.findTaskById(sentinel.taskId);
       if (!current) throw new Error("V14 task sentinel is missing from the repository.");
       await expect(
@@ -644,6 +648,10 @@ describe.skipIf(!postgresTestHarness.target.allowed)("PostgreSQL v14 migration p
       expect(new Date(markerAfter.rows[0]?.applied_at ?? 0).toISOString()).toBe(
         new Date(marker.rows[0]?.applied_at ?? 0).toISOString(),
       );
+      await restarted.upgradeToCurrentSchema();
+      expect(await restarted.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
+      expect((await restarted.query("SELECT applied_at FROM schema_migrations WHERE version = 14")).rows)
+        .toEqual(markerAfter.rows);
       await expect(
         new WorkRequestsRepository(restarted).findTaskById(sentinel.taskId),
       ).resolves.toMatchObject({ responsibleDivisionId: divisionId });

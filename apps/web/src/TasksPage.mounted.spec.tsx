@@ -26,10 +26,12 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  getTaskFollowUpOptions: vi.fn(),
   getTaskFilterOptions: vi.fn(),
   listTaskApprovals: vi.fn(),
   getTaskApprovalOptions: vi.fn(),
   adminCloseTask: vi.fn(),
+  clarifyBlockedTask: vi.fn(),
   decideTaskResumePlan: vi.fn(),
   getAttachmentDownload: vi.fn(),
   getTaskResponsibleDivisionOptions: vi.fn(),
@@ -41,20 +43,24 @@ const apiMocks = vi.hoisted(() => ({
   listAssignmentEligibleAssignees: vi.fn(),
   listTaskAttachments: vi.fn(),
   listTaskBlockageHistory: vi.fn(),
+  listTaskOperationalHistory: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
   reassignTask: vi.fn(),
   scheduleTaskBlockageReview: vi.fn(),
   setTaskResponsibleDivision: vi.fn(),
   transitionTask: vi.fn(),
+  verifyTaskResolution: vi.fn(),
 }));
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  getTaskFollowUpOptions: apiMocks.getTaskFollowUpOptions,
   getTaskFilterOptions: apiMocks.getTaskFilterOptions,
   listTaskApprovals: apiMocks.listTaskApprovals,
   getTaskApprovalOptions: apiMocks.getTaskApprovalOptions,
   adminCloseTask: apiMocks.adminCloseTask,
+  clarifyBlockedTask: apiMocks.clarifyBlockedTask,
   decideTaskResumePlan: apiMocks.decideTaskResumePlan,
   getAttachmentDownload: apiMocks.getAttachmentDownload,
   getTaskResponsibleDivisionOptions: apiMocks.getTaskResponsibleDivisionOptions,
@@ -66,12 +72,14 @@ vi.mock("./api", async (importOriginal) => ({
   listAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listTaskAttachments: apiMocks.listTaskAttachments,
   listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
+  listTaskOperationalHistory: apiMocks.listTaskOperationalHistory,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
   reassignTask: apiMocks.reassignTask,
   scheduleTaskBlockageReview: apiMocks.scheduleTaskBlockageReview,
   setTaskResponsibleDivision: apiMocks.setTaskResponsibleDivision,
   transitionTask: apiMocks.transitionTask,
+  verifyTaskResolution: apiMocks.verifyTaskResolution,
 }));
 
 const locationId = "80d56d4a-2165-4c0e-a0e9-d0bf50d69a01";
@@ -299,6 +307,7 @@ describe("TasksPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.getMe.mockResolvedValue(principal);
+    apiMocks.getTaskFollowUpOptions.mockResolvedValue({ canCreateFollowUp: false, responsibleDivisions: [] });
     apiMocks.getTaskFilterOptions.mockResolvedValue({ locations: [], divisions: [] });
     apiMocks.listTaskApprovals.mockResolvedValue([]);
     apiMocks.getTaskApprovalOptions.mockResolvedValue([]);
@@ -318,6 +327,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.listTaskAttachments.mockResolvedValue([]);
     apiMocks.listTasks.mockResolvedValue([task]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
+    apiMocks.listTaskOperationalHistory.mockResolvedValue([]);
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
     apiMocks.reassignTask.mockResolvedValue(task);
     apiMocks.scheduleTaskBlockageReview.mockResolvedValue(task);
@@ -389,6 +399,91 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
     return taskCard(mounted.container, currentTaskId);
   }
+
+  it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER"] as const)("shows the existing resolved review actions for %s without BLOCKED controls", async role => {
+    const viewer: AuthPrincipal = { ...principal, roles: [role] };
+    const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolutionNotes: "Rezolvare originală" };
+    const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
+    expect(exactButton(mounted.container, "Confirmă și închide").disabled).toBe(false);
+    expect(exactButton(mounted.container, "Trimite pentru corectare").disabled).toBe(true);
+    expect(mounted.container.textContent).toContain("Instrucțiune de corectare");
+    expect(mounted.container.querySelector('[aria-label="Clarificare managerială"]')).toBeNull();
+    expect(mounted.container.textContent).not.toContain("Trimite clarificarea");
+  });
+
+  it("confirms resolution from Task detail using the existing endpoint and updates the Task", async () => {
+    const viewer: AuthPrincipal = { ...principal, roles: ["LOCATION_MANAGER"] };
+    const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED" };
+    const closed: TaskDto = { ...resolved, managerDecision: "CLOSED", updatedAt: "2026-10-03T11:00:00Z" };
+    apiMocks.verifyTaskResolution.mockResolvedValue(closed);
+    const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
+    await dispatchClick(exactButton(mounted.container, "Confirmă și închide"));
+    await flushReact();
+    expect(apiMocks.verifyTaskResolution).toHaveBeenCalledWith("test-token", taskId, { action: "CONFIRM_CLOSE", reason: undefined });
+    expect(mounted.container.textContent).toContain("Managerul a confirmat rezolvarea");
+    expect(mounted.container.textContent).not.toContain("Trimite pentru corectare");
+  });
+
+  it("sends correction from Task detail and reads durable correction history after refresh", async () => {
+    const viewer: AuthPrincipal = { ...principal, roles: ["LOCATION_MANAGER"] };
+    const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolutionNotes: "Rezolvare originală" };
+    const corrected: TaskDto = { ...resolved, status: "IN_PROGRESS", managerDecision: "REOPENED", reopenReason: "Verifică etanșarea.", updatedAt: "2026-10-03T11:00:00Z" };
+    apiMocks.verifyTaskResolution.mockImplementation(async () => {
+      apiMocks.listTaskOperationalHistory.mockResolvedValue([{ action: "RESOLUTION_CORRECTION", actorName: viewer.displayName,
+        instructionText: corrected.reopenReason, createdAt: corrected.updatedAt }]);
+      return corrected;
+    });
+    const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
+    const panel = mounted.container.querySelector(".verification-panel")!;
+    await changeValue(panel.querySelector("textarea")!, "   ");
+    expect(exactButton(panel, "Trimite pentru corectare").disabled).toBe(true);
+    await changeValue(panel.querySelector("textarea")!, "Verifică etanșarea.");
+    await dispatchClick(exactButton(panel, "Trimite pentru corectare"));
+    await flushReact();
+    expect(apiMocks.verifyTaskResolution).toHaveBeenCalledWith("test-token", taskId, expect.objectContaining({ action: "REOPEN", reason: corrected.reopenReason,
+      expectedTaskUpdatedAt: resolved.updatedAt, idempotencyKey: expect.any(String) }));
+    expect(mounted.container.textContent).toContain("Corectare solicitată");
+    expect(mounted.container.textContent).toContain(corrected.reopenReason);
+    await mounted.unmount();
+    const refreshed = await mountTasks(viewer, [corrected], `/tasks?taskId=${taskId}`);
+    expect(refreshed.container.textContent).toContain("Corectare solicitată");
+    expect(refreshed.container.textContent).toContain(corrected.reopenReason);
+  });
+
+  it.each([
+    { ...principal, roles: ["STAFF"] },
+    { ...principal, roles: ["ACCOUNTING"] },
+    { ...principal, roles: ["EXECUTIVE_MANAGER"], locationIds: [] },
+    { ...principal, roles: ["LOCATION_MANAGER"], locationIds: ["other-location"] },
+  ] as AuthPrincipal[])("does not show resolved review without the existing role and Location access (%j)", async viewer => {
+    const mounted = await mountTasks(viewer, [{ ...task, assigneeId: "another-executor", status: "RESOLVED" }], `/tasks?taskId=${taskId}`);
+    expect(mounted.container.querySelector(".verification-panel")).toBeNull();
+    expect(apiMocks.verifyTaskResolution).not.toHaveBeenCalled();
+  });
+
+  it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER"] as const)("preserves self-review restrictions in Task detail for %s", async role => {
+    const mounted = await mountTasks({ ...principal, roles: [role] }, [{ ...task, status: "RESOLVED" }], `/tasks?taskId=${taskId}`);
+    expect(mounted.container.textContent).not.toContain("Trimite pentru corectare");
+    expect(mounted.container.textContent.includes("Confirmă și închide")).toBe(role === "EXECUTIVE_MANAGER");
+    expect(apiMocks.verifyTaskResolution).not.toHaveBeenCalled();
+  });
+
+  it("shows correction history to a Location Manager without clarification-write controls after refresh", async () => {
+    apiMocks.listTaskOperationalHistory.mockResolvedValue([{ action: "RESOLUTION_CORRECTION", actorName: "Manager",
+      instructionText: "Verifică etanșarea.", createdAt: task.updatedAt }]);
+    const viewer: AuthPrincipal = { ...principal, roles: ["LOCATION_MANAGER"] };
+    const mounted = await mountTasks(viewer);
+    await openMountedTask(mounted);
+    await flushReact();
+    expect(mounted.container.textContent).toContain("Corectare solicitată");
+    expect(mounted.container.textContent).toContain("Verifică etanșarea.");
+    expect(mounted.container.querySelector('[aria-label="Clarificare managerială"]')).toBeNull();
+    await mounted.unmount();
+    const refreshed = await mountTasks(viewer);
+    await openMountedTask(refreshed);
+    await flushReact();
+    expect(refreshed.container.textContent).toContain("Verifică etanșarea.");
+  });
 
   describe("local Task filters", () => {
     const second: TaskDto = { ...task, id: "second", code: "BT-SECOND", title: "Ușă blocată", locationId: "loc-b", locationName: "Nava",
@@ -895,6 +990,7 @@ describe("TasksPage mounted attachment integration", () => {
     const card = await openMountedTask(mounted);
     expect(Boolean(card.querySelector(".admin-close-actions"))).toBe(allowed);
     expect(Boolean(card.querySelector(".task-reassignment-actions"))).toBe(allowed);
+    expect(Boolean(card.querySelector(".manager-clarification-panel"))).toBe(allowed);
   });
 
   it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"] as const)(
@@ -902,6 +998,7 @@ describe("TasksPage mounted attachment integration", () => {
       const mounted = await mountTasks({ ...principal, roles: [role], locationIds: [] }, [{ ...task, status: "ASSIGNED" }]);
       const card = await openMountedTask(mounted);
       expect(card.querySelector(".admin-close-actions, .task-reassignment-actions")).toBeNull();
+      expect(card.querySelector(".manager-clarification-panel")).toBeNull();
       expect(apiMocks.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
     },
   );
@@ -1168,6 +1265,125 @@ describe("TasksPage mounted attachment integration", () => {
     expect(exactButton(form, "Salvează modificările")).toBeInstanceOf(HTMLButtonElement);
   });
 
+  it("submits a manager continuation with the current Task version and shows durable history", async () => {
+    const manager: AuthPrincipal = { ...principal, displayName: "Synthetic Executive", roles: ["EXECUTIVE_MANAGER"] };
+    const blockedTask: TaskDto = { ...task, assigneeId: "other-assignee", assigneeName: "Other assignee",
+      blockReason: "Awaiting a replacement part.", blockedAt: "2026-08-29T09:00:00.000Z", status: "BLOCKED",
+      dueAt: new Date("2030-09-03T08:00").toISOString(),
+      updatedAt: "2026-08-29T09:00:00.000Z" };
+    apiMocks.listTaskOperationalHistory.mockResolvedValue([
+      { action: "CONTINUE", actorName: manager.displayName, createdAt: blockedTask.updatedAt, instructionText: "Continue after the part arrives." },
+    ]);
+    apiMocks.clarifyBlockedTask.mockRejectedValueOnce(new Error("Synthetic ambiguous response")).mockResolvedValue({ ...blockedTask, blockedReviewAt: null, status: "IN_PROGRESS",
+      updatedAt: "2026-08-29T10:00:00.000Z" });
+    const mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
+    const panel = actionForm(taskCard(mounted.container), "Clarificare managerială");
+    const instruction = panel.querySelector("textarea");
+    if (!(instruction instanceof HTMLTextAreaElement)) throw new Error("Clarification field is missing.");
+    await changeValue(instruction, "Continue after the part arrives.");
+    expect(panel.querySelectorAll("textarea")).toHaveLength(1);
+    expect(panel.textContent).toContain("Continuă cu același executant");
+    expect(panel.textContent).toContain("Reatribuie altui executant");
+    expect(panel.textContent).not.toContain("Autorizația se verifică");
+    expect(panel.textContent).not.toContain("Termenul actual a expirat.");
+    expect(taskCard(mounted.container).textContent).not.toContain("Reatribuie taskul");
+    await dispatchClick(exactButton(panel, "Trimite clarificarea"));
+    await flushReact();
+    expect(panel.textContent).toContain("Clarificarea nu a putut fi salvată. Încearcă din nou.");
+    await dispatchClick(exactButton(panel, "Trimite clarificarea"));
+    await flushReact();
+    expect(apiMocks.clarifyBlockedTask.mock.calls[1]![2]).toEqual(apiMocks.clarifyBlockedTask.mock.calls[0]![2]);
+    expect(apiMocks.clarifyBlockedTask).toHaveBeenCalledWith("test-token", taskId, expect.objectContaining({
+      action: "CONTINUE", clarification: "Continue after the part arrives.", expectedTaskUpdatedAt: blockedTask.updatedAt,
+      idempotencyKey: expect.any(String),
+    }));
+    expect(taskCard(mounted.container).textContent).toContain("Continue after the part arrives.");
+    expect(apiMocks.clarifyBlockedTask.mock.calls[0]![2]).not.toHaveProperty("dueAt");
+  });
+
+  it("requires a future deadline for overdue continuation and clears inline feedback immediately", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T10:12:00"));
+    const manager: AuthPrincipal = { ...principal, roles: ["EXECUTIVE_MANAGER"] };
+    const blockedTask: TaskDto = { ...task, status: "BLOCKED", assigneeId: "other", assigneeName: "Current executor",
+      dueAt: new Date("2026-10-03T08:00").toISOString() };
+    const dueAt = new Date("2026-10-03T11:05").toISOString();
+    apiMocks.clarifyBlockedTask.mockResolvedValue({ ...blockedTask, dueAt, status: "IN_PROGRESS", updatedAt: "2026-10-03T09:06:00Z" });
+    const mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
+    const panel = actionForm(taskCard(mounted.container), "Clarificare managerială");
+    await changeValue(panel.querySelector("textarea")!, "Check the part and continue");
+    expect(panel.textContent).toContain("Current executor");
+    expect(panel.textContent).toContain("Termenul actual a expirat. Alege un termen nou pentru a continua taskul.");
+    expect(exactButton(panel, "Trimite clarificarea").disabled).toBe(true);
+    await dispatchClick(exactButton(panel, "Trimite clarificarea"));
+    expect(apiMocks.clarifyBlockedTask).not.toHaveBeenCalled();
+    await chooseDeadline(panel, "Termen nou", "2026-10-03", "08", "00");
+    const errorId = `task-clarification-continue-deadline-error-${taskId}`;
+    expect(panel.querySelector(`#${errorId}`)?.textContent).toBe("Termenul trebuie să fie în viitor.");
+    expect(deadlineInput(panel, "Termen nou").getAttribute("aria-invalid")).toBe("true");
+    expect(exactButton(panel, "Trimite clarificarea").disabled).toBe(true);
+    await chooseDeadline(panel, "Termen nou", "2026-10-03", "11", "05");
+    expect(panel.querySelector(`#${errorId}`)).toBeNull();
+    expect(exactButton(panel, "Trimite clarificarea").disabled).toBe(false);
+    await dispatchClick(exactButton(panel, "Trimite clarificarea"));
+    expect(apiMocks.clarifyBlockedTask).toHaveBeenCalledWith("test-token", taskId, expect.objectContaining({ action: "CONTINUE", dueAt }));
+    expect(apiMocks.clarifyBlockedTask.mock.calls[0]![2]).not.toHaveProperty("assigneeId");
+  });
+
+  it("explains a past clarification reassignment deadline without changing continuation or eligibility", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T10:12:00"));
+    const manager: AuthPrincipal = { ...principal, roles: ["EXECUTIVE_MANAGER"] };
+    const replacement = { userId: "replacement", displayName: "Eligible replacement" };
+    const blockedTask: TaskDto = { ...task, status: "BLOCKED", assigneeId: "other", blockReason: "Awaiting a part",
+      dueAt: new Date("2026-10-03T11:00").toISOString() };
+    const futureDueAt = new Date("2026-10-03T11:05").toISOString();
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([replacement]);
+    apiMocks.clarifyBlockedTask.mockResolvedValue({ ...blockedTask, status: "IN_PROGRESS", dueAt: futureDueAt });
+    const mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
+    const panel = actionForm(taskCard(mounted.container), "Clarificare managerială");
+    const errorId = `task-clarification-deadline-error-${taskId}`;
+    const deadline = deadlineInput(panel, "Data termenului pentru reatribuire");
+    const instruction = panel.querySelector("textarea");
+    if (!(instruction instanceof HTMLTextAreaElement)) throw new Error("Clarification field is missing.");
+    await changeValue(instruction, "Work instruction");
+    const assignee = panel.querySelector('input[role="combobox"]');
+    if (!(assignee instanceof HTMLInputElement)) throw new Error("Clarification assignee is missing.");
+    await dispatchEventInAct(assignee, new MouseEvent("mousedown", { bubbles: true }));
+    await flushReact();
+    const option = Array.from(document.querySelectorAll(".ant-select-item-option"))
+      .find((candidate) => candidate.textContent?.trim() === replacement.displayName);
+    if (!(option instanceof HTMLElement)) throw new Error("Eligible clarification assignee is missing.");
+    await dispatchClick(option);
+    await flushReact();
+    expect(exactButton(panel, "Clarifică și reatribuie").disabled).toBe(false);
+    await chooseDeadline(panel, "Data termenului pentru reatribuire", "2026-10-03", "08", "00");
+    expect(panel.querySelector(`#${errorId}`)?.textContent).toBe("Termenul trebuie să fie în viitor.");
+    expect(deadline.getAttribute("aria-invalid")).toBe("true");
+    expect(deadline.getAttribute("aria-describedby")).toBe(errorId);
+    expect(panel.querySelector(".ant-picker-status-error")).not.toBeNull();
+    expect(exactButton(panel, "Clarifică și reatribuie").disabled).toBe(true);
+    await dispatchClick(exactButton(panel, "Clarifică și reatribuie"));
+    expect(apiMocks.clarifyBlockedTask).not.toHaveBeenCalled();
+
+    expect(exactButton(panel, "Trimite clarificarea").disabled).toBe(false);
+    await chooseDeadline(panel, "Data termenului pentru reatribuire", "2026-10-03", "11", "05");
+    expect(panel.querySelector(`#${errorId}`)).toBeNull();
+    expect(deadline.hasAttribute("aria-describedby")).toBe(false);
+    expect(deadline.getAttribute("aria-invalid")).not.toBe("true");
+    expect(panel.querySelector(".ant-picker-status-error")).toBeNull();
+    await changeValue(instruction, "");
+    expect(exactButton(panel, "Clarifică și reatribuie").disabled).toBe(true);
+    await changeValue(instruction, "Work instruction");
+    expect(exactButton(panel, "Clarifică și reatribuie").disabled).toBe(false);
+    await dispatchClick(exactButton(panel, "Clarifică și reatribuie"));
+    await flushReact();
+    expect(apiMocks.clarifyBlockedTask).toHaveBeenCalledExactlyOnceWith("test-token", taskId, expect.objectContaining({
+      action: "REASSIGN", assigneeId: replacement.userId, dueAt: futureDueAt, clarification: "Work instruction",
+      expectedTaskUpdatedAt: blockedTask.updatedAt, idempotencyKey: expect.any(String),
+    }));
+  });
+
   it("invalidates a cached plan before rendering a newer task version", async () => {
     const manager: AuthPrincipal = {
       ...principal,
@@ -1207,7 +1423,8 @@ describe("TasksPage mounted attachment integration", () => {
 
     mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
     let card = taskCard(mounted.container);
-    expect(card.textContent).toContain("Reatribuie taskul");
+    expect(card.textContent).not.toContain("Reatribuie taskul");
+    expect(card.textContent).toContain("Reatribuie altui executant");
     expect(card.textContent).toContain("Închide administrativ");
     await dispatchClick(exactButton(card, "Reia lucrul"));
     const resumeForm = card.querySelector(".task-action-section .task-blockage-form");
@@ -1300,7 +1517,8 @@ describe("TasksPage mounted attachment integration", () => {
     const mounted = await mountTasks(manager, [blockedTask], `/tasks?taskId=${taskId}`);
     let card = taskCard(mounted.container);
     expect(card.textContent).toContain("Se încarcă planul de reluare…");
-    expect(card.textContent).toContain("Reatribuie taskul");
+    expect(card.textContent).not.toContain("Reatribuie taskul");
+    expect(card.textContent).toContain("Reatribuie altui executant");
     await dispatchClick(exactButton(card, "Reia lucrul"));
     const resumeForm = card.querySelector(".task-action-section .task-blockage-form");
     if (!(resumeForm instanceof HTMLElement)) throw new Error("Resume deadline form is missing.");
@@ -1806,6 +2024,8 @@ describe("TasksPage mounted attachment integration", () => {
     if (!(selects[0] instanceof HTMLSelectElement)) throw new Error("Reassignment assignee is missing.");
     const submit = exactButton(form, "Reatribuie");
     expect(deadlineInput(form, "Data termenului").value).toBe("");
+    expect(form.querySelector('[role="alert"]')).toBeNull();
+    expect(deadlineInput(form, "Data termenului").getAttribute("aria-invalid")).not.toBe("true");
     expect(submit.disabled).toBe(true);
     await changeValue(selects[0], replacement.id);
     await chooseDeadline(form, "Data termenului", "2030-09-03", "18", "00");
@@ -1879,11 +2099,63 @@ describe("TasksPage mounted attachment integration", () => {
     const selects = form.querySelectorAll("select");
     if (!(selects[0] instanceof HTMLSelectElement)) throw new Error("Reassignment assignee is missing.");
     expect(deadlineInput(form, "Data termenului").value).toBe("03.09.2020 18:13");
+    const deadline = deadlineInput(form, "Data termenului");
+    const errorId = `task-reassignment-deadline-error-${taskId}`;
+    const error = form.querySelector(`#${errorId}`);
+    expect(error?.textContent).toBe("Termenul trebuie să fie în viitor.");
+    expect(error?.getAttribute("role")).toBe("alert");
+    expect(error?.closest("label")?.contains(deadline)).toBe(true);
+    expect(deadline.getAttribute("aria-invalid")).toBe("true");
+    expect(deadline.getAttribute("aria-describedby")).toBe(errorId);
+    expect(form.querySelector(".ant-picker-status-error")).not.toBeNull();
     await changeValue(selects[0], replacement.id);
     expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    await dispatchClick(exactButton(form, "Reatribuie"));
     expect(apiMocks.reassignTask).not.toHaveBeenCalled();
     await chooseDeadlineDate(form, "Data termenului", "2030-09-03");
+    expect(form.querySelector(`#${errorId}`)).toBeNull();
+    expect(deadline.getAttribute("aria-invalid")).not.toBe("true");
+    expect(deadline.hasAttribute("aria-describedby")).toBe(false);
+    expect(form.querySelector(".ant-picker-status-error")).toBeNull();
     expect(exactButton(form, "Reatribuie").disabled).toBe(false);
+  });
+
+  it("explains a selected past same-day reassignment deadline and clears it for a future local time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-10-03T10:12:00"));
+    const manager: AuthPrincipal = {
+      ...principal,
+      roles: ["EXECUTIVE_MANAGER"],
+    };
+    const replacement = { userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4106", displayName: "Replacement Operator" };
+    const currentTask: TaskDto = { ...task, dueAt: new Date("2026-10-03T11:00").toISOString() };
+    const futureDueAt = new Date("2026-10-03T11:05").toISOString();
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([replacement]);
+    apiMocks.reassignTask.mockResolvedValue({ ...currentTask, assigneeId: replacement.userId, dueAt: futureDueAt });
+    const mounted = await mountTasks(manager, [currentTask], `/tasks?taskId=${taskId}`);
+    const form = actionForm(taskCard(mounted.container), "Reatribuie taskul");
+    const select = form.querySelector("select");
+    if (!(select instanceof HTMLSelectElement)) throw new Error("Reassignment assignee is missing.");
+    const errorId = `task-reassignment-deadline-error-${taskId}`;
+    await chooseDeadline(form, "Data termenului", "2026-10-03", "08", "00");
+    expect(form.querySelector(`#${errorId}`)?.textContent).toBe("Termenul trebuie să fie în viitor.");
+    await changeValue(select, replacement.userId);
+    expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    await dispatchClick(exactButton(form, "Reatribuie"));
+    expect(apiMocks.reassignTask).not.toHaveBeenCalled();
+
+    await changeValue(select, "");
+    await chooseDeadline(form, "Data termenului", "2026-10-03", "11", "05");
+    expect(form.querySelector(`#${errorId}`)).toBeNull();
+    expect(exactButton(form, "Reatribuie").disabled).toBe(true);
+    await changeValue(select, replacement.userId);
+    expect(exactButton(form, "Reatribuie").disabled).toBe(false);
+    await dispatchClick(exactButton(form, "Reatribuie"));
+    await flushReact();
+    expect(apiMocks.reassignTask).toHaveBeenCalledExactlyOnceWith("test-token", taskId, {
+      assigneeId: replacement.userId,
+      dueAt: futureDueAt,
+    });
   });
 
   it.each([

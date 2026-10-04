@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   type AssignmentDecisionInput,
   type AuthPrincipal,
@@ -17,6 +17,8 @@ import {
   type TaskBlockageReviewInput,
   type TaskDto,
   type TaskFilterCatalogDto,
+  type TaskManagerClarificationInput,
+  type TaskOperationalHistoryEntryDto,
   type TaskReassignmentInput,
   type TaskResumePlanDecisionDto,
   type TaskResumePlanDecisionInput,
@@ -27,6 +29,10 @@ import {
   type TaskVerificationInput,
   taskAdminClosureSchema,
   taskBlockageReviewSchema,
+  taskManagerClarificationSchema,
+  taskFollowUpSchema,
+  type TaskFollowUpResultDto,
+  type TaskFollowUpOptionsDto,
   taskReassignmentSchema,
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
@@ -42,6 +48,7 @@ import {
   Injectable,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
@@ -56,11 +63,13 @@ import {
 } from "./admin-task-responsible-division.repository";
 import { AssignmentEligibilityRepository } from "./assignment-eligibility.repository";
 import { BlockageReviewConfig } from "./blockage-review.config";
+import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
 import type { ManagerNotificationRecord } from "./work-requests.repository";
 import {
   TaskAdminClosureConflictError,
   TaskBlockageReviewConflictError,
   TaskBlockageReviewDeadlineError,
+  TaskClarificationIdempotencyConflictError,
   TaskReassignmentAssigneeError,
   TaskReassignmentConflictError,
   TaskResumeConflictError,
@@ -163,6 +172,7 @@ export class WorkRequestsService {
     private readonly assignmentEligibility?: AssignmentEligibilityRepository,
     @Optional()
     private readonly taskWriteScopes: TaskManagementScopeAuthorization = new TaskManagementScopeAuthorization(authorization),
+    @Optional() private readonly operationalEvents: TaskOperationalEventsRepository = repository.getOperationalEventsRepository(),
   ) {}
 
   async create(
@@ -1025,6 +1035,276 @@ export class WorkRequestsService {
     return saved;
   }
 
+  async createTaskFollowUp(taskId: string, rawInput: unknown, principal: AuthPrincipal): Promise<TaskFollowUpResultDto> {
+    const parsed = taskFollowUpSchema.safeParse(rawInput);
+    if (!parsed.success) throw new BadRequestException({ error: "validation_failed", fields: parsed.error.flatten().fieldErrors });
+    const input = parsed.data;
+    // Unlike legacy memory commands, this compound action requires real rollback.
+    if (!this.repository.persistent) throw new ServiceUnavailableException({ error: "follow_up_persistence_required" });
+    const dueAt = new Date(input.dueAt).toISOString();
+    const expectedTaskUpdatedAt = new Date(input.expectedTaskUpdatedAt).toISOString();
+    const fingerprint = createHash("sha256").update(JSON.stringify({ instruction: input.instruction,
+      assigneeId: input.assigneeId, responsibleDivisionId: input.responsibleDivisionId, dueAt, expectedTaskUpdatedAt })).digest("hex");
+    return this.repository.withTaskForUpdate(taskId, async (current, transaction) => {
+      if (!current) throw new NotFoundException("Taskul nu a fost găsit.");
+      if (!transaction) throw new ServiceUnavailableException({ error: "follow_up_persistence_required" });
+      const request = await this.repository.findById(current.sourceRequestId, transaction, true);
+      if (!request) throw new ConflictException({ error: "follow_up_state_changed" });
+      // Existing order: Task -> Request -> sorted users -> catalogs/memberships.
+      const divisions = [...new Set([current.responsibleDivisionId, input.responsibleDivisionId].filter((id): id is string => Boolean(id)))].sort();
+      for (const divisionId of divisions) await this.repository.lockIndependentAssignmentContext(
+        transaction, principal.userId, current.locationId, input.assigneeId, divisionId);
+      await this.assertFollowUpAuthority(current, principal, transaction, input.responsibleDivisionId);
+      const prior = await this.operationalEvents.findByIdempotency(principal.userId, current.id, "FOLLOW_UP_CREATED", input.idempotencyKey, transaction);
+      if (prior) {
+        if (prior.payloadFingerprint !== fingerprint) throw new ConflictException({ error: "idempotency_conflict" });
+        const child = prior.followUpTaskId && await this.repository.findTaskById(prior.followUpTaskId, transaction);
+        if (!child || child.predecessorTaskId !== current.id || child.sourceRequestId !== request.id) {
+          throw new ConflictException({ error: "follow_up_state_changed" });
+        }
+        return { predecessor: current, task: child };
+      }
+      if (!this.isCurrentFollowUpPredecessor(current, request) || !sameInstant(current.updatedAt, expectedTaskUpdatedAt)) {
+        throw new ConflictException({ error: "follow_up_state_changed" });
+      }
+      if (!(await this.supportsTaskFollowUp(current, request, transaction))) {
+        throw new ConflictException({ error: "follow_up_scope_not_supported" });
+      }
+      if ((await this.repository.listTaskFollowUps(current.id, transaction)).length) throw new ConflictException({ error: "follow_up_already_exists" });
+      const division = await this.validateResponsibleDivision(current.locationId, input.responsibleDivisionId, transaction);
+      if (!(await this.getAssignmentEligibilityRepository().hasActiveMembership(input.assigneeId, current.locationId, division.id, transaction))) {
+        throw this.assigneeNotEligibleForDivision();
+      }
+      const assignee = (await transaction.query<{ id: string; display_name: string }>(
+        "SELECT id,display_name FROM users WHERE id=$1 AND active=true", [input.assigneeId])).rows[0];
+      if (!assignee) throw this.assigneeNotEligibleForDivision();
+      const clock = (await transaction.query<{ now: Date | string }>(
+        "SELECT GREATEST(clock_timestamp(),$1::timestamptz + interval '1 millisecond',$2::timestamptz + interval '1 millisecond') AS now",
+        [current.updatedAt, request.updatedAt])).rows[0]!;
+      const now = new Date(clock.now).toISOString();
+      if (Date.parse(dueAt) <= Date.parse(now)) throw new BadRequestException("Termenul trebuie să fie în viitor.");
+      // Keep existing acceptance/completion gates and evidence on the predecessor.
+      const predecessor = await this.repository.updateTaskAfterResolution({ ...current, managerDecision: "CLOSED",
+        verifiedAt: now, verifiedById: principal.userId, updatedAt: now }, transaction);
+      const child = await this.repository.saveTask({ id: randomUUID(), code: await this.repository.nextTaskCode(transaction),
+        title: current.title, description: input.instruction, predecessorTaskId: current.id,
+        sourceRequestId: request.id, sourceRequestCode: request.code, locationId: current.locationId,
+        responsibleDivisionId: division.id, assigneeId: assignee.id, assigneeName: assignee.display_name,
+        dueAt, status: "ASSIGNED", blockedReviewAt: null, createdAt: now, updatedAt: now }, transaction);
+      const event = await this.operationalEvents.append({ id: randomUUID(), actorId: principal.userId, taskId: current.id,
+        eventType: "FOLLOW_UP_CREATED", followUpTaskId: child.id, instructionText: input.instruction,
+        idempotencyKey: input.idempotencyKey, payloadFingerprint: fingerprint, createdAt: now }, transaction);
+      await this.repository.update({ ...request, assignedTaskId: child.id, status: "ASSIGNED", updatedAt: now }, transaction);
+      await this.markTaskResolutionNotificationsRead(current.id, principal.userId, now, transaction);
+      await this.audit.record({ action: "task.closed", actorId: principal.userId, resourceId: current.id, resourceType: "task",
+        metadata: { assigneeId: current.assigneeId, result: "CLOSED", selfVerified: current.assigneeId === principal.userId,
+          taskId: current.id, verifierId: principal.userId, followUpTaskId: child.id } }, transaction);
+      await this.audit.record({ action: "task.follow_up_created", actorId: principal.userId, resourceId: child.id, resourceType: "task",
+        metadata: { predecessorTaskId: current.id, operationalEventId: event.id, instruction: input.instruction,
+          assigneeId: child.assigneeId, responsibleDivisionId: division.id, dueAt } }, transaction);
+      await this.outbox.append({ aggregateId: current.id, type: "task.closed", payload: { assigneeId: current.assigneeId,
+        requestId: request.id, taskCode: current.code, taskUpdatedAt: predecessor.updatedAt, verifiedAt: now } }, transaction);
+      await this.outbox.append({ aggregateId: child.id, type: "task.assigned", payload: { assigneeId: child.assigneeId,
+        requestId: request.id, taskCode: child.code, taskUpdatedAt: child.updatedAt } }, transaction);
+      return { predecessor, task: child };
+    });
+  }
+
+  private isCurrentFollowUpPredecessor(task: TaskDto, request: WorkRequestDto): boolean {
+    return task.status === "RESOLVED" && !task.managerDecision && request.status === "RESOLVED" && request.assignedTaskId === task.id;
+  }
+
+  private async supportsTaskFollowUp(task: TaskDto, request: WorkRequestDto, transaction: DatabaseTransaction): Promise<boolean> {
+    const linked = (await transaction.query("SELECT id FROM work_requests WHERE source_task_id=$1 LIMIT 1", [task.id])).rows.length > 0;
+    return request.kind === "PROBLEM_REPORT" && !request.sourceTaskId && !task.fulfillmentApprovalId && !linked && request.locationId === task.locationId;
+  }
+
+  private async assertFollowUpAuthority(task: TaskDto, principal: AuthPrincipal, transaction: DatabaseTransaction,
+    childDivisionId?: string): Promise<AuthPrincipal> {
+    const actor = (await transaction.query<{ active: boolean; roles: AuthPrincipal["roles"]; location_ids: string[] }>(
+      "SELECT active,roles,location_ids FROM users WHERE id=$1", [principal.userId])).rows[0];
+    if (!actor?.active) throw new ForbiddenException({ error: "follow_up_forbidden" });
+    const canonicalPrincipal = { ...principal, roles: actor.roles, locationIds: actor.location_ids };
+    // Both supplied session access and current canonical access must allow this Location.
+    await this.taskWriteScopes.assertCanWrite(principal, task, transaction);
+    await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, task, transaction);
+    if (childDivisionId) await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, { ...task, responsibleDivisionId: childDivisionId }, transaction);
+    if (task.assigneeId === principal.userId && !canonicalPrincipal.roles.includes("EXECUTIVE_MANAGER")) {
+      throw new ForbiddenException("Responsabilul nu își poate verifica propria rezolvare.");
+    }
+    return canonicalPrincipal;
+  }
+
+  async taskFollowUpOptions(taskId: string, principal: AuthPrincipal): Promise<TaskFollowUpOptionsDto> {
+    if (!isUuid(taskId)) throw new BadRequestException({ error: "task_id_invalid" });
+    return this.repository.withReadableTaskSnapshot(taskId, principal, async (task, transaction) => {
+      const unavailable: TaskFollowUpOptionsDto = { canCreateFollowUp: false, responsibleDivisions: [] };
+      if (!transaction) return unavailable;
+      let canonicalPrincipal: AuthPrincipal;
+      try { canonicalPrincipal = await this.assertFollowUpAuthority(task, principal, transaction); }
+      catch (error) { if (error instanceof ForbiddenException) return unavailable; throw error; }
+      const request = await this.repository.findById(task.sourceRequestId, transaction);
+      if (!request || !this.isCurrentFollowUpPredecessor(task, request) || !(await this.supportsTaskFollowUp(task, request, transaction))
+        || (await this.repository.listTaskFollowUps(task.id, transaction)).length) return unavailable;
+      const catalog = this.getResponsibleDivisionRepository();
+      if (!(await catalog.findLocationById(task.locationId, transaction))?.active) return unavailable;
+      const responsibleDivisions: TaskAssignmentDivisionOptionDto[] = [];
+      for (const division of await catalog.listSelectableDivisions(task.locationId, transaction)) {
+        try {
+          await this.taskWriteScopes.assertCanWrite(canonicalPrincipal, { ...task, responsibleDivisionId: division.divisionId }, transaction);
+          responsibleDivisions.push(division);
+        } catch (error) { if (!(error instanceof ForbiddenException)) throw error; }
+      }
+      responsibleDivisions.sort((a, b) => a.name.localeCompare(b.name, "ro") || a.divisionId.localeCompare(b.divisionId));
+      return { canCreateFollowUp: responsibleDivisions.length > 0, responsibleDivisions };
+    });
+  }
+
+  async clarifyBlockedTask(
+    taskId: string,
+    rawInput: unknown,
+    principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const parsed = taskManagerClarificationSchema.safeParse(rawInput);
+    if (!parsed.success) {
+      throw new BadRequestException({
+        error: "validation_failed",
+        fields: parsed.error.flatten().fieldErrors,
+      });
+    }
+    const input: TaskManagerClarificationInput = parsed.data;
+    if (input.action === "REASSIGN" && input.dueAt) this.assertFutureDueAt(input.dueAt);
+    const assignee = input.action === "REASSIGN" && input.assigneeId
+      ? await this.identity.findDirectoryUser(input.assigneeId)
+      : undefined;
+    if (input.action === "REASSIGN" && !assignee) {
+      throw new BadRequestException("Responsabilul nu există.");
+    }
+    const dueAt = input.dueAt ? new Date(input.dueAt).toISOString() : undefined;
+    const fingerprint = createHash("sha256")
+      .update(JSON.stringify({
+        action: input.action,
+        assigneeId: input.assigneeId ?? null,
+        clarification: input.clarification,
+        dueAt: dueAt ?? null,
+        expectedTaskUpdatedAt: input.expectedTaskUpdatedAt,
+      }))
+      .digest("hex");
+
+    let result;
+    try {
+      result = await this.repository.clarifyBlockedTask({
+        action: input.action,
+        actorId: principal.userId,
+        assigneeId: assignee?.id,
+        assigneeName: assignee?.displayName,
+        authorizeTaskWrite: (current, transaction) =>
+          this.taskWriteScopes.assertCanWrite(principal, current, transaction),
+        dueAt,
+        eventId: randomUUID(),
+        expectedTaskUpdatedAt: input.expectedTaskUpdatedAt,
+        idempotencyKey: input.idempotencyKey,
+        instructionText: input.clarification,
+        payloadFingerprint: fingerprint,
+        taskId,
+        validateEligibility: async (current, transaction) => {
+          if (!assignee) throw new TaskReassignmentAssigneeError();
+          if (!current.responsibleDivisionId) {
+            throw new ConflictException({
+              error: "task_responsible_division_required",
+              message: "Selectează divizia responsabilă a taskului înainte de reatribuire.",
+            });
+          }
+          await this.validateResponsibleDivision(current.locationId, current.responsibleDivisionId, transaction);
+          if (!transaction) await this.getAssignableUser(assignee.id, current.locationId);
+          if (!(await this.getAssignmentEligibilityRepository().hasActiveMembership(
+            assignee.id,
+            current.locationId,
+            current.responsibleDivisionId,
+            transaction,
+          ))) throw this.assigneeNotEligibleForDivision();
+        },
+      });
+    } catch (error) {
+      if (error instanceof TaskClarificationIdempotencyConflictError) {
+        throw new ConflictException({ error: "idempotency_conflict" });
+      }
+      if (error instanceof TaskResumePlanLockedError) {
+        throw new ConflictException({ error: "resume_plan_locked" });
+      }
+      if (error instanceof TaskReassignmentAssigneeError) {
+        throw new BadRequestException("Responsabilul nu este activ sau nu aparține locației.");
+      }
+      if (error instanceof TaskReassignmentConflictError) {
+        throw new ConflictException({
+          error: "task_state_changed",
+          message: "Taskul nu mai este blocat în versiunea curentă. Reîncarcă și încearcă din nou.",
+        });
+      }
+      throw error;
+    }
+
+    if (!result.replayed && !this.repository.persistent) {
+      const eventId = randomUUID();
+      await this.operationalEvents?.append({
+        actorId: principal.userId,
+        createdAt: result.task.updatedAt,
+        eventType: "BLOCKED_CLARIFICATION",
+        followUpTaskId: null,
+        id: eventId,
+        idempotencyKey: input.idempotencyKey,
+        instructionText: input.clarification,
+        payloadFingerprint: fingerprint,
+        taskId: result.task.id,
+      });
+      await this.audit.record({
+        action: input.action === "CONTINUE" ? "task.blocked_clarification_continued" : "task.blocked_clarification_reassigned",
+        actorId: principal.userId,
+        metadata: { operationalEventId: eventId, clarification: input.clarification,
+          ...(input.action === "REASSIGN" ? { newAssigneeName: result.task.assigneeName } : {}) },
+        resourceId: result.task.id,
+        resourceType: "task",
+      });
+      await this.outbox.append({
+        aggregateId: result.task.id,
+        payload: input.action === "REASSIGN"
+          ? { newAssigneeId: result.task.assigneeId, taskUpdatedAt: result.task.updatedAt }
+          : { assigneeId: result.task.assigneeId, taskUpdatedAt: result.task.updatedAt },
+        type: input.action === "REASSIGN" ? "task.reassigned" : "task.blocked_clarification",
+      });
+    }
+    return result.task;
+  }
+
+  async listTaskOperationalHistory(
+    taskId: string,
+    principal: AuthPrincipal,
+  ): Promise<TaskOperationalHistoryEntryDto[]> {
+    const task = await this.repository.findTaskById(taskId);
+    if (!task || !(await this.repository.canReadTask(principal, task))) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
+    const events = await this.operationalEvents?.listForTask(taskId) ?? [];
+    const auditByEventId = new Map(
+      (await this.audit.list())
+        .filter((entry) => entry.resourceType === "task" && entry.resourceId === taskId)
+        .map((entry) => [typeof entry.metadata?.operationalEventId === "string" ? entry.metadata.operationalEventId : "", entry]),
+    );
+    return Promise.all(events.filter((event) => event.eventType === "BLOCKED_CLARIFICATION" || event.eventType === "RESOLUTION_CORRECTION").map(async (event) => {
+      const audit = auditByEventId.get(event.id);
+      const actor = await this.identity.findDirectoryUser(event.actorId);
+      return {
+        action: event.eventType === "RESOLUTION_CORRECTION" ? "RESOLUTION_CORRECTION" as const
+          : audit?.action === "task.blocked_clarification_reassigned" ? "REASSIGN" as const : "CONTINUE" as const,
+        actorName: actor?.displayName ?? "Manager",
+        createdAt: event.createdAt,
+        instructionText: event.instructionText,
+        ...(typeof audit?.metadata?.newAssigneeName === "string"
+          ? { reassignedToName: audit.metadata.newAssigneeName } : {}),
+      };
+    }));
+  }
+
   async adminCloseTask(
     taskId: string,
     rawInput: unknown,
@@ -1154,8 +1434,15 @@ export class WorkRequestsService {
     if (selfVerification && !executiveSelfClose) {
       throw new ForbiddenException("Responsabilul nu își poate verifica propria rezolvare.");
     }
+    if (decision.action === "REOPEN" && this.repository.persistent) {
+      return this.verifyTaskResolutionAtomically(task, decision, principal, selfVerification);
+    }
+    if (decision.action === "REOPEN" && await this.replayResolutionCorrection(task, decision, principal)) return task;
     if (task.status !== "RESOLVED" || task.managerDecision === "CLOSED") {
       throw new ConflictException("Rezolvarea nu mai așteaptă verificarea managerului.");
+    }
+    if (decision.expectedTaskUpdatedAt && !sameInstant(task.updatedAt, decision.expectedTaskUpdatedAt)) {
+      throw new ConflictException("Rezolvarea a fost deja verificată de alt manager.");
     }
     if (this.repository.persistent) {
       return this.verifyTaskResolutionAtomically(task, decision, principal, selfVerification);
@@ -1217,6 +1504,7 @@ export class WorkRequestsService {
     await this.markTaskResolutionNotificationsRead(task.id, principal.userId, now);
 
     const eventType = reopened ? "task.reopened" : "task.closed";
+    if (reopened) await this.appendResolutionCorrection(savedTask, decision, principal);
     await this.audit.record({
       action: eventType,
       actorId: principal.userId,
@@ -1429,6 +1717,7 @@ export class WorkRequestsService {
         : undefined;
     return {
       assigneeId: task?.assigneeId,
+      taskUpdatedAt: task?.updatedAt,
       assigneeName: notification.assigneeName,
       blockedReviewAt: task?.status === "BLOCKED" ? task.blockedReviewAt : null,
       createdAt: notification.createdAt,
@@ -1824,12 +2113,20 @@ export class WorkRequestsService {
   ): Promise<TaskDto> {
     try {
       return await this.repository.withTaskForUpdate(expected.id, async (current, transaction) => {
+        if (current && transaction && decision.action === "REOPEN") {
+          // Keep the existing review authority, not Slice B's narrower write policy.
+          if (!this.authorization.canReceiveTaskNotifications(principal, current.locationId) || current.assigneeId === principal.userId) {
+            throw new ForbiddenException("Nu poți verifica acest task.");
+          }
+          if (await this.replayResolutionCorrection(current, decision, principal, transaction)) return current;
+        }
         if (
           !current ||
           !transaction ||
           current.status !== "RESOLVED" ||
           current.managerDecision ||
-          current.updatedAt !== expected.updatedAt
+          current.updatedAt !== expected.updatedAt ||
+          (decision.expectedTaskUpdatedAt && !sameInstant(current.updatedAt, decision.expectedTaskUpdatedAt))
         ) {
           throw new TaskVerificationConflictError();
         }
@@ -1890,6 +2187,7 @@ export class WorkRequestsService {
           transaction,
         );
         const eventType = reopened ? "task.reopened" : "task.closed";
+        if (reopened) await this.appendResolutionCorrection(savedTask, decision, principal, transaction);
         await this.audit.record({
           action: eventType,
           actorId: principal.userId,
@@ -1925,6 +2223,38 @@ export class WorkRequestsService {
       }
       throw error;
     }
+  }
+
+  private correctionFingerprint(decision: TaskVerificationInput): string {
+    return createHash("sha256").update(JSON.stringify({
+      reason: decision.reason,
+      expectedTaskUpdatedAt: decision.expectedTaskUpdatedAt
+        ? new Date(decision.expectedTaskUpdatedAt).toISOString() : null,
+    })).digest("hex");
+  }
+
+  private async replayResolutionCorrection(task: TaskDto, decision: TaskVerificationInput,
+    principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<boolean> {
+    if (!decision.idempotencyKey) return false;
+    const prior = await this.operationalEvents.findByIdempotency(
+      principal.userId, task.id, "RESOLUTION_CORRECTION", decision.idempotencyKey, transaction,
+    );
+    if (!prior) return false;
+    if (prior.payloadFingerprint !== this.correctionFingerprint(decision)) {
+      throw new ConflictException({ error: "idempotency_conflict" });
+    }
+    return true;
+  }
+
+  private async appendResolutionCorrection(task: TaskDto, decision: TaskVerificationInput,
+    principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<void> {
+    await this.operationalEvents.append({
+      id: randomUUID(), taskId: task.id, actorId: principal.userId,
+      eventType: "RESOLUTION_CORRECTION", instructionText: decision.reason!,
+      createdAt: task.updatedAt, followUpTaskId: null,
+      idempotencyKey: decision.idempotencyKey ?? null,
+      payloadFingerprint: decision.idempotencyKey ? this.correctionFingerprint(decision) : null,
+    }, transaction);
   }
 
   private latestManagerNotificationPerTask(

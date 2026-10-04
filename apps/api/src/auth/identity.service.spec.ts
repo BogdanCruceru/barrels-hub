@@ -77,6 +77,27 @@ describe("IdentityService demo-user activation", () => {
 
     expect(query).not.toHaveBeenCalled();
   });
+
+  it.each(["LEGACY", "CLEAN_BASELINE"])(
+    "preserves LEGACY seeding but rejects CLEAN seeding before writes (%s)",
+    async (origin) => {
+      const query = vi.fn().mockResolvedValue({ rows: [] });
+      const schemaState = vi.fn().mockResolvedValue({ origin });
+      const target = { enabled: true, query, schemaState } as unknown as DatabaseService;
+      const identity = new IdentityService(
+        new ConfigService({ DEMO_USERS_ENABLED: "true", NODE_ENV: "test" }),
+        target,
+      );
+      if (origin === "CLEAN_BASELINE") {
+        await expect(identity.onModuleInit()).rejects.toThrow("clean_origin_demo_seeding_forbidden");
+        expect(query).not.toHaveBeenCalled();
+      } else {
+        await identity.onModuleInit();
+        expect(query).toHaveBeenCalledTimes(6);
+      }
+      expect(schemaState).toHaveBeenCalledOnce();
+    },
+  );
 });
 
 beforeAll(async () => {

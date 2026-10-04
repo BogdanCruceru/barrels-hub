@@ -9,9 +9,10 @@ import type {
   TaskResumePlanDecisionDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { ConflictException, Injectable, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
+import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
 import { canReadMemoryTask, readableTaskIds, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import { independentRequestAccess, memoryRequestAccess, requestLocationAccess } from "../authorization/independent-request.policy";
 import type { AuditEvent, OutboxEvent } from "../audit/audit.service";
@@ -77,6 +78,7 @@ export class TaskResumeConflictError extends Error {}
 export class TaskResumePlanConflictError extends Error {}
 export class TaskResumePlanDeadlineError extends Error {}
 export class TaskResumePlanAssigneeError extends Error {}
+export class TaskClarificationIdempotencyConflictError extends Error {}
 export class TaskBlockageReviewConflictError extends Error {}
 export class TaskBlockageReviewDeadlineError extends Error {}
 export class WorkRequestReviewConflictError extends Error {}
@@ -123,6 +125,26 @@ export interface ReassignTaskPersistenceInput extends AuthorizedTaskWrite {
   taskId: string;
   updatedAt: string;
   validateEligibility: (task: TaskDto, transaction?: DatabaseTransaction) => Promise<void>;
+}
+
+export interface BlockedTaskClarificationPersistenceInput extends AuthorizedTaskWrite {
+  action: "CONTINUE" | "REASSIGN";
+  actorId: string;
+  assigneeId?: string;
+  assigneeName?: string;
+  dueAt?: string;
+  eventId: string;
+  expectedTaskUpdatedAt: string;
+  idempotencyKey: string;
+  instructionText: string;
+  payloadFingerprint: string;
+  taskId: string;
+  validateEligibility?: (task: TaskDto, transaction?: DatabaseTransaction) => Promise<void>;
+}
+
+export interface BlockedTaskClarificationPersistenceResult {
+  replayed: boolean;
+  task: TaskDto;
 }
 
 export interface BlockTaskPersistenceInput {
@@ -173,7 +195,7 @@ type TaskPayload = Omit<
 
 // A scalar LEFT JOIN projection also works in RETURNING and keeps FOR UPDATE
 // locking the Task only. Missing/inactive catalog rows must never hide a Task.
-const taskDisplayProjection = `fulfillment_approval_id, (SELECT jsonb_build_object(
+const taskDisplayProjection = `fulfillment_approval_id, predecessor_task_id, (SELECT jsonb_build_object(
   'locationCode', location.code, 'locationName', location.name,
   'responsibleDivisionCode', division.code, 'responsibleDivisionName', division.name)
   FROM (VALUES (1)) AS display_root(value)
@@ -183,6 +205,7 @@ const taskDisplayProjection = `fulfillment_approval_id, (SELECT jsonb_build_obje
 
 interface TaskRow {
   fulfillment_approval_id?: string | null;
+  predecessor_task_id?: string | null;
   assignee_id: string;
   blocked_review_at: Date | string | null;
   due_at: string | null;
@@ -199,6 +222,7 @@ function taskFromRow(row: TaskRow): TaskDto {
   const task = {
     ...payload,
     ...(row.fulfillment_approval_id ? { fulfillmentApprovalId: row.fulfillment_approval_id } : {}),
+    predecessorTaskId: row.predecessor_task_id ?? null,
     assigneeId: row.assignee_id ?? row.payload.assigneeId,
     locationId: row.location_id ?? row.payload.locationId,
     locationCode: row.display_metadata?.locationCode ?? null,
@@ -219,6 +243,7 @@ function taskFromRow(row: TaskRow): TaskDto {
 function taskPayload(task: TaskDto): TaskPayload {
   const {
     fulfillmentApprovalId: _fulfillmentApprovalId,
+    predecessorTaskId: _predecessorTaskId,
     blockedReviewAt: _blockedReviewAt,
     dueAt: _dueAt,
     responsibleDivisionId: _responsibleDivisionId,
@@ -327,6 +352,23 @@ function reassignedTask(
 
 @Injectable()
 export class WorkRequestsRepository {
+  private continuationDeadline(task: TaskDto, replacement: string | undefined, now: string): string | undefined {
+    if (!task.dueAt || Date.parse(task.dueAt) > Date.parse(now)) {
+      if (replacement) throw new BadRequestException("Continuarea păstrează termenul curent dacă acesta nu a expirat.");
+      return task.dueAt;
+    }
+    if (!replacement) throw new BadRequestException("Termenul actual a expirat. Alege un termen nou pentru a continua taskul.");
+    if (!Number.isFinite(Date.parse(replacement)) || Date.parse(replacement) <= Date.parse(now)) {
+      throw new BadRequestException("Termenul trebuie să fie în viitor.");
+    }
+    return replacement;
+  }
+  private operationalHistory?: TaskOperationalEventsRepository;
+
+  getOperationalEventsRepository(): TaskOperationalEventsRepository {
+    return this.operationalHistory ??= new TaskOperationalEventsRepository(this.database);
+  }
+  private readonly blockedClarificationIdempotency = new Map<string, { fingerprint: string; taskId: string }>();
   private readonly idempotency = new Map<string, string>();
   private readonly managerNotifications = new Map<string, ManagerNotificationRecord>();
   private readonly requests = new Map<string, WorkRequestDto>();
@@ -362,6 +404,23 @@ export class WorkRequestsRepository {
 
   async canReadTask(principal: AuthPrincipal, task: TaskDto): Promise<boolean> {
     return (await this.filterReadableTasks(principal, [task])).length === 1;
+  }
+
+  async withReadableTaskSnapshot<T>(taskId: string, principal: AuthPrincipal,
+    work: (task: TaskDto, transaction?: DatabaseTransaction) => Promise<T>): Promise<T> {
+    const read = async (transaction?: DatabaseTransaction): Promise<T> => {
+      const task = await this.findTaskById(taskId, transaction);
+      const readable = task && (transaction
+        ? (await readableTaskIds(transaction, principal.userId, [task.id])).has(task.id)
+        : await this.canReadTask(principal, task));
+      if (!task || !readable) throw new NotFoundException("Taskul nu a fost găsit.");
+      return work(task, transaction);
+    };
+    if (!this.database?.enabled) return read();
+    return this.database.transaction(async transaction => {
+      await transaction.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      return read(transaction);
+    });
   }
 
   async listReadableTasks(principal: AuthPrincipal): Promise<TaskDto[]> {
@@ -915,8 +974,8 @@ export class WorkRequestsRepository {
       const result = await (transaction ?? this.database).query<TaskRow>(
         `INSERT INTO tasks
            (id, source_request_id, assignee_id, location_id, responsible_division_id,
-            due_at, blocked_review_at, payload, created_at, updated_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10)
+            predecessor_task_id, due_at, blocked_review_at, payload, created_at, updated_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11)
          RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
                    responsible_division_id, source_request_id, ${taskDisplayProjection}`,
         [
@@ -925,6 +984,7 @@ export class WorkRequestsRepository {
           task.assigneeId,
           task.locationId,
           task.responsibleDivisionId ?? null,
+          task.predecessorTaskId ?? null,
           task.dueAt ?? null,
           task.blockedReviewAt,
           JSON.stringify(taskPayload(task)),
@@ -936,6 +996,21 @@ export class WorkRequestsRepository {
     }
     this.tasks.set(task.id, structuredClone(task));
     return this.memoryTaskProjection(task);
+  }
+
+  async listTaskFollowUps(predecessorTaskId: string, transaction?: DatabaseTransaction): Promise<TaskDto[]> {
+    if (this.database?.enabled) {
+      const result = await (transaction ?? this.database).query<TaskRow>(
+        `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                responsible_division_id, source_request_id, ${taskDisplayProjection}
+         FROM tasks WHERE predecessor_task_id = $1 ORDER BY created_at ASC`,
+        [predecessorTaskId],
+      );
+      return result.rows.map(taskFromRow);
+    }
+    return [...this.tasks.values()]
+      .filter((task) => task.predecessorTaskId === predecessorTaskId)
+      .map((task) => this.memoryTaskProjection(task));
   }
 
   // Lifecycle callers supply the source snapshot; the unguarded form remains
@@ -2054,6 +2129,171 @@ export class WorkRequestsRepository {
     });
     if ("error" in outcome) throw outcome.error;
     return outcome.task;
+  }
+
+  async clarifyBlockedTask(
+    input: BlockedTaskClarificationPersistenceInput,
+  ): Promise<BlockedTaskClarificationPersistenceResult> {
+    if (this.database?.enabled) {
+      return this.database.transaction(async (transaction) => {
+        const currentResult = await transaction.query<TaskRow>(
+          `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
+                  responsible_division_id, source_request_id, ${taskDisplayProjection}
+           FROM tasks WHERE id = $1 FOR UPDATE`,
+          [input.taskId],
+        );
+        const current = currentResult.rows[0] ? taskFromRow(currentResult.rows[0]) : undefined;
+        if (!current) throw new TaskReassignmentConflictError();
+        await input.authorizeTaskWrite(current, transaction);
+
+        const priorEvent = await transaction.query<{ payload_fingerprint: string | null }>(
+          `SELECT payload_fingerprint FROM task_operational_events
+           WHERE actor_id=$1 AND task_id=$2 AND event_type='BLOCKED_CLARIFICATION' AND idempotency_key=$3
+           FOR UPDATE`,
+          [input.actorId, input.taskId, input.idempotencyKey],
+        );
+        if (priorEvent.rows[0]) {
+          if (priorEvent.rows[0].payload_fingerprint !== input.payloadFingerprint) {
+            throw new TaskClarificationIdempotencyConflictError();
+          }
+          return { replayed: true, task: current };
+        }
+        if (current.status !== "BLOCKED" || !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt)) {
+          throw new TaskReassignmentConflictError();
+        }
+
+        const requestResult = await transaction.query<PayloadRow<WorkRequestDto>>(
+          "SELECT payload FROM work_requests WHERE id = $1 FOR UPDATE",
+          [current.sourceRequestId],
+        );
+        const request = requestResult.rows[0]?.payload;
+        if (!request) throw new TaskReassignmentConflictError();
+
+        let nextAssigneeId = current.assigneeId;
+        let nextAssigneeName = current.assigneeName;
+        if (input.action === "REASSIGN") {
+          const notificationResult = await transaction.query<PayloadRow<ManagerNotificationRecord>>(
+            `SELECT payload FROM manager_notifications WHERE task_id=$1 AND notification_type='TASK_RESUMED'
+             ORDER BY created_at DESC, id DESC LIMIT 1 FOR UPDATE`,
+            [current.id],
+          );
+          if (hasCurrentResumePlanReassignmentLock(current, notificationResult.rows[0]?.payload)) {
+            throw new TaskResumePlanLockedError();
+          }
+          if (!input.assigneeId || !input.assigneeName || !input.dueAt || !input.validateEligibility) {
+            throw new TaskReassignmentConflictError();
+          }
+          const assigneeResult = await transaction.query<{ display_name: string; id: string }>(
+            `SELECT id, display_name FROM users
+             WHERE id=$1 AND active=true AND location_ids @> $2::jsonb
+               AND NOT roles @> '["EXTERNAL_PARTNER"]'::jsonb FOR UPDATE`,
+            [input.assigneeId, JSON.stringify([current.locationId])],
+          );
+          const assignee = assigneeResult.rows[0];
+          if (!assignee) throw new TaskReassignmentAssigneeError();
+          await input.validateEligibility(current, transaction);
+          nextAssigneeId = assignee.id;
+          nextAssigneeName = assignee.display_name;
+        }
+
+        const clock = await transaction.query<{ current_time: Date | string }>(
+          `SELECT GREATEST(clock_timestamp(), $1::timestamptz + interval '1 millisecond',
+             $2::timestamptz + interval '1 millisecond') AS current_time`,
+          [current.updatedAt, request.updatedAt],
+        );
+        const changedAt = new Date(clock.rows[0]?.current_time ?? Date.now()).toISOString();
+        const updated = input.action === "CONTINUE"
+          ? { ...current, dueAt: this.continuationDeadline(current, input.dueAt, changedAt), blockedReviewAt: null, seenAt: current.seenAt ?? changedAt, status: "IN_PROGRESS" as const, updatedAt: changedAt }
+          : reassignedTask(current, nextAssigneeId, nextAssigneeName, input.dueAt!, changedAt);
+        const updatedRequest: WorkRequestDto = { ...request, status: input.action === "CONTINUE" ? "IN_PROGRESS" : "ASSIGNED", updatedAt: changedAt };
+        const taskUpdate = await transaction.query<TaskRow>(
+          `UPDATE tasks SET assignee_id=$2, payload=$3::jsonb, due_at=$4, blocked_review_at=NULL, updated_at=$5
+           WHERE id=$1 AND updated_at=$6 AND payload->>'status'='BLOCKED'
+           RETURNING payload, due_at, blocked_review_at, assignee_id, location_id,
+                     responsible_division_id, source_request_id, ${taskDisplayProjection}`,
+          [updated.id, updated.assigneeId, JSON.stringify(taskPayload(updated)), updated.dueAt ?? null, changedAt, input.expectedTaskUpdatedAt],
+        );
+        const saved = taskUpdate.rows[0] ? taskFromRow(taskUpdate.rows[0]) : undefined;
+        if (!saved) throw new TaskReassignmentConflictError();
+        const requestUpdate = await transaction.query(
+          `UPDATE work_requests SET ${sourceRequestSyncSet} WHERE id=$1 AND updated_at=$4 RETURNING id`,
+          [request.id, JSON.stringify(updatedRequest), changedAt, request.updatedAt],
+        );
+        if (requestUpdate.rows.length !== 1) throw new TaskReassignmentConflictError();
+
+        await transaction.query(
+          `INSERT INTO task_operational_events
+             (id,task_id,event_type,actor_id,instruction_text,follow_up_task_id,idempotency_key,payload_fingerprint,created_at)
+           VALUES ($1,$2,'BLOCKED_CLARIFICATION',$3,$4,NULL,$5,$6,$7)`,
+          [input.eventId, current.id, input.actorId, input.instructionText, input.idempotencyKey, input.payloadFingerprint, changedAt],
+        );
+        const auditAction = input.action === "CONTINUE"
+          ? "task.blocked_clarification_continued" : "task.blocked_clarification_reassigned";
+        await transaction.query(
+          `INSERT INTO audit_events (id,actor_id,action,resource_id,resource_type,occurred_at,metadata)
+           VALUES ($1,$2,$3,$4,'task',$5,$6::jsonb)`,
+          [randomUUID(), input.actorId, auditAction, current.id, changedAt, JSON.stringify({
+            operationalEventId: input.eventId,
+            clarification: input.instructionText,
+            previousAssigneeId: current.assigneeId,
+            previousDueAt: current.dueAt,
+            ...(input.action === "CONTINUE" && input.dueAt ? { newDueAt: saved.dueAt } : {}),
+            ...(input.action === "REASSIGN" ? { newAssigneeId: saved.assigneeId, newAssigneeName: saved.assigneeName, newDueAt: saved.dueAt } : {}),
+          })],
+        );
+        const outboxType = input.action === "REASSIGN" ? "task.reassigned" : "task.blocked_clarification";
+        await transaction.query(
+          `INSERT INTO outbox_events (id,aggregate_id,event_type,occurred_at,payload)
+           VALUES ($1,$2,$3,$4,$5::jsonb)`,
+          [randomUUID(), saved.id, outboxType, changedAt, JSON.stringify(
+            input.action === "REASSIGN"
+              ? { newAssigneeId: saved.assigneeId, previousAssigneeId: current.assigneeId, requestId: current.sourceRequestId, taskCode: current.code, taskUpdatedAt: saved.updatedAt }
+              : { assigneeId: saved.assigneeId, requestId: current.sourceRequestId, taskCode: current.code, taskUpdatedAt: saved.updatedAt },
+          )],
+        );
+        return { replayed: false, task: saved };
+      });
+    }
+
+    const idempotencyId = `${input.actorId}:${input.taskId}:${input.idempotencyKey}`;
+    const prior = this.blockedClarificationIdempotency.get(idempotencyId);
+    if (prior) {
+      if (prior.fingerprint !== input.payloadFingerprint) throw new TaskClarificationIdempotencyConflictError();
+      const replay = this.tasks.get(prior.taskId);
+      if (!replay) throw new TaskReassignmentConflictError();
+      return { replayed: true, task: this.memoryTaskProjection(replay) };
+    }
+    const outcome = await this.withTaskForUpdate(input.taskId, async (current) => {
+      try {
+        if (!current || current.status !== "BLOCKED" || current.updatedAt !== input.expectedTaskUpdatedAt) {
+          throw new TaskReassignmentConflictError();
+        }
+        const authorized = input.authorizeTaskWrite(current);
+        if (authorized) await authorized;
+        let saved: TaskDto;
+        const changedAt = new Date(Math.max(Date.now(), Date.parse(current.updatedAt) + 1)).toISOString();
+        if (input.action === "CONTINUE") {
+          saved = { ...current, dueAt: this.continuationDeadline(current, input.dueAt, changedAt), blockedReviewAt: null, seenAt: current.seenAt ?? changedAt, status: "IN_PROGRESS", updatedAt: changedAt };
+        } else {
+          if (!input.assigneeId || !input.assigneeName || !input.dueAt || !input.validateEligibility) {
+            throw new TaskReassignmentConflictError();
+          }
+          await input.validateEligibility(current);
+          saved = reassignedTask(current, input.assigneeId, input.assigneeName, input.dueAt, changedAt);
+        }
+        const request = this.requests.get(current.sourceRequestId);
+        if (!request) throw new TaskReassignmentConflictError();
+        this.tasks.set(saved.id, structuredClone(saved));
+        if (!this.linkedApprovals.has(request.id)) this.requests.set(request.id, structuredClone({ ...request,
+          status: input.action === "CONTINUE" ? "IN_PROGRESS" : "ASSIGNED", updatedAt: changedAt }));
+        this.blockedClarificationIdempotency.set(idempotencyId, { fingerprint: input.payloadFingerprint, taskId: saved.id });
+        return { task: this.memoryTaskProjection(saved) };
+      } catch (error) {
+        return { error };
+      }
+    });
+    if ("error" in outcome) throw outcome.error;
+    return { replayed: false, task: outcome.task };
   }
 
   async adminCloseTask(input: AdminCloseTaskPersistenceInput): Promise<TaskDto> {

@@ -1,8 +1,23 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
+import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
+
+import {
+  APPLICATION_TABLES, applyV17, assertFreshTarget, assertZeroOperationalRows, classifySchema, createCleanBaseline,
+  CURRENT_SCHEMA_VERSION, INITIALIZATION_LOCK, INITIALIZATION_UNLOCK,
+  InitializationError, initializationFailure, type SchemaState,
+} from "./database-initialization";
+import { applySchemaMigrationV18, POSTGRES_SCHEMA_V18_LOCK_SQL } from "./schema-v18";
+import { acquirePgliteOwnership, validateBinding, verifyTargetBinding, type CleanTargetBinding } from "./clean-target";
+import { parseProviderProfile, verifyManagedApplication, type ManagedCleanProfile } from "./managed-clean-profile";
+import type { SchemaExecutor } from "./schema-contract";
+import {
+  assertBootstrapDemoDisabled, assertExistingBootstrapDirectory, BootstrapError,
+  bootstrapFailure, validateBootstrapBinding,
+} from "./first-administrator-guard";
 
 const schemaMigrationV1V2 = `
   CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -1130,6 +1145,10 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   private readonly logger = new Logger(DatabaseService.name);
   private pglite?: PGlite;
   private pool?: Pool;
+  private releasePgliteOwnership?: () => void;
+  private pgliteDirectory?: string;
+  private initializationTail: Promise<void> = Promise.resolve();
+  private bootstrapTail: Promise<void> = Promise.resolve();
 
   constructor(private readonly config: ConfigService) {}
 
@@ -1157,25 +1176,28 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async onModuleInit(): Promise<void> {
+    const profile = this.providerProfile();
     if (!this.enabled) {
       this.logger.warn("DATA_STORE=memory: datele se reseteaza la repornirea API-ului.");
       return;
     }
 
-    if (this.storage === "postgres") {
-      const connectionString = this.config.get<string>("DATABASE_URL");
-      if (!connectionString) {
-        throw new Error("DATABASE_URL este obligatoriu cand DATA_STORE=postgres.");
+    await this.connect();
+    await this.withInitializationLock(async () => {
+      const state = await classifySchema(this.schemaExecutor(), this.persistentEngine(), profile);
+      if (state.origin === "CLEAN_BASELINE") {
+        this.assertCleanDemoDisabled();
+        await this.runSchemaMigrationV18();
+        return;
       }
-      this.pool = new Pool({ connectionString });
-      await this.pool.query("SELECT 1");
-    } else {
-      const dataDir = this.config.get<string>("PGLITE_DATA_DIR", "./data/pglite");
-      mkdirSync(dataDir, { recursive: true });
-      this.pglite = new PGlite(dataDir);
-      await this.pglite.waitReady;
-    }
+      await this.runLegacyMigrations();
+      await this.runSchemaMigrationV17();
+      await this.runSchemaMigrationV18();
+    });
+    this.logger.log(this.storage + " conectat; schema v" + CURRENT_SCHEMA_VERSION + " este pregatita.");
+  }
 
+  private async runLegacyMigrations(): Promise<void> {
     if (this.pglite) await this.pglite.exec(schemaMigrationV1V2);
     else await this.pool?.query(schemaMigrationV1V2);
 
@@ -1195,12 +1217,293 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     await this.runSchemaMigrationV14();
     await this.runSchemaMigrationV15();
     await this.runSchemaMigrationV16();
-    this.logger.log(`${this.storage} conectat; schema v16 este pregatita.`);
+
   }
 
   async onApplicationShutdown(): Promise<void> {
     await this.pool?.end();
-    await this.pglite?.close();
+    this.pool = undefined;
+    try { await this.pglite?.close(); } finally {
+      this.pglite = undefined;
+      this.releasePgliteOwnership?.();
+      this.releasePgliteOwnership = undefined;
+    }
+  }
+
+  private persistentEngine(): "postgres" | "pglite" {
+    const storage = this.storage;
+    if (storage === "memory") initializationFailure("persistent_database_required");
+    return storage;
+  }
+
+  private async connect(bootstrap = false): Promise<void> {
+    if (this.pool || this.pglite) return;
+    if (this.storage === "postgres") {
+      const connectionString = this.config.get<string>("DATABASE_URL");
+      if (!connectionString) throw new Error("DATABASE_URL este obligatoriu cand DATA_STORE=postgres.");
+      this.pool = new Pool({ connectionString, ...(bootstrap ? { connectionTimeoutMillis: 10_000 } : {}) });
+      // Pool idle errors are asynchronous; the operator CLI must never emit a raw error/URL.
+      if (bootstrap) {
+        this.pool.on("error", () => {});
+        // pg removes its idle listener at checkout. Keep a safe handler during the transaction too.
+        this.pool.on("connect", client => { client.on("error", () => {}); });
+      }
+      if (!bootstrap) await this.pool.query("SELECT 1");
+    } else if (this.storage === "pglite") {
+      const directory = resolve(this.config.get<string>("PGLITE_DATA_DIR", "./data/pglite"));
+      mkdirSync(directory, { recursive: true });
+      this.pgliteDirectory = realpathSync(directory);
+      this.releasePgliteOwnership = acquirePgliteOwnership(directory);
+      try {
+        this.pglite = new PGlite(directory);
+        await this.pglite.waitReady;
+      } catch (error) {
+        this.releasePgliteOwnership(); this.releasePgliteOwnership = undefined;
+        throw error;
+      }
+    } else initializationFailure("persistent_database_required");
+  }
+
+  private schemaExecutor(): SchemaExecutor {
+    return { query: (sql, values) => this.query(sql, values), exec: async sql => {
+      if (this.pglite) await this.pglite.exec(sql); else await this.pool!.query(sql);
+    } };
+  }
+
+  private async withInitializationLock<Result>(work: () => Promise<Result>): Promise<Result> {
+    const previous = this.initializationTail;
+    let release!: () => void;
+    this.initializationTail = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    let client: PoolClient | undefined;
+    try {
+      if (this.pool) {
+        client = await this.pool.connect();
+        await client.query("SET lock_timeout = '10s'");
+        await client.query(INITIALIZATION_LOCK);
+      }
+      return await work();
+    } finally {
+      try {
+        if (client) {
+          try { await client.query(INITIALIZATION_UNLOCK); }
+          // Never return a possibly locked/broken coordinator session to the pool.
+          finally { client.release(true); }
+        }
+      } finally { release(); }
+    }
+  }
+
+  private async runSchemaMigrationV17(): Promise<void> {
+    if (this.pglite) {
+      await this.pgliteTransaction(db => applyV17(db, "pglite", "LEGACY"));
+    } else {
+      await this.transaction(async transaction => {
+        const executor: SchemaExecutor = { query: transaction.query, exec: async sql => {
+          await transaction.query(sql);
+        } };
+        await applyV17(executor, "postgres", "LEGACY");
+      });
+    }
+  }
+
+  private async runSchemaMigrationV18(): Promise<void> {
+    if (this.pool) {
+      const client = await this.pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(POSTGRES_SCHEMA_V18_LOCK_SQL);
+        await applySchemaMigrationV18(this.postgresMigrationExecutor(client), true);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+    if (this.pglite) await this.pgliteTransaction((executor) => applySchemaMigrationV18(executor, false));
+  }
+
+  /** The single authority for migration coverage; never fabricate historical ledger entries. */
+  async schemaState(): Promise<SchemaState> {
+    return classifySchema(this.schemaExecutor(), this.persistentEngine(), this.providerProfile());
+  }
+
+  async hasSchemaCapability(version: number): Promise<boolean> {
+    if (!Number.isInteger(version) || version < 1 || version > CURRENT_SCHEMA_VERSION) return false;
+    try { return (await this.schemaState()).version >= version; }
+    catch (error) { if (error instanceof InitializationError) return false; throw error; }
+  }
+
+  private providerProfile(binding?: CleanTargetBinding): ManagedCleanProfile | undefined {
+    const profile = parseProviderProfile(this.config.get<unknown>("DATABASE_PROVIDER_PROFILE"));
+    if (profile && this.storage !== "postgres") initializationFailure("managed_profile_invalid");
+    if (binding && (binding.engine === "postgres" ? binding.providerProfile : undefined) !== profile)
+      initializationFailure("managed_profile_binding_mismatch");
+    return profile;
+  }
+
+  private assertCleanDemoDisabled(): void {
+    const demo = this.config.get<unknown>("DEMO_USERS_ENABLED");
+    if (demo !== undefined && demo !== "false") initializationFailure("clean_origin_demo_seeding_forbidden");
+  }
+
+  // Inert production hook; tests inject failures without changing SQL or using live data.
+  private async initializationPhase(_phase: string): Promise<void> {}
+
+  async initializeClean(binding: CleanTargetBinding): Promise<{ status: "INITIALIZED" | "ALREADY_INITIALIZED" }> {
+    validateBinding(binding, this.config.get<unknown>("DATA_STORE"));
+    const profile = this.providerProfile(binding);
+    this.assertCleanDemoDisabled();
+    if (binding.engine === "pglite" && resolve(this.config.get<string>("PGLITE_DATA_DIR", "")) !== binding.directory) {
+      initializationFailure("clean_target_identity_mismatch");
+    }
+    await this.connect();
+    return this.withInitializationLock(async () => {
+      let commitAttempted = false;
+      let client: PoolClient | undefined;
+      const initialize = async (db: SchemaExecutor) => {
+        await verifyTargetBinding(db, binding, this.pgliteDirectory);
+        await this.initializationPhase("after-binding");
+        const objects = await db.query<{ present: boolean }>(
+          "SELECT pg_catalog.to_regclass('public.schema_initialization') IS NOT NULL AS present");
+        if (objects.rows[0]?.present) {
+          const state = await classifySchema(db, this.persistentEngine(), profile);
+          if (state.origin !== "CLEAN_BASELINE" || state.receipt?.initialization_id !== binding.initializationId.toLowerCase()) {
+            initializationFailure("clean_initialization_identity_conflict");
+          }
+          await assertZeroOperationalRows(db);
+          return { status: "ALREADY_INITIALIZED" as const };
+        }
+        await assertFreshTarget(db, profile);
+        // The frozen DDL/security SQL stays byte-identical. Public is proven empty here;
+        // exclude provider helper overloads from its transaction-local execution context.
+        if (profile) await db.exec("SET LOCAL search_path = pg_catalog, public");
+        await this.initializationPhase("before-baseline");
+        await createCleanBaseline(db, this.persistentEngine());
+        await this.initializationPhase("after-baseline");
+        if (profile) await verifyManagedApplication(db);
+        await applyV17(db, this.persistentEngine(), "CLEAN_BASELINE", binding.initializationId, profile);
+        await this.initializationPhase("after-v17");
+        await applySchemaMigrationV18(db, this.persistentEngine() === "postgres");
+        await this.initializationPhase("after-v18");
+        await assertZeroOperationalRows(db);
+        await this.initializationPhase("before-commit");
+        return { status: "INITIALIZED" as const };
+      };
+      try {
+        let result: { status: "INITIALIZED" | "ALREADY_INITIALIZED" };
+        if (this.pool) {
+          client = await this.pool.connect();
+          await client.query("BEGIN");
+          // The coordinator connection holds the initialization lock through COMMIT.
+          result = await initialize(this.postgresMigrationExecutor(client));
+          commitAttempted = true;
+          await client.query("COMMIT");
+        } else {
+          result = await this.pgliteTransaction(async db => {
+            const value = await initialize(db);
+            commitAttempted = true;
+            return value;
+          });
+        }
+        await this.initializationPhase("after-commit");
+        return result;
+      } catch (error) {
+        if (commitAttempted) initializationFailure("clean_initialization_commit_outcome_unknown");
+        if (client) await client.query("ROLLBACK");
+        throw error;
+      } finally { client?.release(commitAttempted); }
+    });
+  }
+
+  // Inert fault-injection boundary; no environment flags or operator bypasses.
+  private async bootstrapPhase(_phase: string): Promise<void> {}
+
+  /** Connects WITHOUT lifecycle/startup/initialization. Every check and write shares one transaction. */
+  async firstAdministratorTransaction<Result>(
+    target: CleanTargetBinding,
+    work: (transaction: DatabaseTransaction & SchemaExecutor) => Promise<Result>,
+  ): Promise<Result> {
+    const binding = validateBootstrapBinding(target, this.config.get<unknown>("DATA_STORE"));
+    const profile = this.providerProfile(binding);
+    assertBootstrapDemoDisabled(this.config.get<unknown>("DEMO_USERS_ENABLED"));
+    assertExistingBootstrapDirectory(binding, this.config.get<unknown>("PGLITE_DATA_DIR"));
+    // Also serializes initial connection acquisition on a shared PGlite handle.
+    const previous = this.bootstrapTail;
+    let release!: () => void;
+    this.bootstrapTail = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    let client: PoolClient | undefined;
+    let commitAttempted = false;
+    try {
+      await this.connect(true);
+      const guarded = async (db: DatabaseTransaction & SchemaExecutor) => {
+        await db.exec("SET LOCAL search_path = pg_catalog, public");
+        // This does not bypass RLS: it errors if a count would silently filter rows.
+        await db.exec("SET LOCAL row_security = off");
+        if (this.pool) {
+          await db.exec("SET LOCAL lock_timeout = '10s'");
+          // Dedicated transaction lock; independent of the Slice 2 session coordinator.
+          await db.exec("SELECT pg_catalog.pg_advisory_xact_lock(103, 1701)");
+          // Ordinary INSERT/UPDATE/DELETE must also wait, including on empty tables.
+          const tables = [...APPLICATION_TABLES, "schema_initialization"].sort();
+          await db.exec(`LOCK TABLE ${tables.map(table => `public.${table}`).join(", ")} IN SHARE ROW EXCLUSIVE MODE`);
+        }
+        await this.bootstrapPhase("after-locks");
+        assertBootstrapDemoDisabled(this.config.get<unknown>("DEMO_USERS_ENABLED"));
+        let before: SchemaState;
+        try {
+          await verifyTargetBinding(db, binding, this.pgliteDirectory);
+          before = await classifySchema(db, binding.engine, profile);
+          if (before.origin !== "CLEAN_BASELINE" || before.version !== 18 ||
+              before.receipt?.initialization_id !== binding.initializationId.toLowerCase()) {
+            throw new Error();
+          }
+          await assertZeroOperationalRows(db);
+        } catch { throw new BootstrapError("first_admin_precondition_failed"); }
+        const ledger = (await db.query("SELECT * FROM public.schema_migrations ORDER BY version")).rows;
+        const result = await work(db);
+        await this.bootstrapPhase("before-postconditions");
+        const after = await classifySchema(db, binding.engine, profile);
+        const afterLedger = (await db.query("SELECT * FROM public.schema_migrations ORDER BY version")).rows;
+        if (JSON.stringify(after) !== JSON.stringify(before) || JSON.stringify(ledger) !== JSON.stringify(afterLedger)) {
+          throw new BootstrapError("first_admin_postcondition_failed");
+        }
+        await this.bootstrapPhase("before-commit");
+        return result;
+      };
+      let result: Result;
+      if (this.pool) {
+        client = await this.pool.connect();
+        await client.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+        const transaction: DatabaseTransaction & SchemaExecutor = {
+          query: (sql, values = []) => client!.query(sql, [...values]),
+          exec: async sql => { await client!.query(sql); },
+        };
+        result = await guarded(transaction);
+        commitAttempted = true;
+        await client.query("COMMIT");
+      } else {
+        result = await this.pgliteTransaction(async db => {
+          const value = await guarded(db);
+          commitAttempted = true;
+          return value;
+        });
+      }
+      await this.bootstrapPhase("after-commit");
+      return result;
+    } catch (error) {
+      if (commitAttempted) throw new BootstrapError("first_admin_commit_outcome_unknown_verification_required");
+      if (client) { try { await client.query("ROLLBACK"); } catch { /* destroyed below */ } }
+      throw bootstrapFailure(error);
+    } finally {
+      // Never recycle an uncertain or failed bootstrap session.
+      client?.release(true);
+      release();
+    }
   }
 
   async query<Row extends QueryResultRow = QueryResultRow>(

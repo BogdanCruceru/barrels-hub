@@ -7,6 +7,9 @@ import type {
   TaskAssignmentDivisionOptionDto,
   TaskDto,
   TaskFilterCatalogDto,
+  TaskFollowUpResultDto,
+  TaskFollowUpOptionsDto,
+  TaskOperationalHistoryEntryDto,
   TaskResumePlanDecisionResultDto,
   TaskResumePlanDto,
   TaskSummaryDto,
@@ -135,6 +138,37 @@ export class WorkRequestsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<TaskDto> {
     return this.requests.reassignTask(taskId, input, principal);
+  }
+
+  @Post("tasks/:taskId/blocked-clarification")
+  clarifyBlockedTask(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    return this.requests.clarifyBlockedTask(taskId, input, principal);
+  }
+
+  @Post("tasks/:taskId/follow-up")
+  createTaskFollowUp(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskFollowUpResultDto> {
+    return this.requests.createTaskFollowUp(taskId, input, principal);
+  }
+
+  @Get("tasks/:taskId/follow-up-options")
+  taskFollowUpOptions(@Param("taskId") taskId: string, @CurrentPrincipal() principal: AuthPrincipal): Promise<TaskFollowUpOptionsDto> {
+    return this.requests.taskFollowUpOptions(taskId, principal);
+  }
+
+  @Get("tasks/:taskId/operational-history")
+  taskOperationalHistory(
+    @Param("taskId") taskId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskOperationalHistoryEntryDto[]> {
+    return this.requests.listTaskOperationalHistory(taskId, principal);
   }
 
   @Post("tasks/:taskId/blockage-review")

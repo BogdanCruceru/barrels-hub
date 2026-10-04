@@ -8,11 +8,25 @@ export interface TaskDeadlineParts {
   minute: string;
 }
 
+export function toDateTimeIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
+  if (!dateValue || !hourValue || !minuteValue) return undefined;
+  const date = new Date(`${dateValue}T${hourValue}:${minuteValue}`);
+  if (Number.isNaN(date.getTime())) return undefined;
+  return date.toISOString();
+}
+
+export function toTaskDeadlineIso(dateValue: string, hourValue: string, minuteValue: string): string | undefined {
+  const dueAt = toDateTimeIso(dateValue, hourValue, minuteValue);
+  return dueAt && Date.parse(dueAt) > Date.now() ? dueAt : undefined;
+}
+
 interface TaskDeadlinePickerProps {
+  "aria-describedby"?: string;
   disabled?: boolean;
   minuteStep?: 1 | 5;
   onClear(): void;
   onConfirm(value: TaskDeadlineParts): void;
+  status?: "error";
   value: TaskDeadlineParts;
 }
 
@@ -30,6 +44,7 @@ function renderDeadlinePanel(panel: ReactNode): ReactNode {
     </div>
   );
 }
+
 function toDayjs(value: TaskDeadlineParts): Dayjs | null {
   if (!value.date || !value.hour || !value.minute) return null;
   const parsed = dayjs(`${value.date}T${value.hour}:${value.minute}`);
@@ -45,10 +60,12 @@ function toParts(value: Dayjs): TaskDeadlineParts {
 }
 
 export function TaskDeadlinePicker({
+  "aria-describedby": describedBy,
   disabled = false,
   minuteStep = 5,
   onClear,
   onConfirm,
+  status,
   value,
 }: TaskDeadlinePickerProps): React.JSX.Element {
   const committedValue = toDayjs(value);
@@ -96,6 +113,8 @@ export function TaskDeadlinePicker({
   return (
     <DatePicker
       allowClear
+      aria-describedby={describedBy}
+      aria-invalid={status === "error" || undefined}
       className="assignment-deadline-picker"
       disabled={disabled}
       disabledDate={(current) => current.valueOf() < dayjs().startOf("day").valueOf()}
@@ -118,6 +137,7 @@ export function TaskDeadlinePicker({
         showSecond: false,
       }}
       showNow={false}
+      status={status}
       value={draftValue}
     />
   );

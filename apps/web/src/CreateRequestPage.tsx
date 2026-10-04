@@ -190,6 +190,9 @@ export function CreateRequestPage(): React.JSX.Element {
   const dueAt = isDirectProblemAssignment
     ? toDueAtIso(dueDate, dueHour, dueMinute)
     : undefined;
+  const dueDateInvalid = Boolean(
+    isDirectProblemAssignment && dueDate && dueHour && dueMinute && !dueAt,
+  );
   const locationsMessage = locationLoadMessage(
     locationsLoading,
     locationsError,
@@ -564,6 +567,7 @@ export function CreateRequestPage(): React.JSX.Element {
                 <label>
                   Data termenului
                   <TaskDeadlinePicker
+                    aria-describedby={dueDateInvalid ? "request-deadline-error" : undefined}
                     disabled={pending}
                     onClear={() => {
                       setDueDate("");
@@ -576,7 +580,13 @@ export function CreateRequestPage(): React.JSX.Element {
                       setDueMinute(minute);
                     }}
                     value={{ date: dueDate, hour: dueHour, minute: dueMinute }}
+                    status={dueDateInvalid ? "error" : undefined}
                   />
+                  {dueDateInvalid ? (
+                    <small className="error" id="request-deadline-error" role="alert">
+                      Termenul trebuie să fie în viitor.
+                    </small>
+                  ) : null}
                 </label>
               </>
             ) : (

@@ -38,6 +38,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 const count = (path: string) => calls.filter(call => call === path).length;
 const listPath = "/requests/tasks";
 const approvalsPath = `/requests/tasks/${task.id}/approvals`;
+const historyPath = `/requests/tasks/${task.id}/operational-history`;
+const correctionInstruction = "Sensitive correction instruction";
 
 beforeEach(() => {
   restore = enableReactActEnvironment();
@@ -53,6 +55,7 @@ beforeEach(() => {
     if (path === "/requests/task-filter-options") return json({ locations: [], divisions: [] });
     if (path === listPath) return listPending ?? (listFailure ? json({ message: "Task access unavailable" }, 403) : json(visible ? [task] : []));
     if (path === approvalsPath) return approvalDenied ? json({ error: "linked_approval_forbidden" }, 403) : json([approval]);
+    if (path === historyPath) return json([{ action: "RESOLUTION_CORRECTION", actorName: "Synthetic manager", instructionText: correctionInstruction, createdAt: task.updatedAt }]);
     if (path === `/requests/tasks/${task.id}/admin-close` && init?.method === "POST") return json({ error: "task_write_forbidden" }, 403);
     if (path === `/requests/tasks/${task.id}/resume-plan`) return json({ canDecide: false, state: "NONE" });
     if (path.startsWith("/attachments/") || path.endsWith("/blockage-history")) return json([]);
@@ -73,6 +76,7 @@ async function render() {
 function expectTask(page: MountedReact) {
   expect(page.container.textContent).toContain(task.title);
   expect(page.container.textContent).toContain(task.description);
+  expect(page.container.textContent).toContain(correctionInstruction);
   expect(page.container.querySelector(".task-approvals")).not.toBeNull();
 }
 
@@ -117,6 +121,7 @@ describe("Task read / purpose authority boundary through real HTTP client", () =
     await flushReact();
     expect(page.container.textContent).not.toContain(task.title);
     expect(page.container.textContent).not.toContain(task.description);
+    expect(page.container.textContent).not.toContain(correctionInstruction);
     expect(page.container.textContent).not.toContain(approval.title);
     expect(page.container.querySelector(".task-approvals")).toBeNull();
     expect(page.container.textContent).toContain("Nu există taskuri vizibile.");
@@ -129,6 +134,7 @@ describe("Task read / purpose authority boundary through real HTTP client", () =
     await dispatchEventInAct(window, new Event("focus"));
     await flushReact();
     expect(page.container.textContent).not.toContain(task.description);
+    expect(page.container.textContent).not.toContain(correctionInstruction);
     expect(page.container.querySelector(".task-approvals")).toBeNull();
     expect(count(listPath)).toBe(2);
   });

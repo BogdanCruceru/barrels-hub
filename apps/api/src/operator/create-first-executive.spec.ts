@@ -3,6 +3,7 @@ import { PassThrough, Writable } from "node:stream";
 import { ConfigService } from "@nestjs/config";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
+import { HistoricalV16DatabaseService } from "../../test/historical-v16-database";
 import { AuditService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
@@ -143,7 +144,7 @@ describe.skipIf(!harness.target.allowed)("first-Executive provisioning on dispos
   beforeAll(() => harness.ensureDisposableClusterRoles(), 30_000);
   beforeEach(async () => {
     created = await harness.createDatabase("bh103_firstexec_case");
-    const initializer = new DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString }));
+    const initializer = new HistoricalV16DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString }));
     try { await initializer.onModuleInit(); } finally { await initializer.onApplicationShutdown(); }
     database = handle();
     await database.connectExistingPostgres();
@@ -158,6 +159,16 @@ describe.skipIf(!harness.target.allowed)("first-Executive provisioning on dispos
     );
     return result.rows[0];
   }
+
+  it("keeps the existing v16-only operator fail-closed on an upgraded v18 database", async () => {
+    const upgraded = handle();
+    try { await upgraded.onModuleInit(); } finally { await upgraded.onApplicationShutdown(); }
+    const before = await counts();
+    const ledger = await database.query("SELECT * FROM schema_migrations ORDER BY version");
+    await expect(provision()).rejects.toThrow("schema_v16_required");
+    expect(await counts()).toEqual(before);
+    expect(await database.query("SELECT * FROM schema_migrations ORDER BY version")).toEqual(ledger);
+  });
 
   it("creates one normalized Executive with empty access, one technical audit and no other changes", async () => {
     const before = await database.query("SELECT * FROM locations ORDER BY id");
