@@ -33,6 +33,14 @@ Mixed roles are evaluated explicitly; do not assume an unrelated manager role un
 
 ## Attachments and linked history
 
+### Accepted Client Slice B / C review permissions
+
+Client v18 + Slice C is deployed and manually accepted at `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c`; the release preserved existing authorization and self-review restrictions. RESOLVED close/correction uses existing CONFIRM_CLOSE/REOPEN authority, not Slice B clarification-write authorization. Durable correction history is readable independently of the narrower clarification-write permission. Shared Inbox/Task controls do not broaden backend authority.
+
+Follow-up creation is a separate, narrower capability: independent PROBLEM_REPORT only; Executive with applicable Location access or Division Manager with exact active Task Location + Division scope. Location/Department Managers do not gain follow-up creation rights; approval/fulfillment paths remain excluded. Capability GET is read-only and returns only `canCreateFollowUp` plus responsible Division id/code/name, without broadening Request read permission. POST remains the final authorization authority.
+
+The dated Client selector investigation found 15 active Locations, while the Administrator-labelled Executive had persisted access to three. This is correct access filtering, not a global Executive grant or missing catalog data. Create Problem Divisions follow active selected-Location mappings; memberships affect assignee eligibility, not the administrator's list of mapped Divisions. No permissions/configuration were changed during that investigation or this close-out.
+
 Attachment list/download checks the parent Request/Task authorization server-side, not just a known UUID. Upload is additionally ownership/assignee, role/purpose and lifecycle dependent. The narrow Task source-report path requires current assignee and parent access; it is not general Request management. Signed downloads are short-lived bearer URLs: do not paste them in chat or logs.
 
 Supersession is a controlled linked-approval operation, not deletion or arbitrary reassignment of authority. A predecessor remains historical. Completion gates are server-side and use current leaf obligations, even if the browser is stale.

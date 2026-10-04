@@ -1,10 +1,10 @@
 # Barrels Hub
 
-Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v16.
+Platformă operațională React/PWA + NestJS pentru Taskuri, Cereri și administrarea organizației, cu PostgreSQL și schema v18. Release-ul Client Production v18 + Slice C este implementat, deployat și acceptat manual; detaliile sunt în starea operațională.
 
 ## Începe aici
 
-[Starea operațională curentă](docs/PROJECT-CURRENT-STATE.md) identifică checkpoint-ul de la începutul Slice 3, modulele implementate, dovezile acceptate și limitele validării. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
+[Starea operațională curentă](docs/PROJECT-CURRENT-STATE.md) identifică release-ul Client Production acceptat, recuperarea pre-upgrade, modulele implementate și dovezile istorice. Codul și starea infrastructurii verificate au prioritate față de documentele istorice.
 
 - [Arhitectura implementată](docs/ARCHITECTURE.md)
 - [Permisiuni: roluri, acces, memberships și Management Scopes](docs/PERMISSIONS.md)

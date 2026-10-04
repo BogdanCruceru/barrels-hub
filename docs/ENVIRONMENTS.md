@@ -32,6 +32,12 @@ The test harness additionally requires test-named URLs; role bootstrap requires 
 
 ## Deployment evidence
 
+### Accepted Client Production v18 + Slice C — recorded 2026-10-04
+
+Previously verified Client-only target: Railway `barrels-hub-owners` / `production`, Web `barrels-hub-owners-web`, API `barrels-hub-owners-api`, public Client domain `https://hub.foodstation.ro`, source branch `owners-release`. Accepted Web/API source SHA `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c`: both automatic deployments SUCCESS; API health, Web root/current JS HTTP 200; persistent PostgreSQL, schema v18 after normal v16→v17→v18 startup. Client branding, renewable auth and same-origin `/api/v1` routing retained; no CLEAN/provider/bootstrap activation. Product Owner manual acceptance PASS. Deployment IDs and recovery boundary are in [current state](PROJECT-CURRENT-STATE.md) and [backup/restore](BACKUP-RESTORE.md).
+
+This documentation-only task does not access any live environment, change variables/configuration, push `owners-release` or deploy. Development/Test and other instances remain separate; this record is not authorization for future operations.
+
 At the Slice 3 base: user-confirmed API SUCCESS / PostgreSQL connected / v16 ready; Web SKIPPED for the test-only Slice 2 commit. See [current state](PROJECT-CURRENT-STATE.md). No Railway variables, watch paths, provider backup policies, live renewable-session flags or storage activation were re-read. Unknown live state must stay unknown, not inferred from repository defaults.
 
 ## Client Owners session-stability validation — 2026-09-17

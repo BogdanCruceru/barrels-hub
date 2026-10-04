@@ -2,6 +2,19 @@
 
 Applies to [Development/Test](ENVIRONMENTS.md); Client Production needs a separate explicit release authorization.
 
+## Accepted Client v18 + Slice C release and rollback boundary
+
+Client Production `https://hub.foodstation.ro`, branch `owners-release`, accepted application SHA `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c`. The separately authorized 2026-10-03 promotion fast-forwarded from `4ba0fc5d41673add646230453ac140f4113c85ff` and normally pushed; API `16108e58-187c-4cad-816e-dccf7af71953` and Web `13dbe738-54c6-4b19-9083-647d3ca64da7` automatically deployed SUCCESS at the release SHA. Normal API startup migrated v16 → v17 → v18; historical ledger, business-data parity and integrity passed. Health/root/current asset HTTP 200; persistent PostgreSQL; Client branding/auth/routing preserved. Product Owner subsequently confirmed all required manual acceptance tests PASS, recorded in [current state](PROJECT-CURRENT-STATE.md).
+
+This 2026-10-04 close-out records prior verified evidence and Product Owner acceptance only; no production access or new deployment. Dedicated docs branch/local commit only: `owners-release` remains at the accepted application SHA. A Client branch push can redeploy both services even for documentation-only changes, so publishing this close-out still requires separate authorization.
+
+Recovery boundary: the fresh pre-upgrade v16 checkpoint `C:\Backups\BarrelHub\Client-Production\pre-upgrade-v16-20261003-211529`, with independently tested encrypted archive, hash-identical mounted Drive copy and DB/Object Storage evidence in [BACKUP-RESTORE.md](BACKUP-RESTORE.md#client-pre-upgrade-v16-recovery-boundary--2026-10-03).
+
+- Schema downgrade is **NOT** normal rollback; no downgrade, manual ledger manipulation or destructive SQL is authorized by this record.
+- Exact old Client source `4ba0fc5d41673add646230453ac140f4113c85ff` startup/read compatibility on migrated v18 was tested. Old-code write compatibility, including post-follow-up operations, is **not exhaustively certified**; code-only rollback is not universally guaranteed.
+- Database/Object Storage restore requires a separate explicit recovery decision, verified isolated restore and reviewed cutover/session/outbox/worker handling. Restoring the pre-upgrade checkpoint could discard newer production writes; assess that loss explicitly before authorization.
+- No rollback or restore was performed. Preserve evidence and stop risky actions if a defect appears; do not repair schema or roll back automatically.
+
 A **branch** is a named line of work. A **SHA** identifies an exact Git commit. **origin** is the configured remote repository. A **fast-forward** moves a branch directly to a descendant commit without merging divergent history. **revert** creates a new commit undoing selected code changes while retaining shared history.
 
 ## Release checklist
@@ -32,7 +45,7 @@ git rev-list --parents -n 1 HEAD
 
 ## Rollback of shared code
 
-**CODE ROLLBACK != DATABASE SCHEMA DOWNGRADE.** A code revert does not reverse startup SQL or data writes. Schema v16 includes persistent relationships and constraints; old code may not preserve newer canonical columns.
+**CODE ROLLBACK != DATABASE SCHEMA DOWNGRADE.** A code revert does not reverse startup SQL or data writes. Schema v18 includes persistent predecessor relationships and operational events as well as earlier constraints; old code may not preserve newer canonical columns or workflow invariants.
 
 Before rollback: stop uncontrolled writes if required by the incident plan, identify exact faulty SHA, inspect affected migrations/data compatibility, preserve backup evidence and obtain target-specific authorization. Create a rollback branch from the current shared checkpoint and use `git revert <approved-faulty-SHA>` after reviewing the inverse diff. Test it, review it and promote the new rollback commit through the normal flow.
 
@@ -58,4 +71,4 @@ Keep Web/API traffic, attachment processing, cleanup and Push delivery disabled/
 
 ## Client Ant Design release close-out — 2026-09-22
 
-The accepted Client Production Web/API release is `b0e5f459d38f75876b7c064dbac04846d27c1d82` at schema v16. Client owners-release may redeploy Web and API for a branch push, including documentation-only changes; do not publish documentation without separate authorization. Any later rollback must be target-specific and history-preserving, and a code rollback is not a database or Storage rollback.
+The historical accepted Client Production Web/API release was `b0e5f459d38f75876b7c064dbac04846d27c1d82` at schema v16; the current accepted v18 release is recorded above. Client owners-release may redeploy Web and API for a branch push, including documentation-only changes; do not publish documentation without separate authorization. Any later rollback must be target-specific and history-preserving, and a code rollback is not a database or Storage rollback.

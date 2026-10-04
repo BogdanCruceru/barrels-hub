@@ -4,6 +4,22 @@
 
 This guide distinguishes the application PostgreSQL database from image/object storage. It does not certify provider backup configuration or replace a managed-provider recovery plan.
 
+## Client pre-upgrade v16 recovery boundary — 2026-10-03
+
+**VERIFIED PRE-UPGRADE RECOVERY CHECKPOINT — RESTORE-TESTED; accepted release is now v18.** Recorded on 2026-10-04 from completed recovery/promotion evidence, not newly rechecked by this documentation task. This checkpoint supersedes the older dated Client checkpoints below as the recovery boundary for the accepted v18 + Slice C release; older backups remain preserved.
+
+- Source branch/baseline: `owners-release` / `4ba0fc5d41673add646230453ac140f4113c85ff`, schema v16.
+- Complete checkpoint: `C:\Backups\BarrelHub\Client-Production\pre-upgrade-v16-20261003-211529`.
+- AES-256/header-encrypted archive: `C:\Backups\BarrelHub\Client-Production\client-pre-upgrade-v16-20261003-211529.7z`; size **13,216,945 bytes**.
+- SHA-256: `a79bb17d2d63597a9dd43bab636c0ef1d54b9d49d28654db7a4c37bec99ac5c5`.
+- Independent direct 7-Zip integrity test: **PASS**, exit 0, Product Owner confirmed **Everything is Ok**. Password entry was private and interactive; no password value is recorded.
+- Source checkpoint artifact checksums: **38/38 PASS**; checkpoint contents preserved.
+- Locally mounted Drive copy: `G:\My Drive\Barrels Hub\Barrels Hub Backups\Last recovery\client-pre-upgrade-v16-20261003-211529.7z`; independently read size and SHA-256 match the local archive exactly: **PASS**. This verifies the mounted copy, not independent cloud server-side synchronization or a Drive restore drill.
+- Isolated provider-compatible DB restore, parity and v16→v18 rehearsal: **PASS**. Original counts: 8 users, 15 Locations, 23 Requests, 22 Tasks, 17 attachment metadata rows; original ledger/timestamps, sequences/integrity preserved; zero new orphans. Isolated resources were cleaned afterwards.
+- Object Storage recovery backup/evidence remains included and preserved; **0 missing required objects**. DB backup alone does not recover attachment bytes. ACL/security evidence passed; no recovery artifact or previous backup was modified by this documentation close-out.
+
+Accepted production application: `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c`, schema v18, implemented/deployed/manually accepted. The checkpoint remains **pre-upgrade v16**, not a fresh post-acceptance backup. Restoration could discard newer production writes; database/Object Storage recovery requires a separate explicit recovery decision and isolation/cutover review. Schema downgrade is not normal rollback. Old Client code startup/read compatibility on migrated v18 was tested, but old-code write compatibility is not exhaustively certified. See [release/rollback](RELEASE-ROLLBACK.md#accepted-client-v18--slice-c-release-and-rollback-boundary).
+
 ## Policy and custody
 
 Frequency: **TO BE DECIDED**
@@ -175,7 +191,7 @@ Do not summarize these results as “backup complete”.
 
 ## Client Owners recovery checkpoint — 2026-09-17
 
-The table above is historical Slice 3 evidence. It does not describe the later, separately authorized Client Owners recovery work. The current preferred Client Owners checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260917-190445`. The Owners branch is `owners-release`; its verified application/recovery source baseline for this checkpoint is `22db005dddadb6e1671404295ae065f1dfe13e43`, schema v16. Later docs-only commits may advance branch HEAD without changing this baseline or deployed application code. Its status is **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**.
+The table above is historical Slice 3 evidence. It does not describe the later, separately authorized Client Owners recovery work. The preferred Client Owners checkpoint at that historical release was `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260917-190445`. The Owners branch is `owners-release`; its verified application/recovery source baseline for this checkpoint is `22db005dddadb6e1671404295ae065f1dfe13e43`, schema v16. Later docs-only commits may advance branch HEAD without changing this baseline or deployed application code. Its status is **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**.
 
 - Tracked source archive, Git bundle and PostgreSQL recovery archive: verified.
 - Isolated database restore and application-aware verification: PASS.
@@ -184,11 +200,11 @@ The table above is historical Slice 3 evidence. It does not describe the later, 
 
 The associated local encrypted archive is `client-owners-recovery-20260917-190445.7z`. Its AES-encrypted 7z local test passed with 7-Zip reporting **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified.
 
-This later checkpoint supersedes earlier Client recovery records only for current recovery status. It does not alter the historical Slice 3 evidence above, authorize any further Client Production action, or claim that Google Drive itself was restore-tested.
+That checkpoint superseded earlier Client recovery records at the time; it is now historical evidence retained alongside the newer pre-upgrade boundary above. It does not alter the historical Slice 3 evidence, authorize further Client Production action, or claim that Google Drive itself was restore-tested.
 
-## Current Client Production checkpoint — 2026-09-22
+## Historical Client Production checkpoint — 2026-09-22
 
-**VERIFIED LOCAL RECOVERY CHECKPOINT — ACCEPTED RELEASE / RESTORE-TESTED.** The current checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236`, for branch `owners-release` and accepted Web/API SHA `b0e5f459d38f75876b7c064dbac04846d27c1d82`, schema v16.
+**VERIFIED LOCAL RECOVERY CHECKPOINT — HISTORICAL ACCEPTED RELEASE / RESTORE-TESTED.** The checkpoint at that release was `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236`, for branch `owners-release` and accepted Web/API SHA `b0e5f459d38f75876b7c064dbac04846d27c1d82`, schema v16. The newer pre-upgrade recovery boundary is recorded above.
 
 | Item | Evidence |
 |---|---|

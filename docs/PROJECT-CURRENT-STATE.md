@@ -1,8 +1,34 @@
 # Barrel Hub — operational current state
 
-As-built reference inspected on 2026-09-06. Actual repository and verified infrastructure state override stale documentation. This is an operational map, not a product roadmap or a claim that every business flow has passed manual acceptance.
+Client Production close-out recorded on 2026-10-04 from the completed 2026-10-03 promotion/diagnostic evidence and explicit Product Owner manual acceptance. No production/provider access or deployment was performed by this documentation task. Actual repository and verified infrastructure state override historical documentation.
 
-## Checkpoint identity
+## Current accepted Client Production — v18 + Slice C
+
+- Domain: `https://hub.foodstation.ro`; release branch: `owners-release`.
+- Accepted application SHA: `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c`; previous production/source checkpoint SHA: `4ba0fc5d41673add646230453ac140f4113c85ff`.
+- API deployment `16108e58-187c-4cad-816e-dccf7af71953` and Web deployment `13dbe738-54c6-4b19-9083-647d3ca64da7`: SUCCESS at the exact accepted application SHA. API health, Web root and current JavaScript asset: HTTP 200; persistent PostgreSQL connected; Nest startup successful; no important errors in inspected build/startup/runtime logs.
+- Normal API startup upgraded v16 → v17 → v18. LEGACY provenance, exactly one v17/v18 ledger entry, historical v1–v16 rows/timestamps preserved, v18 predecessor/events/constraints/indexes/security/RLS verified. No manual migration, ledger manipulation, schema downgrade or configuration change.
+- Immediate pre/post-release counts and business fingerprints matched: 8 users, 15 Locations, 23 Requests, 22 Tasks, 17 attachments; 38 foreign keys checked and zero relationship/current-pointer orphans. These are deployment-time snapshots, not immutable future live counts.
+- Client Barrels Hub branding, renewable authentication, same-origin `/api/v1` routing and domain preserved. No CLEAN initializer, provider profile or First Administrator bootstrap activation.
+- Slice B clarification and C1 resolution correction are implemented, deployed and manually accepted. Correction uses the same Task, preserves description/resolution evidence and appends durable `RESOLUTION_CORRECTION` history with existing review authority/self-review restrictions. BLOCKED continuation preserves a future deadline exactly; an expired deadline requires an explicit future replacement, never an automatic extension.
+- C2 follow-up is implemented, deployed and manually accepted: accept a RESOLVED predecessor and atomically create a new linked Task, operational event, audit/outbox and canonical Request `payload.assignedTaskId` pointer move. One direct child per predecessor; strictly linear chain; Request remains open/operational. Independent PROBLEM_REPORT only; approval-driven fulfillment excluded. Executive with Location access or exact active Division Manager Location + Division scope only; Location/Department Managers gain no follow-up creation rights.
+- Shared `ResolvedTaskReview` supplies Inbox and Task detail. Correction is the same Task report row; follow-up is a new Task row; Request remains one Request row; report columns/order unchanged. Follow-up capability GET is read-only/minimal and does not broaden Request read permission; POST remains authoritative. Memory/nonpersistent follow-up mutation remains unsupported with 503.
+
+### Product Owner manual acceptance — PASS
+
+The Product Owner explicitly confirmed all required manual tests PASS: login/session stability; Location selector according to account authorization; BLOCKED clarification and expired-deadline replacement; RESOLVED close/correction; Inbox/Task consistency; follow-up; refresh/persistence/no unintended duplication; reports/filtering; XLSX export; photo/attachment upload, refresh and retrieval. This is Product Owner acceptance, not browser tests rerun by this documentation task.
+
+### Location / Division investigation — no bug or data loss
+
+The read-only Client investigation found 15 active Locations. The Administrator-labelled EXECUTIVE_MANAGER account had persisted access to exactly Barrels Pub, Barrels Corner and Pescaria Nava. `/locations` correctly follows active catalog plus `users.location_ids`, including for Executive; Divisions correctly follow active Location↔Division mappings. At each of those three Locations, the selectable active Divisions were BUCATARIE, OP HORECA and TEHNIC. Other active Divisions belong to other Location mappings; inactive Divisions remain excluded. No permission/configuration change was performed. These are dated investigation facts, not permanent assignments promised for all accounts.
+
+### Recovery and documentation boundary
+
+The verified pre-upgrade v16 checkpoint is `C:\Backups\BarrelHub\Client-Production\pre-upgrade-v16-20261003-211529`; encrypted archive, integrity/hash, isolated restore and Object Storage evidence are recorded in [BACKUP-RESTORE.md](BACKUP-RESTORE.md#client-pre-upgrade-v16-recovery-boundary--2026-10-03). It is the pre-upgrade recovery boundary, not a post-acceptance v18 backup. Restore could discard newer production writes and requires a separate explicit decision; see [rollback](RELEASE-ROLLBACK.md#accepted-client-v18--slice-c-release-and-rollback-boundary).
+
+This close-out is a local documentation-only commit on a dedicated branch. It does not advance `owners-release`, push or deploy. Project Sources refresh remains pending from the reviewed Client documentation after this commit.
+
+## Historical MVP / Development-Test checkpoint identity — 2026-09-06
 
 | Item | State |
 |---|---|
@@ -13,8 +39,8 @@ As-built reference inspected on 2026-09-06. Actual repository and verified infra
 | Slice 3 historical checkpoint | `8c7bd327ca9e4148142325e1cc46c2c7af8cb7a8` — completed, reviewed, committed and promoted |
 | Slice 4 historical checkpoint | `08493c4518f819e7cc790a67f67b0aa2f6530c52` — completed, reviewed, committed and promoted |
 | Final technical gate candidate / historical gated SHA | `36119baf2c0777bcdad96d84a027e4ce3046f30c` — complete local gate executed on this exact candidate |
-| Current phase | Slice 5 COMPLETE — MVP TECHNICAL GATE PASS; operational sign-off pending |
-| Application schema | v16, ledger `public.schema_migrations` |
+| Historical phase | Slice 5 COMPLETE — MVP TECHNICAL GATE PASS; operational sign-off pending at that checkpoint |
+| Historical application schema | v16, ledger `public.schema_migrations` |
 
 The SHAs above are historical checkpoints, not evergreen “latest SHA” claims. Authoritative current repository state comes from Git: `git rev-parse HEAD`, `git rev-parse origin/feature/task-deadline`, `git status --short`, and `git rev-list --left-right --count HEAD...origin/feature/task-deadline`. Verify deployment source SHAs separately. Record each resulting promotion SHA in its release record; this document does not predict its own future commit SHA.
 
@@ -44,9 +70,9 @@ Client schema remained v16; no database migration was required. The detailed con
 
 The Client Owners branch is `owners-release`. Its verified application/recovery source baseline for this checkpoint is `22db005dddadb6e1671404295ae065f1dfe13e43`, schema v16. Later docs-only commits may advance branch HEAD without changing this baseline or deployed application code. The operational Location catalog uses persisted Locations; the location-catalog production fix was promoted and manually accepted in Production. Authorization remains explicit: `users.location_ids` controls operational Location visibility/access; creating a Location does not grant access automatically; `EXECUTIVE_MANAGER` does not receive global operational Location access automatically; memberships and Management Scopes do not replace `users.location_ids`; and inactive or nonexistent Locations remain rejected for new operational work where required.
 
-The current preferred checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260917-190445`, **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**. Source archive, Git bundle and PostgreSQL recovery archive verification; isolated restore; and application-aware verification all passed. Object Storage is included: attachment-to-Storage mapping passed, required-object and application-owned-orphan counts were both zero, and Storage size/checksum verification passed. Checksum coverage, ACL security and secret scan passed; previous backups remain preserved.
+The preferred checkpoint at that historical release was `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260917-190445`, **VERIFIED LOCAL RECOVERY CHECKPOINT — RESTORE-TESTED**. Source archive, Git bundle and PostgreSQL recovery archive verification; isolated restore; and application-aware verification all passed. Object Storage is included: attachment-to-Storage mapping passed, required-object and application-owned-orphan counts were both zero, and Storage size/checksum verification passed. Checksum coverage, ACL security and secret scan passed; previous backups remain preserved.
 
-The associated AES-encrypted archive `client-owners-recovery-20260917-190445.7z` passed its local 7-Zip test with **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified. This records current recovery status only: it neither independently verifies a Drive hash nor claims that Google Drive itself was restore-tested.
+The associated AES-encrypted archive `client-owners-recovery-20260917-190445.7z` passed its local 7-Zip test with **Everything is Ok**. Google Drive encrypted-copy synchronization was confirmed by the Product Owner; off-site byte-level/hash identity was not independently reverified for that historical archive. This records historical recovery evidence only: it neither independently verifies that Drive hash nor claims that Google Drive itself was restore-tested.
 
 ### Accepted final Railway verification
 
@@ -109,9 +135,9 @@ The isolated gate checkout had no source changes; disposable containers, gate im
 
 Demonstrated non-blocking **POST-MVP** technical debt: main Web bundle code splitting; Vite future config-loader compatibility warning; PWA `inlineDynamicImports` deprecation. Caddyfile formatting cleanup is not added as a finding because it was not observed in the final local gate. No security or data-correctness defect is deferred under this classification.
 
-## Product Owner manual checklist
+## Historical MVP Product Owner manual checklist
 
-**MANUAL PRODUCT OWNER SIGN-OFF — PENDING.** Prepare/execute separately with appropriate authorization; none of these checks is marked complete by the technical gate:
+**HISTORICAL MVP PRODUCT OWNER SIGN-OFF — PENDING at that checkpoint.** This earlier checklist is not the status of the accepted Client v18 release recorded above. The technical gate alone did not mark these checks complete:
 
 - Login/logout; Inbox and badge updates; report a problem/request; assignment.
 - Task lifecycle; blockage; resume/reassign; linked approvals; completion/photos.
@@ -137,4 +163,4 @@ Numbered 01–10 documents are preserved historical plans/decisions, not current
 
 Ant Design `6.5.0` with `dayjs` `1.11.23` is the preferred Web standard for new controls. The shared `TaskDeadlinePicker` is the standard for compatible editable date-time fields; standard flows use `minuteStep=5`, while exact-minute flows such as blocked-task review scheduling explicitly use `minuteStep=1`. Existing non-grid minutes, browser-local-to-UTC conversion, validation, payloads, confirmation/cancellation, clear/reset behavior, Client branding and PWA behavior remain preserved. Real-browser desktop/mobile acceptance remains required for popup geometry and focus-sensitive behavior.
 
-Client Production accepted release: branch `owners-release`, Web/API SHA `b0e5f459d38f75876b7c064dbac04846d27c1d82`, schema v16. The current recovery checkpoint is `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236`; detailed database, Storage and archive evidence is in [BACKUP-RESTORE.md](BACKUP-RESTORE.md). This record is separate from Development/Test and Commercial.
+Historical Client Production accepted release: branch `owners-release`, Web/API SHA `b0e5f459d38f75876b7c064dbac04846d27c1d82`, schema v16. Its recovery checkpoint was `C:\Backups\BarrelHub\Client-Production\barrels-hub-client-prod-20260922-082236`; detailed database, Storage and archive evidence is in [BACKUP-RESTORE.md](BACKUP-RESTORE.md). This historical record is separate from Development/Test and Commercial; the current accepted Client release is v18 above.

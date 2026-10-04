@@ -1,6 +1,6 @@
-# Client v18 / Slice C release preparation
+# Client v18 / Slice C release preparation and accepted close-out
 
-LOCAL CANDIDATE ONLY — NOT PUSHED / NOT DEPLOYED.
+IMPLEMENTED / DEPLOYED / PRODUCT OWNER MANUALLY ACCEPTED. Accepted Client Production application SHA: `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c`, schema v18. This 2026-10-04 documentation-only close-out records completed promotion evidence and Product Owner acceptance; it performs no live access, push or deployment. Current permanent records: [state](PROJECT-CURRENT-STATE.md), [recovery](BACKUP-RESTORE.md), [rollback](RELEASE-ROLLBACK.md). The preparation/gate history below remains retained evidence, not a current undeployed limitation.
 
 Client base: `4ba0fc5d41673add646230453ac140f4113c85ff`.
 Accepted Development/Test application: `00a2621e17685834ab10763fd79abf13d43159b6`.
@@ -89,9 +89,9 @@ Client AGENTS and permanent docs (including backup/release/renewable-authenticat
 
 Development/Test close-out documentation, Report & Track branding/report filenames, CLEAN setup guidance and Home/Login/Admin UI, First Administrator auth/bootstrap implementation, its unrelated managed-bootstrap test suite and disposable restore-drill script. The initially omitted identity CLEAN demo guard was restored during the explicitly authorized blocked-gate repair: dormant CLEAN support must not allow demo-user writes. Create Request uses only its approved deadline-validation patch, not unrelated CLEAN/session UI changes. No environment/package/lock/deployment configuration changes.
 
-## Verification gates — LOCAL CANDIDATE ONLY
+## Historical local candidate verification gates
 
-No live database, Storage, Railway or Commercial access was performed. The immutable fresh checkpoint is `C:\Backups\BarrelHub\Client-Production\pre-upgrade-v16-20261003-211529`; all 38 artifact SHA-256 checks passed after validation.
+No live database, Storage, Railway or Commercial access was performed by the local candidate verification phase. The immutable fresh checkpoint is `C:\Backups\BarrelHub\Client-Production\pre-upgrade-v16-20261003-211529`; all 38 artifact SHA-256 checks passed after validation. Subsequent explicitly authorized Client promotion and manual acceptance are recorded separately below.
 
 - Isolated provider-compatible PostgreSQL 17.6 restore: PASS, exact original v16 counts and all 17 original table fingerprints using the checkpoint's UTC double-MD5 algorithm.
 - Candidate normal DatabaseService startup: PASS, v16 → v17 → v18, LEGACY provenance, original ledger rows/timestamps preserved, exactly one v17/v18 marker, verified v18 constraints/indexes/RLS and denied anon/authenticated access.
@@ -152,8 +152,14 @@ Final Client preservation and focused secret scan: **PASS**, 67 candidate files 
 
 Historical gate-repair snapshot, before final review/local commit: branch `release/owners-v18-slice-c`, HEAD/base `4ba0fc5d41673add646230453ac140f4113c85ff`; 67 candidate files were unstaged/uncommitted. Gate status was **READY FOR FINAL RELEASE-CANDIDATE REVIEW**, not production deployment authorization. That repair task performed no staging, commit, push or deployment.
 
-The Product Owner subsequently authorized final review and one local release-candidate commit only, using `release: prepare client v18 slice c update`. The candidate remains NOT PUSHED / NOT DEPLOYED; its commit identity and direct parent must be verified from Git. No live Client database, Storage, Railway/configuration or Commercial access is authorized by this local commit. No schema downgrade or universally safe code-only rollback is claimed; the fresh protected pre-upgrade checkpoint remains the recovery boundary.
+The Product Owner subsequently authorized final review and one local release-candidate commit, using `release: prepare client v18 slice c update`. That commit was `c1ac7aa100aa8e67ae652fdf8326316dbb03bf1c`, direct parent `4ba0fc5d41673add646230453ac140f4113c85ff`. The local commit alone did not authorize production access; a later separate promotion authorization covered normal push/automatic deployment and normal API startup migration. No schema downgrade or universally safe code-only rollback is claimed; the fresh protected pre-upgrade checkpoint remains the recovery boundary.
 
-Only this temporary release-preparation note was added; permanent Client release/recovery/runtime documentation remains unchanged and accurately describes the still-unmodified live instance.
+At candidate preparation, only this release-preparation note was added and permanent Client documentation was preserved. The present dedicated documentation close-out updates the affected permanent records without changing application code or `owners-release`.
 
-Final Client documentation close-out and any promotion require separate authorization.
+## Completed Client promotion and manual acceptance
+
+Normal fast-forward/push to `owners-release` and automatic Web/API deployment completed at the accepted SHA. API `16108e58-187c-4cad-816e-dccf7af71953` and Web `13dbe738-54c6-4b19-9083-647d3ca64da7`: SUCCESS. Normal startup v16→v17→v18 passed with LEGACY provenance, preserved historical ledger/timestamps and business fingerprints/counts, valid v18 security/constraints/indexes and zero orphans. Health/root/current JS HTTP 200; persistent PostgreSQL; Client branding/auth/routing preserved. Product Owner confirmed all required manual tests PASS; full checklist and selector investigation are in [current state](PROJECT-CURRENT-STATE.md).
+
+Independent encrypted archive test **Everything is Ok**, 38/38 source checksums, mounted local↔Drive size/SHA-256 match, isolated DB rehearsal and preserved Object Storage recovery evidence are recorded in [backup/restore](BACKUP-RESTORE.md). This checkpoint is pre-upgrade v16; restore can discard newer production writes. Old-code startup/read on v18 was demonstrated, not exhaustive old-code write compatibility. Recovery requires a separate explicit decision; no automatic rollback or schema downgrade.
+
+Documentation close-out is authorized locally only. No push/deployment of this documentation commit is authorized; Project Sources refresh remains pending.
