@@ -14,6 +14,12 @@ The reconciliation extension is implemented locally only: operation receipts COM
 
 ## Existing and planned instances
 
+### Slice 2B.1 local guard — no hosted change
+
+Slice 2A is committed locally at `968a563f5ba5a0f3dbb2a26c431b989797500487`. Subsequent local Slice 2B.1 corrections add the exclusive `/api/v1/requests/tasks/:taskId/reassign-v19` Web/API route and incompatible-server recovery guidance. Real old/new HTTP routing tests use disposable v18/v19 PostgreSQL only. No hosted database, Storage, Railway, environment variables, branches or deployed services are changed. The new route prevents unsafe reassignment execution on old API; it does not make reassignment available there or resolve cached-client, old-writer and recovery release gates. Hosted readiness remains NO; see [local guard state](PROJECT-CURRENT-STATE.md#slice-2b1-local-mixed-version-reassignment-guard--2026-10-17).
+
+Local Slice 2B.1 evidence: 1250 API and 176 mounted Web tests PASS with zero failures/skips; final affected API file rerun PASS; API/Web typecheck/build PASS. PostgreSQL 17.11 was owned/disposable/loopback-only with inherited live-capable credentials removed. This records local technical validation only; it does not supersede deployed SHAs/schema or the deferred full manual MVP acceptance.
+
 **Historical Slice 6A close-out, recorded 2026-09-10 — MANAGED CLEAN CANDIDATE IMPLEMENTED / DEVELOPMENT/TEST LEGACY COMPATIBILITY AND HOSTED RUNTIME PASS:** API SUCCESS at application `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62` with `DATABASE_PROVIDER_PROFILE` NOT SET; Web skipped this commit and remained active/unchanged. Independent read-only verification confirmed unchanged LEGACY schema v17, ledger and representative data, with no migration or bootstrap. See the [dated evidence and limits](#developmenttest-slice-6a-close-out). Earlier Slice 1–5 records remain historical evidence. Real Supabase managed CLEAN certification remains **NO**; the Commercial Supabase project is **NOT YET CREATED / NOT YET INITIALIZED**. No live infrastructure was accessed during that documentation close-out.
 
 | Field | Development/Test | Existing Client Production | Report & Track Commercial | Future customer Production |

@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:http";
+import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { dirname, posix, resolve } from "node:path";
+import { Module } from "@nestjs/common";
+import { NestFactory } from "@nestjs/core";
+import ts from "typescript";
 import type { AuthPrincipal, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { ConfigService } from "@nestjs/config";
 import { Pool } from "pg";
@@ -20,6 +26,55 @@ import { TaskAssignmentCyclesRepository } from "./task-assignment-cycles.reposit
 import { LinkedApprovalsService } from "./linked-approvals.service";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import { AdminOrganizationRepository } from "../admin-organization/admin-organization.repository";
+import { JwtAuthGuard } from "../auth/auth.guard";
+import { AuthService } from "../auth/auth.service";
+
+const oldApiSha="c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4";
+const repositoryRoot=execFileSync("git",["rev-parse","--show-toplevel"],{encoding:"utf8"}).trim();
+
+// Execute the actual historical source graph, including its Zod contracts,
+// database initializer, service and repository. No checkout or source rewriting.
+function historicalSource() {
+  const cache=new Map<string,{exports:any}>();
+  function load<T>(path:string):T {
+    const hit=cache.get(path);if(hit)return hit.exports as T;
+    const source=execFileSync("git",["show",`${oldApiSha}:${path}`],{cwd:repositoryRoot,encoding:"utf8",maxBuffer:2_000_000});
+    const module={exports:{} as any};cache.set(path,module);
+    if(path.endsWith(".json")){module.exports=JSON.parse(source);return module.exports as T;}
+    const requirePackage=createRequire(resolve(repositoryRoot,path));
+    const requireSource=(id:string):unknown=>{
+      if(id==="@barrels/contracts")return load("packages/contracts/src/index.ts");
+      if(id.startsWith(".")) {
+        const target=posix.normalize(posix.join(posix.dirname(path),id));
+        return load(target.endsWith(".json")?target:`${target}.ts`);
+      }
+      return requirePackage(id);
+    };
+    const compiled=ts.transpileModule(source,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,
+      experimentalDecorators:true,emitDecoratorMetadata:true,esModuleInterop:true}}).outputText;
+    new Function("require","module","exports","__dirname","__filename",compiled)(
+      requireSource,module,module.exports,dirname(resolve(repositoryRoot,path)),resolve(repositoryRoot,path));
+    return module.exports as T;
+  }
+  return {load};
+}
+
+async function routeServer(controller:typeof WorkRequestsController, serviceToken:typeof WorkRequestsService,
+  guardToken:typeof JwtAuthGuard, service:WorkRequestsService, principal:AuthPrincipal) {
+  // The actual JwtAuthGuard verifies a synthetic token. Only token verification
+  // is supplied here; Nest routing, action authorization and writes are real.
+  class RouteFixture {}
+  Reflect.defineMetadata("design:paramtypes",[serviceToken],controller);
+  const authToken=Reflect.getMetadata("design:paramtypes",guardToken)?.[0]??AuthService;
+  Reflect.defineMetadata("design:paramtypes",[authToken],guardToken);
+  Module({controllers:[controller],providers:[{provide:serviceToken,useValue:service},
+    {provide:authToken,useValue:{verify:async(token:string)=>token==='synthetic'?principal:null}}]})(RouteFixture);
+  const app=await NestFactory.create(RouteFixture,{logger:false,abortOnError:false});
+  app.setGlobalPrefix("api/v1");
+  await app.listen(0,"127.0.0.1");
+  const base=`http://127.0.0.1:${(app.getHttpServer().address() as {port:number}).port}/api/v1/requests`;
+  return {base,close:()=>app.close()};
+}
 
 const harness=new PostgresTestHarness({allowRemote:false,prefixRoot:"bh103_cycles",sourceConnectionString:process.env.BH103_V14_POSTGRES_URL});
 describe.skipIf(!harness.target.allowed)("assignment context and HTTP command idempotency on real PostgreSQL",()=>{
@@ -33,7 +88,8 @@ describe.skipIf(!harness.target.allowed)("assignment context and HTTP command id
     pool=new Pool({connectionString:created.connectionString,statement_timeout:10000,lock_timeout:5000});
   },60000);
   afterAll(async()=>{await pool?.end();if(created)await harness.closeAndDrop(created,[db]);});
-  async function fixture(native=true){
+  async function fixture(native=true,storage={db,repo}){
+    const {db,repo}=storage;
     const locationId=randomUUID(),divisionId=randomUUID(),stamp=new Date(Date.now()-60000).toISOString();
     await db.query("INSERT INTO locations(id,code,name) VALUES($1,$2,'Synthetic')",[locationId,`L_${locationId.replaceAll('-','').toUpperCase()}`]);
     await db.query("INSERT INTO divisions(id,code,name) VALUES($1,$2,'Synthetic')",[divisionId,`D_${divisionId.replaceAll('-','').toUpperCase()}`]);
@@ -59,6 +115,89 @@ describe.skipIf(!harness.target.allowed)("assignment context and HTTP command id
     (SELECT count(*)::int FROM audit_events WHERE resource_id=$1) AS audit,
     (SELECT count(*)::int FROM outbox_events WHERE aggregate_id=$1) AS outbox`,[id])).rows[0]!;
   const command=(id=randomUUID())=>({operationId:id,assigneeId:'',dueAt:new Date(Date.now()+3600000).toISOString()});
+
+  const writeSnapshot=async(database:DatabaseService)=>{
+    const tables=['tasks','work_requests','audit_events','outbox_events','manager_notifications','push_deliveries'];
+    if((await database.query("SELECT to_regclass('public.task_assignment_cycles') AS object")).rows[0]!.object)
+      tables.push('task_assignment_cycles','task_reassignment_operations','task_justification_requests');
+    return Promise.all(tables.map(async table=>
+      (await database.query(`SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY id),'[]'::jsonb) AS rows FROM ${table} t`)).rows[0]!.rows));
+  };
+  const post=async(base:string,path:string,input:unknown)=>fetch(`${base}${path}`,{
+    method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer synthetic'},body:JSON.stringify(input),
+  });
+
+  it("A/C: actual Slice 1 Nest routes and v18 writes accept old Web but cannot match the v19 route",async()=>{
+    const old=historicalSource();
+    const {DatabaseService:OldDatabase}=old.load<typeof import('../database/database.service')>('apps/api/src/database/database.service.ts');
+    const {WorkRequestsRepository:OldRepository}=old.load<typeof import('./work-requests.repository')>('apps/api/src/work-requests/work-requests.repository.ts');
+    const {WorkRequestsService:OldService}=old.load<typeof import('./work-requests.service')>('apps/api/src/work-requests/work-requests.service.ts');
+    const {WorkRequestsController:OldController}=old.load<typeof import('./work-requests.controller')>('apps/api/src/work-requests/work-requests.controller.ts');
+    const {JwtAuthGuard:OldGuard}=old.load<typeof import('../auth/auth.guard')>('apps/api/src/auth/auth.guard.ts');
+    const {AuditService:OldAudit,OutboxService:OldOutbox}=old.load<typeof import('../audit/audit.service')>('apps/api/src/audit/audit.service.ts');
+    const {AuthorizationService:OldAuthorization}=old.load<typeof import('../authorization/authorization.service')>('apps/api/src/authorization/authorization.service.ts');
+    const {OrganizationService:OldOrganization}=old.load<typeof import('../organization/organization.service')>('apps/api/src/organization/organization.service.ts');
+    const {AdminOrganizationRepository:OldCatalog}=old.load<typeof import('../admin-organization/admin-organization.repository')>('apps/api/src/admin-organization/admin-organization.repository.ts');
+    const {IdentityService:OldIdentity}=old.load<typeof import('../auth/identity.service')>('apps/api/src/auth/identity.service.ts');
+    const {AdminTaskResponsibleDivisionRepository:OldDivision}=old.load<typeof import('./admin-task-responsible-division.repository')>('apps/api/src/work-requests/admin-task-responsible-division.repository.ts');
+    const {AssignmentEligibilityRepository:OldEligibility}=old.load<typeof import('./assignment-eligibility.repository')>('apps/api/src/work-requests/assignment-eligibility.repository.ts');
+    const child=await harness.createDatabase('bh103_cycles_old_routes');
+    const oldDb=new OldDatabase(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:child.connectionString}));
+    let server:Awaited<ReturnType<typeof routeServer>>|undefined;
+    try {
+      await oldDb.onModuleInit();expect((await oldDb.schemaState()).version).toBe(18);
+      const oldRepo=new OldRepository(oldDb),f=await fixture(false,{db:oldDb,repo:oldRepo});
+      const oldService=new OldService(new OldAudit(oldDb),new OldAuthorization(),new OldOrganization(oldDb,new OldCatalog(oldDb)),
+        new OldOutbox(oldDb),oldRepo,new OldIdentity(new ConfigService({NODE_ENV:'test'}),oldDb),undefined,
+        new OldDivision(oldDb,oldRepo),new OldEligibility(oldDb));
+      server=await routeServer(OldController,OldService,OldGuard,oldService,f.manager);
+      const input={assigneeId:f.actor.userId,dueAt:command().dueAt};
+      const baseline=await post(server.base,`/tasks/${f.task.id}/reassign`,input);
+      expect(baseline.status).toBe(201);expect(await baseline.json()).toMatchObject({id:f.task.id,status:'ASSIGNED'});
+      const before=await writeSnapshot(oldDb);
+      for(const suffix of ['', '/']) {
+        const response=await post(server.base,`/tasks/${f.task.id}/reassign-v19${suffix}`,{...input,operationId:randomUUID()});
+        expect(response.status).toBe(404);
+      }
+      expect((await post(server.base,`/tasks/${f.task.id}/reassignment-operations/${randomUUID()}/reconcile`,input)).status).toBe(404);
+      expect(await writeSnapshot(oldDb)).toEqual(before);
+      // Positive control: the actual historical schema strips the UUID on its
+      // legacy route. This is precisely why the new Web must never fall back.
+      expect((await post(server.base,`/tasks/${f.task.id}/reassign`,{...input,operationId:randomUUID()})).status).toBe(201);
+      expect((await oldDb.query("SELECT count(*)::int AS n FROM audit_events WHERE resource_id=$1 AND action='task.reassigned'",[f.task.id])).rows[0]!.n).toBe(2);
+    } finally {await server?.close();await harness.closeAndDrop(child,[oldDb]);}
+  },60000);
+
+  it("B/D: real new Nest routes reject legacy/missing/invalid IDs without writes and retain durable retries",async()=>{
+    const f=await fixture(),server=await routeServer(WorkRequestsController,WorkRequestsService,JwtAuthGuard,service,f.manager);
+    const input={...command(),assigneeId:f.actor.userId};
+    try {
+      const before=await writeSnapshot(db);
+      const {operationId,...legacy}=input;
+      expect((await post(server.base,`/tasks/${f.task.id}/reassign`,legacy)).status).toBe(409);
+      for(const payload of [legacy,{...input,operationId:'not-a-uuid'},{...input,operationId:null}])
+        expect((await post(server.base,`/tasks/${f.task.id}/reassign-v19`,payload)).status).toBe(400);
+      expect(await writeSnapshot(db)).toEqual(before);
+      const results=await Promise.all([post(server.base,`/tasks/${f.task.id}/reassign-v19`,input),post(server.base,`/tasks/${f.task.id}/reassign-v19`,input)]);
+      expect(results.map(response=>response.status)).toEqual([201,201]);
+      expect(await results[0]!.json()).toEqual(await results[1]!.json());
+      expect(await counts(f.task.id)).toMatchObject({cycles:2,operations:1,audit:1,outbox:1});
+      const saved=await writeSnapshot(db);
+      const receipt=await post(server.base,`/tasks/${f.task.id}/reassignment-operations/${operationId}/reconcile`,input);
+      expect(receipt.status).toBe(201);expect(await receipt.json()).toEqual({operationId,state:'COMPLETED'});
+      expect(await writeSnapshot(db)).toEqual(saved);
+      await db.query("UPDATE users SET location_ids='[]' WHERE id=$1",[f.manager.userId]);
+      const revoked=await writeSnapshot(db);
+      expect((await post(server.base,`/tasks/${f.task.id}/reassign-v19`,input)).status).toBe(403);
+      expect((await post(server.base,`/tasks/${f.task.id}/reassignment-operations/${operationId}/reconcile`,input)).status).toBe(403);
+      expect(await writeSnapshot(db)).toEqual(revoked);
+      await db.query("UPDATE users SET location_ids=$2::jsonb,roles='[\"TECHNICAL\"]' WHERE id=$1",
+        [f.manager.userId,JSON.stringify([f.task.locationId])]);
+      const noAuthority=await writeSnapshot(db);
+      expect((await post(server.base,`/tasks/${f.task.id}/reassign-v19`,{...input,operationId:randomUUID()})).status).toBe(403);
+      expect(await writeSnapshot(db)).toEqual(noAuthority);
+    } finally {await server.close();}
+  });
 
   it("native creation records actor, independent identity and known assignment time",async()=>{
     const f=await fixture(),c=await context(f.task.id);expect(c.provenance).toBe('NATIVE');expect(c.assigning_actor_id).toBe(f.manager.userId);expect(c.assigned_at).not.toBeNull();expect(c.id).not.toBe(f.task.updatedAt);

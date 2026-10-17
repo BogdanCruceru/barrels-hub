@@ -858,7 +858,7 @@ export function reassignTask(
   input: TaskReassignmentInput & {operationId:string},
 ): Promise<TaskDto> {
   return request<TaskDto>(
-    `/requests/tasks/${taskId}/reassign`,
+    `/requests/tasks/${taskId}/reassign-v19`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }

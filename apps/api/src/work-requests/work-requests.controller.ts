@@ -16,7 +16,8 @@ import type {
   TaskSummaryDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { Body, Controller, Get, Headers, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { taskReassignmentSchema } from "@barrels/contracts";
+import { BadRequestException, Body, Controller, Get, Headers, Param, Post, Query, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { WorkRequestsService } from "./work-requests.service";
@@ -149,6 +150,21 @@ export class WorkRequestsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<TaskDto> {
     return this.requests.reassignTask(taskId, input, principal);
+  }
+
+  // This literal route is absent from v18. Never alias a new Web call back to
+  // /reassign: that old handler strips unknown operation IDs before execution.
+  @Post("tasks/:taskId/reassign-v19")
+  reassignTaskV19(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskDto> {
+    const parsed = taskReassignmentSchema.required({ operationId: true }).safeParse(input);
+    if (!parsed.success) throw new BadRequestException({
+      error: "validation_failed", fields: parsed.error.flatten().fieldErrors,
+    });
+    return this.requests.reassignTask(taskId, parsed.data, principal);
   }
 
   @Post("tasks/:taskId/blocked-clarification")

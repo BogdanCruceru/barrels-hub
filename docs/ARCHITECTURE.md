@@ -20,7 +20,15 @@ Both execution and reconciliation take the canonical Task FOR UPDATE, then the r
 
 Web recovery is rendered at Task-page level, outside the ordinary form and filters. Actor/Task-scoped session storage retains the immutable UUID/payload across refresh/navigation and records terminal hints. Hints are reauthorized with the backend on recovery; UNKNOWN is never inferred to be failure from HTTP rejection, timeout or absence. The explicit verification action may fence an uncommitted operation. Only the matching stored UUID and active actor/token context may update/clear it. An obsolete callback cannot remove a newer operation or release its busy state. COMPLETED/ABORTED is followed by the existing authorized Task-list read, guarded by context and read sequence; stale historical DTOs are ignored. A new intent becomes available only after that canonical read succeeds. Missing visibility produces generic recovery feedback, not leaked Task details. Memory reconciliation is unsupported (503).
 
-The local source is eligible for commit review after the recorded tests, not hosted release. Mixed Web/API versions and old running writers remain unsafe; the separate maintenance-window/compatibility gate below is BLOCKED. No capability protocol or rollout mechanism was added.
+The Slice 2A source was committed locally as `968a563f5ba5a0f3dbb2a26c431b989797500487`, with no hosted release. The subsequent local Slice 2B.1 guard below addresses new-client/old-API route safety. Old running writers and the separate maintenance-window/recovery gate remain BLOCKED; no general rollout mechanism was added.
+
+### Slice 2B.1 mixed-version route guard — local only
+
+New Web sends ordinary durable reassignment exclusively to `POST /api/v1/requests/tasks/:taskId/reassign-v19`. The new controller requires a valid operation UUID before delegating to the unchanged secure reassignment service/repository. The legacy `/reassign` route remains available under its existing conservative policy: requests without an operation UUID are rejected by the new persistent API without writes. There is no Web fallback to that route on 404, 405, timeout or any other error.
+
+The actual historical Slice 1 API controller, service, repository, contracts and v18 initializer are loaded from Git for loopback HTTP tests using real Nest routing and disposable PostgreSQL. The legacy route succeeds as a positive control; the new literal route is absent and returns 404 without Task/Request/audit/outbox changes. The historical controller is identical at the accepted pre-Slice-1 v18 application SHA. This guards the reassignment protocol, not all mixed-version application behavior.
+
+Web 404/405 feedback explains possible backend incompatibility while retaining UNKNOWN and the original UUID/payload. Recovery remains outside the ordinary form, including after remount or terminal Task state. Existing reconciliation and canonical refresh remain unchanged. No schema, permission, worker or notification workflow changes are introduced. Old clients still require an approved update policy; old API writers must still be stopped before v19 migration.
 
 ## Web component standard — 2026-09-22
 

@@ -345,6 +345,61 @@ describe("TasksPage Responsible Division classification", () => {
     sessionStorage.setItem(recoveryKey,JSON.stringify(operation));return operation;
   }
 
+  it.each([404,405,503,'timeout'] as const)("actual Web transport never downgrades after %s and preserves UNKNOWN across remount",async failure=>{
+    const actual=await vi.importActual<typeof import('./api')>('./api');
+    apiMocks.reassignTask.mockImplementation(actual.reassignTask);
+    apiMocks.reconcileTaskReassignment.mockImplementation(actual.reconcileTaskReassignment);
+    const fetchMock=vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+      if(init?.method!=='POST')throw new TypeError('Unconfigured mounted read');
+      if(failure==='timeout')throw new TypeError('Synthetic timeout');
+      return new Response(JSON.stringify({message:'Unsupported synthetic server'}),{status:failure});
+    });
+    const posts=()=>fetchMock.mock.calls.filter(([,init])=>init?.method==='POST') as Array<[string,RequestInit]>;
+    vi.stubGlobal('fetch',fetchMock);
+    const original=storePending(),current={...baseTask,status:'RESOLVED' as const};
+    const first=await mountTasks(executive,[current]);
+    await dispatchClick(exactButton(first.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    expect(posts()).toHaveLength(1);
+    if(failure===404||failure===405)expect(first.container.textContent).toContain('versiunea serverului poate fi incompatibilă');
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(original);
+    mountedRoots.splice(mountedRoots.indexOf(first),1);await first.unmount();
+    const second=await mountTasks(executive,[current]);
+    expect(second.container.querySelector('.task-reassignment-actions')).toBeNull();
+    await dispatchClick(exactButton(second.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    expect(posts()).toHaveLength(2);
+    const calls=posts();
+    for(const [url,init] of calls) {
+      expect(url).toMatch(new RegExp(`/requests/tasks/${taskId}/reassign-v19$`));
+      expect(JSON.parse(init.body as string)).toMatchObject(original);
+    }
+    await dispatchClick(exactButton(second.container,recoveryButton));await flushReact();
+    expect(posts()).toHaveLength(3);
+    expect(posts()[2]![0]).toContain(`/reassignment-operations/${original.operationId}/reconcile`);
+    expect(posts().some(([url])=>url.endsWith('/reassign'))).toBe(false);
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(original);
+  });
+
+  it("actual v19 Web call discards replay snapshots and reloads the canonical Task",async()=>{
+    const actual=await vi.importActual<typeof import('./api')>('./api');
+    apiMocks.reassignTask.mockImplementation(actual.reassignTask);
+    const fetchMock=vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+      if(init?.method!=='POST')throw new TypeError('Unconfigured mounted read');
+      return new Response(JSON.stringify({...baseTask,title:'Historical replay'}),{status:201});
+    });
+    vi.stubGlobal('fetch',fetchMock);
+    const original=storePending(),canonical={...baseTask,title:'Canonical current Task',status:'RESOLVED' as const};
+    const mounted=await mountTasks(executive,[canonical]);
+    await dispatchClick(exactButton(mounted.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    const posts=fetchMock.mock.calls.filter(([,init])=>init?.method==='POST') as Array<[string,RequestInit]>;
+    const [url,init]=posts[0]!;
+    expect(url).toMatch(/\/reassign-v19$/);expect(JSON.parse(init.body as string)).toMatchObject(original);
+    expect(posts).toHaveLength(1);
+    expect(apiMocks.listTasks.mock.calls.length).toBeGreaterThan(1);
+    expect(mounted.container.textContent).toContain('Canonical current Task');
+    expect(mounted.container.textContent).not.toContain('Historical replay');
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+  });
+
   it("a late unmounted A response cannot remove a newer pending B identity",async()=>{
     const current={...baseTask,responsibleDivisionId:foodId};
     const lateA=deferred<TaskDto>(),pendingB=deferred<TaskDto>();

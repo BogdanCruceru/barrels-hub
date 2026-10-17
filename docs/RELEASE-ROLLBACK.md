@@ -48,13 +48,16 @@ Local reconciliation/UX tests do not complete the rollout gate. Current compatib
 |---|---|---|
 | Old / old / v18 | Existing behavior, no durable reassignment UUID deduplication | Existing baseline only |
 | Old / new / v19 | Reads/lifecycle remain; ordinary reassignment without ID returns 409 without writes | Workflow unavailable until approved client refresh mitigation |
-| New / old / v18 | Historical Zod request validation accepts but strips operationId; reconciliation endpoint is absent | Unsafe; do not send idempotency-assumed writes |
+| Slice 2A Web / old / v18 | Historical Zod request validation accepts but strips operationId; reconciliation endpoint is absent | Unsafe; do not send idempotency-assumed writes |
+| Guarded Slice 2B.1 Web / old / v18 | New literal reassignment route returns 404 without mutation; reconciliation is absent; Web preserves UNKNOWN without fallback | Safe refusal of reassignment, not functional availability or hosted readiness |
 | New / new / v19 | Durable terminal fencing, authorized recovery, canonical refresh; local tests PASS | Hosted gate still BLOCKED |
 | New / new / failed migration | Ordinary startup fails before service availability; normal transactional v19 failure rolls back to intact v18 | Preserve diagnostics and obtain recovery decision |
 
 The old API's rejection of v19 occurs at startup; already-running old replicas have no new per-write protocol fence. No test proves they cannot write after another process migrates the database. Old Web/PWA cannot bypass the new API's operation-ID requirement, but can lose ordinary reassignment availability. Forced refresh, cached service-worker behavior and in-flight old v18 operations have no completed target-specific handling proof.
 
-Candidate strategy only: separately approve a coordinated maintenance window, prevent all relevant writers/new requests, drain and account for in-flight old operations, stop old API writers before migration, verify exact new API/recovery artifact and new Web/cache behavior, then reopen only the approved combination. Do not infer completion from a runbook or healthy HTTP response. A minimal additional versioned route or pre-mutation capability check would require separate approval; no such protocol is implemented here. Retain fresh backup/restore and immutable v19 recovery requirements above. No automatic old-binary rollback after committed v19.
+Candidate strategy only: separately approve a coordinated maintenance window, prevent all relevant writers/new requests, drain and account for in-flight old operations, stop old API writers before migration, verify exact new API/recovery artifact and new Web/cache behavior, then reopen only the approved combination. Do not infer completion from a runbook or healthy HTTP response. Slice 2B.1 implements a local versioned reassignment route guard, not deployment coordination or a global write fence. Retain fresh backup/restore and immutable v19 recovery requirements above. No automatic old-binary rollback after committed v19.
+
+The guarded Web calls only `/api/v1/requests/tasks/:taskId/reassign-v19`; never restore a fallback to the historical `/reassign` route, even for compatibility. An old server must refuse rather than strip operation identity and execute. This local guard does not update cached Slice 2A/older bundles, force PWA updates, stop old replicas, resolve uncertain pre-v19 operations, disable existing delivery workers or prevent automatic startup migration. Hosted release remains BLOCKED. Any final recovery artifact must include the approved guard, and its exact Web/API combination must be validated before reopening writes.
 
 ### General shared-code rollback
 

@@ -782,8 +782,10 @@ function useReassignmentRecovery(actorId: string | undefined, token: string | nu
         await reassignTask(token!,taskId,operation);
         await finish(taskId,operation,"COMPLETED");
       }
-    } catch {
-      if(active()) setMessage("Rezultatul sau accesul actual nu poate fi confirmat. Identitatea operațiunii este păstrată. Folosește verificarea; nu trimite o reatribuire nouă.");
+    } catch (caught) {
+      if(active()) setMessage(caught instanceof ApiError && [404,405].includes(caught.status)
+        ? "Operațiunea nu este disponibilă; versiunea serverului poate fi incompatibilă. Actualizează aplicația sau așteaptă serverul compatibil. Identitatea operațiunii este păstrată pentru verificare; nu trimite o reatribuire nouă."
+        : "Rezultatul sau accesul actual nu poate fi confirmat. Identitatea operațiunii este păstrată. Folosește verificarea; nu trimite o reatribuire nouă.");
     } finally {
       contextRunning.delete(operation.operationId);
       if(active()) setBusy(new Set(contextRunning));
