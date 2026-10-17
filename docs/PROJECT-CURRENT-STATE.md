@@ -1,6 +1,6 @@
 # Barrel Hub — operational current state
 
-As-built reference updated on 2026-10-03 for the accepted Development/Test Slice C release on v18, following v18 + Slice B. Earlier dated stabilization evidence remains historical. Actual repository and verified infrastructure state override stale documentation. This is an operational map, not a product roadmap or a claim that every business flow has passed manual acceptance.
+As-built reference updated on 2026-10-17 for the Development/Test BLOCK authorization security release on v18. Deployment and safe smoke checks passed. The Product Owner manually verified authenticated login and the Task list, and confirmed the BLOCK UI action is visible. Full manual functional acceptance is DEFERRED until the complete MVP is implemented. Earlier accepted Slice C and stabilization evidence remains historical. Actual repository and verified infrastructure state override stale documentation. This is an operational map, not a product roadmap or a claim that every business flow has passed manual acceptance.
 
 ## Checkpoint identity
 
@@ -13,10 +13,10 @@ As-built reference updated on 2026-10-03 for the accepted Development/Test Slice
 | Slice 3 historical checkpoint | `8c7bd327ca9e4148142325e1cc46c2c7af8cb7a8` — completed, reviewed, committed and promoted |
 | Slice 4 historical checkpoint | `08493c4518f819e7cc790a67f67b0aa2f6530c52` — completed, reviewed, committed and promoted |
 | Final technical gate candidate / historical gated SHA | `36119baf2c0777bcdad96d84a027e4ce3046f30c` — complete local gate executed on this exact candidate |
-| Current phase | Development/Test v18 + Slice B and Slice C closed; C1 and C2 implemented, deployed and manually accepted |
+| Current phase | Slice 1 BLOCK authorization security fix deployed; Product Owner login/Task-list checks PASS and BLOCK action visible. Full manual functional acceptance DEFERRED until complete MVP implementation. Earlier v18 + Slice B and Slice C acceptance preserved |
 | Application schema | Development/Test v18; accepted max ledger version 18, one v17 row and one v18 row |
-| Shared application checkpoint before this docs close-out | `00a2621e17685834ab10763fd79abf13d43159b6`; later docs-only HEAD is not a deployed application SHA |
-| Accepted deployed Web / API | Both `00a2621e17685834ab10763fd79abf13d43159b6`; schema remains v18, no additional migration |
+| Verified Development/Test source release | `c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4`, pushed from `00c8b383a155cec53b12f74572d5964dad96ef5a` as one fast-forward commit |
+| Verified deployed Web / API | Web `00a2621e17685834ab10763fd79abf13d43159b6` unchanged; API `c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4`; startup reports v18, no new migration |
 
 The SHAs above are historical checkpoints, not evergreen “latest SHA” claims. Authoritative current repository state comes from Git: `git rev-parse HEAD`, `git rev-parse origin/feature/task-deadline`, `git status --short`, and `git rev-list --left-right --count HEAD...origin/feature/task-deadline`. Verify deployment source SHAs separately. Record each resulting promotion SHA in its release record; this document does not predict its own future commit SHA.
 
@@ -38,7 +38,13 @@ Completed stabilization includes Task lifecycle and assignment/responsible divis
 
 User-supplied verified evidence at the Slice 3 base: API deployment SUCCESS, build/startup PASS, PostgreSQL connected, schema v16 ready. Web SKIPPED for that SHA because no relevant Web runtime source changed. This work does not independently revalidate deployment or live variables. See [environment registry](ENVIRONMENTS.md).
 
-### Development/Test Slice C close-out — 2026-10-03
+### Development/Test BLOCK authorization release — 2026-10-17
+
+The approved security commit was pushed normally to `feature/task-deadline`; remote SHA and direct parent were verified, with no unrelated commit. Railway project `talented-wisdom`, provider environment `production`, auto-deployed API `0ef3e9eb-4b29-4e20-8d96-58e3368d971b` successfully at `c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4`. Web skipped this commit and retained its healthy Slice C deployment. Post-deployment health returned HTTP 200 / persistent PostgreSQL; startup confirmed v18 and successful Nest start. Web root/current JS and login rendering passed; unauthenticated session/Task reads returned 401. No runtime warnings/errors were observed in the reviewed startup log window. See the [release evidence and acceptance boundary](INSTANCE-REGISTRY.md#developmenttest-block-authorization-security-release--2026-10-17).
+
+Subsequent Product Owner-supplied manual evidence confirms authenticated login and the Task list were verified and the BLOCK UI action is visible. These observations are supplied acceptance evidence, not additional Codex browser tests. Full manual functional acceptance is DEFERRED until the complete MVP is implemented; session persistence/renewal, Task detail, authorized and revoked-access BLOCK execution, fulfillment and Inbox/Web Push end-to-end behavior are not certified by the limited checks. Retained local evidence is 37 API suites / 1104 tests, no skips, including disposable real PostgreSQL concurrency/rollback tests, plus API typecheck/build PASS. No migration, variable change or operational notification test was performed during this release workflow. Client Production and Commercial remained unchanged. This documentation closeout does not claim full functional acceptance or a new backup checkpoint.
+
+### Historical Development/Test Slice C close-out — 2026-10-03
 
 Product Owner manual acceptance is **C1 PASS / C2 PASS** for correction, shared review actions, BLOCKED clarification/deadline UX, linked follow-up, refresh/no duplicates, operational Request, Task/Request reporting and role visibility/authorization. Both deployed services are `00a2621e17685834ab10763fd79abf13d43159b6`; schema remains v18, with no new migration or manual DB mutation. Promotion verified API PostgreSQL/persistent health, Web root/current JS HTTP 200 and no important startup/runtime errors. This documentation commit advances shared source only; manual acceptance is supplied by the Product Owner, not inferred from deployment SUCCESS. Project Sources refresh remains pending.
 
