@@ -744,10 +744,18 @@ export const taskTransitionSchema = z
 export type TaskTransitionInput = z.infer<typeof taskTransitionSchema>;
 
 export const taskReassignmentSchema = z.object({
+  operationId: z.string().uuid().optional(),
   assigneeId: z.string().uuid(),
   dueAt: z.string().datetime({ offset: true }),
 });
 export type TaskReassignmentInput = z.infer<typeof taskReassignmentSchema>;
+
+export const taskReassignmentReconciliationSchema = taskReassignmentSchema.required({ operationId: true });
+export type TaskReassignmentReconciliationInput = z.infer<typeof taskReassignmentReconciliationSchema>;
+export interface TaskReassignmentReconciliationResultDto {
+  operationId: string;
+  state: "COMPLETED" | "ABORTED";
+}
 
 export const taskManagerClarificationSchema = z
   .object({

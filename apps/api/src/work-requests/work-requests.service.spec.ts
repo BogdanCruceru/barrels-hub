@@ -781,6 +781,7 @@ describe("WorkRequestsService", () => {
     const repository = new WorkRequestsRepository({
       enabled: true,
       query,
+      transaction: (work: (tx: DatabaseTransaction) => Promise<TaskDto>) => work({query} as unknown as DatabaseTransaction),
     } as unknown as DatabaseService);
 
     const saved = await repository.saveTask(task);
@@ -1592,6 +1593,7 @@ describe("WorkRequestsService", () => {
       updatedAt: new Date().toISOString(),
     };
     const query = vi.fn(async (text: string, _values?: readonly unknown[]) => {
+      if (text.includes("AS changed_at")) return {rows:[{changed_at:task.updatedAt}]};
       if (text.includes("FROM tasks WHERE id = $1 FOR UPDATE")) {
         return {
           rows: [
@@ -1605,9 +1607,11 @@ describe("WorkRequestsService", () => {
           ],
         };
       }
+      if (text.includes("task_reassignment_operations") && text.includes("SELECT")) return {rows:[]};
+      if (text.includes("INSERT INTO task_reassignment_operations")) return {rows:[{id:"operation"}]};
       if (text.includes("FROM manager_notifications")) return { rows: [] };
       if (text.includes("FROM users")) {
-        return { rows: [{ display_name: task.assigneeName, id: task.assigneeId }] };
+        return { rows: [{ display_name: task.assigneeName, id: task.assigneeId, active:true, location_ids:[barrelsPub], roles:["EXECUTIVE_MANAGER"] }] };
       }
       if (text.includes("FROM work_requests")) {
         return {
@@ -1657,6 +1661,7 @@ describe("WorkRequestsService", () => {
     } as unknown as DatabaseService);
 
     await repository.reassignTask({
+      operationId: "30000000-0000-4000-8000-000000000019",
       // Persistence fixture: authorization is exercised by the service integration suites.
       authorizeTaskWrite: () => undefined,
       // Storage serialization test; service eligibility is tested through real fixtures.

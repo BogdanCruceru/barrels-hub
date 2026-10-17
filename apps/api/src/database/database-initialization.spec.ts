@@ -42,6 +42,7 @@ const internals = (db: DatabaseService) =>
     schemaExecutor(): SchemaExecutor;
     runSchemaMigrationV17(): Promise<void>;
     runSchemaMigrationV18(): Promise<void>;
+    runSchemaMigrationV19(): Promise<void>;
     initializationPhase(phase: string): Promise<void>;
   };
 async function fixture(engine: Engine) {
@@ -132,9 +133,11 @@ for (const engine of ["pglite", "postgres"] as const) {
             const { db } = await start();
             const skip = vi.spyOn(internals(db), "runSchemaMigrationV17").mockResolvedValue(undefined);
             const skipV18 = vi.spyOn(internals(db), "runSchemaMigrationV18").mockResolvedValue(undefined);
+            const skipV19 = vi.spyOn(internals(db), "runSchemaMigrationV19").mockResolvedValue(undefined);
             await db.onModuleInit();
             skip.mockRestore();
-            skipV18.mockRestore();
+            // v17-only fixture retains the v18/v19 stubs.
+
             await executor(db).exec(`DO $$ BEGIN
               IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='service_role') THEN
                 CREATE ROLE service_role NOLOGIN;
@@ -165,9 +168,11 @@ for (const engine of ["pglite", "postgres"] as const) {
           const { db } = await start();
           const skip = vi.spyOn(internals(db), "runSchemaMigrationV17").mockResolvedValue(undefined);
           const skipV18 = vi.spyOn(internals(db), "runSchemaMigrationV18").mockResolvedValue(undefined);
+          const skipV19 = vi.spyOn(internals(db), "runSchemaMigrationV19").mockResolvedValue(undefined);
           await db.onModuleInit();
           skip.mockRestore();
           skipV18.mockRestore();
+          skipV19.mockRestore();
           await executor(db).exec(`DO $$ BEGIN
             IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='bh103_unreviewed_metadata') THEN
               CREATE ROLE bh103_unreviewed_metadata NOLOGIN;
@@ -223,10 +228,10 @@ for (const engine of ["pglite", "postgres"] as const) {
         ).resolves.toEqual({ status: "INITIALIZED" });
         expect(
           (await db.query("SELECT version FROM schema_migrations ORDER BY version")).rows,
-        ).toEqual([{ version: 17 }, { version: 18 }]);
+        ).toEqual([{ version: 17 }, { version: 18 }, { version: 19 }]);
         expect(await db.schemaState()).toMatchObject({
           origin: "CLEAN_BASELINE",
-          version: 18,
+          version: 19,
           receipt: {
             baseline_id: CLEAN_BASELINE_ID,
             baseline_checksum: CLEAN_BASELINE_CHECKSUM,
@@ -255,7 +260,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         expect(await restarted.hasSchemaCapability(16)).toBe(true);
         expect(await restarted.hasSchemaCapability(18)).toBe(true);
         expect((await restarted.query("SELECT version FROM schema_migrations")).rows).toEqual([
-          { version: 17 }, { version: 18 },
+          { version: 17 }, { version: 18 }, { version: 19 },
         ]);
       }, 60_000);
 
@@ -263,9 +268,11 @@ for (const engine of ["pglite", "postgres"] as const) {
         const { db, make, binding } = await start();
         const skip = vi.spyOn(internals(db), "runSchemaMigrationV17").mockResolvedValue(undefined);
         const skipV18 = vi.spyOn(internals(db), "runSchemaMigrationV18").mockResolvedValue(undefined);
+        const skipV19 = vi.spyOn(internals(db), "runSchemaMigrationV19").mockResolvedValue(undefined);
         await db.onModuleInit();
         skip.mockRestore();
         skipV18.mockRestore();
+        skipV19.mockRestore();
         const beforeLedger = (await db.query("SELECT * FROM schema_migrations ORDER BY version"))
           .rows;
         expect(beforeLedger.map((r) => r.version)).toEqual(
@@ -310,6 +317,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         const { db } = await start();
         vi.spyOn(internals(db), "runSchemaMigrationV17").mockResolvedValue(undefined);
         vi.spyOn(internals(db), "runSchemaMigrationV18").mockResolvedValue(undefined);
+        vi.spyOn(internals(db), "runSchemaMigrationV19").mockResolvedValue(undefined);
         await db.onModuleInit();
         expect(await readSchemaContract(executor(db), CLEAN_BASELINE_APPLICATION_TABLES)).toEqual(
           cleanBaselineContract(engine),
@@ -462,7 +470,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         );
         await assertZeroOperationalRows(executor(db));
         expect((await db.query("SELECT version FROM schema_migrations")).rows).toEqual([
-          { version: 17 }, { version: 18 },
+          { version: 17 }, { version: 18 }, { version: 19 },
         ]);
       }, 60_000);
 
@@ -501,7 +509,10 @@ for (const engine of ["pglite", "postgres"] as const) {
         const { db, binding } = await start();
         await internals(db).connect();
         await createCleanBaseline(executor(db), engine);
-        await assertZeroOperationalRows(executor(db));
+        // This deliberately incomplete v16 fixture has no v18/v19 tables yet.
+        for (const table of CLEAN_BASELINE_APPLICATION_TABLES.filter(t=>t!=="schema_migrations")) {
+          expect((await db.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0]?.n).toBe(0);
+        }
         await expect(db.initializeClean(binding)).rejects.toThrow("clean_target_not_pristine");
         await expect(db.onModuleInit()).rejects.toThrow("initialization_unmarked_history_invalid");
         expect((await db.query("SELECT version FROM schema_migrations")).rows).toEqual([]);
@@ -539,8 +550,8 @@ for (const engine of ["pglite", "postgres"] as const) {
         await db.initializeClean(binding);
         await db.query("UPDATE schema_migrations SET version=16 WHERE version=17");
         await expect(db.onModuleInit()).rejects.toThrow("initialization_clean_history_invalid");
-        expect((await db.query("SELECT version FROM schema_migrations")).rows).toEqual([
-          { version: 16 }, { version: 18 },
+        expect((await db.query("SELECT version FROM schema_migrations ORDER BY version")).rows).toEqual([
+          { version: 16 }, { version: 18 }, { version: 19 },
         ]);
       }, 60_000);
 
@@ -616,7 +627,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         await db.query("ALTER TABLE schema_initialization RENAME TO missing_receipt");
         await expect(db.onModuleInit()).rejects.toThrow("initialization_unmarked_history_invalid");
         expect((await db.query("SELECT version FROM schema_migrations")).rows).toEqual([
-          { version: 17 }, { version: 18 },
+          { version: 17 }, { version: 18 }, { version: 19 },
         ]);
         expect(
           (await db.query("SELECT count(*)::int AS count FROM locations")).rows[0]?.count,

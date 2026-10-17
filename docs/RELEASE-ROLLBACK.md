@@ -32,6 +32,32 @@ git rev-list --parents -n 1 HEAD
 
 ## Rollback of shared code
 
+### Slice 2A v19 local candidate and future release gate
+
+Slice 2A is local only, based on `31607dff90a060b0f830e8830bc2c002a480f8fe`. No hosted migration/deployment is authorized. Future API startup applies additive v19 through the existing migration path; absence of a justification scheduler does not disable structural migration. A push can trigger deployment: first require exact target, fresh backup, isolated restore, compatible recovery artifact and explicit migration/release authorization. Coordinate updated Web/API: older Web ordinary reassignment without `operationId` receives 409 and requires refresh. Justification/notification orchestration has no entrypoint and remains inactive.
+
+Old Slice 1 API `c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4` rejects ledger v19 via strict initialization/v18 guards; it is not a rollback artifact for a migrated database. Never delete 19, change provenance, drop objects or overwrite live data with an old checkpoint to force startup. Retain existing BLOCK security hardening in recovery source.
+
+The candidate v19-capable build supplies the non-destructive recovery basis: it understands the ledger, preserves assignment/deadline invariants and durable reassignment, and exposes no justification/notification workflow. The local synthetic restore helper starts the built API on a restored clone with isolated environment/cwd, loopback HTTP and Push/attachment workers disabled, verifies PostgreSQL health and unchanged data fingerprints. This proves tested-build compatibility, not custody of an immutable approved artifact or real Development/Test restoration. Before hosted migration, retain the exact reviewed v19-compatible artifact, source/configuration manifest and hashes outside Git; repeat restore/startup checks on a target-compatible clone. Any recovery deployment/cutover requires explicit exact-target authorization. See [backup gate](BACKUP-RESTORE.md#slice-2a-v19-recovery-gate--local-evidence).
+
+### Reconciliation extension: hosted release BLOCKED
+
+Local reconciliation/UX tests do not complete the rollout gate. Current compatibility:
+
+| Web / API / schema | Behavior | Staged release |
+|---|---|---|
+| Old / old / v18 | Existing behavior, no durable reassignment UUID deduplication | Existing baseline only |
+| Old / new / v19 | Reads/lifecycle remain; ordinary reassignment without ID returns 409 without writes | Workflow unavailable until approved client refresh mitigation |
+| New / old / v18 | Historical Zod request validation accepts but strips operationId; reconciliation endpoint is absent | Unsafe; do not send idempotency-assumed writes |
+| New / new / v19 | Durable terminal fencing, authorized recovery, canonical refresh; local tests PASS | Hosted gate still BLOCKED |
+| New / new / failed migration | Ordinary startup fails before service availability; normal transactional v19 failure rolls back to intact v18 | Preserve diagnostics and obtain recovery decision |
+
+The old API's rejection of v19 occurs at startup; already-running old replicas have no new per-write protocol fence. No test proves they cannot write after another process migrates the database. Old Web/PWA cannot bypass the new API's operation-ID requirement, but can lose ordinary reassignment availability. Forced refresh, cached service-worker behavior and in-flight old v18 operations have no completed target-specific handling proof.
+
+Candidate strategy only: separately approve a coordinated maintenance window, prevent all relevant writers/new requests, drain and account for in-flight old operations, stop old API writers before migration, verify exact new API/recovery artifact and new Web/cache behavior, then reopen only the approved combination. Do not infer completion from a runbook or healthy HTTP response. A minimal additional versioned route or pre-mutation capability check would require separate approval; no such protocol is implemented here. Retain fresh backup/restore and immutable v19 recovery requirements above. No automatic old-binary rollback after committed v19.
+
+### General shared-code rollback
+
 **CODE ROLLBACK != DATABASE SCHEMA DOWNGRADE.** A code revert does not reverse startup SQL or data writes. Schema v16 includes persistent relationships and constraints; old code may not preserve newer canonical columns.
 
 Before rollback: stop uncontrolled writes if required by the incident plan, identify exact faulty SHA, inspect affected migrations/data compatibility, preserve backup evidence and obtain target-specific authorization. Create a rollback branch from the current shared checkpoint and use `git revert <approved-faulty-SHA>` after reviewing the inverse diff. Test it, review it and promote the new rollback commit through the normal flow.

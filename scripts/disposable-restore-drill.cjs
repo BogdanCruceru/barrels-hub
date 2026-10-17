@@ -303,7 +303,7 @@ async function snapshot(pool) {
     fingerprints[tablename] = row.hash;
   }
   const ledger = (await pool.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r) => r.version);
-  assert.deepEqual(ledger, Array.from({length:18},(_,i)=>i+1));
+  assert.deepEqual(ledger, Array.from({length:19},(_,i)=>i+1));
   assert.equal(counts.schema_initialization,1);
   assert.equal((await pool.query('SELECT origin FROM schema_initialization')).rows[0].origin,'LEGACY');
   // NULL relacl means PostgreSQL's default owner-only ACL, not missing protection.
@@ -391,6 +391,7 @@ async function assertV18Behavior(db, pool) {
 async function proveV18Rollback(container, Pool, ConfigService, DatabaseService) {
   const db = new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:container.url}));
   const original = db.runSchemaMigrationV18.bind(db);
+  db.runSchemaMigrationV19 = async () => undefined; // Historical v18 rollback proof only.
   db.runSchemaMigrationV18 = async () => undefined;
   try { await db.onModuleInit(); } finally { db.runSchemaMigrationV18 = original; }
   await db.query('CREATE TABLE task_operational_events (id uuid PRIMARY KEY)');
@@ -409,8 +410,8 @@ async function proveCleanV18(container, Pool, ConfigService, DatabaseService) {
     const identity = (await pool.query("SELECT current_database() AS database,current_user AS user,host(inet_server_addr()) AS address,inet_server_port() AS port")).rows[0];
     await db.initializeClean({engine:'postgres',database:container.db,user:identity.user,serverAddress:identity.address,
       serverPort:identity.port,initializationId:randomUUID(),exclusiveProvisioning:true});
-    assert.deepEqual((await pool.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r)=>r.version),[17,18]);
-    assert.equal((await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public'")).rows[0].n,19);
+    assert.deepEqual((await pool.query('SELECT version FROM schema_migrations ORDER BY version')).rows.map((r)=>r.version),[17,18,19]);
+    assert.equal((await pool.query("SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public'")).rows[0].n,22);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM task_operational_events')).rows[0].n,0);
   } finally { await pool.end(); await db.onApplicationShutdown(); }
 }
@@ -437,8 +438,10 @@ async function main() {
     stage = 'source migration and synthetic seed';
     database = new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:source.url}));
     const originalV18 = database.runSchemaMigrationV18.bind(database);
+    const originalV19 = database.runSchemaMigrationV19.bind(database);
+    database.runSchemaMigrationV19 = async () => undefined;
     database.runSchemaMigrationV18 = async () => undefined;
-    try { await database.onModuleInit(); } finally { database.runSchemaMigrationV18 = originalV18; }
+    try { await database.onModuleInit(); } finally { database.runSchemaMigrationV18 = originalV18; database.runSchemaMigrationV19 = originalV19; }
     const legacyUser = randomUUID(), legacyRequest = randomUUID(), legacyTask = randomUUID(), legacyLocation = randomUUID(), legacyDivision = randomUUID(), legacyMapping = randomUUID();
     await database.query(`INSERT INTO locations(id,code,name) VALUES($1,'LG18','Legacy v17 synthetic location')`,[legacyLocation]);
     await database.query(`INSERT INTO divisions(id,code,name) VALUES($1,'LG18','Legacy v17 synthetic division')`,[legacyDivision]);
@@ -454,6 +457,19 @@ async function main() {
     await seed(database);
     const sourcePool = new Pool({connectionString:source.url}); pools.push(sourcePool);
     await assertV18Behavior(database,sourcePool);
+    // Populate both new stores so restore parity proves their data, not just DDL.
+    const context = (await sourcePool.query(`SELECT t.id,t.assignee_id,t.payload,c.id AS cycle_id
+      FROM tasks t JOIN task_assignment_cycles c ON c.id=t.current_assignment_cycle_id
+      JOIN users u ON u.id=t.assignee_id WHERE c.ended_at IS NULL ORDER BY t.id LIMIT 1`)).rows[0];
+    assert.ok(context,'synthetic current cycle required');
+    await sourcePool.query(`INSERT INTO task_justification_requests(id,assignment_cycle_id,recipient_user_id,kind,created_at)
+      VALUES($1,$2,$3,'UNACKNOWLEDGED_ASSIGNMENT',now())`,[randomUUID(),context.cycle_id,context.assignee_id]);
+    await sourcePool.query(`INSERT INTO task_reassignment_operations(id,task_id,actor_id,payload_fingerprint,state,result,completed_at)
+      VALUES($1,$2,$3,$4,'COMPLETED',$5::jsonb,now())`,[randomUUID(),context.id,context.assignee_id,
+      createHash('sha256').update('synthetic-restore-fixture').digest('hex'),JSON.stringify(context.payload)]);
+    await sourcePool.query(`INSERT INTO task_reassignment_operations(id,task_id,actor_id,payload_fingerprint,state,aborted_at)
+      VALUES($1,$2,$3,$4,'ABORTED',now())`,[randomUUID(),context.id,context.assignee_id,
+      createHash('sha256').update('synthetic-aborted-restore-fixture').digest('hex')]);
     await database.onApplicationShutdown();
     database = undefined;
     await proveV18Rollback(rollback,Pool,ConfigService,DatabaseService);
@@ -461,7 +477,8 @@ async function main() {
     const before = await snapshot(sourcePool);
     assert.equal(before.counts.users,4); assert.equal(before.counts.locations,6); // Three v12 canonical seed rows plus legacy, drill and v18 synthetic locations.
     assert.equal(before.counts.work_requests,6); assert.equal(before.counts.tasks,11);
-    console.log(JSON.stringify({phase:'source',version:sql(source,source.db,'SHOW server_version'),schema:18,counts:before.counts,v18Behavior:'PASS',cleanInitialization:'PASS',rollback:'PASS',concurrency:'one_success_one_23505'}));
+    assert.equal(before.counts.task_justification_requests,1); assert.equal(before.counts.task_reassignment_operations,2);
+    console.log(JSON.stringify({phase:'source',version:sql(source,source.db,'SHOW server_version'),schema:19,counts:before.counts,v18Behavior:'PASS',cleanInitialization:'PASS',rollback:'PASS',concurrency:'one_success_one_23505'}));
     stage = 'dump and archive validation';
     directory.validate();
     docker('exec',source.id,'pg_dump','-U','postgres','-d',source.db,'--format=custom','--file=/tmp/drill.dump');
@@ -479,8 +496,24 @@ async function main() {
     const targetPool = new Pool({connectionString:target.url}); pools.push(targetPool);
     const after = await snapshot(targetPool);
     assert.deepEqual(after,before);
-    console.log(JSON.stringify({phase:'restored',schema:18,counts:after.counts,allTableFingerprintsMatch:true,
-      constraintsSecuritySequencesMatch:true,orphans:0,archiveBytes:statSync(archive).size,archiveSha256:digest,result:'PASS'}));
+    stage = 'v19 recovery application startup on restored clone';
+    // Isolated cwd prevents dotenv loading; environment is an explicit whitelist.
+    // Both existing worker subsystems remain disabled. Bind HTTP only to loopback.
+    const recoveryCode = `const {createRequire}=require('node:module');const r=createRequire(${JSON.stringify(join(repository,'apps/api/package.json'))});
+      r('reflect-metadata');const {NestFactory}=r('@nestjs/core');const {AppModule}=r('./dist/app.module.js');
+      (async()=>{const app=await NestFactory.create(AppModule,{logger:["error"],abortOnError:false});try{app.setGlobalPrefix('api/v1');await app.listen(0,'127.0.0.1');
+      const address=app.getHttpServer().address();const res=await fetch('http://127.0.0.1:'+address.port+'/api/v1/health');
+      const body=await res.json();if(res.status!==200||body.storage!=='postgres'||!body.persistent)throw Error('recovery_health_failed');
+      console.log('V19_RECOVERY_API_STARTUP_PASS');}finally{await app.close();}})().catch(error=>{console.error('recovery_startup_failed: '+String(error.message));process.exitCode=1;});`;
+    const recovered = spawnSync(process.execPath,['-e',recoveryCode],{cwd:directory.path,encoding:'utf8',timeout:45000,
+      env:{PATH:process.env.PATH,SystemRoot:process.env.SystemRoot,NODE_ENV:'test',DATA_STORE:'postgres',DATABASE_URL:target.url,
+        JWT_SECRET:'synthetic-recovery-only-not-a-live-secret-0123456789',AUTH_RENEWABLE_SESSIONS_MODE:'disabled',
+        ATTACHMENTS_ENABLED:'false',WEB_PUSH_ENABLED:'false',WEB_PUSH_DELIVERY_ENABLED:'false',DEMO_USERS_ENABLED:'false'}});
+    assert.equal(recovered.status,0,'v19 recovery startup: '+String(recovered.stderr).replace(/postgres(?:ql)?:\/\/\S+/gi,'[REDACTED]'));
+    assert.ok(recovered.stdout.includes('V19_RECOVERY_API_STARTUP_PASS'));
+    assert.deepEqual(await snapshot(targetPool),after,'recovery startup must not mutate restored application data');
+    console.log(JSON.stringify({phase:'restored',schema:19,counts:after.counts,allTableFingerprintsMatch:true,
+      constraintsSecuritySequencesMatch:true,v19RecoveryApiStartup:"PASS",workersEnabled:false,orphans:0,archiveBytes:statSync(archive).size,archiveSha256:digest,result:'PASS'}));
   }, async () => {
     stage = 'cleanup';
     const closers = [...pools.map((p)=>()=>p.end()), ...(database ? [()=>database.onApplicationShutdown()] : [])];
@@ -511,7 +544,7 @@ if (require.main === module) {
   else if (command.length === 1 && command[0] === '--check-local-docker') {
     try { console.log(createLocalDocker().endpoint); } catch (error) { report(error); }
   } else {
-    console.log('Usage: node scripts/disposable-restore-drill.cjs --run-synthetic | --check-local-docker | --help\nRequires verified local Docker, postgres:17-alpine image, installed dependencies and a fresh API build.\nCreates two owned ephemeral containers, bootstraps real schema, dumps/restores synthetic data, then removes both and the temporary dump. Accepts NO database URLs. Never runs AppModule/workers.\n--check-local-docker only validates and prints the local endpoint; creates no resources.');
+    console.log('Usage: node scripts/disposable-restore-drill.cjs --run-synthetic | --check-local-docker | --help\nRequires verified local Docker, postgres:17-alpine image, installed dependencies and a fresh API build.\nCreates two owned ephemeral containers, bootstraps real schema, dumps/restores synthetic data, then removes both and the temporary dump. Accepts NO database URLs. Runs the built API only on the restored synthetic clone, loopback-only, with Push/attachment workers disabled and an isolated environment/cwd.\n--check-local-docker only validates and prints the local endpoint; creates no resources.');
     process.exitCode = command.length === 0 || (command.length === 1 && command[0] === '--help') ? 0 : 1;
   }
 }

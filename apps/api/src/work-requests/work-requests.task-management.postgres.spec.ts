@@ -398,7 +398,7 @@ describe.skipIf(!harness.target.allowed)("Task display and ASSIGNED admin-close 
         );
         await expect(serviceFor().reassignTask(
           task.id,
-          { assigneeId: userId, dueAt: task.dueAt },
+          { operationId: randomUUID(), assigneeId: userId, dueAt: task.dueAt },
           manager,
         )).rejects.toMatchObject({
           status: 409,

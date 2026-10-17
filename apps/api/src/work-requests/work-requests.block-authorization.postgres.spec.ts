@@ -219,7 +219,7 @@ describe.skipIf(!harness.target.allowed)("BLOCK authorization on real disposable
       if (sql.includes("FROM tasks WHERE id = $1 FOR UPDATE")) { pid = await backendPid(tx); blockWaiting.release(); }
     } });
     const reassign = service(reassignmentRepo).reassignTask(f.task.id,
-      { assigneeId: f.other.userId, dueAt: new Date(Date.now() + 86_400_000).toISOString() }, f.manager);
+      { operationId: randomUUID(), assigneeId: f.other.userId, dueAt: new Date(Date.now() + 86_400_000).toISOString() }, f.manager);
     let pendingBlock: Promise<unknown> | undefined;
     try {
       await locked.promise;

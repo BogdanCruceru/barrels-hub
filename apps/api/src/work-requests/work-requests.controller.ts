@@ -6,6 +6,7 @@ import type {
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
+  TaskReassignmentReconciliationResultDto,
   TaskFilterCatalogDto,
   TaskFollowUpResultDto,
   TaskFollowUpOptionsDto,
@@ -129,6 +130,16 @@ export class WorkRequestsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<TaskDto> {
     return this.requests.transitionTask(taskId, input, principal);
+  }
+
+  @Post("tasks/:taskId/reassignment-operations/:operationId/reconcile")
+  reconcileTaskReassignment(
+    @Param("taskId") taskId: string,
+    @Param("operationId") operationId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() principal: AuthPrincipal,
+  ): Promise<TaskReassignmentReconciliationResultDto> {
+    return this.requests.reconcileTaskReassignment(taskId,operationId,input,principal);
   }
 
   @Post("tasks/:taskId/reassign")

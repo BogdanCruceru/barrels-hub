@@ -191,10 +191,10 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
         await work.transitionTask(child.id, { action: "ACKNOWLEDGE" }, f.assignee);
         await expect(linked.create(child.id, createInput, randomUUID(), f.assignee))
           .rejects.toMatchObject({ response: { error: "linked_approval_recursive_parent" } });
-        await expect(work.reassignTask(child.id, { assigneeId: f.executive.userId, dueAt: future() }, f.assignee)).rejects.toMatchObject({ status: 403 });
+        await expect(work.reassignTask(child.id, { operationId: randomUUID(), assigneeId: f.executive.userId, dueAt: future() }, f.assignee)).rejects.toMatchObject({ status: 403 });
         await db.query("INSERT INTO user_location_divisions(id,user_id,location_id,division_id) VALUES ($1,$2,$3,$4)",
           [randomUUID(), f.executive.userId, f.locationId, f.fulfillmentDivisionId]);
-        const reassigned = await work.reassignTask(child.id, { assigneeId: f.executive.userId, dueAt: future() }, f.executive);
+        const reassigned = await work.reassignTask(child.id, { operationId: randomUUID(), assigneeId: f.executive.userId, dueAt: future() }, f.executive);
         expect(reassigned).toMatchObject({ status: "ASSIGNED", assigneeId: f.executive.userId, fulfillmentApprovalId: a.id });
         expect(reassigned.acknowledgedAt).toBeUndefined();
         await expect(work.transitionTask(child.id, { action: "RESOLVE", note: "Stale takeover" }, f.executive)).rejects.toMatchObject({ status: 409 });
@@ -272,7 +272,7 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
       await newApproval(f);
       await db.query("INSERT INTO user_location_divisions(id,user_id,location_id,division_id) VALUES ($1,$2,$3,$4)",
         [randomUUID(), f.executive.userId, f.locationId, f.divisionId]);
-      const reassigned = await work.reassignTask(f.task.id, { assigneeId: f.executive.userId, dueAt: future() }, f.executive);
+      const reassigned = await work.reassignTask(f.task.id, { operationId: randomUUID(), assigneeId: f.executive.userId, dueAt: future() }, f.executive);
       expect(reassigned.acknowledgedAt).toBeUndefined();
       await expect(linked.create(f.task.id, createInput, randomUUID(), f.assignee)).rejects.toMatchObject({ status: 403 });
       await expect(linked.create(f.task.id, createInput, randomUUID(), f.executive)).rejects.toMatchObject({ status: 409 });
@@ -813,7 +813,7 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     // Resume-plan lock is covered separately; admin-close a second fresh fulfillment.
     const b = await create(f, { fulfillmentDivisionId: f.fulfillmentDivisionId });
     const second = await decision(f, b.id, fulfillmentInput(f));
-    await work.reassignTask(second.fulfillmentTask!.id, { assigneeId: f.assignee.userId, dueAt: future() }, f.executive);
+    await work.reassignTask(second.fulfillmentTask!.id, { operationId: randomUUID(), assigneeId: f.assignee.userId, dueAt: future() }, f.executive);
     const stable = await approvalRow(b.id);
     await work.adminCloseTask(second.fulfillmentTask!.id, { closureReason: "Synthetic close" }, f.executive);
     expect(await approvalRow(b.id)).toEqual(stable); expect(stable.payload.status).toBe("APPROVED");

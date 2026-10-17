@@ -13,6 +13,14 @@ As-built at the [recorded base](PROJECT-CURRENT-STATE.md). All grants remain sub
 
 ## Operational matrix
 
+### Slice 2A local candidate: reassignment replay and internal persistence
+
+The local v19 candidate retains action-specific reassignment authority: active current Executive with Location access, or active current Division Manager with exact active Task Location + Division Management Scope and active catalogs/mapping. Task read access, executor identity, Membership or role label alone grants no reassignment authority. The transaction revalidates canonical identity/access and locks actor/target user rows plus applicable scope/catalog rows. Revocation serializes with mutation. Replay rechecks current authority before returning persisted results; it cannot restore revoked access.
+
+Persistent ordinary reassignment without UUID operation ID fails with 409 `reassignment_operation_id_required`, without writes; older Web must refresh. Matching completed operations replay without new effects; actor/Task/semantic-payload mismatch conflicts. New commands retain lifecycle, eligibility, fulfillment and optimistic-version restrictions. Memory mode rejects ID-bearing commands with 503. Existing BLOCK authorization and fulfillment acknowledgement restrictions remain intact.
+
+The new persistence tables and assignment-context function retain no direct PUBLIC/anon/authenticated/service_role grants. No public justification or notification endpoint exists. The separate operation-reconciliation POST rechecks current active identity, canonical Task Location access, Executive or exact Division Manager Task-write authority, and actor/Task/immutable-payload ownership under the shared lock protocol. Membership or Task-read permission cannot authorize it. It returns only the operation ID and COMPLETED/ABORTED receipt; revoked/inactive identities receive no historical result. It may fence a currently uncommitted operation even when the Task is terminal or no longer eligible for a new reassignment. The fence changes only the owned operation record, with no Task/audit/outbox/notification effects. Internal justification history/creation retain their original read/executor checks. No permission widening or hosted activation is introduced.
+
 | Action | Executive | Location Manager (LM) | Division Manager (DM) | Staff / other executor roles |
 |---|---|---|---|---|
 | Read Tasks | Authorized locations | Active location-wide scope | Active exact scope for Task's canonical Division | Assigned Task; also own independent source Request's Task, with location access |

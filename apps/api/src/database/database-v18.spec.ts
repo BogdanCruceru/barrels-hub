@@ -13,6 +13,7 @@ import { DatabaseService } from "./database.service";
 
 interface Internals {
   runSchemaMigrationV18(): Promise<void>;
+  runSchemaMigrationV19(): Promise<void>;
 }
 
 const internal = (db: DatabaseService) => db as unknown as Internals;
@@ -26,6 +27,8 @@ async function fixture(version: 17 | 18 = 18) {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "barrels-v18-test-")));
   const db = new DatabaseService(new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: directory }));
   const migrate = internal(db).runSchemaMigrationV18.bind(db);
+  // This suite deliberately exercises the historical v17/v18 boundaries.
+  internal(db).runSchemaMigrationV19 = async () => undefined;
   if (version === 17) internal(db).runSchemaMigrationV18 = async () => undefined;
   try {
     await db.onModuleInit();

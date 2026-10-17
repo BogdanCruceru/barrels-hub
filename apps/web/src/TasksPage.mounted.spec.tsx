@@ -47,6 +47,7 @@ const apiMocks = vi.hoisted(() => ({
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
   reassignTask: vi.fn(),
+  reconcileTaskReassignment: vi.fn(),
   scheduleTaskBlockageReview: vi.fn(),
   setTaskResponsibleDivision: vi.fn(),
   transitionTask: vi.fn(),
@@ -76,6 +77,7 @@ vi.mock("./api", async (importOriginal) => ({
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
   reassignTask: apiMocks.reassignTask,
+  reconcileTaskReassignment: apiMocks.reconcileTaskReassignment,
   scheduleTaskBlockageReview: apiMocks.scheduleTaskBlockageReview,
   setTaskResponsibleDivision: apiMocks.setTaskResponsibleDivision,
   transitionTask: apiMocks.transitionTask,
@@ -304,8 +306,10 @@ describe("TasksPage mounted attachment integration", () => {
       writable: true,
     });
     localStorage.clear();
+    sessionStorage.clear();
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
+    apiMocks.reconcileTaskReassignment.mockImplementation((_token, _taskId, input) => Promise.resolve({operationId:input.operationId,state:"ABORTED"}));
     apiMocks.getMe.mockResolvedValue(principal);
     apiMocks.getTaskFollowUpOptions.mockResolvedValue({ canCreateFollowUp: false, responsibleDivisions: [] });
     apiMocks.getTaskFilterOptions.mockResolvedValue({ locations: [], divisions: [] });
@@ -360,6 +364,7 @@ describe("TasksPage mounted attachment integration", () => {
     warnSpy.mockRestore();
     vi.unstubAllGlobals();
     localStorage.clear();
+    sessionStorage.clear();
     resetAttachmentFeatureAvailabilityForTests();
     restoreActEnvironment?.();
     vi.restoreAllMocks();
@@ -882,7 +887,7 @@ describe("TasksPage mounted attachment integration", () => {
     await changeValue(select, manager.userId);
     await dispatchClick(exactButton(form, "Reatribuie"));
     await flushReact();
-    expect(apiMocks.reassignTask).toHaveBeenCalledExactlyOnceWith("test-token", taskId, {
+    expect(apiMocks.reassignTask).toHaveBeenCalledExactlyOnceWith("test-token", taskId, { operationId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
       assigneeId: manager.userId, dueAt: task.dueAt,
     });
   });
@@ -2033,7 +2038,7 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(submit);
     await flushReact();
 
-    expect(apiMocks.reassignTask).toHaveBeenCalledWith("test-token", taskId, {
+    expect(apiMocks.reassignTask).toHaveBeenCalledWith("test-token", taskId, { operationId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
       assigneeId: replacement.id,
       dueAt,
     });
@@ -2071,7 +2076,7 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(exactButton(form, "Reatribuie"));
     await flushReact();
 
-    expect(apiMocks.reassignTask).toHaveBeenCalledWith("test-token", taskId, {
+    expect(apiMocks.reassignTask).toHaveBeenCalledWith("test-token", taskId, { operationId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
       assigneeId: replacement.id,
       dueAt,
     });
@@ -2152,7 +2157,7 @@ describe("TasksPage mounted attachment integration", () => {
     expect(exactButton(form, "Reatribuie").disabled).toBe(false);
     await dispatchClick(exactButton(form, "Reatribuie"));
     await flushReact();
-    expect(apiMocks.reassignTask).toHaveBeenCalledExactlyOnceWith("test-token", taskId, {
+    expect(apiMocks.reassignTask).toHaveBeenCalledExactlyOnceWith("test-token", taskId, { operationId: expect.stringMatching(/^[0-9a-f-]{36}$/i),
       assigneeId: replacement.userId,
       dueAt: futureDueAt,
     });

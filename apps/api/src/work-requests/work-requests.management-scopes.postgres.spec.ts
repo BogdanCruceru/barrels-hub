@@ -99,7 +99,7 @@ describe.skipIf(!harness.target.allowed)("Phase 3A Management Scope Task writes 
   function perform(action: Action, current: Fixture, service = serviceFor()) {
     const task = current.task;
     switch (action) {
-      case "reassign": return service.reassignTask(task.id, { assigneeId: task.assigneeId, dueAt: task.dueAt }, current.actor);
+      case "reassign": return service.reassignTask(task.id, { operationId: randomUUID(), assigneeId: task.assigneeId, dueAt: task.dueAt }, current.actor);
       case "admin-close": return service.adminCloseTask(task.id, { closureReason: "Synthetic closure" }, current.actor);
       case "resume-plan": return service.decideTaskResumePlan(task.id, { assigneeId: task.assigneeId, dueAt: task.dueAt,
         expectedTaskUpdatedAt: task.updatedAt, resumeNotificationId: current.notificationId }, current.actor);
@@ -275,7 +275,7 @@ describe.skipIf(!harness.target.allowed)("Phase 3A Management Scope Task writes 
     const current = await fixture("reassign");
     await scope(current);
     const service = serviceFor();
-    const input = { assigneeId: current.actor.userId, dueAt: current.task.dueAt };
+    const input = { operationId: randomUUID(), assigneeId: current.actor.userId, dueAt: current.task.dueAt };
     const before = await snapshot(current.task);
     await expect(service.reassignTask(current.task.id, input, current.actor)).rejects.toMatchObject({ status: 409, response: { error: "assignee_not_eligible_for_division" } });
     expect(await snapshot(current.task)).toEqual(before);

@@ -12,6 +12,7 @@ import type {
   TaskResumePlanDto,
   TaskStatus,
   TaskTransitionInput,
+  TaskReassignmentReconciliationInput,
 } from "@barrels/contracts";
 import { Button, Input, Select } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -29,6 +30,7 @@ import {
   listTaskOperationalHistory,
   listTasks,
   reassignTask,
+  reconcileTaskReassignment,
   scheduleTaskBlockageReview,
   setTaskResponsibleDivision,
   transitionTask,
@@ -691,7 +693,144 @@ function ManagerClarificationPanel({ onUpdated, task, token, currentTime }: Task
   );
 }
 
-function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+type StoredReassignment = TaskReassignmentReconciliationInput & { state?: "COMPLETED" | "ABORTED" };
+interface PendingReassignment { taskId: string; operation: StoredReassignment }
+const reassignmentChanged = "barrels:reassignment-operations-changed";
+const operationUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function readReassignment(key: string): StoredReassignment | null {
+  const text = sessionStorage.getItem(key);
+  if (!text) return null;
+  const value = JSON.parse(text) as Partial<StoredReassignment>;
+  if (!value || typeof value.operationId !== "string" || !operationUuid.test(value.operationId) ||
+      typeof value.assigneeId !== "string" || !operationUuid.test(value.assigneeId) ||
+      typeof value.dueAt !== "string" || !Number.isFinite(Date.parse(value.dueAt)) ||
+      (value.state !== undefined && value.state !== "COMPLETED" && value.state !== "ABORTED")) {
+    throw new Error("Invalid stored reassignment");
+  }
+  return {operationId:value.operationId,assigneeId:value.assigneeId,dueAt:value.dueAt,state:value.state};
+}
+
+function useReassignmentRecovery(actorId: string | undefined, token: string | null | undefined, refresh: () => Promise<boolean>) {
+  const [records,setRecords] = useState<PendingReassignment[]>([]);
+  const [recordOwner,setRecordOwner] = useState<string|undefined>();
+  const [storageInvalid,setStorageInvalid] = useState(false);
+  const [busy,setBusy] = useState<Set<string>>(new Set());
+  const [message,setMessage] = useState("");
+  const running = useRef(new Set<string>());
+  const context = useRef<{actorId:typeof actorId;token:typeof token}|null>(null);
+  if (context.current?.actorId !== actorId || context.current?.token !== token) context.current={actorId,token};
+  const currentContext=context.current;
+  const keyFor=(taskId:string)=>`barrels:reassignment:${actorId}:${taskId}`;
+  const reload=useCallback(()=>{
+    const pending:PendingReassignment[]=[];
+    try {
+      if (actorId) {
+        const prefix=`barrels:reassignment:${actorId}:`;
+        for(let index=0;index<sessionStorage.length;index++) {
+          const key=sessionStorage.key(index);
+          if (!key?.startsWith(prefix)) continue;
+          const taskId=key.slice(prefix.length),operation=readReassignment(key);
+          if (!operationUuid.test(taskId)) throw new Error("Invalid stored Task");
+          if (operation) pending.push({taskId,operation});
+        }
+      }
+      setRecords(pending);setRecordOwner(actorId);setStorageInvalid(false);
+    } catch {setRecords(pending);setRecordOwner(actorId);setStorageInvalid(true);}
+  },[actorId]);
+  useEffect(()=>{
+    context.current=currentContext;
+    running.current=new Set();setBusy(new Set());
+    setMessage("");reload();
+    window.addEventListener(reassignmentChanged,reload);
+    return ()=>{
+      if(context.current===currentContext) context.current=null;
+      window.removeEventListener(reassignmentChanged,reload);
+    };
+  },[currentContext,reload]);
+
+  const active=()=>context.current===currentContext && Boolean(actorId && token);
+  const matches=(taskId:string,id:string)=>active() && readReassignment(keyFor(taskId))?.operationId===id;
+  function changed():void { window.dispatchEvent(new Event(reassignmentChanged)); }
+  function persistTerminal(taskId:string,operation:StoredReassignment,state:"COMPLETED"|"ABORTED"):boolean {
+    if(!matches(taskId,operation.operationId)) return false;
+    sessionStorage.setItem(keyFor(taskId),JSON.stringify({...operation,state}));changed();return true;
+  }
+  async function finish(taskId:string,operation:StoredReassignment,state:"COMPLETED"|"ABORTED"):Promise<void> {
+    if(!persistTerminal(taskId,operation,state)) return;
+    // Historical operation DTOs are never applied to the Task list. Even an
+    // ABORTED receipt requires a fresh authorized read before a new intent.
+    if(!await refresh()) return;
+    if(!matches(taskId,operation.operationId)) return;
+    sessionStorage.removeItem(keyFor(taskId));changed();
+    setMessage(state==="COMPLETED" ? "Reatribuirea este confirmată. Datele curente au fost reîncărcate." :
+      "Operațiunea a fost anulată în siguranță. Poți pregăti o reatribuire nouă dacă ai în continuare permisiunea.");
+  }
+  async function run(taskId:string,operation:StoredReassignment,reconcile:boolean):Promise<void> {
+    const contextRunning=running.current;
+    if(!active() || contextRunning.has(operation.operationId)) return;
+    contextRunning.add(operation.operationId);setBusy(new Set(contextRunning));setMessage("");
+    try {
+      if(!matches(taskId,operation.operationId)) return;
+      // Persisted terminal state is a recovery hint, not authorization or proof.
+      // Reconfirm it with the backend after refresh/remount as well.
+      if(reconcile || operation.state) {
+        const receipt=await reconcileTaskReassignment(token!,taskId,operation);
+        if(receipt.operationId!==operation.operationId || !["COMPLETED","ABORTED"].includes(receipt.state)) throw new Error("Invalid receipt");
+        await finish(taskId,operation,receipt.state);
+      } else {
+        await reassignTask(token!,taskId,operation);
+        await finish(taskId,operation,"COMPLETED");
+      }
+    } catch {
+      if(active()) setMessage("Rezultatul sau accesul actual nu poate fi confirmat. Identitatea operațiunii este păstrată. Folosește verificarea; nu trimite o reatribuire nouă.");
+    } finally {
+      contextRunning.delete(operation.operationId);
+      if(active()) setBusy(new Set(contextRunning));
+    }
+  }
+  async function submit(taskId:string,assigneeId:string,dueAt:string):Promise<void> {
+    if(!active() || storageInvalid) return;
+    try {
+      // A new intention is allowed only when the previous receipt was accounted
+      // for and the current canonical read completed. No overwrite on remount.
+      if(readReassignment(keyFor(taskId))) {reload();return;}
+      const operation:StoredReassignment={operationId:crypto.randomUUID(),assigneeId,dueAt};
+      sessionStorage.setItem(keyFor(taskId),JSON.stringify(operation));changed();
+      await run(taskId,operation,false);
+    } catch {if(active()){setStorageInvalid(true);setMessage("Operațiunea nu a putut fi păstrată în siguranță. Nu a fost înlocuită.");}}
+  }
+  return {records:recordOwner===actorId?records:[],storageInvalid:recordOwner===actorId&&storageInvalid,
+    busy,message:recordOwner===actorId?message:"",submit,
+    retry:(record:PendingReassignment)=>run(record.taskId,record.operation,false),
+    reconcile:(record:PendingReassignment)=>run(record.taskId,record.operation,true)};
+}
+
+type ReassignmentRecovery = ReturnType<typeof useReassignmentRecovery>;
+
+function ReassignmentRecoveryPanel({recovery,tasks}:{recovery:ReassignmentRecovery;tasks:TaskDto[]}):React.JSX.Element|null {
+  if(!recovery.records.length && !recovery.storageInvalid && !recovery.message) return null;
+  return <section className="task-reassignment-recovery" aria-label="Recuperarea reatribuirilor">
+    <h2>Reatribuiri de verificat</h2>
+    {recovery.storageInvalid ? <p role="alert">O operațiune păstrată nu poate fi verificată. Nu trimite o reatribuire nouă înainte de reconciliere.</p> : null}
+    {recovery.message ? <p role="status">{recovery.message}</p> : null}
+    {recovery.records.map(record=>{
+      const task=tasks.find(candidate=>candidate.id===record.taskId),pending=recovery.busy.has(record.operation.operationId);
+      return <div key={record.operation.operationId}>
+        <p>{task ? `Task ${task.code}` : "O reatribuire anterioară"}: {record.operation.state ?
+          "rezultat confirmat; verificarea accesului și a datelor curente este necesară." : "rezultat încă neconfirmat."}</p>
+        <Button disabled={pending} onClick={()=>void recovery.reconcile(record)}>
+          {record.operation.state ? "Reîncarcă datele curente" : "Verifică rezultatul / anulează dacă nu s-a executat"}
+        </Button>
+        {!record.operation.state ? <Button disabled={pending} onClick={()=>void recovery.retry(record)}>Reîncearcă aceeași reatribuire</Button> : null}
+      </div>;
+    })}
+  </section>;
+}
+
+function ReassignmentActions({ task, token, recovery }: TaskActionsProps & {recovery:ReassignmentRecovery}): React.JSX.Element {
+  const unresolvedOperation=recovery.records.find(record=>record.taskId===task.id);
+  const operationStorageInvalid=recovery.storageInvalid;
   const eligibilityKey = JSON.stringify([
     token,
     task.id,
@@ -711,7 +850,6 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const [dueHour, setDueHour] = useState("");
   const [dueMinute, setDueMinute] = useState("00");
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState(false);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const activeContext = useRef<string | null>(eligibilityKey);
@@ -757,7 +895,6 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
 
   useEffect(() => {
     setError("");
-    setSuccess(false);
   }, [task.id, task.locationId, task.responsibleDivisionId, token]);
 
   const currentEligibility = eligibility?.key === eligibilityKey ? eligibility : undefined;
@@ -765,22 +902,17 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const ready = hasDivision && currentEligibility?.status === "ready";
   const assignees = ready ? currentEligibility.users : [];
   const selectedIsEligible = assignees.some((user) => user.userId === assigneeId);
-  const controlsDisabled = pending || !ready || assignees.length === 0;
+  const controlsDisabled = pending || !ready || assignees.length === 0 || Boolean(unresolvedOperation) || operationStorageInvalid;
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
   const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !dueAt);
   const deadlineErrorId = `task-reassignment-deadline-error-${task.id}`;
   async function submit(): Promise<void> {
-    if (pendingRef.current || !selectedIsEligible || !dueAt) return;
+    if (pendingRef.current || operationStorageInvalid || unresolvedOperation || !selectedIsEligible || !dueAt) return;
     pendingRef.current = true;
     setError("");
-    setSuccess(false);
     setPending(true);
     try {
-      const updated = await reassignTask(token, task.id, { assigneeId, dueAt });
-      if (activeContext.current !== eligibilityKey) return;
-      onUpdated(updated);
-      setSuccess(true);
-      window.dispatchEvent(new Event("barrels:tasks-changed"));
+      await recovery.submit(task.id,assigneeId,dueAt);
     } catch (caught) {
       if (activeContext.current === eligibilityKey) {
         setError(taskManagementError(caught, "Taskul nu a putut fi reatribuit. Încearcă din nou."));
@@ -794,6 +926,8 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   return (
     <div className="task-actions task-reassignment-actions">
       <h3>Reatribuie taskul</h3>
+      {unresolvedOperation ? <p role="status">Folosește recuperarea reatribuirilor de mai sus înainte de o acțiune nouă.</p> : null}
+      {operationStorageInvalid ? <p className="error" role="alert">Operațiunea anterioară nu poate fi verificată. Nu trimite o reatribuire nouă înainte de reconciliere.</p> : null}
       {!hasDivision ? (
         <p className="muted">
           Setează mai întâi Divizia responsabilă pentru a putea reatribui taskul.
@@ -863,13 +997,12 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       </label>
       <button
         className="secondary compact"
-        disabled={pending || !selectedIsEligible || !dueAt}
+        disabled={pending || operationStorageInvalid || Boolean(unresolvedOperation) || !selectedIsEligible || !dueAt}
         onClick={() => void submit()}
         type="button"
       >
         Reatribuie
       </button>
-      {success ? <p className="success">Task-ul a fost reatribuit.</p> : null}
       {error ? <p className="error">{error}</p> : null}
     </div>
   );
@@ -1585,6 +1718,25 @@ export function TasksPage(): React.JSX.Element {
     setSearchParams(nextSearchParams);
   }
 
+  const reassignmentReadContext=useRef({token:auth.token,actorId:auth.principal?.userId});
+  if(reassignmentReadContext.current.token!==auth.token || reassignmentReadContext.current.actorId!==auth.principal?.userId)
+    reassignmentReadContext.current={token:auth.token,actorId:auth.principal?.userId};
+  const readContext=reassignmentReadContext.current;
+  const refreshReassignmentTasks=useCallback(async ():Promise<boolean>=>{
+    if(!readContext.token) return false;
+    const version=++taskReadSequence.current;
+    const current=()=>version===taskReadSequence.current && reassignmentReadContext.current===readContext;
+    try {
+      const tasks=await listTasks(readContext.token);
+      if(!current()) return false;
+      setItems(tasks);setError("");return true;
+    } catch(caught) {
+      if(current() && caught instanceof ApiError && [401,403].includes(caught.status)) {setItems([]);setResumePlans({});}
+      throw caught;
+    }
+  },[readContext]);
+  const reassignmentRecovery=useReassignmentRecovery(auth.principal?.userId,auth.token,refreshReassignmentTasks);
+
   const refreshTasksAfterUploadPolicyError = useCallback(async (): Promise<void> => {
     if (!auth.token) return;
     const version = ++taskReadSequence.current;
@@ -1604,6 +1756,7 @@ export function TasksPage(): React.JSX.Element {
     <section className="tasks-page">
       <p className="eyebrow">EXECUȚIE</p>
       <h1>Taskuri</h1>
+      <ReassignmentRecoveryPanel recovery={reassignmentRecovery} tasks={items} />
       {focusedTask && searchParams.get("followUpCreated") === focusedTask.code && focusedTask.predecessorTaskId ?
         <p role="status">Lucrarea anterioară a fost acceptată. Taskul nou {focusedTask.code} a fost creat.</p> : null}
       <TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} />
@@ -1875,7 +2028,7 @@ export function TasksPage(): React.JSX.Element {
                 />
               ) : null}
               {isOpen && canShowOrdinaryReassignment && task.status !== "BLOCKED" && auth.token ? (
-                <ReassignmentActions key={`reassign:${task.id}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} />
+                <ReassignmentActions key={`reassign:${task.id}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} recovery={reassignmentRecovery} />
               ) : null}
               {isOpen && canAdminClose && auth.token ? (
                 <AdminCloseActions key={`admin-close:${task.id}:${task.status}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} />

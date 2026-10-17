@@ -34,6 +34,8 @@ import {
   type TaskFollowUpResultDto,
   type TaskFollowUpOptionsDto,
   taskReassignmentSchema,
+  taskReassignmentReconciliationSchema,
+  type TaskReassignmentReconciliationResultDto,
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
   taskVerificationSchema,
@@ -914,6 +916,17 @@ export class WorkRequestsService {
     return saved;
   }
 
+  async reconcileTaskReassignment(
+    taskId: string, operationId: string, rawInput: unknown, principal: AuthPrincipal,
+  ): Promise<TaskReassignmentReconciliationResultDto> {
+    const parsed=taskReassignmentReconciliationSchema.safeParse({
+      ...(typeof rawInput === "object" && rawInput !== null ? rawInput : {}), operationId,
+    });
+    if (!parsed.success) throw new BadRequestException({error:"validation_failed",fields:parsed.error.flatten().fieldErrors});
+    return this.repository.reconcileReassignment({...parsed.data,taskId,actorId:principal.userId},
+      (current,tx)=>this.taskWriteScopes.assertCanWrite(principal,current,tx));
+  }
+
   async reassignTask(
     taskId: string,
     rawInput: unknown,
@@ -930,14 +943,24 @@ export class WorkRequestsService {
     const task = await this.repository.findTaskById(taskId);
     if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
     this.authorization.assertCanApproveAssignment(principal, task.locationId);
+    const input: TaskReassignmentInput = parsed.data;
+    if (input.operationId) {
+      const replay = await this.repository.findReassignmentReplay({
+        operationId:input.operationId, actorId:principal.userId, taskId,
+        assigneeId:input.assigneeId, dueAt:input.dueAt,
+      }, (current,tx)=>this.taskWriteScopes.assertCanWrite(principal,current,tx));
+      if (replay) return replay;
+    } else if (this.repository.persistent) {
+      throw new ConflictException({error:"reassignment_operation_id_required",message:"Reîncarcă aplicația înainte de reatribuire."});
+    }
+    // A completed operation is replayed above after current authorization. Later
+    // lifecycle changes must not turn a lost response into a new command.
     if (task.status === "RESOLVED") {
       throw new ConflictException("Taskul rezolvat trebuie redeschis înainte de reatribuire.");
     }
     if (!["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status)) {
       throw new ConflictException("Taskul nu poate fi reatribuit în starea curentă.");
     }
-
-    const input: TaskReassignmentInput = parsed.data;
     this.assertFutureDueAt(input.dueAt);
     const assignee = await this.identity.findDirectoryUser(input.assigneeId);
     if (!assignee) throw new BadRequestException("Responsabilul nu există.");
@@ -947,6 +970,7 @@ export class WorkRequestsService {
     let saved: TaskDto;
     try {
       saved = await this.repository.reassignTask({
+        operationId:input.operationId,
         authorizeTaskWrite: (current, transaction) => this.taskWriteScopes.assertCanWrite(principal, current, transaction),
         actorId: principal.userId,
         assigneeId: assignee.id,
@@ -1090,7 +1114,7 @@ export class WorkRequestsService {
         title: current.title, description: input.instruction, predecessorTaskId: current.id,
         sourceRequestId: request.id, sourceRequestCode: request.code, locationId: current.locationId,
         responsibleDivisionId: division.id, assigneeId: assignee.id, assigneeName: assignee.display_name,
-        dueAt, status: "ASSIGNED", blockedReviewAt: null, createdAt: now, updatedAt: now }, transaction);
+        dueAt, status: "ASSIGNED", blockedReviewAt: null, createdAt: now, updatedAt: now }, transaction, principal.userId);
       const event = await this.operationalEvents.append({ id: randomUUID(), actorId: principal.userId, taskId: current.id,
         eventType: "FOLLOW_UP_CREATED", followUpTaskId: child.id, instructionText: input.instruction,
         idempotencyKey: input.idempotencyKey, payloadFingerprint: fingerprint, createdAt: now }, transaction);
@@ -2450,7 +2474,7 @@ export class WorkRequestsService {
       title: request.title,
       updatedAt: now,
     };
-    await this.repository.saveTask(task, transaction);
+    await this.repository.saveTask(task, transaction, actorId);
 
     const saved = await this.repository.update({
       ...request,

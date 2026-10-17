@@ -25,6 +25,8 @@ import type {
   AssignmentDecisionInput,
   AttachmentDto,
   AuthPrincipal,
+  TaskReassignmentReconciliationInput,
+  TaskReassignmentReconciliationResultDto,
   CreateLinkedApprovalInput,
   LinkedApprovalDecisionInput,
   LinkedApprovalDto,
@@ -843,10 +845,17 @@ export function transitionTask(
   );
 }
 
+export function reconcileTaskReassignment(
+  token: string, taskId: string, input: TaskReassignmentReconciliationInput,
+): Promise<TaskReassignmentReconciliationResultDto> {
+  return request(`/requests/tasks/${taskId}/reassignment-operations/${input.operationId}/reconcile`,
+    authorized(token,{method:"POST",body:JSON.stringify({assigneeId:input.assigneeId,dueAt:input.dueAt})}));
+}
+
 export function reassignTask(
   token: string,
   taskId: string,
-  input: TaskReassignmentInput,
+  input: TaskReassignmentInput & {operationId:string},
 ): Promise<TaskDto> {
   return request<TaskDto>(
     `/requests/tasks/${taskId}/reassign`,

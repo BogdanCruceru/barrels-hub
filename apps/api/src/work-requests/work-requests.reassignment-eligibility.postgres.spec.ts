@@ -206,7 +206,7 @@ describe.skipIf(!harness.target.allowed)("reassignment exact eligibility Postgre
       const membershipCheck = vi.spyOn(eligibility, "hasActiveMembership");
       const saved = await service.reassignTask(
         current.task.id,
-        { assigneeId: current.targetId, dueAt },
+        { operationId: randomUUID(), assigneeId: current.targetId, dueAt },
         current.manager,
       );
       expect(saved).toMatchObject({
@@ -281,7 +281,7 @@ describe.skipIf(!harness.target.allowed)("reassignment exact eligibility Postgre
       await conflict(
         serviceFor().service.reassignTask(
           current.task.id,
-          { assigneeId: current.targetId, dueAt },
+          { operationId: randomUUID(), assigneeId: current.targetId, dueAt },
           current.manager,
         ),
         "assignee_not_eligible_for_division",
@@ -312,7 +312,7 @@ describe.skipIf(!harness.target.allowed)("reassignment exact eligibility Postgre
       await expect(
         serviceFor().service.reassignTask(
           current.task.id,
-          { assigneeId: current.targetId, dueAt },
+          { operationId: randomUUID(), assigneeId: current.targetId, dueAt },
           current.manager,
         ),
       ).rejects.toMatchObject({ status: 400 });
@@ -347,7 +347,7 @@ describe.skipIf(!harness.target.allowed)("reassignment exact eligibility Postgre
         await conflict(
           serviceFor().service.reassignTask(
             current.task.id,
-            { assigneeId: current.targetId, dueAt },
+            { operationId: randomUUID(), assigneeId: current.targetId, dueAt },
             current.manager,
           ),
           code,
@@ -370,7 +370,7 @@ describe.skipIf(!harness.target.allowed)("reassignment exact eligibility Postgre
     await conflict(
       serviceFor().service.reassignTask(
         current.task.id,
-        { assigneeId: current.targetId, dueAt },
+        { operationId: randomUUID(), assigneeId: current.targetId, dueAt },
         current.manager,
       ),
       "task_responsible_division_required",
@@ -387,7 +387,7 @@ describe.skipIf(!harness.target.allowed)("reassignment exact eligibility Postgre
     expect(
       await serviceFor().service.reassignTask(
         current.task.id,
-        { assigneeId: target, dueAt },
+        { operationId: randomUUID(), assigneeId: target, dueAt },
         current.manager,
       ),
     ).toMatchObject({
@@ -436,7 +436,7 @@ describe.skipIf(!harness.target.allowed)("reassignment exact eligibility Postgre
     const membershipCheck = vi.spyOn(eligibility, "hasActiveMembership");
     const pending = service.reassignTask(
       current.task.id,
-      { assigneeId: current.targetId, dueAt },
+      { operationId: randomUUID(), assigneeId: current.targetId, dueAt },
       current.manager,
     );
     const outcome = pending.catch((error: unknown) => error);
@@ -501,7 +501,7 @@ describe.skipIf(!harness.target.allowed)("reassignment exact eligibility Postgre
     await conflict(
       service.reassignTask(
         current.task.id,
-        { assigneeId: current.targetId, dueAt },
+        { operationId: randomUUID(), assigneeId: current.targetId, dueAt },
         current.manager,
       ),
       "assignee_not_eligible_for_division",
