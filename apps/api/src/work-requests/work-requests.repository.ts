@@ -1074,12 +1074,15 @@ export class WorkRequestsRepository {
     return this.memoryTaskProjection(task);
   }
 
-  async blockTask(input: BlockTaskPersistenceInput): Promise<TaskMutationPersistenceResult> {
-    const persist = async (
+  async blockTask(
+    input: BlockTaskPersistenceInput,
+    memoryIdentity?: Pick<IdentityService, "findDirectoryUser">,
+  ): Promise<TaskMutationPersistenceResult> {
+    const persist = (
       current: TaskDto,
       request: WorkRequestDto,
       blockedAt: string,
-    ): Promise<TaskMutationPersistenceResult> => {
+    ): TaskMutationPersistenceResult => {
       const blockedReviewAt = new Date(
         Date.parse(blockedAt) + input.initialReviewHours * 60 * 60 * 1_000,
       ).toISOString();
@@ -1142,9 +1145,20 @@ export class WorkRequestsRepository {
           [input.taskId],
         );
         const current = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
+        if (!current || current.assigneeId !== input.actorId) {
+          throw new NotFoundException("Taskul nu a fost găsit.");
+        }
+        // Lock the identity row on this same transaction connection. FOR SHARE
+        // conflicts with access/active updates (FOR KEY SHARE would not), so a
+        // revocation either commits before this check or waits until BLOCK commits.
+        const actor = (await transaction.query<{ active: boolean; location_ids: string[] }>(
+          "SELECT active, location_ids FROM users WHERE id = $1 FOR SHARE",
+          [input.actorId],
+        )).rows[0];
+        if (!actor?.active || !actor.location_ids.includes(current.locationId)) {
+          throw new NotFoundException("Taskul nu a fost găsit.");
+        }
         if (
-          !current ||
-          current.assigneeId !== input.actorId ||
           (Boolean(current.fulfillmentApprovalId) && !current.acknowledgedAt) ||
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||
           !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"].includes(current.status)
@@ -1166,7 +1180,7 @@ export class WorkRequestsRepository {
           [current.updatedAt, request.updatedAt],
         );
         const blockedAt = new Date(clock.rows[0]?.current_time ?? Date.now()).toISOString();
-        const result = await persist(current, request, blockedAt);
+        const result = persist(current, request, blockedAt);
         const taskUpdate = await transaction.query<TaskRow>(
           `UPDATE tasks
            SET payload = $2::jsonb, blocked_review_at = $3, updated_at = $4
@@ -1214,7 +1228,14 @@ export class WorkRequestsRepository {
       });
     }
 
+    // Never substitute a caller-supplied principal when canonical memory identity
+    // is unavailable. Re-read Task state after this asynchronous identity lookup.
+    const actor = await (this.identity ?? memoryIdentity)?.findDirectoryUser(input.actorId);
     const current = this.tasks.get(input.taskId);
+    if (!actor || !current || current.assigneeId !== actor.id ||
+      !actor.locationIds.includes(current.locationId)) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
     const request = current ? this.requests.get(current.sourceRequestId) : undefined;
     if (
       !current ||
@@ -1229,7 +1250,7 @@ export class WorkRequestsRepository {
     const blockedAt = new Date(
       Math.max(Date.now(), Date.parse(current.updatedAt) + 1, Date.parse(request.updatedAt) + 1),
     ).toISOString();
-    const result = await persist(current, request, blockedAt);
+    const result = persist(current, request, blockedAt);
     this.tasks.set(result.task.id, structuredClone(result.task));
     if (!this.linkedApprovals.has(request.id)) {
       this.requests.set(request.id, { ...structuredClone(request), status: "WAITING", updatedAt: blockedAt });

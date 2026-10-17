@@ -30,6 +30,12 @@ As-built at the [recorded base](PROJECT-CURRENT-STATE.md). All grants remain sub
 
 Mixed roles are evaluated explicitly; do not assume an unrelated manager role unlocks a denied path. `DEPARTMENT_MANAGER`, `ACCOUNTING`, `MARKETING` do not regain broad independent Request management. Task read is not Task write; LM Task read does not imply Phase 3A Task management.
 
+### Executor BLOCK authorization
+
+`BLOCK` requires an active current assignee with current access to the Task's canonical Location. The service checks current identity/access before exposing lifecycle details. The persistent repository rechecks the locked Task and locks the current user row with `FOR SHARE` on the same transaction connection before any Task, Request, audit, notification or outbox write. Access revocation/deactivation committed first is denied; a revocation arriving after that user lock waits for the authorized BLOCK transaction. A manager's read/write scope does not permit executor BLOCK on somebody else's Task. No assignment Membership or Management Scope is required for this executor action.
+
+Normal overdue `ASSIGNED` Tasks may report BLOCK without prior acknowledgement. Fulfillment Tasks retain their acknowledgement requirement. Existing lifecycle validation and atomic BLOCK side effects remain unchanged. Memory mode also requires a canonical active identity/access lookup and fails closed when it is unavailable; it never substitutes a caller-supplied principal for that lookup. This hardening does not activate reminders, historical batches or other new MVP workflows.
+
 `EXTERNAL_PARTNER` exists among contract roles; there is no anonymous external portal or global exception. An active external identity needs the same applicable access/assignment predicates; do not promise a capability from the label alone.
 
 ## Attachments and linked history

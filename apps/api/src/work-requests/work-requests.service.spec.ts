@@ -1837,6 +1837,44 @@ describe("WorkRequestsService", () => {
     expect(await service.getManagerNotificationSummary(executive)).toMatchObject({ blocked: 1 });
   });
 
+  it.each(["revoked", "inactive", "session-location-empty"] as const)("denies memory BLOCK after %s without effects", async cause => {
+    const f = createService();
+    const { task } = await createAssignedTask(f.service, `block-auth-${cause}`);
+    await setTaskDueAt(f.repository, task.id, new Date(Date.now() - 60_000).toISOString());
+    const before = await f.repository.findTaskById(task.id);
+    const requestBefore = await f.repository.findById(task.sourceRequestId);
+    const auditBefore = await f.audit.list(), outboxBefore = await f.outbox.list();
+    const original = f.identity.findDirectoryUser.bind(f.identity);
+    const spy = vi.spyOn(f.identity, "findDirectoryUser").mockImplementation(async id => {
+      const user = await original(id);
+      return id !== technical.userId || cause === "session-location-empty" ? user
+        : cause === "inactive" ? undefined : user ? { ...user, locationIds: [] } : undefined;
+    });
+    try {
+      await expect(f.service.transitionTask(task.id, { action: "BLOCK", note: "Synthetic reason" },
+        cause === "session-location-empty" ? { ...technical, locationIds: [] } : technical))
+        .rejects.toMatchObject({ status: 404, message: "Taskul nu a fost găsit." });
+    } finally { spy.mockRestore(); }
+    expect(await f.repository.findTaskById(task.id)).toEqual(before);
+    expect(await f.repository.findById(task.sourceRequestId)).toEqual(requestBefore);
+    expect(await f.audit.list()).toEqual(auditBefore);
+    expect(await f.outbox.list()).toEqual(outboxBefore);
+    expect(await f.repository.listManagerNotifications()).toEqual([]);
+  });
+
+  it("memory repository fails closed without a canonical identity provider", async () => {
+    const f = createService();
+    const { task } = await createAssignedTask(f.service, "block-no-identity");
+    const repository = new WorkRequestsRepository();
+    const request = await f.repository.findById(task.sourceRequestId);
+    await repository.save(request!, "synthetic-no-identity");
+    await repository.saveTask(task);
+    await expect(repository.blockTask({ actorId: task.assigneeId, taskId: task.id,
+      expectedTaskUpdatedAt: task.updatedAt, initialReviewHours: 2, note: "Synthetic reason" }))
+      .rejects.toMatchObject({ status: 404 });
+    expect(await repository.findTaskById(task.id)).toEqual(await f.repository.findTaskById(task.id));
+  });
+
   it("rejects BLOCK without a reason for an overdue task", async () => {
     const { repository, service } = createService();
     const { task } = await createAssignedTask(service, "overdue-block-without-reason");

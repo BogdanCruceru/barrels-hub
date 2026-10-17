@@ -2000,6 +2000,11 @@ export class WorkRequestsService {
     principal: AuthPrincipal,
   ): Promise<TaskDto> {
     // This entry point is manual executor reporting; automatic deadline handling is separate.
+    const actor = await this.identity.findDirectoryUser(principal.userId);
+    if (!actor || actor.id !== task.assigneeId ||
+      !principal.locationIds.includes(task.locationId) || !actor.locationIds.includes(task.locationId)) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
     if (task.fulfillmentApprovalId && !task.acknowledgedAt) {
       throw new ConflictException("Confirmă preluarea taskului înainte de a raporta un blocaj.");
     }
@@ -2017,7 +2022,7 @@ export class WorkRequestsService {
         initialReviewHours: this.blockageConfig?.initialReviewHours ?? 2,
         note: transition.note,
         taskId: task.id,
-      });
+      }, this.identity);
       if (!this.repository.persistent) {
         await this.audit.record({
           action: result.auditEvent.action,

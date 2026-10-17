@@ -109,6 +109,10 @@ async function count(table: string, predicate: string, value: string, extra = ""
 describe("WorkRequestsRepository atomic BLOCKED follow-up", () => {
   beforeAll(async () => {
     await database.onModuleInit();
+    await database.query(`INSERT INTO users
+      (id,display_name,employee_code,secret_hash,active,roles,location_ids,created_at,updated_at)
+      VALUES ($1,'Synthetic executor','blockage.executor','test:test',true,'["TECHNICAL"]'::jsonb,$2::jsonb,now(),now())`,
+    [assigneeId, JSON.stringify([locationId])]);
   }, 60_000);
 
   afterAll(async () => {
