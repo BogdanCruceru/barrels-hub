@@ -1,5 +1,9 @@
 # Instance registry
 
+## Development/Test v19 release boundary — current local plan
+
+The [one-shot v19 runbook](DEVTEST-V19-RELEASE.md) records the Product Owner's disposable Development/Test data decision; full v18/Vault recovery is not required for that release. Commercial test data may also be disposable but no Commercial operation is authorized. Client Production contains critical data and remains protected. Dev/Test binding is `ogjorcenpvkrknjvarve` / private `barrels-hub-attachments` from prior accepted evidence. Client Production API→DB/Storage and Commercial API→DB/Storage bindings are UNVERIFIED; owners-named project `hvpvodjhmmqklrgshwsw` alone is not a binding. Separate Railway projects/branches are not proof of DB isolation. No hosted state or deployment changed; Development/Test, Client Production and Commercial deployment branches remain preserved.
+
 This is a safe deployment registry and reusable template. No live infrastructure was inspected at its initial creation on 2026-09-09; later dated evidence and the 2026-10-03 Development/Test v18/Slice B and Slice C close-outs are recorded below. `UNVERIFIED` means current evidence is unavailable; it does not mean a check passed, failed or that a resource exists. Older sections are historical snapshots, not current deployed-SHA claims.
 
 The [source observation](AI-PROJECT-CONTEXT.md) records a verified Git source SHA separately. Do not copy it into a deployed-SHA field without checking deployment evidence. [Slice 5](SLICE-5-BRANDING-PROFILES.md) branding capability is deployed and accepted on Development/Test using the missing-selector `barrel-hub` default. The explicit Report & Track profile has local validation only; no hosted Commercial instance is asserted.

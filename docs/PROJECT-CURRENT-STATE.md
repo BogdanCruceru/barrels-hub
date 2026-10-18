@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Development/Test v19 one-shot migration — local only
+
+The Product Owner accepts loss of Development/Test test data and does not require full v18/Vault recovery for this release. Client Production remains fully protected; Commercial must remain unchanged. [The current gated runbook](DEVTEST-V19-RELEASE.md) supersedes older Dev/Test-only full-recovery prerequisites below, not their historical evidence or Client requirements. The dedicated migration CLI is a local-only addition based on `d7b0b701e515346593ee685e11e4fc478e66c50c`; no hosted migration, deployment or schema-state change is claimed. Cross-instance bindings and effective provider writer/ingress controls still block hosted release. Existing base images must be rebuilt from the reviewed commit to include the CLI.
+
 As-built reference updated on 2026-10-17 for the Development/Test BLOCK authorization security release on v18. Deployment and safe smoke checks passed. The Product Owner manually verified authenticated login and the Task list, and confirmed the BLOCK UI action is visible. Full manual functional acceptance is DEFERRED until the complete MVP is implemented. Earlier accepted Slice C and stabilization evidence remains historical. Actual repository and verified infrastructure state override stale documentation. This is an operational map, not a product roadmap or a claim that every business flow has passed manual acceptance.
 
 ## Checkpoint identity

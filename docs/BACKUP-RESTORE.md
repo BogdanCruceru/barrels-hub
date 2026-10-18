@@ -1,5 +1,9 @@
 # Database and object backup / isolated restore
 
+## Development/Test v19 release decision
+
+Product Owner accepts losing Development/Test test data and waives full v18/Vault backup/restore as a prerequisite for this specific release. [The release runbook](DEVTEST-V19-RELEASE.md) uses the additive migration on the existing database; it does not authorize deletion, reset, Vault-key extraction or a new real backup attempt. Existing backup artifacts/evidence stay preserved. This exception does not certify whole-platform recovery, change the backup tool's security gate, waive Client Production recovery requirements, or authorize any Commercial change. Historical/default recovery gates below must be read with this explicit instance-specific exception.
+
 **RESTORE ONLY TO A NEW ISOLATED/DISPOSABLE ENVIRONMENT.** Never restore over the live Development/Test DB or Client Production as the normal procedure. A live overwrite/cutover needs a separate authorization, maintenance plan, validated backup copy and recovery owner.
 
 This guide distinguishes the application PostgreSQL database from image/object storage. It does not certify provider backup configuration or replace a managed-provider recovery plan.

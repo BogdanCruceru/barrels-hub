@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Current Development/Test disposable-data exception
+
+For the specifically authorized Development/Test v19 release, full v18/Vault data recovery is no longer required by Product Owner decision. Use [the one-shot release runbook](DEVTEST-V19-RELEASE.md): same existing DB, maintenance, proven old-writer exclusion, explicit transactional v19 migration without HTTP/workers, then verify-only startup. Older full-recovery gates below remain historical/default requirements outside this scoped exception. No reset is authorized. After v19 commit, the v18-only API is not a rollback option. Client Production protections and Commercial no-change boundary remain intact; hosted release is still blocked by bindings/provider controls.
+
 Applies to [Development/Test](ENVIRONMENTS.md); Client Production needs a separate explicit release authorization.
 
 A **branch** is a named line of work. A **SHA** identifies an exact Git commit. **origin** is the configured remote repository. A **fast-forward** moves a branch directly to a descendant commit without merging divergent history. **revert** creates a new commit undoing selected code changes while retaining shared history.
