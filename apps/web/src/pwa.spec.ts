@@ -101,7 +101,8 @@ describe("global PWA update prompt", () => {
     const pwa = readFileSync(pwaPath, "utf8");
 
     expect(main.match(/registerSW\(/g)).toHaveLength(1);
-    expect(main).toContain("setPwaUpdateAvailable(() => updateServiceWorker(true))");
+    expect(main).toContain("setPwaUpdateAvailable(() => updateServiceWorker(false))");
+    expect(main).not.toContain("updateServiceWorker(true)");
     expect(main).not.toContain("location.reload");
     expect(pwa).toContain('onClick={() => void update()}');
   });
@@ -149,7 +150,7 @@ describe("PWA service worker safety", () => {
     expect(worker).toContain("parsePushPayload");
     expect(worker).toContain("allowedPushNotificationTarget");
     expect(main).toContain("onNeedRefresh");
-    expect(main).toContain("updateServiceWorker(true)");
+    expect(main).toContain("updateServiceWorker(false)");
   });
 
   it("keeps API requests outside both the SPA fallback and service-worker cache", () => {

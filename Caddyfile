@@ -12,7 +12,12 @@
 
   handle {
     root * /usr/share/caddy
+    # Revalidate the shell, worker and manifest. Content-hashed assets remain immutable.
+    @immutable path /assets/*
+    header @immutable Cache-Control "public, max-age=31536000, immutable"
     try_files {path} /index.html
+    @revalidate not path /assets/*
+    header @revalidate Cache-Control "no-cache, must-revalidate"
     file_server
   }
 }

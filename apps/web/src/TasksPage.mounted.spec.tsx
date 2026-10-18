@@ -54,8 +54,12 @@ const apiMocks = vi.hoisted(() => ({
   verifyTaskResolution: vi.fn(),
 }));
 
+vi.mock("./reassignment-recovery-store", () => import("./reassignment-recovery-store.test-fixture"));
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  checkReleaseCompatibility: async () => true,
+  getReleaseCompatibility: () => "ready",
+  subscribeReleaseCompatibility: () => () => {},
   getTaskFollowUpOptions: apiMocks.getTaskFollowUpOptions,
   getTaskFilterOptions: apiMocks.getTaskFilterOptions,
   listTaskApprovals: apiMocks.listTaskApprovals,

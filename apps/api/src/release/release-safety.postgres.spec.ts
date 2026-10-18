@@ -81,7 +81,7 @@ describe.skipIf(!harness.target.allowed)('API release safety on disposable Postg
   it('tags connections safely and readiness detects structural failure without exposing details',async()=>{
     const f=await fixture();await f.db.onModuleInit();
     expect((await f.db.query('SHOW application_name')).rows[0]!.application_name).toBe('barrels-api:local-release-test');
-    const health=new HealthController(f.db);expect(await health.ready()).toEqual({status:'ready'});
+    const health=new HealthController(f.db);expect(await health.ready()).toEqual({status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'}});
     await f.db.query('ALTER TABLE task_reassignment_operations RENAME COLUMN state TO missing_state');
     try {await expect(health.ready()).rejects.toMatchObject({response:{error:'application_not_ready'}});}
     finally{await f.db.query('ALTER TABLE task_reassignment_operations RENAME COLUMN missing_state TO state');}

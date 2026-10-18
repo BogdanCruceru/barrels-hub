@@ -1,4 +1,4 @@
-import { Controller, Get, ServiceUnavailableException } from "@nestjs/common";
+import { Controller, Get, Header, ServiceUnavailableException } from "@nestjs/common";
 import { DatabaseService } from "./database/database.service";
 
 @Controller("health")
@@ -9,9 +9,10 @@ export class HealthController {
   live(): {status:string} { return {status:"alive"}; }
 
   @Get("ready")
-  async ready(): Promise<{status:string}> {
+  @Header("Cache-Control", "no-store")
+  async ready() {
     if(!await this.database.readiness()) throw new ServiceUnavailableException({error:"application_not_ready"});
-    return {status:"ready"};
+    return {status:"ready", protocols:{reassignment:"reassign-v19-uuid-v1", reconciliation:"reassignment-terminal-v1"}};
   }
 
   @Get()

@@ -78,6 +78,49 @@ import type {
 const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
 const renewableApiUrl = "/api/v1";
 
+export type ReleaseCompatibility = "checking" | "ready" | "maintenance" | "incompatible" | "unavailable";
+let releaseCompatibility: ReleaseCompatibility = "checking";
+let releaseCheck = 0;
+const releaseListeners = new Set<() => void>();
+export const getReleaseCompatibility = () => releaseCompatibility;
+export function subscribeReleaseCompatibility(listener: () => void): () => void {
+  releaseListeners.add(listener); return () => { releaseListeners.delete(listener); };
+}
+export function recoveryInstance(): string {
+  const url = new URL(apiUrl, window.location.href);
+  if (url.username || url.password || url.search || url.hash) throw new Error("Unsafe API context");
+  return url.href.replace(/\/$/, "");
+}
+export async function checkReleaseCompatibility(): Promise<boolean> {
+  const version = ++releaseCheck;
+  const publish = (state: ReleaseCompatibility) => {
+    if (version !== releaseCheck) return;
+    releaseCompatibility = state; for (const listener of releaseListeners) listener();
+  };
+  publish("checking");
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 8_000);
+  try {
+    const response = await fetch(`${apiUrl}/health/ready`, {cache:"no-store", signal:abort.signal});
+    if (!response.ok) { publish(response.status === 503 ? "maintenance" : response.status === 404 ? "incompatible" : "unavailable"); return false; }
+    const value = await response.json();
+    const compatible = value?.status === "ready" && value.protocols?.reassignment === "reassign-v19-uuid-v1" && value.protocols?.reconciliation === "reassignment-terminal-v1";
+    publish(compatible ? "ready" : "incompatible");
+    return version === releaseCheck && compatible;
+  } catch { publish("unavailable"); return false; }
+  finally { clearTimeout(timer); }
+}
+export function startReleaseChecks(): () => void {
+  const check = () => { void checkReleaseCompatibility(); };
+  const visibility = () => { if (document.visibilityState === "visible") check(); };
+  check();
+  window.addEventListener("pageshow", check); window.addEventListener("focus", check); window.addEventListener("online", check);
+  document.addEventListener("visibilitychange", visibility);
+  return () => {
+    window.removeEventListener("pageshow", check); window.removeEventListener("focus", check); window.removeEventListener("online", check);
+    document.removeEventListener("visibilitychange", visibility);
+  };
+}
+
 let unauthorizedHandler: ((rejectedToken: string) => void) | undefined;
 let tokenRenewalHandler: ((rejectedToken: string) => Promise<string | null>) | undefined;
 

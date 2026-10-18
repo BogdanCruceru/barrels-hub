@@ -32,6 +32,14 @@ git rev-list --parents -n 1 HEAD
 
 ## Rollback of shared code
 
+### Local Slice 2B.2B browser compatibility and recovery gate
+
+The Web candidate and minimal readiness extension are local only, based on `479c202bb564901f0c4103d78215b91636db5d1d`. Compatible readiness advertises `reassign-v19-uuid-v1` and `reassignment-terminal-v1`; old/missing identifiers block new Web intentions. A previously successful check cannot certify the next replica: keep the versioned route/UUID/authorization fences. Old cached Web needs operator-controlled acceptance/exclusion; no new bundle can remotely coordinate an already running old sessionStorage implementation. Keep old-writer exclusion and old-client controls as separate GO requirements.
+
+New tabs share a transactional IndexedDB Task reservation and every unresolved UUID. Imported conflicts remain fenced; unknown/unauthorized outcomes remain recoverable. Canonical current Task reads precede releasing terminal operations. Do not clear IndexedDB/sessionStorage, change endpoint/origin to evade a fence, or blindly resubmit after timeout. Original actor/context may be needed after logout or access revocation; do not manually delete an inaccessible reservation as release cleanup. PWA activation is user-requested and never automatically reloads tabs; unresolved operations or unavailable storage defer activation. Caddy shell/worker/manifest revalidation does not invalidate previously cached clients or replace readiness checks.
+
+Hosted release remains BLOCKED by replica exclusion/restart/rollback controls, current consistent v18 backup and isolated provider-compatible restore, Object Storage scope, immutable final v19 recovery artifacts and real hosted browser/PWA acceptance. No provider controls or live recovery operations are implemented by this slice. Rollback must preserve v19 compatibility and browser recovery identities; a source rollback or a cache refresh is not a database rollback.
+
 ### Local Slice 2B.2A startup and drain gate
 
 The API-only local candidate based on `d743d138e0f7aadc95ca78d017847430477928d9` introduces strict maintenance boot and schema startup choice. Normal startup defaults to verification, not migration. It refuses v18/pristine/incompatible databases without an explicit `API_SCHEMA_POLICY=apply` choice. Default verification on v19 and explicit application on disposable v18 are tested independently. This is an intentional rollout prerequisite, not authorization to change a hosted variable or start the candidate against a live database. Existing deployed v18 behavior is unchanged.

@@ -6,6 +6,10 @@ R = runtime; B = build; T = test/operations process. “Public” means non-secr
 
 ## API and Web
 
+### Local Slice 2B.2B Web release safety (not hosted)
+
+No environment variable is added. The existing `VITE_API_URL` determines both command/readiness routing and the non-secret normalized API-endpoint portion of browser recovery identity; URLs containing credentials/query/fragment are rejected for recovery context. Actor UUID supplies the account portion. Changing origin/API endpoint/profile changes recovery context: retain the original context for unresolved operations and do not use configuration changes or storage clearing to bypass a fence. Successful readiness now includes fixed public protocol identifiers; Web sends uncached checks and refuses missing/old identifiers. No separate mutable capability flag exists. Browser tests require explicitly supplied local `BH_BROWSER_PLAYWRIGHT_MODULE` and `BH_BROWSER_EXECUTABLE`; these are test-runner paths, not hosted settings. Build Web before the real-browser suite so it can exercise the actual generated service worker.
+
 ### Local Slice 2B.2A release-safety candidate (not hosted)
 
 New API settings are strict, non-secret runtime choices. No hosted values were changed. The normal environment-file loading happens before boot selection, without constructing AppModule.

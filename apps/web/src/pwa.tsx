@@ -1,4 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { getReleaseCompatibility, subscribeReleaseCompatibility } from "./api";
+import { withSafePwaUpdate } from "./reassignment-recovery-store";
+
+export function ReleaseSafetyNotice(): React.JSX.Element | null {
+  const status=useSyncExternalStore(subscribeReleaseCompatibility,getReleaseCompatibility,getReleaseCompatibility);
+  if(status==="ready" || status==="checking") return null;
+  return <aside role="status">{status==="maintenance" ? "Serviciul este în mentenanță." : status==="incompatible" ? "Versiunea API nu este compatibilă cu reatribuirea sigură." : "Disponibilitatea serverului nu poate fi confirmată."} Reatribuirile noi sunt oprite. Operațiunile neconfirmate sunt păstrate; verifică rezultatul când serverul este disponibil.</aside>;
+}
 
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
@@ -95,18 +103,24 @@ export function PwaUpdateNotice(): React.JSX.Element | null {
     getPwaUpdateAvailable,
   );
   const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const [prepared, setPrepared] = useState(false);
 
   if (!applyUpdate) return null;
 
   async function update(): Promise<void> {
     if (!applyUpdate) return;
     setPending(true);
-    await applyUpdate();
+    try { await withSafePwaUpdate(applyUpdate); setPrepared(true);setError(""); }
+    catch { setError("Actualizarea este amânată: verifică reatribuirile neconfirmate sau disponibilitatea stocării. Datele păstrate nu au fost șterse."); }
+    finally { setPending(false); }
   }
 
   return (
     <aside className="pwa-update-notice" aria-live="polite">
       <span>Este disponibilă o versiune nouă a aplicației.</span>
+      {error ? <p role="alert">{error}</p> : null}
+      {prepared ? <p role="status">Actualizarea a fost solicitată fără reîncărcare automată. Reîncarcă manual aplicația după verificarea operațiunilor păstrate.</p> : null}
       <div className="action-row">
         <button className="primary compact" disabled={pending} onClick={() => void update()} type="button">
           Actualizează
