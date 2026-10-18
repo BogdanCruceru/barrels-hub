@@ -6,6 +6,20 @@ R = runtime; B = build; T = test/operations process. “Public” means non-secr
 
 ## API and Web
 
+### Local Slice 2B.2A release-safety candidate (not hosted)
+
+New API settings are strict, non-secret runtime choices. No hosted values were changed. The normal environment-file loading happens before boot selection, without constructing AppModule.
+
+| Name | Default / accepted values | Meaning |
+|---|---|---|
+| `API_RELEASE_MODE` | absent = `normal`; exact `normal` / `maintenance` | Maintenance starts only a small HTTP server: no AppModule, DB, migrations, identity seed or workers. Unknown, empty or null values fail closed. |
+| `API_SCHEMA_POLICY` | absent = `verify`; exact `verify` / `apply` | Normal persistent startup verifies the current full schema (v19) without migration, or explicitly applies the existing migration chain and verifies it. Unknown values fail before connecting. |
+| `API_RELEASE_ID` | absent = diagnostic `unidentified`; 1–48 ASCII letters/digits/dot/underscore/hyphen | PostgreSQL `application_name` becomes `barrels-api:<id>`. Supply only a non-secret build/deployment label, never credentials or user data. It is diagnostic, not an authorization or writer fence. |
+
+**Rollout prerequisite:** existing deployed binaries/configuration are unchanged. This candidate is not a drop-in replacement for v18: a normal restart without the new schema setting refuses v18 or a pristine database, without migrating. Default verification works on a compatible v19 database. A future release must separately authorize maintenance/exclusion, backup/recovery and an explicit `apply` start; use `verify` for ordinary subsequent starts. Never set `apply` merely to make a failing verification pass. Maintenance ignores database/schema/worker configuration because it never loads those components. Memory business behavior remains nonpersistent; database readiness intentionally fails in memory mode.
+
+Local migration fixtures must explicitly set `API_SCHEMA_POLICY=apply` in their isolated test process. Default/verify tests explicitly remove or override that setting. This is test authorization, not a hosted environment instruction. CLEAN initializer/bootstrap remain separately authorized commands, not a way to bypass normal startup verification.
+
 | Name | Component / phase | Requirement | Classification | Purpose |
 |---|---|---|---|---|
 | `DATA_STORE` | API R | Optional, defaults to PGlite | Public | Select PostgreSQL/PGlite/memory; memory is nonpersistent |

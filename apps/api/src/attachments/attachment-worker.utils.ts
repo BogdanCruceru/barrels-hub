@@ -11,8 +11,8 @@ export async function drainBounded(active: Promise<void> | undefined): Promise<v
   try {
     await Promise.race([
       active,
-      new Promise<void>((resolve) => {
-        timeout = setTimeout(resolve, WORKER_DRAIN_TIMEOUT_MS);
+      new Promise<void>((_resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error("Worker drain INCOMPLETE")), WORKER_DRAIN_TIMEOUT_MS);
       }),
     ]);
   } finally {

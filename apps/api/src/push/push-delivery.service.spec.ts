@@ -5,6 +5,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
+import { ReleaseState } from "../release/release-state";
 import { AuthorizationService } from "../authorization/authorization.service";
 import type { PushDeliveryConfig } from "./push-delivery.config";
 import type { PushDeliveryRepository } from "./push-delivery.repository";
@@ -516,6 +517,36 @@ function deliveryHarness(
   );
   return { claim, context, recipients, repository, sender, service };
 }
+
+describe('coordinated Push release drain',()=>{
+  it('finishes an already claimed send, waits for its receipt and never claims another batch',async()=>{
+    const h=deliveryHarness(),state=new ReleaseState();state.serve();h.service.attachRelease(state);
+    let sent!:()=>void,entered!:()=>void;
+    const sending=new Promise<void>(resolve=>{entered=resolve;});
+    h.sender.send.mockImplementation(async()=>{entered();await new Promise<void>(resolve=>{sent=resolve;});return {statusCode:201};});
+    const active=h.service.runOnce();await sending;
+    expect(await state.drain(1)).toMatchObject({status:'INCOMPLETE'});
+    await h.service.runOnce();expect(h.repository.claimDeliveries).toHaveBeenCalledTimes(1);
+    sent();await active;expect(h.repository.markDeliverySent).toHaveBeenCalledOnce();
+    expect(await state.drain()).toMatchObject({status:'COMPLETE'});await h.service.onApplicationShutdown();
+  });
+  it('a stop during scanning cannot enter the next claim stage',async()=>{
+    const h=deliveryHarness(),state=new ReleaseState();h.service.attachRelease(state);
+    let finish!:()=>void;
+    h.repository.scanDeadlineSources.mockImplementation(async()=>{await new Promise<void>(resolve=>{finish=resolve;});return 0;});
+    const active=h.service.runOnce();
+    while(!finish)await Promise.resolve();state.beginDrain();finish();await active;
+    expect(h.repository.claimDeliveries).not.toHaveBeenCalled();expect(await state.drain()).toMatchObject({status:'COMPLETE'});
+  });
+  it('unknown external delivery retains its lease, stops processing and fails the release gate without retry',async()=>{
+    const h=deliveryHarness({provider:new Error('synthetic transport outcome unknown')}),state=new ReleaseState();
+    h.repository.claimDeliveries.mockResolvedValue([h.claim,{...h.claim,deliveryId:'second-synthetic-claim'}]);
+    h.service.attachRelease(state);await h.service.runOnce();await h.service.runOnce();
+    expect(h.sender.send).toHaveBeenCalledOnce();expect(h.repository.retryDelivery).not.toHaveBeenCalled();
+    expect(h.repository.markDeliverySent).not.toHaveBeenCalled();expect(h.repository.markPushEventPublishedIfTerminal).not.toHaveBeenCalled();
+    expect(await state.drain()).toMatchObject({status:'INCOMPLETE',unresolved:1});
+  });
+});
 
 describe("generic push event derivation", () => {
   it.each(sourceCases)("derives $pushType from $sourceType", (testCase) => {

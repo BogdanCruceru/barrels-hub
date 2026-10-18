@@ -1,4 +1,5 @@
 import { applySchemaMigrationV19 } from "./schema-v19";
+import { connectionTag, schemaPolicy, type ReleaseState } from "../release/release-state";
 import { mkdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -1143,6 +1144,14 @@ export interface DatabaseTransaction {
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
+  private release?: ReleaseState;
+  attachRelease(release: ReleaseState): void { this.release=release; }
+  get releaseReady(): boolean { return !this.release || this.release.ready; }
+  async readiness(): Promise<boolean> {
+    if (!this.enabled || !this.releaseReady) return false;
+    try { await this.query("SELECT 1"); return (await this.schemaState()).version===CURRENT_SCHEMA_VERSION; }
+    catch { return false; }
+  }
   private readonly logger = new Logger(DatabaseService.name);
   private pglite?: PGlite;
   private pool?: Pool;
@@ -1164,6 +1173,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async onModuleInit(): Promise<void> {
+    const policy=schemaPolicy(this.config.get<unknown>("API_SCHEMA_POLICY"));
     const profile = this.providerProfile();
     if (!this.enabled) {
       this.logger.warn("DATA_STORE=memory: datele se reseteaza la repornirea API-ului.");
@@ -1171,6 +1181,12 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
 
     await this.connect();
+    if(policy==="verify") {
+      const state=await this.schemaState();
+      if(state.version!==CURRENT_SCHEMA_VERSION) throw new Error("Schema startup verification requires the current schema; migration is not authorized.");
+      if(state.origin==="CLEAN_BASELINE") this.assertCleanDemoDisabled();
+      return;
+    }
     await this.withInitializationLock(async () => {
       const state = await classifySchema(this.schemaExecutor(), this.persistentEngine(), profile);
       if (state.origin === "CLEAN_BASELINE") {
@@ -1211,6 +1227,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async onApplicationShutdown(): Promise<void> {
+    if(this.release && (await this.release.drain()).status!=="COMPLETE")
+      throw new Error("Release drain INCOMPLETE; database resources remain open.");
     await this.pool?.end();
     this.pool = undefined;
     try { await this.pglite?.close(); } finally {
@@ -1231,7 +1249,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     if (this.storage === "postgres") {
       const connectionString = this.config.get<string>("DATABASE_URL");
       if (!connectionString) throw new Error("DATABASE_URL este obligatoriu cand DATA_STORE=postgres.");
-      this.pool = new Pool({ connectionString, ...(bootstrap ? { connectionTimeoutMillis: 10_000 } : {}) });
+      this.pool = new Pool({ connectionString, application_name:connectionTag(this.config.get<unknown>("API_RELEASE_ID")), ...(bootstrap ? { connectionTimeoutMillis: 10_000 } : {}) });
       // Pool idle errors are asynchronous; the operator CLI must never emit a raw error/URL.
       if (bootstrap) {
         this.pool.on("error", () => {});
@@ -1512,6 +1530,18 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     text: string,
     values: readonly unknown[] = [],
   ): Promise<QueryResult<Row>> {
+    if(this.release) {
+      try { return await this.release.database(()=>this.queryUntracked<Row>(text,values)); }
+      catch(error) {
+        const code=(error as {code?:string}).code;
+        if(code && (/^08/.test(code)||["57P01","57P02","57P03","ECONNRESET","EPIPE","ETIMEDOUT"].includes(code)))
+          this.release.markUnresolved("database_statement_outcome_unknown");
+        throw error;
+      }
+    }
+    return this.queryUntracked<Row>(text,values);
+  }
+  private async queryUntracked<Row extends QueryResultRow>(text:string,values:readonly unknown[]):Promise<QueryResult<Row>> {
     if (this.pool) return this.pool.query<Row>(text, [...values]);
     if (this.pglite) {
       const result = await this.pglite.query<Row>(text, [...values] as never[]);
@@ -1523,8 +1553,13 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   async transaction<Result>(
     work: (transaction: DatabaseTransaction) => Promise<Result>,
   ): Promise<Result> {
+    if(this.release) return this.release.database(()=>this.transactionUntracked(work));
+    return this.transactionUntracked(work);
+  }
+  private async transactionUntracked<Result>(work:(transaction:DatabaseTransaction)=>Promise<Result>):Promise<Result> {
     if (this.pool) {
       const client = await this.pool.connect();
+      let committing=false;
       try {
         await client.query("BEGIN");
         const result = await work({
@@ -1533,10 +1568,12 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
             values: readonly unknown[] = [],
           ) => client.query<Row>(text, [...values]),
         });
+        committing=true;
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK");
+        if(committing)this.release?.markUnresolved("database_commit_unknown");
+        try { await client.query("ROLLBACK"); } catch { this.release?.markUnresolved("database_rollback_unknown"); }
         throw error;
       } finally {
         client.release();

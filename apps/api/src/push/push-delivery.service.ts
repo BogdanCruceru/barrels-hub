@@ -1,4 +1,6 @@
 import { randomUUID } from "node:crypto";
+import type { ReleaseState } from "../release/release-state";
+import { drainBounded } from "../attachments/attachment-worker.utils";
 import {
   type PushPayload,
   type RequestPushNotificationType,
@@ -747,6 +749,14 @@ function retryAfterSeconds(error: PushProviderError, now = Date.now()): number |
 
 @Injectable()
 export class PushDeliveryService implements OnApplicationBootstrap, OnApplicationShutdown {
+  private release?: ReleaseState;
+  private activeCycle?: Promise<void>;
+  private stopping=false;
+  private deliveryUnknown=false;
+  attachRelease(release:ReleaseState):void {
+    this.release=release;
+    release.onStop(()=>{this.stopping=true;if(this.interval)clearInterval(this.interval);});
+  }
   private readonly logger = new Logger(PushDeliveryService.name);
   private readonly workerId = randomUUID();
   private interval?: ReturnType<typeof setInterval>;
@@ -769,31 +779,48 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     }
     this.sender.assertConfigured();
     await this.runOnce();
+    if(this.stopping)return;
     this.interval = setInterval(
       () => void this.runSafely(),
       this.config.scanIntervalSeconds * 1_000,
     );
   }
 
-  onApplicationShutdown(): void {
+  async onApplicationShutdown(): Promise<void> {
+    this.stopping=true;
     if (this.interval) clearInterval(this.interval);
+    await drainBounded(this.activeCycle);
   }
 
-  async runOnce(): Promise<void> {
-    if (!this.config.enabled || !this.repository.available || this.running) return;
+  runOnce(): Promise<void> {
+    if (!this.config.enabled || !this.repository.available || this.running || this.stopping) return Promise.resolve();
+    const cycle=this.release?this.release.work(()=>this.runCycle()):this.runCycle();
+    this.activeCycle=cycle;
+    void cycle.then(()=>{if(this.activeCycle===cycle)this.activeCycle=undefined;},()=>{if(this.activeCycle===cycle)this.activeCycle=undefined;});
+    return cycle;
+  }
+  private async runCycle():Promise<void> {
     this.running = true;
     try {
       const cutover = await this.repository.ensureCutoverMarker();
+      if(this.stopping)return;
       await this.repository.scanDeadlineSources(cutover);
+      if(this.stopping)return;
       await this.repository.scanBlockageReviewSources();
+      if(this.stopping)return;
       await this.produceLifecycleEvents(cutover);
+      if(this.stopping)return;
       await this.materializeDeliveries();
+      if(this.stopping)return;
       const claims = await this.repository.claimDeliveries(
         this.workerId,
         this.config.batchSize,
         this.config.leaseSeconds,
       );
-      for (const claim of claims) await this.processClaim(claim);
+      for (const claim of claims) {
+        if(this.deliveryUnknown)break;
+        await this.processClaim(claim);
+      }
     } finally {
       this.running = false;
     }
@@ -803,6 +830,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     try {
       await this.runOnce();
     } catch (error) {
+      if(this.stopping)this.release?.markUnresolved("push_cycle_failed_during_drain");
       const code = error instanceof Error ? error.name : "UNKNOWN_ERROR";
       this.logger.error(`Ciclul Web Push delivery a eșuat (${code}).`);
     }
@@ -916,6 +944,13 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
         });
       }
     } catch (error) {
+      // An unacknowledged send or receipt write can mean external delivery
+      // happened. Preserve its lease; never turn this uncertainty into a retry.
+      if(this.release && typeof (error as PushProviderError).statusCode!=="number") {
+        this.deliveryUnknown=true;
+        this.release.markUnresolved("push_delivery_outcome_unknown");
+        return;
+      }
       await this.handleProviderFailure(claim, error as PushProviderError);
     }
     await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
