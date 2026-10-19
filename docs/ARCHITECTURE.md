@@ -1,10 +1,16 @@
-# As-built architecture — Development/Test LEGACY v18; local v19 candidate
+# As-built architecture — Development/Test LEGACY v19
+
+## Current deployment boundary — 2026-10-19
+
+Approved source `b3ab71efb5686f4f9d5e37afb1653b5442b181d9` is deployed to Development/Test API/Web with LEGACY v19 and normal/verify API startup: **deployed, partial acceptance**, not fully accepted. Migration/security checks passed, temporary Pre-Deploy was removed, and the old v18 API was removed. Operator-only public Edge Rules and disabled autodeploy remain in force. Push delivery and attachment API/processing/cleanup remain disabled. The [release handoff](DEVTEST-V19-RELEASE.md#deployed-state-and-development-handoff--2026-10-19) is the current runtime/acceptance source; dated local-candidate descriptions below record implementation history, not current hosted blockers.
+
+Assignment cycles, deadline revision/invalidation, durable reassignment/reconciliation and browser recovery are implemented. Justification tables/internal repositories are a persistence foundation only: no public response/decision workflow, historical generator, justification notification context, escalation or workload UI/API is activated. Generic Inbox/outbox/reporting and existing manager lifecycle decisions are not those new MVP features. Hosted BLOCK/fulfillment/revoked-access acceptance remains incomplete; Product Owner paused further manual tests and confirms reassignment/PWA recovery. Client Production/Commercial were not changed.
 
 ## Slice 2A assignment persistence — local candidate, 2026-10-17
 
 The sessionStorage-only Web behavior recorded in this dated section is superseded locally by Slice 2B.2B below; the API business/persistence guarantees remain unchanged.
 
-Implemented locally on `codex/slice-2a-assignment-persistence`, based on `31607dff90a060b0f830e8830bc2c002a480f8fe`. This describes local candidate source, not a deployment. Last verified Development/Test API remains Slice 1 `c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4`, schema v18; Web remains `00a2621e17685834ab10763fd79abf13d43159b6`.
+Originally implemented locally on `codex/slice-2a-assignment-persistence`, based on `31607dff90a060b0f830e8830bc2c002a480f8fe`. At that checkpoint Development/Test was Slice 1 API `c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4`, schema v18, Web `00a2621e17685834ab10763fd79abf13d43159b6`. The later v19 deployment above supersedes that historical runtime snapshot.
 
 Additive v19 introduces `task_assignment_cycles`, `task_justification_requests`, `task_reassignment_operations` and nullable `tasks.current_assignment_cycle_id`. A deferred composite FK binds the pointer to its own Task; a partial unique index allows one open cycle per Task. The canonical Task remains the current-executor authority. New tables use RLS and revoke direct PUBLIC/client/service-role access; backend endpoint policies remain authoritative. The v16 baseline/checksum, initialization receipt and historical migration SQL are retained. LEGACY appends 19 after 1–18; CLEAN executes 17/18/19 without fabricated history.
 
@@ -16,7 +22,7 @@ Migration/startup performs no bulk Task observation, request generation or histo
 
 ### Reassignment reconciliation extension — local only
 
-The authorized operation-only endpoint is POST /requests/tasks/:taskId/reassignment-operations/:operationId/reconcile. Durable operation states are PENDING (reserved only inside the execution transaction), COMPLETED (original immutable result plus completion timestamp), and ABORTED (no result, with abort timestamp). Database terminal-shape checks reject inconsistent combinations. Startup verifies the new terminal columns/constraint and rejects the earlier local v19 variant missing them. No hosted v19 migration has occurred; this is an extension of unreleased v19 source, not a rewrite of a deployed migration.
+The authorized operation-only endpoint is POST /requests/tasks/:taskId/reassignment-operations/:operationId/reconcile. Durable operation states are PENDING (reserved only inside the execution transaction), COMPLETED (original immutable result plus completion timestamp), and ABORTED (no result, with abort timestamp). Database terminal-shape checks reject inconsistent combinations. Startup verifies the new terminal columns/constraint and rejects the earlier local v19 variant missing them. This extension was finalized before the 2026-10-19 hosted migration; it did not rewrite an already deployed migration. The now-deployed v19 definition must remain immutable.
 
 Both execution and reconciliation take the canonical Task FOR UPDATE, then the relevant user rows (execution actor/target sorted by ID; reconciliation actor), canonical authority scopes/catalog locks, then the globally unique operation record. Every executor rechecks the terminal operation under the Task lock, including requests already past service validation. Reconciliation waits if execution holds that lock: committed execution yields COMPLETED; otherwise it atomically inserts ABORTED, fencing all delayed same-ID executions. Global UUID uniqueness and actor/Task/fingerprint binding reject conflicting identities. Reconciliation is independent of current assignment eligibility/deadline/lifecycle because it does not perform a reassignment; current action-specific management authority is still required. It returns only operation ID and terminal state, never the historical Task DTO. No Task, Request, cycle, audit, Inbox, outbox or Push mutation is produced by the fence itself.
 

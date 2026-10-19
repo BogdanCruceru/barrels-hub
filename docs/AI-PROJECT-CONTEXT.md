@@ -1,11 +1,19 @@
 # Project orientation: Barrel Hub and Report & Track
 
 - Context status: MAINTAINED
-- Last context review: 2026-10-03
+- Last context review: 2026-10-19
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 
 The real repository and infrastructure state override historical values recorded in documentation.
+
+## Current Development/Test handoff — 2026-10-19
+
+**v19 deployed, partial acceptance; not fully accepted.** Railway `talented-wisdom` / provider environment `production` is logical Development/Test. API and Web use approved application SHA `b3ab71efb5686f4f9d5e37afb1653b5442b181d9` from `codex/devtest-v19-release`; Supabase `ogjorcenpvkrknjvarve` is LEGACY v19. The one-shot migration/integrity gate passed; temporary Pre-Deploy and timeout were removed. API is normal with schema policy verify. API/Web autodeploy remain disabled; temporary operator-only Edge Rules remain active. Push delivery and attachment API/processing/cleanup remain disabled by process overrides. General reopening, worker enablement and promotion are not authorized.
+
+Web/session/Task/reassignment smoke passed. Product Owner confirms reassignment/PWA recovery and manual takeover of synthetic `BT-2026-0037` with Manager Barrels Pub; hosted BLOCK/fulfillment/revoked-access acceptance remains incomplete. Further manual testing is paused by Product Owner decision; functional development may resume only under a separately scoped implementation prompt. Do not turn unexecuted tests into PASS. See the [canonical release evidence and MVP boundary](DEVTEST-V19-RELEASE.md#deployed-state-and-development-handoff--2026-10-19) and [current state](PROJECT-CURRENT-STATE.md).
+
+Development/Test test data are disposable; full v18/Vault recovery was waived for this release, without authorizing a reset or certifying full recovery. Client Production contains critical data and remains protected; Commercial remains untouched. Cross-instance isolation is Product Owner-supplied verification, not inferred from environment names. The historical v18/local-candidate sections below preserve earlier evidence and do not override this current state. Project Sources refresh is still required after documentation closeout.
 
 This is the master orientation for humans, Codex and ChatGPT. Permanent engineering rules live in [AGENTS.md](../AGENTS.md). Approved future architecture below is a product decision, not a claim that its implementation or infrastructure already exists.
 

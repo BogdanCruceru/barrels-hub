@@ -1,12 +1,26 @@
 # Barrel Hub — operational current state
 
-## Development/Test v19 one-shot migration — local only
+## Development/Test v19 — deployed, partial acceptance, 2026-10-19
 
-The Product Owner accepts loss of Development/Test test data and does not require full v18/Vault recovery for this release. Client Production remains fully protected; Commercial must remain unchanged. [The current gated runbook](DEVTEST-V19-RELEASE.md) supersedes older Dev/Test-only full-recovery prerequisites below, not their historical evidence or Client requirements. The dedicated migration CLI is a local-only addition based on `d7b0b701e515346593ee685e11e4fc478e66c50c`; no hosted migration, deployment or schema-state change is claimed. Cross-instance bindings and effective provider writer/ingress controls still block hosted release. Existing base images must be rebuilt from the reviewed commit to include the CLI.
+**DEPLOYED, PARTIAL ACCEPTANCE; not fully accepted.** Approved API/Web source `b3ab71efb5686f4f9d5e37afb1653b5442b181d9` is deployed from `codex/devtest-v19-release` to Railway `talented-wisdom` (provider environment `production`, logical Development/Test). LEGACY v19 migration and read-only integrity/security verification passed. API runs normal with schema policy verify, and direct/proxied PostgreSQL readiness passed. Temporary migration Pre-Deploy command/timeout were removed; old v18 API was removed. [The release/handoff record](DEVTEST-V19-RELEASE.md#deployed-state-and-development-handoff--2026-10-19) records deployment IDs, evidence and limits.
 
-As-built reference updated on 2026-10-17 for the Development/Test BLOCK authorization security release on v18. Deployment and safe smoke checks passed. The Product Owner manually verified authenticated login and the Task list, and confirmed the BLOCK UI action is visible. Full manual functional acceptance is DEFERRED until the complete MVP is implemented. Earlier accepted Slice C and stabilization evidence remains historical. Actual repository and verified infrastructure state override stale documentation. This is an operational map, not a product roadmap or a claim that every business flow has passed manual acceptance.
+API/Web autodeploy remain disabled. Both public services retain temporary Edge Rules: priority 10 allows operator IPv4 `95.76.72.144`; priority 20 blocks all other public traffic on every path. General access remains closed. Push delivery and attachment processing/cleanup remain disabled through process-scoped `WEB_PUSH_DELIVERY_ENABLED=false ATTACHMENTS_ENABLED=false`; attachment API functionality is unavailable while that flag is false. No worker enablement or reopening is authorized by this handoff.
+
+Existing-session recovery, Web/Task smoke, durable reassignment and canonical refresh passed the recorded checks. Product Owner additionally confirms reassignment/PWA recovery verified and manual takeover of synthetic `BT-2026-0037` by Manager Barrels Pub. Codex's last UNKNOWN recovery test stopped at login after observing UNKNOWN; do not relabel it as independently completed. Hosted BLOCK/fulfillment/revoked-access acceptance remains **INCOMPLETE**, not PASS. Product Owner paused further manual testing and resumed functional development. No exhaustive mobile/PWA, authentication or worker acceptance is claimed.
+
+Product Owner accepts loss of Development/Test test data, waiving full v18/Vault recovery for this release only; this does not certify a backup or authorize reset/deletion. Cross-instance isolation was supplied as Product Owner verification. Client Production and Commercial remain unchanged and outside this release. Older local-candidate/recovery gates and v18 snapshots below are dated history, superseded for current Dev/Test deployment by this section. Preserve their evidence and all Client recovery requirements.
+
+### Report & Track MVP development boundary
+
+Implemented: existing lifecycle/BLOCK/fulfillment rules and transactional BLOCK authorization; v19 assignment cycles, deadline revisions/request invalidation, internal justification-request persistence, durable UUID reassignment/COMPLETED–ABORTED reconciliation, versioned route safety, IndexedDB cross-tab/PWA recovery and maintenance/verify-only release controls. Existing generic Inbox/outbox/Push/reporting are infrastructure, not the new justification/notification/workload workflows.
+
+Remaining: unacknowledged/overdue justification create/respond UX/API and orchestration, persistent notification context with Inbox/Push integration, controlled historical batches, manager decisions with one alternative-manager escalation stage, and workload visibility bounded by current authorized Task reads. No automatic BLOCK, permission widening, lifecycle redesign or disciplinary scoring. The internal legacy observation primitive has no executable historical job.
+
+Next recommended slice: explicit, synthetic/manual unacknowledged-assignment justification create/read/respond, using v19 cycles and atomic invalidation, with reviewed contracts/response-audit persistence and focused authorization/idempotency tests. Do not activate historical jobs/Push or silently include the separate ACKNOWLEDGE/START atomicity issue. New functional work requires its own scope authorization.
 
 ## Checkpoint identity
+
+The dated candidate subsections below retain their original local test/permission boundaries. Their statements such as “no hosted migration” or “release BLOCKED” describe those checkpoints, not the deployed v19 state above.
 
 ### Slice 2B.2B Web/PWA safety — local candidate, 2026-10-18
 
@@ -110,18 +124,18 @@ Recovery remains a future hosted gate: historical pre-v18 database-only backup i
 | Item | State |
 |---|---|
 | Normal Windows repository | `C:\Dev\barrels-hub` |
-| Development branch | `feature/task-deadline` |
+| Current local development branch / hosted source branch | `codex/slice-2b2b-web-pwa-release-safety` / `codex/devtest-v19-release`; shared `feature/task-deadline` was not merged by this release |
 | Stable checkpoint at the **beginning** of Slice 3 | `b8f26d564b61ac2a1d0dae150ec8afc49cb0a1c4` |
 | Historical Slice 3 branch | `codex/mvp-stabilization-backup-docs` |
 | Slice 3 historical checkpoint | `8c7bd327ca9e4148142325e1cc46c2c7af8cb7a8` — completed, reviewed, committed and promoted |
 | Slice 4 historical checkpoint | `08493c4518f819e7cc790a67f67b0aa2f6530c52` — completed, reviewed, committed and promoted |
 | Final technical gate candidate / historical gated SHA | `36119baf2c0777bcdad96d84a027e4ce3046f30c` — complete local gate executed on this exact candidate |
-| Current phase | Slice 1 BLOCK authorization security fix deployed; Product Owner login/Task-list checks PASS and BLOCK action visible. Full manual functional acceptance DEFERRED until complete MVP implementation. Earlier v18 + Slice B and Slice C acceptance preserved |
-| Application schema | Development/Test v18; accepted max ledger version 18, one v17 row and one v18 row |
-| Verified Development/Test source release | `c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4`, pushed from `00c8b383a155cec53b12f74572d5964dad96ef5a` as one fast-forward commit |
-| Verified deployed Web / API | Web `00a2621e17685834ab10763fd79abf13d43159b6` unchanged; API `c967a34ccf9f3d6b51b0c36ab9bd5bf98cf9c2e4`; startup reports v18, no new migration |
+| Current phase | v19 deployed, partial acceptance; manual testing paused; functional development handoff, no general reopening |
+| Application schema | Development/Test LEGACY v19; original 1–18 history/provenance preserved, one v19 entry |
+| Verified Development/Test source release | `b3ab71efb5686f4f9d5e37afb1653b5442b181d9` |
+| Verified deployed Web / API | Both approved source SHA; Web deployment `8dc96ddc-7978-452b-83cb-65afa9f646b3`, normal API `e62f8849-6b0f-4db2-a489-18ecc6a78edd`; verify-only schema startup |
 
-The SHAs above are historical checkpoints, not evergreen “latest SHA” claims. Authoritative current repository state comes from Git: `git rev-parse HEAD`, `git rev-parse origin/feature/task-deadline`, `git status --short`, and `git rev-list --left-right --count HEAD...origin/feature/task-deadline`. Verify deployment source SHAs separately. Record each resulting promotion SHA in its release record; this document does not predict its own future commit SHA.
+Dated checkpoint SHAs above are historical; the explicitly labeled current release fields record the 2026-10-19 handoff, not an evergreen “latest SHA” claim. Authoritative current repository state comes from Git: `git rev-parse HEAD`, `git status --short` and the relevant local/tracking release/development refs. `origin/feature/task-deadline` is not automatically the hosted release source. Verify deployment source SHAs separately. Record each resulting promotion SHA in its release record; this document does not predict its own future commit SHA.
 
 ## What is implemented
 
