@@ -2,7 +2,7 @@
 
 ## Local v20 candidate boundary
 
-Slice 5 is local only. Current API verification requires v20 and refuses v19 without explicit migration policy. `migrate-devtest-v19` remains v19-only, not a v20 command. Future deployment needs separate authorization for a v20 invocation, writer exclusion, compatible API/Web artifacts and recovery. Additive does not make old binaries a safe rollback: v19 verification rejects v20. After schema commit use v20-compatible maintenance or an authorized forward fix; do not downgrade/drop history. Disposable-data acceptance does not authorize a reset. Client Production and Commercial remain outside this slice.
+Slice 5 is local only. Current API verification requires v20 and refuses v19 without explicit migration policy. `migrate-devtest-v19` remains v19-only. Local combined release preparation provides `migrate-devtest-v20` with explicit v20 authorization, exact LEGACY v19 source, pinned target/CA, transactional verification, replay rejection and COMMIT UNKNOWN protection. The single [Development/Test runbook](DEVTEST-V19-RELEASE.md) records its tested Pre-Deploy generator and recovery sequence. Hosted invocation, writer exclusion, compatible artifacts and release still need separate authorization and current evidence. Additive does not make old binaries a safe rollback: v19 verification rejects v20. After schema commit use v20-compatible maintenance or an authorized forward fix; do not downgrade/drop history. Disposable-data acceptance does not authorize a reset. Client Production and Commercial remain outside this slice.
 
 ## Current Development/Test disposable-data exception
 

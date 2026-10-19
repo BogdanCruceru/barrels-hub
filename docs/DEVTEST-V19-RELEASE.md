@@ -1,5 +1,65 @@
 # Development/Test v19: disposable-data release
 
+## Combined Slice 3–5 / v20 release preparation — LOCAL ONLY, 2026-10-19
+
+This is the single current Development/Test runbook; the v18-to-v19 record below is historical and must not be replayed. Local source includes Slice 3 `9c96d1d6e55b6589db3e4b1bcf22e125a374e1da`, Slice 4 `c6e214ca8d807ceb260902da77ae2da9542da3c2` and Slice 5 `71c9953841e883ade9488a77aa9a96c5b6fc804a` in direct ancestry. The release-preparation commit adds the v20 one-shot invocation; record its exact SHA from Git after review. Hosted state remains b3ab71ef / LEGACY v19, deployed with partial acceptance. No provider inspection or hosted mutation is performed by this local preparation.
+
+Scope: manual justification request/response, persistent targeted Inbox, ANALYZED and clarification history. No automatic threshold, acceptance/rejection, sanctions, Push, historical jobs or escalation. The only schema change is the already reviewed additive v20 journal. Existing Task/BLOCK/fulfillment/reassignment behavior and authorization remain intact. Original responses/history are retained; manager review requires existing Task write authority. Replies target the manager who requested that clarification. Retries reauthorize the current actor/cycle and cannot overwrite history.
+
+### Fixed target and local preparation
+
+Only Railway `talented-wisdom`, project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`, environment `d1e67287-4880-47c7-aae5-f98f48141298`, API `c1bb2912-88df-49d1-9d47-d8de2338050c`, Web `424378c4-f2a9-48b1-a95c-620871339aa8`; Supabase `ogjorcenpvkrknjvarve`, database `postgres`, PostgreSQL 17. The exact configured direct or approved session-pooler endpoint/project-qualified user is checked internally without logging it. These are pinned configuration checks; fresh runtime identity, ledger and writer evidence are execution gates, not inferred from local tests. Previously supplied instance-isolation evidence is retained; Client Production and Commercial are out of scope.
+
+From a clean reviewed source, build/typecheck with installed local tools (no hosted access):
+
+```powershell
+Push-Location packages/contracts
+node node_modules/typescript/bin/tsc -p tsconfig.json
+if ($LASTEXITCODE -ne 0) { throw 'Contracts build failed' }
+Pop-Location
+Push-Location apps/api
+node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
+if ($LASTEXITCODE -ne 0) { throw 'API typecheck failed' }
+node node_modules/@nestjs/cli/bin/nest.js build
+if ($LASTEXITCODE -ne 0) { throw 'API build failed' }
+Pop-Location
+node apps/api/dist/database/migrate-devtest-v20.js --help
+node apps/api/dist/database/migrate-devtest-v20.js --prepare-predeploy --ca-file 'C:\Backups\BarrelHub\Development-Test\Certificates\prod-ca-2021.crt'
+if ($LASTEXITCODE -ne 0) { throw 'Pre-Deploy preparation failed' }
+```
+
+The final command only validates the public CA and prints a configuration JSON; it never connects to a database or migrates. It contains a single `node -e` command with the public CA embedded, no credentials, and a 300-second Pre-Deploy timeout. Preserve/review that exact JSON and its SHA-256 with the new source/build manifest in a unique external release directory at the separately authorized artifact gate. Existing v19 archives do not contain the v20 CLI and must not be relabelled as this release. GitHub → Railway builds the exact newly approved commit using existing Dockerfiles, unchanged Web build settings and Caddy private proxy; no registry/new service is needed. Confirm the built API contains `/app/apps/api/dist/database/migrate-devtest-v20.js` before any migration deployment. No new container image is built or published by this task.
+
+The generator reuses the reviewed v19 Node-wrapper semantics: approved CA file hash `700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7`, valid X.509 CA, exclusive 0600 `/tmp/barrels-devtest-ca.crt`, exactly one absolute CLI child and propagated exit/signal. Only an exact PASS/schema20/no-HTTP/no-workers receipt permits success. Do not append `&&`, shell environment assignments or migration commands to the generated command. The child is equivalent to:
+
+```text
+API_RELEASE_MODE=maintenance API_SCHEMA_POLICY=apply node /app/apps/api/dist/database/migrate-devtest-v20.js --execute-devtest-v20 --writers-excluded --ca-file /tmp/barrels-devtest-ca.crt
+```
+
+This line describes child environment/argv, not a compound command to paste into Railway. The generator scopes maintenance/apply to the child. The main service stays maintenance/verify. CLI SSL remains CA/hostname verified, with no URL overrides. No HTTP listener, AppModule, initializer, seeds or delivery/attachment workers are started. The transaction checks LEGACY ledger 1–19 and its invariants, locks v20 migration execution, applies only v20, verifies complete LEGACY 1–20, then commits. A repeated/concurrent invocation is rejected once v20 is present. `--writers-excluded` acknowledges an external gate; it is not a database fence.
+
+### Minimal hosted sequence — SEPARATE AUTHORIZATION REQUIRED
+
+1. Pin the preparation commit and compatible API/Web build identities; confirm CA, safe test accounts and operator IP. Recheck current API/Web autodeploy DISABLED, no staged/queued/concurrent deployment and no automatic old-deployment rollback/restart path. Keep existing Edge Rules and all Push/attachment disablement. Do not change Client Production/Commercial refs or settings.
+2. Publish the compatible API code in **maintenance/verify**, preserving restricted Web/direct API ingress. Confirm maintenance on both public API and Web proxy. Drain/remove all prior normal API replicas and workers, resolve in-flight/UNKNOWN outcomes, and prevent reconnection. Immediately before migration, verify only approved Development/Test identity, LEGACY v19 invariants, zero old writers and zero relevant active/prepared transactions. Any unknown is STOP; maintenance health alone proves none of these guarantees.
+3. With explicit migration/deployment authorization, set only the generated temporary Pre-Deploy command/timeout. Trigger exactly one controlled deployment with the main process still maintenance/verify. Never use normal API startup with apply. Require one CLI invocation and receipt PASS/schema20; inspect ledger 1–20, journal/trigger/FKs/uniques, original provenance, RLS/ACL and absence of partial objects or old writers read-only. Remove Pre-Deploy and timeout immediately and verify effective removal before another deployment.
+4. Publish matching Web while API remains maintenance; verify Caddy/proxy/build identity. Then activate only this v20-compatible API with normal/verify, keeping Edge Rules, disabled autodeploy and disabled Push/attachment processing. Existing stale v19 Web may still use unchanged lifecycle/reassignment routes, but cannot supply the Slice 3–5 UX. Require operator refresh/update and correct API/Web versions for acceptance; do not clear UNKNOWN operation UUIDs or browser storage. Incompatible reassignment never falls back to a legacy route.
+5. Controlled synthetic acceptance: login/session, Task list/detail, manual request → original response → ANALYZED → multiple clarification/reply rounds, refresh/relogin/history, Inbox target/read/navigation, current-cycle/reassignment and revoked-access denial, UUID retry/no duplication; existing BLOCK/fulfillment, reassignment/PWA UNKNOWN and authorization. Check DB/schema readiness, errors and no external delivery. Record unexecuted cases as incomplete. Keep public restrictions until separate acceptance/reopening authorization.
+
+Expected maintenance window: 20–40 minutes after builds/control verification, a planning estimate only. No reset, data deletion, whole-v18/Vault recovery or new permanent infrastructure is required by this plan. Existing history is preserved.
+
+### Failure and recovery
+
+Before schema commit, a confirmed rolled-back failure leaves v19 intact: keep maintenance, remove temporary Pre-Deploy/timeout and diagnose; any new attempt needs an explicit decision. Only after proving v19 unchanged may the previously healthy v19 artifact be considered under separate recovery authorization. A timeout, disconnected COMMIT or `COMMIT_OUTCOME_UNKNOWN` is **never retried**: preserve maintenance and perform read-only ledger/structural verification, then decide recovery. Deployment SUCCESS without the exact receipt is unverified, not PASS.
+
+After v20 commit, the old v19 binary is not a rollback option. Keep a compatible v20 maintenance artifact and matching Web; use an approved forward fix. No schema downgrade, ledger edit, journal deletion, automatic reset or data replay. Data being disposable does not authorize reconstruction. Client Production/Commercial are unchanged. Hosted release remains pending explicit authorization and the fresh execution gates above; local PASS is not hosted acceptance.
+
+### Combined release-preparation evidence
+
+68 distinct tests PASS, zero skipped: new v20 CLI/wrapper/integration (39), unchanged v19 CLI regression (25), and v20 schema migration (4). The new populated-v19 test verifies complete row parity for Requests/Tasks/cycles/justification requests/audit/Inbox/outbox/Push records, followed by clarification/reply, deduplicated retry and revoked-access denial. Concurrent invocations produce one migration; interruption/connection loss rolls back, lost COMMIT acknowledgement stays UNKNOWN, verify-only startup succeeds at v20. VM tests exercise the exact generated Node expression with synthetic child outcomes; these are not Railway certification. Built CLI help/denial tests reject AppModule/HTTP/worker loading and fail with nonzero exit. Actual public-CA preparation succeeds without connection or migration; generated command UTF-8 SHA-256: `2fa105c92c12b7702cbb42141ee863d5875553bd10e648047999d15dc22a0d90` (hash of the command string only, not JSON/newline).
+
+API typecheck/build PASS. Existing Slice 5 API authorization/history and Web evidence (385 focused API / 223 mounted Web PASS) is retained for unchanged application source; no business code, Web, contract, dependency or schema-definition changes occurred in this preparation. Do not add those counts to claim a newly executed full suite. Disposable PostgreSQL 17.11 uses tmpfs, loopback-only publishing and the harness marker; no hosted connection, production secrets or Storage access. The task-owned container and generated databases are cleaned after validation. DOCUMENTATION UPDATE REQUIRED: completed in this runbook and affected permanent orientation/current-state/recovery pointers.
+
 Status: **DEPLOYED, PARTIAL ACCEPTANCE — DEVELOPMENT/TEST ONLY**, 2026-10-19. Not fully accepted. Additional manual acceptance is paused by Product Owner decision; functional development may resume. This does not authorize general access, worker enablement or promotion to another instance.
 
 ## Deployed state and development handoff — 2026-10-19
