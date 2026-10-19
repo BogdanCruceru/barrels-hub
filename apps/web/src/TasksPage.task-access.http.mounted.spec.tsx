@@ -57,6 +57,7 @@ beforeEach(() => {
     if (path === listPath) return listPending ?? (listFailure ? json({ message: "Task access unavailable" }, 403) : json(visible ? [task] : []));
     if (path === approvalsPath) return approvalDenied ? json({ error: "linked_approval_forbidden" }, 403) : json([approval]);
     if (path === historyPath) return json([{ action: "RESOLUTION_CORRECTION", actorName: "Synthetic manager", instructionText: correctionInstruction, createdAt: task.updatedAt }]);
+    if (path === `/requests/tasks/${task.id}/unacknowledged-justifications`) return json({ assignmentCycleId: null, canCreate: false, requests: [] });
     if (path === `/requests/tasks/${task.id}/admin-close` && init?.method === "POST") return json({ error: "task_write_forbidden" }, 403);
     if (path === `/requests/tasks/${task.id}/resume-plan`) return json({ canDecide: false, state: "NONE" });
     if (path.startsWith("/attachments/") || path.endsWith("/blockage-history")) return json([]);

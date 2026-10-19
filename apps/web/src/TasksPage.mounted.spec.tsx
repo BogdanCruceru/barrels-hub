@@ -44,6 +44,7 @@ const apiMocks = vi.hoisted(() => ({
   listTaskAttachments: vi.fn(),
   listTaskBlockageHistory: vi.fn(),
   listTaskOperationalHistory: vi.fn(),
+  listTaskJustifications: vi.fn(),
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
   reassignTask: vi.fn(),
@@ -78,6 +79,7 @@ vi.mock("./api", async (importOriginal) => ({
   listTaskAttachments: apiMocks.listTaskAttachments,
   listTaskBlockageHistory: apiMocks.listTaskBlockageHistory,
   listTaskOperationalHistory: apiMocks.listTaskOperationalHistory,
+  listTaskJustifications: apiMocks.listTaskJustifications,
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
   reassignTask: apiMocks.reassignTask,
@@ -336,6 +338,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.listTasks.mockResolvedValue([task]);
     apiMocks.listTaskBlockageHistory.mockResolvedValue([]);
     apiMocks.listTaskOperationalHistory.mockResolvedValue([]);
+    apiMocks.listTaskJustifications.mockResolvedValue({ assignmentCycleId: null, canCreate: false, requests: [] });
     apiMocks.listTaskSourceReportAttachments.mockResolvedValue([]);
     apiMocks.reassignTask.mockResolvedValue(task);
     apiMocks.scheduleTaskBlockageReview.mockResolvedValue(task);

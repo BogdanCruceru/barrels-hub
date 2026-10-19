@@ -12,12 +12,15 @@ import { WorkRequestsController } from "./work-requests.controller";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
+import { TaskJustificationsController } from "./task-justifications.controller";
+import { TaskJustificationsService } from "./task-justifications.service";
 
 @Module({
-  controllers: [AdminTaskResponsibleDivisionController, LinkedApprovalsController, WorkRequestsController],
+  controllers: [AdminTaskResponsibleDivisionController, LinkedApprovalsController, WorkRequestsController, TaskJustificationsController],
   exports: [TaskOperationalEventsRepository, WorkRequestsRepository],
   imports: [AuthModule, OrganizationModule],
   providers: [
+    TaskJustificationsService,
     LinkedApprovalsService,
     AdminTaskResponsibleDivisionRepository,
     AdminTaskResponsibleDivisionService,

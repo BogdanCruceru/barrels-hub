@@ -13,6 +13,18 @@ As-built at the [recorded base](PROJECT-CURRENT-STATE.md). All grants remain sub
 
 ## Operational matrix
 
+### Report & Track Slice 3 — manual justification, local candidate
+
+The authenticated routes under `/requests/tasks/:taskId/unacknowledged-justifications` provide GET context/history, POST manual creation with the expected `assignmentCycleId` (nullable for an unobserved legacy assignment), and POST `/:requestId/response` with a trimmed 1–2000-character reason. No automatic threshold, notification, historical job, escalation or manager decision is introduced. Memory mode fails closed; persistent v19 storage is required.
+
+Creation reuses existing Task-write authority: current active Executive with current Location access, or current active Division Manager with exact active Task Location/Division Management Scope and active catalogs/mapping. Location Manager read authority, reporter status and Membership do not grant creation. Only the current ASSIGNED cycle without `acknowledgedAt` is eligible. A legacy cycle is observed only for that explicitly requested Task using the existing v19 trigger; reads never backfill. An expected-cycle mismatch is rejected.
+
+Reading requires current active identity and canonical Location access plus current Task assignee identity or existing managerial Task-read authority. Reporter-only readers cannot read reasons. Managers may read history; an assignee sees only requests addressed to that identity. Response requires the original recipient to remain the current canonical assignee on the same current cycle and the request not to be INVALIDATED. An existing request can be answered after acknowledgement without changing Task lifecycle; acknowledgement is not a way to erase a requested explanation. Reassignment invalidation remains authoritative; deadlines retain existing v19 kind-specific behavior.
+
+Transactions lock Task, sorted canonical users, management scopes/catalogs and the request, serializing with reassignment and access/scope revocation. Audit metadata stores the reason under resource type `TASK_JUSTIFICATION`; `response_reference` binds the completion to that audit row, recipient and cycle. Completion and audit are atomic. Identical response retries return the existing result after current authorization; changed reasons conflict. There is no edit/delete endpoint, outbox or Push side effect. Reasons are returned only through the authorized justification endpoint, not the generic Task operational history. Web drafts stay in component memory, clear on changed cycle/account or confirmed access denial, and are never persisted to browser storage.
+
+This is local implementation pending review, not hosted acceptance or deployment authorization. Existing BLOCK, fulfillment, reassignment and RLS/ACL grants are unchanged.
+
 ### Slice 2A local candidate: reassignment replay and internal persistence
 
 The later local Slice 2B.2B Web candidate stores only operation/Task/assignee UUIDs, deadline, state and technical context/timestamps in origin-local IndexedDB, partitioned by normalized API endpoint and actor UUID. Browser records are not authority: recovery calls the existing endpoint with current credentials and immutable payload, and terminal hints must be reauthorized. Task descriptions/names/credentials are not stored or inferred from recovery records; displayed Task information comes from authorized backend Task reads. Other accounts receive no operation details through the UI. Storage fences can block another account's new intent for the same Task without exposing its owner or payload. Readiness protocol identifiers are public compatibility metadata, never authorization. Existing revoked-access, BLOCK, fulfillment and reassignment authority remain unchanged.

@@ -1,4 +1,5 @@
 import { brand } from "./brand";
+import type { TaskJustificationContextDto } from "@barrels/contracts";
 import type {
   RequestReportExportQuery,
   RequestReportQuery,
@@ -1093,4 +1094,20 @@ export function removePushSubscription(
     "/push/subscriptions",
     authorized(token, { body: JSON.stringify(input), method: "DELETE" }),
   );
+}
+
+export function listTaskJustifications(token: string, taskId: string) {
+  return request<TaskJustificationContextDto>(`/requests/tasks/${taskId}/unacknowledged-justifications`, authorized(token));
+}
+
+export function createTaskJustification(token: string, taskId: string, assignmentCycleId: string | null) {
+  return request<TaskJustificationContextDto>(`/requests/tasks/${taskId}/unacknowledged-justifications`, authorized(token, {
+    method: "POST", body: JSON.stringify({ assignmentCycleId }),
+  }));
+}
+
+export function respondTaskJustification(token: string, taskId: string, requestId: string, reason: string) {
+  return request<TaskJustificationContextDto>(`/requests/tasks/${taskId}/unacknowledged-justifications/${requestId}/response`, authorized(token, {
+    method: "POST", body: JSON.stringify({ reason }),
+  }));
 }

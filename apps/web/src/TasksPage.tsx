@@ -49,6 +49,7 @@ import {
 } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
+import { TaskJustificationPanel } from "./TaskJustificationPanel";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 import { TaskFilters } from "./TaskFilters";
 import { TaskDeadlinePicker, toTaskDeadlineIso as toDueAtIso, toDateTimeIso } from "./TaskDeadlinePicker";
@@ -2008,6 +2009,7 @@ export function TasksPage(): React.JSX.Element {
                 />
               ) : null}
               {isOpen && auth.token ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
+              {isOpen && auth.token ? <TaskJustificationPanel key={`justification:${task.id}:${auth.token}`} taskId={task.id} token={auth.token} /> : null}
               {isOpen && task.status === "RESOLVED" && task.managerDecision !== "CLOSED" && auth.token && auth.principal && canReviewTaskResolution(auth.principal, task.locationId) ? (
                 <ResolvedTaskReview
                   key={`resolved-review:${task.id}:${auth.token}`}

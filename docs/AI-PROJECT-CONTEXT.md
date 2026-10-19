@@ -17,6 +17,8 @@ Development/Test test data are disposable; full v18/Vault recovery was waived fo
 
 This is the master orientation for humans, Codex and ChatGPT. Permanent engineering rules live in [AGENTS.md](../AGENTS.md). Approved future architecture below is a product decision, not a claim that its implementation or infrastructure already exists.
 
+**Local development, 2026-10-19:** Report & Track Slice 3 on `codex/slice-3-manual-justification` adds explicitly manual unacknowledged-assignment request/create/respond/read on existing v19 persistence, with canonical transactional authorization and audit-linked immutable responses. No schema change, automatic deadline threshold, notification/job or managerial decision workflow. The locally reviewed candidate is committed under Product Owner authorization; integration and hosted acceptance remain pending. It does not change the hosted b3ab71ef source, partial acceptance or worker/access restrictions above. See [current local scope](PROJECT-CURRENT-STATE.md#report--track-slice-3--local-manual-justification-candidate-2026-10-19) and [permissions](PERMISSIONS.md#report--track-slice-3--manual-justification-local-candidate).
+
 ## Product and workflow
 
 Barrel Hub is an existing operational workflow application for organizations with physical locations and operational teams. Extend the working application; do not rebuild it from scratch. The Product Owner is not a programmer: explain outcomes, risks and decisions in plain language.
