@@ -6,13 +6,17 @@ import { NestFactory } from "@nestjs/core";
 import { Pool, type QueryResultRow } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
-import { AuditService } from "../audit/audit.service";
+import { AuditService, OutboxService } from "../audit/audit.service";
+import { IdentityService } from "../auth/identity.service";
+import { OrganizationService } from "../organization/organization.service";
+import { WorkRequestsService } from "./work-requests.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { TaskJustificationsService } from "./task-justifications.service";
-import { TaskJustificationsController } from "./task-justifications.controller";
+import { TaskJustificationRequestsRepository } from "./task-justification-requests.repository";
+import { TaskJustificationsController, TaskJustificationNotificationsController } from "./task-justifications.controller";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { AuthService } from "../auth/auth.service";
 
@@ -96,7 +100,8 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
     expect((await service.list(f.task.id, f.lm)).requests[0]!.reason).toBe("Synthetic reason");
     expect((await service.list(f.task.id, f.dm)).requests[0]!.reason).toBe("Synthetic reason");
     expect((await db.query("SELECT count(*)::int n FROM audit_events WHERE resource_id=$1", [id])).rows[0]!.n).toBe(1);
-    for (const table of ["outbox_events", "manager_notifications", "push_deliveries"]) expect((await db.query(`SELECT count(*)::int n FROM ${table}`)).rows[0]!.n).toBe(0);
+    for (const table of ["outbox_events", "push_deliveries"]) expect((await db.query(`SELECT count(*)::int n FROM ${table}`)).rows[0]!.n).toBe(0);
+    expect((await db.query("SELECT count(*)::int n FROM manager_notifications WHERE task_id=$1", [f.task.id])).rows[0]!.n).toBe(2);
     expect((await repo.findTaskById(f.task.id))!.status).toBe("ASSIGNED");
   });
 
@@ -275,8 +280,9 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
     const f = await fixture();
     class HttpFixture {}
     Reflect.defineMetadata("design:paramtypes", [TaskJustificationsService], TaskJustificationsController);
+    Reflect.defineMetadata("design:paramtypes", [TaskJustificationsService], TaskJustificationNotificationsController);
     Reflect.defineMetadata("design:paramtypes", [AuthService], JwtAuthGuard);
-    Module({ controllers: [TaskJustificationsController], providers: [JwtAuthGuard,
+    Module({ controllers: [TaskJustificationsController, TaskJustificationNotificationsController], providers: [JwtAuthGuard,
       { provide: TaskJustificationsService, useValue: service },
       { provide: AuthService, useValue: { verify: async (token: string) => token === "manager" ? f.manager : token === "actor" ? f.actor : null } },
     ] })(HttpFixture);
@@ -296,8 +302,141 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
       expect((await post(`${base}/${id}/response`, "actor", { reason: "HTTP synthetic" })).status).toBe(201);
       expect((await post(`${base}/${id}/response`, "actor", { reason: "HTTP synthetic" })).status).toBe(201);
       expect((await post(`${base}/${id}/response`, "actor", { reason: "Different" })).status).toBe(409);
+      const inbox = base.replace(`/requests/tasks/${f.task.id}/unacknowledged-justifications`, "/requests/justification-notifications");
+      expect((await fetch(inbox)).status).toBe(401);
+      const responseInbox = await fetch(inbox, { headers: { authorization: "Bearer manager" } });
+      expect(responseInbox.headers.get("cache-control")).toBe("no-store");
+      const notices = await responseInbox.json();
+      expect(notices).toHaveLength(1);
+      expect(notices[0].reason).toBe("HTTP synthetic");
+      expect((await post(`${inbox}/${notices[0].id}/read`, "actor", {})).status).toBe(404);
+      expect((await post(`${inbox}/${notices[0].id}/read`, "manager", {})).status).toBe(201);
       await db.query("UPDATE users SET location_ids='[]' WHERE id=$1", [f.actor.userId]);
       expect((await post(`${base}/${id}/response`, "actor", { reason: "HTTP synthetic" })).status).toBe(404);
     } finally { await app.close(); }
+  });
+
+  it("persists targeted request and response notifications, read state, and first requester across retries", async () => {
+    const f = await fixture(), id = (await f.create()).requests[0]!.id;
+    await service.create(f.task.id, { assignmentCycleId: f.cycle }, f.dm);
+    expect(await service.inbox(f.other)).toEqual([]);
+    expect(await service.inbox(f.manager)).toEqual([]);
+    const requested = await service.inbox(f.actor);
+    expect(requested).toHaveLength(1);
+    expect(requested[0]).toMatchObject({ id, taskId: f.task.id, assignmentCycleId: f.cycle, read: false, type: "JUSTIFICATION_REQUESTED", reason: null });
+    await service.markNotificationRead(id, f.actor);
+    const refreshed = new TaskJustificationsService(db, repo, scopes, new AuditService(db));
+    expect((await refreshed.inbox(f.actor))[0]!.read).toBe(true);
+    await Promise.all([service.respond(f.task.id, id, { reason: "Inbox answer" }, f.actor), service.respond(f.task.id, id, { reason: "Inbox answer" }, f.actor)]);
+    const answered = await refreshed.inbox(f.manager);
+    expect(answered).toHaveLength(1);
+    expect(answered[0]).toMatchObject({ reason: "Inbox answer", type: "JUSTIFICATION_RESPONDED", read: false });
+    expect(await service.inbox(f.dm)).toEqual([]);
+    expect(await service.inbox(f.lm)).toEqual([]);
+    await service.markNotificationRead(answered[0]!.id, f.manager);
+    expect((await refreshed.inbox(f.manager))[0]!.read).toBe(true);
+    expect((await db.query("SELECT count(*)::int n FROM manager_notifications WHERE task_id=$1", [f.task.id])).rows[0]!.n).toBe(2);
+  });
+
+  it.each(["inactive", "revoked", "reassigned"])("hides obsolete/unavailable assignee notifications on %s and rejects read mutation", async mode => {
+    const f = await fixture(), id = (await f.create()).requests[0]!.id;
+    if (mode === "inactive") await db.query("UPDATE users SET active=false WHERE id=$1", [f.actor.userId]);
+    if (mode === "revoked") await db.query("UPDATE users SET location_ids='[]' WHERE id=$1", [f.actor.userId]);
+    if (mode === "reassigned") await db.query("UPDATE tasks SET assignee_id=$2 WHERE id=$1", [f.task.id, f.other.userId]);
+    expect(await service.inbox(f.actor)).toEqual([]);
+    expect(await service.inbox(f.other)).toEqual([]);
+    await expect(service.markNotificationRead(id, f.actor)).rejects.toThrow();
+    expect((await db.query("SELECT payload->'readAtByUserId' AS reads FROM manager_notifications WHERE id=$1", [id])).rows[0]!.reads).toEqual({});
+  });
+
+  it.each(["scope", "role", "location", "inactive"])("reauthorizes the requesting manager on %s revocation, including before read marking", async mode => {
+    const f = await fixture();
+    const id = (await service.create(f.task.id, { assignmentCycleId: f.cycle }, f.dm)).requests[0]!.id;
+    await service.respond(f.task.id, id, { reason: "Private answer" }, f.actor);
+    const notice = (await service.inbox(f.dm))[0]!;
+    if (mode === "scope") await db.query("UPDATE user_management_scopes SET active=false WHERE id=$1", [f.scopeId]);
+    if (mode === "role") await db.query("UPDATE users SET roles='[\"STAFF\"]' WHERE id=$1", [f.dm.userId]);
+    if (mode === "location") await db.query("UPDATE users SET location_ids='[]' WHERE id=$1", [f.dm.userId]);
+    if (mode === "inactive") await db.query("UPDATE users SET active=false WHERE id=$1", [f.dm.userId]);
+    expect(await service.inbox(f.dm)).toEqual([]);
+    await expect(service.markNotificationRead(notice.id, f.dm)).rejects.toThrow();
+  });
+
+  it("does not invent a requester or retrospectively notify a pre-Slice4 request", async () => {
+    const f = await fixture();
+    const legacy = await db.transaction(tx => new TaskJustificationRequestsRepository().ensurePending(tx, {
+      taskId: f.task.id, recipientId: f.actor.userId, kind: "UNACKNOWLEDGED_ASSIGNMENT",
+    }));
+    await f.create();
+    await service.respond(f.task.id, legacy!.id, { reason: "Legacy answer" }, f.actor);
+    expect((await db.query("SELECT count(*)::int n FROM manager_notifications WHERE task_id=$1", [f.task.id])).rows[0]!.n).toBe(0);
+  });
+
+  it("does not leak personal justification notifications through legacy manager list/read paths", async () => {
+    const f = await fixture(), requestId = (await f.create()).requests[0]!.id;
+    await service.respond(f.task.id, requestId, { reason: "Private reason" }, f.actor);
+    const legacy = new WorkRequestsService(new AuditService(db), new AuthorizationService(), new OrganizationService(),
+      new OutboxService(db), repo, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db));
+    const id = randomUUID();
+    await repo.saveManagerNotification({ id, taskId: f.task.id, taskCode: f.task.code, requestId: f.task.sourceRequestId,
+      requestCode: f.task.sourceRequestCode, assigneeName: f.actor.displayName, locationId: f.task.locationId,
+      title: f.task.title, message: "Legacy notification", createdAt: new Date().toISOString(), type: "TASK_BLOCKED", readAtByUserId: {} });
+    const rows = (await legacy.listManagerNotifications(f.manager)).filter(row => row.taskId === f.task.id);
+    expect(rows.map(row => row.id)).toEqual([id]);
+    const reply = (await service.inbox(f.manager))[0]!;
+    await expect(legacy.markManagerNotificationRead(requestId, f.manager)).rejects.toThrow();
+    await expect(legacy.markManagerNotificationRead(reply.id, f.manager)).rejects.toThrow();
+  });
+
+  it("keeps an authorized manager's historical response context after reassignment, hiding the old executor notice", async () => {
+    const f = await fixture(), id = (await f.create()).requests[0]!.id;
+    await service.respond(f.task.id, id, { reason: "Original assignment" }, f.actor);
+    await db.query("UPDATE tasks SET assignee_id=$2 WHERE id=$1", [f.task.id, f.other.userId]);
+    expect(await service.inbox(f.actor)).toEqual([]);
+    expect(await service.inbox(f.other)).toEqual([]);
+    expect((await service.inbox(f.manager))[0]).toMatchObject({ reason: "Original assignment", assignmentCycleId: f.cycle, currentAssignment: false });
+  });
+
+  it("ignores mismatched recipient/cycle metadata instead of trusting notification payload", async () => {
+    const f = await fixture(), id = (await f.create()).requests[0]!.id;
+    const duplicate = randomUUID();
+    await db.query(`INSERT INTO manager_notifications(id,task_id,location_id,notification_type,payload,created_at)
+      SELECT $2,task_id,location_id,notification_type,payload,created_at FROM manager_notifications WHERE id=$1`, [id, duplicate]);
+    expect(await service.inbox(f.actor)).toHaveLength(1);
+    await expect(service.markNotificationRead(duplicate, f.actor)).rejects.toThrow();
+    await db.query("UPDATE manager_notifications SET payload=jsonb_set(payload,'{recipientUserId}',to_jsonb($2::text)) WHERE id=$1", [id, f.other.userId]);
+    expect(await service.inbox(f.other)).toEqual([]);
+    await expect(service.markNotificationRead(id, f.other)).rejects.toThrow();
+    await db.query("UPDATE manager_notifications SET payload=jsonb_set(jsonb_set(payload,'{recipientUserId}',to_jsonb($2::text)),'{assignmentCycleId}',to_jsonb($3::text)) WHERE id=$1", [id, f.actor.userId, randomUUID()]);
+    expect(await service.inbox(f.actor)).toEqual([]);
+    await expect(service.markNotificationRead(id, f.actor)).rejects.toThrow();
+  });
+
+  it("waits behind access revocation and rejects read marking without receipt mutation", async () => {
+    const f = await fixture(), id = (await f.create()).requests[0]!.id, reached = barrier(); let pid = 0;
+    const hooked = intercepted(async (sql, tx, after) => {
+      if (!after && sql.includes("FROM users WHERE id=ANY")) { pid = (await tx.query<{ pid: number }>("SELECT pg_backend_pid() pid")).rows[0]!.pid; reached.release(); }
+    });
+    const holder = await pool.connect(); let operation: Promise<unknown> | undefined;
+    try {
+      await holder.query("BEGIN"); await holder.query("UPDATE users SET location_ids='[]' WHERE id=$1", [f.actor.userId]);
+      operation = hooked.markNotificationRead(id, f.actor).catch(error => error);
+      await reached.promise; await waiting(pid); await holder.query("COMMIT");
+      expect(await operation).toBeInstanceOf(Error);
+      expect((await db.query("SELECT payload->'readAtByUserId' reads FROM manager_notifications WHERE id=$1", [id])).rows[0]!.reads).toEqual({});
+    } finally { await holder.query("ROLLBACK"); holder.release(); await operation; }
+  });
+
+  it.each(["JUSTIFICATION_REQUESTED", "JUSTIFICATION_RESPONDED"])("rolls back the whole %s chain when notification insertion fails", async type => {
+    const f = await fixture();
+    const id = type === "JUSTIFICATION_RESPONDED" ? (await f.create()).requests[0]!.id : null;
+    const failing = intercepted(async (sql, _tx, after) => {
+      if (after && sql.includes("INSERT INTO manager_notifications")) throw new Error("Synthetic notification rollback");
+    });
+    await expect(id ? failing.respond(f.task.id, id, { reason: "Atomic" }, f.actor) : failing.create(f.task.id, { assignmentCycleId: f.cycle }, f.manager)).rejects.toThrow("Synthetic notification rollback");
+    expect((await db.query("SELECT count(*)::int n FROM manager_notifications WHERE task_id=$1", [f.task.id])).rows[0]!.n).toBe(id ? 1 : 0);
+    const view = await service.list(f.task.id, f.manager);
+    expect(id ? view.requests[0]!.state : view.requests.length).toBe(id ? "PENDING" : 0);
+    if (id) expect((await db.query("SELECT count(*)::int n FROM audit_events WHERE resource_id=$1", [id])).rows[0]!.n).toBe(0);
   });
 });

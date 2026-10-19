@@ -39,6 +39,7 @@ const apiMocks = vi.hoisted(() => ({
   listAssignmentEligibleAssignees: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
+  listJustificationNotifications: vi.fn(),
   listRequestAttachments: vi.fn(),
   listRequests: vi.fn(),
   listTasks: vi.fn(),
@@ -59,6 +60,7 @@ vi.mock("./api", async (importOriginal) => ({
   listRequestAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
+  listJustificationNotifications: apiMocks.listJustificationNotifications,
   listRequestAttachments: apiMocks.listRequestAttachments,
   listRequests: apiMocks.listRequests,
   listTasks: apiMocks.listTasks,
@@ -336,6 +338,7 @@ describe("RequestsPage mounted attachment integration", () => {
     apiMocks.listInbox.mockResolvedValue([request]);
     apiMocks.listRequests.mockResolvedValue([request]);
     apiMocks.listTasks.mockResolvedValue([]);
+    apiMocks.listJustificationNotifications.mockResolvedValue([]);
     apiMocks.markManagerNotificationRead.mockImplementation(
       async (_token: string, _notificationId: string) => ({
         ...operationalNotification,
@@ -1216,6 +1219,20 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).not.toContain("De preluat");
     expect(mounted.container.textContent).not.toContain("Necesită atenție");
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
+  });
+
+  it("shows persistent justification notifications in the real Inbox without a false empty message", async () => {
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listJustificationNotifications.mockResolvedValue([{
+      id: "justification-notice", taskId: assignedTask.id, taskCode: assignedTask.code, title: "Justification Task",
+      justificationRequestId: "request", assignmentCycleId: "cycle", type: "JUSTIFICATION_REQUESTED",
+      currentAssignment: true, state: "PENDING", createdAt: assignedTask.createdAt, read: false, reason: null,
+    }]);
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+      createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
+    mountedRoots.push(mounted); await flushReact();
+    expect(mounted.container.textContent).toContain("Justification Task");
+    expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
   });
 
   it("shows request REPORT upload controls only to the eligible reporter outside Inbox", async () => {

@@ -13,7 +13,7 @@ import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, flushReac
 const api = vi.hoisted(() => ({
   assignRequest: vi.fn(), decideAssignment: vi.fn(), getMe: vi.fn(),
   listRequestAssignmentDivisionOptions: vi.fn(), listRequestAssignmentEligibleAssignees: vi.fn(),
-  listInbox: vi.fn(), listManagerNotifications: vi.fn(), listTasks: vi.fn(),
+  listInbox: vi.fn(), listManagerNotifications: vi.fn(), listTasks: vi.fn(), listJustificationNotifications: vi.fn(),
 }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), ...api }));
 vi.mock("./attachments/AttachmentPanel", () => ({ AttachmentPanel: () => null }));
@@ -49,6 +49,7 @@ beforeEach(() => {
   api.listRequestAssignmentEligibleAssignees.mockResolvedValue([{ userId: assigneeId, displayName: "Eligible operator" }]);
   api.listTasks.mockResolvedValue([]);
   api.listManagerNotifications.mockResolvedValue([]);
+  api.listJustificationNotifications.mockResolvedValue([]);
   api.assignRequest.mockResolvedValue(undefined);
   api.decideAssignment.mockResolvedValue(undefined);
 });

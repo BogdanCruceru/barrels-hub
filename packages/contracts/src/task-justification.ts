@@ -19,3 +19,18 @@ export interface TaskJustificationContextDto {
   canCreate: boolean;
   requests: TaskJustificationDto[];
 }
+
+export interface TaskJustificationNotificationDto {
+  id: string;
+  taskId: string;
+  taskCode: string;
+  title: string;
+  justificationRequestId: string;
+  assignmentCycleId: string;
+  type: "JUSTIFICATION_REQUESTED" | "JUSTIFICATION_RESPONDED";
+  currentAssignment: boolean;
+  state: TaskJustificationDto["state"];
+  createdAt: string;
+  read: boolean;
+  reason: string | null;
+}

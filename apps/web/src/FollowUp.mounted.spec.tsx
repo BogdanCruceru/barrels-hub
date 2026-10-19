@@ -13,7 +13,7 @@ import { dispatchClick, dispatchEventInAct, enableReactActEnvironment, flushReac
 const api = vi.hoisted(() => ({ getMe: vi.fn(), getTaskFollowUpOptions: vi.fn(), createTaskFollowUp: vi.fn(),
   listAssignmentEligibleAssignees: vi.fn(), verifyTaskResolution: vi.fn(), listTasks: vi.fn(),
   getTaskFilterOptions: vi.fn(), listTaskOperationalHistory: vi.fn(), getTaskResumePlan: vi.fn(),
-  getTaskResponsibleDivisionOptions: vi.fn(), listInbox: vi.fn(), listManagerNotifications: vi.fn(),
+  getTaskResponsibleDivisionOptions: vi.fn(), listInbox: vi.fn(), listManagerNotifications: vi.fn(), listJustificationNotifications: vi.fn(),
 }));
 vi.mock("./api", async original => ({ ...await original<typeof import("./api")>(), ...api }));
 vi.mock("./attachments/AttachmentPanel", () => ({ AttachmentPanel: () => null }));
@@ -46,7 +46,7 @@ beforeEach(() => {
   api.listTasks.mockResolvedValue([task]); api.getTaskFilterOptions.mockResolvedValue({ locations: [], divisions: [] });
   api.listTaskOperationalHistory.mockResolvedValue([]); api.getTaskResumePlan.mockResolvedValue({ state: "NONE", canDecide: false });
   api.getTaskResponsibleDivisionOptions.mockResolvedValue({ taskId: task.id, locationId, currentResponsibleDivision: null, options: [] });
-  api.listInbox.mockResolvedValue([]); api.listManagerNotifications.mockResolvedValue([notification]);
+  api.listInbox.mockResolvedValue([]); api.listManagerNotifications.mockResolvedValue([notification]); api.listJustificationNotifications.mockResolvedValue([]);
 });
 afterEach(async () => { await mounted?.unmount(); mounted = undefined; localStorage.clear(); vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); restore(); });
 async function settle() { for (let n = 0; n < 6; n++) await flushReact(); }

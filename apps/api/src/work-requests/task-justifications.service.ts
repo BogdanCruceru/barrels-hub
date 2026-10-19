@@ -1,6 +1,6 @@
 import {
   createTaskJustificationSchema, respondTaskJustificationSchema, taskJustificationIdSchema,
-  type AuthPrincipal, type TaskDto, type TaskJustificationContextDto,
+  type AuthPrincipal, type TaskDto, type TaskJustificationContextDto, type TaskJustificationNotificationDto,
 } from "@barrels/contracts";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
@@ -14,7 +14,7 @@ const responseAction = "TASK_UNACKNOWLEDGED_JUSTIFICATION_SUBMITTED";
 const iso = (value: Date | string | null): string | null => value === null ? null : new Date(value).toISOString();
 type Context = { task: TaskDto; cycleId: string | null; actor: AuthPrincipal; manager: boolean; canWrite: boolean };
 
-/** Manual workflow only. No scheduler, notification, lifecycle transition or schema change. */
+/** Manual workflow and recipient Inbox. No scheduler, Push, lifecycle transition or schema change. */
 @Injectable()
 export class TaskJustificationsService {
   private readonly requests = new TaskJustificationRequestsRepository();
@@ -111,7 +111,9 @@ export class TaskJustificationsService {
         await tx.query("UPDATE tasks SET updated_at=updated_at WHERE id=$1", [taskId]);
         context.cycleId = (await tx.query("SELECT current_assignment_cycle_id FROM tasks WHERE id=$1", [taskId])).rows[0]!.current_assignment_cycle_id;
       }
-      await this.requests.ensurePending(tx, { taskId, recipientId: context.task.assigneeId, kind: "UNACKNOWLEDGED_ASSIGNMENT" });
+      const existing = (await tx.query("SELECT id FROM task_justification_requests WHERE assignment_cycle_id=$1 AND kind='UNACKNOWLEDGED_ASSIGNMENT'", [context.cycleId])).rows.length > 0;
+      const request = await this.requests.ensurePending(tx, { taskId, recipientId: context.task.assigneeId, kind: "UNACKNOWLEDGED_ASSIGNMENT" });
+      if (!existing) await this.notification(tx, context, request!.id, request!.id, "JUSTIFICATION_REQUESTED", context.task.assigneeId, principal.userId);
       return this.view(tx, context);
     });
   }
@@ -137,7 +139,75 @@ export class TaskJustificationsService {
       }, tx);
       await tx.query(`UPDATE task_justification_requests SET state='COMPLETED',completed_at=clock_timestamp(),
         terminal_reason='JUSTIFICATION_SUBMITTED',response_reference=$2 WHERE id=$1`, [requestId, event.id]);
+      const origin = (await tx.query<{ manager: string }>(`SELECT payload->>'requestingManagerId' AS manager FROM manager_notifications
+        WHERE id=$1 AND task_id=$2 AND notification_type='JUSTIFICATION_REQUESTED'
+          AND payload->>'assignmentCycleId'=$3 AND payload->>'justificationRequestId'=$1::text`, [requestId, taskId, context.cycleId])).rows[0];
+      // Older requests have no trustworthy requester: never invent a recipient or backfill events.
+      if (origin && taskJustificationIdSchema.safeParse(origin.manager).success) {
+        await this.notification(tx, context, event.id, requestId, "JUSTIFICATION_RESPONDED", origin.manager, origin.manager);
+      }
       return this.view(tx, context);
+    });
+  }
+
+  private async notification(tx: DatabaseTransaction, context: Context, id: string, requestId: string,
+    type: TaskJustificationNotificationDto["type"], recipientUserId: string, requestingManagerId: string): Promise<void> {
+    await tx.query(`INSERT INTO manager_notifications(id,task_id,location_id,notification_type,payload,created_at)
+      VALUES($1,$2,$3,$4,$5::jsonb,clock_timestamp())`, [id, context.task.id, context.task.locationId, type,
+      JSON.stringify({ id, type, taskId: context.task.id, locationId: context.task.locationId,
+        recipientUserId, requestingManagerId, justificationRequestId: requestId,
+        assignmentCycleId: context.cycleId, readAtByUserId: {} })]);
+  }
+
+  private async inboxRows(tx: DatabaseTransaction, principal: AuthPrincipal, id?: string): Promise<TaskJustificationNotificationDto[]> {
+    const rows = (await tx.query<{
+      id: string; task_id: string; task_code: string; title: string; request_id: string; cycle_id: string;
+      notification_type: TaskJustificationNotificationDto["type"]; state: TaskJustificationNotificationDto["state"];
+      created_at: Date; read: boolean; reason: string | null; current_assignment: boolean;
+    }>(`SELECT n.id,t.id AS task_id,t.payload->>'code' AS task_code,t.payload->>'title' AS title,
+        r.id AS request_id,r.assignment_cycle_id AS cycle_id,n.notification_type,r.state,n.created_at,
+        COALESCE(t.current_assignment_cycle_id=r.assignment_cycle_id,false) AS current_assignment,
+        (n.payload->'readAtByUserId'->>$1::text IS NOT NULL) AS read,
+        CASE WHEN n.notification_type='JUSTIFICATION_RESPONDED' THEN a.metadata->>'reason' ELSE NULL END AS reason
+      FROM manager_notifications n JOIN tasks t ON t.id=n.task_id
+      JOIN task_justification_requests r ON r.id::text=n.payload->>'justificationRequestId'
+        AND r.assignment_cycle_id::text=n.payload->>'assignmentCycleId' AND r.kind='UNACKNOWLEDGED_ASSIGNMENT'
+      JOIN task_assignment_cycles c ON c.id=r.assignment_cycle_id AND c.task_id=t.id
+      JOIN users u ON u.id=$1::uuid AND u.active AND u.location_ids @> jsonb_build_array(t.location_id)
+      LEFT JOIN audit_events a ON a.id=r.response_reference AND a.actor_id=r.recipient_user_id
+        AND a.resource_id=r.id AND a.resource_type='TASK_JUSTIFICATION' AND a.action=$3
+        AND a.metadata->>'assignmentCycleId'=r.assignment_cycle_id::text
+      WHERE ($2::uuid IS NULL OR n.id=$2::uuid) AND n.payload->>'recipientUserId'=$1::text
+        AND ((n.notification_type='JUSTIFICATION_REQUESTED' AND n.id=r.id AND r.recipient_user_id=u.id
+          AND t.assignee_id=u.id AND t.current_assignment_cycle_id=r.assignment_cycle_id AND r.state<>'INVALIDATED')
+        OR (n.notification_type='JUSTIFICATION_RESPONDED' AND n.id=r.response_reference AND r.state='COMPLETED' AND a.id IS NOT NULL
+          AND (${TASK_MANAGEMENT_READ_SQL}) AND EXISTS (
+            SELECT 1 FROM manager_notifications origin WHERE origin.id=r.id AND origin.task_id=t.id
+              AND origin.notification_type='JUSTIFICATION_REQUESTED'
+              AND origin.payload->>'requestingManagerId'=u.id::text
+              AND origin.payload->>'justificationRequestId'=r.id::text
+              AND origin.payload->>'assignmentCycleId'=r.assignment_cycle_id::text)))
+      ORDER BY n.created_at DESC,n.id`, [principal.userId, id ?? null, responseAction])).rows;
+    return rows.map(row => ({ id: row.id, taskId: row.task_id, taskCode: row.task_code, title: row.title,
+      justificationRequestId: row.request_id, assignmentCycleId: row.cycle_id, type: row.notification_type,
+      state: row.state, createdAt: iso(row.created_at)!, read: row.read, reason: row.reason, currentAssignment: row.current_assignment }));
+  }
+
+  async inbox(principal: AuthPrincipal): Promise<TaskJustificationNotificationDto[]> {
+    return this.transaction(tx => this.inboxRows(tx, principal));
+  }
+
+  async markNotificationRead(id: string, principal: AuthPrincipal): Promise<TaskJustificationNotificationDto> {
+    id = this.id(id);
+    return this.transaction(async tx => {
+      const notification = (await tx.query<{ task_id: string }>(`SELECT task_id FROM manager_notifications
+        WHERE id=$1 AND notification_type IN ('JUSTIFICATION_REQUESTED','JUSTIFICATION_RESPONDED')`, [id])).rows[0];
+      if (!notification) throw new NotFoundException();
+      await this.context(tx, notification.task_id, principal);
+      const item = (await this.inboxRows(tx, principal, id))[0];
+      if (!item) throw new NotFoundException();
+      await tx.query(`UPDATE manager_notifications SET payload=jsonb_set(payload,ARRAY['readAtByUserId',$2::text],to_jsonb(clock_timestamp()::text),true) WHERE id=$1`, [id, principal.userId]);
+      return { ...item, read: true };
     });
   }
 }

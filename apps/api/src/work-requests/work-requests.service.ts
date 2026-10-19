@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  managerNotificationTypes,
   type AssignmentDecisionInput,
   type AuthPrincipal,
   assignmentDecisionSchema,
@@ -782,7 +783,7 @@ export class WorkRequestsService {
     const readable = new Set((await this.listTasks(principal)).map(task => task.id));
     const records = this.latestManagerNotificationPerTask(
       (await this.repository.listManagerNotifications()).filter((notification) =>
-        readable.has(notification.taskId) && this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
+        managerNotificationTypes.includes(notification.type) && readable.has(notification.taskId) && this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
       ),
     );
     return Promise.all(
@@ -818,6 +819,7 @@ export class WorkRequestsService {
     const task = notification ? await this.repository.findTaskById(notification.taskId) : undefined;
     if (
       !notification ||
+      !managerNotificationTypes.includes(notification.type) ||
       !task || !(await this.repository.canReadTask(principal, task)) ||
       !this.authorization.canReceiveTaskNotifications(principal, notification.locationId)
     ) {

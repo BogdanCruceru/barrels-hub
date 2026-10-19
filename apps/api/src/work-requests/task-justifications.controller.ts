@@ -27,3 +27,17 @@ export class TaskJustificationsController {
     return this.service.respond(taskId, requestId, input, principal);
   }
 }
+
+@Controller("requests/justification-notifications")
+@UseGuards(JwtAuthGuard)
+export class TaskJustificationNotificationsController {
+  constructor(private readonly service: TaskJustificationsService) {}
+
+  @Get()
+  @Header("Cache-Control", "no-store")
+  list(@CurrentPrincipal() principal: AuthPrincipal) { return this.service.inbox(principal); }
+
+  @Post(":id/read")
+  @Header("Cache-Control", "no-store")
+  read(@Param("id") id: string, @CurrentPrincipal() principal: AuthPrincipal) { return this.service.markNotificationRead(id, principal); }
+}

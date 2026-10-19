@@ -1,5 +1,13 @@
 # Barrel Hub — operational current state
 
+## Report & Track Slice 4 — local persistent justification notifications, 2026-10-19
+
+Branch `codex/slice-4-justification-inbox`, based on Slice 3 commit `9c96d1d6e55b6589db3e4b1bcf22e125a374e1da`: targeted in-app request/reply notifications reuse `manager_notifications` without schema changes. Creation pins the first requesting manager; response/audit/notification are atomic. Retries do not duplicate events. Inbox persists read state and opens the canonical Task only after renewed backend authorization. Current identity, Location, cycle and managerial-read checks prevent exposure after reassignment or revocation; the old general managerial endpoints exclude these personal events. See [permissions and legacy-event boundary](PERMISSIONS.md#report--track-slice-4--recipient-scoped-justification-inbox).
+
+This slice is locally reviewed/committed under Product Owner authorization and awaits integration/hosted acceptance. No Push, email, outbox/historical jobs, escalation or manager decisions. Older requests without a recorded requester are not backfilled. The dedicated Justifications section does not change existing operational Inbox filters/counters. Development/Test remains deployed at b3ab71ef with partial acceptance and existing restrictions; Client Production and Commercial are untouched.
+
+Local evidence: 293 distinct API tests across six relevant suites (41 justification/PostgreSQL/HTTP plus 252 regressions), and 110 Web tests across eight suites (including eight dedicated Inbox tests). The initially omitted Task READ suite was rerun with its distinct test-URL key; no skipped test is counted as PASS. Disposable PostgreSQL 17.11 on loopback, tmpfs and `bh103.disposable_cluster=on`, with `PostgresTestHarness` generated databases; no hosted access. API/Web typecheck/build PASS. Existing Vite/PWA/jsdom warnings remain. The Slice 3 evidence below is historical for its own candidate, not an additional Slice 4 full-suite run. Next gate: Product Owner review and separately authorized Development/Test integration; no push/merge/deployment is authorized here.
+
 ## Report & Track Slice 3 — local manual justification candidate, 2026-10-19
 
 Branch `codex/slice-3-manual-justification`, based on `d75ae5cab902020c4ae5729ff771f87fe1907345`: manual manager creation, assignee response and authorized managerial read are implemented locally on the existing v19 model. No schema/migration changes. Response text is stored atomically in audit, linked by the existing `response_reference`; request/cycle uniqueness and invalidation are preserved. See [endpoint authorization and retry rules](PERMISSIONS.md#report--track-slice-3--manual-justification-local-candidate).

@@ -21,6 +21,8 @@ This is the master orientation for humans, Codex and ChatGPT. Permanent engineer
 
 ## Product and workflow
 
+**Local Slice 4, 2026-10-19:** `codex/slice-4-justification-inbox` extends the committed Slice 3 foundation with persistent, recipient-scoped in-app request/reply notifications in the existing table, with no schema change. The first requesting manager is recorded for new events; legacy requests are not backfilled. Current authorization protects Inbox and read receipts, and the general manager feed excludes personal events. This locally reviewed/committed candidate remains unpublished; Push/jobs and hosted restrictions are unchanged. See [current candidate and evidence](PROJECT-CURRENT-STATE.md#report--track-slice-4--local-persistent-justification-notifications-2026-10-19).
+
 Barrel Hub is an existing operational workflow application for organizations with physical locations and operational teams. Extend the working application; do not rebuild it from scratch. The Product Owner is not a programmer: explain outcomes, risks and decisions in plain language.
 
 Core workflow: problem/request → assignment → responsible person and deadline → explicit takeover → execution → blockage and follow-up when necessary → evidence → completion → management verification → closure.
