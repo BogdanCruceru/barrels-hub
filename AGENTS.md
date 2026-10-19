@@ -23,15 +23,15 @@ This is the canonical protocol; other project documents should reference it rath
 
 ### Normal flow and real STOP boundaries
 
-For normal application work: inspect → concise plan → implement → focused tests → directly relevant regressions → diff review → commit when the Product Owner prompt explicitly authorizes it → concise report. Use an isolated branch. Batch safe, reversible internal operations; do not stop after each such operation.
+For an approved feature: analysis/inspection → implementation → focused tests and directly relevant regressions → security/data/UX diff review → affected permanent documentation → local commit → concise report. Use an isolated branch and confirm the working tree is clean after the commit. This Product Owner-approved default authorizes Codex to complete low-risk local operations, including the local commit after successful verification, within the approved task scope without repeated permission requests. An explicit review-only, no-edit or no-commit instruction overrides this default; never include unrelated work.
 
-STOP for a genuine material boundary: unexpected repository/source drift; unrelated dirty work; unapproved schema/design expansion; a material test defect; authorization/security broadening; destructive action; live DB/infrastructure/configuration work outside the prompt; or a new risk materially different from the authorized scope. Preserve unrelated changes and evidence; do not automatically repair drift.
+STOP for a genuine material boundary: unresolved product decisions; unexpected repository/source drift; unrelated dirty work; unapproved schema/design expansion; a material test defect; authorization/security broadening; destructive action; live DB/infrastructure/configuration work outside the prompt; or a new risk materially different from the authorized scope. Preserve unrelated changes and evidence; do not automatically repair drift. Client Production's critical customer data take priority over speed or release convenience; local autonomy never authorizes operations on Client Production or Commercial.
 
 ### Product Owner authorization by sent prompt
 
 When preparing the next technical prompt for the Product Owner, explain what it will do, its risk, rollback, estimated duration, and provide the exact Codex prompt. The Product Owner decides whether to send it; no separate conversation turn asking “Do you authorize?” is required.
 
-A sent prompt clearly authorizing specific commit/push/deploy/live operations authorizes **only those explicitly listed operations**. Do not ask again for the same authorization inside that scope. This is not blanket permission: a new live database mutation, destructive SQL, live restore/overwrite, credential/secret/configuration change, Railway/Supabase infrastructure change, unlisted deployment/push, or Client Production/Commercial access requires a new explicit prompt covering that action.
+A sent prompt authorizing a feature uses the local workflow above unless it sets a narrower boundary. Push, merge, deployment, hosted migrations, infrastructure changes and other live operations require separate explicit authorization for the exact scope and target; a local commit or local test PASS does not authorize them. A prompt granting those operations authorizes **only those explicitly listed operations**. Do not ask again for the same authorization inside that scope. This is not blanket permission: a new live database mutation, destructive SQL, live restore/overwrite, credential/secret/configuration change, Railway/Supabase infrastructure change, unlisted deployment/push, or Client Production/Commercial access requires a new explicit prompt covering that action. All existing security, backup and rollback/recovery gates remain mandatory.
 
 ### Git, database and security
 
@@ -44,6 +44,7 @@ A sent prompt clearly authorizing specific commit/push/deploy/live operations au
 
 - Run focused tests and directly relevant regressions, plus typecheck/build when relevant. Do not automatically run expensive unrelated full suites for a narrow change or documentation-only work.
 - Broaden testing when shared infrastructure/contracts/persistence changed, security/authorization risk requires it, or regression evidence indicates wider impact.
+- Group compatible completed features into reviewed releases rather than deploying each local slice independently. Retain test/build/review evidence tied to its exact source; rerun checks only when later changes, failures, drift or unresolved risks invalidate that evidence. Reverify current target identity and safety controls before authorized hosted execution; avoiding repetitive investigations never waives an execution safety gate.
 - Before every technical action requested of the Product Owner, communicate an estimated duration.
 - For work likely to exceed about 20–30 minutes, state the problem, why now, expected benefit, risk if deferred, estimate, maximum time budget, success criteria, stopping condition and simpler fallback.
 - After 1–2 meaningful failed cycles, STOP and reassess rather than retry mechanisms indefinitely. A new approach must remain within authorization; do not weaken safety gates to finish.
