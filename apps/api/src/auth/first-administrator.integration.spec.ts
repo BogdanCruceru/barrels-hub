@@ -165,7 +165,7 @@ for (const engine of ["pglite", "postgres"] as const) {
         for (const spy of [startup, initialize, legacy, v17, demo])
           expect(spy).not.toHaveBeenCalled();
         for (const table of APPLICATION_TABLES) {
-          const expected = ["users", "audit_events", "schema_migrations"].includes(table) ? 1 : 0;
+          const expected = table === "schema_migrations" ? 4 : ["users", "audit_events"].includes(table) ? 1 : 0;
           expect(
             (await db.query(`SELECT count(*)::int AS n FROM public.${table}`)).rows[0]?.n,
             table,
@@ -457,14 +457,11 @@ for (const engine of ["pglite", "postgres"] as const) {
           const { db, binding, service } = await start(false);
           // Fixture construction alone may initialize legacy schema; bootstrap itself must not.
           if (kind.startsWith("legacy")) {
-            const skip = vi
-              .spyOn(internal(db), "runSchemaMigrationV17")
-              .mockResolvedValue(undefined);
-            await db.onModuleInit();
-            skip.mockRestore();
+            await internal(db).connect();
+            await internal(db).runLegacyMigrations();
             if (kind === "legacy-v1")
               await db.query("DELETE FROM schema_migrations WHERE version>1");
-            if (kind === "legacy-v17") await db.onModuleInit();
+            if (kind === "legacy-v17") await internal(db).runSchemaMigrationV17();
           } else await internal(db).connect();
           const before = await db.query(
             "SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='public'",
@@ -515,7 +512,7 @@ for (const engine of ["pglite", "postgres"] as const) {
               );
             await db.query("ALTER TABLE schema_initialization ENABLE TRIGGER USER");
           } else if (kind === "unsupported")
-            await db.query("INSERT INTO schema_migrations(version) VALUES(18)");
+            await db.query("INSERT INTO schema_migrations(version) VALUES(21)");
           else if (kind === "ledger")
             await db.query("INSERT INTO schema_migrations(version) VALUES(16)");
           else if (kind === "metadata")

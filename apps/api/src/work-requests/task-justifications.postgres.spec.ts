@@ -302,6 +302,11 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
       expect((await post(`${base}/${id}/response`, "actor", { reason: "HTTP synthetic" })).status).toBe(201);
       expect((await post(`${base}/${id}/response`, "actor", { reason: "HTTP synthetic" })).status).toBe(201);
       expect((await post(`${base}/${id}/response`, "actor", { reason: "Different" })).status).toBe(409);
+      const review={kind:'ANALYZED',operationId:randomUUID(),predecessorId:null};
+      expect((await post(`${base}/${id}/review-events`,'actor',review)).status).toBe(403);
+      expect((await post(`${base}/${id}/review-events`,'manager',{...review,kind:'ACCEPTED'})).status).toBe(400);
+      expect((await post(`${base}/${id}/review-events`,'manager',review)).status).toBe(201);
+      expect((await post(`${base}/${id}/review-events`,'manager',review)).status).toBe(201);
       const inbox = base.replace(`/requests/tasks/${f.task.id}/unacknowledged-justifications`, "/requests/justification-notifications");
       expect((await fetch(inbox)).status).toBe(401);
       const responseInbox = await fetch(inbox, { headers: { authorization: "Bearer manager" } });
@@ -438,5 +443,151 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
     const view = await service.list(f.task.id, f.manager);
     expect(id ? view.requests[0]!.state : view.requests.length).toBe(id ? "PENDING" : 0);
     if (id) expect((await db.query("SELECT count(*)::int n FROM audit_events WHERE resource_id=$1", [id])).rows[0]!.n).toBe(0);
+  });
+
+  async function submitted() {
+    const f=await fixture(),id=(await f.create()).requests[0]!.id;
+    await service.respond(f.task.id,id,{reason:'Initial explanation'},f.actor);
+    return {...f,id};
+  }
+  const reviewCommand=(kind:'ANALYZED'|'CLARIFICATION_REQUESTED'|'CLARIFICATION_RESPONDED',predecessorId:string|null=null,message='Synthetic clarification')=>
+    kind==='ANALYZED' ? {operationId:randomUUID(),predecessorId,kind} : {operationId:randomUUID(),predecessorId,kind,message};
+
+  it("preserves initial explanation and unlimited successive review/clarification rounds",async()=>{
+    const f=await submitted();
+    const original=(await db.query("SELECT response_reference FROM task_justification_requests WHERE id=$1",[f.id])).rows[0]!.response_reference;
+    let head:string|null=null;
+    const analyzed=await service.review(f.task.id,f.id,reviewCommand('ANALYZED'),f.manager);
+    head=analyzed.requests[0]!.reviewHeadId!;
+    expect(analyzed.requests[0]).toMatchObject({reason:'Initial explanation',canReview:false,canClarify:true});
+    for(let round=0;round<5;round++) {
+      const asked=await service.review(f.task.id,f.id,reviewCommand('CLARIFICATION_REQUESTED',head,`Question ${round}`),f.dm);
+      head=asked.requests[0]!.reviewHeadId!;
+      const actorView=await service.list(f.task.id,f.actor);
+      expect(actorView.requests[0]!.canRespondToClarification).toBe(true);
+      const answered=await service.review(f.task.id,f.id,reviewCommand('CLARIFICATION_RESPONDED',head,`Answer ${round}`),f.actor);
+      head=answered.requests[0]!.reviewHeadId!;
+      const reviewed=await service.review(f.task.id,f.id,reviewCommand('ANALYZED',head),f.manager);
+      head=reviewed.requests[0]!.reviewHeadId!;
+    }
+    const view=(await service.list(f.task.id,f.manager)).requests[0]!;
+    expect(view.reviewEvents).toHaveLength(16);
+    expect(view.reviewEvents!.map(e=>e.ordinal)).toEqual(Array.from({length:16},(_,i)=>String(i+1)));
+    expect(view.reason).toBe('Initial explanation');
+    expect((await db.query("SELECT response_reference FROM task_justification_requests WHERE id=$1",[f.id])).rows[0]!.response_reference).toBe(original);
+    expect((await service.inbox(f.dm)).filter(n=>n.type==='JUSTIFICATION_CLARIFICATION_RESPONDED')).toHaveLength(5);
+    expect((await service.inbox(f.manager)).filter(n=>n.type==='JUSTIFICATION_CLARIFICATION_RESPONDED')).toHaveLength(0);
+    expect((await service.inbox(f.actor)).filter(n=>n.type==='JUSTIFICATION_ANALYZED')).toHaveLength(6);
+    for(const table of ['outbox_events','push_deliveries']) expect((await db.query(`SELECT count(*)::int n FROM ${table}`)).rows[0]!.n).toBe(0);
+  });
+
+  it("deduplicates concurrent operation UUIDs and refuses changed retry data or repeated ANALYZED",async()=>{
+    const f=await submitted(),command=reviewCommand('ANALYZED');
+    const results=await Promise.all([service.review(f.task.id,f.id,command,f.manager),service.review(f.task.id,f.id,command,f.manager)]);
+    expect(results[0]!.requests[0]!.reviewEvents).toHaveLength(1);
+    expect(results[1]!.requests[0]!.reviewHeadId).toBe(command.operationId);
+    await expect(service.review(f.task.id,f.id,{...command,kind:'CLARIFICATION_REQUESTED',message:'Different'},f.manager)).rejects.toThrow();
+    await expect(service.review(f.task.id,f.id,reviewCommand('ANALYZED',command.operationId),f.manager)).rejects.toThrow();
+    expect((await db.query("SELECT count(*)::int n FROM manager_notifications WHERE id=$1",[command.operationId])).rows[0]!.n).toBe(1);
+    const refreshed=new TaskJustificationsService(db,repo,scopes,new AuditService(db));
+    expect((await refreshed.review(f.task.id,f.id,command,f.manager)).requests[0]!.reviewEvents).toHaveLength(1);
+  });
+
+  it("permits only one competing manager intent and one reply for its predecessor",async()=>{
+    const f=await submitted();
+    const outcomes=await Promise.allSettled([service.review(f.task.id,f.id,reviewCommand('CLARIFICATION_REQUESTED',null,'First'),f.manager),
+      service.review(f.task.id,f.id,reviewCommand('CLARIFICATION_REQUESTED',null,'Second'),f.dm)]);
+    expect(outcomes.filter(o=>o.status==='fulfilled')).toHaveLength(1);
+    expect(outcomes.filter(o=>o.status==='rejected')).toHaveLength(1);
+    const head=(await service.list(f.task.id,f.manager)).requests[0]!.reviewHeadId!;
+    const replies=await Promise.allSettled([service.review(f.task.id,f.id,reviewCommand('CLARIFICATION_RESPONDED',head,'A'),f.actor),
+      service.review(f.task.id,f.id,reviewCommand('CLARIFICATION_RESPONDED',head,'B'),f.actor)]);
+    expect(replies.filter(o=>o.status==='fulfilled')).toHaveLength(1);
+    expect((await service.list(f.task.id,f.manager)).requests[0]!.reviewEvents).toHaveLength(2);
+  });
+
+  it.each(['assignee','other','read-only-manager','inactive','location','scope'])("refuses unauthorized %s managerial review with no events",async mode=>{
+    const f=await submitted();
+    const actor=mode==='assignee'?f.actor:mode==='other'?f.other:mode==='read-only-manager'?f.lm:f.dm;
+    if(mode==='inactive')await db.query('UPDATE users SET active=false WHERE id=$1',[actor.userId]);
+    if(mode==='location')await db.query("UPDATE users SET location_ids='[]' WHERE id=$1",[actor.userId]);
+    if(mode==='scope')await db.query('UPDATE user_management_scopes SET active=false WHERE id=$1',[f.scopeId]);
+    const command=reviewCommand('ANALYZED');
+    await expect(service.review(f.task.id,f.id,command,actor)).rejects.toThrow();
+    expect((await db.query('SELECT count(*)::int n FROM task_justification_review_events WHERE request_id=$1',[f.id])).rows[0]!.n).toBe(0);
+    expect((await db.query('SELECT count(*)::int n FROM manager_notifications WHERE id=$1',[command.operationId])).rows[0]!.n).toBe(0);
+  });
+
+  it("rejects stale-cycle review/reply/replay while retaining the entire readable history",async()=>{
+    const f=await submitted(),command=reviewCommand('CLARIFICATION_REQUESTED');
+    await service.review(f.task.id,f.id,command,f.manager);
+    await db.query('UPDATE tasks SET assignee_id=$2 WHERE id=$1',[f.task.id,f.other.userId]);
+    await expect(service.review(f.task.id,f.id,command,f.manager)).rejects.toThrow();
+    await expect(service.review(f.task.id,f.id,reviewCommand('CLARIFICATION_RESPONDED',command.operationId),f.actor)).rejects.toThrow();
+    await expect(service.review(f.task.id,f.id,reviewCommand('CLARIFICATION_RESPONDED',command.operationId),f.other)).rejects.toThrow();
+    const historical=(await service.list(f.task.id,f.manager)).requests[0]!;
+    expect(historical.reviewEvents).toHaveLength(1);
+    expect(historical.canClarify).toBe(false);
+    expect((await service.list(f.task.id,f.other)).requests).toHaveLength(0);
+    expect((await service.inbox(f.actor)).filter(n=>n.type==='JUSTIFICATION_CLARIFICATION_REQUESTED')).toHaveLength(0);
+  });
+
+  it.each(['audit','notification'])("rolls back review history and %s side effects together",async marker=>{
+    const f=await submitted(),command=reviewCommand('CLARIFICATION_REQUESTED');
+    const failing=intercepted(async(sql,_tx,after)=>{
+      if(after && sql.includes(marker==='audit'?'INSERT INTO audit_events':'INSERT INTO manager_notifications'))throw new Error('Synthetic review rollback');
+    });
+    await expect(failing.review(f.task.id,f.id,command,f.manager)).rejects.toThrow('Synthetic review rollback');
+    expect((await db.query('SELECT count(*)::int n FROM task_justification_review_events WHERE request_id=$1',[f.id])).rows[0]!.n).toBe(0);
+    expect((await db.query('SELECT count(*)::int n FROM manager_notifications WHERE id=$1',[command.operationId])).rows[0]!.n).toBe(0);
+    expect((await db.query("SELECT count(*)::int n FROM audit_events WHERE resource_id=$1 AND metadata->>'reviewEventId'=$2",[f.id,command.operationId])).rows[0]!.n).toBe(0);
+  });
+
+  it("enforces append-only history, same-request predecessor, input shape and browser ACLs",async()=>{
+    const f=await submitted(),g=await submitted();
+    const command=reviewCommand('CLARIFICATION_REQUESTED');
+    await service.review(f.task.id,f.id,command,f.manager);
+    await expect(db.query("UPDATE task_justification_review_events SET message='overwrite' WHERE id=$1",[command.operationId])).rejects.toThrow();
+    await expect(db.query('DELETE FROM task_justification_review_events WHERE id=$1',[command.operationId])).rejects.toThrow();
+    await expect(service.review(g.task.id,g.id,reviewCommand('ANALYZED',command.operationId),g.manager)).rejects.toThrow();
+    for(const input of [reviewCommand('CLARIFICATION_REQUESTED',command.operationId,''),{...reviewCommand('ANALYZED',command.operationId),kind:'ACCEPTED'},
+      {...reviewCommand('ANALYZED'),message:'Not accepted'},reviewCommand('CLARIFICATION_REQUESTED',null,'x'.repeat(2001))]) {
+      await expect(service.review(f.task.id,f.id,input,f.manager)).rejects.toThrow();
+    }
+    for(const role of ['anon','authenticated','service_role']) {
+      expect((await db.query("SELECT has_table_privilege($1,'public.task_justification_review_events','SELECT,INSERT,UPDATE,DELETE') allowed",[role])).rows[0]!.allowed).toBe(false);
+      expect((await db.query("SELECT has_function_privilege($1,'public.task_justification_review_guard_v20()','EXECUTE') allowed",[role])).rows[0]!.allowed).toBe(false);
+    }
+  });
+  it('reauthorizes review retries and rejects reuse on a different authorized request',async()=>{
+    const f=await submitted(),g=await submitted(),command=reviewCommand('ANALYZED');
+    await service.review(f.task.id,f.id,command,f.manager);
+    await expect(service.review(g.task.id,g.id,command,g.manager)).rejects.toThrow('Operation identity conflict');
+    await db.query("UPDATE users SET location_ids='[]' WHERE id=$1",[f.manager.userId]);
+    await expect(service.review(f.task.id,f.id,command,f.manager)).rejects.toThrow();
+    expect((await db.query('SELECT count(*)::int n FROM task_justification_review_events WHERE request_id=$1',[g.id])).rows[0]!.n).toBe(0);
+  });
+  it('waits for earlier manager access revocation before any review write',async()=>{
+    const f=await submitted(),reached=barrier();let pid=0;
+    const hooked=intercepted(async(sql,tx,after)=>{
+      if(!after && sql.includes('FROM users WHERE id=ANY')){pid=(await tx.query<{pid:number}>('SELECT pg_backend_pid() pid')).rows[0]!.pid;reached.release();}
+    });
+    const holder=await pool.connect();let operation:Promise<unknown>|undefined;
+    try {
+      await holder.query('BEGIN');await holder.query("UPDATE users SET location_ids='[]' WHERE id=$1",[f.manager.userId]);
+      operation=hooked.review(f.task.id,f.id,reviewCommand('ANALYZED'),f.manager).catch(error=>error);
+      await reached.promise;await waiting(pid);await holder.query('COMMIT');
+      expect(await operation).toBeInstanceOf(Error);
+      expect((await db.query('SELECT count(*)::int n FROM task_justification_review_events WHERE request_id=$1',[f.id])).rows[0]!.n).toBe(0);
+    } finally {await holder.query('ROLLBACK');holder.release();await operation;}
+  });
+  it('fails closed on an ended current cycle or a missing initial-response audit',async()=>{
+    const f=await submitted(),g=await submitted();
+    await db.query('UPDATE task_assignment_cycles SET ended_at=clock_timestamp() WHERE id=$1',[f.cycle]);
+    expect((await service.list(f.task.id,f.manager)).requests[0]!.canReview).toBe(false);
+    await expect(service.review(f.task.id,f.id,reviewCommand('ANALYZED'),f.manager)).rejects.toThrow();
+    await db.query('DELETE FROM audit_events WHERE id=(SELECT response_reference FROM task_justification_requests WHERE id=$1)',[g.id]);
+    await expect(service.review(g.task.id,g.id,reviewCommand('ANALYZED'),g.manager)).rejects.toThrow();
+    expect((await db.query('SELECT count(*)::int n FROM task_justification_review_events WHERE request_id=ANY($1::uuid[])',[[f.id,g.id]])).rows[0]!.n).toBe(0);
   });
 });

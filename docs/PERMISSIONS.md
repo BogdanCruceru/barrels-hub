@@ -1,5 +1,13 @@
 # Current permissions — read and write are separate
 
+## Slice 5 — local managerial justification review v20
+
+`POST /requests/tasks/:taskId/unacknowledged-justifications/:requestId/review-events` rechecks canonical backend authorization. Manager ANALYZED/CLARIFICATION_REQUESTED requires existing Task **write** authority, not merely managerial read. Clarification requires a nonblank message. The original recipient/current assignee may submit CLARIFICATION_RESPONDED only after a pending clarification. ANALYZED is analysis only; no acceptance/rejection, sanctions, automatic deadlines, round limits or escalation.
+
+Task, active identity/Location, scopes/catalogs and request lock in canonical order. Writes and retries require a COMPLETED original request in the current unended cycle. Revocation/reassignment blocks unauthorized replay without deleting history. UUID/fingerprint binds actor, request, payload and predecessor; changed reuse or a stale predecessor conflicts. Event/audit/Inbox writes are atomic. Existing authorized managers can read history; ordinary executors see only their own requests under current Task access. No location or role grants widen.
+
+Manager actions notify the authorized recipient; clarification replies notify that round's manager, subject to current managerial read and Location access. Inbox reads/read marking reauthorize every event type; general feeds exclude personal events. Browser roles/service_role cannot directly access the new table/function. No external delivery is introduced. Local v20 only; hosted Development/Test remains v19.
+
 As-built at the [recorded base](PROJECT-CURRENT-STATE.md). All grants remain subject to current active identity, appropriate location access, resource state and endpoint-specific validation. UI visibility is not security.
 
 **Membership != Management Scope != role authority.**

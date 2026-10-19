@@ -78,4 +78,13 @@ describe("persistent justification Inbox", () => {
     await runInAct(() => resolve({ ...notice, read: true }));
     expect(mounted!.container.textContent).not.toContain("/tasks");
   });
+  it.each([
+    ['JUSTIFICATION_ANALYZED','Justificarea a fost analizată.'],
+    ['JUSTIFICATION_CLARIFICATION_REQUESTED','Ți s-au solicitat clarificări suplimentare.'],
+    ['JUSTIFICATION_CLARIFICATION_RESPONDED','Executantul a răspuns clarificării solicitate de tine.'],
+  ] as const)('renders the %s review event without acceptance/rejection semantics',async(type,label)=>{
+    api.listJustificationNotifications.mockResolvedValue([{...notice,type,reason:type==='JUSTIFICATION_ANALYZED'?null:'Clarification message'}]);
+    await render();expect(mounted!.container.textContent).toContain(label);
+    if(type==='JUSTIFICATION_ANALYZED')expect(mounted!.container.textContent).toContain('nu reprezintă acceptare sau respingere');
+  });
 });

@@ -1,7 +1,9 @@
 import {
   createTaskJustificationSchema, respondTaskJustificationSchema, taskJustificationIdSchema,
+  reviewTaskJustificationSchema, type TaskJustificationReviewEventDto,
   type AuthPrincipal, type TaskDto, type TaskJustificationContextDto, type TaskJustificationNotificationDto,
 } from "@barrels/contracts";
+import { createHash } from "node:crypto";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from "@nestjs/common";
 import { AuditService } from "../audit/audit.service";
 import { TASK_MANAGEMENT_READ_SQL } from "../authorization/task-read.policy";
@@ -14,7 +16,7 @@ const responseAction = "TASK_UNACKNOWLEDGED_JUSTIFICATION_SUBMITTED";
 const iso = (value: Date | string | null): string | null => value === null ? null : new Date(value).toISOString();
 type Context = { task: TaskDto; cycleId: string | null; actor: AuthPrincipal; manager: boolean; canWrite: boolean };
 
-/** Manual workflow and recipient Inbox. No scheduler, Push, lifecycle transition or schema change. */
+/** Manual workflow, append-only review history and recipient Inbox. No scheduler, Push or lifecycle transition. */
 @Injectable()
 export class TaskJustificationsService {
   private readonly requests = new TaskJustificationRequestsRepository();
@@ -71,8 +73,8 @@ export class TaskJustificationsService {
     const rows = (await tx.query<{
       id: string; assignment_cycle_id: string; recipient_user_id: string;
       state: "PENDING" | "COMPLETED" | "INVALIDATED"; created_at: Date; completed_at: Date | null;
-      reason: string | null;
-    }>(`SELECT r.id,r.assignment_cycle_id,r.recipient_user_id,r.state,r.created_at,r.completed_at,
+      reason: string | null; cycle_ended_at: Date | null;
+    }>(`SELECT r.id,r.assignment_cycle_id,r.recipient_user_id,r.state,r.created_at,r.completed_at,c.ended_at AS cycle_ended_at,
         a.metadata->>'reason' AS reason
       FROM task_justification_requests r JOIN task_assignment_cycles c ON c.id=r.assignment_cycle_id
       LEFT JOIN audit_events a ON a.id=r.response_reference AND a.actor_id=r.recipient_user_id
@@ -81,16 +83,71 @@ export class TaskJustificationsService {
       WHERE c.task_id=$1 AND r.kind='UNACKNOWLEDGED_ASSIGNMENT'
         AND ($2::boolean OR r.recipient_user_id=$4)
       ORDER BY r.created_at,r.id`, [context.task.id, context.manager, responseAction, context.actor.userId])).rows;
+    const events = rows.length ? (await tx.query<{ id:string;request_id:string;actor_id:string;actor_name:string;
+      kind:TaskJustificationReviewEventDto["kind"];message:string|null;predecessor_id:string|null;ordinal:string;created_at:Date }>(
+      `SELECT e.*,u.display_name AS actor_name FROM task_justification_review_events e JOIN users u ON u.id=e.actor_id
+       WHERE e.request_id=ANY($1::uuid[]) ORDER BY e.request_id,e.ordinal`, [rows.map(row=>row.id)])).rows : [];
     return {
       assignmentCycleId: context.cycleId,
       canCreate: context.canWrite && this.eligible(context) && !rows.some(row => row.assignment_cycle_id === context.cycleId),
-      requests: rows.map(row => ({
+      requests: rows.map(row => {
+        const history = events.filter(e=>e.request_id===row.id);
+        const tail = history.at(-1);
+        const current = row.state==='COMPLETED' && row.assignment_cycle_id===context.cycleId && !row.cycle_ended_at && !!row.reason;
+        const pending = tail?.kind==='CLARIFICATION_REQUESTED';
+        return {
         id: row.id, assignmentCycleId: row.assignment_cycle_id, state: row.state,
         createdAt: iso(row.created_at)!, completedAt: iso(row.completed_at), reason: row.reason,
         canRespond: row.state === "PENDING" && row.assignment_cycle_id === context.cycleId
           && row.recipient_user_id === context.actor.userId && context.task.assigneeId === context.actor.userId,
-      })),
+        reviewHeadId: tail?.id??null,
+        reviewEvents: history.map(e=>({id:e.id,actorId:e.actor_id,actorName:e.actor_name,kind:e.kind,message:e.message,
+          predecessorId:e.predecessor_id,ordinal:e.ordinal,createdAt:iso(e.created_at)!})),
+        canReview: current && context.canWrite && !pending && tail?.kind!=='ANALYZED',
+        canClarify: current && context.canWrite && !pending,
+        canRespondToClarification: current && pending && row.recipient_user_id===context.actor.userId && context.task.assigneeId===context.actor.userId,
+      }; }),
     };
+  }
+
+  async review(taskId: string, requestId: string, input: unknown, principal: AuthPrincipal): Promise<TaskJustificationContextDto> {
+    this.id(taskId); this.id(requestId);
+    const parsed=reviewTaskJustificationSchema.safeParse(input);
+    if (!parsed.success) throw new BadRequestException("Invalid justification review operation");
+    const command=parsed.data;
+    const message='message' in command ? command.message : null;
+    const fingerprint=createHash('sha256').update(JSON.stringify({taskId:taskId.toLowerCase(),requestId:requestId.toLowerCase(),
+      actorId:principal.userId,kind:command.kind,message,predecessorId:command.predecessorId})).digest('hex');
+    return this.transaction(async tx=>{
+      const context=await this.context(tx,taskId,principal);
+      const request=(await tx.query(`SELECT r.* FROM task_justification_requests r JOIN task_assignment_cycles c ON c.id=r.assignment_cycle_id
+        WHERE r.id=$1 AND c.task_id=$2 AND c.ended_at IS NULL AND r.kind='UNACKNOWLEDGED_ASSIGNMENT' FOR UPDATE OF r`,[requestId,taskId])).rows[0];
+      if (!request) throw new NotFoundException();
+      if (command.kind==='CLARIFICATION_RESPONDED') {
+        if (request.recipient_user_id!==context.actor.userId || context.task.assigneeId!==context.actor.userId) throw new NotFoundException();
+      } else if (!context.canWrite) throw new ForbiddenException();
+      if (request.state!=='COMPLETED' || request.assignment_cycle_id!==context.cycleId) throw new ConflictException("Justification cycle is no longer current");
+      const previous=(await tx.query<{request_id:string;actor_id:string;fingerprint:string}>("SELECT request_id,actor_id,fingerprint FROM task_justification_review_events WHERE id=$1",[command.operationId])).rows[0];
+      if (previous) {
+        if (previous.request_id!==requestId.toLowerCase() || previous.actor_id!==principal.userId || previous.fingerprint!==fingerprint) throw new ConflictException("Operation identity conflict");
+        return this.view(tx,context);
+      }
+      const view=await this.view(tx,context), item=view.requests.find(r=>r.id===requestId.toLowerCase());
+      if (!item || item.reviewHeadId!==command.predecessorId) throw new ConflictException("Review changed. Reload the justification.");
+      const allowed=command.kind==='ANALYZED' ? item.canReview : command.kind==='CLARIFICATION_REQUESTED' ? item.canClarify : item.canRespondToClarification;
+      if (!allowed) throw new ConflictException("Review action is no longer available");
+      if ((await tx.query('SELECT 1 FROM manager_notifications WHERE id=$1',[command.operationId])).rows.length) throw new ConflictException('Operation identity conflict');
+      const inserted=(await tx.query<{ordinal:string}>(`INSERT INTO task_justification_review_events(id,request_id,actor_id,kind,message,predecessor_id,ordinal,fingerprint)
+        SELECT $1,$2,$3,$4,$5,$6,COALESCE(MAX(ordinal),0)+1,$7 FROM task_justification_review_events WHERE request_id=$2 RETURNING ordinal`,
+        [command.operationId,requestId,context.actor.userId,command.kind,message,command.predecessorId,fingerprint])).rows[0]!;
+      await this.audit.record({ actorId:context.actor.userId,action:`TASK_JUSTIFICATION_${command.kind}`,resourceId:requestId,
+        resourceType:'TASK_JUSTIFICATION',metadata:{reviewEventId:command.operationId,assignmentCycleId:context.cycleId,ordinal:inserted.ordinal}},tx);
+      const recipient=command.kind==='CLARIFICATION_RESPONDED'
+        ? item.reviewEvents!.at(-1)!.actorId : request.recipient_user_id as string;
+      const manager=command.kind==='CLARIFICATION_RESPONDED' ? recipient : context.actor.userId;
+      await this.notification(tx,context,command.operationId,requestId,`JUSTIFICATION_${command.kind}`,recipient,manager);
+      return this.view(tx,context);
+    });
   }
 
   async list(taskId: string, principal: AuthPrincipal): Promise<TaskJustificationContextDto> {
@@ -168,7 +225,8 @@ export class TaskJustificationsService {
         r.id AS request_id,r.assignment_cycle_id AS cycle_id,n.notification_type,r.state,n.created_at,
         COALESCE(t.current_assignment_cycle_id=r.assignment_cycle_id,false) AS current_assignment,
         (n.payload->'readAtByUserId'->>$1::text IS NOT NULL) AS read,
-        CASE WHEN n.notification_type='JUSTIFICATION_RESPONDED' THEN a.metadata->>'reason' ELSE NULL END AS reason
+        CASE WHEN n.notification_type='JUSTIFICATION_RESPONDED' THEN a.metadata->>'reason'
+          WHEN e.id IS NOT NULL THEN e.message ELSE NULL END AS reason
       FROM manager_notifications n JOIN tasks t ON t.id=n.task_id
       JOIN task_justification_requests r ON r.id::text=n.payload->>'justificationRequestId'
         AND r.assignment_cycle_id::text=n.payload->>'assignmentCycleId' AND r.kind='UNACKNOWLEDGED_ASSIGNMENT'
@@ -177,6 +235,9 @@ export class TaskJustificationsService {
       LEFT JOIN audit_events a ON a.id=r.response_reference AND a.actor_id=r.recipient_user_id
         AND a.resource_id=r.id AND a.resource_type='TASK_JUSTIFICATION' AND a.action=$3
         AND a.metadata->>'assignmentCycleId'=r.assignment_cycle_id::text
+      LEFT JOIN task_justification_review_events e ON e.id=n.id AND e.request_id=r.id
+        AND n.notification_type='JUSTIFICATION_'||e.kind
+      LEFT JOIN task_justification_review_events parent ON parent.id=e.predecessor_id AND parent.request_id=e.request_id
       WHERE ($2::uuid IS NULL OR n.id=$2::uuid) AND n.payload->>'recipientUserId'=$1::text
         AND ((n.notification_type='JUSTIFICATION_REQUESTED' AND n.id=r.id AND r.recipient_user_id=u.id
           AND t.assignee_id=u.id AND t.current_assignment_cycle_id=r.assignment_cycle_id AND r.state<>'INVALIDATED')
@@ -186,7 +247,11 @@ export class TaskJustificationsService {
               AND origin.notification_type='JUSTIFICATION_REQUESTED'
               AND origin.payload->>'requestingManagerId'=u.id::text
               AND origin.payload->>'justificationRequestId'=r.id::text
-              AND origin.payload->>'assignmentCycleId'=r.assignment_cycle_id::text)))
+              AND origin.payload->>'assignmentCycleId'=r.assignment_cycle_id::text))
+        OR (e.kind IN ('ANALYZED','CLARIFICATION_REQUESTED') AND r.state='COMPLETED' AND r.recipient_user_id=u.id
+          AND t.assignee_id=u.id AND t.current_assignment_cycle_id=r.assignment_cycle_id)
+        OR (e.kind='CLARIFICATION_RESPONDED' AND e.actor_id=r.recipient_user_id AND parent.kind='CLARIFICATION_REQUESTED'
+          AND parent.actor_id=u.id AND (${TASK_MANAGEMENT_READ_SQL})))
       ORDER BY n.created_at DESC,n.id`, [principal.userId, id ?? null, responseAction])).rows;
     return rows.map(row => ({ id: row.id, taskId: row.task_id, taskCode: row.task_code, title: row.title,
       justificationRequestId: row.request_id, assignmentCycleId: row.cycle_id, type: row.notification_type,
@@ -201,7 +266,8 @@ export class TaskJustificationsService {
     id = this.id(id);
     return this.transaction(async tx => {
       const notification = (await tx.query<{ task_id: string }>(`SELECT task_id FROM manager_notifications
-        WHERE id=$1 AND notification_type IN ('JUSTIFICATION_REQUESTED','JUSTIFICATION_RESPONDED')`, [id])).rows[0];
+        WHERE id=$1 AND notification_type IN ('JUSTIFICATION_REQUESTED','JUSTIFICATION_RESPONDED','JUSTIFICATION_ANALYZED',
+          'JUSTIFICATION_CLARIFICATION_REQUESTED','JUSTIFICATION_CLARIFICATION_RESPONDED')`, [id])).rows[0];
       if (!notification) throw new NotFoundException();
       await this.context(tx, notification.task_id, principal);
       const item = (await this.inboxRows(tx, principal, id))[0];

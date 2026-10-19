@@ -5,8 +5,9 @@ import { readSchemaContract, type SchemaExecutor } from "./schema-contract";
 import { verifyManagedApplication, verifyManagedDefaults, verifyManagedFootprint, type ManagedCleanProfile } from "./managed-clean-profile";
 import { verifySchemaMigrationV18 } from "./schema-v18";
 import { verifySchemaMigrationV19, V19_TABLES } from "./schema-v19";
+import { verifySchemaMigrationV20, V20_TABLES } from "./schema-v20";
 
-export const CURRENT_SCHEMA_VERSION = 19;
+export const CURRENT_SCHEMA_VERSION = 20;
 export const CLEAN_BASELINE_ID = "report-track-clean-v16-v1";
 export const CLEAN_BASELINE_CHECKSUM =
   "60650e7aa4a8ed09711bdf16cad960cd6b622f2b15a783f3d7235fcdf7ba522c";
@@ -35,6 +36,7 @@ export const APPLICATION_TABLES = Object.freeze([
   ...CLEAN_BASELINE_APPLICATION_TABLES,
   "task_operational_events",
   ...V19_TABLES,
+  ...V20_TABLES,
 ]);
 const CLEAN_BASELINE_UNCHANGED_TABLES = Object.freeze(
   CLEAN_BASELINE_APPLICATION_TABLES.filter((table) => table !== "tasks"),
@@ -225,6 +227,7 @@ export async function verifyCleanSchema(
   profile?: ManagedCleanProfile,
   includesV18 = false,
   includesV19 = false,
+  includesV20 = false,
 ): Promise<void> {
   verifyBaselineArtifact();
   if (profile) await verifyManagedApplication(db);
@@ -244,6 +247,7 @@ export async function verifyCleanSchema(
   }
   if (includesV18) await verifySchemaMigrationV18(db, engine === "postgres");
   if (includesV19) await verifySchemaMigrationV19(db, engine === "postgres");
+  if (includesV20) await verifySchemaMigrationV20(db, engine === "postgres");
   // No shadow application objects, foreign tables, views or extra public routines are accepted.
   const expectedNames = new Set<string>([
     ...APPLICATION_TABLES,
@@ -252,12 +256,13 @@ export async function verifyCleanSchema(
     "task_code_seq",
   ]);
   const objects = await publicObjects(db);
+  if (!includesV20 && objects.some(o => (V20_TABLES as readonly string[]).includes(o.name))) initializationFailure("clean_baseline_unexpected_object");
   if (objects.some((o) => !["i", "I"].includes(o.kind) && !expectedNames.has(o.name))) {
     initializationFailure("clean_baseline_unexpected_object");
   }
   const routines = await db.query<{ count: number }>(`SELECT pg_catalog.count(*)::pg_catalog.int4 AS count FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'`);
-  if (routines.rows[0]?.count !== (includesV19 ? 2 : 1)) initializationFailure("clean_baseline_unexpected_routine");
+  if (routines.rows[0]?.count !== (includesV20 ? 3 : includesV19 ? 2 : 1)) initializationFailure("clean_baseline_unexpected_routine");
 }
 
 export async function classifySchema(
@@ -292,18 +297,19 @@ export async function classifySchema(
         receipt.baseline_version !== null ||
         !(
           (versions.length === 17 && versions.every((v, i) => v === i + 1)) ||
-          ([18,19].includes(versions.length) && versions.every((v, i) => v === i + 1))
+          ([18,19,20].includes(versions.length) && versions.every((v, i) => v === i + 1))
         )
       )
         initializationFailure("initialization_legacy_history_invalid");
       if (versions.length >= 18) await verifySchemaMigrationV18(db, engine === "postgres");
-      if (versions.length === 19) await verifySchemaMigrationV19(db, engine === "postgres");
+      if (versions.length >= 19) await verifySchemaMigrationV19(db, engine === "postgres");
+      if (versions.length === 20) await verifySchemaMigrationV20(db, engine === "postgres");
     } else if (receipt.origin === "CLEAN_BASELINE") {
       if (
         receipt.baseline_id !== CLEAN_BASELINE_ID ||
         receipt.baseline_checksum !== CLEAN_BASELINE_CHECKSUM ||
         receipt.baseline_version !== 16 ||
-        !(JSON.stringify(versions) === "[17]" || JSON.stringify(versions) === "[17,18]" || JSON.stringify(versions) === "[17,18,19]")
+        !["[17]", "[17,18]", "[17,18,19]", "[17,18,19,20]"].includes(JSON.stringify(versions))
       )
         initializationFailure("initialization_clean_history_invalid");
       if (!profile) {
@@ -311,7 +317,7 @@ export async function classifySchema(
           WHERE nspname NOT IN ('public','information_schema') AND nspname NOT LIKE 'pg_%'`);
         if (extra.rows.length) initializationFailure("clean_provider_profile_required_or_unexpected_schema");
       }
-      await verifyCleanSchema(db, engine, profile, versions.length >= 2, versions.length === 3);
+      await verifyCleanSchema(db, engine, profile, versions.length >= 2, versions.length >= 3, versions.length === 4);
     } else initializationFailure("initialization_origin_unknown");
     return { origin: receipt.origin, version: versions[versions.length - 1]!, receipt };
   }

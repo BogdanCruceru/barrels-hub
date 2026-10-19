@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Local v20 candidate boundary
+
+Slice 5 is local only. Current API verification requires v20 and refuses v19 without explicit migration policy. `migrate-devtest-v19` remains v19-only, not a v20 command. Future deployment needs separate authorization for a v20 invocation, writer exclusion, compatible API/Web artifacts and recovery. Additive does not make old binaries a safe rollback: v19 verification rejects v20. After schema commit use v20-compatible maintenance or an authorized forward fix; do not downgrade/drop history. Disposable-data acceptance does not authorize a reset. Client Production and Commercial remain outside this slice.
+
 ## Current Development/Test disposable-data exception
 
 For the specifically authorized Development/Test v19 release, full v18/Vault data recovery is no longer required by Product Owner decision. The [one-shot release runbook](DEVTEST-V19-RELEASE.md) records the completed 2026-10-19 migration on the existing DB and normal/verify API activation at approved API/Web source `b3ab71efb5686f4f9d5e37afb1653b5442b181d9`: **deployed, partial acceptance**, not fully accepted. Earlier binding/provider migration blockers below are historical, not a reason to repeat the migration. Hosted BLOCK/fulfillment/revoked-access acceptance remains incomplete; further manual testing is paused. General reopening is not authorized.

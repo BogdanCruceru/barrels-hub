@@ -1,5 +1,9 @@
 # As-built architecture — Development/Test LEGACY v19
 
+## Local Slice 5 v20 boundary — 2026-10-19
+
+Hosted runtime remains v19 below. Local Slice 5 adds `task_justification_review_events`: operation UUID, request/actor references, kind/message, same-request predecessor, unique ordinal and payload fingerprint. A Task/request-serialized append-only guard enforces the current unended cycle, original response integrity and valid clarification transitions. RLS has no browser policies; PUBLIC/anon/authenticated/service_role table/function privileges are revoked. Canonical backend authorization remains necessary. Original responses are retained; event, audit and existing recipient Inbox writes share one transaction. Replies target that round's requesting manager. No backfill or Push delivery occurs. Explicit LEGACY/CLEAN initialization applies through v20; default verify refuses v19. Historical migrations are unchanged. Separate hosted authorization and [recovery gates](RELEASE-ROLLBACK.md#local-v20-candidate-boundary) apply.
+
 ## Current deployment boundary — 2026-10-19
 
 Approved source `b3ab71efb5686f4f9d5e37afb1653b5442b181d9` is deployed to Development/Test API/Web with LEGACY v19 and normal/verify API startup: **deployed, partial acceptance**, not fully accepted. Migration/security checks passed, temporary Pre-Deploy was removed, and the old v18 API was removed. Operator-only public Edge Rules and disabled autodeploy remain in force. Push delivery and attachment API/processing/cleanup remain disabled. The [release handoff](DEVTEST-V19-RELEASE.md#deployed-state-and-development-handoff--2026-10-19) is the current runtime/acceptance source; dated local-candidate descriptions below record implementation history, not current hosted blockers.

@@ -1,4 +1,5 @@
 import { applySchemaMigrationV19 } from "./schema-v19";
+import { applySchemaMigrationV20 } from "./schema-v20";
 import { connectionTag, schemaPolicy, type ReleaseState } from "../release/release-state";
 import { mkdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
@@ -1189,16 +1190,22 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
     await this.withInitializationLock(async () => {
       const state = await classifySchema(this.schemaExecutor(), this.persistentEngine(), profile);
+      if (state.version === CURRENT_SCHEMA_VERSION) {
+        if (state.origin === "CLEAN_BASELINE") this.assertCleanDemoDisabled();
+        return;
+      }
       if (state.origin === "CLEAN_BASELINE") {
         this.assertCleanDemoDisabled();
         await this.runSchemaMigrationV18();
         await this.runSchemaMigrationV19();
+        await this.runSchemaMigrationV20();
         return;
       }
       await this.runLegacyMigrations();
       await this.runSchemaMigrationV17();
       await this.runSchemaMigrationV18();
       await this.runSchemaMigrationV19();
+      await this.runSchemaMigrationV20();
     });
     this.logger.log(this.storage + " conectat; schema v" + CURRENT_SCHEMA_VERSION + " este pregatita.");
   }
@@ -1345,6 +1352,17 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     });
   }
 
+  private async runSchemaMigrationV20(): Promise<void> {
+    if (this.pglite) {
+      await this.pgliteTransaction(db=>applySchemaMigrationV20(db,false));
+      return;
+    }
+    await this.transaction(async tx => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v20'))");
+      await applySchemaMigrationV20({ query: tx.query.bind(tx), exec: async sql => { await tx.query(sql); } }, true);
+    });
+  }
+
   /** The single authority for migration coverage; never fabricate historical ledger entries. */
   async schemaState(): Promise<SchemaState> {
     return classifySchema(this.schemaExecutor(), this.persistentEngine(), this.providerProfile());
@@ -1409,6 +1427,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await applySchemaMigrationV18(db, this.persistentEngine() === "postgres");
         await this.initializationPhase("after-v18");
         await applySchemaMigrationV19(db, this.persistentEngine() === "postgres");
+        await applySchemaMigrationV20(db, this.persistentEngine() === "postgres");
+        await this.initializationPhase("after-v20");
         await assertZeroOperationalRows(db);
         await this.initializationPhase("before-commit");
         return { status: "INITIALIZED" as const };
@@ -1478,7 +1498,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         try {
           await verifyTargetBinding(db, binding, this.pgliteDirectory);
           before = await classifySchema(db, binding.engine, profile);
-          if (before.origin !== "CLEAN_BASELINE" || before.version !== 19 ||
+          if (before.origin !== "CLEAN_BASELINE" || before.version !== CURRENT_SCHEMA_VERSION ||
               before.receipt?.initialization_id !== binding.initializationId.toLowerCase()) {
             throw new Error();
           }

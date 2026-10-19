@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TaskJustificationContextDto } from "@barrels/contracts";
 import { ApiError, createTaskJustification, listTaskJustifications, respondTaskJustification } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
+import { TaskJustificationReview } from "./TaskJustificationReview";
 
 export function TaskJustificationPanel({ taskId, token }: { taskId: string; token: string }): React.JSX.Element | null {
   const [context, setContext] = useState<TaskJustificationContextDto | null>(null);
@@ -81,6 +82,8 @@ export function TaskJustificationPanel({ taskId, token }: { taskId: string; toke
         </label>
         <Button disabled={busy || !draft.trim()} onClick={() => void submit(request.id)}>Trimite justificarea</Button>
       </> : null}
+      <TaskJustificationReview key={`${request.id}:${token}`} taskId={taskId} token={token} request={request} onUpdated={setContext}
+        onAccessDenied={() => { setContext(null); setDraft(""); }} />
     </div>)}
     {error || loadError ? <p role="alert">{error || "Justificările nu pot fi reîncărcate momentan."}</p> : null}
   </section>;

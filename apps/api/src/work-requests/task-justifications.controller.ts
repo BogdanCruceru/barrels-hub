@@ -26,6 +26,12 @@ export class TaskJustificationsController {
   respond(@Param("taskId") taskId: string, @Param("requestId") requestId: string, @Body() input: unknown, @CurrentPrincipal() principal: AuthPrincipal) {
     return this.service.respond(taskId, requestId, input, principal);
   }
+
+  @Post(":requestId/review-events")
+  @Header("Cache-Control", "no-store")
+  review(@Param("taskId") taskId: string, @Param("requestId") requestId: string, @Body() input: unknown, @CurrentPrincipal() principal: AuthPrincipal) {
+    return this.service.review(taskId,requestId,input,principal);
+  }
 }
 
 @Controller("requests/justification-notifications")

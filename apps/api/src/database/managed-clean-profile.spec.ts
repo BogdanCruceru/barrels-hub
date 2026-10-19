@@ -579,7 +579,7 @@ describe.skipIf(!harness.target.allowed)(
       expect(await readMetadataContract(asExecutor(f.app))).toEqual(metadata.postgres);
       await assertZeroOperationalRows(asExecutor(f.app));
       expect((await f.app.query("SELECT version FROM schema_migrations")).rows).toEqual([
-        { version: 17 }, { version: 18 },
+        { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 },
       ]);
       expect(await f.make().initializeClean(f.binding)).toEqual({ status: "ALREADY_INITIALIZED" });
       await expect(

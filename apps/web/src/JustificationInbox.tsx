@@ -5,6 +5,14 @@ import type { TaskJustificationNotificationDto } from "@barrels/contracts";
 import { listJustificationNotifications, markJustificationNotificationRead } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
 
+const messages: Record<TaskJustificationNotificationDto["type"], string> = {
+  JUSTIFICATION_REQUESTED: "Ți s-a solicitat justificarea nepreluării acestui task.",
+  JUSTIFICATION_RESPONDED: "Executantul a răspuns solicitării tale de justificare.",
+  JUSTIFICATION_ANALYZED: "Justificarea a fost analizată. Acest lucru nu reprezintă acceptare sau respingere.",
+  JUSTIFICATION_CLARIFICATION_REQUESTED: "Ți s-au solicitat clarificări suplimentare.",
+  JUSTIFICATION_CLARIFICATION_RESPONDED: "Executantul a răspuns clarificării solicitate de tine.",
+};
+
 export function JustificationInbox({ token, onCount }: { token: string; onCount?: (count: number | null) => void }): React.JSX.Element | null {
   const [items, setItems] = useState<TaskJustificationNotificationDto[]>([]);
   const [error, setError] = useState("");
@@ -54,7 +62,7 @@ export function JustificationInbox({ token, onCount }: { token: string; onCount?
         <p>{item.read ? "Citită" : "Necitită"} · {new Date(item.createdAt).toLocaleString("ro-RO")}</p>
         <h3 style={{ overflowWrap: "anywhere" }}>{item.taskCode} · {item.title}</h3>
         <p>{item.currentAssignment ? "Atribuirea curentă" : "Atribuire anterioară"}</p>
-        <p>{item.type === "JUSTIFICATION_REQUESTED" ? "Ți s-a solicitat justificarea nepreluării acestui task." : "Executantul a răspuns solicitării tale de justificare."}</p>
+        <p>{messages[item.type]}</p>
         {item.reason ? <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.reason}</p> : null}
         {item.type === "JUSTIFICATION_REQUESTED" && item.state === "COMPLETED" ? <p>Justificare transmisă</p> : null}
         <Button disabled={busy} onClick={() => void open(item)}>Deschide taskul</Button>

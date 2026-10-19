@@ -1,5 +1,7 @@
 # Database and object backup / isolated restore
 
+**Local Slice 5 v20 boundary (2026-10-19):** future v20 recovery validation must include the review journal, append-only guard, references, ownership, RLS and ACL. Disposable migration/rollback tests do not certify hosted recovery. Development/Test remains LEGACY v19; no hosted v20 migration is authorized. A future v20 restore requires a v20-compatible verify-mode API, not a v19 binary. Existing retention decisions and Client Production protections remain unchanged; this local implementation does not resume backup/Vault work.
+
 ## Development/Test v19 release decision
 
 Product Owner accepts losing Development/Test test data and waives full v18/Vault backup/restore as a prerequisite for this specific release. [The release runbook](DEVTEST-V19-RELEASE.md) uses the additive migration on the existing database; it does not authorize deletion, reset, Vault-key extraction or a new real backup attempt. Existing backup artifacts/evidence stay preserved. This exception does not certify whole-platform recovery, change the backup tool's security gate, waive Client Production recovery requirements, or authorize any Commercial change. Historical/default recovery gates below must be read with this explicit instance-specific exception.
