@@ -2,6 +2,8 @@
 
 ## Latest Development/Test release — 2026-10-20
 
+Local-only follow-up on `codex/fix-justification-inbox-routing`: specific justification controllers now precede `requests/:id`; real HTTP routing regression reproduces the old failure and passes after correction. All 193 focused API tests, API typecheck/build pass. No service policy, schema, Web, flags or hosted resource changed. See [local hotfix evidence](DEVTEST-V19-RELEASE.md#local-routing-hotfix--not-deployed); deployment and hosted Inbox acceptance remain separately gated.
+
 Approved Workload/reminder source `133f41de7082653f0f92e4d535b0959ba25fc0c8` is now deployed on API/Web from `codex/devtest-workload-reminders-release`, superseding eec13557 as the hosted application source. Schema remains LEGACY v20, normal/verify; no migration was run. Reminder generation, Push and attachment processing remain explicitly disabled; Edge Rules are active and autodeploy disabled. Health/readiness and authenticated Workload smoke passed; release acceptance is **BLOCKED / partial**, because the justification Inbox route is shadowed by `requests/:id` and returns 500. No code fix or rollback was attempted; the same route ordering exists in the preceding source. See [release evidence and next correction](DEVTEST-V19-RELEASE.md#workload-release-execution--2026-10-20). Earlier local and hosted records below are historical and do not override this state. Client Production and Commercial remain unchanged.
 
 ## Local managerial Workload and assignment reminders — 2026-10-20
