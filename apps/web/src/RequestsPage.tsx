@@ -34,6 +34,7 @@ import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { JustificationInbox } from "./JustificationInbox";
 import { TaskAttention } from "./TaskAttention";
+import { TaskSummary } from "./TaskSummary";
 import { watchRequestAccess } from "./request-access-refresh";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { ResolvedTaskReview } from "./ResolvedTaskReview";
@@ -139,10 +140,6 @@ function isReporterDecision(item: WorkRequestDto, principal: AuthPrincipal | nul
         (item.status === "APPROVED" || item.status === "REJECTED")) ||
         (item.kind === "SUGGESTION" && (item.status === "ACCEPTED" || item.status === "REJECTED"))),
   );
-}
-
-function hasReviewDetails(item: WorkRequestDto): boolean {
-  return item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION";
 }
 
 interface ResolutionVerificationProps {
@@ -324,6 +321,7 @@ function ManagerNotificationItem({
 function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
   return (
     <article className="request-card inbox-item unread attention task-inbox-item">
+      <p className="inbox-purpose">Acțiune · preluare</p>
       <div className="request-meta">
         <span>Task</span>
         <span>
@@ -331,8 +329,7 @@ function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
         </span>
       </div>
       <h2>{task.title}</h2>
-      <p>{task.description}</p>
-      <p className="decision-note">Responsabil: {task.assigneeName}</p>
+      <TaskSummary task={task} />
       <div className="request-footer">
         <strong className="request-status neutral">Așteaptă preluarea</strong>
         <time>{new Date(task.createdAt).toLocaleString("ro-RO")}</time>
@@ -1111,15 +1108,19 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const pageLoading = loading || (inbox && inboxFeedLoading);
 
   return (
-    <section>
+    <section className="requests-page">
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
-      <h1>{inbox ? "Inbox management" : "Cererile mele"}</h1>
+      <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
       {inbox && auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token} onCount={setAssignmentNotificationCount}/> : null}
       {inbox && auth.token ? <JustificationInbox key={`justifications:${auth.token}`} token={auth.token} onCount={setJustificationCount} /> : null}
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
       ) : null}
       {inbox ? (
+        <section className="inbox-activity" aria-label="Activitate și decizii">
+        <h2>Activitate și decizii</h2>
+        <details className="secondary-details inbox-filter-details">
+        <summary>Filtre activitate{inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? " · active" : ""}</summary>
         <div className="inbox-filters">
           <fieldset aria-label="Filtru stare" className="inbox-filter-group">
             <legend className="inbox-filter-label">Stare:</legend>
@@ -1154,6 +1155,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
             </div>
           </fieldset>
         </div>
+        </details>
+        </section>
       ) : null}
       {pageLoading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
@@ -1193,7 +1196,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
 
           const item = feedItem.item;
           const reporterDecision = inbox && isReporterDecision(item, auth.principal);
-          const canExpand = !inbox && hasReviewDetails(item);
+          const canExpand = !inbox;
           const expanded =
             canExpand && (expandedRequestId === item.id || focusedRequestId === item.id);
           const showDetails = !canExpand || expanded;
@@ -1215,6 +1218,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                 <span>{item.code}</span>
               </div>
               <h2>{item.title}</h2>
+              {inbox && reporterDecision ? <p className="inbox-purpose">{feedItem.unread ? "Informare" : "Istoric · citită"}</p> : null}
               {item.fulfillmentCompletedAt && <p>Acțiunea pentru aprobare a fost finalizată și verificată.</p>}
               {item.linkedApproval && auth.token && !reporterDecision && (
                 <LinkedApprovalInboxActions
@@ -1285,6 +1289,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   )}
                 </time>
               </div>
+              <div hidden={canExpand && !expanded}>
               {auth.token && !item.sourceTaskId ? (
                 <AttachmentPanel
                   allowRequestUpload={Boolean(
@@ -1296,6 +1301,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                   token={auth.token}
                 />
               ) : null}
+              </div>
               {inbox && auth.token && !reporterDecision && !item.sourceTaskId ? (
                 awaitsInitialReview(item) ? (
                   <ReviewTakeoverAction item={item} token={auth.token} />

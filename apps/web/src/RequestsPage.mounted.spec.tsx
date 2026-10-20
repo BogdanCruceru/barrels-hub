@@ -385,6 +385,21 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(unexpectedWarnings).toEqual([]);
   });
 
+  it("folds ordinary Request details without unmounting its attachment panel", async () => {
+    apiMocks.listRequests.mockResolvedValue([{...request,kind:'PROBLEM_REPORT',expectedBenefit:undefined,reporterId:principal.userId}]);
+    apiMocks.listRequestAttachments.mockResolvedValue([]);
+    const mounted = await mountReact(createElement(MemoryRouter,{initialEntries:['/requests']},createElement(AuthProvider,null,createElement(RequestsPage))));
+    mountedRoots.push(mounted);await flushReact();
+    expect(mounted.container.textContent).not.toContain(request.description);
+    const reads = apiMocks.listRequestAttachments.mock.calls.length;
+    await dispatchClick(exactButton(mounted.container,'Deschide'));
+    expect(mounted.container.textContent).toContain(request.description);
+    const panel=mounted.container.querySelector('.attachment-panel');
+    await dispatchClick(exactButton(mounted.container,'Închide'));
+    expect(mounted.container.querySelector('.attachment-panel')).toBe(panel);
+    expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(reads);
+  });
+
   it("keeps the real Inbox request card and assignment UI usable when photos disable", async () => {
     apiMocks.listInbox.mockResolvedValue([assignmentRequest]);
     const mounted = await mountReact(
@@ -398,7 +413,7 @@ describe("RequestsPage mounted attachment integration", () => {
     await flushReact();
     await flushReact();
 
-    expect(mounted.container.textContent).toContain("Inbox management");
+    expect(mounted.container.querySelector("h1")?.textContent).toBe("Inbox");
     expect(mounted.container.textContent).toContain(request.title);
     expect(mounted.container.textContent).toContain("Atribuie direct");
     expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
@@ -413,7 +428,7 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(1);
     expect(apiMocks.listRequestAttachments).toHaveBeenCalledWith("test-token", requestId);
 
-    expect(mounted.container.textContent).toContain("Inbox management");
+    expect(mounted.container.querySelector("h1")?.textContent).toBe("Inbox");
     expect(mounted.container.textContent).toContain(request.title);
     expect(mounted.container.textContent).toContain("Atribuie direct");
     expect(mounted.container.querySelector('input[type="file"]')).toBeNull();

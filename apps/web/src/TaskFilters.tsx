@@ -36,7 +36,7 @@ export function TaskFilters({ filters, options, actorId, onChange }: {
   );
   return <div className="task-filters">
     <label>Căutare
-      <input type="search" placeholder="Titlu, descriere sau număr task / sesizare" value={filters.q}
+      <input type="search" placeholder="Caută un task" value={filters.q}
         onChange={event => onChange({ ...filters, q: event.target.value }, true)} />
     </label>
     <div className="task-filter-toolbar">

@@ -1,0 +1,140 @@
+// Real local browser coverage. All API responses and sessions are synthetic.
+import { createRequire } from "node:module";
+import { resolve, join } from "node:path";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { createServer, type ViteDevServer } from "vite";
+import react from "@vitejs/plugin-react";
+
+const actorId="11111111-1111-4111-8111-111111111111", taskId="22222222-2222-4222-8222-222222222222";
+const locationId="33333333-3333-4333-8333-333333333333", requestId="44444444-4444-4444-8444-444444444444";
+const stamp="2030-01-01T10:00:00.000Z";
+const task={id:taskId,code:"BT-UX-001",title:"Verifică instalația de răcire și confirmă intervenția",description:"Instrucțiuni sintetice complete, păstrate în detalii.",
+  assigneeId:actorId,assigneeName:"Executant sintetic",locationId,locationName:"Locație sintetică",sourceRequestId:requestId,sourceRequestCode:"BH-UX-001",
+  status:"ASSIGNED",blockedReviewAt:null,seenAt:stamp,createdAt:stamp,updatedAt:stamp,dueAt:"2035-01-01T14:30:00.000Z"};
+const request={id:requestId,code:"BH-UX-001",title:"Sesizare sintetică",description:"Descrierea completă a sesizării sintetice.",locationId,reporterId:actorId,
+  kind:"PROBLEM_REPORT",status:"ASSIGNED",createdAt:stamp,updatedAt:stamp};
+let server:ViteDevServer,browser:any,base:string;
+const screenshots=mkdtempSync(join(tmpdir(),"barrels-ux-"));
+beforeAll(async()=>{
+  if(!process.env.BH_BROWSER_PLAYWRIGHT_MODULE || !process.env.BH_BROWSER_EXECUTABLE)throw new Error("Explicit local browser runtime required; never skip visual coverage");
+  server=await createServer({configFile:false,root:process.cwd(),plugins:[react(),{
+    name:"synthetic-workflow-ux",
+    configureServer(s){s.middlewares.use('/ux',(_req,res)=>{
+      res.setHeader('Content-Type','text/html');
+      res.end(`<html lang="ro"><head><meta name="viewport" content="width=device-width, initial-scale=1"><script type="module">import RefreshRuntime from '/@react-refresh';RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script></head><body><div id="root"></div><script type="module" src="/@id/virtual:workflow-ux"></script></body></html>`);
+    });},
+    resolveId(id){if(id==='virtual:workflow-ux')return id;},
+    load(id){if(id==='virtual:workflow-ux')return `import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter,Routes,Route}from'react-router-dom';
+      import{AuthProvider}from'/src/auth.tsx';import{saveStoredAuthSession}from'/src/auth-session.ts';import{AppShell}from'/src/AppShell.tsx';
+      import{TasksPage}from'/src/TasksPage.tsx';import{RequestsPage}from'/src/RequestsPage.tsx';import{ManagerialWorkloadPage}from'/src/TaskAttention.tsx';import'/src/styles.css';
+      const role=new URLSearchParams(location.search).get('role')||'staff';
+      saveStoredAuthSession(localStorage,{token:'synthetic-local-only',principal:{userId:'${actorId}',displayName:'Executant sintetic',roles:[role==='manager'?'EXECUTIVE_MANAGER':'STAFF'],locationIds:['${locationId}']}});
+      const h=React.createElement;
+      createRoot(document.getElementById('root')).render(h(MemoryRouter,{initialEntries:[location.pathname.replace('/ux','')||'/tasks']},h(AuthProvider,{mode:'legacy'},h(Routes,null,h(Route,{element:h(AppShell)},h(Route,{path:'/tasks',element:h(TasksPage)}),h(Route,{path:'/requests',element:h(RequestsPage)}),h(Route,{path:'/inbox',element:h(RequestsPage,{inbox:true})}),h(Route,{path:'/workload',element:h(ManagerialWorkloadPage)}))))));`;
+    },
+  }],optimizeDeps:{entries:[],include:['react','react-dom/client','react-router-dom','antd','dayjs','zod']},
+    resolve:{alias:{'@barrels/contracts':resolve(process.cwd(),'../../packages/contracts/src/index.ts')}},
+    define:{'import.meta.env.VITE_API_URL':JSON.stringify('/api/v1')},server:{host:'127.0.0.1',port:0,hmr:false}});
+  await server.listen();base=`http://127.0.0.1:${(server.httpServer!.address() as {port:number}).port}`;
+  browser=await createRequire(import.meta.url)(process.env.BH_BROWSER_PLAYWRIGHT_MODULE).chromium.launch({executablePath:process.env.BH_BROWSER_EXECUTABLE,headless:true});
+  console.log('UX_BROWSER',browser.version(),'UX_SCREENSHOTS',screenshots);
+},30000);
+afterAll(async()=>{await browser?.close();await server?.close();});
+
+async function pageFor(path:string,width:number,role='staff',state='normal'){
+  const context=await browser.newContext({viewport:{width,height:900}});context.setDefaultTimeout(12000);
+  const external:string[]=[],writes:string[]=[],errors:string[]=[];
+  await context.route('**/*',async(route:any)=>{
+    const url=new URL(route.request().url());
+    if(url.origin!==base){external.push(url.origin);return route.abort();}
+    if(!url.pathname.startsWith('/api/v1'))return route.continue();
+    const path=url.pathname.slice('/api/v1'.length);
+    if(route.request().method()!=='GET'){writes.push(path);return route.fulfill({status:409,json:{message:'Synthetic test rejects unexpected mutation'}});}
+    const principal={userId:actorId,displayName:'Executant sintetic',roles:[role==='manager'?'EXECUTIVE_MANAGER':'STAFF'],locationIds:[locationId]};
+    let data:unknown=[];
+    if(path==='/me')data=principal;
+    else if(path==='/health/ready')data={status:'ok',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'}};
+    else if(path==='/requests/tasks')data=state==='empty'?[]:[task];
+    else if(path==='/requests/task-filter-options')data={locations:[{id:locationId,name:'Locație sintetică'}],divisions:[]};
+    else if(path==='/requests/task-summary')data={active:1,overdue:0};
+    else if(path==='/requests/notification-summary')data={unread:0,blocked:0,resumed:0,resolved:0,adminClosed:0};
+    else if(path==='/requests')data=[request];
+    else if(path==='/requests/inbox')data=[];
+    else if(path.endsWith('/resume-plan'))data={state:'NONE',canDecide:false};
+    else if(path.endsWith('/responsible-division-options'))data={taskId,locationId,currentResponsibleDivision:null,options:[]};
+    else if(path.endsWith('/unacknowledged-justifications'))data={assignmentCycleId:taskId,canCreate:role==='manager',requests:[]};
+    else if(path==='/managerial-workload')data=state==='empty'?[]:[{task,reasons:['unacknowledged','overdue']}];
+    else if(path==='/task-assignment-notifications')data=[{id:taskId,task:{...task,status:'ACKNOWLEDGED',acknowledgedAt:stamp},type:'TASK_ASSIGNED',createdAt:stamp}];
+    return route.fulfill({status:state==='error'&&path==='/managerial-workload'?503:200,contentType:'application/json',body:JSON.stringify(data)});
+  });
+  const page=await context.newPage();page.on('pageerror',(e:Error)=>errors.push(e.message));
+  await page.goto(`${base}/ux${path}?role=${role}`);
+  return {page,context,external,writes,errors};
+}
+
+describe('workflow UX on real mobile and desktop viewports',()=>{
+  for(const width of [390,1280]){
+    for(const route of ['/tasks','/requests','/inbox','/workload'])it(`${route} at ${width}px preserves content, navigation and layout`,async()=>{
+      const f=await pageFor(route,width,route==='/workload'?'manager':'staff');
+      try{
+        const {page}=f;
+        await page.getByRole('heading',{level:1}).waitFor();
+        if(route==='/tasks'){
+          await page.getByRole('heading',{name:task.title,exact:true}).waitFor();
+          expect(await page.locator('.task-summary').innerText()).toContain('Executant sintetic');
+          await page.getByRole('button',{name:'Deschide taskul',exact:true}).click();
+          await page.getByRole('button',{name:'Confirmă preluarea',exact:true}).waitFor();
+          const ack=await page.getByRole('button',{name:'Confirmă preluarea',exact:true}).boundingBox();
+          const photos=await page.getByRole('button',{name:'Fotografii',exact:true}).boundingBox();
+          expect(ack!.y).toBeLessThan(photos!.y);expect(ack!.height).toBeGreaterThanOrEqual(44);
+          expect(await page.getByRole('button',{name:'Reatribuie',exact:true}).count()).toBe(0);
+          await page.getByText('Istoric operațional',{exact:true}).first().click();
+          await page.getByText('Nu există instrucțiuni manageriale.',{exact:true}).waitFor();
+          await page.screenshot({path:join(screenshots,`task-detail-${width}.png`),fullPage:true});
+          await page.getByRole('button',{name:'Înapoi la listă',exact:true}).click();
+          await page.getByRole('button',{name:'Deschide taskul',exact:true}).waitFor();
+        }else if(route==='/requests'){
+          await page.getByRole('button',{name:'Deschide',exact:true}).click();
+          await page.getByText(request.description,{exact:true}).waitFor();
+          await page.getByRole('button',{name:'Închide',exact:true}).click();
+          expect(await page.getByText(request.description,{exact:true}).isVisible()).toBe(false);
+        }else if(route==='/inbox'){
+          await page.getByRole('region',{name:'Notificări de atribuire',exact:true}).waitFor();
+          expect(await page.getByText('Informări persistente',{exact:true}).isVisible()).toBe(true);
+          expect(await page.locator('.inbox-empty').count()).toBe(0);
+          await page.getByText('Filtre activitate',{exact:true}).click();
+          await page.getByRole('button',{name:'Necitite',exact:true}).click();
+          expect(await page.getByRole('region',{name:'Notificări de atribuire',exact:true}).isVisible()).toBe(true);
+        }else{
+          await page.getByRole('heading',{name:task.title,exact:true}).waitFor();
+          expect(await page.locator('.attention-reasons li').count()).toBe(2);
+          await page.getByText('Filtre',{exact:true}).click();
+          await page.getByRole('combobox',{name:'Categorie Workload',exact:true}).click();
+          await page.getByText('Blocaj activ',{exact:true}).click();
+          await page.getByText('Nu există situații care necesită intervenție pentru filtrele curente.',{exact:true}).waitFor();
+          await page.getByRole('button',{name:'Resetează filtrele',exact:true}).click();
+          await page.getByRole('heading',{name:task.title,exact:true}).waitFor();
+          await page.keyboard.press('Escape');
+        }
+        // A fixed mobile navigation bar must not cover the end of a scrolled page.
+        await page.locator('article').last().scrollIntoViewIfNeeded();
+        await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+        const lastCard=await page.locator('article').last().boundingBox();
+        const navigation=await page.locator('nav').last().boundingBox();
+        expect(lastCard!.y+lastCard!.height).toBeLessThanOrEqual(navigation!.y);
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+        await page.screenshot({path:join(screenshots,`${route.slice(1)}-${width}.png`),fullPage:true});
+        expect(f.external).toEqual([]);expect(f.writes).toEqual([]);expect(f.errors).toEqual([]);
+      }finally{await f.context.close();}
+    },30000);
+  }
+  it.each(['empty','error'])('workload %s state has no stale/private cards',async state=>{
+    const f=await pageFor('/workload',390,'manager',state);
+    try{
+      const message=state==='empty'?'Nu există situații care necesită intervenție pentru filtrele curente.':'Datele nu pot fi verificate. Informațiile anterioare au fost ascunse.';
+      await f.page.getByText(message,{exact:true}).waitFor();expect(await f.page.locator('article').count()).toBe(0);
+    }finally{await f.context.close();}
+  },30000);
+});

@@ -423,6 +423,30 @@ describe("TasksPage mounted attachment integration", () => {
     expect(mounted.container.textContent).not.toContain("Trimite clarificarea");
   });
 
+  it("shows deadline and assignee on closed cards without expanding secondary details", async () => {
+    const mounted = await mountTasks();
+    const card = mounted.container.querySelector('article.task-card')!;
+    expect(card.querySelector('[aria-label="Rezumatul taskului"]')?.textContent).toContain(task.assigneeName);
+    expect(card.querySelector('time')?.getAttribute('datetime')).toBe(task.dueAt);
+    expect(card.textContent).not.toContain(task.description);
+    expect(card.textContent).not.toContain(`Sursă: ${task.sourceRequestCode}`);
+    expect(card.querySelector('.task-status')?.textContent).toBe('În lucru');
+    await dispatchClick(exactButton(card,'Deschide taskul'));
+    expect(card.textContent).toContain(task.description);
+  });
+
+  it("places takeover before secondary photos and keeps folded history mounted", async () => {
+    const own = {...task,status:'ASSIGNED' as const,acknowledgedAt:undefined,startedAt:undefined};
+    const mounted = await mountTasks(principal,[own],`/tasks?taskId=${task.id}`);
+    const ack = exactButton(mounted.container,'Confirmă preluarea');
+    const photos = exactButton(mounted.container,'Fotografii');
+    expect(ack.compareDocumentPosition(photos) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const history = [...mounted.container.querySelectorAll('details')].find(d=>d.querySelector('summary')?.textContent==='Istoric operațional')!;
+    expect(history.open).toBe(false);
+    expect(history.querySelector('[aria-label="Istoric operațional"]')).not.toBeNull();
+    expect(apiMocks.listTaskOperationalHistory).toHaveBeenCalled();
+  });
+
   it("confirms resolution from Task detail using the existing endpoint and updates the Task", async () => {
     const viewer: AuthPrincipal = { ...principal, roles: ["LOCATION_MANAGER"] };
     const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED" };

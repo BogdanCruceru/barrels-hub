@@ -103,7 +103,7 @@ describe("authorized attention views", () => {
   it("renders one workload card with several reasons and safely wraps mobile text", async () => {
     await render();
     expect(mounted!.container.querySelectorAll("article")).toHaveLength(1);
-    expect(mounted!.container.textContent).toContain("Nepreluat după 5 minute · Termen depășit");
+    expect([...mounted!.container.querySelectorAll('.attention-reasons li')].map(li=>li.textContent)).toEqual(["Nepreluat după 5 minute", "Termen depășit"]);
     expect(mounted!.container.querySelector("script")).toBeNull();
     expect(mounted!.container.querySelector("article")!.style.overflowWrap).toBe("anywhere");
   });
@@ -111,6 +111,21 @@ describe("authorized attention views", () => {
     api.listManagerialWorkload.mockResolvedValue([]);
     await render();
     expect(mounted!.container.textContent).toContain("Nu există situații");
+  });
+  it("keeps workload filters folded with active state visible and can reset a no-result search",async()=>{
+    await render();
+    const details=mounted!.container.querySelector('details')!;
+    expect(details.open).toBe(false);
+    expect(details.querySelector('[aria-label="Categorie Workload"]')).not.toBeNull();
+    const search=mounted!.container.querySelector('input[aria-label="Caută în Workload"]')!;
+    await runInAct(()=>{
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value')!.set!.call(search,'not-present');
+      search.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    expect(mounted!.container.querySelectorAll('article')).toHaveLength(0);
+    const resetButton=[...mounted!.container.querySelectorAll('button')].find(b=>b.textContent==='Resetează filtrele')!;
+    await dispatchClick(resetButton);
+    expect(mounted!.container.querySelectorAll('article')).toHaveLength(1);
   });
   it("filters by the existing Task search semantics", async () => {
     await render();

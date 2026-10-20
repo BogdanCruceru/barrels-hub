@@ -2367,6 +2367,42 @@ textarea:focus {
 .task-filter-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .task-filters button { min-height: 44px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .task-filter-chips button { border-radius: 20px; }
+/* Scoped workflow presentation; no global brand, lifecycle or visibility overrides. */
+.tasks-page, .requests-page, .workload-page, .task-attention { min-width: 0; }
+.list-result-count { margin: 0 0 14px; color: inherit; opacity: .75; font-size: .9rem; }
+.task-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
+.task-summary > div { min-width: 0; }
+.task-summary dt { font-size: .76rem; opacity: .8; margin-bottom: 4px; }
+.task-summary dd { margin: 0; font-size: .9rem; overflow-wrap: anywhere; }
+.task-state-line { margin: 10px 0; flex-wrap: wrap; }
+.task-overdue-label { font-weight: 700; color: #8c3024; }
+.secondary-details { margin: 12px 0; border-top: 1px solid #d5cfc5; min-width: 0; }
+.secondary-details > summary { padding: 12px 0; min-height: 44px; cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.secondary-details > summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.secondary-details[open] > summary { margin-bottom: 8px; }
+.inbox-purpose { font-size: .78rem; font-weight: 700; letter-spacing: .02em; margin-bottom: 8px !important; }
+.inbox-activity { margin-top: 24px; }
+.inbox-activity h2 { font-size: 1.1rem; margin-bottom: 4px; }
+.attention-filters { display: grid; gap: 8px; margin: 16px 0; }
+.attention-filter-options { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.attention-card { margin: 12px 0; }
+.attention-card h3 { margin: 10px 0; font-size: 1.05rem; overflow-wrap: anywhere; }
+.attention-card .attention-status { font-size: .85rem; font-weight: 700; }
+.attention-reasons { display: flex; flex-wrap: wrap; gap: 6px; list-style: none; padding: 0; margin: 12px 0; }
+.attention-reasons li { border: 1px solid currentColor; border-radius: 8px; padding: 5px 8px; font-size: .82rem; }
+:is(.tasks-page, .requests-page, .task-attention) :is(button, a.secondary, a.primary) { min-height: 44px; }
+.requests-page [hidden] { display: none; }
+@media (max-width: 600px) {
+  :is(.tasks-page, .requests-page, .workload-page) h1 { font-size: 2.25rem; line-height: 1.12; }
+  :is(.tasks-page, .requests-page, .task-attention) .request-card { padding: 16px; }
+  .task-summary, .attention-filter-options { grid-template-columns: 1fr; gap: 10px; }
+  .task-summary > div { display: grid; grid-template-columns: minmax(85px, .65fr) minmax(0, 1fr); gap: 10px; }
+  .task-summary dt { margin: 0; }
+  .task-state-line time { flex-basis: 100%; }
+  .attention-card > .ant-btn, .task-open-button { width: 100%; }
+  .inbox-filters { min-width: 0; }
+  .inbox-filter-options { flex-wrap: wrap; }
+}
 @media (max-width: 360px) {
   body:has(.tasks-page) { min-width: 0; }
   .task-filter-panel { padding: 12px; }

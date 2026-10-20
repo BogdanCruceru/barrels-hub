@@ -6,6 +6,7 @@ import { listManagerialWorkload, listTaskAssignmentNotifications } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
 import { defaultTaskFilters, filterAndSortTasks, taskFilterOptions } from "./task-filters";
 import { useAuth } from "./auth";
+import { TaskSummary, taskStatusLabels } from "./TaskSummary";
 
 const labels = {
   unacknowledged: "Nepreluat după 5 minute",
@@ -110,24 +111,30 @@ export function TaskAttention({
   if (!workload && !items.length && !state.error) return null;
   return (
     <section
+      className="task-attention"
       aria-label={workload ? "Workload managerial" : "Notificări de atribuire"}
       style={{ minWidth: 0, overflowWrap: "anywhere" }}
     >
       <h2>{workload ? "Necesită intervenție" : "Atribuiri și remindere"}</h2>
+      {!workload ? <p className="inbox-purpose">Informări persistente</p> : null}
+      {workload && state.loaded && !state.error ? <p className="list-result-count" role="status">{shown.length} {shown.length === 1 ? "task" : "taskuri"}</p> : null}
       {workload ? (
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+        <div className="attention-filters">
           <Input
             aria-label="Caută în Workload"
             placeholder="Caută taskul"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            style={{ width: 240, maxWidth: "100%" }}
+            style={{ width: "100%" }}
           />
+          <details className="secondary-details">
+          <summary>Filtre{location || category !== "all" ? ` (${Number(Boolean(location)) + Number(category !== "all")})` : ""}</summary>
+          <div className="attention-filter-options">
           <Select
             aria-label="Locație Workload"
             value={location}
             onChange={setLocation}
-            style={{ width: 240, maxWidth: "100%" }}
+            style={{ width: "100%" }}
             options={[
               { value: "", label: "Toate locațiile" },
               ...options.locations.map((o) => ({ value: o.id, label: o.name })),
@@ -137,12 +144,15 @@ export function TaskAttention({
             aria-label="Categorie Workload"
             value={category}
             onChange={setCategory}
-            style={{ width: 260, maxWidth: "100%" }}
+            style={{ width: "100%" }}
             options={[
               { value: "all", label: "Toate situațiile" },
               ...Object.entries(labels).map(([value, label]) => ({ value, label })),
             ]}
           />
+          </div>
+          </details>
+          {query || location || category !== "all" ? <Button onClick={() => {setQuery("");setLocation("");setCategory("all");}}>Resetează filtrele</Button> : null}
         </div>
       ) : null}
       {state.error ? (
@@ -159,25 +169,23 @@ export function TaskAttention({
       ) : null}
       {shown.map((item) => (
         <article
-          className="request-card"
+          className="request-card attention-card"
           key={"id" in item ? item.id : item.task.id}
           style={{ minWidth: 0, overflowWrap: "anywhere" }}
         >
-          <h3>
-            {item.task.code} · {item.task.title}
-          </h3>
-          <p>
-            {item.task.locationName} · {item.task.assigneeName}
-          </p>
+          <div className="request-meta"><span>{item.task.code}</span><span>{item.task.locationName}</span></div>
+          <h3>{item.task.title}</h3>
+          <p className="attention-status">{taskStatusLabels[item.task.status]}</p>
+          <TaskSummary task={item.task} />
           {"reasons" in item ? (
-            <p>{item.reasons.map((reason) => labels[reason]).join(" · ")}</p>
+            <ul className="attention-reasons" aria-label="Motive de intervenție">{item.reasons.map((reason) => <li key={reason}>{labels[reason]}</li>)}</ul>
           ) : (
             <p>
               {item.type === "TASK_ASSIGNED" ? "Task atribuit" : "Task nepreluat după 5 minute"} ·{" "}
               {new Date(item.createdAt).toLocaleString("ro-RO")}
             </p>
           )}
-          <Button onClick={() => void open(item)}>Deschide taskul</Button>
+          <Button type="primary" onClick={() => void open(item)}>Deschide taskul</Button>
         </article>
       ))}
     </section>
@@ -187,9 +195,9 @@ export function TaskAttention({
 export function ManagerialWorkloadPage(): React.JSX.Element {
   const auth = useAuth();
   return (
-    <main className="page">
+    <section className="workload-page">
       <h1>Workload managerial</h1>
       {auth.token ? <TaskAttention key={auth.token} token={auth.token} workload /> : null}
-    </main>
+    </section>
   );
 }

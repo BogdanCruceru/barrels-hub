@@ -52,18 +52,10 @@ import { watchTaskAccess } from "./task-access-refresh";
 import { TaskJustificationPanel } from "./TaskJustificationPanel";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 import { TaskFilters } from "./TaskFilters";
+import { TaskSummary, taskStatusLabels as statusLabels } from "./TaskSummary";
 import { TaskDeadlinePicker, toTaskDeadlineIso as toDueAtIso, toDateTimeIso } from "./TaskDeadlinePicker";
 import { canReviewTaskResolution, ResolvedTaskReview } from "./ResolvedTaskReview";
 import { filterAndSortTasks, isTaskOverdue, parseTaskFilters, serializeTaskFilters, taskFilterOptions, type TaskFilters as TaskFilterState } from "./task-filters";
-
-const statusLabels: Record<TaskStatus, string> = {
-  ACKNOWLEDGED: "Preluat",
-  ASSIGNED: "Așteaptă preluarea",
-  BLOCKED: "Blocat",
-  IN_PROGRESS: "În lucru",
-  RESOLVED: "Rezolvat",
-  ADMIN_CLOSED: "Închis",
-};
 
 const taskCardStatusClasses: Partial<Record<TaskStatus, string>> = {
   ADMIN_CLOSED: "task-card-closed",
@@ -387,7 +379,7 @@ function TaskActions({
     <div className="task-actions">
       {section === "primary" && !task.acknowledgedAt && ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status) ? (
         <button
-          className="primary"
+          className={resumeExpanded ? "secondary" : "primary"}
           disabled={pending}
           onClick={() => void perform({ action: "ACKNOWLEDGE" })}
           type="button"
@@ -445,7 +437,7 @@ function TaskActions({
       {section === "primary" && task.status === "BLOCKED" && (!task.fulfillmentApprovalId || Boolean(task.acknowledgedAt)) ? (
         <div className="task-action-section">
           <button
-            className="primary compact"
+            className={resumeExpanded || !task.acknowledgedAt ? "secondary compact" : "primary compact"}
             disabled={pending}
             onClick={() => setResumeExpanded((current) => !current)}
             type="button"
@@ -1758,6 +1750,7 @@ export function TasksPage(): React.JSX.Element {
     <section className="tasks-page">
       <p className="eyebrow">EXECUȚIE</p>
       <h1>Taskuri</h1>
+      {!loading && !error ? <p className="list-result-count" role="status">{filteredTasks.length} {filteredTasks.length === 1 ? "task" : "taskuri"}</p> : null}
       <ReassignmentRecoveryPanel recovery={reassignmentRecovery} tasks={items} />
       {focusedTask && searchParams.get("followUpCreated") === focusedTask.code && focusedTask.predecessorTaskId ?
         <p role="status">Lucrarea anterioară a fost acceptată. Taskul nou {focusedTask.code} a fost creat.</p> : null}
@@ -1831,9 +1824,20 @@ export function TasksPage(): React.JSX.Element {
                   {task.code}
                   {newTaskIds.has(task.id) ? <em className="new-label">Nou</em> : null}
                 </span>
-                <span>Sursă: {task.sourceRequestCode}</span>
+                {isOpen ? <span>Sursă: {task.sourceRequestCode}</span> : null}
               </div>
               <h2>{task.title}</h2>
+              <div className="request-footer task-state-line">
+                <strong className="task-status">{statusLabels[task.status]}</strong>
+                {isOpen ? <time dateTime={task.updatedAt}>Actualizat {new Date(task.updatedAt).toLocaleString("ro-RO")}</time> : null}
+                {!isOpen && overdue ? <span className="task-overdue-label">Termen depășit</span> : null}
+              </div>
+              {!isOpen ? <TaskSummary task={task} /> : null}
+              {isOpen ? <button type="button" className="secondary compact task-back-button" onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete("taskId"); next.delete("followUpCreated");
+                setSearchParams(next);
+              }}>Înapoi la listă</button> : null}
               {task.fulfillmentApprovalId ? <p className="muted">Punere în aplicare a unei aprobări</p> : null}
               {isOpen ? (
                 <>
@@ -1868,6 +1872,8 @@ export function TasksPage(): React.JSX.Element {
                   </dl>
                   <p>{task.description}</p>
                   {canClassifyTaskResponsibleDivision && auth.token ? (
+                    <details className="secondary-details">
+                    <summary>Schimbă divizia responsabilă</summary>
                     <ResponsibleDivisionPanel
                       key={`responsible-division:${task.id}`}
                       onClassified={recordResponsibleDivision}
@@ -1877,6 +1883,7 @@ export function TasksPage(): React.JSX.Element {
                       task={task}
                       token={auth.token}
                     />
+                    </details>
                   ) : null}
                   {reviewLabel ? (
                     <p className={`decision-note blockage-review-state ${task.blockedReviewAt && Date.parse(task.blockedReviewAt) <= currentTime ? "due" : ""}`}>
@@ -1932,10 +1939,6 @@ export function TasksPage(): React.JSX.Element {
                   ) : null}
                 </>
               ) : null}
-              <div className="request-footer">
-                <strong className="task-status">{statusLabels[task.status]}</strong>
-                <time>{new Date(task.updatedAt).toLocaleString("ro-RO")}</time>
-              </div>
               {!isOpen ? (
                 <button
                   className="secondary compact task-open-button"
@@ -1944,6 +1947,9 @@ export function TasksPage(): React.JSX.Element {
                 >
                   Deschide taskul
                 </button>
+              ) : null}
+              {isOpen && isOwnTask && auth.token && task.status !== "BLOCKED" && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED" ? (
+                <TaskActions onUpdated={updateTask} overdue={overdue} section="primary" task={task} token={auth.token} />
               ) : null}
               {isOpen && !task.fulfillmentApprovalId && auth.token && auth.principal ? (
                 <TaskApprovalsPanel task={task} token={auth.token} principal={auth.principal} />
@@ -1976,18 +1982,8 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {isOpen &&
-              isOwnTask &&
-              auth.token &&
-              task.status !== "RESOLVED" &&
-              task.status !== "ADMIN_CLOSED" ? (
-                <TaskActions
-                  onUpdated={updateTask}
-                  overdue={overdue}
-                  section="primary"
-                  task={task}
-                  token={auth.token}
-                />
+              {isOpen && isOwnTask && auth.token && task.status === "BLOCKED" ? (
+                <TaskActions onUpdated={updateTask} overdue={overdue} section="primary" task={task} token={auth.token} />
               ) : null}
               {isOpen && readsResumePlan && resumePlanLoading ? (
                 <div className="task-actions">
@@ -2008,7 +2004,7 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {isOpen && auth.token ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
+              {isOpen && auth.token ? <details className="secondary-details"><summary>Istoric operațional</summary><TaskOperationalHistory task={task} token={auth.token} /></details> : null}
               {isOpen && auth.token ? <TaskJustificationPanel key={`justification:${task.id}:${auth.token}`} taskId={task.id} token={auth.token} /> : null}
               {isOpen && task.status === "RESOLVED" && task.managerDecision !== "CLOSED" && auth.token && auth.principal && canReviewTaskResolution(auth.principal, task.locationId) ? (
                 <ResolvedTaskReview

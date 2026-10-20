@@ -2,6 +2,18 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
+## Simplificare UX implementată local — 2026-10-20
+
+Această secțiune descrie implementarea locală pe `codex/ux-workflow-simplification`; restul documentului păstrează contextul istoric de planificare. Baza este `d90387f`, înaintea filtrului experimental Web Push, păstrat separat în istoricul existent. Nu reprezintă un deployment sau acceptare pe dispozitive fizice.
+
+- Taskuri: carduri cu titlu, status, responsabil și termen; sursa, actualizarea și descrierea rămân în detalii. Întoarcerea la listă păstrează filtrele. ACK/START preced fotografiile; la BLOCKED, contextul și fotografiile rămân înaintea reluării.
+- Istoricul operațional și schimbarea diviziei sunt expandabile, fără demontarea componentelor sau pierderea stării lor. Acțiunile critice, justificările, dovezile și finalizarea rămân accesibile cu aceleași reguli.
+- Cereri: detalii expandabile inclusiv pentru sesizări, cu panoul de atașamente păstrat montat. Inbox separă informările persistente de activitate/decizii; filtrele activității nu ascund notificările personale și nu modifică citirea lor.
+- Workload: aceleași taskuri și motive autorizate, afișate cu rezumat comun, motive distincte, căutare vizibilă și filtre secundare expandabile/resetabile. Fără noi categorii, ordine de prioritizare sau reguli backend.
+- Mobil: texte care se încadrează, controale de acțiune de minimum 44 px și carduri compacte. Navigația, brandingul, culorile semantice și bibliotecile existente sunt păstrate.
+
+Verificarea folosește teste montate și Chromium real cu date exclusiv sintetice, API interceptat local și fără mutații ori trafic găzduit. Nu schimbă schema, autentificarea, autorizarea, workers, Push sau configurația instanțelor. O eventuală grupare a tuturor tipurilor de Inbox într-un singur fir per task necesită o decizie separată: ar reduce repetarea, dar poate ascunde diferența dintre evenimente persistente și acțiuni curente; nu este implementată aici.
+
 ## 1. Principii UX
 
 - mobile-first pentru angajați și executanți;
