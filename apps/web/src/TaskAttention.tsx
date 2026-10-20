@@ -19,9 +19,11 @@ type Item = ManagerialWorkloadItemDto | TaskAssignmentNotificationDto;
 export function TaskAttention({
   token,
   workload = false,
+  onCount,
 }: {
   token: string;
   workload?: boolean;
+  onCount?: (count: number | null) => void;
 }): React.JSX.Element | null {
   const [state, setState] = useState<{
     token: string;
@@ -38,6 +40,7 @@ export function TaskAttention({
     workload ? listManagerialWorkload(token) : listTaskAssignmentNotifications(token);
   useEffect(() => {
     ++epoch.current;
+    onCount?.(null);
     let active = true,
       sequence = 0;
     const refresh = async () => {
@@ -46,10 +49,15 @@ export function TaskAttention({
         const items = await (workload
           ? listManagerialWorkload(token)
           : listTaskAssignmentNotifications(token));
-        if (active && version === sequence) setState({ token, items, error: false, loaded: true });
+        if (active && version === sequence) {
+          setState({ token, items, error: false, loaded: true });
+          onCount?.(items.length);
+        }
       } catch {
-        if (active && version === sequence)
+        if (active && version === sequence) {
           setState({ token, items: [], error: true, loaded: true });
+          onCount?.(null);
+        }
       }
     };
     void refresh();
@@ -60,7 +68,7 @@ export function TaskAttention({
       ++epoch.current;
       stop();
     };
-  }, [token, workload]);
+  }, [token, workload, onCount]);
   const items = state.token === token ? state.items : [];
   const options = taskFilterOptions(items.map((item) => item.task));
   const filters = { ...defaultTaskFilters(), q: query, loc: location ? [location] : [] };
@@ -93,7 +101,10 @@ export function TaskAttention({
         throw new Error();
       navigate(`/tasks?taskId=${encodeURIComponent(item.task.id)}`);
     } catch {
-      if (version === epoch.current) setState({ token, items: [], error: true, loaded: true });
+      if (version === epoch.current) {
+        setState({ token, items: [], error: true, loaded: true });
+        onCount?.(null);
+      }
     }
   }
   if (!workload && !items.length && !state.error) return null;

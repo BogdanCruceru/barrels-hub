@@ -864,6 +864,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [assignedTasks, setAssignedTasks] = useState<TaskDto[]>([]);
   const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
   const [justificationCount, setJustificationCount] = useState<number | null>(null);
+  const [assignmentNotificationCount, setAssignmentNotificationCount] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [inboxFeedLoading, setInboxFeedLoading] = useState(inbox);
@@ -1113,7 +1114,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     <section>
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
       <h1>{inbox ? "Inbox management" : "Cererile mele"}</h1>
-      {inbox && auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token}/> : null}
+      {inbox && auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token} onCount={setAssignmentNotificationCount}/> : null}
       {inbox && auth.token ? <JustificationInbox key={`justifications:${auth.token}`} token={auth.token} onCount={setJustificationCount} /> : null}
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
@@ -1156,7 +1157,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       ) : null}
       {pageLoading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
-      {!pageLoading && !error && inbox && allInboxFeedItems.length === 0 && justificationCount === 0 ? (
+      {!pageLoading && !error && inbox && allInboxFeedItems.length === 0 && justificationCount === 0 && assignmentNotificationCount === 0 ? (
         <p className="muted inbox-empty">Nu ai elemente noi.</p>
       ) : null}
       {!pageLoading &&

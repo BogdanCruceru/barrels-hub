@@ -1224,6 +1224,45 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
   });
 
+  it.each(["TASK_ASSIGNED", "TASK_UNACKNOWLEDGED_REMINDER"] as const)(
+    "keeps persistent %s visible after ACK without a false empty message",
+    async (type) => {
+      const acknowledgedTask: TaskDto = {
+        ...assignedTask,
+        status: "ACKNOWLEDGED",
+        acknowledgedAt: "2026-08-23T01:05:00.000Z",
+      };
+      apiMocks.listInbox.mockResolvedValue([]);
+      apiMocks.listTasks.mockResolvedValue([acknowledgedTask]);
+      apiMocks.listTaskAssignmentNotifications.mockResolvedValue([{
+        id: "persistent-assignment-notice", type,
+        createdAt: assignedTask.createdAt, task: acknowledgedTask,
+      }]);
+      const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
+      mountedRoots.push(mounted);
+      await flushReact();
+      const notices = mounted.container.querySelector('[aria-label="Notificări de atribuire"]');
+      expect(notices?.textContent).toContain(acknowledgedTask.title);
+      expect(notices?.querySelectorAll("article")).toHaveLength(1);
+      expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
+    },
+  );
+
+  it("waits for assignment notifications before declaring the whole Inbox empty", async () => {
+    apiMocks.listInbox.mockResolvedValue([]);
+    let resolveNotices!: (items: []) => void;
+    apiMocks.listTaskAssignmentNotifications.mockReturnValue(new Promise<[]>(resolve => { resolveNotices = resolve; }));
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+      createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
+    mountedRoots.push(mounted);
+    await flushReact();
+    expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
+    resolveNotices([]);
+    await flushReact();
+    expect(mounted.container.querySelector(".inbox-empty")?.textContent).toBe("Nu ai elemente noi.");
+  });
+
   it("shows persistent justification notifications in the real Inbox without a false empty message", async () => {
     apiMocks.listInbox.mockResolvedValue([]);
     apiMocks.listJustificationNotifications.mockResolvedValue([{
