@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { scanAssignmentReminders } from "../work-requests/task-assignment-notifications";
 import type { RoleCode, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
 import { readableTaskIds } from "../authorization/task-read.policy";
@@ -118,6 +119,56 @@ function subscriptionFromRow(row: SubscriptionRow): StoredPushSubscription {
 
 @Injectable()
 export class PushDeliveryRepository {
+  async scanAssignmentReminders(): Promise<void> {
+    await this.database.transaction(scanAssignmentReminders);
+  }
+
+  async markAssignmentDispatchStarted(claim: ClaimedPushDelivery, workerId: string): Promise<boolean> {
+    // Autocommit BEFORE network I/O, outside the lock-holding transaction. If
+    // receipt commit is lost, this durable marker forbids automatic resend.
+    const result=await this.database.query(`UPDATE push_deliveries SET last_error_code='ASSIGNMENT_DISPATCH_STARTED'
+      WHERE id=$1 AND status='PROCESSING' AND lease_owner=$2 AND lease_expires_at>clock_timestamp() RETURNING id`,[claim.deliveryId,workerId]);
+    return result.rows.length===1;
+  }
+
+  async withAssignmentDelivery(claim: ClaimedPushDelivery, work: (locked: PushDeliveryRepository) => Promise<void>): Promise<boolean> {
+    const expected = claim.event.expected;
+    if (expected.kind !== "ASSIGNMENT_CYCLE" || !("taskId" in claim.event)) return false;
+    const taskId=claim.event.taskId;
+    return this.database.transaction(async tx => {
+      const task = await tx.query(`SELECT id FROM tasks WHERE id=$1 FOR SHARE`,[taskId]);
+      if (!task.rows.length) return false;
+      const allowed = await tx.query(`SELECT t.id FROM tasks t
+        JOIN users u ON u.id=$2 JOIN task_assignment_cycles c ON c.id=t.current_assignment_cycle_id
+        WHERE t.id=$1 AND c.id=$3 AND c.task_id=t.id AND c.ended_at IS NULL
+          AND c.assigned_at IS NOT NULL AND c.assignee_id=u.id AND t.assignee_id=u.id
+          AND u.active AND u.location_ids @> jsonb_build_array(t.location_id)
+          AND (NOT $4::boolean OR (t.payload->>'status'='ASSIGNED'
+            AND NULLIF(t.payload->>'acknowledgedAt','') IS NULL
+            AND c.assigned_at+interval '5 minutes'<=clock_timestamp())) FOR SHARE OF u`,
+        [taskId,claim.event.recipientUserId,expected.assignmentCycleId,expected.reminder]);
+      if (!allowed.rows.length) return false;
+      const subscription=await tx.query(`SELECT id FROM push_subscriptions
+        WHERE id=$1 AND user_id=$2 AND active FOR SHARE`,[claim.subscriptionId,claim.event.recipientUserId]);
+      if (!subscription.rows.length) return false;
+      // Reassignment/ACK/BLOCK and user-access revocation serialize with the send.
+      // Delivery receipt/subscription updates must use this same connection, not
+      // wait behind our own subscription lock through another pool checkout.
+      let pending=Promise.resolve();
+      const serial:DatabaseTransaction={query:<Row extends QueryResultRow>(sql:string,values?:readonly unknown[])=>{
+        const result=pending.then(()=>tx.query<Row>(sql,values));
+        pending=result.then(()=>undefined,()=>undefined);
+        return result;
+      }};
+      const locked = new PushDeliveryRepository({
+        enabled: true,
+        query: serial.query,
+        transaction: <T>(callback: (transaction: DatabaseTransaction) => Promise<T>) => callback(serial),
+      } as unknown as DatabaseService);
+      await work(locked);
+      return true;
+    });
+  }
   constructor(private readonly database: DatabaseService) {}
 
   async canReadTask(userId: string, taskId: string): Promise<boolean> {
@@ -458,6 +509,9 @@ export class PushDeliveryRepository {
                delivery.status = 'PENDING'
                OR (
                  delivery.status = 'PROCESSING'
+                 AND NOT (COALESCE(delivery.last_error_code,'')='ASSIGNMENT_DISPATCH_STARTED'
+                   AND EXISTS (SELECT 1 FROM outbox_events e WHERE e.id=delivery.outbox_event_id
+                     AND e.event_type IN ('push.task.assignment_cycle','push.task.unacknowledged_reminder')))
                  AND delivery.lease_expires_at IS NOT NULL
                  AND delivery.lease_expires_at <= now()
                )

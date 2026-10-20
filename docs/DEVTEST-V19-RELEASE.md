@@ -1,5 +1,11 @@
 # Development/Test v20: disposable-data release and historical v19 record
 
+## Future Workload / assignment reminder release — local preparation only
+
+The local `codex/workload-assignment-reminders` candidate requires no schema migration and no new hosted service. Do not run either one-shot migration CLI. A separately authorized combined API/Web release must retain v20 verify, controlled access, disabled autodeploy and attachment processing, and identify/exclude incompatible old writers before enabling new notification generation. Review existing pending legacy assignment Push events and preserve uncertain delivery evidence; do not replay historical events or clear browser data.
+
+`TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED` defaults off. Enabling it separately authorizes the existing worker to generate persistent Inbox reminders even when `WEB_PUSH_DELIVERY_ENABLED=false`; it does not itself enable outbound Push. Actual Push delivery requires its own approved configuration/activation. Publish and accept the compatible Web/service worker before sending the new reminder type, which older cached workers do not recognize. No live flags or services were changed during implementation. Test synthetic assignment/ACK/BLOCK, same/new-assignee reassignment, revoked access, scope/cycle changes, restart/concurrency and both notification types; then separately validate iOS/Android/desktop permissions, closed app, locked phone, offline/TTL and click-through under approved restricted test access. Do not claim device delivery/sound guarantees or hosted acceptance from local PASS. Preserve the deployed v20 partial-acceptance record below until a separately authorized release changes it.
+
 ## Deployed v20 state and development handoff — 2026-10-20
 
 **DEPLOYED, PARTIAL ACCEPTANCE; not fully accepted.** Approved API/Web source `eec13557b18b2f0b055099a633d81e29453c4cf9` is deployed from `codex/devtest-v20-release`. This record supersedes the dated local-preparation and v19 snapshots below. Evidence is retained from the completed release operations and Product Owner handoff; this documentation closeout performs no hosted inspection or changes.

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { recordAssignmentNotification } from "./task-assignment-notifications";
 import { TaskAssignmentCyclesRepository } from "./task-assignment-cycles.repository";
 import type {
   CreateLinkedApprovalInput,
@@ -425,10 +426,10 @@ export class WorkRequestsRepository {
     });
   }
 
-  async listReadableTasks(principal: AuthPrincipal): Promise<TaskDto[]> {
+  async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<TaskDto[]> {
     if (!this.database?.enabled) return this.filterReadableTasks(principal, await this.listTasks());
     // Projection and authorization share one database snapshot.
-    const result = await this.database.query<TaskRow>(
+    const result = await (transaction ?? this.database).query<TaskRow>(
       `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
               responsible_division_id, source_request_id, ${taskDisplayProjection}
        FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ORDER BY created_at DESC`,
@@ -775,6 +776,7 @@ export class WorkRequestsRepository {
         [fulfillment.id, approval.id, fulfillment.assigneeId, approval.locationId, approval.fulfillmentDivision!.id,
           fulfillment.dueAt, JSON.stringify(taskPayload(fulfillment)), fulfillment.createdAt]);
         if (inserted.rows.length !== 1) throw linkedApprovalConflict("linked_approval_fulfillment_conflict");
+        await recordAssignmentNotification(transaction, fulfillment.id);
       }
       await audit(transaction);
       await this.publishLinkedEvents(events, transaction);
@@ -997,6 +999,7 @@ export class WorkRequestsRepository {
           task.updatedAt,
         ],
       );
+      await recordAssignmentNotification(transaction, task.id);
       return result.rows[0] ? taskFromRow(result.rows[0]) : task;
     }
     this.tasks.set(task.id, structuredClone(task));
@@ -1657,6 +1660,7 @@ export class WorkRequestsRepository {
           };
         }
 
+        if (assigneeChanged) await recordAssignmentNotification(transaction, current.id);
         if (updatedRequest) {
           const requestUpdate = await transaction.query(
             `UPDATE work_requests
@@ -2145,6 +2149,7 @@ export class WorkRequestsRepository {
         );
         const saved = updateResult.rows[0] ? taskFromRow(updateResult.rows[0]) : undefined;
         if (!saved) throw new TaskReassignmentConflictError();
+        await recordAssignmentNotification(transaction, saved.id);
 
         const requestUpdate = await transaction.query(
           `UPDATE work_requests
@@ -2332,6 +2337,7 @@ export class WorkRequestsRepository {
         );
         const saved = taskUpdate.rows[0] ? taskFromRow(taskUpdate.rows[0]) : undefined;
         if (!saved) throw new TaskReassignmentConflictError();
+        if (input.action === "REASSIGN") await recordAssignmentNotification(transaction, saved.id);
         const requestUpdate = await transaction.query(
           `UPDATE work_requests SET ${sourceRequestSyncSet} WHERE id=$1 AND updated_at=$4 RETURNING id`,
           [request.id, JSON.stringify(updatedRequest), changedAt, request.updatedAt],

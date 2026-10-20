@@ -33,6 +33,7 @@ import { canUploadReportForRequest } from "./attachments/attachment-upload-state
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { JustificationInbox } from "./JustificationInbox";
+import { TaskAttention } from "./TaskAttention";
 import { watchRequestAccess } from "./request-access-refresh";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { ResolvedTaskReview } from "./ResolvedTaskReview";
@@ -1112,6 +1113,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     <section>
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
       <h1>{inbox ? "Inbox management" : "Cererile mele"}</h1>
+      {inbox && auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token}/> : null}
       {inbox && auth.token ? <JustificationInbox key={`justifications:${auth.token}`} token={auth.token} onCount={setJustificationCount} /> : null}
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>

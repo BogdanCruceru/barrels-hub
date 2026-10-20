@@ -1,0 +1,184 @@
+import { Button, Input, Select } from "antd";
+import { useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
+import { listManagerialWorkload, listTaskAssignmentNotifications } from "./api";
+import { watchTaskAccess } from "./task-access-refresh";
+import { defaultTaskFilters, filterAndSortTasks, taskFilterOptions } from "./task-filters";
+import { useAuth } from "./auth";
+
+const labels = {
+  unacknowledged: "Nepreluat după 5 minute",
+  manual: "Solicitare de justificare activă",
+  blocked: "Blocaj activ",
+  overdue: "Termen depășit",
+  review: "Justificare de analizat",
+};
+type Item = ManagerialWorkloadItemDto | TaskAssignmentNotificationDto;
+
+export function TaskAttention({
+  token,
+  workload = false,
+}: {
+  token: string;
+  workload?: boolean;
+}): React.JSX.Element | null {
+  const [state, setState] = useState<{
+    token: string;
+    items: Item[];
+    error: boolean;
+    loaded: boolean;
+  }>({ token, items: [], error: false, loaded: false });
+  const [query, setQuery] = useState(""),
+    [location, setLocation] = useState(""),
+    [category, setCategory] = useState("all");
+  const navigate = useNavigate();
+  const epoch = useRef(0);
+  const load = () =>
+    workload ? listManagerialWorkload(token) : listTaskAssignmentNotifications(token);
+  useEffect(() => {
+    ++epoch.current;
+    let active = true,
+      sequence = 0;
+    const refresh = async () => {
+      const version = ++sequence;
+      try {
+        const items = await (workload
+          ? listManagerialWorkload(token)
+          : listTaskAssignmentNotifications(token));
+        if (active && version === sequence) setState({ token, items, error: false, loaded: true });
+      } catch {
+        if (active && version === sequence)
+          setState({ token, items: [], error: true, loaded: true });
+      }
+    };
+    void refresh();
+    const stop = watchTaskAccess(() => void refresh());
+    return () => {
+      active = false;
+      ++sequence;
+      ++epoch.current;
+      stop();
+    };
+  }, [token, workload]);
+  const items = state.token === token ? state.items : [];
+  const options = taskFilterOptions(items.map((item) => item.task));
+  const filters = { ...defaultTaskFilters(), q: query, loc: location ? [location] : [] };
+  const matching = new Set(
+    filterAndSortTasks(
+      items.map((item) => item.task),
+      filters,
+      Date.now(),
+    ).map((task) => task.id),
+  );
+  const shown = items.filter(
+    (item) =>
+      matching.has(item.task.id) &&
+      (!workload ||
+        category === "all" ||
+        ("reasons" in item && item.reasons.includes(category as keyof typeof labels))),
+  );
+  async function open(item: Item) {
+    const version = epoch.current;
+    try {
+      const fresh = await load();
+      if (version !== epoch.current) return;
+      if (
+        !fresh.some(
+          (row) =>
+            row.task.id === item.task.id &&
+            (!("id" in item) || ("id" in row && row.id === item.id)),
+        )
+      )
+        throw new Error();
+      navigate(`/tasks?taskId=${encodeURIComponent(item.task.id)}`);
+    } catch {
+      if (version === epoch.current) setState({ token, items: [], error: true, loaded: true });
+    }
+  }
+  if (!workload && !items.length && !state.error) return null;
+  return (
+    <section
+      aria-label={workload ? "Workload managerial" : "Notificări de atribuire"}
+      style={{ minWidth: 0, overflowWrap: "anywhere" }}
+    >
+      <h2>{workload ? "Necesită intervenție" : "Atribuiri și remindere"}</h2>
+      {workload ? (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, marginBottom: 12 }}>
+          <Input
+            aria-label="Caută în Workload"
+            placeholder="Caută taskul"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            style={{ width: 240, maxWidth: "100%" }}
+          />
+          <Select
+            aria-label="Locație Workload"
+            value={location}
+            onChange={setLocation}
+            style={{ width: 240, maxWidth: "100%" }}
+            options={[
+              { value: "", label: "Toate locațiile" },
+              ...options.locations.map((o) => ({ value: o.id, label: o.name })),
+            ]}
+          />
+          <Select
+            aria-label="Categorie Workload"
+            value={category}
+            onChange={setCategory}
+            style={{ width: 260, maxWidth: "100%" }}
+            options={[
+              { value: "all", label: "Toate situațiile" },
+              ...Object.entries(labels).map(([value, label]) => ({ value, label })),
+            ]}
+          />
+        </div>
+      ) : null}
+      {state.error ? (
+        <p role="alert">Datele nu pot fi verificate. Informațiile anterioare au fost ascunse.</p>
+      ) : null}
+      {!state.loaded ? (
+        <p>Se încarcă…</p>
+      ) : !state.error && !shown.length ? (
+        <p>
+          {workload
+            ? "Nu există situații care necesită intervenție pentru filtrele curente."
+            : "Nu există notificări disponibile."}
+        </p>
+      ) : null}
+      {shown.map((item) => (
+        <article
+          className="request-card"
+          key={"id" in item ? item.id : item.task.id}
+          style={{ minWidth: 0, overflowWrap: "anywhere" }}
+        >
+          <h3>
+            {item.task.code} · {item.task.title}
+          </h3>
+          <p>
+            {item.task.locationName} · {item.task.assigneeName}
+          </p>
+          {"reasons" in item ? (
+            <p>{item.reasons.map((reason) => labels[reason]).join(" · ")}</p>
+          ) : (
+            <p>
+              {item.type === "TASK_ASSIGNED" ? "Task atribuit" : "Task nepreluat după 5 minute"} ·{" "}
+              {new Date(item.createdAt).toLocaleString("ro-RO")}
+            </p>
+          )}
+          <Button onClick={() => void open(item)}>Deschide taskul</Button>
+        </article>
+      ))}
+    </section>
+  );
+}
+
+export function ManagerialWorkloadPage(): React.JSX.Element {
+  const auth = useAuth();
+  return (
+    <main className="page">
+      <h1>Workload managerial</h1>
+      {auth.token ? <TaskAttention key={auth.token} token={auth.token} workload /> : null}
+    </main>
+  );
+}

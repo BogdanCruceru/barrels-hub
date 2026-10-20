@@ -58,6 +58,8 @@ export function HomePage(): React.JSX.Element {
     <section>
       <p className="eyebrow">BUN VENIT</p>
       <h1>Ce ai nevoie să faci?</h1>
+      {auth.principal?.roles.some(role=>["EXECUTIVE_MANAGER","LOCATION_MANAGER","DIVISION_MANAGER"].includes(role))
+        ? <Link to="/workload">Workload managerial — situații care necesită intervenție</Link> : null}
       <p className="muted">Locațiile tale: {auth.principal?.locationIds.length ?? 0}</p>
       {executive && catalogState?.context === catalogContext && catalogState.state === "empty" ? (
         <SetupGuidance title="Configurează organizația">

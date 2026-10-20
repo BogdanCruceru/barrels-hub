@@ -9,6 +9,7 @@ import { HomePage } from "./HomePage";
 import { LoginPage } from "./LoginPage";
 import { RequestsPage } from "./RequestsPage";
 import { TasksPage } from "./TasksPage";
+import { ManagerialWorkloadPage } from "./TaskAttention";
 import { brand } from "./brand";
 import { LoginBrand } from "./BrandIdentity";
 
@@ -78,6 +79,7 @@ export function App(): React.JSX.Element {
         <Route element={<RequestsPage />} path="requests" />
         <Route element={<RequestsPage inbox />} path="inbox" />
         <Route element={<TasksPage />} path="tasks" />
+        <Route element={<ManagerialWorkloadPage />} path="workload" />
         <Route
           element={
             <ExecutiveOnly>

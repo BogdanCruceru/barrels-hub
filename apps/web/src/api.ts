@@ -1,4 +1,5 @@
 import { brand } from "./brand";
+import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
 import type {
   RequestReportExportQuery,
@@ -1124,3 +1125,6 @@ export function respondTaskJustification(token: string, taskId: string, requestI
     method: "POST", body: JSON.stringify({ reason }),
   }));
 }
+
+export const listManagerialWorkload = (token:string) => request<ManagerialWorkloadItemDto[]>("/managerial-workload",authorized(token));
+export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications",authorized(token));

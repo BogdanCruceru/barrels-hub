@@ -367,6 +367,9 @@ export function derivePushPayload(
 function validExpected(value: unknown): value is PushExpectedState {
   if (!isRecord(value) || typeof value.kind !== "string") return false;
   switch (value.kind) {
+    case "ASSIGNMENT_CYCLE":
+      return uuidPattern.test(requiredString(value.assigneeId) ?? "") &&
+        uuidPattern.test(requiredString(value.assignmentCycleId) ?? "") && typeof value.reminder === "boolean";
     case "ASSIGNMENT":
       return Boolean(requiredString(value.assigneeId) && canonicalIso(value.taskUpdatedAt));
     case "BLOCKED_CLARIFICATION":
@@ -595,8 +598,14 @@ export function revalidationFailure(
   if (!context.task) return "TASK_NOT_FOUND";
   const { task, updatedAt } = context.task;
   switch (parsed.type) {
+    case "TASK_UNACKNOWLEDGED_REMINDER":
+      return expected.kind === "ASSIGNMENT_CYCLE" && expected.reminder &&
+        task.status === "ASSIGNED" && !task.acknowledgedAt && task.assigneeId === parsed.recipientUserId
+        ? null : "ASSIGNMENT_CHANGED";
     case "TASK_ASSIGNED":
     case "TASK_REASSIGNED":
+      if (expected.kind === "ASSIGNMENT_CYCLE") return !expected.reminder &&
+        task.assigneeId === parsed.recipientUserId ? null : "ASSIGNMENT_CHANGED";
       return expected.kind === "ASSIGNMENT" &&
         task.assigneeId === parsed.recipientUserId &&
         task.assigneeId === expected.assigneeId &&
@@ -772,12 +781,12 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    if (!this.config.enabled) return;
+    if (!this.config.enabled && !this.config.assignmentNotificationsEnabled) return;
     if (!this.repository.available) {
       this.logger.warn("Web Push delivery necesită un DATA_STORE PostgreSQL/PGlite persistent.");
       return;
     }
-    this.sender.assertConfigured();
+    if (this.config.enabled) this.sender.assertConfigured();
     await this.runOnce();
     if(this.stopping)return;
     this.interval = setInterval(
@@ -793,7 +802,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
   }
 
   runOnce(): Promise<void> {
-    if (!this.config.enabled || !this.repository.available || this.running || this.stopping) return Promise.resolve();
+    if ((!this.config.enabled && !this.config.assignmentNotificationsEnabled) || !this.repository.available || this.running || this.stopping) return Promise.resolve();
     const cycle=this.release?this.release.work(()=>this.runCycle()):this.runCycle();
     this.activeCycle=cycle;
     void cycle.then(()=>{if(this.activeCycle===cycle)this.activeCycle=undefined;},()=>{if(this.activeCycle===cycle)this.activeCycle=undefined;});
@@ -802,6 +811,8 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
   private async runCycle():Promise<void> {
     this.running = true;
     try {
+      if (this.config.assignmentNotificationsEnabled) await this.repository.scanAssignmentReminders();
+      if (!this.config.enabled || this.stopping) return;
       const cutover = await this.repository.ensureCutoverMarker();
       if(this.stopping)return;
       await this.repository.scanDeadlineSources(cutover);
@@ -842,6 +853,11 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       this.config.batchSize,
     );
     for (const source of sources) {
+      // Cycle notifications replace these two legacy Push sources; no double alert.
+      if (this.config.assignmentNotificationsEnabled && ["task.assigned", "task.reassigned"].includes(source.type)) {
+        await this.repository.markLifecycleEventProcessed(source.id, cutover);
+        continue;
+      }
       if (source.type === "request.created" || source.type === "request.review_decided" || source.type === "request.fulfillment_completed") {
         const request = await this.repository.findRequest(source.aggregateId);
         const expected = expectedState(source);
@@ -889,48 +905,59 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     }
   }
 
-  private async processClaim(claim: ClaimedPushDelivery): Promise<void> {
+  private async processClaim(claim: ClaimedPushDelivery, cycleLocked = false, repository = this.repository): Promise<void> {
+    if (!parseDerivedPushPayload(claim.event)) {
+      await repository.cancelDelivery(claim.deliveryId, this.workerId, "INVALID_PUSH_EVENT");
+      await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      return;
+    }
+    if (claim.event.expected.kind === "ASSIGNMENT_CYCLE" && !cycleLocked) {
+      const allowed = await repository.withAssignmentDelivery(claim, locked => this.processClaim(claim, true, locked));
+      if (!allowed) {
+        await repository.cancelDelivery(claim.deliveryId, this.workerId, "ASSIGNMENT_CHANGED");
+        await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      }
+      return;
+    }
     if (claim.attemptCount > this.config.maxAttempts) {
-      await this.repository.markPermanentFailure(
+      await repository.markPermanentFailure(
         claim.deliveryId,
         claim.subscriptionId,
         this.workerId,
         null,
         "MAX_ATTEMPTS",
       );
-      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       return;
     }
 
-    if (!parseDerivedPushPayload(claim.event)) {
-      await this.repository.cancelDelivery(claim.deliveryId, this.workerId, "INVALID_PUSH_EVENT");
-      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
-      return;
-    }
-
-    const context = await this.repository.loadDeliveryContext(claim, this.workerId);
+    const context = await repository.loadDeliveryContext(claim, this.workerId);
     if (!context) return;
     // Approval events keep their independent authority. Task events must still be
     // readable now, not merely when queued (scope/role/location/Division may change).
     const taskReadDenied = "taskId" in context.event &&
-      !(await this.repository.canReadTask(context.event.recipientUserId, context.event.taskId));
+      !(await repository.canReadTask(context.event.recipientUserId, context.event.taskId));
     const cancellation = taskReadDenied ? "TASK_READ_FORBIDDEN" : revalidationFailure(context, this.authorization);
     if (cancellation || !context.subscription) {
-      await this.repository.cancelDelivery(
+      await repository.cancelDelivery(
         claim.deliveryId,
         this.workerId,
         cancellation ?? "SUBSCRIPTION_NOT_FOUND",
       );
-      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       return;
     }
 
     const payload = publicPushPayload(context.event, claim.outboxEventId);
 
+    if (cycleLocked && !(await this.repository.markAssignmentDispatchStarted(claim, this.workerId))) return;
+
     try {
-      const result = await this.sender.send(context.subscription, payload, this.config.ttlSeconds);
+      const result = cycleLocked
+        ? await this.sender.send(context.subscription, payload, this.config.ttlSeconds, 10_000)
+        : await this.sender.send(context.subscription, payload, this.config.ttlSeconds);
       if (result.statusCode >= 200 && result.statusCode < 300) {
-        await this.repository.markDeliverySent(
+        await repository.markDeliverySent(
           claim.deliveryId,
           claim.subscriptionId,
           this.workerId,
@@ -941,28 +968,29 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
           message: "",
           name: "PushProviderError",
           statusCode: result.statusCode,
-        });
+        }, repository);
       }
     } catch (error) {
       // An unacknowledged send or receipt write can mean external delivery
       // happened. Preserve its lease; never turn this uncertainty into a retry.
-      if(this.release && typeof (error as PushProviderError).statusCode!=="number") {
+      if((cycleLocked || this.release) && typeof (error as PushProviderError).statusCode!=="number") {
         this.deliveryUnknown=true;
-        this.release.markUnresolved("push_delivery_outcome_unknown");
+        this.release?.markUnresolved("push_delivery_outcome_unknown");
         return;
       }
-      await this.handleProviderFailure(claim, error as PushProviderError);
+      await this.handleProviderFailure(claim, error as PushProviderError, repository);
     }
-    await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+    await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
   }
 
   private async handleProviderFailure(
     claim: ClaimedPushDelivery,
     error: PushProviderError,
+    repository = this.repository,
   ): Promise<void> {
     const statusCode = typeof error.statusCode === "number" ? error.statusCode : null;
     if (statusCode === 404 || statusCode === 410) {
-      await this.repository.markProviderGone(
+      await repository.markProviderGone(
         claim.deliveryId,
         claim.subscriptionId,
         this.workerId,
@@ -974,7 +1002,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     const retryable =
       statusCode === null || statusCode === 408 || statusCode === 429 || statusCode >= 500;
     if (!retryable) {
-      await this.repository.markPermanentFailure(
+      await repository.markPermanentFailure(
         claim.deliveryId,
         claim.subscriptionId,
         this.workerId,
@@ -984,7 +1012,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       return;
     }
     if (claim.attemptCount >= this.config.maxAttempts) {
-      await this.repository.markPermanentFailure(
+      await repository.markPermanentFailure(
         claim.deliveryId,
         claim.subscriptionId,
         this.workerId,
@@ -1001,7 +1029,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       this.random,
       statusCode === 429 ? retryAfterSeconds(error) : undefined,
     );
-    await this.repository.retryDelivery(
+    await repository.retryDelivery(
       claim.deliveryId,
       claim.subscriptionId,
       this.workerId,

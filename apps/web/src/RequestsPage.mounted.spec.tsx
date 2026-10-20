@@ -40,6 +40,7 @@ const apiMocks = vi.hoisted(() => ({
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
   listJustificationNotifications: vi.fn(),
+  listTaskAssignmentNotifications: vi.fn(),
   listRequestAttachments: vi.fn(),
   listRequests: vi.fn(),
   listTasks: vi.fn(),
@@ -61,6 +62,7 @@ vi.mock("./api", async (importOriginal) => ({
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
   listJustificationNotifications: apiMocks.listJustificationNotifications,
+  listTaskAssignmentNotifications: apiMocks.listTaskAssignmentNotifications,
   listRequestAttachments: apiMocks.listRequestAttachments,
   listRequests: apiMocks.listRequests,
   listTasks: apiMocks.listTasks,
@@ -339,6 +341,7 @@ describe("RequestsPage mounted attachment integration", () => {
     apiMocks.listRequests.mockResolvedValue([request]);
     apiMocks.listTasks.mockResolvedValue([]);
     apiMocks.listJustificationNotifications.mockResolvedValue([]);
+    apiMocks.listTaskAssignmentNotifications.mockResolvedValue([]);
     apiMocks.markManagerNotificationRead.mockImplementation(
       async (_token: string, _notificationId: string) => ({
         ...operationalNotification,

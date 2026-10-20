@@ -1,5 +1,13 @@
 # Current permissions — read and write are separate
 
+## Workload and assignment notifications — local candidate
+
+`GET /api/v1/managerial-workload` and `GET /api/v1/task-assignment-notifications` require the existing JWT guard and return no-store responses. Workload uses current active identity, explicit canonical Location access, the existing management READ predicate (Executive, scoped Location Manager or exact scoped Division Manager), and existing Task-read projection. Staff/assignee/reporter visibility alone grants no managerial workload. Empty Location access returns no data. There are no new Task write permissions, decisions or organization changes.
+
+Assignment Inbox returns only the current assignee's own events for the current unended cycle, with active identity, Location access and renewed Task read. Reassignment hides the old recipient/cycle; revocation removes access even with stale JWT claims. New personal types are outside the general managerial notification allowlist. Client-supplied IDs, browser filters or hidden links grant nothing. Web refresh/navigation rechecks backend availability and clears cached cards on authorization/read failure.
+
+Reminder generation locks Task and current recipient; dispatch additionally locks the subscription and revalidates current cycle, active user, Location access, ACK/BLOCK and subscription ownership. Mutations racing these locks serialize; already submitted provider messages cannot be recalled. Existing RLS/ACL and roles are unchanged. Logical event deduplication uses existing outbox uniqueness, and uncertain sends are not automatically replayed. No new Push delivery is enabled by this local change; hosted activation requires separate authorization.
+
 ## Slice 5 — local managerial justification review v20
 
 `POST /requests/tasks/:taskId/unacknowledged-justifications/:requestId/review-events` rechecks canonical backend authorization. Manager ANALYZED/CLARIFICATION_REQUESTED requires existing Task **write** authority, not merely managerial read. Clarification requires a nonblank message. The original recipient/current assignee may submit CLARIFICATION_RESPONDED only after a pending clarification. ANALYZED is analysis only; no acceptance/rejection, sanctions, automatic deadlines, round limits or escalation.

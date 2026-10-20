@@ -1322,6 +1322,7 @@ export interface PushConfigurationDto {
 }
 
 export const taskPushNotificationTypes = [
+  "TASK_UNACKNOWLEDGED_REMINDER",
   "TASK_ASSIGNED",
   "TASK_REASSIGNED",
   "TASK_BLOCKED_CLARIFICATION",
@@ -1404,3 +1405,14 @@ export const pilotLocations = [
   { id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03", code: "CP", name: "Corner Pub" },
 ] as const;
 export * from "./task-justification";
+
+export interface TaskAssignmentNotificationDto {
+  id: string;
+  type: "TASK_ASSIGNED" | "TASK_UNACKNOWLEDGED_REMINDER";
+  createdAt: string;
+  task: TaskDto;
+}
+export interface ManagerialWorkloadItemDto {
+  task: TaskDto;
+  reasons: Array<"unacknowledged" | "manual" | "blocked" | "overdue" | "review">;
+}

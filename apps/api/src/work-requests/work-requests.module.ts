@@ -1,4 +1,6 @@
 import { Module } from "@nestjs/common";
+import { TaskAttentionController } from "./task-attention.controller";
+import { TaskAttentionService } from "./task-attention.service";
 import { AuthModule } from "../auth/auth.module";
 import { OrganizationModule } from "../organization/organization.module";
 import { AdminTaskResponsibleDivisionController } from "./admin-task-responsible-division.controller";
@@ -16,10 +18,11 @@ import { TaskJustificationsController, TaskJustificationNotificationsController 
 import { TaskJustificationsService } from "./task-justifications.service";
 
 @Module({
-  controllers: [AdminTaskResponsibleDivisionController, LinkedApprovalsController, WorkRequestsController, TaskJustificationsController, TaskJustificationNotificationsController],
+  controllers: [TaskAttentionController, AdminTaskResponsibleDivisionController, LinkedApprovalsController, WorkRequestsController, TaskJustificationsController, TaskJustificationNotificationsController],
   exports: [TaskOperationalEventsRepository, WorkRequestsRepository],
   imports: [AuthModule, OrganizationModule],
   providers: [
+    TaskAttentionService,
     TaskJustificationsService,
     LinkedApprovalsService,
     AdminTaskResponsibleDivisionRepository,
