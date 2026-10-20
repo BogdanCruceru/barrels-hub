@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Latest Development/Test release — 2026-10-20
+
+Approved Workload/reminder source `133f41de7082653f0f92e4d535b0959ba25fc0c8` is now deployed on API/Web from `codex/devtest-workload-reminders-release`, superseding eec13557 as the hosted application source. Schema remains LEGACY v20, normal/verify; no migration was run. Reminder generation, Push and attachment processing remain explicitly disabled; Edge Rules are active and autodeploy disabled. Health/readiness and authenticated Workload smoke passed; release acceptance is **BLOCKED / partial**, because the justification Inbox route is shadowed by `requests/:id` and returns 500. No code fix or rollback was attempted; the same route ordering exists in the preceding source. See [release evidence and next correction](DEVTEST-V19-RELEASE.md#workload-release-execution--2026-10-20). Earlier local and hosted records below are historical and do not override this state. Client Production and Commercial remain unchanged.
+
 ## Local managerial Workload and assignment reminders — 2026-10-20
 
 Branch `codex/workload-assignment-reminders`, base `a368170b09e0448168177c96aa8e11a959170306`: persistent personal TASK_ASSIGNED and five-minute TASK_UNACKNOWLEDGED_REMINDER events reuse existing Inbox/outbox/Push delivery and v19 cycles on schema v20, without a migration. New event generation is disabled by default (`TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED` absent/false). Workload is a scoped read API plus mobile-friendly Web view, one Task with all applicable attention reasons; existing Task projection/filter helpers are reused. See [architecture, timing and uncertain-delivery limitations](ARCHITECTURE.md#local-workload-and-assignment-reminders--2026-10-20) and [permissions](PERMISSIONS.md#workload-and-assignment-notifications--local-candidate).

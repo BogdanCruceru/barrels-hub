@@ -1,5 +1,17 @@
 # Development/Test v20: disposable-data release and historical v19 record
 
+## Workload release execution — 2026-10-20
+
+**Deployed, partial acceptance; release acceptance BLOCKED.** API/Web now run approved SHA `133f41de7082653f0f92e4d535b0959ba25fc0c8` from `codex/devtest-workload-reminders-release` in Development/Test only. This supersedes the eec13557 hosted-source record below. API deployment `2a751c9a-bbb3-456f-be00-484b92ce30f8` and Web deployment `cb42fd25-42b1-409f-b6d3-6dbf020546de` are online with one replica each; prior deployments are no longer active. No schema files changed and no migration or data-changing test was run. API remains normal/verify on schema v20; Pre-Deploy is empty.
+
+The effective API start command explicitly forces `TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED=false WEB_PUSH_DELIVERY_ENABLED=false ATTACHMENTS_ENABLED=false`. Both autodeploy controls remain disabled; both Edge Rules remain enabled in order (Allow operator `95.76.72.144`, then Block all other public paths/sources). Local public IP matched the Allow rule. Client Production/Commercial sources and remote branch refs were inspected read-only and remain unchanged. Only the dedicated release branch was pushed.
+
+Direct and proxied health/readiness passed (HTTP 200; persistent DB and current-schema readiness). Workload and assignment Inbox endpoints rejected unauthenticated direct/proxied GETs with 401. Existing operator session survived Web refresh. Authenticated Workload loaded one Task without errors; a nonmatching search returned the correct empty state. Inbox assignment notification read showed no error and zero cards while generation was disabled; no assignment/reminder/Push was created for testing. Positive notification delivery, revoked-account/cycle tests and physical-device acceptance remain unexecuted here; retained local evidence is separate.
+
+**Acceptance blocker:** the existing justification Inbox GET `/api/v1/requests/justification-notifications` hits generic `requests/:id` and returns HTTP 500 (`invalid input syntax for type uuid: "justification-notifications"`). The shadowing controller order and generic route also exist in eec13557; its old runtime logs contain no matching observed failure, so prior hosted occurrence is unverified. No unapproved fix or rollback was attempted: reverting to that source would retain the same route conflict. Functional probing stopped and the test tab was closed to stop polling. Next authorization: local routing correction with an actual HTTP transport regression test, followed by a separately approved DevTest release. Keep restrictions and notification generation disabled.
+
+Recovery remains schema-v20-compatible code only, without a downgrade/reset or migration replay. The prior v20-compatible deployment remains identified above for a separately evaluated release regression; it is not a fix for this route conflict. No general access, workers or notifications were enabled.
+
 ## Future Workload / assignment reminder release — local preparation only
 
 The local `codex/workload-assignment-reminders` candidate requires no schema migration and no new hosted service. Do not run either one-shot migration CLI. A separately authorized combined API/Web release must retain v20 verify, controlled access, disabled autodeploy and attachment processing, and identify/exclude incompatible old writers before enabling new notification generation. Review existing pending legacy assignment Push events and preserve uncertain delivery evidence; do not replay historical events or clear browser data.
