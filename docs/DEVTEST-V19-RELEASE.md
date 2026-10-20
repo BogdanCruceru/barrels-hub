@@ -1,4 +1,30 @@
-# Development/Test v19: disposable-data release
+# Development/Test v20: disposable-data release and historical v19 record
+
+## Deployed v20 state and development handoff — 2026-10-20
+
+**DEPLOYED, PARTIAL ACCEPTANCE; not fully accepted.** Approved API/Web source `eec13557b18b2f0b055099a633d81e29453c4cf9` is deployed from `codex/devtest-v20-release`. This record supersedes the dated local-preparation and v19 snapshots below. Evidence is retained from the completed release operations and Product Owner handoff; this documentation closeout performs no hosted inspection or changes.
+
+- Target: Railway `talented-wisdom`, project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`, environment `d1e67287-4880-47c7-aae5-f98f48141298` (provider name `production`, logical Development/Test); Supabase `ogjorcenpvkrknjvarve`, LEGACY v20.
+- API service `c1bb2912-88df-49d1-9d47-d8de2338050c`, normal deployment `2a4e1949-5e58-4561-b0df-1cbeec1a77b8`; Web service `424378c4-f2a9-48b1-a95c-620871339aa8`, deployment `3d97c7f7-b8da-40b2-a008-fc2d260a7fd3`. Both online with one running replica at the activation check; no pending work or deployment errors observed. API startup is normal/verify. Direct and Web-proxied readiness returned HTTP 200; unauthenticated Task reads returned 401. Existing operator session survived refresh; this is smoke evidence, not the designated two-account acceptance flow.
+- The guarded v20 CLI ran exactly once in maintenance deployment `b7d81183-9225-4ce4-9c28-75152594b825`, with PASS/schema20/no-HTTP/no-workers receipt. Read-only checks confirmed LEGACY ledger 1–20, preserved existing data at migration, the review journal/constraints/FKs/append-only guard, RLS/ACL and no partial migration. Old v19 writers were zero at the migration gate. Temporary Pre-Deploy command and timeout were removed and verified absent before normal activation. **Do not rerun either migration CLI.**
+- Activation checks retained 37 Tasks, 47 Requests, three assignment cycles, zero justification requests/review events, zero orphan review references and zero duplicate ordinals; Push delivery records remained 388. These are scoped integrity checks, not proof of unexecuted workflows or full backup recovery.
+- Both API/Web autodeploy remain **DISABLED**. Edge Rules remain enabled: priority 10 Allow operator IPv4 `95.76.72.144` (verified at activation), priority 20 Block 403 for all other public sources/all paths, including IPv6. Private networking is separate. General access has not reopened; earlier operator mobile-data denial is historical evidence, not a new independent external-source API probe. Reverify operator IP before future access changes.
+- API process overrides remain `WEB_PUSH_DELIVERY_ENABLED=false ATTACHMENTS_ENABLED=false`: Push delivery and attachment API/processing/cleanup are disabled. No enablement, general reopening or promotion is authorized by this handoff. Client Production and Commercial remain unchanged.
+
+### V20 acceptance explicitly deferred
+
+Product Owner pauses further authenticated manual testing and resumes separately scoped development. Slice 3–5 are implemented and deployed, but the following hosted tests are **NOT EXECUTED / BLOCKED, not PASS**:
+
+| Area | Unexecuted controlled acceptance |
+|---|---|
+| Slice 3 — manual justifications | Manager creates a request for a current ASSIGNED/unacknowledged cycle; designated executor responds; authorized manager reads; duplicate/concurrent requests and retries produce no duplicates |
+| Slice 4 — persistent Inbox | Request/reply notifications reach the correct participants; persist after refresh/relogin; read state and authorized Task navigation work |
+| Slice 5 — managerial review | ANALYZED; required-message CLARIFICATION_REQUESTED; executor supplementary reply; subsequent analysis; multiple rounds preserve ordered history without overwrite or duplication |
+| Backend authorization / cycle integrity | Wrong actor, revoked Location access and changed/invalidated assignment cycle are denied without writes or information exposure; review/reply retries remain authorized and idempotent |
+
+The browser had an operator session, not a designated manager/executor test pair; no authentication bypass or real-account permission changes were attempted. To resume acceptance, the operator must authenticate the designated test accounts interactively. Earlier BLOCK/fulfillment/revoked-access acceptance also remains incomplete. Prior local tests and v19 reassignment/PWA evidence remain distinct and do not turn these hosted cases into PASS. Do not clear UNKNOWN operation identities to force a refresh.
+
+Recovery after v20 commit must use approved v20-compatible maintenance/verify code or a separately reviewed forward fix, never a v19/v18 binary, schema downgrade, ledger edit or automatic reset. Disposable Development/Test data waive the full v18/Vault recovery prerequisite only; they authorize neither deletion nor reconstruction. Existing artifacts remain protected. Client Production recovery requirements are unchanged. This handoff authorizes no new hosted operations.
 
 ## Combined Slice 3–5 / v20 release preparation — LOCAL ONLY, 2026-10-19
 
