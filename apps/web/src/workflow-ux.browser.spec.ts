@@ -84,16 +84,26 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
         if(route==='/tasks'){
           await page.getByRole('heading',{name:task.title,exact:true}).waitFor();
           expect(await page.locator('.task-summary').innerText()).toContain('Executant sintetic');
+          await page.getByRole('searchbox').fill('răcire');
           await page.getByRole('button',{name:'Deschide taskul',exact:true}).click();
           await page.getByRole('button',{name:'Confirmă preluarea',exact:true}).waitFor();
           const ack=await page.getByRole('button',{name:'Confirmă preluarea',exact:true}).boundingBox();
           const photos=await page.getByRole('button',{name:'Fotografii',exact:true}).boundingBox();
           expect(ack!.y).toBeLessThan(photos!.y);expect(ack!.height).toBeGreaterThanOrEqual(44);
+          expect(ack!.y).toBeGreaterThanOrEqual(0);
+          const fold=width<720?(await page.locator('nav[aria-label="Navigație principală"]').boundingBox())!.y:900;
+          expect(ack!.y+ack!.height).toBeLessThanOrEqual(fold);
+          const description=await page.getByText(task.description,{exact:true}).boundingBox();
+          expect(description!.y).toBeGreaterThanOrEqual(0);
+          expect(description!.y+description!.height).toBeLessThanOrEqual(ack!.y);
+          expect(await page.getByRole('searchbox').isVisible()).toBe(false);
+          expect(await page.getByText(task.description,{exact:true}).isVisible()).toBe(true);
           expect(await page.getByRole('button',{name:'Reatribuie',exact:true}).count()).toBe(0);
           await page.getByText('Istoric operațional',{exact:true}).first().click();
           await page.getByText('Nu există instrucțiuni manageriale.',{exact:true}).waitFor();
           await page.screenshot({path:join(screenshots,`task-detail-${width}.png`),fullPage:true});
           await page.getByRole('button',{name:'Înapoi la listă',exact:true}).click();
+          expect(await page.getByRole('searchbox').evaluate((el:HTMLInputElement)=>el.value)).toBe('răcire');
           await page.getByRole('button',{name:'Deschide taskul',exact:true}).waitFor();
         }else if(route==='/requests'){
           await page.getByRole('button',{name:'Deschide',exact:true}).click();
@@ -102,7 +112,10 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
           expect(await page.getByText(request.description,{exact:true}).isVisible()).toBe(false);
         }else if(route==='/inbox'){
           await page.getByRole('region',{name:'Notificări de atribuire',exact:true}).waitFor();
-          expect(await page.getByText('Informări persistente',{exact:true}).isVisible()).toBe(true);
+          expect(await page.getByRole('heading',{name:'Informări',exact:true}).isVisible()).toBe(true);
+          const action=await page.locator('.inbox-list > article').first().boundingBox();
+          const information=await page.getByRole('heading',{name:'Informări',exact:true}).boundingBox();
+          expect(action!.y).toBeLessThan(information!.y);
           expect(await page.locator('.inbox-empty').count()).toBe(0);
           await page.getByText('Filtre activitate',{exact:true}).click();
           await page.getByRole('button',{name:'Necitite',exact:true}).click();
@@ -123,7 +136,9 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
         await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
         const lastCard=await page.locator('article').last().boundingBox();
         const navigation=await page.locator('nav').last().boundingBox();
-        expect(lastCard!.y+lastCard!.height).toBeLessThanOrEqual(navigation!.y);
+        if(width<720)expect(lastCard!.y+lastCard!.height).toBeLessThanOrEqual(navigation!.y);
+        else expect(await page.locator('nav[aria-label="Navigație principală"]').evaluate((el:Element)=>getComputedStyle(el).position)).toBe('static');
+        if(route==='/workload')expect(await page.getByRole('link',{name:'Workload',exact:true}).getAttribute('aria-current')).toBe('page');
         expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
         await page.screenshot({path:join(screenshots,`${route.slice(1)}-${width}.png`),fullPage:true});
         expect(f.external).toEqual([]);expect(f.writes).toEqual([]);expect(f.errors).toEqual([]);

@@ -116,7 +116,6 @@ export function TaskAttention({
       style={{ minWidth: 0, overflowWrap: "anywhere" }}
     >
       <h2>{workload ? "Necesită intervenție" : "Atribuiri și remindere"}</h2>
-      {!workload ? <p className="inbox-purpose">Informări persistente</p> : null}
       {workload && state.loaded && !state.error ? <p className="list-result-count" role="status">{shown.length} {shown.length === 1 ? "task" : "taskuri"}</p> : null}
       {workload ? (
         <div className="attention-filters">
@@ -175,8 +174,6 @@ export function TaskAttention({
         >
           <div className="request-meta"><span>{item.task.code}</span><span>{item.task.locationName}</span></div>
           <h3>{item.task.title}</h3>
-          <p className="attention-status">{taskStatusLabels[item.task.status]}</p>
-          <TaskSummary task={item.task} />
           {"reasons" in item ? (
             <ul className="attention-reasons" aria-label="Motive de intervenție">{item.reasons.map((reason) => <li key={reason}>{labels[reason]}</li>)}</ul>
           ) : (
@@ -185,7 +182,9 @@ export function TaskAttention({
               {new Date(item.createdAt).toLocaleString("ro-RO")}
             </p>
           )}
-          <Button type="primary" onClick={() => void open(item)}>Deschide taskul</Button>
+          <p className="attention-status">{taskStatusLabels[item.task.status]}</p>
+          <TaskSummary task={item.task} />
+          <Button type="default" onClick={() => void open(item)}>Deschide taskul</Button>
         </article>
       ))}
     </section>

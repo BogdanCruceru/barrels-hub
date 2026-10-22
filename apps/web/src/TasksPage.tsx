@@ -1747,14 +1747,15 @@ export function TasksPage(): React.JSX.Element {
   }, [auth.token]);
 
   return (
-    <section className="tasks-page">
-      <p className="eyebrow">EXECUȚIE</p>
+    <section className={`tasks-page ${focusedTask ? "task-detail-page" : ""}`}>
+      <div className="workflow-heading">
       <h1>Taskuri</h1>
       {!loading && !error ? <p className="list-result-count" role="status">{filteredTasks.length} {filteredTasks.length === 1 ? "task" : "taskuri"}</p> : null}
+      </div>
       <ReassignmentRecoveryPanel recovery={reassignmentRecovery} tasks={items} />
       {focusedTask && searchParams.get("followUpCreated") === focusedTask.code && focusedTask.predecessorTaskId ?
         <p role="status">Lucrarea anterioară a fost acceptată. Taskul nou {focusedTask.code} a fost creat.</p> : null}
-      <TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} />
+      <div hidden={Boolean(focusedTask)}><TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} /></div>
       {currentCatalog?.error && <div role="alert" className="error">
         <p>{currentCatalog.error}</p>
         <button type="button" className="secondary compact" onClick={() => void reloadFilterCatalog()}>Reîncarcă opțiunile</button>
@@ -1819,6 +1820,11 @@ export function TasksPage(): React.JSX.Element {
               key={task.id}
               tabIndex={-1}
             >
+              {isOpen ? <button type="button" className="secondary compact task-back-button" onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete("taskId"); next.delete("followUpCreated");
+                setSearchParams(next);
+              }}>Înapoi la listă</button> : null}
               <div className="request-meta">
                 <span>
                   {task.code}
@@ -1833,11 +1839,7 @@ export function TasksPage(): React.JSX.Element {
                 {!isOpen && overdue ? <span className="task-overdue-label">Termen depășit</span> : null}
               </div>
               {!isOpen ? <TaskSummary task={task} /> : null}
-              {isOpen ? <button type="button" className="secondary compact task-back-button" onClick={() => {
-                const next = new URLSearchParams(searchParams);
-                next.delete("taskId"); next.delete("followUpCreated");
-                setSearchParams(next);
-              }}>Înapoi la listă</button> : null}
+
               {task.fulfillmentApprovalId ? <p className="muted">Punere în aplicare a unei aprobări</p> : null}
               {isOpen ? (
                 <>

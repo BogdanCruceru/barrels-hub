@@ -1,5 +1,10 @@
 # Barrel Hub — operational current state
 
+## Local UX-2 candidate — 2026-10-22
+
+The local-only `work/ux-2-compaction` branch starts at UX-1 `9b60a235e36b0c8fc40ce46cf1252c63917f1b35`, excluding experimental Push `825d823`. ACK is at y=505–554 px in the identical captured 390×900 scenario (previously 889–938); Tasks/Workload show two complete mobile cards and three desktop cards. Inbox retains all records/actions while grouping actions before information with stable component identity. Desktop navigation is in normal page flow, with an active managerial Workload destination. No backend/schema/auth/worker/Push/instance change. Relevant Web regressions 277 PASS + Chromium 10 PASS; typecheck/build PASS. See [current UX-2 behavior, measurements and acceptance limits](05-ui-spec.md#ux-2--compactare-și-prioritizare-locală-2026-10-22). Local commit is not push, deployment or physical-device acceptance. Earlier local UX-1 and hosted checkpoints below are historical evidence.
+
+
 ## Local workflow UX simplification — 2026-10-20
 
 `codex/ux-workflow-simplification`, based on `d90387f`, changes only Web presentation/tests and documentation: essential Task summaries, expandable secondary details, explicit list return, clearer Inbox context and compact managerial Workload. Existing authorization, actions, persistent notifications, filters and attachment state are preserved. See [implemented UX scope and limits](05-ui-spec.md#simplificare-ux-implementată-local--2026-10-20). Experimental Push commits remain on their existing branch and are not included in this candidate. No hosted access, configuration change or deployment occurred during this task; the hosted evidence below is retained, not reverified by this local UI work. Physical-device acceptance and any promotion require separate verification/authorization.

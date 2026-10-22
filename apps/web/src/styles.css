@@ -2638,3 +2638,69 @@ textarea:focus {
 @media (max-width: 360px) {
   [data-brand="report-track"] .login-logo { width: min(100%, 180px); }
 }
+
+/* UX-2: compact workflow presentation; lifecycle and access policies are unchanged. */
+.tasks-page [hidden] { display: none !important; }
+.workflow-heading { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 12px; }
+.workflow-heading .list-result-count { margin: 0; }
+:is(.tasks-page, .requests-page, .workload-page) h1 { font-size: 2rem; line-height: 1.15; }
+.task-detail-page .workflow-heading { margin-bottom: 8px; }
+.task-detail-page .task-back-button { margin: 0 0 8px; }
+.task-detail-page .task-context { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; margin: 12px 0; }
+.task-detail-page .task-context dt { font-size: .76rem; }
+.task-detail-page .task-context dd { font-size: .9rem; }
+.task-detail-page .task-state-line { margin: 6px 0; }
+.task-detail-page .request-meta { font-size: .72rem; }
+.task-detail-page .task-actions { margin-top: 12px; padding-top: 12px; }
+.task-summary { margin: 10px 0; gap: 6px 16px; }
+.task-summary > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.task-summary dt { margin: 0; }
+.task-summary dd { font-size: .86rem; }
+.task-card:not(.focused-task) { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 16px; padding: 14px 16px; }
+.task-card:not(.focused-task) > .request-meta { grid-column: 1 / -1; }
+.task-card:not(.focused-task) > :is(h2, .task-state-line, .task-summary) { grid-column: 1; }
+.task-card:not(.focused-task) > .task-open-button { grid-column: 2; grid-row: 2 / 5; align-self: center; margin: 0; }
+.task-card:not(.focused-task) .task-state-line { margin: 6px 0; }
+.task-card:not(.focused-task) h2 { margin: 6px 0; }
+.attention-filters { grid-template-columns: minmax(0, 1fr) auto; align-items: start; margin: 10px 0; }
+.attention-filters .secondary-details { margin: 0; border: 0; min-width: 110px; }
+.attention-filters .secondary-details[open] { grid-column: 1 / -1; }
+.attention-filters input, .attention-filters .ant-select-selector { min-height: 44px !important; }
+.attention-filter-options { margin-bottom: 10px; }
+.attention-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 16px; padding: 14px 16px; }
+.attention-card > .request-meta { grid-column: 1 / -1; }
+.attention-card > :is(h3, .attention-reasons, .attention-status, .task-summary, p) { grid-column: 1; margin: 4px 0; }
+.attention-card > .ant-btn { grid-column: 2; grid-row: 2 / 6; align-self: center; }
+.attention-card h3 { margin: 4px 0; }
+.attention-reasons { margin: 4px 0; gap: 4px 12px; }
+.attention-reasons li { border: 0; border-radius: 0; padding: 0; font-weight: 700; color: #844016; }
+.inbox-activity { margin-top: 12px; }
+.inbox-information-heading { font-size: 1.1rem; margin: 16px 0 0; }
+.inbox-information-heading, .workload-page .task-attention > h2 { font-size: 1.1rem; margin: 8px 0; }
+.inbox-list > .task-attention > h2 { font-size: .95rem; margin: 10px 0 6px; }
+.inbox-active-filters { font-size: .85rem; margin: 4px 0 10px; }
+.bottom-nav:has(a[href="/workload"]) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.bottom-nav a { min-height: 44px; }
+@media (min-width: 720px) {
+  .app-shell { padding-bottom: 0; }
+  .bottom-nav { position: static; inset: auto; width: min(900px, calc(100% - 32px)); margin: 12px auto 0; transform: none; border-radius: 12px; box-shadow: none; }
+  .content { padding-top: 18px; }
+  .task-filters { grid-template-columns: minmax(0, 1fr) minmax(250px, .6fr); align-items: end; gap: 10px 16px; margin-bottom: 14px; }
+  .task-filters > :is(.task-filter-panel, .task-filter-chips) { grid-column: 1 / -1; }
+  .tasks-page { padding-bottom: 24px; }
+}
+@media (max-width: 719px) {
+  :is(.tasks-page, .requests-page, .workload-page) h1 { font-size: 1.75rem; }
+  .content { padding-top: 18px; }
+  .task-filters { gap: 8px; margin-bottom: 12px; }
+  .task-summary { grid-template-columns: 1fr; gap: 4px; }
+  .task-summary > div { display: flex; gap: 6px; }
+  .task-card:not(.focused-task), .attention-card { display: block; padding: 12px 14px; }
+  .task-card:not(.focused-task) > .task-open-button, .attention-card > .ant-btn { margin-top: 8px; width: 100%; }
+  .attention-filters { grid-template-columns: minmax(0, 1fr) auto; }
+  .attention-card > :is(.task-summary, .attention-reasons) { margin: 6px 0; }
+  .bottom-nav:has(a[href="/workload"]) a { padding: 8px 2px; font-size: .69rem; gap: 3px; }
+  .task-detail-page .task-state-line time { flex-basis: auto; }
+}
+
+.task-open-button { background: #fffdf8; border: 1px solid #bcb4a8; }

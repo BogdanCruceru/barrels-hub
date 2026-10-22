@@ -289,14 +289,6 @@ export function AppShell(): React.JSX.Element {
           {logoutError}
         </p>
       ) : null}
-      <main className="content">
-        {currentCounters && counterErrors.length > 0 ? (
-          <p className="muted" role="status">
-            Contoarele nu au putut fi actualizate. Se reîncearcă automat.
-          </p>
-        ) : null}
-        <Outlet />
-      </main>
       <nav className="bottom-nav" aria-label="Navigație principală">
         <NavLink to="/">Acasă</NavLink>
         <NavLink to="/new">Creează</NavLink>
@@ -320,7 +312,17 @@ export function AppShell(): React.JSX.Element {
           Inbox
           {inboxSignalCount ? <span className="notification-badge">{inboxSignalCount}</span> : null}
         </NavLink>
+        {auth.principal?.roles.some(role => ["EXECUTIVE_MANAGER", "LOCATION_MANAGER", "DIVISION_MANAGER"].includes(role)) ? <NavLink to="/workload">Workload</NavLink> : null}
       </nav>
+      <main className="content">
+        {currentCounters && counterErrors.length > 0 ? (
+          <p className="muted" role="status">
+            Contoarele nu au putut fi actualizate. Se reîncearcă automat.
+          </p>
+        ) : null}
+        <Outlet />
+      </main>
+
     </div>
   );
 }
