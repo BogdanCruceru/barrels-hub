@@ -28,11 +28,11 @@ beforeAll(async()=>{
     resolveId(id){if(id==='virtual:workflow-ux')return id;},
     load(id){if(id==='virtual:workflow-ux')return `import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter,Routes,Route}from'react-router-dom';
       import{AuthProvider}from'/src/auth.tsx';import{saveStoredAuthSession}from'/src/auth-session.ts';import{AppShell}from'/src/AppShell.tsx';
-      import{TasksPage}from'/src/TasksPage.tsx';import{RequestsPage}from'/src/RequestsPage.tsx';import{ManagerialWorkloadPage}from'/src/TaskAttention.tsx';import'/src/styles.css';
+      import{HomePage}from'/src/HomePage.tsx';import{TasksPage}from'/src/TasksPage.tsx';import{RequestsPage}from'/src/RequestsPage.tsx';import{ManagerialWorkloadPage}from'/src/TaskAttention.tsx';import'/src/styles.css';
       const role=new URLSearchParams(location.search).get('role')||'staff';
       saveStoredAuthSession(localStorage,{token:'synthetic-local-only',principal:{userId:'${actorId}',displayName:'Executant sintetic',roles:[role==='manager'?'EXECUTIVE_MANAGER':'STAFF'],locationIds:['${locationId}']}});
       const h=React.createElement;
-      createRoot(document.getElementById('root')).render(h(MemoryRouter,{initialEntries:[location.pathname.replace('/ux','')||'/tasks']},h(AuthProvider,{mode:'legacy'},h(Routes,null,h(Route,{element:h(AppShell)},h(Route,{path:'/tasks',element:h(TasksPage)}),h(Route,{path:'/requests',element:h(RequestsPage)}),h(Route,{path:'/inbox',element:h(RequestsPage,{inbox:true})}),h(Route,{path:'/workload',element:h(ManagerialWorkloadPage)}))))));`;
+      createRoot(document.getElementById('root')).render(h(MemoryRouter,{initialEntries:[location.pathname.replace('/ux','')||'/']},h(AuthProvider,{mode:'legacy'},h(Routes,null,h(Route,{element:h(AppShell)},h(Route,{path:'/',element:h(HomePage)}),h(Route,{path:'/tasks',element:h(TasksPage)}),h(Route,{path:'/requests',element:h(RequestsPage)}),h(Route,{path:'/inbox',element:h(RequestsPage,{inbox:true})}),h(Route,{path:'/workload',element:h(ManagerialWorkloadPage)}))))));`;
     },
   }],optimizeDeps:{entries:[],include:['react','react-dom/client','react-router-dom','antd','dayjs','zod']},
     resolve:{alias:{'@barrels/contracts':resolve(process.cwd(),'../../packages/contracts/src/index.ts')}},
@@ -152,4 +152,36 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
       await f.page.getByText(message,{exact:true}).waitFor();expect(await f.page.locator('article').count()).toBe(0);
     }finally{await f.context.close();}
   },30000);
+});
+
+describe('fixed mobile navigation clearance',()=>{
+  for(const [width,height] of [[390,900],[360,640],[412,915],[1440,900]] as const){
+    for(const route of ['/','/inbox'])it(`${route || 'home'} at ${width}x${height} keeps final content and controls reachable`,async()=>{
+      const f=await pageFor(route,width,'manager');
+      try{
+        const {page}=f;await page.setViewportSize({width,height});
+        const card=page.locator(route==='/'?'.action-card':'article').last();await card.waitFor();
+        await page.evaluate(async()=>{await document.fonts.ready;await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));});
+        await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+        const nav=page.locator('.bottom-nav');
+        if(width<720){
+          expect(await nav.evaluate((el:Element)=>getComputedStyle(el).backgroundColor)).toBe('rgb(255, 253, 248)');
+          expect((await card.boundingBox())!.y+(await card.boundingBox())!.height).toBeLessThanOrEqual((await nav.boundingBox())!.y);
+          const previousHeight=(await nav.boundingBox())!.height;
+          await page.addStyleTag({content:'html { --mobile-safe-area: 32px; }'});
+          await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+          expect((await nav.boundingBox())!.height).toBeGreaterThan(previousHeight);
+          expect((await card.boundingBox())!.y+(await card.boundingBox())!.height).toBeLessThanOrEqual((await nav.boundingBox())!.y);
+          // Native focus/scroll must keep every rendered card action above the fixed bar.
+          for(const control of await page.locator('main a, main button:not(:disabled)').all()){
+            if(!await control.isVisible())continue;
+            await control.evaluate((el:HTMLElement)=>{el.focus();el.scrollIntoView({block:'nearest'});});
+            const rect=await control.boundingBox();if(rect)expect(rect.y+rect.height).toBeLessThanOrEqual((await nav.boundingBox())!.y);
+          }
+        }else expect(await nav.evaluate((el:Element)=>getComputedStyle(el).position)).toBe('static');
+        expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+        expect(f.external).toEqual([]);expect(f.writes).toEqual([]);expect(f.errors).toEqual([]);
+      }finally{await f.context.close();}
+    },30000);
+  }
 });

@@ -2704,3 +2704,19 @@ textarea:focus {
 }
 
 .task-open-button { background: #fffdf8; border: 1px solid #bcb4a8; }
+
+/* Keep fixed mobile navigation visually separate and reserve its safe-area space. */
+@media (max-width: 719px) {
+  html {
+    --mobile-safe-area: env(safe-area-inset-bottom, 0px);
+    scroll-padding-bottom: calc(84px + var(--mobile-safe-area));
+  }
+  .app-shell {
+    padding-bottom: calc(84px + var(--mobile-safe-area));
+  }
+  .bottom-nav {
+    padding-bottom: max(9px, var(--mobile-safe-area));
+    background: var(--brand-surface, #fffdf8);
+    z-index: 10;
+  }
+}
