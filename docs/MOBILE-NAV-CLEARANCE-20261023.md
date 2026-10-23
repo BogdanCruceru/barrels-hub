@@ -1,7 +1,7 @@
 # Mobile navigation clearance — local correction, 2026-10-23
 
 Base application SHA: 62c39a2bfdf352c640e0063f777f3e84c5183ba5.
-Branch: work/ux-2-mobile-nav-clearance. Local only; no push/deployment.
+Historical implementation branch: work/ux-2-mobile-nav-clearance. Subsequently deployed to Development/Test at SHA 81dc9380a64e5de09fab0cb62d3a39f577bd18bf, deployment 319bc210-4086-4f75-a9cb-1abe8f4501d4 (SUCCESS). See [hosted verification and current acceptance](MOBILE-NAV-DEVTEST-RELEASE-20261023.md). The local investigation below retains its historical scope; physical Android acceptance of the correction remains PENDING.
 
 ## Diagnosis
 The Android screenshots referenced in the conversation were not attached to this execution context. They were not needed to reproduce the described layout using the real components and synthetic data.
