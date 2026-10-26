@@ -106,6 +106,25 @@ const button = (name: string) => {
   return b;
 };
 describe("integrated action classification and information read UX", () => {
+  it.each([0, 1, 3])("uses the backend counts and concise Romanian copy for %i items", async count => {
+    overview = {...overview,actionCount:count,unreadInformationCount:count};
+    mounted=await mountReact(<MemoryRouter initialEntries={["/inbox"]}><RequestsPage inbox/></MemoryRouter>);
+    await flushReact();
+    expect(mounted.container.querySelector(".inbox-activity > .muted")?.textContent).toBe(`${count} de rezolvat`);
+    expect(mounted.container.querySelector(".information-read-toolbar > p")?.textContent).toBe(`${count} ${count===1?"necitită":"necitite"}`);
+    expect(mounted.container.textContent).not.toContain("Indicatorul din meniu");
+    expect(mounted.container.textContent).not.toContain("Citirea nu rezolvă acțiunile");
+    expect(button("Marchează toate informările ca citite").disabled).toBe(count===0);
+  });
+  it("does not present an unavailable attention snapshot as zero outstanding actions", async()=>{
+    api.getAttentionOverview.mockRejectedValue(new Error("Synthetic unavailable snapshot"));
+    mounted=await mountReact(<MemoryRouter initialEntries={["/inbox"]}><RequestsPage inbox/></MemoryRouter>);
+    await flushReact();
+    expect(mounted.container.textContent).not.toContain("0 de rezolvat");
+    expect(mounted.container.textContent).not.toContain("0 necitite");
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("nu poate fi verificată");
+  });
+
   it("shows the backend manager action even without a personal assignment or notice, and revalidates it", async () => {
     const waiting = { ...task, status: "ASSIGNED" as const };
     const state = {

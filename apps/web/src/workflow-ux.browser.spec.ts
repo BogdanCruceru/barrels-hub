@@ -43,7 +43,8 @@ beforeAll(async()=>{
 },30000);
 afterAll(async()=>{await browser?.close();await server?.close();});
 
-async function pageFor(path:string,width:number,role='staff',state='normal'){
+async function pageFor(path:string,width:number,role='staff',state='normal',count?:number){
+  const examples=count===undefined?[task]:Array.from({length:count},(_,i)=>({...task,id:`22222222-2222-4222-8222-${String(i+1).padStart(12,'0')}`,code:`BT-UX-${String(i+1).padStart(3,'0')}`,title:`${task.title} ${i+1}`}));
   const context=await browser.newContext({viewport:{width,height:900}});context.setDefaultTimeout(12000);
   const external:string[]=[],writes:string[]=[],errors:string[]=[];
   await context.route('**/*',async(route:any)=>{
@@ -62,12 +63,12 @@ async function pageFor(path:string,width:number,role='staff',state='normal'){
     else if(path==='/requests/notification-summary')data={unread:0,blocked:0,resumed:0,resolved:0,adminClosed:0};
     else if(path==='/requests')data=[request];
     else if(path==='/requests/inbox')data=[];
-    else if(path==='/attention-overview'){const state={task:role==='manager'?{...task,assigneeId:'another-synthetic-executor'}:task,priority:role==='manager'?1:2,reasons:[role==='manager'?'Solicită justificare':'De preluat'],actions:role==='manager'?['Solicită justificare']:[],managerial:role==='manager',workloadReasons:[],justificationActions:[]};data={tasks:[state],taskActions:[state],entries:[],actionCount:1,unreadInformationCount:0};}
+    else if(path==='/attention-overview'){const state={task:role==='manager'?{...task,assigneeId:'another-synthetic-executor'}:task,priority:role==='manager'?1:2,reasons:[role==='manager'?'Solicită justificare':'De preluat'],actions:role==='manager'?['Solicită justificare']:[],managerial:role==='manager',workloadReasons:[],justificationActions:[]};const states=count===undefined?[state]:examples.map(example=>({...state,task:{...example,assigneeId:state.task.assigneeId}}));data={tasks:states,taskActions:states,entries:count===undefined?[]:examples.map(example=>({kind:'assignment',id:example.id,taskId:example.id,action:false,read:false})),actionCount:count??1,unreadInformationCount:count??0};}
     else if(path.endsWith('/resume-plan'))data={state:'NONE',canDecide:false};
     else if(path.endsWith('/responsible-division-options'))data={taskId,locationId,currentResponsibleDivision:null,options:[]};
     else if(path.endsWith('/unacknowledged-justifications'))data={assignmentCycleId:taskId,canCreate:role==='manager',requests:[]};
     else if(path==='/managerial-workload')data=state==='empty'?[]:[{task,reasons:['unacknowledged','overdue']}];
-    else if(path==='/task-assignment-notifications')data=[{id:taskId,task:{...task,status:'ACKNOWLEDGED',acknowledgedAt:stamp},type:'TASK_ASSIGNED',createdAt:stamp}];
+    else if(path==='/task-assignment-notifications')data=examples.map(example=>({id:example.id,task:{...example,status:'ACKNOWLEDGED',acknowledgedAt:stamp},type:'TASK_ASSIGNED',createdAt:stamp}));
     return route.fulfill({status:state==='error'&&path==='/managerial-workload'?503:200,contentType:'application/json',body:JSON.stringify(data)});
   });
   const page=await context.newPage();page.on('pageerror',(e:Error)=>errors.push(e.message));
@@ -76,6 +77,21 @@ async function pageFor(path:string,width:number,role='staff',state='normal'){
 }
 
 describe('workflow UX on real mobile and desktop viewports',()=>{
+  for(const width of [390,1280])for(const count of [0,1,3])it(`concise Inbox counts ${count} at ${width}px`,async()=>{
+    const f=await pageFor('/inbox',width,'manager','normal',count);
+    try{
+      await f.page.getByText(`${count} de rezolvat`,{exact:true}).waitFor();
+      expect(await f.page.getByText(`${count} ${count===1?'necitită':'necitite'}`,{exact:true}).count()).toBe(1);
+      expect(await f.page.getByText('Indicatorul din meniu numără acțiuni distincte restante, nu mesaje necitite.',{exact:true}).count()).toBe(0);
+      expect(await f.page.getByText(/Citirea nu rezolvă acțiunile/).count()).toBe(0);
+      expect(await f.page.locator('.task-inbox-item').count()).toBe(count);
+      expect(await f.page.getByRole('button',{name:'Marchează toate informările ca citite',exact:true}).isDisabled()).toBe(count===0);
+      expect(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await f.page.screenshot({path:join(screenshots,`inbox-concise-${count}-${width}.png`),fullPage:true});
+      expect(f.writes).toEqual([]);expect(f.errors).toEqual([]);
+    }finally{await f.context.close();}
+  },30000);
+
   for(const width of [390,1280])it(`manager badge without notification has an actionable card at ${width}px`,async()=>{
     const f=await pageFor('/inbox',width,'manager');
     try {

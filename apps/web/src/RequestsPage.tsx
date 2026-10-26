@@ -1299,7 +1299,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       {inbox ? (
         <section className="inbox-activity" aria-label="Activitate și decizii">
         <h2>Acțiuni de făcut</h2>
-        <p className="muted">Indicatorul din meniu numără acțiuni distincte restante, nu mesaje necitite.</p>
+        {attention.data ? <p className="muted">{attention.data.actionCount} de rezolvat</p> : null}
         {attention.error ? <p role="alert">Clasificarea acțiunilor nu poate fi verificată momentan.</p> : null}
         <details className="secondary-details inbox-filter-details">
         <summary>Filtre activitate{inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? " · active" : ""}</summary>

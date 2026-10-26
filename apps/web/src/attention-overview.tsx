@@ -139,9 +139,8 @@ export function InformationReadControls({
     <div className="information-read-toolbar">
       <p>
         {overview
-          ? `${overview.unreadInformationCount} informări necitite`
-          : "Se verifică informările…"}{" "}
-        · Citirea nu rezolvă acțiunile.
+          ? `${overview.unreadInformationCount} ${overview.unreadInformationCount === 1 ? "necitită" : "necitite"}`
+          : "Se verifică informările…"}
       </p>
       <button
         type="button"
