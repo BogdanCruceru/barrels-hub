@@ -1,0 +1,157 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { AttentionOverviewDto, AttentionNoticeRef } from "@barrels/contracts";
+import { getAttentionOverview, markInformationRead } from "./api";
+import { watchTaskAccess } from "./task-access-refresh";
+
+export function useAttentionOverview(token?: string | null) {
+  const [state, setState] = useState<{
+    token?: string | null;
+    data?: AttentionOverviewDto;
+    error: boolean;
+  }>({ error: false });
+  useEffect(() => {
+    let active = true,
+      running = false,
+      pending = false;
+    setState({ token, error: false });
+    const refresh = async () => {
+      if (!token || !active) return;
+      if (running) {
+        pending = true;
+        return;
+      }
+      running = true;
+      try {
+        const data = await getAttentionOverview(token);
+        if (active) setState({ token, data, error: false });
+      } catch {
+        if (active) setState({ token, error: true });
+      } finally {
+        running = false;
+        if (pending && active) {
+          pending = false;
+          void refresh();
+        }
+      }
+    };
+    void refresh();
+    const stop = watchTaskAccess(() => void refresh());
+    const changed = () => void refresh();
+    window.addEventListener("barrels:notifications-changed", changed);
+    return () => {
+      active = false;
+      stop();
+      window.removeEventListener("barrels:notifications-changed", changed);
+    };
+  }, [token]);
+  return state.token === token ? state : { token, error: false, data: undefined };
+}
+export function InformationReadButton({
+  token,
+  item,
+  onDone,
+}: {
+  token: string;
+  item: AttentionNoticeRef;
+  onDone?: () => void;
+}) {
+  const [busy, setBusy] = useState(false),
+    [message, setMessage] = useState("");
+  const active = useRef(true);
+  useEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  async function read() {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
+    try {
+      const result = await markInformationRead(token, [item]);
+      if (active.current)
+        setMessage(
+          result.results[0]?.status === "read"
+            ? "Marcată ca citită."
+            : "Starea s-a schimbat. Reîncarcă informările.",
+        );
+      onDone?.();
+      window.dispatchEvent(new Event("barrels:notifications-changed"));
+    } catch {
+      if (active.current) setMessage("Citirea nu a fost confirmată. Reîncearcă.");
+    } finally {
+      if (active.current) setBusy(false);
+    }
+  }
+  return (
+    <span className="information-read-control">
+      <button
+        type="button"
+        className="secondary compact"
+        disabled={busy}
+        onClick={() => void read()}
+      >
+        Marchează ca citită
+      </button>
+      {message ? <span role="status">{message}</span> : null}
+    </span>
+  );
+}
+export function InformationReadControls({
+  token,
+  overview,
+}: {
+  token: string;
+  overview?: AttentionOverviewDto;
+}) {
+  const [busy, setBusy] = useState(false),
+    [message, setMessage] = useState("");
+  const running = useRef(false);
+  const markAll = useCallback(async () => {
+    if (running.current || !overview) return;
+    running.current = true;
+    setBusy(true);
+    setMessage("");
+    // Freeze the explicit selection: later arrivals can never enter this operation.
+    const selected = overview.entries
+      .filter((e) => !e.action && !e.read)
+      .map(({ kind, id }) => ({ kind, id }));
+    let read = 0,
+      failed = 0;
+    for (let i = 0; i < selected.length; i += 100) {
+      try {
+        const result = await markInformationRead(token, selected.slice(i, i + 100));
+        read += result.results.filter((r) => r.status === "read").length;
+        failed += result.results.filter((r) => r.status !== "read").length;
+      } catch {
+        failed += selected.slice(i, i + 100).length;
+      }
+    }
+    setMessage(
+      `${read} informări marcate ca citite.${failed ? ` ${failed} neconfirmate; reîncearcă după refresh.` : ""}`,
+    );
+    setBusy(false);
+    running.current = false;
+    window.dispatchEvent(new Event("barrels:notifications-changed"));
+  }, [overview, token]);
+  return (
+    <div className="information-read-toolbar">
+      <p>
+        {overview
+          ? `${overview.unreadInformationCount} informări necitite`
+          : "Se verifică informările…"}{" "}
+        · Citirea nu rezolvă acțiunile.
+      </p>
+      <button
+        type="button"
+        className="secondary"
+        disabled={busy || !overview?.unreadInformationCount}
+        onClick={() => void markAll()}
+      >
+        Marchează toate informările ca citite
+      </button>
+      {message ? <p role="status">{message}</p> : null}
+    </div>
+  );
+}

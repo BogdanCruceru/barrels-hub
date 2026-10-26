@@ -98,7 +98,7 @@ export class TaskJustificationsService {
         return {
         id: row.id, assignmentCycleId: row.assignment_cycle_id, state: row.state,
         createdAt: iso(row.created_at)!, completedAt: iso(row.completed_at), reason: row.reason,
-        canRespond: row.state === "PENDING" && row.assignment_cycle_id === context.cycleId
+        canRespond: context.task.status !== "ADMIN_CLOSED" && row.state === "PENDING" && row.assignment_cycle_id === context.cycleId
           && row.recipient_user_id === context.actor.userId && context.task.assigneeId === context.actor.userId,
         reviewHeadId: tail?.id??null,
         reviewEvents: history.map(e=>({id:e.id,actorId:e.actor_id,actorName:e.actor_name,kind:e.kind,message:e.message,
@@ -185,6 +185,7 @@ export class TaskJustificationsService {
         WHERE r.id=$1 AND c.task_id=$2 AND r.kind='UNACKNOWLEDGED_ASSIGNMENT' FOR UPDATE OF r`, [requestId, taskId])).rows[0];
       if (!request || request.recipient_user_id !== context.actor.userId || context.task.assigneeId !== context.actor.userId) throw new NotFoundException();
       if (request.assignment_cycle_id !== context.cycleId || request.state === "INVALIDATED") throw new ConflictException("Assignment context changed. Reload the Task.");
+      if (request.state === "PENDING" && context.task.status === "ADMIN_CLOSED") throw new ConflictException("Taskul este închis; solicitarea rămâne în istoric.");
       if (request.state === "COMPLETED") {
         const view = await this.view(tx, context);
         if (view.requests.find(row => row.id === requestId)?.reason !== parsed.data.reason) throw new ConflictException("Justification already submitted");
@@ -284,7 +285,8 @@ export class TaskJustificationsService {
       await this.context(tx, notification.task_id, principal);
       const item = (await this.inboxRows(tx, principal, id))[0];
       if (!item) throw new NotFoundException();
-      await tx.query(`UPDATE manager_notifications SET payload=jsonb_set(payload,ARRAY['readAtByUserId',$2::text],to_jsonb(clock_timestamp()::text),true) WHERE id=$1`, [id, principal.userId]);
+      if (item.read) return item;
+      await tx.query(`UPDATE manager_notifications SET payload=jsonb_set(payload,ARRAY['readAtByUserId',$2::text],to_jsonb(COALESCE(payload->'readAtByUserId'->>$2::text,clock_timestamp()::text)),true) WHERE id=$1`, [id, principal.userId]);
       return { ...item, read: true };
     });
   }

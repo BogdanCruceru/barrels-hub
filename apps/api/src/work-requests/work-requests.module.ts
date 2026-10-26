@@ -1,3 +1,4 @@
+import { AttentionOverviewService } from "./attention-overview.service";
 import { Module } from "@nestjs/common";
 import { TaskAttentionController } from "./task-attention.controller";
 import { TaskAttentionService } from "./task-attention.service";
@@ -25,6 +26,7 @@ import { TaskJustificationsService } from "./task-justifications.service";
   imports: [AuthModule, OrganizationModule],
   providers: [
     TaskAttentionService,
+    AttentionOverviewService,
     TaskJustificationsService,
     LinkedApprovalsService,
     AdminTaskResponsibleDivisionRepository,

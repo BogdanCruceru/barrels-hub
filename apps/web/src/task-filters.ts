@@ -6,7 +6,7 @@ export const statusChoices = {
 } as const;
 export const deadlineChoices = { all: "Toate", overdue: "Întârziate", today: "Azi", tomorrow: "Mâine", week: "Următoarele 7 zile", none: "Fără termen" } as const;
 export const typeChoices = { all: "Toate", normal: "Task normal", fulfillment: "Punere în aplicare aprobare" } as const;
-export const sortChoices = { newest: "Cele mai noi", due: "Termen apropiat", overdue: "Cele mai întârziate", oldest: "Cele mai vechi" } as const;
+export const sortChoices = { attention: "Necesită atenție", newest: "Cele mai noi", due: "Termen apropiat", overdue: "Cele mai întârziate", oldest: "Cele mai vechi" } as const;
 export const unassignedDivision = "unassigned";
 export type TaskFilterStatus = keyof typeof statusChoices;
 export interface TaskFilters {
@@ -22,7 +22,7 @@ export interface TaskFilters {
 export interface FilterOption { id: string; name: string }
 export interface TaskFilterOptions { locations: FilterOption[]; divisions: FilterOption[]; assignees: FilterOption[] }
 export function defaultTaskFilters(): TaskFilters {
-  return { q: "", loc: [], div: [], who: "", st: [], due: "all", type: "all", sort: "newest" };
+  return { q: "", loc: [], div: [], who: "", st: [], due: "all", type: "all", sort: "attention" };
 }
 const unique = (values: string[]) => [...new Set(values)];
 function choice<T extends Record<string, string>>(choices: T, value: string | null, fallback: keyof T): keyof T {
@@ -39,7 +39,7 @@ export function parseTaskFilters(params: URLSearchParams, options?: TaskFilterOp
     st: unique(params.getAll("st")).filter(value => Object.hasOwn(statusChoices, value)) as TaskFilterStatus[],
     due: choice(deadlineChoices, params.get("due"), "all"),
     type: choice(typeChoices, params.get("type"), "all"),
-    sort: choice(sortChoices, params.get("sort"), "newest"),
+    sort: choice(sortChoices, params.get("sort"), "attention"),
   };
 }
 export function serializeTaskFilters(current: URLSearchParams, filters: TaskFilters): URLSearchParams {
@@ -50,7 +50,7 @@ export function serializeTaskFilters(current: URLSearchParams, filters: TaskFilt
   if (filters.who) next.set("who", filters.who);
   if (filters.due !== "all") next.set("due", filters.due);
   if (filters.type !== "all") next.set("type", filters.type);
-  if (filters.sort !== "newest") next.set("sort", filters.sort);
+  if (filters.sort !== "attention") next.set("sort", filters.sort);
   return next;
 }
 export function taskFilterOptions(tasks: readonly TaskDto[], catalog?: TaskFilterCatalogDto): TaskFilterOptions {
@@ -100,7 +100,7 @@ export function matchesTaskDeadline(task: TaskDto, deadline: TaskFilters["due"],
   const delta = bucharestDay(instant) - bucharestDay(now);
   return deadline === "today" ? delta === 0 : deadline === "tomorrow" ? delta === 1 : delta >= 0 && delta <= 6;
 }
-export function filterAndSortTasks(tasks: readonly TaskDto[], filters: TaskFilters, now: number): TaskDto[] {
+export function filterAndSortTasks(tasks: readonly TaskDto[], filters: TaskFilters, now: number, priorities?: ReadonlyMap<string, number>): TaskDto[] {
   const phrase = normalizeTaskSearch(filters.q.trim());
   const result = tasks.filter(task =>
     (!phrase || [task.title, task.description, task.code, task.sourceRequestCode].some(value => normalizeTaskSearch(value).includes(phrase))) &&
@@ -114,7 +114,12 @@ export function filterAndSortTasks(tasks: readonly TaskDto[], filters: TaskFilte
   const newest = (a: TaskDto, b: TaskDto) => b.createdAt.localeCompare(a.createdAt);
   return result.sort((a, b) => {
     let order = 0;
-    if (filters.sort === "due") order = due(a) - due(b);
+    if (filters.sort === "attention") {
+      order = (priorities?.get(a.id) ?? 4) - (priorities?.get(b.id) ?? 4);
+      if (!order && priorities) order = due(a) - due(b);
+      if (!order || Number.isNaN(order)) order = newest(a,b);
+    }
+    else if (filters.sort === "due") order = due(a) - due(b);
     else if (filters.sort === "overdue") {
       order = Number(isTaskOverdue(b, now)) - Number(isTaskOverdue(a, now));
       if (!order && isTaskOverdue(a, now)) order = due(a) - due(b);

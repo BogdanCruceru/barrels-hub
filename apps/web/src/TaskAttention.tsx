@@ -1,3 +1,5 @@
+import type { AttentionOverviewDto } from "@barrels/contracts";
+import { InformationReadButton } from "./attention-overview";
 import { Button, Input, Select } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -14,6 +16,9 @@ const labels = {
   blocked: "Blocaj activ",
   overdue: "Termen depășit",
   review: "Justificare de analizat",
+  verification: "Rezolvare de verificat",
+  clarification: "Clarificare de soluționat",
+  resume: "Plan de reluare de revizuit",
 };
 type Item = ManagerialWorkloadItemDto | TaskAssignmentNotificationDto;
 
@@ -21,9 +26,11 @@ export function TaskAttention({
   token,
   workload = false,
   onCount,
+  overview,
 }: {
   token: string;
   workload?: boolean;
+  overview?: AttentionOverviewDto;
   onCount?: (count: number | null) => void;
 }): React.JSX.Element | null {
   const [state, setState] = useState<{
@@ -184,6 +191,8 @@ export function TaskAttention({
           )}
           <p className="attention-status">{taskStatusLabels[item.task.status]}</p>
           <TaskSummary task={item.task} />
+          {!workload && "id" in item && overview ? <p>{overview.entries.find(e=>e.kind==="assignment"&&e.id===item.id)?.read ? "Citită" : "Necitită"}</p> : null}
+          {!workload && "id" in item && overview && !overview.entries.find(e=>e.kind==="assignment"&&e.id===item.id)?.read ? <InformationReadButton token={token} item={{kind:"assignment",id:item.id}}/> : null}
           <Button type="default" onClick={() => void open(item)}>Deschide taskul</Button>
         </article>
       ))}

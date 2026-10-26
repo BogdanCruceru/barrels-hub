@@ -62,6 +62,7 @@ async function pageFor(path:string,width:number,role='staff',state='normal'){
     else if(path==='/requests/notification-summary')data={unread:0,blocked:0,resumed:0,resolved:0,adminClosed:0};
     else if(path==='/requests')data=[request];
     else if(path==='/requests/inbox')data=[];
+    else if(path==='/attention-overview')data={tasks:[{task,priority:role==='manager'?1:2,reasons:['De preluat'],actions:role==='manager'?['Solicită justificare']:[],managerial:role==='manager',workloadReasons:[],justificationActions:[]}],entries:[],actionCount:1,unreadInformationCount:0};
     else if(path.endsWith('/resume-plan'))data={state:'NONE',canDecide:false};
     else if(path.endsWith('/responsible-division-options'))data={taskId,locationId,currentResponsibleDivision:null,options:[]};
     else if(path.endsWith('/unacknowledged-justifications'))data={assignmentCycleId:taskId,canCreate:role==='manager',requests:[]};

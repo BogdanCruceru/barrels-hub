@@ -1128,3 +1128,8 @@ export function respondTaskJustification(token: string, taskId: string, requestI
 
 export const listManagerialWorkload = (token:string) => request<ManagerialWorkloadItemDto[]>("/managerial-workload",authorized(token));
 export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications",authorized(token));
+
+
+export const getAttentionOverview = (token:string) => request<import("@barrels/contracts").AttentionOverviewDto>("/attention-overview",authorized(token));
+export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>
+  request<import("@barrels/contracts").MarkInformationReadResultDto>("/information-read",{...authorized(token),method:"POST",body:JSON.stringify({items})});

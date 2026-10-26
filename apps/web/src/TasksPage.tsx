@@ -1,3 +1,4 @@
+import { useAttentionOverview } from "./attention-overview";
 import type {
   AdminTaskResponsibleDivisionOptionsDto,
   AdminTaskResponsibleDivisionResultDto,
@@ -1381,6 +1382,7 @@ export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<TaskDto[]>([]);
+  const attentionOverview = useAttentionOverview(auth.token);
   const taskReadSequence = useRef(0);
   const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
@@ -1428,7 +1430,7 @@ export function TasksPage(): React.JSX.Element {
   const filterOptions = useMemo(() => taskFilterOptions(items, currentCatalog?.data), [items, currentCatalog?.data]);
   // Do not drop zero-Task URL selections while their catalog is still loading/unavailable.
   const filters = parseTaskFilters(searchParams, !loading && !error && currentCatalog?.data ? filterOptions : undefined, auth.principal?.userId);
-  const filteredTasks = filterAndSortTasks(items, filters, currentTime);
+  const filteredTasks = filterAndSortTasks(items, filters, currentTime, attentionOverview.data ? new Map(attentionOverview.data.tasks.map(s=>[s.task.id,s.priority])) : undefined);
   const outsideFilters = Boolean(focusedTask && !filteredTasks.some(task => task.id === focusedTask.id));
   const displayedTasks = outsideFilters && focusedTask ? [focusedTask, ...filteredTasks] : filteredTasks;
   function changeFilters(next: TaskFilterState, replace = false): void {
@@ -1750,6 +1752,7 @@ export function TasksPage(): React.JSX.Element {
     <section className={`tasks-page ${focusedTask ? "task-detail-page" : ""}`}>
       <div className="workflow-heading">
       <h1>Taskuri</h1>
+      {filters.sort === "attention" && attentionOverview.error ? <p role="alert">Prioritățile nu pot fi verificate momentan. Reîncarcă pagina.</p> : null}
       {!loading && !error ? <p className="list-result-count" role="status">{filteredTasks.length} {filteredTasks.length === 1 ? "task" : "taskuri"}</p> : null}
       </div>
       <ReassignmentRecoveryPanel recovery={reassignmentRecovery} tasks={items} />
@@ -1833,6 +1836,7 @@ export function TasksPage(): React.JSX.Element {
                 {isOpen ? <span>Sursă: {task.sourceRequestCode}</span> : null}
               </div>
               <h2>{task.title}</h2>
+              {!isOpen && filters.sort === "attention" && attentionOverview.data?.tasks.find(s=>s.task.id===task.id)?.reasons.length ? <p className="task-attention-reason">{attentionOverview.data.tasks.find(s=>s.task.id===task.id)?.reasons.join(" · ")}</p> : null}
               <div className="request-footer task-state-line">
                 <strong className="task-status">{statusLabels[task.status]}</strong>
                 {isOpen ? <time dateTime={task.updatedAt}>Actualizat {new Date(task.updatedAt).toLocaleString("ro-RO")}</time> : null}

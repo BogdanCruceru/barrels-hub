@@ -1,3 +1,4 @@
+import { useAttentionOverview, InformationReadButton, InformationReadControls } from "./attention-overview";
 import type {
   AuthPrincipal,
   ManagerNotificationDto,
@@ -158,6 +159,8 @@ export function ResolutionVerification(props: ResolutionVerificationProps): Reac
 }
 
 function ManagerNotificationItem({
+  actionable,
+  informationReadControl,
   focusedTaskId,
   notification,
   onDecision,
@@ -166,6 +169,8 @@ function ManagerNotificationItem({
   principal,
   token,
 }: {
+  actionable?: boolean;
+  informationReadControl?: React.JSX.Element | null;
   focusedTaskId: string | null;
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
@@ -189,7 +194,7 @@ function ManagerNotificationItem({
   );
   return (
     <article
-      className={`notification-card inbox-item ${notification.read ? "read" : "unread attention"} ${
+      className={`notification-card inbox-item ${actionable ? "attention" : ""} ${notification.read ? "read" : "unread"} ${
         notification.taskId === focusedTaskId ? "focused-task" : ""
       }`}
       id={`notification-task-${notification.taskId}`}
@@ -304,6 +309,7 @@ function ManagerNotificationItem({
           <time>{new Date(notification.createdAt).toLocaleString("ro-RO")}</time>
           <div className="action-row">
             {notification.read ? <span>Citită</span> : <strong>Necitită</strong>}
+            {informationReadControl}
             <button
               className="secondary compact"
               onClick={() => onOpen(notification)}
@@ -858,6 +864,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<WorkRequestDto[]>([]);
+  const attention = useAttentionOverview(inbox ? auth.token : undefined);
+  const noticeState = (kind:string,id:string) => attention.data?.entries.find(e=>e.kind===kind && e.id===id);
   const [assignedTasks, setAssignedTasks] = useState<TaskDto[]>([]);
   const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
   const [justificationCount, setJustificationCount] = useState<number | null>(null);
@@ -1073,7 +1081,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           item,
           kind: "request" as const,
           occurredAt: isReporterDecision(item, auth.principal) ? item.updatedAt : item.createdAt,
-          unread: isReporterDecision(item, auth.principal) ? !item.decisionReadAt : true,
+          unread: !(noticeState("decision",item.id)?.read ?? (isReporterDecision(item, auth.principal) ? !!item.decisionReadAt : false)),
         })),
         ...assignedTasks.map((item) => ({
           category: "TASK" as const,
@@ -1087,7 +1095,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           item,
           kind: "notification" as const,
           occurredAt: item.createdAt,
-          unread: !item.read,
+          unread: !(noticeState("manager",item.id)?.read ?? item.read),
         })),
       ].sort(orderInboxFeedItems)
     : [];
@@ -1107,8 +1115,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       }));
   const pageLoading = loading || (inbox && inboxFeedLoading);
   // Presentation groups only; preserve every existing item, renderer and authorization.
-  const needsAttention = (entry: InboxFeedItem): boolean => entry.kind === "task" ||
-    (entry.kind === "notification" ? !entry.item.read : !isReporterDecision(entry.item, auth.principal));
+  const needsAttention = (entry: InboxFeedItem): boolean => entry.kind === "task"
+    ? !!attention.data?.tasks.find(s=>s.task.id===entry.item.id && (s.actions.length>0 || s.priority===2))
+    : !!noticeState(entry.kind==="notification"?"manager":"decision",entry.item.id)?.action;
   const actionableFeedItems = inboxFeedItems.filter(needsAttention);
   const informationalFeedItems = inboxFeedItems.filter(entry => !needsAttention(entry));
   function renderFeedItem(feedItem: InboxFeedItem): React.JSX.Element | null {
@@ -1119,9 +1128,11 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       if (!auth.token || !auth.principal) return null;
       return (
         <ManagerNotificationItem
+          actionable={needsAttention(feedItem)}
+          informationReadControl={!needsAttention(feedItem) && feedItem.unread && attention.data ? <InformationReadButton token={auth.token} item={{kind:"manager",id:feedItem.item.id}}/> : null}
           focusedTaskId={focusedTaskId}
           key={`notification-${feedItem.item.id}`}
-          notification={feedItem.item}
+          notification={{...feedItem.item,read:noticeState("manager",feedItem.item.id)?.read ?? feedItem.item.read}}
           onDecision={recordDecision}
           onOpen={(notification) => void openManagerTask(notification)}
           onFollowUpCreated={result => navigate(`/tasks?taskId=${encodeURIComponent(result.task.id)}&followUpCreated=${encodeURIComponent(result.task.code)}`)}
@@ -1254,6 +1265,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         ) : null}
         {reporterDecision ? (
           <div className="inbox-item-actions">
+            {feedItem.unread && auth.token && attention.data ? <InformationReadButton token={auth.token} item={{kind:"decision",id:item.id}}/> : null}
             <button
               className="secondary compact"
               onClick={() => void openReporterDecision(item)}
@@ -1284,13 +1296,15 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     <section className="requests-page">
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
       <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
-      {inbox && auth.token ? <JustificationInbox key={`justifications:${auth.token}`} token={auth.token} onCount={setJustificationCount} /> : null}
+
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
       ) : null}
       {inbox ? (
         <section className="inbox-activity" aria-label="Activitate și decizii">
-        <h2>Necesită acțiune</h2>
+        <h2>Acțiuni de făcut</h2>
+        <p className="muted">Indicatorul din meniu numără acțiuni distincte restante, nu mesaje necitite.</p>
+        {attention.error ? <p role="alert">Clasificarea acțiunilor nu poate fi verificată momentan.</p> : null}
         <details className="secondary-details inbox-filter-details">
         <summary>Filtre activitate{inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? " · active" : ""}</summary>
         <div className="inbox-filters">
@@ -1348,10 +1362,13 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       ) : null}
       <div className={inbox ? "inbox-list" : "request-list"}>
         {inbox ? [
+          auth.token ? <JustificationInbox key={`justification-actions:${auth.token}`} token={auth.token} group="actions" overview={attention.data} onCount={setJustificationCount}/> : null,
           ...actionableFeedItems.map(renderFeedItem),
           <h2 className="inbox-information-heading" key="information-heading">Informări</h2>,
+          auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
+          auth.token ? <JustificationInbox key={`justification-information:${auth.token}`} token={auth.token} group="information" overview={attention.data}/> : null,
           ...informationalFeedItems.map(renderFeedItem),
-          auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token} onCount={setAssignmentNotificationCount}/> : null,
+          auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token} overview={attention.data} onCount={setAssignmentNotificationCount}/> : null,
         ] : inboxFeedItems.map(renderFeedItem)}
       </div>
 

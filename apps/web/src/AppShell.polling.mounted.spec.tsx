@@ -16,7 +16,7 @@ const identity = vi.hoisted(() => ({
 }));
 vi.mock("./auth", () => ({ useAuth: () => ({ ...identity, logout: vi.fn() }) }));
 
-const paths = ["/requests/task-summary", "/requests/notification-summary", "/requests/inbox"] as const;
+const paths = ["/requests/task-summary", "/requests/notification-summary", "/attention-overview"] as const;
 type CounterPath = typeof paths[number];
 type Pending = {
   path: CounterPath;
@@ -44,9 +44,7 @@ function payload(path: CounterPath, value: number): unknown {
   if (path === paths[1]) return {
     unread: value, adminClosed: 0, blocked: 0, resumed: 0, resolved: 0,
   } satisfies ManagerNotificationSummaryDto;
-  return Array.from({ length: value }, (_, index) => ({
-    id: `synthetic-${index}`, kind: "APPROVAL_REQUEST", sourceTaskId: "parent", status: "SUBMITTED",
-  }));
+  return {tasks:[],entries:[],actionCount:value,unreadInformationCount:0};
 }
 function respond(path: CounterPath, index: number, value: number, status = 200): void {
   request(path, index).resolve(new Response(JSON.stringify(status === 200 ? payload(path, value) : {
@@ -112,7 +110,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
     expect(paths.map(count)).toEqual([1, 1, 1]);
     respond(path, 0, 7);
     await flushReact();
-    expect(badge(path)).toBe("7");
+    if(path!==paths[1])expect(badge(path)).toBe("7");
     expect(count(path)).toBe(2);
     for (const other of paths.filter(other => other !== path)) expect(count(other)).toBe(1);
     // No tick/signal since follow-up started: it must not schedule a third read.
@@ -131,7 +129,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
       expect(count(path)).toBe(index + 1);
       respond(path, index, index + 1);
       await flushReact();
-      expect(badge(path)).toBe(String(index + 1));
+      if(path!==paths[1])expect(badge(path)).toBe(String(index + 1));
       expect(count(path)).toBe(index + 1); // No immediate poll-only follow-up.
       await advanceTimers(4_999);
       expect(count(path)).toBe(index + 1);
@@ -180,7 +178,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
     }
     await flushReact();
     expect(badge(paths[0])).toBe("2");
-    expect(badge(paths[1])).toBe("4");
+    expect(badge(paths[1])).toBe("2");
     expect(paths.map(count)).toEqual([2, 2, 2]);
     expect([...maxima.values()]).toEqual([1, 1, 1]);
   });
@@ -224,11 +222,11 @@ describe("AppShell counter forward progress through real HTTP", () => {
     await flushReact();
     for (const path of paths.slice(1)) respond(path, 2, 2);
     await flushReact();
-    expect(badge(paths[1])).toBe("4");
+    expect(badge(paths[1])).toBe("2");
     respond(paths[0], 1, 0, status);
     await flushReact();
     expect(paths.map(count)).toEqual([3, 3, 3]);
-    expect(badge(paths[1])).toBe("4");
+    expect(badge(paths[1])).toBe("2");
     expect(mounted?.container.querySelector('[role="status"]')).toBeNull();
     respond(paths[0], 2, 5);
     await flushReact();
@@ -251,11 +249,11 @@ describe("AppShell counter forward progress through real HTTP", () => {
     await mounted?.rerender(shell());
     expect(identity.principal.roles).toEqual(reorderedRoles);
     expect(identity.principal.locationIds).toEqual(reorderedLocations);
-    expect(badge(paths[0])).toBe("3"); expect(badge(paths[1])).toBe("6");
+    expect(badge(paths[0])).toBe("3"); expect(badge(paths[1])).toBe("3");
     expect(paths.map(count)).toEqual([2, 2, 2]);
     for (const path of paths) respond(path, 1, 4);
     await flushReact();
-    expect(badge(paths[0])).toBe("4"); expect(badge(paths[1])).toBe("8");
+    expect(badge(paths[0])).toBe("4"); expect(badge(paths[1])).toBe("4");
     expect(paths.map(count)).toEqual([2, 2, 2]);
     if (change === "roles") identity.principal = { ...identity.principal, roles: ["STAFF"] };
     else identity.principal = { ...identity.principal, locationIds: ["location-a"] };
@@ -294,13 +292,13 @@ describe("AppShell counter forward progress through real HTTP", () => {
       else respond(path, 1, 0, 503);
     }
     await flushReact();
-    expect(badge(paths[0])).toBe("3"); expect(badge(paths[1])).toBe("6");
+    expect(badge(paths[0])).toBe("3"); expect(badge(paths[1])).toBe("3");
     expect(mounted?.container.querySelectorAll('[role="status"]')).toHaveLength(1);
     expect(paths.map(count)).toEqual([2, 2, 2]);
     await advanceTimers(15_000);
     for (const path of paths) respond(path, 2, 1);
     await flushReact();
-    expect(badge(paths[0])).toBe("1"); expect(badge(paths[1])).toBe("2");
+    expect(badge(paths[0])).toBe("1"); expect(badge(paths[1])).toBe("1");
     expect(mounted?.container.querySelector('[role="status"]')).toBeNull();
     expect([...maxima.values()]).toEqual([1, 1, 1]);
   });

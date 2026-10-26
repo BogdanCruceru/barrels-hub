@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+import { beforeEach, afterEach, describe, it, expect, vi } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { RequestsPage } from "./RequestsPage";
+import { InformationReadControls } from "./attention-overview";
+import {
+  defaultTaskFilters,
+  filterAndSortTasks,
+  parseTaskFilters,
+  serializeTaskFilters,
+} from "./task-filters";
+import type { AttentionOverviewDto, TaskDto } from "@barrels/contracts";
+import {
+  mountReact,
+  flushReact,
+  dispatchClick,
+  dispatchEventInAct,
+  enableReactActEnvironment,
+  type MountedReact,
+} from "./test/mounted-react";
+const api = vi.hoisted(() => ({
+  getAttentionOverview: vi.fn(),
+  markInformationRead: vi.fn(),
+  listInbox: vi.fn(),
+  listManagerNotifications: vi.fn(),
+  listTasks: vi.fn(),
+  listJustificationNotifications: vi.fn(),
+  listTaskAssignmentNotifications: vi.fn(),
+  markManagerNotificationRead: vi.fn(),
+}));
+vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), ...api }));
+vi.mock("./auth", () => ({
+  useAuth: () => ({
+    token: "synthetic",
+    principal: { userId: "actor", roles: ["EXECUTIVE_MANAGER"], locationIds: ["location"] },
+  }),
+}));
+const id = "11111111-1111-4111-8111-111111111111",
+  noticeId = "22222222-2222-4222-8222-222222222222";
+const stamp = "2026-10-26T10:00:00Z";
+const task = {
+  id,
+  code: "BT-SYNTHETIC",
+  title: "Synthetic task",
+  description: "Synthetic",
+  assigneeId: "other",
+  locationId: "location",
+  status: "BLOCKED",
+  createdAt: stamp,
+  updatedAt: stamp,
+  blockedReviewAt: null,
+} as TaskDto;
+const notice = {
+  id: noticeId,
+  taskId: id,
+  type: "TASK_BLOCKED",
+  taskCode: "BT-SYNTHETIC",
+  title: task.title,
+  message: "Synthetic message",
+  createdAt: stamp,
+  locationId: "location",
+  read: true,
+  taskStatus: "BLOCKED",
+};
+let overview: AttentionOverviewDto, mounted: MountedReact | undefined, restore: () => void;
+beforeEach(() => {
+  restore = enableReactActEnvironment();
+  vi.resetAllMocks();
+  overview = {
+    tasks: [
+      {
+        task,
+        priority: 1,
+        reasons: ["Decizie asupra blocajului"],
+        actions: ["Decizie asupra blocajului"],
+        managerial: true,
+        workloadReasons: ["blocked"],
+        justificationActions: [],
+      },
+    ],
+    entries: [{ kind: "manager", id: noticeId, taskId: id, action: true, read: true }],
+    actionCount: 1,
+    unreadInformationCount: 0,
+  };
+  api.getAttentionOverview.mockImplementation(async () => structuredClone(overview));
+  api.markInformationRead.mockImplementation(async (_token, items) => ({
+    results: items.map((i: any) => ({ ...i, status: "read" })),
+  }));
+  api.listInbox.mockResolvedValue([]);
+  api.listManagerNotifications.mockResolvedValue([notice]);
+  api.listTasks.mockResolvedValue([]);
+  api.listJustificationNotifications.mockResolvedValue([]);
+  api.listTaskAssignmentNotifications.mockResolvedValue([]);
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+  restore();
+});
+const button = (name: string) => {
+  const b = Array.from(mounted!.container.querySelectorAll("button")).find(
+    (b) => b.textContent === name,
+  );
+  if (!b) throw Error(`Missing ${name}`);
+  return b;
+};
+describe("integrated action classification and information read UX", () => {
+  it("read actions stay before Information; closed unread notices move to Information without navigation", async () => {
+    mounted = await mountReact(
+      <MemoryRouter initialEntries={["/inbox"]}>
+        <RequestsPage inbox />
+      </MemoryRouter>,
+    );
+    await flushReact();
+    const card = () => mounted!.container.querySelector(".notification-card")!;
+    const information = () =>
+      Array.from(mounted!.container.querySelectorAll("h2")).find(
+        (h) => h.textContent === "Informări",
+      )!;
+    expect(
+      card().compareDocumentPosition(information()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(card().classList.contains("attention")).toBe(true);
+    overview = {
+      ...overview,
+      actionCount: 0,
+      unreadInformationCount: 1,
+      entries: [{ kind: "manager", id: noticeId, taskId: id, action: false, read: false }],
+    };
+    await dispatchEventInAct(window, new Event("barrels:notifications-changed"));
+    await flushReact();
+    expect(
+      information().compareDocumentPosition(card()) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(card().classList.contains("attention")).toBe(false);
+    overview = {
+      ...overview,
+      unreadInformationCount: 0,
+      entries: [{ kind: "manager", id: noticeId, taskId: id, action: false, read: true }],
+    };
+    await dispatchClick(button("Marchează ca citită"));
+    await flushReact();
+    expect(api.markInformationRead).toHaveBeenCalledWith("synthetic", [
+      { kind: "manager", id: noticeId },
+    ]);
+    expect(api.markManagerNotificationRead).not.toHaveBeenCalled();
+    expect(mounted!.container.querySelector("h1")?.textContent).toBe("Inbox");
+  });
+  it("bulk read freezes its selection, excludes actions and reports partial results", async () => {
+    const later = "33333333-3333-4333-8333-333333333333";
+    overview = {
+      ...overview,
+      unreadInformationCount: 2,
+      entries: [
+        { kind: "manager", id: noticeId, action: false, read: false },
+        { kind: "justification", id: later, action: false, read: false },
+        { kind: "assignment", id, action: true, read: false },
+      ],
+    };
+    api.markInformationRead.mockImplementation(async (_token, items) => {
+      overview.entries.push({ kind: "manager", id: "new-arrival", action: false, read: false });
+      return {
+        results: items.map((i: any, index: number) => ({
+          ...i,
+          status: index ? "failed" : "read",
+        })),
+      };
+    });
+    mounted = await mountReact(<InformationReadControls token="synthetic" overview={overview} />);
+    await dispatchClick(button("Marchează toate informările ca citite"));
+    await flushReact();
+    expect(api.markInformationRead.mock.calls[0]![1]).toEqual([
+      { kind: "manager", id: noticeId },
+      { kind: "justification", id: later },
+    ]);
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain(
+      "1 neconfirmate",
+    );
+  });
+  it("bulk read errors leave data available for retry and double clicks are coalesced", async () => {
+    overview = {
+      ...overview,
+      unreadInformationCount: 1,
+      entries: [{ kind: "manager", id: noticeId, action: false, read: false }],
+    };
+    api.markInformationRead.mockRejectedValue(new Error("Synthetic transport failure"));
+    mounted = await mountReact(<InformationReadControls token="synthetic" overview={overview} />);
+    await dispatchClick(button("Marchează toate informările ca citite"));
+    await flushReact();
+    expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain(
+      "neconfirmate",
+    );
+    expect(button("Marchează toate informările ca citite").disabled).toBe(false);
+    expect(overview.entries[0]!.read).toBe(false);
+  });
+  it("prioritizes the full filtered dataset deterministically and preserves explicit manual sorting in URLs", () => {
+    const a = { ...task, id: "a", createdAt: "2026-01-01", dueAt: undefined },
+      b = { ...task, id: "b", createdAt: "2026-10-01", dueAt: undefined },
+      c = { ...task, id: "c", createdAt: "2026-05-01", dueAt: undefined };
+    const filters = defaultTaskFilters();
+    expect(filters.sort).toBe("attention");
+    expect(
+      filterAndSortTasks(
+        [b, c, a],
+        filters,
+        Date.now(),
+        new Map([
+          ["a", 1],
+          ["b", 5],
+          ["c", 2],
+        ]),
+      ).map((t) => t.id),
+    ).toEqual(["a", "c", "b"]);
+    const manual = { ...filters, sort: "newest" as const };
+    const params = serializeTaskFilters(new URLSearchParams("taskId=focused"), manual);
+    expect(params.get("sort")).toBe("newest");
+    expect(params.get("taskId")).toBe("focused");
+    expect(parseTaskFilters(params).sort).toBe("newest");
+    expect(
+      filterAndSortTasks([a, b, c], manual, Date.now(), new Map([["a", 1]])).map((t) => t.id),
+    ).toEqual(["b", "c", "a"]);
+  });
+});

@@ -1415,5 +1415,36 @@ export interface TaskAssignmentNotificationDto {
 }
 export interface ManagerialWorkloadItemDto {
   task: TaskDto;
-  reasons: Array<"unacknowledged" | "manual" | "blocked" | "overdue" | "review">;
+  reasons: Array<"unacknowledged" | "manual" | "blocked" | "overdue" | "review" | "verification" | "clarification" | "resume">;
 }
+
+
+export type AttentionNoticeKind = "manager" | "justification" | "assignment" | "decision";
+export interface AttentionNoticeRef { kind: AttentionNoticeKind; id: string }
+export interface TaskAttentionStateDto {
+  task: TaskDto;
+  priority: 1 | 2 | 3 | 4 | 5;
+  reasons: string[];
+  actions: string[];
+  managerial: boolean;
+  workloadReasons: ManagerialWorkloadItemDto["reasons"];
+  justificationActions: string[];
+}
+export interface InboxAttentionEntryDto extends AttentionNoticeRef {
+  taskId?: string;
+  action: boolean;
+  read: boolean;
+}
+export interface AttentionOverviewDto {
+  tasks: TaskAttentionStateDto[];
+  entries: InboxAttentionEntryDto[];
+  actionCount: number;
+  unreadInformationCount: number;
+}
+export interface MarkInformationReadResultDto {
+  results: (AttentionNoticeRef & { status: "read" | "skipped" | "failed" })[];
+}
+
+export const informationReadSelectionSchema = z.object({items:z.array(z.object({
+  id:z.string().uuid(),kind:z.enum(["manager","justification","assignment","decision"])
+}).strict()).min(1).max(100)}).strict();

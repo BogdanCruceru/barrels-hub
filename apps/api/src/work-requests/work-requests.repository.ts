@@ -2737,7 +2737,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       await (transaction ?? this.database).query(
         `UPDATE manager_notifications
-         SET payload = jsonb_set(payload, ARRAY['readAtByUserId', $2], to_jsonb($3::text), true)
+         SET payload = jsonb_set(payload, ARRAY['readAtByUserId', $2], to_jsonb(COALESCE(payload->'readAtByUserId'->>$2,$3::text)), true)
          WHERE id = $1`,
         [id, userId, readAt],
       );

@@ -1,0 +1,164 @@
+import { BadRequestException, Injectable } from "@nestjs/common";
+import type {
+  AttentionNoticeRef,
+  AttentionOverviewDto,
+  InboxAttentionEntryDto,
+  MarkInformationReadResultDto,
+  AuthPrincipal,
+} from "@barrels/contracts";
+import { informationReadSelectionSchema as selection } from "@barrels/contracts";
+import { DatabaseService } from "../database/database.service";
+import { TaskAttentionService } from "./task-attention.service";
+import { TaskJustificationsService } from "./task-justifications.service";
+import { WorkRequestsService } from "./work-requests.service";
+import { WorkRequestsRepository } from "./work-requests.repository";
+
+export function parseInformationSelection(input: unknown): AttentionNoticeRef[] {
+  const parsed = selection.safeParse(input);
+  if (!parsed.success) throw new BadRequestException("Selectează între 1 și 100 de informări.");
+  return [...new Map(parsed.data.items.map((i) => [`${i.kind}:${i.id}`, i])).values()];
+}
+@Injectable()
+export class AttentionOverviewService {
+  constructor(
+    private readonly attention: TaskAttentionService,
+    private readonly justifications: TaskJustificationsService,
+    private readonly requests: WorkRequestsService,
+    private readonly tasks: WorkRequestsRepository,
+    private readonly database: DatabaseService,
+  ) {}
+  async overview(actor: AuthPrincipal): Promise<AttentionOverviewDto> {
+    const manager = await this.requests.listManagerNotifications(actor);
+    const [tasks, justifications, assignments, requests] = await Promise.all([
+      this.attention.states(actor, manager),
+      this.justifications.inbox(actor),
+      this.attention.inbox(actor),
+      this.requests.listInbox(actor),
+    ]);
+    const states = new Map(tasks.map((s) => [s.task.id, s]));
+    const entries: InboxAttentionEntryDto[] = [];
+    for (const n of manager) {
+      const s = states.get(n.taskId);
+      const action =
+        !!s &&
+        ((["TASK_BLOCKED", "TASK_BLOCKAGE_REVIEW_DUE", "TASK_BLOCKAGE_REVIEW_SCHEDULED"].includes(
+          n.type,
+        ) &&
+          s.actions.includes("Decizie asupra blocajului")) ||
+          (n.type === "TASK_RESOLVED" && s.actions.includes("Verifică rezolvarea")) ||
+          (n.type === "TASK_RESUMED" &&
+            n.resumePlanState === "AWAITING" &&
+            s.actions.includes("Revizuiește planul")));
+      entries.push({ kind: "manager", id: n.id, taskId: n.taskId, action, read: n.read });
+    }
+    for (const n of justifications)
+      entries.push({
+        kind: "justification",
+        id: n.id,
+        taskId: n.taskId,
+        action: states.get(n.taskId)?.justificationActions.includes(n.id) ?? false,
+        read: n.read,
+      });
+    // Event history is information; current personal Task actions are counted once from states.
+    const assignmentRead = assignments.length
+      ? (
+          await this.database.query<{ id: string; read: boolean }>(
+            `SELECT id,
+      (payload->'readAtByUserId'->>$1::text IS NOT NULL) AS read FROM manager_notifications WHERE id=ANY($2::uuid[])`,
+            [actor.userId, assignments.map((n) => n.id)],
+          )
+        ).rows
+      : [];
+    const read = new Map(assignmentRead.map((n) => [n.id, n.read]));
+    for (const n of assignments)
+      entries.push({
+        kind: "assignment",
+        id: n.id,
+        taskId: n.task.id,
+        action: false,
+        read: read.get(n.id) ?? false,
+      });
+    const actionKeys = new Set(
+      tasks.filter((t) => t.actions.length || t.priority === 2).map((t) => `task:${t.task.id}`),
+    );
+    for (const r of requests) {
+      const personal =
+        r.reporterId === actor.userId && ["APPROVED", "REJECTED", "ACCEPTED"].includes(r.status);
+      const action = !personal;
+      entries.push({
+        kind: "decision",
+        id: r.id,
+        ...(r.sourceTaskId ? { taskId: r.sourceTaskId } : {}),
+        action,
+        read: personal ? !!r.decisionReadAt : false,
+      });
+      if (action) {
+        actionKeys.add(r.sourceTaskId ? `task:${r.sourceTaskId}` : `request:${r.id}`);
+        const parent = r.sourceTaskId ? states.get(r.sourceTaskId) : undefined;
+        if (parent) {
+          parent.priority = 1;
+          parent.actions = [...new Set([...parent.actions, "Decizie asupra cererii asociate"])];
+          parent.reasons = [...new Set([...parent.reasons, "Decizie asupra cererii asociate"])];
+        }
+      }
+    }
+    for (const e of entries.filter((e) => e.action))
+      actionKeys.add(e.taskId ? `task:${e.taskId}` : `request:${e.id}`);
+    return {
+      tasks,
+      entries,
+      actionCount: actionKeys.size,
+      unreadInformationCount: entries.filter((e) => !e.action && !e.read).length,
+    };
+  }
+  async markInformationRead(
+    input: unknown,
+    actor: AuthPrincipal,
+  ): Promise<MarkInformationReadResultDto> {
+    const items = parseInformationSelection(input),
+      snapshot = await this.overview(actor);
+    const entries = new Map(snapshot.entries.map((e) => [`${e.kind}:${e.id}`, e]));
+    const results: MarkInformationReadResultDto["results"] = [];
+    for (const item of items) {
+      const current = entries.get(`${item.kind}:${item.id}`);
+      if (!current || current.action) {
+        results.push({ ...item, status: "skipped" });
+        continue;
+      }
+      try {
+        if (!current.read) {
+          if (item.kind === "manager")
+            await this.requests.markManagerNotificationRead(item.id, actor);
+          else if (item.kind === "justification")
+            await this.justifications.markNotificationRead(item.id, actor);
+          else if (item.kind === "decision") await this.requests.markDecisionRead(item.id, actor);
+          else {
+            const n = (
+              await this.database.query<{ task_id: string }>(
+                `SELECT task_id FROM manager_notifications
+              WHERE id=$1 AND payload->>'recipientUserId'=$2 AND notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER')`,
+                [item.id, actor.userId],
+              )
+            ).rows[0];
+            const task = n ? await this.tasks.findTaskById(n.task_id) : null;
+            if (!task || !(await this.tasks.canReadTask(actor, task))) {
+              results.push({ ...item, status: "skipped" });
+              continue;
+            }
+            await this.database.query(
+              `UPDATE manager_notifications SET payload=jsonb_set(payload,'{readAtByUserId}',
+              COALESCE(payload->'readAtByUserId','{}'::jsonb) || jsonb_build_object($2::text,
+                COALESCE(payload->'readAtByUserId'->>$2::text,clock_timestamp()::text)),true)
+              WHERE id=$1 AND payload->>'recipientUserId'=$2`,
+              [item.id, actor.userId],
+            );
+          }
+        }
+        results.push({ ...item, status: "read" });
+      } catch {
+        results.push({ ...item, status: "failed" });
+      }
+    }
+    return { results };
+  }
+}

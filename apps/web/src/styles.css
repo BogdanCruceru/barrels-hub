@@ -2720,3 +2720,9 @@ textarea:focus {
     z-index: 10;
   }
 }
+
+/* Reading a message never dims an outstanding operation. */
+.request-card.inbox-item.read.attention { opacity: 1; }
+.information-read-control { display: inline-flex; flex-wrap: wrap; gap: .5rem; align-items: center; max-width: 100%; }
+.information-read-toolbar { margin-block: .75rem; overflow-wrap: anywhere; }
+.information-read-toolbar button { max-width: 100%; white-space: normal; }

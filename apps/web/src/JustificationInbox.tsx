@@ -1,3 +1,5 @@
+import type { AttentionOverviewDto } from "@barrels/contracts";
+import { InformationReadButton } from "./attention-overview";
 import { Button } from "antd";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -13,7 +15,7 @@ const messages: Record<TaskJustificationNotificationDto["type"], string> = {
   JUSTIFICATION_CLARIFICATION_RESPONDED: "Executantul a răspuns clarificării solicitate de tine.",
 };
 
-export function JustificationInbox({ token, onCount }: { token: string; onCount?: (count: number | null) => void }): React.JSX.Element | null {
+export function JustificationInbox({ token, onCount, group, overview }: { token: string; group?: "actions"|"information"; overview?:AttentionOverviewDto; onCount?: (count: number | null) => void }): React.JSX.Element | null {
   const [items, setItems] = useState<TaskJustificationNotificationDto[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,18 +55,21 @@ export function JustificationInbox({ token, onCount }: { token: string; onCount?
     } finally { opening.current = false; setBusy(false); }
   }
 
-  if (!items.length && !error) return null;
+  const shown=items.filter(item=>!group || (group==="actions") === !!overview?.entries.find(e=>e.kind==="justification"&&e.id===item.id)?.action)
+    .map(item=>({...item,read:overview?.entries.find(e=>e.kind==="justification"&&e.id===item.id)?.read??item.read}));
+  if (!shown.length && !error) return null;
   return <section aria-label="Notificări de justificare">
     <h2>Justificări</h2>
     {error ? <p role="alert">{error}</p> : null}
     <div className="inbox-list">
-      {items.map(item => <article className={`request-card inbox-item ${item.read ? "read" : "attention"}`} key={item.id}>
+      {shown.map(item => <article className={`request-card inbox-item ${group === "actions" ? "attention" : item.read ? "read" : group === "information" ? "unread" : "attention"}`} key={item.id}>
         <p>{item.read ? "Citită" : "Necitită"} · {new Date(item.createdAt).toLocaleString("ro-RO")}</p>
         <h3 style={{ overflowWrap: "anywhere" }}>{item.taskCode} · {item.title}</h3>
         <p>{item.currentAssignment ? "Atribuirea curentă" : "Atribuire anterioară"}</p>
         <p>{messages[item.type]}</p>
         {item.reason ? <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{item.reason}</p> : null}
         {item.type === "JUSTIFICATION_REQUESTED" && item.state === "COMPLETED" ? <p>Justificare transmisă</p> : null}
+        {group==="information" && !item.read && overview ? <InformationReadButton token={token} item={{kind:"justification",id:item.id}}/> : null}
         <Button disabled={busy} onClick={() => void open(item)}>Deschide taskul</Button>
       </article>)}
     </div>
