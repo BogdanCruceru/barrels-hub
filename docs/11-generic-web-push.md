@@ -372,3 +372,10 @@ Local verification: 169 API tests across the focused Push/repository/justificati
 tests, API/Web typecheck and builds passed. No real provider send or hosted test was executed.
 PGlite checks real SQL/transactions but do not certify concurrent PostgreSQL lock waiting;
 physical Android/provider acceptance remains a separate authorized release check.
+
+
+## Development/Test release — 2026-10-26
+
+The candidate above is now deployed at approved SHA `65acf2c14b43e8ccd784b80bb15262f99f2cba32`
+on Web first, then API. Both deployments succeeded; physical Android justification-Push
+acceptance remains PENDING. See [release evidence and rollback](PUSH-JUSTIFICATION-DEVTEST-RELEASE-20261026.md).
