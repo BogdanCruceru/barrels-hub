@@ -1,6 +1,6 @@
 # Inbox badge/card parity — local correction, 2026-10-26
 
-Status: implemented and verified locally; NOT pushed or deployed. This supplements the historical Task Attention release record without rewriting its hosted evidence.
+Status: local implementation accepted and pushed; the separately authorized DevTest API-first release attempt was blocked by Railway build infrastructure before compilation. The correction is NOT live. See [release attempt and current state](INBOX-ACTION-CARD-PARITY-DEVTEST-RELEASE-20261026.md). The local-only evidence below is historical and is preserved.
 
 ## Evidence and cause
 
