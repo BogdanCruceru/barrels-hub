@@ -78,9 +78,6 @@ export class AttentionOverviewService {
         action: false,
         read: read.get(n.id) ?? false,
       });
-    const actionKeys = new Set(
-      tasks.filter((t) => t.actions.length || t.priority === 2).map((t) => `task:${t.task.id}`),
-    );
     for (const r of requests) {
       const personal =
         r.reporterId === actor.userId && ["APPROVED", "REJECTED", "ACCEPTED"].includes(r.status);
@@ -93,7 +90,6 @@ export class AttentionOverviewService {
         read: personal ? !!r.decisionReadAt : false,
       });
       if (action) {
-        actionKeys.add(r.sourceTaskId ? `task:${r.sourceTaskId}` : `request:${r.id}`);
         const parent = r.sourceTaskId ? states.get(r.sourceTaskId) : undefined;
         if (parent) {
           parent.priority = 1;
@@ -102,10 +98,23 @@ export class AttentionOverviewService {
         }
       }
     }
-    for (const e of entries.filter((e) => e.action))
-      actionKeys.add(e.taskId ? `task:${e.taskId}` : `request:${e.id}`);
+    // Badge keys and fallback cards share one projection. A manager action can
+    // exist without any notification (e.g. requesting an initial justification).
+    const actionableEntries = entries.filter((e) => e.action);
+    const representedTasks = new Set(
+      actionableEntries.flatMap((e) => (e.taskId ? [e.taskId] : [])),
+    );
+    const taskActions = tasks.filter(
+      (state) =>
+        (state.actions.length > 0 || state.priority === 2) && !representedTasks.has(state.task.id),
+    );
+    const actionKeys = new Set([
+      ...taskActions.map((state) => `task:${state.task.id}`),
+      ...actionableEntries.map((e) => (e.taskId ? `task:${e.taskId}` : `request:${e.id}`)),
+    ]);
     return {
       tasks,
+      taskActions,
       entries,
       actionCount: actionKeys.size,
       unreadInformationCount: entries.filter((e) => !e.action && !e.read).length,

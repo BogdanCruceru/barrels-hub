@@ -67,6 +67,7 @@ beforeEach(() => {
   restore = enableReactActEnvironment();
   vi.resetAllMocks();
   overview = {
+    taskActions: [],
     tasks: [
       {
         task,
@@ -105,6 +106,68 @@ const button = (name: string) => {
   return b;
 };
 describe("integrated action classification and information read UX", () => {
+  it("shows the backend manager action even without a personal assignment or notice, and revalidates it", async () => {
+    const waiting = { ...task, status: "ASSIGNED" as const };
+    const state = {
+      ...overview.tasks[0]!,
+      task: waiting,
+      reasons: ["Solicită justificare"],
+      actions: ["Solicită justificare"],
+    };
+    overview = { ...overview, tasks: [state], taskActions: [state], entries: [] };
+    api.listManagerNotifications.mockResolvedValue([]);
+    mounted = await mountReact(
+      <MemoryRouter initialEntries={["/inbox"]}>
+        <RequestsPage inbox />
+      </MemoryRouter>,
+    );
+    await flushReact();
+    const card = () => mounted!.container.querySelector(".task-inbox-item");
+    expect(overview.actionCount).toBe(1);
+    expect(card()?.textContent).toContain("Solicită justificare");
+    expect(card()?.querySelector("a")?.getAttribute("href")).toBe(`/tasks?taskId=${id}`);
+    expect(
+      card()!.compareDocumentPosition(
+        Array.from(mounted!.container.querySelectorAll("h2")).find(
+          (h) => h.textContent === "Informări",
+        )!,
+      ) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(api.listTasks).not.toHaveBeenCalled();
+    overview = {
+      ...overview,
+      taskActions: [],
+      actionCount: 0,
+      tasks: [
+        {
+          ...state,
+          task: { ...waiting, status: "ACKNOWLEDGED" },
+          priority: 4,
+          actions: [],
+          reasons: [],
+        },
+      ],
+    };
+    await dispatchEventInAct(window, new Event("barrels:tasks-changed"));
+    await flushReact();
+    expect(card()).toBeNull();
+    const own = {
+      ...state,
+      task: { ...waiting, assigneeId: "actor" },
+      priority: 2 as const,
+      actions: [],
+      reasons: ["De preluat"],
+    };
+    overview = { ...overview, tasks: [own], taskActions: [own], actionCount: 1 };
+    await dispatchEventInAct(window, new Event("focus"));
+    await flushReact();
+    expect(card()?.textContent).toContain("De preluat");
+    overview = { ...overview, tasks: [], taskActions: [], actionCount: 0 };
+    await dispatchEventInAct(window, new Event("barrels:task-access-revalidate"));
+    await flushReact();
+    expect(card()).toBeNull();
+  });
+
   it("read actions stay before Information; closed unread notices move to Information without navigation", async () => {
     mounted = await mountReact(
       <MemoryRouter initialEntries={["/inbox"]}>

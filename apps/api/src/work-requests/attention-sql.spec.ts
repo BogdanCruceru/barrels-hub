@@ -164,6 +164,49 @@ describe("attention state and read receipts on disposable local SQL", () => {
     expect(states.find((s) => s.task.id === closed)?.actions).toEqual([]);
     expect(await attention.states(actor(foreign, ["EXECUTIVE_MANAGER"]))).toEqual([]);
   });
+  it("projects an authorized manager card with no notice and removes it after canonical scope revocation or closure", async () => {
+    const fresh = randomUUID(),
+      cycle = randomUUID();
+    // Disposable local database only; no hosted SQL or operational records.
+    await pg.query(
+      `INSERT INTO tasks SELECT $1::uuid,assignee_id,location_id,responsible_division_id,NULL,NULL,$2::uuid,
+      payload || jsonb_build_object('id',$1::text,'code','BT-LOCAL-CARD'),now() FROM tasks WHERE id=$3`,
+      [fresh, cycle, active],
+    );
+    await pg.query(
+      "INSERT INTO task_assignment_cycles VALUES($1,$2,now()-interval '10 minutes',NULL)",
+      [cycle, fresh],
+    );
+    const overview = new AttentionOverviewService(
+      attention,
+      { inbox: async () => [] } as never,
+      { listManagerNotifications: async () => [], listInbox: async () => [] } as never,
+      repository,
+      database,
+    );
+    try {
+      let s = await overview.overview(actor(manager, ["DIVISION_MANAGER"]));
+      expect(s.actionCount).toBe(1);
+      expect(s.taskActions.map((t) => t.task.id)).toEqual([fresh]);
+      expect(s.taskActions[0]?.actions).toContain("Solicită justificare");
+      await pg.query("UPDATE user_management_scopes SET active=false WHERE user_id=$1", [manager]);
+      s = await overview.overview(actor(manager, ["DIVISION_MANAGER"]));
+      expect(s.actionCount).toBe(0);
+      expect(s.taskActions).toEqual([]);
+      await pg.query("UPDATE user_management_scopes SET active=true WHERE user_id=$1", [manager]);
+      await pg.query(
+        `UPDATE tasks SET payload=payload || '{"status":"ADMIN_CLOSED"}'::jsonb WHERE id=$1`,
+        [fresh],
+      );
+      s = await overview.overview(actor(manager, ["DIVISION_MANAGER"]));
+      expect(s.actionCount).toBe(0);
+      expect(s.taskActions).toEqual([]);
+    } finally {
+      await pg.query("UPDATE user_management_scopes SET active=true WHERE user_id=$1", [manager]);
+      await pg.query("DELETE FROM task_assignment_cycles WHERE id=$1", [cycle]);
+      await pg.query("DELETE FROM tasks WHERE id=$1", [fresh]);
+    }
+  });
   it("assignment information read is idempotent, per-user and does not mutate Tasks or requests", async () => {
     const notice = randomUUID();
     await pg.query("INSERT INTO manager_notifications VALUES($1,$2,'TASK_ASSIGNED',$3,now())", [

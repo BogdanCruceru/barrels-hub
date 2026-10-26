@@ -126,6 +126,47 @@ function harness() {
   return { service, attention, justifications, requests, database };
 }
 describe("Inbox classification, identity and bounded bulk read", () => {
+  it("projects a manager justification action without any notification or own assignment", async () => {
+    const h = harness();
+    h.requests.listManagerNotifications.mockResolvedValue([]);
+    h.justifications.inbox.mockResolvedValue([]);
+    const waiting = { ...task, assigneeId: "another-executor", status: "ASSIGNED" as const };
+    const state = classify(waiting, { ...facts, requests: [] });
+    h.attention.states.mockResolvedValue([state]);
+    const s = await h.service.overview(actor);
+    expect(s.actionCount).toBe(1);
+    expect(s.entries).toEqual([]);
+    expect(s.taskActions).toEqual([state]);
+    expect(s.taskActions[0]!.actions).toContain("Solicită justificare");
+  });
+  it("keeps one badge key/card source across assignment, state changes and revoked visibility", async () => {
+    const h = harness();
+    h.requests.listManagerNotifications.mockResolvedValue([]);
+    h.justifications.inbox.mockResolvedValue([]);
+    const waiting = { ...task, status: "ASSIGNED" as const };
+    const f = { ...facts, managerial: false, canWrite: false, requests: [] };
+    h.attention.states.mockResolvedValue([classify(waiting, f)]);
+    let s = await h.service.overview(actor);
+    expect(s.actionCount).toBe(1);
+    expect(s.taskActions.map((s) => s.task.id)).toEqual([id]);
+    h.attention.states.mockResolvedValue([
+      classify({ ...waiting, status: "ACKNOWLEDGED", acknowledgedAt: "2026-10-26" }, f),
+    ]);
+    s = await h.service.overview(actor);
+    expect(s.actionCount).toBe(0);
+    expect(s.taskActions).toEqual([]);
+    h.attention.states.mockResolvedValue([
+      classify({ ...waiting, assigneeId: "another-executor" }, f),
+    ]);
+    s = await h.service.overview(actor);
+    expect(s.actionCount).toBe(0);
+    expect(s.taskActions).toEqual([]);
+    h.attention.states.mockResolvedValue([]);
+    s = await h.service.overview(actor);
+    expect(s.actionCount).toBe(0);
+    expect(s.taskActions).toEqual([]);
+  });
+
   it("closed notices are unread information, not actions", async () => {
     const h = harness(),
       s = await h.service.overview(actor);
@@ -144,6 +185,7 @@ describe("Inbox classification, identity and bounded bulk read", () => {
     ]);
     const s = await h.service.overview(actor);
     expect(s.actionCount).toBe(1);
+    expect(s.taskActions).toEqual([]);
     expect(s.entries.find((e) => e.kind === "justification")?.action).toBe(true);
     h.justifications.inbox.mockResolvedValue([
       { id: requestId, taskId: id, type: "JUSTIFICATION_REQUESTED", state: "PENDING", read: true },

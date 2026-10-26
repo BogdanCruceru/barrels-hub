@@ -6,6 +6,7 @@ import type {
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
+  TaskAttentionStateDto,
   TaskFollowUpResultDto,
   WorkRequestDto,
   WorkRequestKind,
@@ -23,7 +24,6 @@ import {
   listInbox,
   listManagerNotifications,
   listRequests,
-  listTasks,
   markManagerNotificationRead,
   markRequestDecisionRead,
   takeRequestForReview,
@@ -35,7 +35,7 @@ import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { JustificationInbox } from "./JustificationInbox";
 import { TaskAttention } from "./TaskAttention";
-import { TaskSummary } from "./TaskSummary";
+import { TaskSummary, taskStatusLabels } from "./TaskSummary";
 import { watchRequestAccess } from "./request-access-refresh";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { ResolvedTaskReview } from "./ResolvedTaskReview";
@@ -324,10 +324,11 @@ function ManagerNotificationItem({
   );
 }
 
-function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
+function TaskActionInboxItem({ state }: { state: TaskAttentionStateDto }): React.JSX.Element {
+  const task = state.task;
   return (
     <article className="request-card inbox-item unread attention task-inbox-item">
-      <p className="inbox-purpose">Acțiune · preluare</p>
+      <p className="inbox-purpose">Acțiune · {state.reasons.join(" · ")}</p>
       <div className="request-meta">
         <span>Task</span>
         <span>
@@ -337,7 +338,7 @@ function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
       <h2>{task.title}</h2>
       <TaskSummary task={task} />
       <div className="request-footer">
-        <strong className="request-status neutral">Așteaptă preluarea</strong>
+        <strong className="request-status neutral">{taskStatusLabels[task.status]}</strong>
         <time>{new Date(task.createdAt).toLocaleString("ro-RO")}</time>
       </div>
       <div className="inbox-item-actions">
@@ -866,7 +867,6 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [items, setItems] = useState<WorkRequestDto[]>([]);
   const attention = useAttentionOverview(inbox ? auth.token : undefined);
   const noticeState = (kind:string,id:string) => attention.data?.entries.find(e=>e.kind===kind && e.id===id);
-  const [assignedTasks, setAssignedTasks] = useState<TaskDto[]>([]);
   const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
   const [justificationCount, setJustificationCount] = useState<number | null>(null);
   const [assignmentNotificationCount, setAssignmentNotificationCount] = useState<number | null>(null);
@@ -978,23 +978,18 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   useEffect(() => {
     if (!auth.token || !auth.principal || !inbox) return;
     const token = auth.token;
-    const userId = auth.principal.userId;
     let active = true;
     let sequence = 0;
     const invalidate = (): void => {
       ++sequence;
-      setAssignedTasks([]);
       setManagerNotifications([]);
     };
     invalidate();
-    const loadAssignedTasks = (): void => {
+    const loadManagerNotifications = (): void => {
       const version = ++sequence;
-      void Promise.all([listTasks(token), listManagerNotifications(token)])
-        .then(([tasks, notifications]) => {
+      void listManagerNotifications(token)
+        .then((notifications) => {
           if (!active || version !== sequence) return;
-          setAssignedTasks(
-            tasks.filter((task) => task.assigneeId === userId && task.status === "ASSIGNED"),
-          );
           setManagerNotifications(notifications);
         })
         .catch((caught: unknown) => {
@@ -1008,8 +1003,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         });
     };
     setInboxFeedLoading(true);
-    loadAssignedTasks();
-    const stop = watchTaskAccess(loadAssignedTasks);
+    loadManagerNotifications();
+    const stop = watchTaskAccess(loadManagerNotifications);
     return () => {
       active = false;
       ++sequence;
@@ -1083,7 +1078,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           occurredAt: isReporterDecision(item, auth.principal) ? item.updatedAt : item.createdAt,
           unread: !(noticeState("decision",item.id)?.read ?? (isReporterDecision(item, auth.principal) ? !!item.decisionReadAt : false)),
         })),
-        ...assignedTasks.map((item) => ({
+        ...(attention.data?.taskActions ?? []).map(({task:item}) => ({
           category: "TASK" as const,
           item,
           kind: "task" as const,
@@ -1122,7 +1117,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const informationalFeedItems = inboxFeedItems.filter(entry => !needsAttention(entry));
   function renderFeedItem(feedItem: InboxFeedItem): React.JSX.Element | null {
     if (feedItem.kind === "task") {
-      return <AssignedTaskInboxItem key={`task-${feedItem.item.id}`} task={feedItem.item} />;
+      const state = attention.data?.taskActions?.find(s => s.task.id === feedItem.item.id);
+      return state ? <TaskActionInboxItem key={`task-${feedItem.item.id}`} state={state} /> : null;
     }
     if (feedItem.kind === "notification") {
       if (!auth.token || !auth.principal) return null;

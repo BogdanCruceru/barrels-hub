@@ -1437,6 +1437,8 @@ export interface InboxAttentionEntryDto extends AttentionNoticeRef {
 }
 export interface AttentionOverviewDto {
   tasks: TaskAttentionStateDto[];
+  // Canonical actionable Tasks not already represented by an actionable notice/request.
+  taskActions: TaskAttentionStateDto[];
   entries: InboxAttentionEntryDto[];
   actionCount: number;
   unreadInformationCount: number;

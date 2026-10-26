@@ -44,6 +44,7 @@ const apiMocks = vi.hoisted(() => ({
   listRequestAttachments: vi.fn(),
   listRequests: vi.fn(),
   listTasks: vi.fn(),
+  getAttentionOverview: vi.fn(),
   markManagerNotificationRead: vi.fn(),
   markRequestDecisionRead: vi.fn(),
   takeRequestForReview: vi.fn(),
@@ -66,6 +67,7 @@ vi.mock("./api", async (importOriginal) => ({
   listRequestAttachments: apiMocks.listRequestAttachments,
   listRequests: apiMocks.listRequests,
   listTasks: apiMocks.listTasks,
+  getAttentionOverview: apiMocks.getAttentionOverview,
   markManagerNotificationRead: apiMocks.markManagerNotificationRead,
   markRequestDecisionRead: apiMocks.markRequestDecisionRead,
   takeRequestForReview: apiMocks.takeRequestForReview,
@@ -340,6 +342,11 @@ describe("RequestsPage mounted attachment integration", () => {
     apiMocks.listInbox.mockResolvedValue([request]);
     apiMocks.listRequests.mockResolvedValue([request]);
     apiMocks.listTasks.mockResolvedValue([]);
+    apiMocks.getAttentionOverview.mockImplementation(async (token:string) => {
+      const tasks:TaskDto[] = await apiMocks.listTasks(token);
+      const states=tasks.filter(t=>t.assigneeId===principal.userId && t.status==="ASSIGNED").map(task=>({task,priority:2,reasons:["De preluat"],actions:[],managerial:false,workloadReasons:[],justificationActions:[]}));
+      return {tasks:states,taskActions:states,entries:[],actionCount:states.length,unreadInformationCount:0};
+    });
     apiMocks.listJustificationNotifications.mockResolvedValue([]);
     apiMocks.listTaskAssignmentNotifications.mockResolvedValue([]);
     apiMocks.markManagerNotificationRead.mockImplementation(
@@ -762,7 +769,7 @@ describe("RequestsPage mounted attachment integration", () => {
     },
   );
 
-  it("renders Task, Approval, Suggestion, and Blockage items in one newest-first list", async () => {
+  it("renders actionable Tasks before informational Approval, Suggestion, and Blockage history", async () => {
     const approval: WorkRequestDto = {
       ...request,
       createdAt: "2026-08-23T03:00:00.000Z",
@@ -789,18 +796,18 @@ describe("RequestsPage mounted attachment integration", () => {
     const feedItems = Array.from(mounted.container.querySelectorAll(".inbox-list > .inbox-item"));
     expect(feedItems).toHaveLength(4);
     expect(feedItems.map((item) => item.querySelector("h2, h3")?.textContent)).toEqual([
-      approval.title,
       assignedTask.title,
+      approval.title,
       operationalNotification.title,
       request.title,
     ]);
     expect(feedItems.map((item) => item.querySelector(".request-meta span")?.textContent)).toEqual([
-      "Aprobare",
       "Task",
+      "Aprobare",
       "Blocaj raportat",
       "Sugestie",
     ]);
-    expect(mounted.container.textContent).not.toContain("De preluat");
+    expect(mounted.container.textContent).toContain("De preluat");
     expect(mounted.container.textContent).not.toContain("Necesită atenție");
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
   });
@@ -855,8 +862,8 @@ describe("RequestsPage mounted attachment integration", () => {
       ),
     ).toBe("true");
     expect(inboxItemTitles(mounted.container)).toEqual([
-      unreadApproval.title,
       assignedTask.title,
+      unreadApproval.title,
       operationalNotification.title,
       request.title,
       readDecision.title,
@@ -917,8 +924,8 @@ describe("RequestsPage mounted attachment integration", () => {
 
     await dispatchClick(inboxFilterButton(mounted.container, "Filtru categorie", "Task"));
     expect(inboxItemTitles(mounted.container)).toEqual([
-      problem.title,
       assignedTask.title,
+      problem.title,
       operationalNotification.title,
     ]);
 
@@ -981,9 +988,7 @@ describe("RequestsPage mounted attachment integration", () => {
       secondUnread.title,
       existingRead.title,
     ]);
-    const firstOpenButton = mounted.container.querySelector(
-      `#notification-task-${operationalNotification.taskId} button.secondary`,
-    );
+    const firstOpenButton = Array.from(mounted.container.querySelectorAll(`#notification-task-${operationalNotification.taskId} button`)).find(b=>b.textContent==="Deschide taskul");
     if (!(firstOpenButton instanceof HTMLButtonElement)) {
       throw new Error("First open task button is missing.");
     }
@@ -997,9 +1002,7 @@ describe("RequestsPage mounted attachment integration", () => {
 
     await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Necitite"));
     expect(inboxItemTitles(mounted.container)).toEqual([secondUnread.title]);
-    const secondOpenButton = mounted.container.querySelector(
-      `#notification-task-${secondUnread.taskId} button.secondary`,
-    );
+    const secondOpenButton = Array.from(mounted.container.querySelectorAll(`#notification-task-${secondUnread.taskId} button`)).find(b=>b.textContent==="Deschide taskul");
     if (!(secondOpenButton instanceof HTMLButtonElement)) {
       throw new Error("Second open task button is missing.");
     }
@@ -1064,7 +1067,7 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted);
     await flushReact();
 
-    const openButton = mounted.container.querySelector(".notification-card button.secondary");
+    const openButton = Array.from(mounted.container.querySelectorAll(".notification-card button")).find(b=>b.textContent==="Deschide taskul");
     if (!(openButton instanceof HTMLButtonElement)) {
       throw new Error("Operational task navigation button is missing.");
     }

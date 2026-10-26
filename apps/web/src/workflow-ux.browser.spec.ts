@@ -62,7 +62,7 @@ async function pageFor(path:string,width:number,role='staff',state='normal'){
     else if(path==='/requests/notification-summary')data={unread:0,blocked:0,resumed:0,resolved:0,adminClosed:0};
     else if(path==='/requests')data=[request];
     else if(path==='/requests/inbox')data=[];
-    else if(path==='/attention-overview')data={tasks:[{task,priority:role==='manager'?1:2,reasons:['De preluat'],actions:role==='manager'?['Solicită justificare']:[],managerial:role==='manager',workloadReasons:[],justificationActions:[]}],entries:[],actionCount:1,unreadInformationCount:0};
+    else if(path==='/attention-overview'){const state={task:role==='manager'?{...task,assigneeId:'another-synthetic-executor'}:task,priority:role==='manager'?1:2,reasons:[role==='manager'?'Solicită justificare':'De preluat'],actions:role==='manager'?['Solicită justificare']:[],managerial:role==='manager',workloadReasons:[],justificationActions:[]};data={tasks:[state],taskActions:[state],entries:[],actionCount:1,unreadInformationCount:0};}
     else if(path.endsWith('/resume-plan'))data={state:'NONE',canDecide:false};
     else if(path.endsWith('/responsible-division-options'))data={taskId,locationId,currentResponsibleDivision:null,options:[]};
     else if(path.endsWith('/unacknowledged-justifications'))data={assignmentCycleId:taskId,canCreate:role==='manager',requests:[]};
@@ -76,6 +76,23 @@ async function pageFor(path:string,width:number,role='staff',state='normal'){
 }
 
 describe('workflow UX on real mobile and desktop viewports',()=>{
+  for(const width of [390,1280])it(`manager badge without notification has an actionable card at ${width}px`,async()=>{
+    const f=await pageFor('/inbox',width,'manager');
+    try {
+      await f.page.locator('.task-inbox-item').waitFor();
+      expect(await f.page.locator('.task-inbox-item').innerText()).toContain('Solicită justificare');
+      expect(await f.page.locator('.task-inbox-item').count()).toBe(1);
+      expect(await f.page.getByRole('link',{name:/Inbox 1/}).count()).toBeGreaterThan(0);
+      expect(await f.page.locator('.notification-card').count()).toBe(0);
+      const action=await f.page.locator('.task-inbox-item').boundingBox();
+      const information=await f.page.getByRole('heading',{name:'Informări',exact:true}).boundingBox();
+      expect(action!.y).toBeLessThan(information!.y);
+      expect(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+      await f.page.screenshot({path:join(screenshots,`manager-action-no-notice-${width}.png`),fullPage:true});
+      expect(f.writes).toEqual([]);expect(f.errors).toEqual([]);
+    } finally {await f.context.close();}
+  },30000);
+
   for(const width of [390,1280]){
     for(const route of ['/tasks','/requests','/inbox','/workload'])it(`${route} at ${width}px preserves content, navigation and layout`,async()=>{
       const f=await pageFor(route,width,route==='/workload'?'manager':'staff');
