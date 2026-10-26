@@ -16,7 +16,7 @@ const responseAction = "TASK_UNACKNOWLEDGED_JUSTIFICATION_SUBMITTED";
 const iso = (value: Date | string | null): string | null => value === null ? null : new Date(value).toISOString();
 type Context = { task: TaskDto; cycleId: string | null; actor: AuthPrincipal; manager: boolean; canWrite: boolean };
 
-/** Manual workflow, append-only review history and recipient Inbox. No scheduler, Push or lifecycle transition. */
+/** Manual workflow, append-only review history and recipient Inbox. No scheduler or lifecycle transition; new requests enqueue generic Push transactionally. */
 @Injectable()
 export class TaskJustificationsService {
   private readonly requests = new TaskJustificationRequestsRepository();
@@ -214,6 +214,18 @@ export class TaskJustificationsService {
       JSON.stringify({ id, type, taskId: context.task.id, locationId: context.task.locationId,
         recipientUserId, requestingManagerId, justificationRequestId: requestId,
         assignmentCycleId: context.cycleId, readAtByUserId: {} })]);
+    if (type === "JUSTIFICATION_REQUESTED") {
+      // Only new requests enqueue Push; no historical scan/backfill.
+      await tx.query(`INSERT INTO outbox_events
+        (id,aggregate_id,event_type,occurred_at,payload,deduplication_key)
+        VALUES($1,$2,'push.task.justification_requested',clock_timestamp(),$3::jsonb,$4)
+        ON CONFLICT (deduplication_key) WHERE deduplication_key IS NOT NULL DO NOTHING`,
+        [id, context.task.id, JSON.stringify({ v: 1, type: "TASK_JUSTIFICATION_REQUESTED",
+          taskId: context.task.id, recipientUserId, sourceEventId: id,
+          url: `/tasks?taskId=${context.task.id}`, expected: { kind: "JUSTIFICATION_PENDING",
+            assigneeId: recipientUserId, assignmentCycleId: context.cycleId, justificationRequestId: requestId } }),
+          `push.justification_requested:${requestId}`]);
+    }
   }
 
   private async inboxRows(tx: DatabaseTransaction, principal: AuthPrincipal, id?: string): Promise<TaskJustificationNotificationDto[]> {

@@ -1304,3 +1304,54 @@ describe("PushDeliveryService orchestration", () => {
     expect(retryDelaySeconds(1, 30, 3_600, () => 0)).toBe(15);
   });
 });
+
+
+describe("justification request Push dispatch", () => {
+  function harness() {
+    const context = validContext("TASK_ASSIGNED");
+    context.event = { ...context.event, taskId, sourceEventId: requestId, type: "TASK_JUSTIFICATION_REQUESTED",
+      expected: { kind: "JUSTIFICATION_PENDING", assigneeId: recipientId,
+        assignmentCycleId: eventId, justificationRequestId: requestId } };
+    const h = deliveryHarness({ context });
+    Object.assign(h.repository, {
+      withAssignmentDelivery: vi.fn(async (_claim, work) => { await work(h.repository); return true; }),
+      markAssignmentDispatchStarted: vi.fn(async () => true),
+    });
+    return h;
+  }
+  it("sends only a generic task deep link after locked eligibility validation", async () => {
+    const h = harness();
+    await h.service.runOnce();
+    expect(h.sender.send).toHaveBeenCalledTimes(1);
+    expect(h.sender.send.mock.calls[0]?.[1]).toEqual({ v: 1, eventId, taskId,
+      type: "TASK_JUSTIFICATION_REQUESTED", url: `/tasks?taskId=${taskId}` });
+    expect(h.repository.markDeliverySent).toHaveBeenCalled();
+  });
+  it("never sends when the request/cycle eligibility check fails", async () => {
+    const h = harness();
+    (h.repository as unknown as { withAssignmentDelivery: ReturnType<typeof vi.fn> }).withAssignmentDelivery.mockResolvedValue(false);
+    await h.service.runOnce();
+    expect(h.sender.send).not.toHaveBeenCalled();
+    expect(h.repository.cancelDelivery).toHaveBeenCalled();
+  });
+  it("rechecks canonical Task access immediately before sending", async () => {
+    const h = harness(); h.repository.canReadTask.mockResolvedValue(false);
+    await h.service.runOnce();
+    expect(h.sender.send).not.toHaveBeenCalled();
+    expect(h.repository.cancelDelivery).toHaveBeenCalledWith(expect.any(String), expect.any(String), "TASK_READ_FORBIDDEN");
+  });
+  it("rejects forged recipient, request identity and mismatched event kinds", () => {
+    const h = harness(), e = h.context.event;
+    expect(parseDerivedPushPayload(e)).toEqual(e);
+    expect(parseDerivedPushPayload({ ...e, recipientUserId: otherUserId })).toBeNull();
+    expect(parseDerivedPushPayload({ ...e, sourceEventId: eventId })).toBeNull();
+    expect(parseDerivedPushPayload({ ...e, type: "TASK_ASSIGNED" })).toBeNull();
+  });
+  it("suppresses inactive users and missing/expired subscriptions", async () => {
+    for (const mutate of [
+      (c: PushDeliveryContext) => { c.recipient!.active = false; },
+      (c: PushDeliveryContext) => { c.subscription = null; },
+      (c: PushDeliveryContext) => { c.subscription!.expirationTime = stateTime; },
+    ]) { const h = harness(); mutate(h.context); await h.service.runOnce(); expect(h.sender.send).not.toHaveBeenCalled(); }
+  });
+});

@@ -367,6 +367,11 @@ export function derivePushPayload(
 function validExpected(value: unknown): value is PushExpectedState {
   if (!isRecord(value) || typeof value.kind !== "string") return false;
   switch (value.kind) {
+    case "JUSTIFICATION_PENDING":
+      return Object.keys(value).sort().join(",") === "assigneeId,assignmentCycleId,justificationRequestId,kind" &&
+        uuidPattern.test(requiredString(value.assigneeId) ?? "") &&
+        uuidPattern.test(requiredString(value.assignmentCycleId) ?? "") &&
+        uuidPattern.test(requiredString(value.justificationRequestId) ?? "");
     case "ASSIGNMENT_CYCLE":
       return uuidPattern.test(requiredString(value.assigneeId) ?? "") &&
         uuidPattern.test(requiredString(value.assignmentCycleId) ?? "") && typeof value.reminder === "boolean";
@@ -482,6 +487,9 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
   ) {
     return null;
   }
+  if ((value.type === "TASK_JUSTIFICATION_REQUESTED") !== (value.expected.kind === "JUSTIFICATION_PENDING")) return null;
+  if (value.expected.kind === "JUSTIFICATION_PENDING" &&
+    (value.expected.assigneeId !== value.recipientUserId || value.expected.justificationRequestId !== value.sourceEventId)) return null;
   const taskId = value.taskId as string;
   if (value.url !== taskNotificationUrl(value.type as TaskPushNotificationType, taskId))
     return null;
@@ -598,6 +606,10 @@ export function revalidationFailure(
   if (!context.task) return "TASK_NOT_FOUND";
   const { task, updatedAt } = context.task;
   switch (parsed.type) {
+    case "TASK_JUSTIFICATION_REQUESTED":
+      // Request state and current cycle are locked/rechecked by withAssignmentDelivery.
+      return expected.kind === "JUSTIFICATION_PENDING" && task.assigneeId === parsed.recipientUserId
+        ? null : "JUSTIFICATION_CHANGED";
     case "TASK_UNACKNOWLEDGED_REMINDER":
       return expected.kind === "ASSIGNMENT_CYCLE" && expected.reminder &&
         task.status === "ASSIGNED" && !task.acknowledgedAt && task.assigneeId === parsed.recipientUserId
@@ -911,7 +923,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       return;
     }
-    if (claim.event.expected.kind === "ASSIGNMENT_CYCLE" && !cycleLocked) {
+    if (["ASSIGNMENT_CYCLE", "JUSTIFICATION_PENDING"].includes(claim.event.expected.kind) && !cycleLocked) {
       const allowed = await repository.withAssignmentDelivery(claim, locked => this.processClaim(claim, true, locked));
       if (!allowed) {
         await repository.cancelDelivery(claim.deliveryId, this.workerId, "ASSIGNMENT_CHANGED");

@@ -133,7 +133,7 @@ export class PushDeliveryRepository {
 
   async withAssignmentDelivery(claim: ClaimedPushDelivery, work: (locked: PushDeliveryRepository) => Promise<void>): Promise<boolean> {
     const expected = claim.event.expected;
-    if (expected.kind !== "ASSIGNMENT_CYCLE" || !("taskId" in claim.event)) return false;
+    if ((expected.kind !== "ASSIGNMENT_CYCLE" && expected.kind !== "JUSTIFICATION_PENDING") || !("taskId" in claim.event)) return false;
     const taskId=claim.event.taskId;
     return this.database.transaction(async tx => {
       const task = await tx.query(`SELECT id FROM tasks WHERE id=$1 FOR SHARE`,[taskId]);
@@ -141,17 +141,24 @@ export class PushDeliveryRepository {
       const allowed = await tx.query(`SELECT t.id FROM tasks t
         JOIN users u ON u.id=$2 JOIN task_assignment_cycles c ON c.id=t.current_assignment_cycle_id
         WHERE t.id=$1 AND c.id=$3 AND c.task_id=t.id AND c.ended_at IS NULL
-          AND c.assigned_at IS NOT NULL AND c.assignee_id=u.id AND t.assignee_id=u.id
+          AND (c.assigned_at IS NOT NULL OR $5::boolean) AND c.assignee_id=u.id AND t.assignee_id=u.id
           AND u.active AND u.location_ids @> jsonb_build_array(t.location_id)
           AND (NOT $4::boolean OR (t.payload->>'status'='ASSIGNED'
             AND NULLIF(t.payload->>'acknowledgedAt','') IS NULL
             AND c.assigned_at+interval '5 minutes'<=clock_timestamp())) FOR SHARE OF u`,
-        [taskId,claim.event.recipientUserId,expected.assignmentCycleId,expected.reminder]);
+        [taskId,claim.event.recipientUserId,expected.assignmentCycleId,expected.kind === "ASSIGNMENT_CYCLE" && expected.reminder, expected.kind === "JUSTIFICATION_PENDING"]);
       if (!allowed.rows.length) return false;
       const subscription=await tx.query(`SELECT id FROM push_subscriptions
         WHERE id=$1 AND user_id=$2 AND active FOR SHARE`,[claim.subscriptionId,claim.event.recipientUserId]);
       if (!subscription.rows.length) return false;
-      // Reassignment/ACK/BLOCK and user-access revocation serialize with the send.
+      if (expected.kind === "JUSTIFICATION_PENDING") {
+        const request = await tx.query(`SELECT id FROM task_justification_requests
+          WHERE id=$1 AND assignment_cycle_id=$2 AND recipient_user_id=$3
+            AND kind='UNACKNOWLEDGED_ASSIGNMENT' AND state='PENDING' FOR SHARE`,
+          [expected.justificationRequestId, expected.assignmentCycleId, claim.event.recipientUserId]);
+        if (!request.rows.length) return false;
+      }
+      // Reassignment/ACK/BLOCK, response and user-access revocation serialize with the send.
       // Delivery receipt/subscription updates must use this same connection, not
       // wait behind our own subscription lock through another pool checkout.
       let pending=Promise.resolve();
@@ -511,7 +518,7 @@ export class PushDeliveryRepository {
                  delivery.status = 'PROCESSING'
                  AND NOT (COALESCE(delivery.last_error_code,'')='ASSIGNMENT_DISPATCH_STARTED'
                    AND EXISTS (SELECT 1 FROM outbox_events e WHERE e.id=delivery.outbox_event_id
-                     AND e.event_type IN ('push.task.assignment_cycle','push.task.unacknowledged_reminder')))
+                     AND e.event_type IN ('push.task.assignment_cycle','push.task.unacknowledged_reminder','push.task.justification_requested')))
                  AND delivery.lease_expires_at IS NOT NULL
                  AND delivery.lease_expires_at <= now()
                )
