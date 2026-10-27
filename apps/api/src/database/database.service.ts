@@ -1256,14 +1256,17 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     if (this.storage === "postgres") {
       const connectionString = this.config.get<string>("DATABASE_URL");
       if (!connectionString) throw new Error("DATABASE_URL este obligatoriu cand DATA_STORE=postgres.");
-      this.pool = new Pool({ connectionString, application_name:connectionTag(this.config.get<unknown>("API_RELEASE_ID")), ...(bootstrap ? { connectionTimeoutMillis: 10_000 } : {}) });
+      this.pool = new Pool({ connectionString, application_name:connectionTag(this.config.get<unknown>("API_RELEASE_ID")), connectionTimeoutMillis: bootstrap ? 10_000 : 2_000 });
       // Pool idle errors are asynchronous; the operator CLI must never emit a raw error/URL.
       if (bootstrap) {
         this.pool.on("error", () => {});
         // pg removes its idle listener at checkout. Keep a safe handler during the transaction too.
         this.pool.on("connect", client => { client.on("error", () => {}); });
       }
-      if (!bootstrap) await this.pool.query("SELECT 1");
+      if (!bootstrap) {
+        this.pool.on("error", () => this.logger.warn("Database idle connection failed; discarded by pool."));
+        await this.queryUntracked("SELECT 1", []);
+      }
     } else if (this.storage === "pglite") {
       const directory = resolve(this.config.get<string>("PGLITE_DATA_DIR", "./data/pglite"));
       mkdirSync(directory, { recursive: true });
@@ -1550,22 +1553,62 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     text: string,
     values: readonly unknown[] = [],
   ): Promise<QueryResult<Row>> {
-    if(this.release) {
-      try { return await this.release.database(()=>this.queryUntracked<Row>(text,values)); }
-      catch(error) {
-        const code=(error as {code?:string}).code;
-        if(code && (/^08/.test(code)||["57P01","57P02","57P03","ECONNRESET","EPIPE","ETIMEDOUT"].includes(code)))
-          this.release.markUnresolved("database_statement_outcome_unknown");
-        throw error;
-      }
-    }
+    if(this.release) return this.release.database(()=>this.queryUntracked<Row>(text,values));
     return this.queryUntracked<Row>(text,values);
   }
+
+  // Retry checkout only: no application SQL has been submitted on this attempt.
+  private async acquireConnection(): Promise<PoolClient> {
+    const delays = [100, 250];
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.pool!.connect(); }
+      catch (error) {
+        const code = (error as {code?: unknown})?.code;
+        const transient = typeof code === "string" &&
+          ["08001", "08006", "08P01", "57P01", "57P02", "57P03",
+            "ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "EAI_AGAIN"].includes(code);
+        if (!transient || attempt >= delays.length || this.release?.draining) {
+          this.logger.warn("Database connection acquisition unavailable; no SQL submitted on this attempt.");
+          throw error;
+        }
+        this.logger.warn(`Database connection acquisition failed; retry ${attempt + 1}/2.`);
+        await new Promise<void>(resolve => setTimeout(resolve, delays[attempt]));
+        if (this.release?.draining) throw error;
+      }
+    }
+  }
+
+  private statementOutcomeUnknown(error: unknown): boolean {
+    const code = (error as {code?: unknown})?.code;
+    return typeof code === "string" && (/^08/.test(code) ||
+      ["57P01", "57P02", "57P03", "ECONNRESET", "EPIPE", "ETIMEDOUT"].includes(code));
+  }
+
   private async queryUntracked<Row extends QueryResultRow>(text:string,values:readonly unknown[]):Promise<QueryResult<Row>> {
-    if (this.pool) return this.pool.query<Row>(text, [...values]);
+    if (this.pool) {
+      const client = await this.acquireConnection();
+      let failed = false;
+      // A checked-out client no longer has pg-pool's idle error listener.
+      const onError = () => { failed = true; };
+      client.on("error", onError);
+      try { return await client.query<Row>(text, [...values]); }
+      catch (error) {
+        failed = true;
+        if (this.statementOutcomeUnknown(error)) this.release?.markUnresolved("database_statement_outcome_unknown");
+        throw error;
+      } finally {
+        client.removeListener("error", onError);
+        client.release(failed);
+      }
+    }
     if (this.pglite) {
-      const result = await this.pglite.query<Row>(text, [...values] as never[]);
-      return result as unknown as QueryResult<Row>;
+      try {
+        const result = await this.pglite.query<Row>(text, [...values] as never[]);
+        return result as unknown as QueryResult<Row>;
+      } catch (error) {
+        if (this.statementOutcomeUnknown(error)) this.release?.markUnresolved("database_statement_outcome_unknown");
+        throw error;
+      }
     }
     throw new Error("PostgreSQL nu este activ.");
   }
@@ -1578,7 +1621,10 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
   private async transactionUntracked<Result>(work:(transaction:DatabaseTransaction)=>Promise<Result>):Promise<Result> {
     if (this.pool) {
-      const client = await this.pool.connect();
+      const client = await this.acquireConnection();
+      let failed=false;
+      const onError=()=>{failed=true;};
+      client.on("error",onError);
       let committing=false;
       try {
         await client.query("BEGIN");
@@ -1592,11 +1638,13 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await client.query("COMMIT");
         return result;
       } catch (error) {
+        failed=true;
         if(committing)this.release?.markUnresolved("database_commit_unknown");
         try { await client.query("ROLLBACK"); } catch { this.release?.markUnresolved("database_rollback_unknown"); }
         throw error;
       } finally {
-        client.release();
+        client.removeListener("error",onError);
+        client.release(failed);
       }
     }
 

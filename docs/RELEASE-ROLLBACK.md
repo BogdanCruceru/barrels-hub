@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Local-only PostgreSQL connection recovery — 2026-10-27
+
+See [pre-SQL recovery policy, verification limits and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md). The local correction retries only acquisition before application SQL submission; unresolved outcomes and controlled drain remain closed. It is not deployed. Real local PostgreSQL integration and process-signal verification remain pending. No migration/configuration change or automatic replay is authorized. Dated hosted snapshots below are historical evidence, not current deployment verification.
+
 ## Current v20 release and recovery boundary — 2026-10-20
 
 Slice 3–5 are deployed to Development/Test at `eec13557b18b2f0b055099a633d81e29453c4cf9`, LEGACY v20: **deployed, partial acceptance**, not fully accepted. The one-shot migration and scoped integrity/RLS/ACL checks passed; API normal/verify and direct/proxied readiness passed. Temporary migration Pre-Deploy command/timeout were removed. Authenticated Slice 3–5 workflows, retry/concurrency, revoked-access/changed-cycle acceptance remain NOT EXECUTED / BLOCKED, not PASS; Product Owner deferred these checks to continue separately scoped development. Earlier BLOCK/fulfillment/revoked-access acceptance remains incomplete. See the [canonical release evidence and deferred tests](DEVTEST-V19-RELEASE.md#deployed-v20-state-and-development-handoff--2026-10-20).

@@ -194,6 +194,8 @@ describe("PostgreSQL transaction path (no connection required)", () => {
       const client = {
         query: vi.fn().mockResolvedValue({ rows: [{ value: 1 }] }),
         release: vi.fn(),
+        on: vi.fn(),
+        removeListener: vi.fn(),
       };
       const pool = { connect: vi.fn().mockResolvedValue(client), query: vi.fn() };
       const db = new DatabaseService(new ConfigService({ DATA_STORE: "postgres" }));
@@ -219,6 +221,8 @@ describe("PostgreSQL transaction path (no connection required)", () => {
     const clients = [0, 1].map(() => ({
       query: vi.fn().mockResolvedValue({ rows: [] }),
       release: vi.fn(),
+      on: vi.fn(),
+      removeListener: vi.fn(),
     }));
     const pool = {
       connect: vi.fn().mockResolvedValueOnce(clients[0]).mockResolvedValueOnce(clients[1]),
