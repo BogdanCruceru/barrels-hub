@@ -1,6 +1,6 @@
 # Mesaje de sistem, Inbox compact și PWA — verificare locală 2026-10-27
 
-Status: implementare LOCALĂ, fără push/deployment sau verificări ale infrastructurii găzduite.
+Status la încheierea implementării: LOCALĂ, fără push/deployment. Publicarea ulterioară este consemnată separat în [raportul release-ului Development/Test](UX-SYSTEM-MESSAGES-PWA-DEVTEST-RELEASE-20261027.md); limitele și dovezile locale de mai jos sunt păstrate ca istoric.
 
 Bază verificată: `3031f6bd4f74cd344ab1c509852c909646048d87` (documentație după sursa Inbox `05c305d5ea5c66b57b27bd591219e06cf270eb8c`). Branch: `work/ux-system-messages-pwa`. Niciun fișier API/backend, contract, schemă sau configurație de infrastructură nu este schimbat. `api.ts` este clientul **Web**, nu serviciul API.
 
