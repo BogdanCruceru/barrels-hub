@@ -101,7 +101,8 @@ describe("global PWA update prompt", () => {
     const pwa = readFileSync(pwaPath, "utf8");
 
     expect(main.match(/registerSW\(/g)).toHaveLength(1);
-    expect(main).toContain("setPwaUpdateAvailable(() => updateServiceWorker(false))");
+    expect(main).toContain("preparePwaUpdate(() => updateServiceWorker(false), pwaRegistration)");
+    expect(main).toContain("onNeedReload() {}");
     expect(main).not.toContain("updateServiceWorker(true)");
     expect(main).not.toContain("location.reload");
     expect(pwa).toContain('onClick={() => void update()}');

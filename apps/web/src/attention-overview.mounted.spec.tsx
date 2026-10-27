@@ -110,11 +110,13 @@ describe("integrated action classification and information read UX", () => {
     overview = {...overview,actionCount:count,unreadInformationCount:count};
     mounted=await mountReact(<MemoryRouter initialEntries={["/inbox"]}><RequestsPage inbox/></MemoryRouter>);
     await flushReact();
-    expect(mounted.container.querySelector(".inbox-activity > .muted")?.textContent).toBe(`${count} de rezolvat`);
+    expect(mounted.container.querySelector(".inbox-section-summary > .muted")?.textContent).toBe(`${count} de rezolvat`);
     expect(mounted.container.querySelector(".information-read-toolbar > p")?.textContent).toBe(`${count} ${count===1?"necitită":"necitite"}`);
     expect(mounted.container.textContent).not.toContain("Indicatorul din meniu");
     expect(mounted.container.textContent).not.toContain("Citirea nu rezolvă acțiunile");
-    expect(button("Marchează toate informările ca citite").disabled).toBe(count===0);
+    if (count === 0) expect(mounted.container.querySelector('.information-read-toolbar button')).toBeNull();
+    else expect(button("Marchează toate informările ca citite").disabled).toBe(false);
+    expect(mounted.container.textContent?.includes("Nu ai acțiuni restante.")).toBe(count===0);
   });
   it("does not present an unavailable attention snapshot as zero outstanding actions", async()=>{
     api.getAttentionOverview.mockRejectedValue(new Error("Synthetic unavailable snapshot"));
@@ -122,7 +124,7 @@ describe("integrated action classification and information read UX", () => {
     await flushReact();
     expect(mounted.container.textContent).not.toContain("0 de rezolvat");
     expect(mounted.container.textContent).not.toContain("0 necitite");
-    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("nu poate fi verificată");
+    expect(mounted.container.querySelector('[role="alert"]')?.textContent).toContain("nu pot fi verificate");
   });
 
   it("shows the backend manager action even without a personal assignment or notice, and revalidates it", async () => {

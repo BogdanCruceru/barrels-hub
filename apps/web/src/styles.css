@@ -2726,3 +2726,21 @@ textarea:focus {
 .information-read-control { display: inline-flex; flex-wrap: wrap; gap: .5rem; align-items: center; max-width: 100%; }
 .information-read-toolbar { margin-block: .75rem; overflow-wrap: anywhere; }
 .information-read-toolbar button { max-width: 100%; white-space: normal; }
+
+/* Compact system notices and Inbox summaries; preserve 44px touch targets. */
+.release-safety-notice { padding: 10px 16px; background: #fff3d6; color: #513b13; font-size: .9rem; overflow-wrap: anywhere; }
+.inbox-page > h1 { margin-bottom: 8px; }
+.inbox-page .inbox-activity { margin-top: 0; }
+.inbox-section-summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.inbox-section-summary > :is(h2, p) { margin: 0; }
+.inbox-no-actions { margin: 6px 0; font-size: .9rem; }
+.inbox-page .inbox-filter-details { margin: 4px 0 0; }
+.inbox-page .inbox-list { gap: 10px; }
+.inbox-page .information-read-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0; }
+.inbox-page .information-read-toolbar > p { margin: 0; }
+.inbox-page .information-read-toolbar > [role="status"] { flex-basis: 100%; }
+.inbox-page .information-read-toolbar button { min-height: 44px; }
+
+.pwa-update-notice { flex-wrap: wrap; }
+.pwa-update-notice > p { flex-basis: 100%; margin: 0; }
+.pwa-update-notice button { min-height: 44px; }

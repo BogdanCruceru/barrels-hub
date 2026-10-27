@@ -5,6 +5,13 @@ import {
   type PushNotificationState,
 } from "./push-notifications";
 
+// Allowlisted diagnostics only: browser messages/stacks can contain endpoint URLs.
+function reportPushError(event: string, reason: unknown): void {
+  const allowed = ["NotAllowedError", "InvalidStateError", "NotSupportedError", "AbortError", "NetworkError", "TypeError"];
+  const category = reason instanceof Error && allowed.includes(reason.name) ? reason.name : "unclassified";
+  console.warn(event, { category });
+}
+
 export const pushNotificationCopy = {
   activate: "Activează notificările",
 } as const;
@@ -22,14 +29,14 @@ export function PushNotificationEnrollmentView({
   pending,
   state,
 }: PushNotificationEnrollmentViewProps): React.JSX.Element | null {
-  if (state !== "available") return null;
+  if (state !== "available" && !error) return null;
 
   return (
     <section className="push-notifications-card" aria-live="polite">
-      <button className="primary" disabled={pending} onClick={onActivate} type="button">
+      {state === "available" ? <button className="primary" disabled={pending} onClick={onActivate} type="button">
         {pushNotificationCopy.activate}
-      </button>
-      {error ? <p className="error">{error}</p> : null}
+      </button> : null}
+      {error ? <p className="error" role="alert">{error}</p> : null}
     </section>
   );
 }
@@ -49,7 +56,8 @@ export function PushNotificationsCard({ token }: { token: string }): React.JSX.E
       },
       (reason: unknown) => {
         if (!active) return;
-        setError(reason instanceof Error ? reason.message : "Notificările nu au putut fi verificate.");
+        reportPushError("push_state_check_failed", reason);
+        setError("Notificările nu pot fi verificate. Reîncarcă pagina după reconectare.");
         setState("disabled");
       },
     );
@@ -64,7 +72,8 @@ export function PushNotificationsCard({ token }: { token: string }): React.JSX.E
     try {
       setState(await activatePushNotifications(token));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Notificările nu au putut fi activate.");
+      reportPushError("push_activation_failed", reason);
+      setError("Activarea notificărilor nu este confirmată. Verifică permisiunea din browser și conexiunea, apoi reîncearcă.");
     } finally {
       setPending(false);
     }

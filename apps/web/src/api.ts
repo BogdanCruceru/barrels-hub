@@ -1,3 +1,4 @@
+import { pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
@@ -99,7 +100,8 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
     if (version !== releaseCheck) return;
     releaseCompatibility = state; for (const listener of releaseListeners) listener();
   };
-  publish("checking");
+  // Retain the last known warning while a recovery check is in progress.
+  if (releaseCompatibility === "checking") publish("checking");
   const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 8_000);
   try {
     const response = await fetch(`${apiUrl}/health/ready`, {cache:"no-store", signal:abort.signal});
@@ -115,9 +117,13 @@ export function startReleaseChecks(): () => void {
   const check = () => { void checkReleaseCompatibility(); };
   const visibility = () => { if (document.visibilityState === "visible") check(); };
   check();
+  const recoveryTimer = window.setInterval(() => {
+    if (document.visibilityState === "visible" && releaseCompatibility !== "ready") check();
+  }, 30_000);
   window.addEventListener("pageshow", check); window.addEventListener("focus", check); window.addEventListener("online", check);
   document.addEventListener("visibilitychange", visibility);
   return () => {
+    window.clearInterval(recoveryTimer);
     window.removeEventListener("pageshow", check); window.removeEventListener("focus", check); window.removeEventListener("online", check);
     document.removeEventListener("visibilitychange", visibility);
   };
@@ -174,6 +180,11 @@ async function request<T>(
   mayRenew = true,
   decode: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>,
 ): Promise<T> {
+  return pwaOperations.run(options.method ?? "GET", () => performRequest(path, options, baseUrl, mayRenew, decode));
+}
+
+async function performRequest<T>(path: string, options: RequestInit, baseUrl: string, mayRenew: boolean,
+  decode: (response: Response) => Promise<T>): Promise<T> {
   const requestUrl = `${baseUrl}${path}`;
   const response = await fetch(requestUrl, options);
   if (!response.ok) {

@@ -129,7 +129,7 @@ export function InformationReadControls({
       }
     }
     setMessage(
-      `${read} informări marcate ca citite.${failed ? ` ${failed} neconfirmate; reîncearcă după refresh.` : ""}`,
+      `${read} informări marcate ca citite.${failed ? ` ${failed} neconfirmate; reîncarcă lista înainte de a reîncerca.` : ""}`,
     );
     setBusy(false);
     running.current = false;
@@ -142,14 +142,14 @@ export function InformationReadControls({
           ? `${overview.unreadInformationCount} ${overview.unreadInformationCount === 1 ? "necitită" : "necitite"}`
           : "Se verifică informările…"}
       </p>
-      <button
+      {busy || Boolean(overview?.unreadInformationCount) ? <button
         type="button"
         className="secondary"
         disabled={busy || !overview?.unreadInformationCount}
         onClick={() => void markAll()}
       >
         Marchează toate informările ca citite
-      </button>
+      </button> : null}
       {message ? <p role="status">{message}</p> : null}
     </div>
   );

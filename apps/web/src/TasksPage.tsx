@@ -760,7 +760,7 @@ function useReassignmentRecovery(actorId: string | undefined, token: string | nu
       const current=(await listRecovery(storeContext())).find(op=>op.operationId===operation.operationId);
       if(!active() || !current)return;
       if(!await checkReleaseCompatibility()) {
-        if(active())setMessage("Serverul este indisponibil, în mentenanță sau incompatibil. Identitatea operațiunii este păstrată; rezultatul nu este confirmat.");
+        if(active())setMessage("Serviciul nu este disponibil. Reatribuirea este păstrată; verifică rezultatul după reconectare.");
         return;
       }
       if(!active())return;
@@ -777,8 +777,8 @@ function useReassignmentRecovery(actorId: string | undefined, token: string | nu
         try { await refresh(); } catch { /* Retain the identity, never a historical receipt. */ }
       }
       if(active())setMessage(caught instanceof ApiError && [404,405].includes(caught.status)
-        ? "Operațiunea nu este disponibilă; versiunea serverului poate fi incompatibilă. Identitatea operațiunii este păstrată; nu trimite o reatribuire nouă."
-        : "Rezultatul sau accesul actual nu poate fi confirmat. Identitatea operațiunii este păstrată. Folosește verificarea; nu trimite o reatribuire nouă.");
+        ? "Reatribuirea nu poate fi verificată cu versiunea actuală. Datele sunt păstrate. Nu trimite una nouă."
+        : "Rezultatul nu este confirmat. Datele sunt păstrate. Verifică rezultatul înainte de a trimite o reatribuire nouă.");
     } finally {contextRunning.delete(operation.operationId);if(active())setBusy(new Set(contextRunning));}
   }
   async function submit(taskId:string,assigneeId:string,dueAt:string):Promise<void> {
@@ -806,7 +806,7 @@ function ReassignmentRecoveryPanel({recovery,tasks}:{recovery:ReassignmentRecove
   if(!recovery.records.length && !recovery.storageInvalid && !recovery.message) return null;
   return <section className="task-reassignment-recovery" aria-label="Recuperarea reatribuirilor">
     <h2>Reatribuiri de verificat</h2>
-    {recovery.storageInvalid ? <p role="alert">O operațiune păstrată nu poate fi verificată. Nu trimite o reatribuire nouă înainte de reconciliere.</p> : null}
+    {recovery.storageInvalid ? <p role="alert">O operațiune păstrată nu poate fi verificată. Verifică rezultatul înainte de a trimite o reatribuire nouă.</p> : null}
     {recovery.message ? <p role="status">{recovery.message}</p> : null}
     {recovery.records.map(record=>{
       const task=tasks.find(candidate=>candidate.id===record.taskId),pending=recovery.busy.has(record.operation.operationId);
@@ -922,7 +922,7 @@ function ReassignmentActions({ task, token, recovery }: TaskActionsProps & {reco
       <h3>Reatribuie taskul</h3>
       {!recovery.compatible ? <p role="status">Reatribuirea este oprită până la verificarea compatibilității serverului.</p> : null}
       {unresolvedOperation ? <p role="status">Folosește recuperarea reatribuirilor de mai sus înainte de o acțiune nouă.</p> : null}
-      {operationStorageInvalid ? <p className="error" role="alert">Operațiunea anterioară nu poate fi verificată. Nu trimite o reatribuire nouă înainte de reconciliere.</p> : null}
+      {operationStorageInvalid ? <p className="error" role="alert">Operațiunea anterioară nu poate fi verificată. Verifică rezultatul înainte de a trimite o reatribuire nouă.</p> : null}
       {!hasDivision ? (
         <p className="muted">
           Setează mai întâi Divizia responsabilă pentru a putea reatribui taskul.

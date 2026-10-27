@@ -80,12 +80,23 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
   for(const width of [390,1280])for(const count of [0,1,3])it(`concise Inbox counts ${count} at ${width}px`,async()=>{
     const f=await pageFor('/inbox',width,'manager','normal',count);
     try{
-      await f.page.getByText(`${count} de rezolvat`,{exact:true}).waitFor();
+      try { await f.page.getByText(`${count} de rezolvat`,{exact:true}).waitFor(); }
+      catch(error) { console.log('UX_FAILURE',JSON.stringify({errors:f.errors,external:f.external,writes:f.writes,text:await f.page.locator('body').innerText()}));throw error; }
       expect(await f.page.getByText(`${count} ${count===1?'necitită':'necitite'}`,{exact:true}).count()).toBe(1);
       expect(await f.page.getByText('Indicatorul din meniu numără acțiuni distincte restante, nu mesaje necitite.',{exact:true}).count()).toBe(0);
       expect(await f.page.getByText(/Citirea nu rezolvă acțiunile/).count()).toBe(0);
       expect(await f.page.locator('.task-inbox-item').count()).toBe(count);
-      expect(await f.page.getByRole('button',{name:'Marchează toate informările ca citite',exact:true}).isDisabled()).toBe(count===0);
+      expect(await f.page.getByText('Nu ai acțiuni restante.',{exact:true}).count()).toBe(count===0?1:0);
+      const heading=await f.page.getByRole('heading',{name:'Acțiuni de făcut',exact:true}).boundingBox();
+      const summary=await f.page.getByText(`${count} de rezolvat`,{exact:true}).boundingBox();
+      expect(Math.abs(heading!.y-summary!.y)).toBeLessThan(12);
+      const filters=f.page.locator('.inbox-filter-details > summary');
+      expect((await filters.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await filters.focus(); await f.page.keyboard.press('Enter');
+      expect(await f.page.locator('.inbox-filter-details').getAttribute('open')).not.toBeNull();
+      await f.page.keyboard.press('Enter');
+      const bulk=f.page.getByRole('button',{name:'Marchează toate informările ca citite',exact:true});
+      if(count===0)expect(await bulk.count()).toBe(0);else expect(await bulk.isEnabled()).toBe(true);
       expect(await f.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
       await f.page.screenshot({path:join(screenshots,`inbox-concise-${count}-${width}.png`),fullPage:true});
       expect(f.writes).toEqual([]);expect(f.errors).toEqual([]);

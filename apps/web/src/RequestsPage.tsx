@@ -1289,7 +1289,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   }
 
   return (
-    <section className="requests-page">
+    <section className={inbox ? "requests-page inbox-page" : "requests-page"}>
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
       <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
 
@@ -1298,9 +1298,12 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       ) : null}
       {inbox ? (
         <section className="inbox-activity" aria-label="Activitate și decizii">
-        <h2>Acțiuni de făcut</h2>
-        {attention.data ? <p className="muted">{attention.data.actionCount} de rezolvat</p> : null}
-        {attention.error ? <p role="alert">Clasificarea acțiunilor nu poate fi verificată momentan.</p> : null}
+        <div className="inbox-section-summary">
+          <h2>Acțiuni de făcut</h2>
+          {attention.data ? <p className="muted">{attention.data.actionCount} de rezolvat</p> : null}
+        </div>
+        {attention.data?.actionCount === 0 ? <p className="muted inbox-no-actions">Nu ai acțiuni restante.</p> : null}
+        {attention.error ? <p role="alert">Acțiunile nu pot fi verificate momentan. Încearcă din nou mai târziu.</p> : null}
         <details className="secondary-details inbox-filter-details">
         <summary>Filtre activitate{inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? " · active" : ""}</summary>
         <div className="inbox-filters">
@@ -1343,9 +1346,6 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
       ) : null}
       {pageLoading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
-      {!pageLoading && !error && inbox && allInboxFeedItems.length === 0 && justificationCount === 0 && assignmentNotificationCount === 0 ? (
-        <p className="muted inbox-empty">Nu ai elemente noi.</p>
-      ) : null}
       {!pageLoading &&
       !error &&
       inbox &&
@@ -1362,6 +1362,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           ...actionableFeedItems.map(renderFeedItem),
           <h2 className="inbox-information-heading" key="information-heading">Informări</h2>,
           auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
+          !pageLoading && !error && allInboxFeedItems.length === 0 && justificationCount === 0 && assignmentNotificationCount === 0
+            ? <p className="muted inbox-empty" key="empty-information">Nu ai informări.</p> : null,
           auth.token ? <JustificationInbox key={`justification-information:${auth.token}`} token={auth.token} group="information" overview={attention.data}/> : null,
           ...informationalFeedItems.map(renderFeedItem),
           auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token} overview={attention.data} onCount={setAssignmentNotificationCount}/> : null,

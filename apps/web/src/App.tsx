@@ -23,8 +23,7 @@ function SessionUnavailable(): React.JSX.Element {
         <div className="login-content">
           <h1>Sesiunea nu poate fi verificată momentan</h1>
           <p className="muted">
-            Conexiunea cu serviciul {brand.serviceName} nu este disponibilă momentan. Autentificarea nu a
-            fost ștearsă. Încearcă din nou când conexiunea revine.
+            Conexiunea cu {brand.serviceName} este temporar indisponibilă. Sesiunea este păstrată. Reîncearcă după reconectare.
           </p>
           {offline ? <p className="error">Dispozitivul pare să fie offline.</p> : null}
           {auth.reason === "forbidden" ? (

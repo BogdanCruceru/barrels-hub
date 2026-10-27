@@ -15,7 +15,7 @@ let server:ViteDevServer,browser:any,base:string;
 let workerVersion=1;
 beforeAll(async()=>{
   if(!process.env.BH_BROWSER_PLAYWRIGHT_MODULE || !process.env.BH_BROWSER_EXECUTABLE)throw new Error("Real-browser test requires explicit local Playwright module and browser executable; not a skipped test");
-  server=await createServer({configFile:false,root:process.cwd(),optimizeDeps:{entries:[],include:["react","react-dom/client","react-router-dom","antd","dayjs","zod"]},resolve:{alias:{"@barrels/contracts":resolve(process.cwd(),"../../packages/contracts/src/index.ts")}},plugins:[react(),{name:"release-test-fixture",configureServer(server){server.middlewares.use((req,res,next)=>{const path=(req.url??"").split("?")[0]!;if(path==="/sw.js"){res.setHeader("Content-Type","application/javascript");res.setHeader("Cache-Control","no-store");res.end(readFileSync(resolve(process.cwd(),"dist/sw.js"),"utf8")+"\n// synthetic-update-"+workerVersion);return;}const asset=resolve(process.cwd(),"dist","."+path);if(path!=="/"&&asset.startsWith(resolve(process.cwd(),"dist")+String.fromCharCode(92))&&existsSync(asset)&&statSync(asset).isFile()){res.setHeader("Cache-Control",path.startsWith("/assets/")?"public,max-age=31536000,immutable":"no-cache");res.end(readFileSync(asset));return;}next();});server.middlewares.use("/release-test",(_req,res)=>{res.setHeader("Content-Type","text/html");res.end('<html><head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script></head><body><div id="root"></div></body></html>');});},resolveId(id){if(id==="virtual:release-fixture")return id;},load(id){if(id==="virtual:release-fixture")return `import React from "react";import {createRoot} from "react-dom/client";import {MemoryRouter} from "react-router-dom";import {AuthProvider} from "/src/auth.tsx";import {TasksPage} from "/src/TasksPage.tsx";import {PwaUpdateNotice,ReleaseSafetyNotice} from "/src/pwa.tsx";export function mount(){window.root=createRoot(document.getElementById("root"));window.root.render(React.createElement(React.Fragment,null,React.createElement(PwaUpdateNotice),React.createElement(ReleaseSafetyNotice),React.createElement(MemoryRouter,null,React.createElement(AuthProvider,null,React.createElement(TasksPage)))));}`;}}],define:{"import.meta.env.VITE_API_URL":JSON.stringify(instance)},server:{host:"127.0.0.1",port:0,hmr:false}});
+  server=await createServer({configFile:false,root:process.cwd(),optimizeDeps:{entries:[],include:["react","react-dom/client","react-router-dom","antd","dayjs","zod"]},resolve:{alias:{"@barrels/contracts":resolve(process.cwd(),"../../packages/contracts/src/index.ts")}},plugins:[react(),{name:"release-test-fixture",configureServer(server){server.middlewares.use((req,res,next)=>{const path=(req.url??"").split("?")[0]!;if(path==="/sw.js"){res.setHeader("Content-Type","application/javascript");res.setHeader("Cache-Control","no-store");res.end(readFileSync(resolve(process.cwd(),"dist/sw.js"),"utf8")+"\n// synthetic-update-"+workerVersion+"\nself.addEventListener('message', e => { if(e.data?.type === 'TEST_VERSION') e.ports[0].postMessage("+workerVersion+"); });");return;}const asset=resolve(process.cwd(),"dist","."+path);if(path!=="/"&&asset.startsWith(resolve(process.cwd(),"dist")+String.fromCharCode(92))&&existsSync(asset)&&statSync(asset).isFile()){res.setHeader("Cache-Control",path.startsWith("/assets/")?"public,max-age=31536000,immutable":"no-cache");res.end(readFileSync(asset));return;}next();});server.middlewares.use("/release-test",(_req,res)=>{res.setHeader("Content-Type","text/html");res.end('<html><head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script></head><body><div id="root"></div></body></html>');});},resolveId(id){if(id==="virtual:release-fixture")return id;},load(id){if(id==="virtual:release-fixture")return `import React from "react";import {createRoot} from "react-dom/client";import {MemoryRouter} from "react-router-dom";import {AuthProvider} from "/src/auth.tsx";import {TasksPage} from "/src/TasksPage.tsx";import {PwaUpdateNotice,ReleaseSafetyNotice} from "/src/pwa.tsx";export function mount(){window.root=createRoot(document.getElementById("root"));window.root.render(React.createElement(React.Fragment,null,React.createElement(PwaUpdateNotice),React.createElement(ReleaseSafetyNotice),React.createElement(MemoryRouter,null,React.createElement(AuthProvider,null,React.createElement(TasksPage)))));}`;}}],define:{"import.meta.env.VITE_API_URL":JSON.stringify(instance)},server:{host:"127.0.0.1",port:0,hmr:false}});
 
   await server.listen();base=`http://127.0.0.1:${(server.httpServer!.address() as {port:number}).port}`;
   browser=await require(process.env.BH_BROWSER_PLAYWRIGHT_MODULE).chromium.launch({executablePath:process.env.BH_BROWSER_EXECUTABLE,headless:true});
@@ -148,9 +148,24 @@ describe("real browser durable cross-tab coordination",()=>{
       expect(await p.evaluate(async()=>Boolean((await navigator.serviceWorker.getRegistration())?.waiting))).toBe(true);
       await p.evaluate(async({c,op}:any)=>{await (window as any).store.terminalRecovery(c,op,"ABORTED");await (window as any).store.releaseRecovery(c,op);},{c,op});
       let navigations=0;p.on("framenavigated",()=>navigations++);
-      await p.evaluate(async()=>{await (window as any).store.withSafePwaUpdate(async()=>{(await navigator.serviceWorker.getRegistration())!.waiting!.postMessage({type:"SKIP_WAITING"});});});
-      await until(p,async()=>!(await navigator.serviceWorker.getRegistration())?.waiting);
-      expect(navigations).toBe(0);
+      const other=await page(ctx);
+      await other.evaluate(()=>{ const input=document.createElement("textarea");input.value="Unsaved synthetic draft";document.body.append(input); });
+      let otherNavigations=0;other.on("framenavigated",()=>otherNavigations++);
+      await p.evaluate(async()=>{
+        const safety=await new Function("return import('/src/pwa-update-safety.ts')")();
+        const registration=(await navigator.serviceWorker.getRegistration())!;
+        await (window as any).store.withSafePwaUpdate(()=>safety.preparePwaUpdate(async()=>{registration.waiting!.postMessage({type:"SKIP_WAITING"});},registration));
+      });
+      expect(await p.evaluate(async()=>!(await navigator.serviceWorker.getRegistration())?.waiting)).toBe(true);
+      expect(navigations).toBe(0);expect(otherNavigations).toBe(0);
+      expect(await other.locator('textarea').inputValue()).toBe("Unsaved synthetic draft");
+      // Simulate saving/closing the other window before controlled reopening.
+      await other.close();await p.reload();
+      const served=await p.evaluate(()=>new Promise<number>(resolve=>{
+        const channel=new MessageChannel();channel.port1.onmessage=e=>{resolve(e.data);channel.port1.close();};
+        navigator.serviceWorker.controller!.postMessage({type:"TEST_VERSION"},[channel.port2]);
+      }));
+      expect(served).toBe(workerVersion);expect(navigations).toBe(1);
     }finally{await ctx.close();}
   },30000);
 });

@@ -1,11 +1,15 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { getReleaseCompatibility, subscribeReleaseCompatibility } from "./api";
+import { assertPwaUpdateSafe, PwaUpdateBlocked } from "./pwa-update-safety";
 import { withSafePwaUpdate } from "./reassignment-recovery-store";
 
 export function ReleaseSafetyNotice(): React.JSX.Element | null {
   const status=useSyncExternalStore(subscribeReleaseCompatibility,getReleaseCompatibility,getReleaseCompatibility);
   if(status==="ready" || status==="checking") return null;
-  return <aside role="status">{status==="maintenance" ? "Serviciul este în mentenanță." : status==="incompatible" ? "Versiunea API nu este compatibilă cu reatribuirea sigură." : "Disponibilitatea serverului nu poate fi confirmată."} Reatribuirile noi sunt oprite. Operațiunile neconfirmate sunt păstrate; verifică rezultatul când serverul este disponibil.</aside>;
+  return <aside className="release-safety-notice" role="status">{status === "maintenance"
+    ? "Serviciul este temporar indisponibil."
+    : status === "incompatible" ? "Aplicația și serverul trebuie actualizate."
+    : "Conexiunea nu este disponibilă."} Reatribuirile noi sunt oprite temporar.</aside>;
 }
 
 interface BeforeInstallPromptEvent extends Event {
@@ -105,28 +109,37 @@ export function PwaUpdateNotice(): React.JSX.Element | null {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [prepared, setPrepared] = useState(false);
+  const running = useRef(false);
+  const currentUpdate = useRef(applyUpdate);
+  currentUpdate.current = applyUpdate;
+  useEffect(() => { setPrepared(false); setError(""); }, [applyUpdate]);
 
   if (!applyUpdate) return null;
 
   async function update(): Promise<void> {
-    if (!applyUpdate) return;
-    setPending(true);
-    try { await withSafePwaUpdate(applyUpdate); setPrepared(true);setError(""); }
-    catch { setError("Actualizarea este amânată: verifică reatribuirile neconfirmate sau disponibilitatea stocării. Datele păstrate nu au fost șterse."); }
-    finally { setPending(false); }
+    if (!applyUpdate || running.current || prepared) return;
+    running.current = true;
+    setPending(true); setError("");
+    try {
+      assertPwaUpdateSafe();
+      await withSafePwaUpdate(async () => { assertPwaUpdateSafe(); await applyUpdate(); });
+      if (currentUpdate.current === applyUpdate) setPrepared(true);
+    } catch (reason) { setError(reason instanceof PwaUpdateBlocked ? reason.message :
+      "Actualizarea nu este confirmată. Verifică operațiunile neconfirmate și conexiunea, apoi reîncearcă. Datele păstrate nu au fost șterse."); }
+    finally { running.current = false; setPending(false); }
   }
 
   return (
     <aside className="pwa-update-notice" aria-live="polite">
-      <span>Este disponibilă o versiune nouă a aplicației.</span>
+      <span>{prepared ? "Actualizarea este pregătită." : "Este disponibilă o versiune nouă a aplicației."}</span>
       {error ? <p role="alert">{error}</p> : null}
-      {prepared ? <p role="status">Actualizarea a fost solicitată fără reîncărcare automată. Reîncarcă manual aplicația după verificarea operațiunilor păstrate.</p> : null}
+      {prepared ? <p role="status">Salvează lucrul din toate ferestrele, verifică operațiunile neconfirmate, apoi închide și redeschide aplicația.</p> : null}
       <div className="action-row">
-        <button className="primary compact" disabled={pending} onClick={() => void update()} type="button">
-          Actualizează
-        </button>
+        {!prepared ? <button className="primary compact" disabled={pending} onClick={() => void update()} type="button">
+          {pending ? "Se pregătește…" : "Actualizează"}
+        </button> : null}
         <button className="secondary compact" disabled={pending} onClick={clearPwaUpdateAvailable} type="button">
-          Mai târziu
+          {prepared ? "Închide mesajul" : "Mai târziu"}
         </button>
       </div>
     </aside>

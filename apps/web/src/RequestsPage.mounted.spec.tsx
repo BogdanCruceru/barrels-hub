@@ -1234,7 +1234,8 @@ describe("RequestsPage mounted attachment integration", () => {
     await flushReact();
 
     const emptyMessage = mounted.container.querySelector(".inbox-empty");
-    expect(emptyMessage?.textContent).toBe("Nu ai elemente noi.");
+    expect(emptyMessage?.textContent).toBe("Nu ai informări.");
+    expect(mounted.container.querySelector(".inbox-list")?.contains(emptyMessage)).toBe(true);
     expect(mounted.container.querySelectorAll(".inbox-empty")).toHaveLength(1);
     expect(mounted.container.querySelector(".empty")).toBeNull();
     expect(mounted.container.textContent).not.toContain("De preluat");
@@ -1278,7 +1279,7 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
     resolveNotices([]);
     await flushReact();
-    expect(mounted.container.querySelector(".inbox-empty")?.textContent).toBe("Nu ai elemente noi.");
+    expect(mounted.container.querySelector(".inbox-empty")?.textContent).toBe("Nu ai informări.");
   });
 
   it("shows persistent justification notifications in the real Inbox without a false empty message", async () => {
