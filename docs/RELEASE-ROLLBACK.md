@@ -2,7 +2,7 @@
 
 ## Local-only PostgreSQL connection recovery — 2026-10-27
 
-See [pre-SQL recovery policy, verification limits and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md). The local correction retries only acquisition before application SQL submission; unresolved outcomes and controlled drain remain closed. It is not deployed. Real local PostgreSQL integration and process-signal verification remain pending. No migration/configuration change or automatic replay is authorized. Dated hosted snapshots below are historical evidence, not current deployment verification.
+See [pre-SQL recovery policy, verification limits and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md). The local correction retries only acquisition before application SQL submission; unresolved outcomes and controlled drain remain closed. It is not deployed. Real isolated PostgreSQL integration and POSIX process-signal verification passed (eight distinct cases); see the linked evidence and remaining limitations. No migration/configuration change or automatic replay is authorized. Dated hosted snapshots below are historical evidence, not current deployment verification.
 
 ## Current v20 release and recovery boundary — 2026-10-20
 

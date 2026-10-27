@@ -72,7 +72,13 @@ describe.skipIf(!harness.target.allowed)('API release safety on disposable Postg
       expect(ready).toBe(true);
       expect((await f.db.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name=$1',[`barrels-api:${tag}`])).rows[0]!.n).toBeGreaterThan(0);
       const exited=new Promise<number|null>(resolve=>child.once('exit',resolve));
-      child.send('synthetic-signal');
+      // POSIX exercises actual OS signal delivery; Windows needs the IPC fallback.
+      if(process.platform==='win32')child.send('synthetic-signal');
+      else {
+        // Disconnect IPC first so it cannot keep the child alive after shutdown.
+        child.disconnect();
+        expect(child.kill('SIGTERM')).toBe(true);
+      }
       expect(await exited).toBe(0);expect(output).toContain('"status":"COMPLETE"');
       expect((await f.db.query('SELECT count(*)::int AS n FROM pg_stat_activity WHERE application_name=$1',[`barrels-api:${tag}`])).rows[0]!.n).toBe(0);
       for(const table of ['task_reassignment_operations','outbox_events','push_deliveries'])

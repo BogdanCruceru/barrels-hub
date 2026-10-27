@@ -1,3 +1,4 @@
+import { createServer } from 'node:net';
 import { ConfigService } from '@nestjs/config';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Pool } from 'pg';
@@ -32,6 +33,24 @@ describe.skipIf(!harness.target.allowed)('connection recovery on disposable loca
     checkout.mockRejectedValue(Object.assign(new Error('synthetic unavailable'),{code:'28P01'}));
     expect(await h.db.readiness()).toBe(false);expect(h.state.ready).toBe(true);
     checkout.mockImplementation(connect as never);expect(await h.db.readiness()).toBe(true);
+  });
+  it('recovers after actual refused TCP connections without reopening an unresolved release',async()=>{
+    const h=await fixture();
+    const listener=createServer();await new Promise<void>(resolve=>listener.listen(0,'127.0.0.1',resolve));
+    const port=(listener.address() as {port:number}).port;
+    await new Promise<void>(resolve=>listener.close(()=>resolve()));
+    const unavailable=new Pool({host:'127.0.0.1',port,user:'postgres',database:'barrels_test',connectionTimeoutMillis:100});
+    const checkout=vi.spyOn(unavailable,'connect');Object.assign(h.db,{pool:unavailable});
+    try {
+      expect(await h.db.readiness()).toBe(false);expect(checkout).toHaveBeenCalledTimes(3);
+      expect(h.state.ready).toBe(true);
+    } finally {await unavailable.end();Object.assign(h.db,{pool:h.pool});}
+    expect(await h.db.readiness()).toBe(true);
+    await h.db.query('CREATE TABLE eauth_probe(id integer PRIMARY KEY)');
+    await h.db.query('INSERT INTO eauth_probe VALUES(1)');
+    expect((await h.db.query('SELECT count(*)::int AS n FROM eauth_probe')).rows[0]!.n).toBe(1);
+    h.state.markUnresolved('synthetic_existing_unknown');
+    expect(await h.db.readiness()).toBe(false);expect(h.state.draining).toBe(true);
   });
   it('keeps a real committed write protected when the COMMIT acknowledgement is lost',async()=>{
     const h=await fixture();await h.db.query('CREATE TABLE eauth_probe(id integer PRIMARY KEY)');
