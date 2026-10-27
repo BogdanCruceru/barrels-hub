@@ -1,5 +1,7 @@
 # Inbox badge/card parity — local correction, 2026-10-26
 
+Current outcome — 2026-10-27: both fixes are now released at 05c305d. See [verified final release](INBOX-FINAL-DEVTEST-RELEASE-20261027.md). The record below is historical and preserved.
+
 Status: local implementation accepted and pushed; the separately authorized DevTest API-first release attempt was blocked by Railway build infrastructure before compilation. The correction is NOT live. See [release attempt and current state](INBOX-ACTION-CARD-PARITY-DEVTEST-RELEASE-20261026.md). The local-only evidence below is historical and is preserved.
 
 ## Evidence and cause

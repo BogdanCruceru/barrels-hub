@@ -1,5 +1,7 @@
 # Inbox action-card parity — DevTest release attempt, 2026-10-26
 
+Current outcome — 2026-10-27: both fixes are now released at 05c305d. See [verified final release](INBOX-FINAL-DEVTEST-RELEASE-20261027.md). The record below is historical and preserved.
+
 ## Outcome: BLOCKED by Railway build infrastructure
 
 Product Owner authorized the release of `f79040a8ab942059bc93744212d4340998a5ec2d`, branch `work/inbox-action-card-parity`, API before Web. The branch was pushed normally. No application code was changed during release preparation.
