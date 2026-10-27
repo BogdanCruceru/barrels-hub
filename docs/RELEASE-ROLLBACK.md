@@ -1,8 +1,8 @@
 # Controlled release and rollback
 
-## Local-only PostgreSQL connection recovery — 2026-10-27
+## PostgreSQL connection recovery — DevTest API released, 2026-10-27
 
-See [pre-SQL recovery policy, verification limits and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md). The local correction retries only acquisition before application SQL submission; unresolved outcomes and controlled drain remain closed. It is not deployed. Real isolated PostgreSQL integration and POSIX process-signal verification passed (eight distinct cases); see the linked evidence and remaining limitations. No migration/configuration change or automatic replay is authorized. Dated hosted snapshots below are historical evidence, not current deployment verification.
+See [pre-SQL recovery policy, verification limits and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md). The local correction retries only acquisition before application SQL submission; unresolved outcomes and controlled drain remain closed. Published API-only to Development/Test at 18818b663c69b187ca6bb013e3864070c2f9423a; see [release and rollback evidence](EAUTHPROTOCOL-DEVTEST-API-RELEASE-20261027.md). Web and other instances are unchanged. Real isolated PostgreSQL integration and POSIX process-signal verification passed (eight distinct cases); see the linked evidence and remaining limitations. No migration/configuration change or automatic replay is authorized. Dated hosted snapshots below are historical evidence, not current deployment verification.
 
 ## Current v20 release and recovery boundary — 2026-10-20
 

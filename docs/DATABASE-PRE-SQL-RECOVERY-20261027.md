@@ -2,7 +2,7 @@
 
 ## Scope and safety boundary
 
-Local only; not deployed. No hosted calls, schema changes, credentials, environment configuration, Web/PWA or worker implementation changes. Existing unknown-outcome protections and ReleaseState are unchanged.
+Implementation initially local; now deployed API-only in Development/Test at 18818b663c69b187ca6bb013e3864070c2f9423a, deployment a98b263b-e808-4cfc-9494-cfa118e37630. See [verified release](EAUTHPROTOCOL-DEVTEST-API-RELEASE-20261027.md). The implementation/testing scope below is historical evidence; hosted validation and its limits are recorded separately. No hosted calls, schema changes, credentials, environment configuration, Web/PWA or worker implementation changes. Existing unknown-outcome protections and ReleaseState are unchanged.
 
 The original failure source in Supavisor/SCRAM remains unconfirmed. The addressed application defect is treating a failed pool checkout as an uncertain application SQL statement. Pool.connect now completes before client.query is called, for individual statements and transaction acquisition.
 
