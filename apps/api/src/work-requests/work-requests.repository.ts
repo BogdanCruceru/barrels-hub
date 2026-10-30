@@ -12,6 +12,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { isUUID } from "class-validator";
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
@@ -658,10 +659,18 @@ export class WorkRequestsRepository {
     request: WorkRequestDto,
     expectedUpdatedAt: string,
     effects?: (transaction?: DatabaseTransaction) => Promise<void>,
+    actorId?: string,
   ): Promise<WorkRequestDto> {
     await this.assertLegacyApprovalMutation(request.id);
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
+        const locked = await transaction.query<{ reporter_id: string; kind: string }>(
+          "SELECT reporter_id, payload->>'kind' AS kind FROM work_requests WHERE id=$1 FOR UPDATE", [request.id]);
+        const identity = locked.rows[0];
+        if (!identity) throw new WorkRequestReviewDecisionConflictError();
+        if (identity.kind === "APPROVAL_REQUEST" && (!identity.reporter_id || !actorId || identity.reporter_id === actorId)) {
+          throw new ForbiddenException("Nu poți aproba sau respinge propria cerere.");
+        }
         const result = await transaction.query<PayloadRow<WorkRequestDto>>(
         `UPDATE work_requests
          SET payload = $2::jsonb, updated_at = $3
@@ -685,6 +694,9 @@ export class WorkRequestsRepository {
     await previous;
     try {
       const current = this.requests.get(request.id);
+      if (current?.kind === "APPROVAL_REQUEST" && (!isUUID(current.reporterId ?? "") || !actorId || current.reporterId === actorId)) {
+        throw new ForbiddenException("Nu poți aproba sau respinge propria cerere.");
+      }
       if (
         !current ||
         current.updatedAt !== expectedUpdatedAt ||
@@ -735,6 +747,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) return canDecideLinkedApproval(transaction ?? this.database, approvalId, principal.userId);
     const approval = this.linkedApprovals.get(approvalId);
     return Boolean(approval && approval.approvalAuthorityType === "EXECUTIVE" &&
+      approval.reporter?.id && approval.reporter.id !== principal.userId &&
       principal.roles.includes("EXECUTIVE_MANAGER") && principal.locationIds.includes(approval.locationId));
   }
 

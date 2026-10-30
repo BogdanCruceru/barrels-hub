@@ -288,6 +288,12 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).toContain(request.title);
     expect(mounted.container.querySelector("[data-address]")?.textContent).toContain(request.id);
   });
+  it("keeps a manager's own approval visible but hides decision controls", async () => {
+    apiMocks.listRequests.mockResolvedValue([{ ...request, kind: "APPROVAL_REQUEST", status: "IN_REVIEW", reporterId: principal.userId, canManageIndependent: true }]);
+    const mounted = await mountRequestRead();
+    expect(mounted.container.textContent).toContain("Nu poți aproba sau respinge propria cerere.");
+    expect([...mounted.container.querySelectorAll("button")].some(button => ["Aprobă", "Respinge"].includes(button.textContent ?? ""))).toBe(false);
+  });
   it("role alone never renders independent review buttons without the server capability", async () => {
     apiMocks.listRequests.mockResolvedValue([{ ...request, status: "IN_REVIEW", canManageIndependent: false }]);
     const mounted = await mountRequestRead();

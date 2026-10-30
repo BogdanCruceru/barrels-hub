@@ -11,6 +11,14 @@ import { WorkRequestsRepository } from "./work-requests.repository";
 import { LinkedApprovalsService } from "./linked-approvals.service";
 
 describe("approval decision transaction", () => {
+  it("fails closed when a memory approval has no reliable requester identity", async () => {
+    const repo = new WorkRequestsRepository();
+    const now = new Date().toISOString();
+    const request = { id: randomUUID(), reporterId: "invalid", kind: "APPROVAL_REQUEST", status: "IN_REVIEW", createdAt: now, updatedAt: now } as WorkRequestDto;
+    await repo.save(request, randomUUID());
+    await expect(repo.decideReview({ ...request, status: "APPROVED" }, now, undefined, randomUUID())).rejects.toMatchObject({ status: 403 });
+    expect((await repo.findById(request.id))?.status).toBe("IN_REVIEW");
+  });
   it("reads linked comments on the existing PGlite transaction, including concurrent calls and errors", async () => {
     const dir = mkdtempSync(join(tmpdir(), "approval-comment-read-"));
     const db = new DatabaseService(new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dir, API_SCHEMA_POLICY: "apply" }));
@@ -53,7 +61,7 @@ describe("approval decision transaction", () => {
       await expect(repo.decideReview({ ...request, status: "APPROVED", decisionComment: "Synthetic", updatedAt: "2026-01-02T00:00:00.000Z" }, at, async tx => {
         await audit.record({ actorId: user, action: "request.review_decided", resourceId: id, resourceType: "work_request" }, tx);
         throw new Error("synthetic outbox failure");
-      })).rejects.toThrow("synthetic outbox failure");
+      }, randomUUID())).rejects.toThrow("synthetic outbox failure");
       const row = await db.query<{ payload: WorkRequestDto }>("SELECT payload FROM work_requests WHERE id=$1", [id]);
       expect(row.rows[0]?.payload.status).toBe("IN_REVIEW");
       expect(row.rows[0]?.payload.decisionComment).toBeUndefined();

@@ -206,7 +206,9 @@ function ApprovalPanel({ task, token, principal }: Props) {
             {" · "}
             {approvalProgress(approval)}
           </p>
-          {manager && ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
+          {approval.reporter.id === principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
+            <p>Nu poți aproba sau respinge propria cerere.</p>}
+          {manager && approval.reporter.id && approval.reporter.id !== principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
             !(typeof openForm === "object" && openForm?.approvalKey === approvalKey(approval)) && (
               <label className="approval-comment-label">Comentariu / Instrucțiuni pentru solicitant (opțional)
                 <textarea maxLength={2000} disabled={formPending} value={decisionDrafts[approval.id] ?? ""}
@@ -236,7 +238,7 @@ function ApprovalPanel({ task, token, principal }: Props) {
             >
               Detalii
             </button>
-            {manager &&
+            {manager && approval.reporter.id && approval.reporter.id !== principal.userId &&
               ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
               !(
                 typeof openForm === "object" && openForm?.approvalKey === approvalKey(approval)

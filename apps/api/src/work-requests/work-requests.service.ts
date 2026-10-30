@@ -422,7 +422,8 @@ export class WorkRequestsService {
       const personal = isReporterDecision(request, principal.userId) && await this.repository.canReadRequestPersonally(principal, request);
       const attention = awaitsInitialReview(request) || (request.kind === "PROBLEM_REPORT" &&
         (request.status === "AWAITING_TRIAGE" || request.assignmentProposal?.status === "PENDING"));
-      if (personal || (attention && await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
+      if (personal || (attention && !(request.kind === "APPROVAL_REQUEST" && request.reporterId === principal.userId) &&
+        await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
         independent.push(await this.projectRequest(request, principal));
       }
     }
@@ -537,7 +538,7 @@ export class WorkRequestsService {
           if (!transaction) this.audit.discardUncommittedMemoryEvent(auditEvent.id);
           throw error;
         }
-      });
+      }, principal.userId);
     } catch (error) {
       if (error instanceof WorkRequestReviewDecisionConflictError) {
         throw new ConflictException("Cererea nu mai este în analiză.");

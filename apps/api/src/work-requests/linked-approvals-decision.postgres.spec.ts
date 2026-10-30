@@ -109,7 +109,7 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     return { locationId, divisionId, fulfillmentDivisionId, executive, dm, assignee, request, task };
   }
   type Fixture = Awaited<ReturnType<typeof fixture>>;
-  const create = (f: Fixture, extra: Record<string, unknown> = {}) => seedLegacyLinkedApproval(repo, catalog, audit, f.task, f.executive, { ...createInput, ...extra });
+  const create = (f: Fixture, extra: Record<string, unknown> = {}) => seedLegacyLinkedApproval(repo, catalog, audit, f.task, f.assignee, { ...createInput, ...extra });
   const decision = (f: Fixture, id: string, input: Record<string, unknown> = { decision: "APPROVE" }, actor = f.executive) => linked.decide(f.task.id, id, input, actor);
   const fulfillmentInput = (f: Fixture) => ({ decision: "APPROVE", fulfillmentAssigneeId: f.assignee.userId, fulfillmentDueAt: future() });
   const scope = (f: Fixture, divisionId: string | null) => db.query("INSERT INTO user_management_scopes(id,user_id,location_id,division_id) VALUES ($1,$2,$3,$4)", [randomUUID(), f.dm.userId, f.locationId, divisionId]);
@@ -587,6 +587,58 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     });
   });
 
+  it.each(["APPROVE", "REJECT"] as const)("forbids an Executive from %s their own linked approval without writes", async action => {
+    const f = await fixture();
+    const a = await seedLegacyLinkedApproval(repo, catalog, audit, f.task, f.executive, createInput);
+    const before = await snapshot(f);
+    expect(await repo.canDecideLinked(a.id, f.executive)).toBe(false);
+    await expect(linked.decide(f.task.id, a.id, { decision: action, ...(action === "REJECT" ? { decisionReason: "Synthetic reason" } : {}) }, f.executive)).rejects.toMatchObject({ status: 403 });
+    expect(await snapshot(f)).toEqual(before);
+  });
+
+  it.each(["APPROVE", "REJECT"] as const)("forbids a Location Manager from %s their own linked approval", async action => {
+    const f=await fixture();
+    const manager={...f.executive,userId:randomUUID(),roles:["LOCATION_MANAGER"] as RoleCode[]};
+    await db.query("INSERT INTO users(id,display_name,employee_code,secret_hash,roles,location_ids,active,created_at,updated_at) VALUES($1,'Synthetic',$2,'test:test',$3::jsonb,$4::jsonb,true,now(),now())",[manager.userId,randomUUID(),JSON.stringify(manager.roles),JSON.stringify(manager.locationIds)]);
+    await db.query("INSERT INTO user_management_scopes(id,user_id,location_id,division_id) VALUES($1,$2,$3,NULL)",[randomUUID(),manager.userId,f.locationId]);
+    const a=await seedLegacyLinkedApproval(repo,catalog,audit,f.task,manager,createInput);
+    const before=await snapshot(f);
+    await expect(linked.decide(f.task.id,a.id,{decision:action,...(action==='REJECT'?{decisionReason:'Synthetic reason'}:{})},manager)).rejects.toMatchObject({status:403});
+    expect(await snapshot(f)).toEqual(before);
+  });
+
+  it("does not admit an Executive's own linked decision when competing with another authorized Executive", async () => {
+    const f=await fixture();
+    const other={...f.executive,userId:randomUUID()};
+    await db.query("INSERT INTO users(id,display_name,employee_code,secret_hash,roles,location_ids,active,created_at,updated_at) VALUES($1,'Synthetic',$2,'test:test',$3::jsonb,$4::jsonb,true,now(),now())",[other.userId,randomUUID(),JSON.stringify(other.roles),JSON.stringify(other.locationIds)]);
+    const a=await seedLegacyLinkedApproval(repo,catalog,audit,f.task,f.executive,createInput);
+    const [self,allowed]=await Promise.allSettled([
+      linked.decide(f.task.id,a.id,{decision:'APPROVE'},f.executive),
+      linked.decide(f.task.id,a.id,{decision:'APPROVE',decisionComment:'Synthetic'},other),
+    ]);
+    expect(self.status).toBe('rejected');
+    if(self.status==='rejected')expect(self.reason).toMatchObject({status:403});
+    expect(allowed.status).toBe('fulfilled');
+    const events=(await audit.list()).filter(e=>e.action==='task.approval_approved'&&e.metadata?.approvalRequestId===a.id);
+    expect(events).toMatchObject([{actorId:other.userId,metadata:{decisionComment:'Synthetic'}}]);
+  });
+
+  it.each(["EXECUTIVE_MANAGER", "LOCATION_MANAGER"] as const)("rejects own independent decision for %s and preserves audit", async role => {
+    const f = await fixture();
+    const actor = role === "EXECUTIVE_MANAGER" ? f.executive : { ...f.executive, userId: randomUUID(), roles: [role] as RoleCode[] };
+    if (role === "LOCATION_MANAGER") {
+      await db.query("INSERT INTO users(id,display_name,employee_code,secret_hash,roles,location_ids,active,created_at,updated_at) VALUES($1,'Synthetic',$2,'test:test',$3::jsonb,$4::jsonb,true,now(),now())", [actor.userId, randomUUID(), JSON.stringify(actor.roles), JSON.stringify(actor.locationIds)]);
+      await db.query("INSERT INTO user_management_scopes(id,user_id,location_id,division_id) VALUES($1,$2,$3,NULL)", [randomUUID(),actor.userId,f.locationId]);
+    }
+    const at=new Date().toISOString();
+    const request: WorkRequestDto={id:randomUUID(),code:'BH-SELF',title:'Synthetic',description:'Synthetic',reporterId:actor.userId,locationId:f.locationId,kind:'APPROVAL_REQUEST',requestedDecision:'Synthetic decision',status:'IN_REVIEW',createdAt:at,updatedAt:at};
+    await repo.save(request,randomUUID());
+    const before=await snapshot(f);
+    for(const action of ['APPROVE','REJECT'] as const) await expect(work.decideReview(request.id,{action,decisionComment:'Synthetic'},actor)).rejects.toMatchObject({status:403});
+    expect(await snapshot(f)).toEqual(before);
+    expect((await work.listInbox(actor)).some(item=>item.id===request.id)).toBe(false);
+  });
+
   it("persists a separate comment and audit in the linked decision transaction", async () => {
     const f = await fixture();
     const a = await create(f);
@@ -613,7 +665,7 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     await expect(repo.decideReview({ ...request, status: "APPROVED", decisionComment: "Synthetic", updatedAt: new Date(Date.parse(at) + 1000).toISOString() }, at, async tx => {
       await audit.record({ action: "request.review_decided", actorId: f.executive.userId, resourceId: id, resourceType: "work_request" }, tx);
       throw new Error("synthetic outbox failure");
-    })).rejects.toThrow("synthetic outbox failure");
+    }, f.executive.userId)).rejects.toThrow("synthetic outbox failure");
     const row = await db.query<{ payload: WorkRequestDto }>("SELECT payload FROM work_requests WHERE id=$1", [id]);
     expect(row.rows[0]?.payload.status).toBe("IN_REVIEW");
     expect(row.rows[0]?.payload.decisionComment).toBeUndefined();

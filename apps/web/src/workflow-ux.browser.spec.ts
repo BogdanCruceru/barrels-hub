@@ -63,7 +63,7 @@ async function pageFor(path:string,width:number,role='staff',state='normal',coun
     else if(path==='/requests/task-filter-options')data={locations:[{id:locationId,name:'Locație sintetică'}],divisions:[]};
     else if(path==='/requests/task-summary')data={active:1,overdue:0};
     else if(path==='/requests/notification-summary')data={unread:0,blocked:0,resumed:0,resolved:0,adminClosed:0};
-    else if(path==='/requests')data=state==='approval'?[{...request,kind:'APPROVAL_REQUEST',status:'IN_REVIEW',requestedDecision:'Decizie sintetică',canManageIndependent:true}]:[request];
+    else if(path==='/requests')data=['approval','ownapproval'].includes(state)?[{...request,reporterId:state==='ownapproval'?actorId:'55555555-5555-4555-8555-555555555555',kind:'APPROVAL_REQUEST',status:'IN_REVIEW',requestedDecision:'Decizie sintetică',canManageIndependent:true}]:[request];
     else if(path.endsWith('/decision-options'))data={divisions:[],assignees:[]};
     else if(path==='/requests/inbox')data=[];
     else if(path==='/attention-overview'){const state={task:role==='manager'?{...task,assigneeId:'another-synthetic-executor'}:task,priority:role==='manager'?1:2,reasons:[role==='manager'?'Solicită justificare':'De preluat'],actions:role==='manager'?['Solicită justificare']:[],managerial:role==='manager',workloadReasons:[],justificationActions:[]};const states=count===undefined?[state]:examples.map(example=>({...state,task:{...example,assigneeId:state.task.assigneeId}}));data={tasks:states,taskActions:states,entries:count===undefined?[]:examples.map(example=>({kind:'assignment',id:example.id,taskId:example.id,action:false,read:false})),actionCount:count??1,unreadInformationCount:count??0};}
@@ -80,6 +80,14 @@ async function pageFor(path:string,width:number,role='staff',state='normal',coun
 }
 
 describe('workflow UX on real mobile and desktop viewports',()=>{
+  it('own approval remains readable without decision controls on mobile',async()=>{
+    const f=await pageFor('/requests',390,'manager','ownapproval');
+    try { const {page}=f; await page.getByText('Nu poți aproba sau respinge propria cerere.').waitFor();
+      expect(await page.getByRole('button',{name:'Aprobă',exact:true}).count()).toBe(0);
+      expect(await page.getByRole('button',{name:'Respinge',exact:true}).count()).toBe(0);
+      expect(f.writes).toHaveLength(0); expect(f.external).toHaveLength(0);
+    } finally { await f.context.close(); }
+  });
   it('linked approval comment fits above its controls on mobile and retains text after an error',async()=>{
     const f=await pageFor('/requests',390,'linked-comment','approval');
     try {

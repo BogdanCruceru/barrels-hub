@@ -122,6 +122,7 @@ function canDecideReview(principal: AuthPrincipal, item: WorkRequestDto): boolea
   return (
     item.status === "IN_REVIEW" &&
     (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION") &&
+    (item.kind !== "APPROVAL_REQUEST" || (Boolean(item.reporterId) && item.reporterId !== principal.userId)) &&
     principal.locationIds.includes(item.locationId) &&
     item.canManageIndependent === true
   );
@@ -1286,6 +1287,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
             </button>
           </div>
         ) : null}
+        {!inbox && auth.principal && item.kind === "APPROVAL_REQUEST" &&
+          item.reporterId === auth.principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(item.status) ?
+          <p>Nu poți aproba sau respinge propria cerere.</p> : null}
         {!inbox && auth.token && auth.principal && !item.sourceTaskId && canDecideReview(auth.principal, item) ? (
           <ReviewDecisionActions
             item={item}

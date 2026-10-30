@@ -513,6 +513,17 @@ describe("WorkRequestsService", () => {
     },
   );
 
+  it.each(["APPROVE", "REJECT"] as const)("rejects an Executive's own approval decision %s and keeps it out of Inbox", async action => {
+    const { service, audit, outbox } = createService();
+    const created = await service.create(reviewRequestInput("APPROVAL_REQUEST", "Cerere proprie sintetică"), `self-${action}`, executive);
+    expect((await service.listInbox(executive)).some(item => item.id === created.id)).toBe(false);
+    await service.takeForReview(created.id, executive);
+    const beforeAudit = await audit.list(), beforeOutbox = await outbox.list();
+    await expect(service.decideReview(created.id, { action, decisionComment: "Synthetic" }, executive)).rejects.toMatchObject({ status: 403 });
+    expect((await service.get(created.id, executive)).status).toBe("IN_REVIEW");
+    expect(await audit.list()).toEqual(beforeAudit); expect(await outbox.list()).toEqual(beforeOutbox);
+  });
+
   it("stores an optional approval comment with its author, time and audit, visible to the reporter", async () => {
     const { service, audit } = createService();
     const created = await service.create(reviewRequestInput("APPROVAL_REQUEST", "Comentariu sintetic"), "comment-test", staff);

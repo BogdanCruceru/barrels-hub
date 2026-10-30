@@ -180,6 +180,9 @@ export class LinkedApprovalsService {
       if (!task || !principal.locationIds.includes(task.locationId)) throw new NotFoundException();
       const approval = await this.repository.lockLinkedApproval(taskId, approvalId, transaction);
       if (!approval || approval.locationId !== task.locationId) throw new NotFoundException();
+      if (!approval.reporter?.id || !isUUID(approval.reporter.id) || approval.reporter.id === principal.userId) {
+        throw new ForbiddenException("Nu poți aproba sau respinge propria cerere.");
+      }
       const forbidden = () => new ForbiddenException({ error: "linked_approval_decision_forbidden" });
       const exactScope = async (divisionId: string) => {
         if (!principal.roles.includes("DIVISION_MANAGER") || !transaction) throw forbidden();

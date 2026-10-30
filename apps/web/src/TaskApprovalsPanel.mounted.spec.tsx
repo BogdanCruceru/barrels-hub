@@ -29,6 +29,12 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock("./api", async (original) => ({ ...(await original<typeof import("./api")>()), ...api }));
 describe("Phase D revision UX", () => {
+  it("shows own linked approval without decision buttons", async () => {
+    api.listTaskApprovals.mockResolvedValue([{ ...approval, reporter: { id: principal.userId, displayName: "Synthetic" } }]);
+    await render();
+    expect(mounted.container.textContent).toContain("Nu poți aproba sau respinge propria cerere.");
+    expect([...mounted.container.querySelectorAll("button")].some(b => ["Aprobă", "Respinge"].includes(b.textContent ?? ""))).toBe(false);
+  });
   it("current rejection opens one compact prefilled form with inherited read-only routing", async()=>{
     api.listTaskApprovals.mockResolvedValue([{...approval,status:"REJECTED",fulfillmentDivision:division}]);
     await render();await dispatchClick(button("Revizuiește solicitarea"));
@@ -117,7 +123,7 @@ const approval: LinkedApprovalDto = {
   fulfillmentDivision: null,
   blocksCompletion: true,
   status: "SUBMITTED",
-  reporter: { id: "actor", displayName: "Actor" },
+  reporter: { id: "requester", displayName: "Synthetic requester" },
   createdAt: task.createdAt,
   decidedAt: null,
   decidedById: null,
