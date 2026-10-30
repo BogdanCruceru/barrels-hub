@@ -229,11 +229,12 @@ function labelSelect(container: ParentNode, labelText: string): HTMLSelectElemen
 }
 
 async function changeValue(
-  element: HTMLInputElement | HTMLSelectElement,
+  element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   value: string,
 ): Promise<void> {
   const prototype =
-    element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+    element instanceof HTMLInputElement ? HTMLInputElement.prototype :
+      element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   if (!setter) throw new Error("The form control value setter is missing.");
   setter.call(element, value);
@@ -754,11 +755,17 @@ describe("RequestsPage mounted attachment integration", () => {
       if (!(actionButton instanceof HTMLButtonElement)) {
         throw new Error(`${buttonLabel} button is missing.`);
       }
+      if (kind === "APPROVAL_REQUEST") {
+        const comment = mounted.container.querySelector(".review-decision-actions textarea");
+        if (!(comment instanceof HTMLTextAreaElement)) throw new Error("Comment field missing");
+        await changeValue(comment, "Instrucțiune sintetică");
+      }
       await dispatchClick(actionButton);
       await flushReact();
 
       expect(apiMocks.decideRequestReview).toHaveBeenCalledWith("test-token", requestId, {
         action,
+        ...(kind === "APPROVAL_REQUEST" ? { decisionComment: "Instrucțiune sintetică" } : {}),
       });
       expect(mounted.container.textContent).toContain(reviewItem.title);
       expect(mounted.container.querySelector(`.request-status.${tone}`)?.textContent).toContain(

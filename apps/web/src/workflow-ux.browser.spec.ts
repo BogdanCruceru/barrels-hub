@@ -29,10 +29,12 @@ beforeAll(async()=>{
     load(id){if(id==='virtual:workflow-ux')return `import React from 'react';import{createRoot}from'react-dom/client';import{MemoryRouter,Routes,Route}from'react-router-dom';
       import{AuthProvider}from'/src/auth.tsx';import{saveStoredAuthSession}from'/src/auth-session.ts';import{AppShell}from'/src/AppShell.tsx';
       import{HomePage}from'/src/HomePage.tsx';import{TasksPage}from'/src/TasksPage.tsx';import{RequestsPage}from'/src/RequestsPage.tsx';import{ManagerialWorkloadPage}from'/src/TaskAttention.tsx';import'/src/styles.css';
+      import{LinkedApprovalInboxActions}from'/src/TaskApprovalsPanel.tsx';
       const role=new URLSearchParams(location.search).get('role')||'staff';
       saveStoredAuthSession(localStorage,{token:'synthetic-local-only',principal:{userId:'${actorId}',displayName:'Executant sintetic',roles:[role==='manager'?'EXECUTIVE_MANAGER':'STAFF'],locationIds:['${locationId}']}});
       const h=React.createElement;
-      createRoot(document.getElementById('root')).render(h(MemoryRouter,{initialEntries:[location.pathname.replace('/ux','')||'/']},h(AuthProvider,{mode:'legacy'},h(Routes,null,h(Route,{element:h(AppShell)},h(Route,{path:'/',element:h(HomePage)}),h(Route,{path:'/tasks',element:h(TasksPage)}),h(Route,{path:'/requests',element:h(RequestsPage)}),h(Route,{path:'/inbox',element:h(RequestsPage,{inbox:true})}),h(Route,{path:'/workload',element:h(ManagerialWorkloadPage)}))))));`;
+      const approval={id:'${requestId}',sourceTaskId:'${taskId}',linkedApprovalWorkflow:'EXECUTIVE_FIRST',fulfillmentDivision:null,approvalDivision:null,status:'IN_REVIEW'};
+      createRoot(document.getElementById('root')).render(role==='linked-comment'?h(LinkedApprovalInboxActions,{approval,token:'synthetic-local-only',onSaved:()=>{}}):h(MemoryRouter,{initialEntries:[location.pathname.replace('/ux','')||'/']},h(AuthProvider,{mode:'legacy'},h(Routes,null,h(Route,{element:h(AppShell)},h(Route,{path:'/',element:h(HomePage)}),h(Route,{path:'/tasks',element:h(TasksPage)}),h(Route,{path:'/requests',element:h(RequestsPage)}),h(Route,{path:'/inbox',element:h(RequestsPage,{inbox:true})}),h(Route,{path:'/workload',element:h(ManagerialWorkloadPage)}))))));`;
     },
   }],optimizeDeps:{entries:[],include:['react','react-dom/client','react-router-dom','antd','dayjs','zod']},
     resolve:{alias:{'@barrels/contracts':resolve(process.cwd(),'../../packages/contracts/src/index.ts')}},
@@ -52,7 +54,7 @@ async function pageFor(path:string,width:number,role='staff',state='normal',coun
     if(url.origin!==base){external.push(url.origin);return route.abort();}
     if(!url.pathname.startsWith('/api/v1'))return route.continue();
     const path=url.pathname.slice('/api/v1'.length);
-    if(route.request().method()!=='GET'){writes.push(path);return route.fulfill({status:409,json:{message:'Synthetic test rejects unexpected mutation'}});}
+    if(route.request().method()!=='GET'){writes.push(path);if(state==='approval')await new Promise(resolve=>setTimeout(resolve,300));return route.fulfill({status:409,json:{message:'Synthetic test rejects unexpected mutation'}});}
     const principal={userId:actorId,displayName:'Executant sintetic',roles:[role==='manager'?'EXECUTIVE_MANAGER':'STAFF'],locationIds:[locationId]};
     let data:unknown=[];
     if(path==='/me')data=principal;
@@ -61,7 +63,8 @@ async function pageFor(path:string,width:number,role='staff',state='normal',coun
     else if(path==='/requests/task-filter-options')data={locations:[{id:locationId,name:'Locație sintetică'}],divisions:[]};
     else if(path==='/requests/task-summary')data={active:1,overdue:0};
     else if(path==='/requests/notification-summary')data={unread:0,blocked:0,resumed:0,resolved:0,adminClosed:0};
-    else if(path==='/requests')data=[request];
+    else if(path==='/requests')data=state==='approval'?[{...request,kind:'APPROVAL_REQUEST',status:'IN_REVIEW',requestedDecision:'Decizie sintetică',canManageIndependent:true}]:[request];
+    else if(path.endsWith('/decision-options'))data={divisions:[],assignees:[]};
     else if(path==='/requests/inbox')data=[];
     else if(path==='/attention-overview'){const state={task:role==='manager'?{...task,assigneeId:'another-synthetic-executor'}:task,priority:role==='manager'?1:2,reasons:[role==='manager'?'Solicită justificare':'De preluat'],actions:role==='manager'?['Solicită justificare']:[],managerial:role==='manager',workloadReasons:[],justificationActions:[]};const states=count===undefined?[state]:examples.map(example=>({...state,task:{...example,assigneeId:state.task.assigneeId}}));data={tasks:states,taskActions:states,entries:count===undefined?[]:examples.map(example=>({kind:'assignment',id:example.id,taskId:example.id,action:false,read:false})),actionCount:count??1,unreadInformationCount:count??0};}
     else if(path.endsWith('/resume-plan'))data={state:'NONE',canDecide:false};
@@ -77,6 +80,44 @@ async function pageFor(path:string,width:number,role='staff',state='normal',coun
 }
 
 describe('workflow UX on real mobile and desktop viewports',()=>{
+  it('linked approval comment fits above its controls on mobile and retains text after an error',async()=>{
+    const f=await pageFor('/requests',390,'linked-comment','approval');
+    try {
+      const {page}=f;
+      const field=page.getByLabel('Comentariu / Instrucțiuni pentru solicitant (opțional)');
+      await field.fill('Instrucțiune sintetică');
+      const input=await field.boundingBox(), approve=await page.getByRole('button',{name:'Aprobă',exact:true}).boundingBox();
+      expect(input).not.toBeNull();expect(approve).not.toBeNull();
+      expect(input!.y+input!.height).toBeLessThanOrEqual(approve!.y);
+      expect(input!.x+input!.width).toBeLessThanOrEqual(390);
+      await page.getByRole('button',{name:'Aprobă',exact:true}).click();
+      expect(await field.inputValue()).toBe('Instrucțiune sintetică');
+      await page.getByRole('button',{name:'Confirmă aprobarea',exact:true}).click();
+      expect(await page.getByRole('button',{name:'Se salvează…',exact:true}).isDisabled()).toBe(true);
+      await page.getByRole('alert').waitFor();
+      expect(await field.inputValue()).toBe('Instrucțiune sintetică');
+      expect(f.writes).toHaveLength(1);expect(f.external).toHaveLength(0);
+    } finally { await f.context.close(); }
+  });
+  it('optional approval comment stays above the buttons on mobile and survives a decision error',async()=>{
+    const f=await pageFor('/requests',390,'manager','approval');
+    try {
+      const {page}=f;
+      await page.getByRole('button',{name:'Deschide',exact:true}).click();
+      const field=page.getByLabel('Comentariu / Instrucțiuni pentru solicitant (opțional)');
+      await field.fill('Instrucțiune sintetică');
+      const input=await field.boundingBox(), approve=await page.getByRole('button',{name:'Aprobă',exact:true}).boundingBox();
+      expect(input).not.toBeNull();expect(approve).not.toBeNull();
+      expect(input!.y+input!.height).toBeLessThanOrEqual(approve!.y);
+      expect(input!.x+input!.width).toBeLessThanOrEqual(390);
+      await page.getByRole('button',{name:'Aprobă',exact:true}).click();
+      expect(await page.getByRole('button',{name:'Aprobă',exact:true}).isDisabled()).toBe(true);
+      expect(await page.getByRole('button',{name:'Respinge',exact:true}).isDisabled()).toBe(true);
+      await page.getByText('Synthetic test rejects unexpected mutation').waitFor();
+      expect(await field.inputValue()).toBe('Instrucțiune sintetică');
+      expect(f.writes).toHaveLength(1);expect(f.external).toHaveLength(0);
+    } finally { await f.context.close(); }
+  });
   for(const width of [390,1280])for(const count of [0,1,3])it(`concise Inbox counts ${count} at ${width}px`,async()=>{
     const f=await pageFor('/inbox',width,'manager','normal',count);
     try{

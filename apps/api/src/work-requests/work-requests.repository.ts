@@ -379,6 +379,7 @@ export class WorkRequestsRepository {
   private readonly linkedEvents: OutboxEvent[] = [];
   private readonly tasks = new Map<string, TaskDto>();
   private memoryTaskTransactionTail: Promise<void> = Promise.resolve();
+  private memoryDecisionTail: Promise<void> = Promise.resolve();
   private requestSequence = 0;
   private taskSequence = 0;
 
@@ -656,10 +657,12 @@ export class WorkRequestsRepository {
   async decideReview(
     request: WorkRequestDto,
     expectedUpdatedAt: string,
+    effects?: (transaction?: DatabaseTransaction) => Promise<void>,
   ): Promise<WorkRequestDto> {
     await this.assertLegacyApprovalMutation(request.id);
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<WorkRequestDto>>(
+      return this.database.transaction(async (transaction) => {
+        const result = await transaction.query<PayloadRow<WorkRequestDto>>(
         `UPDATE work_requests
          SET payload = $2::jsonb, updated_at = $3
          WHERE id = $1
@@ -670,21 +673,32 @@ export class WorkRequestsRepository {
          RETURNING payload`,
         [request.id, JSON.stringify(request), request.updatedAt, expectedUpdatedAt],
       );
-      const saved = result.rows[0]?.payload;
-      if (!saved) throw new WorkRequestReviewDecisionConflictError();
-      return saved;
+        const saved = result.rows[0]?.payload;
+        if (!saved) throw new WorkRequestReviewDecisionConflictError();
+        await effects?.(transaction);
+        return saved;
+      });
     }
-    const current = this.requests.get(request.id);
-    if (
-      !current ||
-      current.updatedAt !== expectedUpdatedAt ||
-      current.status !== "IN_REVIEW" ||
-      (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
-    ) {
-      throw new WorkRequestReviewDecisionConflictError();
+    const previous = this.memoryDecisionTail;
+    let release = (): void => undefined;
+    this.memoryDecisionTail = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try {
+      const current = this.requests.get(request.id);
+      if (
+        !current ||
+        current.updatedAt !== expectedUpdatedAt ||
+        current.status !== "IN_REVIEW" ||
+        (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
+      ) {
+        throw new WorkRequestReviewDecisionConflictError();
+      }
+      await effects?.();
+      this.requests.set(request.id, structuredClone(request));
+      return structuredClone(request);
+    } finally {
+      release();
     }
-    this.requests.set(request.id, structuredClone(request));
-    return structuredClone(request);
   }
 
   async assertLegacyApprovalMutation(id: string): Promise<void> {

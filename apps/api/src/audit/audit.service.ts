@@ -46,6 +46,35 @@ interface OccurredAtRow {
 export class AuditService {
   private readonly events: AuditEvent[] = [];
 
+  discardUncommittedMemoryEvent(id: string): void {
+    if (this.database?.enabled) throw new Error("Memory audit rollback cannot be used with a database.");
+    const index = this.events.findIndex(event => event.id === id);
+    if (index >= 0) this.events.splice(index, 1);
+  }
+
+  async approvalDecisionComment(requestId: string, taskId?: string, transaction?: DatabaseTransaction): Promise<{ text: string; actorId: string; decidedAt: string } | undefined> {
+    let event: AuditEvent | undefined;
+    if (this.database?.enabled) {
+      const result = await (transaction ?? this.database).query<AuditRow>(
+        `SELECT * FROM audit_events WHERE
+          (($2::uuid IS NULL AND resource_type='work_request' AND resource_id=$1 AND action='request.review_decided')
+           OR ($2::uuid IS NOT NULL AND resource_type='task' AND resource_id=$2
+             AND action IN ('task.approval_approved','task.approval_rejected') AND metadata->>'approvalRequestId'=$1::text))
+          ORDER BY occurred_at DESC, id DESC LIMIT 1`, [requestId, taskId ?? null]);
+      const row = result.rows[0];
+      if (row) event = { id: row.id, actorId: row.actor_id, action: row.action, resourceId: row.resource_id,
+        resourceType: row.resource_type, occurredAt: new Date(row.occurred_at).toISOString(), metadata: row.metadata ?? undefined };
+    } else {
+      event = [...this.events].reverse().find(item => taskId
+        ? item.resourceId === taskId && ["task.approval_approved", "task.approval_rejected"].includes(item.action) && item.metadata?.approvalRequestId === requestId
+        : item.resourceId === requestId && item.action === "request.review_decided");
+    }
+    const text = event?.metadata?.decisionComment;
+    const decidedAt = event?.metadata?.decidedAt;
+    return event && typeof text === "string" && typeof decidedAt === "string"
+      ? { text, actorId: event.actorId, decidedAt } : undefined;
+  }
+
   constructor(@Optional() private readonly database?: DatabaseService) {}
 
   async record(

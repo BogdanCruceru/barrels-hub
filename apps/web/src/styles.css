@@ -623,6 +623,16 @@ textarea:focus {
   flex-wrap: wrap;
   gap: 8px;
 }
+.review-decision-actions > label {
+  flex-basis: 100%;
+  display: grid;
+  gap: 6px;
+}
+.review-decision-actions textarea {
+  width: 100%;
+  min-height: 88px;
+  box-sizing: border-box;
+}
 .review-decision-actions .error {
   flex-basis: 100%;
 }
@@ -2408,6 +2418,8 @@ textarea:focus {
   .task-filter-panel { padding: 12px; }
 }
 .approval-buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.approval-comment-label { display: grid; gap: 6px; max-width: 520px; margin-bottom: 8px; }
+.approval-comment-label textarea { width: 100%; min-height: 88px; box-sizing: border-box; }
 .approval-decision-form fieldset {
   border: 0;
   background: transparent;

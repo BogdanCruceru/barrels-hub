@@ -587,6 +587,53 @@ describe.skipIf(!harness.target.allowed)("Phase C real disposable PostgreSQL", (
     });
   });
 
+  it("persists a separate comment and audit in the linked decision transaction", async () => {
+    const f = await fixture();
+    const a = await create(f);
+    const decided = await decision(f, a.id, { decision: "APPROVE", decisionComment: "  Synthetic instruction  " });
+    expect(decided).toMatchObject({ decisionComment: "Synthetic instruction", decidedById: f.executive.userId, decidedAt: expect.any(String) });
+    expect((await linked.list(f.task.id, f.executive)).find(item => item.id === a.id)?.decisionComment).toBe("Synthetic instruction");
+    const concurrent = await Promise.all(Array.from({ length: 12 }, () => linked.list(f.task.id, f.executive)));
+    expect(concurrent.every(items => items.find(item => item.id === a.id)?.decisionComment === "Synthetic instruction")).toBe(true);
+    const failure = vi.spyOn(audit, "approvalDecisionComment").mockRejectedValueOnce(new Error("synthetic read failure"));
+    await expect(linked.list(f.task.id, f.executive)).rejects.toThrow("synthetic read failure");
+    failure.mockRestore();
+    expect((await linked.list(f.task.id, f.executive)).find(item => item.id === a.id)?.decisionComment).toBe("Synthetic instruction");
+    expect((await db.query<{ payload: Record<string, unknown> }>("SELECT payload FROM work_requests WHERE id=$1", [a.id])).rows[0]?.payload).not.toHaveProperty("decisionComment");
+    const records = (await audit.list()).filter(event => event.action === "task.approval_approved" && event.metadata?.approvalRequestId === a.id);
+    expect(records).toMatchObject([{ actorId: f.executive.userId, metadata: { decisionComment: "Synthetic instruction", decidedAt: decided.decidedAt } }]);
+  });
+
+  it("rolls back an independent approval comment and audit if outbox fails", async () => {
+    const f = await fixture();
+    const id = randomUUID(), at = new Date().toISOString();
+    const request = { id, reporterId: f.assignee.userId, kind: "APPROVAL_REQUEST", status: "IN_REVIEW", updatedAt: at } as WorkRequestDto;
+    await db.query(`INSERT INTO work_requests(id,reporter_id,idempotency_key,payload,created_at,updated_at)
+      VALUES($1,$2,$3,$4::jsonb,$5,$5)`, [id, f.assignee.userId, randomUUID(), JSON.stringify(request), at]);
+    await expect(repo.decideReview({ ...request, status: "APPROVED", decisionComment: "Synthetic", updatedAt: new Date(Date.parse(at) + 1000).toISOString() }, at, async tx => {
+      await audit.record({ action: "request.review_decided", actorId: f.executive.userId, resourceId: id, resourceType: "work_request" }, tx);
+      throw new Error("synthetic outbox failure");
+    })).rejects.toThrow("synthetic outbox failure");
+    const row = await db.query<{ payload: WorkRequestDto }>("SELECT payload FROM work_requests WHERE id=$1", [id]);
+    expect(row.rows[0]?.payload.status).toBe("IN_REVIEW");
+    expect(row.rows[0]?.payload.decisionComment).toBeUndefined();
+    expect((await audit.list()).filter(event => event.resourceId === id)).toHaveLength(0);
+  });
+
+  it("persists an independent approval comment in audit, not the legacy-visible request payload", async () => {
+    const f = await fixture();
+    const id = randomUUID(), at = new Date().toISOString();
+    const request = { id, code: "BH-SYNTHETIC", title: "Synthetic", description: "Synthetic",
+      locationId: f.locationId, reporterId: f.assignee.userId, kind: "APPROVAL_REQUEST", status: "IN_REVIEW", createdAt: at, updatedAt: at } as WorkRequestDto;
+    await db.query(`INSERT INTO work_requests(id,reporter_id,idempotency_key,payload,created_at,updated_at)
+      VALUES($1,$2,$3,$4::jsonb,$5,$5)`, [id, f.assignee.userId, randomUUID(), JSON.stringify(request), at]);
+    const decided = await work.decideReview(id, { action: "APPROVE", decisionComment: "  Synthetic instruction  " }, f.executive);
+    expect(decided).toMatchObject({ decisionComment: "Synthetic instruction", decisionCommentAuthorId: f.executive.userId });
+    expect((await work.get(id, f.assignee)).decisionComment).toBe("Synthetic instruction");
+    const stored = await db.query<{ payload: WorkRequestDto }>("SELECT payload FROM work_requests WHERE id=$1", [id]);
+    expect(stored.rows[0]?.payload.decisionComment).toBeUndefined();
+  });
+
   it.each(["SUBMITTED", "IN_REVIEW"])("Executive approves %s without fulfillment and satisfies gate", async status => {
     const f = await fixture(); const a = await create(f);
     if (status === "IN_REVIEW") await db.query("UPDATE work_requests SET payload=jsonb_set(payload,'{status}','\"IN_REVIEW\"') WHERE id=$1", [a.id]);

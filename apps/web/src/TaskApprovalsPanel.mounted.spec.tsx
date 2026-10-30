@@ -550,8 +550,9 @@ describe("Task approvals UI", () => {
     expect(control("Motivul deciziei").value).toBe("");
     await dispatchClick(button("Anulează"));
     await dispatchClick(button("Respinge"));
-    expect(mounted.container.querySelectorAll("form label")).toHaveLength(1);
+    expect(mounted.container.querySelectorAll("form label")).toHaveLength(2);
     expect(control<HTMLTextAreaElement>("Motivul deciziei").required).toBe(true);
+    expect(control<HTMLTextAreaElement>("Comentariu / Instrucțiuni pentru solicitant (opțional)").required).toBe(false);
     expect(mounted.container.querySelector("select, input")).toBeNull();
     expect(button("Confirmă respingerea").disabled).toBe(true);
     expect(api.decideTaskApproval).not.toHaveBeenCalled();
@@ -780,13 +781,16 @@ describe("Task approvals UI", () => {
   it("approves without fulfillment using no assignee fields, with canonical reload", async () => {
     api.listTaskApprovals.mockResolvedValue([approval]);
     await render();
+    await fill("Comentariu / Instrucțiuni pentru solicitant (opțional)", "Instrucțiune sintetică");
     await dispatchClick(button("Aprobă"));
     await fill("Motivul deciziei", "Optional");
+    expect(control<HTMLTextAreaElement>("Comentariu / Instrucțiuni pentru solicitant (opțional)").value).toBe("Instrucțiune sintetică");
     api.listTaskApprovals.mockResolvedValue([{ ...approval, status: "APPROVED" }]);
     await submit();
     expect(api.decideTaskApproval).toHaveBeenCalledWith("test", task.id, approval.id, {
       decision: "APPROVE",
       decisionReason: "Optional",
+      decisionComment: "Instrucțiune sintetică",
     });
     expect(api.listAssignmentEligibleAssignees).not.toHaveBeenCalled();
     expect(mounted.container.textContent).toContain("Status: APPROVED");
