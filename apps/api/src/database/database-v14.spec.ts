@@ -298,7 +298,7 @@ describe("DatabaseService schema v14 responsible division foundation", () => {
       await internals(database).runSchemaMigrationV15();
       await internals(database).runSchemaMigrationV16();
       await database.upgradeToCurrentSchema();
-      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
+      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 20 });
       expect(await taskSnapshot(database, sentinel.taskId)).toEqual(before);
       await expect(
         new WorkRequestsRepository(database).findTaskById(sentinel.taskId),
@@ -395,7 +395,7 @@ describe("DatabaseService schema v14 responsible division foundation", () => {
       ]);
       const repository = new WorkRequestsRepository(database);
       await database.upgradeToCurrentSchema();
-      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
+      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 20 });
       const current = await repository.findTaskById(sentinel.taskId);
       if (!current) throw new Error("V14 task sentinel is missing from the repository.");
       await expect(
@@ -649,7 +649,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)("PostgreSQL v14 migration p
         new Date(marker.rows[0]?.applied_at ?? 0).toISOString(),
       );
       await restarted.upgradeToCurrentSchema();
-      expect(await restarted.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
+      expect(await restarted.schemaState()).toMatchObject({ origin: "LEGACY", version: 20 });
       expect((await restarted.query("SELECT applied_at FROM schema_migrations WHERE version = 14")).rows)
         .toEqual(markerAfter.rows);
       await expect(

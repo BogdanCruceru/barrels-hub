@@ -176,8 +176,8 @@ export async function applySchemaMigrationV18(db: SchemaExecutor, postgres: bool
   )).rows.map((row) => row.version);
   const legacyV17 = versions.length === 17 && versions.every((version, index) => version === index + 1);
   const cleanV17 = JSON.stringify(versions) === "[17]";
-  const legacyV18 = versions.length === 18 && versions.every((version, index) => version === index + 1);
-  const cleanV18 = JSON.stringify(versions) === "[17,18]";
+  const legacyV18 = [18,19].includes(versions.length) && versions.every((version, index) => version === index + 1);
+  const cleanV18 = ["[17,18]", "[17,18,19]"].includes(JSON.stringify(versions));
   if (!legacyV17 && !cleanV17 && !legacyV18 && !cleanV18)
     throw new Error("Schema migration v18 ledger invariant verification failed.");
   if (!legacyV18 && !cleanV18) {

@@ -179,6 +179,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
       try {
         database = postgresDatabase(created.connectionString);
         await database.onModuleInit();
+        await database.query(`INSERT INTO users(id,display_name,employee_code,secret_hash,active,roles,location_ids,created_at,updated_at) VALUES($1,'Synthetic manager','v19-manager','test:test',true,'["EXECUTIVE_MANAGER"]',$2::jsonb,now(),now()) ON CONFLICT(id) DO NOTHING`,[managerId,JSON.stringify([locationId])]);
         const repository = new WorkRequestsRepository(database);
         const divisionId = await createDivisionMapping(database);
 
@@ -190,7 +191,7 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
           divisionId,
         );
         const ordinaryReplacement = await createAssignableUser(database, "ordinary");
-        const reassigned = await repository.reassignTask({
+        const reassigned = await repository.reassignTask({ operationId: randomUUID(),
           // Persistence fixture: authorization is exercised by the service integration suites.
           authorizeTaskWrite: () => undefined,
           // Isolates persistence from the separately tested assignment policy.

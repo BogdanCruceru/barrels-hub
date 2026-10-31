@@ -154,6 +154,7 @@ function reassignmentInput(
   assignee: { displayName: string; id: string },
 ): ReassignTaskPersistenceInput {
   return {
+    operationId: randomUUID(),
     // Persistence fixture: authorization is exercised by the service integration suites.
     authorizeTaskWrite: () => undefined,
     // Persistence/rollback tests isolate the service's eligibility callback.
@@ -190,6 +191,7 @@ async function taskReassignmentRows(taskId: string): Promise<{
 describe("WorkRequestsRepository atomic resume-plan decision", () => {
   beforeAll(async () => {
     await database.onModuleInit();
+    await database.query(`INSERT INTO users(id,display_name,employee_code,secret_hash,active,roles,location_ids,created_at,updated_at) VALUES($1,'Synthetic manager','v19-manager','test:test',true,'["EXECUTIVE_MANAGER"]',$2::jsonb,now(),now()) ON CONFLICT(id) DO NOTHING`,[managerId,JSON.stringify([locationId])]);
   }, 60_000);
 
   afterAll(async () => {
@@ -295,7 +297,7 @@ describe("WorkRequestsRepository atomic resume-plan decision", () => {
     const attemptedUpdatedAt = new Date(Date.parse(task.updatedAt) + 1_000).toISOString();
 
     await expect(
-      repository.reassignTask({
+      repository.reassignTask({ operationId: randomUUID(),
         // Persistence fixture: authorization is exercised by the service integration suites.
         authorizeTaskWrite: () => undefined,
         validateEligibility: async () => undefined,

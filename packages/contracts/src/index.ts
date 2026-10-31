@@ -744,10 +744,18 @@ export const taskTransitionSchema = z
 export type TaskTransitionInput = z.infer<typeof taskTransitionSchema>;
 
 export const taskReassignmentSchema = z.object({
+  operationId: z.string().uuid().optional(),
   assigneeId: z.string().uuid(),
   dueAt: z.string().datetime({ offset: true }),
 });
 export type TaskReassignmentInput = z.infer<typeof taskReassignmentSchema>;
+
+export const taskReassignmentReconciliationSchema = taskReassignmentSchema.required({ operationId: true });
+export type TaskReassignmentReconciliationInput = z.infer<typeof taskReassignmentReconciliationSchema>;
+export interface TaskReassignmentReconciliationResultDto {
+  operationId: string;
+  state: "COMPLETED" | "ABORTED";
+}
 
 export const taskManagerClarificationSchema = z
   .object({
@@ -904,6 +912,7 @@ export type SupersedeLinkedApprovalInput = z.infer<typeof supersedeLinkedApprova
 export const linkedApprovalDecisionSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
   decisionReason: z.string().trim().min(1).max(2000).optional(),
+  decisionComment: z.string().trim().min(1).max(2000).optional(),
   fulfillmentAssigneeId: z.string().uuid().optional(),
   fulfillmentDueAt: z.string().datetime({ offset: true }).optional(),
   fulfillmentDivisionId: z.string().uuid().nullable().optional(),
@@ -936,6 +945,7 @@ export interface LinkedApprovalDto {
   decidedById: string | null;
   decidedAt: string | null;
   decisionReason: string | null;
+  decisionComment?: string;
   supersedesApprovalId: string | null;
   supersededByApprovalId?: string | null;
   fulfillmentTask: { id: string; code: string; status: TaskStatus; managerDecision: string | null } | null;
@@ -974,6 +984,7 @@ export type AssignmentDecisionInput = z.infer<typeof assignmentDecisionSchema>;
 
 export const reviewDecisionSchema = z.object({
   action: z.enum(["ACCEPT", "APPROVE", "REJECT"]),
+  decisionComment: z.string().trim().min(1).max(2000).optional(),
 });
 export type ReviewDecisionInput = z.infer<typeof reviewDecisionSchema>;
 
@@ -1228,6 +1239,9 @@ export interface ManagerNotificationSummaryDto {
 }
 
 export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt"> {
+  decisionComment?: string;
+  decisionCommentAuthorId?: string;
+  decisionCommentAt?: string;
   linkedApprovalWorkflow?: "EXECUTIVE_FIRST";
   /** Server-computed UI hint, never an authorization grant or accepted input. */
   canManageIndependent?: boolean;
@@ -1314,6 +1328,8 @@ export interface PushConfigurationDto {
 }
 
 export const taskPushNotificationTypes = [
+  "TASK_JUSTIFICATION_REQUESTED",
+  "TASK_UNACKNOWLEDGED_REMINDER",
   "TASK_ASSIGNED",
   "TASK_REASSIGNED",
   "TASK_BLOCKED_CLARIFICATION",
@@ -1395,3 +1411,48 @@ export const pilotLocations = [
   { id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a02", code: "RN", name: "Restaurant Nava" },
   { id: "80d56d4a-2165-4c0e-a0e9-d0bf50d69a03", code: "CP", name: "Corner Pub" },
 ] as const;
+export * from "./task-justification";
+
+export interface TaskAssignmentNotificationDto {
+  id: string;
+  type: "TASK_ASSIGNED" | "TASK_UNACKNOWLEDGED_REMINDER";
+  createdAt: string;
+  task: TaskDto;
+}
+export interface ManagerialWorkloadItemDto {
+  task: TaskDto;
+  reasons: Array<"unacknowledged" | "manual" | "blocked" | "overdue" | "review" | "verification" | "clarification" | "resume">;
+}
+
+
+export type AttentionNoticeKind = "manager" | "justification" | "assignment" | "decision";
+export interface AttentionNoticeRef { kind: AttentionNoticeKind; id: string }
+export interface TaskAttentionStateDto {
+  task: TaskDto;
+  priority: 1 | 2 | 3 | 4 | 5;
+  reasons: string[];
+  actions: string[];
+  managerial: boolean;
+  workloadReasons: ManagerialWorkloadItemDto["reasons"];
+  justificationActions: string[];
+}
+export interface InboxAttentionEntryDto extends AttentionNoticeRef {
+  taskId?: string;
+  action: boolean;
+  read: boolean;
+}
+export interface AttentionOverviewDto {
+  tasks: TaskAttentionStateDto[];
+  // Canonical actionable Tasks not already represented by an actionable notice/request.
+  taskActions: TaskAttentionStateDto[];
+  entries: InboxAttentionEntryDto[];
+  actionCount: number;
+  unreadInformationCount: number;
+}
+export interface MarkInformationReadResultDto {
+  results: (AttentionNoticeRef & { status: "read" | "skipped" | "failed" })[];
+}
+
+export const informationReadSelectionSchema = z.object({items:z.array(z.object({
+  id:z.string().uuid(),kind:z.enum(["manager","justification","assignment","decision"])
+}).strict()).min(1).max(100)}).strict();

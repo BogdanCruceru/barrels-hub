@@ -86,7 +86,7 @@ async function assertCleanBaseline(database: DatabaseService): Promise<void> {
     "SELECT version FROM schema_migrations ORDER BY version",
   );
   expect(versions.rows.map((row) => row.version)).toEqual([
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20,
   ]);
 
   expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });

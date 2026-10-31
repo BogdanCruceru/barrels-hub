@@ -19,13 +19,25 @@ Functional updates can be shared in source code. **A feature reaches a customer 
 
 Permanent branches/forks per customer are prohibited. Temporary implementation, review, documentation and release branches are allowed; their existence does not establish a permanent product fork. Multi-tenancy is **NOT** the chosen current architecture. Do not add tenant identifiers, shared tenant data or tenant authorization without explicit approval.
 
+## Managed CLEAN principal boundary
+
+The implemented [Slice 6A candidate](MANAGED-SUPABASE-CLEAN.md) uses a separate dedicated application PostgreSQL LOGIN role for initialization, bootstrap, API runtime and future migrations on a managed CLEAN instance. Exact non-secret `DATABASE_PROVIDER_PROFILE=supabase-clean-v1` and binding `providerProfile` select only catalog/security verification policy. They never choose a customer, database URL, Storage, brand or authorization. Provider schemas/defaults remain provider-owned, application objects remain app-owned and Data API grants are not required. This preserves one codebase/separate instances; it is not multi-tenancy.
+
+**2026-09-10 — DEVELOPMENT/TEST LEGACY COMPATIBILITY AND HOSTED RUNTIME PASS:** application `f4531224ce9e8fb4cfda5cebc94b0bb10086fb62` was promoted after passing F1/F2 security review and disposable regressions. Product Owner supplied evidence confirms API SUCCESS with `DATABASE_PROVIDER_PROFILE` **NOT SET**, existing LEGACY schema v17 startup PASS, Web SKIPPED/unchanged and no database regression, migration, bootstrap or representative data change. See the [dated record](INSTANCE-REGISTRY.md#developmenttest-slice-6a-close-out). This exercises the unchanged LEGACY path, not real managed CLEAN initialization; the candidate remains **NOT REAL SUPABASE CERTIFIED**.
+
+The Report & Track Commercial Supabase project is **NOT YET CREATED / NOT YET INITIALIZED**. Its separate approval sequence remains new project creation → read-only fingerprint → comparison with the candidate and STOP on mismatch → dedicated application-role provisioning approval → read-only role verification → explicit CLEAN initialization authorization. Commercial deployment and acceptance remain separate; no customer or Client Production promotion is implied by Development/Test success.
+
 ## Branding boundary
 
 The implemented product profile identities are `barrel-hub` and `report-track`; see [BRANDING.md](BRANDING.md). Preserve the currently implemented legacy presentation by default. Do not manually replace shared logos/icons or globally replace brand strings to rebrand an instance.
 
-Profiles control presentation only. They must never grant authority, select a database/storage target, copy customer data or trigger bootstrap/deletion. Application initialization and infrastructure configuration remain separate responsibilities.
+Profiles control presentation only. They do not select or affect the database, Supabase project, Object Storage, authorization, roles, Location access, Membership, Management Scope, migrations, CLEAN initialization, First Administrator bootstrap or customer data. They must never grant authority, copy customer data or trigger deletion. Application initialization and infrastructure configuration remain separate responsibilities.
 
 The Web is a static Vite build served by Caddy. [Slice 5](SLICE-5-BRANDING-PROFILES.md) implements non-secret `VITE_BRAND_PROFILE` at Web build time and non-secret `BRAND_PROFILE` at API startup for report filenames only. Missing means `barrel-hub`; explicitly invalid means build/startup failure. One source commit produces separate reviewed Web builds without forks. HTML, manifest, worker presentation and API-generated filenames must agree on the selected profile. Source implementation does not establish a configured/deployed Commercial instance; live configuration remains separately authorized.
+
+**Slice 5 IMPLEMENTED / DEVELOPMENT/TEST PASS, 2026-09-10:** Web and API SUCCESS at `bc9b126a1c20cff522aff1a37d2918fe67fd17a7` exercised missing selectors on both services and preserved Barrel Hub, including Product Owner visual acceptance. LEGACY schema v17 and representative data remained unchanged; no migration, bootstrap or environment value change occurred. See the [dated instance evidence](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out). Client Production remains separately unverified.
+
+The explicit `report-track` profile has local production build/test evidence; no hosted Report & Track instance is yet deployed. Its visual acceptance belongs to the later isolated Commercial stage, not a failed Development/Test gate. That instance must explicitly set both `VITE_BRAND_PROFILE=report-track` and `BRAND_PROFILE=report-track`, reviewed together during authorized provisioning.
 
 Do not rename package identities, authentication identifiers, migration locks or storage keys as a side effect of branding. Keep existing customer assets available. Approved commercial assets must be integrated as separate files through reviewed code/configuration.
 

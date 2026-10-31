@@ -80,6 +80,7 @@ function ApprovalPanel({ task, token, principal }: Props) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [openForm, setOpenForm] = useState<OpenForm>(null);
+  const [decisionDrafts, setDecisionDrafts] = useState<Record<string, string>>({});
   const [formPending, setFormPending] = useState(false);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const alive = useRef(true);
@@ -205,6 +206,15 @@ function ApprovalPanel({ task, token, principal }: Props) {
             {" · "}
             {approvalProgress(approval)}
           </p>
+          {approval.reporter.id === principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
+            <p>Nu poți aproba sau respinge propria cerere.</p>}
+          {manager && approval.reporter.id && approval.reporter.id !== principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
+            !(typeof openForm === "object" && openForm?.approvalKey === approvalKey(approval)) && (
+              <label className="approval-comment-label">Comentariu / Instrucțiuni pentru solicitant (opțional)
+                <textarea maxLength={2000} disabled={formPending} value={decisionDrafts[approval.id] ?? ""}
+                  onChange={event => setDecisionDrafts(current => ({ ...current, [approval.id]: event.target.value }))} />
+              </label>
+            )}
           <div className="approval-buttons">
             {canRevise(approval) && approval.status === "REJECTED" && !approval.supersededByApprovalId && (
               <button type="button" className="secondary compact" disabled={formPending}
@@ -228,7 +238,7 @@ function ApprovalPanel({ task, token, principal }: Props) {
             >
               Detalii
             </button>
-            {manager &&
+            {manager && approval.reporter.id && approval.reporter.id !== principal.userId &&
               ["SUBMITTED", "IN_REVIEW"].includes(approval.status) &&
               !(
                 typeof openForm === "object" && openForm?.approvalKey === approvalKey(approval)
@@ -269,6 +279,7 @@ function ApprovalPanel({ task, token, principal }: Props) {
                 </p>
               )}
               {approval.decisionReason && <p>Motiv: {approval.decisionReason}</p>}
+              {approval.decisionComment && <p>Comentariu / Instrucțiuni: {approval.decisionComment}</p>}
               {approval.fulfillmentTask && (
                 <p>
                   Task de executare: {approval.fulfillmentTask.code} ·{" "}
@@ -294,8 +305,9 @@ function ApprovalPanel({ task, token, principal }: Props) {
                 approval={approval}
                 token={token}
                 mode={openForm.mode}
+                initialComment={decisionDrafts[approval.id] ?? ""}
                 onSaved={saved}
-                onCancel={() => setOpenForm(null)}
+                onCancel={() => { setDecisionDrafts(current => ({ ...current, [approval.id]: "" })); setOpenForm(null); }}
                 onPendingChange={setFormPending}
               />
             )}
@@ -379,17 +391,20 @@ export function LinkedApprovalInboxActions({ approval, token, onSaved }: {
 }) {
   const [mode, setMode] = useState<DecisionMode | null>(null);
   const [pending, setPending] = useState(false);
+  const [comment, setComment] = useState("");
   return <section className="task-approvals" aria-label="Decizie aprobare linked">
     <p>{approvalProgress(approval)}</p>
     <p>Autoritate: {approval.approvalDivision?.name ?? "Executive"}</p>
     {approval.fulfillmentDivision && <p>Acțiune: {approval.fulfillmentDivision.name}</p>}
     {["SUBMITTED", "IN_REVIEW"].includes(approval.status) && (mode ?
-      <DecisionForm key={`${approvalKey(approval)}:${mode}`} approval={approval} token={token} mode={mode}
-        onSaved={dto => { setMode(null); onSaved(dto); }} onCancel={() => setMode(null)} onPendingChange={setPending} /> :
-      <div className="approval-buttons">
+      <DecisionForm key={`${approvalKey(approval)}:${mode}`} approval={approval} token={token} mode={mode} initialComment={comment}
+        onSaved={dto => { setComment(""); setMode(null); onSaved(dto); }} onCancel={() => { setComment(""); setMode(null); }} onPendingChange={setPending} /> :
+      <><label className="approval-comment-label">Comentariu / Instrucțiuni pentru solicitant (opțional)
+        <textarea maxLength={2000} disabled={pending} value={comment} onChange={event => setComment(event.target.value)} />
+      </label><div className="approval-buttons">
         <button className="primary compact" disabled={pending} onClick={() => setMode("APPROVE")}>Aprobă</button>
         <button className="danger compact" disabled={pending} onClick={() => setMode("REJECT")}>Respinge</button>
-      </div>)}
+      </div></>)}
   </section>;
 }
 
@@ -525,6 +540,7 @@ export function DecisionForm({
   approval,
   token,
   mode,
+  initialComment = "",
   onSaved,
   onCancel,
   onPendingChange,
@@ -532,6 +548,7 @@ export function DecisionForm({
   approval: LinkedApprovalDto;
   token: string;
   mode: DecisionMode;
+  initialComment?: string;
   onSaved(dto: LinkedApprovalDto): void;
   onCancel(): void;
   onPendingChange(pending: boolean): void;
@@ -543,6 +560,7 @@ export function DecisionForm({
   const [divisionError, setDivisionError] = useState("");
   const [divisionLoading, setDivisionLoading] = useState(false);
   const [reason, setReason] = useState("");
+  const [decisionComment, setDecisionComment] = useState(initialComment);
   const [assignee, setAssignee] = useState("");
   const [date, setDate] = useState("");
   const [hour, setHour] = useState("");
@@ -626,6 +644,7 @@ export function DecisionForm({
       decision: mode,
       ...(executiveFirst && mode === "APPROVE" ? { fulfillmentDivisionId: followUp ? division : null } : {}),
       ...(reason.trim() ? { decisionReason: reason.trim() } : {}),
+      ...(decisionComment.trim() ? { decisionComment: decisionComment.trim() } : {}),
       ...(needsTask ? { fulfillmentAssigneeId: assignee, fulfillmentDueAt: validDue } : {}),
     };
     try {
@@ -750,6 +769,9 @@ export function DecisionForm({
             value={reason}
             onChange={(e) => setReason(e.target.value)}
           />
+        </label>
+        <label>Comentariu / Instrucțiuni pentru solicitant (opțional)
+          <textarea maxLength={2000} value={decisionComment} onChange={event => setDecisionComment(event.target.value)} />
         </label>
         <div className="approval-buttons">
           <button

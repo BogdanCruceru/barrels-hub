@@ -1,3 +1,4 @@
+import { useAttentionOverview, InformationReadButton, InformationReadControls } from "./attention-overview";
 import type {
   AuthPrincipal,
   ManagerNotificationDto,
@@ -5,6 +6,7 @@ import type {
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
+  TaskAttentionStateDto,
   TaskFollowUpResultDto,
   WorkRequestDto,
   WorkRequestKind,
@@ -22,7 +24,6 @@ import {
   listInbox,
   listManagerNotifications,
   listRequests,
-  listTasks,
   markManagerNotificationRead,
   markRequestDecisionRead,
   takeRequestForReview,
@@ -32,6 +33,9 @@ import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
 import { canUploadReportForRequest } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
+import { JustificationInbox } from "./JustificationInbox";
+import { TaskAttention } from "./TaskAttention";
+import { TaskSummary, taskStatusLabels } from "./TaskSummary";
 import { watchRequestAccess } from "./request-access-refresh";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
 import { ResolvedTaskReview } from "./ResolvedTaskReview";
@@ -118,6 +122,7 @@ function canDecideReview(principal: AuthPrincipal, item: WorkRequestDto): boolea
   return (
     item.status === "IN_REVIEW" &&
     (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION") &&
+    (item.kind !== "APPROVAL_REQUEST" || (Boolean(item.reporterId) && item.reporterId !== principal.userId)) &&
     principal.locationIds.includes(item.locationId) &&
     item.canManageIndependent === true
   );
@@ -139,10 +144,6 @@ function isReporterDecision(item: WorkRequestDto, principal: AuthPrincipal | nul
   );
 }
 
-function hasReviewDetails(item: WorkRequestDto): boolean {
-  return item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION";
-}
-
 interface ResolutionVerificationProps {
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
@@ -159,6 +160,8 @@ export function ResolutionVerification(props: ResolutionVerificationProps): Reac
 }
 
 function ManagerNotificationItem({
+  actionable,
+  informationReadControl,
   focusedTaskId,
   notification,
   onDecision,
@@ -167,6 +170,8 @@ function ManagerNotificationItem({
   principal,
   token,
 }: {
+  actionable?: boolean;
+  informationReadControl?: React.JSX.Element | null;
   focusedTaskId: string | null;
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
@@ -190,7 +195,7 @@ function ManagerNotificationItem({
   );
   return (
     <article
-      className={`notification-card inbox-item ${notification.read ? "read" : "unread attention"} ${
+      className={`notification-card inbox-item ${actionable ? "attention" : ""} ${notification.read ? "read" : "unread"} ${
         notification.taskId === focusedTaskId ? "focused-task" : ""
       }`}
       id={`notification-task-${notification.taskId}`}
@@ -305,6 +310,7 @@ function ManagerNotificationItem({
           <time>{new Date(notification.createdAt).toLocaleString("ro-RO")}</time>
           <div className="action-row">
             {notification.read ? <span>Citită</span> : <strong>Necitită</strong>}
+            {informationReadControl}
             <button
               className="secondary compact"
               onClick={() => onOpen(notification)}
@@ -319,9 +325,11 @@ function ManagerNotificationItem({
   );
 }
 
-function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
+function TaskActionInboxItem({ state }: { state: TaskAttentionStateDto }): React.JSX.Element {
+  const task = state.task;
   return (
     <article className="request-card inbox-item unread attention task-inbox-item">
+      <p className="inbox-purpose">Acțiune · {state.reasons.join(" · ")}</p>
       <div className="request-meta">
         <span>Task</span>
         <span>
@@ -329,10 +337,9 @@ function AssignedTaskInboxItem({ task }: { task: TaskDto }): React.JSX.Element {
         </span>
       </div>
       <h2>{task.title}</h2>
-      <p>{task.description}</p>
-      <p className="decision-note">Responsabil: {task.assigneeName}</p>
+      <TaskSummary task={task} />
       <div className="request-footer">
-        <strong className="request-status neutral">Așteaptă preluarea</strong>
+        <strong className="request-status neutral">{taskStatusLabels[task.status]}</strong>
         <time>{new Date(task.createdAt).toLocaleString("ro-RO")}</time>
       </div>
       <div className="inbox-item-actions">
@@ -818,21 +825,31 @@ function ReviewDecisionActions({
 }): React.JSX.Element {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [comment, setComment] = useState("");
+  const busy = useRef(false);
 
   async function decide(action: ReviewDecisionInput["action"]): Promise<void> {
+    if (busy.current) return;
+    busy.current = true;
     setPending(true);
     setError("");
     try {
-      onUpdated(await decideRequestReview(token, item.id, { action }));
+      onUpdated(await decideRequestReview(token, item.id, { action,
+        ...(item.kind === "APPROVAL_REQUEST" && comment.trim() ? { decisionComment: comment.trim() } : {}) }));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
     } finally {
+      busy.current = false;
       setPending(false);
     }
   }
 
   return (
     <div className="assignment-panel review-decision-actions">
+      {item.kind === "APPROVAL_REQUEST" && <label>
+        Comentariu / Instrucțiuni pentru solicitant (opțional)
+        <textarea value={comment} maxLength={2000} disabled={pending} onChange={event => setComment(event.target.value)} />
+      </label>}
       <button
         className="primary compact"
         disabled={pending}
@@ -849,6 +866,7 @@ function ReviewDecisionActions({
       >
         Respinge
       </button>
+      {pending ? <p role="status">Se salvează decizia…</p> : null}
       {error ? <p className="error">{error}</p> : null}
     </div>
   );
@@ -859,8 +877,11 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<WorkRequestDto[]>([]);
-  const [assignedTasks, setAssignedTasks] = useState<TaskDto[]>([]);
+  const attention = useAttentionOverview(inbox ? auth.token : undefined);
+  const noticeState = (kind:string,id:string) => attention.data?.entries.find(e=>e.kind===kind && e.id===id);
   const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
+  const [justificationCount, setJustificationCount] = useState<number | null>(null);
+  const [assignmentNotificationCount, setAssignmentNotificationCount] = useState<number | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [inboxFeedLoading, setInboxFeedLoading] = useState(inbox);
@@ -969,23 +990,18 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   useEffect(() => {
     if (!auth.token || !auth.principal || !inbox) return;
     const token = auth.token;
-    const userId = auth.principal.userId;
     let active = true;
     let sequence = 0;
     const invalidate = (): void => {
       ++sequence;
-      setAssignedTasks([]);
       setManagerNotifications([]);
     };
     invalidate();
-    const loadAssignedTasks = (): void => {
+    const loadManagerNotifications = (): void => {
       const version = ++sequence;
-      void Promise.all([listTasks(token), listManagerNotifications(token)])
-        .then(([tasks, notifications]) => {
+      void listManagerNotifications(token)
+        .then((notifications) => {
           if (!active || version !== sequence) return;
-          setAssignedTasks(
-            tasks.filter((task) => task.assigneeId === userId && task.status === "ASSIGNED"),
-          );
           setManagerNotifications(notifications);
         })
         .catch((caught: unknown) => {
@@ -999,8 +1015,8 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         });
     };
     setInboxFeedLoading(true);
-    loadAssignedTasks();
-    const stop = watchTaskAccess(loadAssignedTasks);
+    loadManagerNotifications();
+    const stop = watchTaskAccess(loadManagerNotifications);
     return () => {
       active = false;
       ++sequence;
@@ -1072,9 +1088,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           item,
           kind: "request" as const,
           occurredAt: isReporterDecision(item, auth.principal) ? item.updatedAt : item.createdAt,
-          unread: isReporterDecision(item, auth.principal) ? !item.decisionReadAt : true,
+          unread: !(noticeState("decision",item.id)?.read ?? (isReporterDecision(item, auth.principal) ? !!item.decisionReadAt : false)),
         })),
-        ...assignedTasks.map((item) => ({
+        ...(attention.data?.taskActions ?? []).map(({task:item}) => ({
           category: "TASK" as const,
           item,
           kind: "task" as const,
@@ -1086,7 +1102,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           item,
           kind: "notification" as const,
           occurredAt: item.createdAt,
-          unread: !item.read,
+          unread: !(noticeState("manager",item.id)?.read ?? item.read),
         })),
       ].sort(orderInboxFeedItems)
     : [];
@@ -1105,15 +1121,210 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         unread: true,
       }));
   const pageLoading = loading || (inbox && inboxFeedLoading);
+  // Presentation groups only; preserve every existing item, renderer and authorization.
+  const needsAttention = (entry: InboxFeedItem): boolean => entry.kind === "task"
+    ? !!attention.data?.tasks.find(s=>s.task.id===entry.item.id && (s.actions.length>0 || s.priority===2))
+    : !!noticeState(entry.kind==="notification"?"manager":"decision",entry.item.id)?.action;
+  const actionableFeedItems = inboxFeedItems.filter(needsAttention);
+  const informationalFeedItems = inboxFeedItems.filter(entry => !needsAttention(entry));
+  function renderFeedItem(feedItem: InboxFeedItem): React.JSX.Element | null {
+    if (feedItem.kind === "task") {
+      const state = attention.data?.taskActions?.find(s => s.task.id === feedItem.item.id);
+      return state ? <TaskActionInboxItem key={`task-${feedItem.item.id}`} state={state} /> : null;
+    }
+    if (feedItem.kind === "notification") {
+      if (!auth.token || !auth.principal) return null;
+      return (
+        <ManagerNotificationItem
+          actionable={needsAttention(feedItem)}
+          informationReadControl={!needsAttention(feedItem) && feedItem.unread && attention.data ? <InformationReadButton token={auth.token} item={{kind:"manager",id:feedItem.item.id}}/> : null}
+          focusedTaskId={focusedTaskId}
+          key={`notification-${feedItem.item.id}`}
+          notification={{...feedItem.item,read:noticeState("manager",feedItem.item.id)?.read ?? feedItem.item.read}}
+          onDecision={recordDecision}
+          onOpen={(notification) => void openManagerTask(notification)}
+          onFollowUpCreated={result => navigate(`/tasks?taskId=${encodeURIComponent(result.task.id)}&followUpCreated=${encodeURIComponent(result.task.code)}`)}
+          principal={auth.principal}
+          token={auth.token}
+        />
+      );
+    }
+
+    const item = feedItem.item;
+    const reporterDecision = inbox && isReporterDecision(item, auth.principal);
+    const canExpand = !inbox;
+    const expanded =
+      canExpand && (expandedRequestId === item.id || focusedRequestId === item.id);
+    const showDetails = !canExpand || expanded;
+    const detailsId = `request-details-${item.id}`;
+
+    return (
+      <article
+        className={`request-card ${
+          inbox ? `inbox-item ${feedItem.unread ? "unread attention" : "read"}` : ""
+        }`}
+        id={`request-${item.id}`}
+        key={`request-${item.id}`}
+        tabIndex={-1}
+      >
+        <div className="request-meta">
+          <span>
+            {inbox && item.kind === "PROBLEM_REPORT" ? "Task" : kindLabels[item.kind]}
+          </span>
+          <span>{item.code}</span>
+        </div>
+        <h2>{item.title}</h2>
+        {inbox && reporterDecision ? <p className="inbox-purpose">{feedItem.unread ? "Informare" : "Istoric · citită"}</p> : null}
+        {item.fulfillmentCompletedAt && <p>Acțiunea pentru aprobare a fost finalizată și verificată.</p>}
+        {item.linkedApproval && auth.token && !reporterDecision && (
+          <LinkedApprovalInboxActions
+            key={`${auth.principal?.userId}:${auth.token}:${item.id}:${item.updatedAt}`}
+            approval={item.linkedApproval} token={auth.token}
+            onSaved={() => { window.dispatchEvent(new Event("barrels:notifications-changed")); }} />
+        )}
+        {canExpand ? (
+          <button
+            aria-controls={detailsId}
+            aria-expanded={expanded}
+            className="secondary compact"
+            onClick={() => {
+              if (expanded) {
+                setExpandedRequestId(null);
+                if (focusedRequestId === item.id) {
+                  const next = new URLSearchParams(searchParams);
+                  next.delete("requestId");
+                  setSearchParams(next, { replace: true });
+                }
+              } else {
+                setExpandedRequestId(item.id);
+              }
+            }}
+            type="button"
+          >
+            {expanded ? "Închide" : "Deschide"}
+          </button>
+        ) : null}
+        {showDetails ? (
+          <div id={canExpand ? detailsId : undefined}>
+            <p>{item.description}</p>
+            {item.kind === "APPROVAL_REQUEST" && item.requestedDecision ? (
+              <p>
+                <strong>Decizia solicitată:</strong> {item.requestedDecision}
+              </p>
+            ) : null}
+            {item.kind === "APPROVAL_REQUEST" && (item.linkedApproval?.decisionComment || item.decisionComment) ? (
+              <p><strong>Comentariu / Instrucțiuni:</strong> {item.linkedApproval?.decisionComment || item.decisionComment}
+                {(item.linkedApproval?.decidedAt || item.decisionCommentAt) ? ` · ${new Date((item.linkedApproval?.decidedAt || item.decisionCommentAt)!).toLocaleString("ro-RO")}` : ""}</p>
+            ) : null}
+            {item.kind === "SUGGESTION" && item.expectedBenefit ? (
+              <p>
+                <strong>Beneficiul așteptat:</strong> {item.expectedBenefit}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+        {item.assignmentProposal && item.assignmentProposal.status !== "PENDING" ? (
+          <p className="decision-note">
+            Recomandare: {item.assignmentProposal.proposedAssigneeName} · Decizie:{" "}
+            {item.assignmentProposal.status === "REJECTED"
+              ? "respinsă"
+              : `atribuit lui ${item.assignmentProposal.finalAssigneeName}`}
+          </p>
+        ) : null}
+        {item.administrativeClosureReason ? (
+          <div className="administrative-closure-note">
+            <strong>Închis administrativ</strong>
+            <p>Motiv: {item.administrativeClosureReason}</p>
+          </div>
+        ) : null}
+        <div className="request-footer">
+          <strong className={`request-status ${requestStatusTone(item.status)}`}>
+            {item.administrativeClosureReason
+              ? "Închis administrativ"
+              : statusLabels[item.status]}
+          </strong>
+          <time>
+            {new Date(reporterDecision ? item.updatedAt : item.createdAt).toLocaleString(
+              "ro-RO",
+            )}
+          </time>
+        </div>
+        <div hidden={canExpand && !expanded}>
+        {auth.token && !item.sourceTaskId ? (
+          <AttachmentPanel
+            allowRequestUpload={Boolean(
+              auth.principal && canUploadReportForRequest(auth.principal, item, inbox),
+            )}
+            requestPhotoLabel={requestPhotoLabels[item.kind]}
+            targetId={item.id}
+            targetType="request"
+            token={auth.token}
+          />
+        ) : null}
+        </div>
+        {inbox && auth.token && !reporterDecision && !item.sourceTaskId ? (
+          awaitsInitialReview(item) ? (
+            <ReviewTakeoverAction item={item} token={auth.token} />
+          ) : (
+            <AssignmentActions
+              item={item}
+              key={item.id}
+              loadDivisionOptions={loadDivisionOptions}
+              onUpdated={() => setRefreshKey((current) => current + 1)}
+              token={auth.token}
+            />
+          )
+        ) : null}
+        {reporterDecision ? (
+          <div className="inbox-item-actions">
+            {feedItem.unread && auth.token && attention.data ? <InformationReadButton token={auth.token} item={{kind:"decision",id:item.id}}/> : null}
+            <button
+              className="secondary compact"
+              onClick={() => void openReporterDecision(item)}
+              type="button"
+            >
+              Deschide cererea
+            </button>
+          </div>
+        ) : null}
+        {!inbox && auth.principal && item.kind === "APPROVAL_REQUEST" &&
+          item.reporterId === auth.principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(item.status) ?
+          <p>Nu poți aproba sau respinge propria cerere.</p> : null}
+        {!inbox && auth.token && auth.principal && !item.sourceTaskId && canDecideReview(auth.principal, item) ? (
+          <ReviewDecisionActions
+            item={item}
+            onUpdated={(updated) =>
+              setItems((current) =>
+                current.map((candidate) =>
+                  candidate.id === updated.id ? updated : candidate,
+                ),
+              )
+            }
+            token={auth.token}
+          />
+        ) : null}
+      </article>
+    );
+  }
 
   return (
-    <section>
+    <section className={inbox ? "requests-page inbox-page" : "requests-page"}>
       {!inbox ? <p className="eyebrow">ACTIVITATE</p> : null}
-      <h1>{inbox ? "Inbox management" : "Cererile mele"}</h1>
+      <h1>{inbox ? "Inbox" : "Cererile mele"}</h1>
+
       {searchParams.get("created") ? (
         <p className="success">Cererea {searchParams.get("created")} a fost înregistrată.</p>
       ) : null}
       {inbox ? (
+        <section className="inbox-activity" aria-label="Activitate și decizii">
+        <div className="inbox-section-summary">
+          <h2>Acțiuni de făcut</h2>
+          {attention.data ? <p className="muted">{attention.data.actionCount} de rezolvat</p> : null}
+        </div>
+        {attention.data?.actionCount === 0 ? <p className="muted inbox-no-actions">Nu ai acțiuni restante.</p> : null}
+        {attention.error ? <p role="alert">Acțiunile nu pot fi verificate momentan. Încearcă din nou mai târziu.</p> : null}
+        <details className="secondary-details inbox-filter-details">
+        <summary>Filtre activitate{inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? " · active" : ""}</summary>
         <div className="inbox-filters">
           <fieldset aria-label="Filtru stare" className="inbox-filter-group">
             <legend className="inbox-filter-label">Stare:</legend>
@@ -1148,12 +1359,12 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
             </div>
           </fieldset>
         </div>
+        </details>
+        {inboxReadFilter !== "ALL" || inboxCategoryFilter !== "ALL" ? <p className="inbox-active-filters" role="status">Filtre active: {inboxReadFilterOptions.find(option => option.value === inboxReadFilter)?.label} · {inboxCategoryFilterOptions.find(option => option.value === inboxCategoryFilter)?.label}</p> : null}
+        </section>
       ) : null}
       {pageLoading ? <p className="muted">Se încarcă…</p> : null}
       {error ? <p className="error">{error}</p> : null}
-      {!pageLoading && !error && inbox && allInboxFeedItems.length === 0 ? (
-        <p className="muted inbox-empty">Nu ai elemente noi.</p>
-      ) : null}
       {!pageLoading &&
       !error &&
       inbox &&
@@ -1165,172 +1376,19 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         <div className="empty">Nu există cereri vizibile.</div>
       ) : null}
       <div className={inbox ? "inbox-list" : "request-list"}>
-        {inboxFeedItems.map((feedItem) => {
-          if (feedItem.kind === "task") {
-            return <AssignedTaskInboxItem key={`task-${feedItem.item.id}`} task={feedItem.item} />;
-          }
-          if (feedItem.kind === "notification") {
-            if (!auth.token || !auth.principal) return null;
-            return (
-              <ManagerNotificationItem
-                focusedTaskId={focusedTaskId}
-                key={`notification-${feedItem.item.id}`}
-                notification={feedItem.item}
-                onDecision={recordDecision}
-                onOpen={(notification) => void openManagerTask(notification)}
-                onFollowUpCreated={result => navigate(`/tasks?taskId=${encodeURIComponent(result.task.id)}&followUpCreated=${encodeURIComponent(result.task.code)}`)}
-                principal={auth.principal}
-                token={auth.token}
-              />
-            );
-          }
-
-          const item = feedItem.item;
-          const reporterDecision = inbox && isReporterDecision(item, auth.principal);
-          const canExpand = !inbox && hasReviewDetails(item);
-          const expanded =
-            canExpand && (expandedRequestId === item.id || focusedRequestId === item.id);
-          const showDetails = !canExpand || expanded;
-          const detailsId = `request-details-${item.id}`;
-
-          return (
-            <article
-              className={`request-card ${
-                inbox ? `inbox-item ${feedItem.unread ? "unread attention" : "read"}` : ""
-              }`}
-              id={`request-${item.id}`}
-              key={`request-${item.id}`}
-              tabIndex={-1}
-            >
-              <div className="request-meta">
-                <span>
-                  {inbox && item.kind === "PROBLEM_REPORT" ? "Task" : kindLabels[item.kind]}
-                </span>
-                <span>{item.code}</span>
-              </div>
-              <h2>{item.title}</h2>
-              {item.fulfillmentCompletedAt && <p>Acțiunea pentru aprobare a fost finalizată și verificată.</p>}
-              {item.linkedApproval && auth.token && !reporterDecision && (
-                <LinkedApprovalInboxActions
-                  key={`${auth.principal?.userId}:${auth.token}:${item.id}:${item.updatedAt}`}
-                  approval={item.linkedApproval} token={auth.token}
-                  onSaved={() => { window.dispatchEvent(new Event("barrels:notifications-changed")); }} />
-              )}
-              {canExpand ? (
-                <button
-                  aria-controls={detailsId}
-                  aria-expanded={expanded}
-                  className="secondary compact"
-                  onClick={() => {
-                    if (expanded) {
-                      setExpandedRequestId(null);
-                      if (focusedRequestId === item.id) {
-                        const next = new URLSearchParams(searchParams);
-                        next.delete("requestId");
-                        setSearchParams(next, { replace: true });
-                      }
-                    } else {
-                      setExpandedRequestId(item.id);
-                    }
-                  }}
-                  type="button"
-                >
-                  {expanded ? "Închide" : "Deschide"}
-                </button>
-              ) : null}
-              {showDetails ? (
-                <div id={canExpand ? detailsId : undefined}>
-                  <p>{item.description}</p>
-                  {item.kind === "APPROVAL_REQUEST" && item.requestedDecision ? (
-                    <p>
-                      <strong>Decizia solicitată:</strong> {item.requestedDecision}
-                    </p>
-                  ) : null}
-                  {item.kind === "SUGGESTION" && item.expectedBenefit ? (
-                    <p>
-                      <strong>Beneficiul așteptat:</strong> {item.expectedBenefit}
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
-              {item.assignmentProposal && item.assignmentProposal.status !== "PENDING" ? (
-                <p className="decision-note">
-                  Recomandare: {item.assignmentProposal.proposedAssigneeName} · Decizie:{" "}
-                  {item.assignmentProposal.status === "REJECTED"
-                    ? "respinsă"
-                    : `atribuit lui ${item.assignmentProposal.finalAssigneeName}`}
-                </p>
-              ) : null}
-              {item.administrativeClosureReason ? (
-                <div className="administrative-closure-note">
-                  <strong>Închis administrativ</strong>
-                  <p>Motiv: {item.administrativeClosureReason}</p>
-                </div>
-              ) : null}
-              <div className="request-footer">
-                <strong className={`request-status ${requestStatusTone(item.status)}`}>
-                  {item.administrativeClosureReason
-                    ? "Închis administrativ"
-                    : statusLabels[item.status]}
-                </strong>
-                <time>
-                  {new Date(reporterDecision ? item.updatedAt : item.createdAt).toLocaleString(
-                    "ro-RO",
-                  )}
-                </time>
-              </div>
-              {auth.token && !item.sourceTaskId ? (
-                <AttachmentPanel
-                  allowRequestUpload={Boolean(
-                    auth.principal && canUploadReportForRequest(auth.principal, item, inbox),
-                  )}
-                  requestPhotoLabel={requestPhotoLabels[item.kind]}
-                  targetId={item.id}
-                  targetType="request"
-                  token={auth.token}
-                />
-              ) : null}
-              {inbox && auth.token && !reporterDecision && !item.sourceTaskId ? (
-                awaitsInitialReview(item) ? (
-                  <ReviewTakeoverAction item={item} token={auth.token} />
-                ) : (
-                  <AssignmentActions
-                    item={item}
-                    key={item.id}
-                    loadDivisionOptions={loadDivisionOptions}
-                    onUpdated={() => setRefreshKey((current) => current + 1)}
-                    token={auth.token}
-                  />
-                )
-              ) : null}
-              {reporterDecision ? (
-                <div className="inbox-item-actions">
-                  <button
-                    className="secondary compact"
-                    onClick={() => void openReporterDecision(item)}
-                    type="button"
-                  >
-                    Deschide cererea
-                  </button>
-                </div>
-              ) : null}
-              {!inbox && auth.token && auth.principal && !item.sourceTaskId && canDecideReview(auth.principal, item) ? (
-                <ReviewDecisionActions
-                  item={item}
-                  onUpdated={(updated) =>
-                    setItems((current) =>
-                      current.map((candidate) =>
-                        candidate.id === updated.id ? updated : candidate,
-                      ),
-                    )
-                  }
-                  token={auth.token}
-                />
-              ) : null}
-            </article>
-          );
-        })}
+        {inbox ? [
+          auth.token ? <JustificationInbox key={`justification-actions:${auth.token}`} token={auth.token} group="actions" overview={attention.data} onCount={setJustificationCount}/> : null,
+          ...actionableFeedItems.map(renderFeedItem),
+          <h2 className="inbox-information-heading" key="information-heading">Informări</h2>,
+          auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
+          !pageLoading && !error && allInboxFeedItems.length === 0 && justificationCount === 0 && assignmentNotificationCount === 0
+            ? <p className="muted inbox-empty" key="empty-information">Nu ai informări.</p> : null,
+          auth.token ? <JustificationInbox key={`justification-information:${auth.token}`} token={auth.token} group="information" overview={attention.data}/> : null,
+          ...informationalFeedItems.map(renderFeedItem),
+          auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token} overview={attention.data} onCount={setAssignmentNotificationCount}/> : null,
+        ] : inboxFeedItems.map(renderFeedItem)}
       </div>
+
     </section>
   );
 }

@@ -139,7 +139,7 @@ describe.skipIf(!harness.target.allowed)("Attachments v9 PostgreSQL backend", ()
     const ledger = await database.query<{ version: number }>(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    expect(ledger.rows.map((row) => row.version)).toEqual(Array.from({ length: 18 }, (_, index) => index + 1));
+    expect(ledger.rows.map((row) => row.version)).toEqual(Array.from({ length: 19 }, (_, index) => index + 1));
 
     reporterId = randomUUID();
     assigneeId = randomUUID();
@@ -565,6 +565,10 @@ describe.skipIf(!harness.target.allowed)("Attachments v9 PostgreSQL backend", ()
   }, 60_000);
 
   it("serializes blockage initiation before a concurrent reassignment", async () => {
+    const managerId=randomUUID();
+    await database.query(`INSERT INTO users(id,display_name,employee_code,secret_hash,roles,location_ids,created_at,updated_at)
+      VALUES($1,'Synthetic manager',$2,'test-only-hash','["EXECUTIVE_MANAGER"]'::jsonb,$3::jsonb,now(),now())`,
+    [managerId,`v9.manager.${managerId}`,JSON.stringify([locationId])]);
     const blockedTask = await insertBlockedTask("REASSIGN");
     const idempotencyKey = `race-reassign-${randomUUID()}`;
     const held = holdRepositoryTaskLock(blockedTask.id);
@@ -580,12 +584,12 @@ describe.skipIf(!harness.target.allowed)("Attachments v9 PostgreSQL backend", ()
     );
     await held.acquired;
     const tasks = new WorkRequestsRepository(database);
-    const reassigned = tasks.reassignTask({
+    const reassigned = tasks.reassignTask({ operationId: randomUUID(),
       // Persistence fixture: authorization is exercised by the service integration suites.
       authorizeTaskWrite: () => undefined,
       // This storage-lock regression isolates eligibility from attachment ordering.
       validateEligibility: async () => undefined,
-      actorId: assignee.userId,
+      actorId: managerId,
       assigneeId: otherUserId,
       assigneeName: "Other",
       dueAt: blockedTask.dueAt ?? "2026-08-24T13:00:00.000Z",

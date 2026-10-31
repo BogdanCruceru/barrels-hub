@@ -29,6 +29,9 @@ export const lifecyclePushEventTypes = [
 export type LifecyclePushEventType = (typeof lifecyclePushEventTypes)[number];
 
 export const derivedPushEventTypes = [
+  "push.task.justification_requested",
+  "push.task.assignment_cycle",
+  "push.task.unacknowledged_reminder",
   "push.task.assigned",
   "push.task.reassigned",
   "push.task.blocked_clarification",
@@ -85,6 +88,8 @@ export interface PushRecipient {
 }
 
 export type PushExpectedState =
+  | { kind: "JUSTIFICATION_PENDING"; assigneeId: string; assignmentCycleId: string; justificationRequestId: string }
+  | { kind: "ASSIGNMENT_CYCLE"; assigneeId: string; assignmentCycleId: string; reminder: boolean }
   | { assigneeId: string; kind: "ASSIGNMENT"; taskUpdatedAt: string }
   | {
       assigneeId: string;
@@ -189,6 +194,7 @@ export interface PushSender {
     subscription: StoredPushSubscription,
     payload: PushPayload,
     ttlSeconds: number,
+    timeoutMs?: number,
   ): Promise<PushProviderResult>;
 }
 

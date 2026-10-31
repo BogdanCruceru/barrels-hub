@@ -7,6 +7,7 @@ import {
 } from "./attachment-processing.worker";
 import type { AttachmentRuntime } from "./attachment-runtime.provider";
 import { WORKER_DRAIN_TIMEOUT_MS } from "./attachment-worker.utils";
+import { ReleaseState } from "../release/release-state";
 
 function enabledRuntime(overrides: Record<string, unknown> = {}): {
   processNext: ReturnType<typeof vi.fn>;
@@ -38,6 +39,15 @@ afterEach(() => {
 });
 
 describe("AttachmentProcessingWorker", () => {
+  it('stops before claiming after recovery finishes during coordinated drain',async()=>{
+    vi.useFakeTimers();let finish!:()=>void;
+    const h=enabledRuntime({recoverStaleProcessing:vi.fn(async()=>{await new Promise<void>(resolve=>{finish=resolve;});return {failed:0,released:0};})});
+    const state=new ReleaseState(),worker=new AttachmentProcessingWorker(h.runtime);worker.attachRelease(state);
+    await worker.onApplicationBootstrap();await vi.advanceTimersByTimeAsync(PROCESSING_FIRST_CYCLE_MS);
+    state.beginDrain();finish();await vi.advanceTimersByTimeAsync(0);
+    expect(h.processNext).not.toHaveBeenCalled();expect(await state.drain(0)).toMatchObject({status:'COMPLETE'});
+    expect(vi.getTimerCount()).toBe(0);await worker.onApplicationShutdown();
+  });
   it("is completely inert when attachments are disabled", async () => {
     vi.useFakeTimers();
     const worker = new AttachmentProcessingWorker({ enabled: false });
@@ -126,7 +136,7 @@ describe("AttachmentProcessingWorker", () => {
     const blockedWorker = new AttachmentProcessingWorker(blocked.runtime);
     await blockedWorker.onApplicationBootstrap();
     await vi.advanceTimersByTimeAsync(PROCESSING_FIRST_CYCLE_MS);
-    const shutdown = blockedWorker.onApplicationShutdown();
+    const shutdown = expect(blockedWorker.onApplicationShutdown()).rejects.toThrow("INCOMPLETE");
     await vi.advanceTimersByTimeAsync(WORKER_DRAIN_TIMEOUT_MS);
     await shutdown;
     expect(vi.getTimerCount()).toBe(0);

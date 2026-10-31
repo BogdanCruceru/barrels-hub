@@ -1,40 +1,17 @@
 import type {
   ManagerNotificationSummaryDto,
   TaskSummaryDto,
-  WorkRequestDto,
+  AttentionOverviewDto,
 } from "@barrels/contracts";
 import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { ApiError, getManagerNotificationSummary, getTaskSummary, listInbox } from "./api";
+import { ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview } from "./api";
 import { useAuth } from "./auth";
 import { brand } from "./brand";
 
 type CounterKey = "tasks" | "notifications" | "inbox";
 type CounterSlot = { inFlight: boolean; pending: boolean };
 
-function requiresInboxAttention(request: WorkRequestDto): boolean {
-  if (request.sourceTaskId && ["SUBMITTED", "IN_REVIEW"].includes(request.status)) return true;
-  if (
-    !request.decisionReadAt &&
-    ((request.kind === "APPROVAL_REQUEST" &&
-      (request.status === "APPROVED" || request.status === "REJECTED")) ||
-      (request.kind === "SUGGESTION" &&
-        (request.status === "ACCEPTED" || request.status === "REJECTED")))
-  ) {
-    return true;
-  }
-  if (request.kind === "PROBLEM_REPORT") {
-    return (
-      request.status === "AWAITING_TRIAGE" ||
-      (request.status === "AWAITING_ASSIGNMENT_APPROVAL" &&
-        request.assignmentProposal?.status === "PENDING")
-    );
-  }
-  return (
-    request.status === "SUBMITTED" &&
-    (request.kind === "APPROVAL_REQUEST" || request.kind === "SUGGESTION")
-  );
-}
 
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
@@ -61,11 +38,11 @@ export function AppShell(): React.JSX.Element {
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
-  const [requestAttentionCount, setRequestAttentionCount] = useState(0);
+  const [attentionOverview, setAttentionOverview] = useState<AttentionOverviewDto>();
   const [counterErrors, setCounterErrors] = useState<string[]>([]);
   const currentCounters = loadedContext === counterContext && Boolean(auth.token);
   const inboxSignalCount = currentCounters
-    ? (taskSummary?.assigned ?? 0) + (notificationSummary?.unread ?? 0) + requestAttentionCount
+    ? attentionOverview?.actionCount ?? 0
     : 0;
 
   useEffect(() => {
@@ -74,7 +51,7 @@ export function AppShell(): React.JSX.Element {
     setLoadedContext(counterContext);
     setTaskSummary(null);
     setNotificationSummary(null);
-    setRequestAttentionCount(0);
+    setAttentionOverview(undefined);
     setCounterErrors([]);
     if (!token) return;
 
@@ -121,9 +98,8 @@ export function AppShell(): React.JSX.Element {
     };
     const tasks = singleFlight("tasks", () => getTaskSummary(token), setTaskSummary, () => setTaskSummary(null));
     const notifications = singleFlight("notifications", () => getManagerNotificationSummary(token), setNotificationSummary, () => setNotificationSummary(null));
-    const inbox = singleFlight("inbox", () => listInbox(token),
-      (requests) => setRequestAttentionCount(requests.filter(requiresInboxAttention).length),
-      () => setRequestAttentionCount(0));
+    const inbox = singleFlight("inbox", () => getAttentionOverview(token),
+      setAttentionOverview, () => setAttentionOverview(undefined));
     const operations = { tasks, notifications, inbox };
     const load = (key?: CounterKey, poll = false): void => {
       if (key) operations[key](poll);
@@ -289,14 +265,6 @@ export function AppShell(): React.JSX.Element {
           {logoutError}
         </p>
       ) : null}
-      <main className="content">
-        {currentCounters && counterErrors.length > 0 ? (
-          <p className="muted" role="status">
-            Contoarele nu au putut fi actualizate. Se reîncearcă automat.
-          </p>
-        ) : null}
-        <Outlet />
-      </main>
       <nav className="bottom-nav" aria-label="Navigație principală">
         <NavLink to="/">Acasă</NavLink>
         <NavLink to="/new">Creează</NavLink>
@@ -318,9 +286,19 @@ export function AppShell(): React.JSX.Element {
         </NavLink>
         <NavLink to="/inbox">
           Inbox
-          {inboxSignalCount ? <span className="notification-badge">{inboxSignalCount}</span> : null}
+          {inboxSignalCount ? <span className="notification-badge" title="Acțiuni distincte restante" aria-label={`${inboxSignalCount} acțiuni distincte restante`}>{inboxSignalCount}</span> : null}
         </NavLink>
+        {auth.principal?.roles.some(role => ["EXECUTIVE_MANAGER", "LOCATION_MANAGER", "DIVISION_MANAGER"].includes(role)) ? <NavLink to="/workload">Workload</NavLink> : null}
       </nav>
+      <main className="content">
+        {currentCounters && counterErrors.length > 0 ? (
+          <p className="muted" role="status">
+            Contoarele nu au putut fi actualizate. Se reîncearcă automat.
+          </p>
+        ) : null}
+        <Outlet />
+      </main>
+
     </div>
   );
 }

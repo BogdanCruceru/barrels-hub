@@ -7,6 +7,7 @@ import {
 } from "@nestjs/common";
 import { ATTACHMENT_RUNTIME, type AttachmentRuntime } from "./attachment-runtime.provider";
 import { drainBounded, jitteredDelay } from "./attachment-worker.utils";
+import type { ReleaseState } from "../release/release-state";
 
 export const CLEANUP_FIRST_CYCLE_MS = 1_000;
 export const CLEANUP_AFTER_SUCCESS_MS = 1_000;
@@ -17,6 +18,11 @@ export const CLEANUP_ERROR_BACKOFF_MS = [60_000, 300_000, 900_000, 1_800_000, 3_
 export class AttachmentStagingCleanupWorker
   implements OnApplicationBootstrap, OnApplicationShutdown
 {
+  private release?: ReleaseState;
+  attachRelease(release:ReleaseState):void {
+    this.release=release;
+    release.onStop(()=>{this.stopping=true;if(this.timer)clearTimeout(this.timer);this.timer=undefined;});
+  }
   private readonly logger = new Logger(AttachmentStagingCleanupWorker.name);
   private activeCycle?: Promise<void>;
   private consecutiveErrors = 0;
@@ -44,11 +50,12 @@ export class AttachmentStagingCleanupWorker
     this.timer = setTimeout(() => {
       this.timer = undefined;
       if (this.stopping) return;
-      const cycle = this.runCycle();
+      const cycle = this.release ? this.release.work(()=>this.runCycle()) : this.runCycle();
       this.activeCycle = cycle;
-      void cycle.finally(() => {
+      const finished=() => {
         if (this.activeCycle === cycle) this.activeCycle = undefined;
-      });
+      };
+      void cycle.then(finished,()=>{this.release?.markUnresolved("attachment_cleanup_rejected");finished();});
     }, delayMs);
   }
 
@@ -63,6 +70,7 @@ export class AttachmentStagingCleanupWorker
           ? CLEANUP_AFTER_SUCCESS_MS
           : jitteredDelay(CLEANUP_IDLE_MS, this.random);
     } catch (error) {
+      if(this.stopping)this.release?.markUnresolved("attachment_cleanup_failed_during_drain");
       const backoff =
         CLEANUP_ERROR_BACKOFF_MS[
           Math.min(this.consecutiveErrors, CLEANUP_ERROR_BACKOFF_MS.length - 1)

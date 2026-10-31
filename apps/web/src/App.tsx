@@ -9,6 +9,7 @@ import { HomePage } from "./HomePage";
 import { LoginPage } from "./LoginPage";
 import { RequestsPage } from "./RequestsPage";
 import { TasksPage } from "./TasksPage";
+import { ManagerialWorkloadPage } from "./TaskAttention";
 import { brand } from "./brand";
 import { LoginBrand } from "./BrandIdentity";
 
@@ -22,8 +23,7 @@ function SessionUnavailable(): React.JSX.Element {
         <div className="login-content">
           <h1>Sesiunea nu poate fi verificată momentan</h1>
           <p className="muted">
-            Conexiunea cu serviciul {brand.serviceName} nu este disponibilă momentan. Autentificarea nu a
-            fost ștearsă. Încearcă din nou când conexiunea revine.
+            Conexiunea cu serviciul {brand.serviceName} nu este disponibilă momentan. Autentificarea nu a fost ștearsă. Încearcă din nou când conexiunea revine.
           </p>
           {offline ? <p className="error">Dispozitivul pare să fie offline.</p> : null}
           {auth.reason === "forbidden" ? (
@@ -78,6 +78,7 @@ export function App(): React.JSX.Element {
         <Route element={<RequestsPage />} path="requests" />
         <Route element={<RequestsPage inbox />} path="inbox" />
         <Route element={<TasksPage />} path="tasks" />
+        <Route element={<ManagerialWorkloadPage />} path="workload" />
         <Route
           element={
             <ExecutiveOnly>

@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   getManagerNotificationSummary: vi.fn(),
   getTaskSummary: vi.fn(),
   listInbox: vi.fn(),
+  getAttentionOverview: vi.fn(),
   logout: vi.fn(),
 }));
 
@@ -33,6 +34,7 @@ vi.mock("./api", async (importOriginal) => ({
   getManagerNotificationSummary: mocks.getManagerNotificationSummary,
   getTaskSummary: mocks.getTaskSummary,
   listInbox: mocks.listInbox,
+  getAttentionOverview: mocks.getAttentionOverview,
 }));
 
 vi.mock("./auth", () => ({
@@ -51,10 +53,12 @@ vi.mock("./auth", () => ({
 describe("AppShell renewable logout failure UX", () => {
   it("preserves cached notification badges after transient revalidation failure", async () => {
     mocks.getManagerNotificationSummary.mockResolvedValue({ unread: 3 });
+    mocks.getAttentionOverview.mockResolvedValue({actionCount:3});
     mounted = await mountReact(createElement(MemoryRouter,null,createElement(AppShell)));
     await flushReact();
     expect(mounted.container.querySelector(".notification-badge")?.textContent).toBe("3");
     mocks.getManagerNotificationSummary.mockRejectedValue(new Error("Access unavailable"));
+    mocks.getAttentionOverview.mockRejectedValue(new Error("Access unavailable"));
     await dispatchEventInAct(window,new Event("focus")); await flushReact();
     expect(mounted.container.querySelector(".notification-badge")?.textContent).toBe("3");
     expect(mounted.container.querySelector('[role="status"]')?.textContent).toContain("Se reîncearcă automat");
@@ -69,6 +73,7 @@ describe("AppShell renewable logout failure UX", () => {
     mocks.getTaskSummary.mockReset().mockResolvedValue(null);
     mocks.getManagerNotificationSummary.mockReset().mockResolvedValue(null);
     mocks.listInbox.mockReset().mockResolvedValue([]);
+    mocks.getAttentionOverview.mockReset().mockResolvedValue({tasks:[],entries:[],actionCount:0,unreadInformationCount:0});
   });
 
   afterEach(async () => {
@@ -94,15 +99,17 @@ describe("AppShell renewable logout failure UX", () => {
     );
   });
 
-  it("counts precisely the authorized linked Inbox rows and clears them on the next revoked-scope read",async()=>{
+  it("uses the deduplicated authoritative action count and clears them on the next revoked-scope read",async()=>{
+    mocks.getAttentionOverview.mockResolvedValue({actionCount:1});
     mocks.listInbox.mockResolvedValue([
       {kind:"APPROVAL_REQUEST",sourceTaskId:"parent",status:"SUBMITTED"},
       {kind:"APPROVAL_REQUEST",sourceTaskId:"parent",status:"IN_REVIEW"},
       {kind:"APPROVAL_REQUEST",sourceTaskId:"parent",status:"APPROVED",decisionReadAt:"seen"},
     ]);
     mounted=await mountReact(createElement(MemoryRouter,null,createElement(AppShell)));await flushReact();
-    expect(mounted.container.querySelector(".notification-badge")?.textContent).toBe("2");
+    expect(mounted.container.querySelector(".notification-badge")?.textContent).toBe("1");
     mocks.listInbox.mockResolvedValue([]);
+    mocks.getAttentionOverview.mockResolvedValue({actionCount:0});
     await dispatchEventInAct(window,new Event("barrels:notifications-changed"));await flushReact();
     expect(mounted.container.querySelector(".notification-badge")).toBeNull();
   });

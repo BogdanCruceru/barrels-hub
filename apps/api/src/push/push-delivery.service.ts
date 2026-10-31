@@ -1,4 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { canReceiveApprovalReviewAlert } from "./approval-push-policy";
+import type { ReleaseState } from "../release/release-state";
+import { drainBounded } from "../attachments/attachment-worker.utils";
 import {
   type PushPayload,
   type RequestPushNotificationType,
@@ -365,6 +368,14 @@ export function derivePushPayload(
 function validExpected(value: unknown): value is PushExpectedState {
   if (!isRecord(value) || typeof value.kind !== "string") return false;
   switch (value.kind) {
+    case "JUSTIFICATION_PENDING":
+      return Object.keys(value).sort().join(",") === "assigneeId,assignmentCycleId,justificationRequestId,kind" &&
+        uuidPattern.test(requiredString(value.assigneeId) ?? "") &&
+        uuidPattern.test(requiredString(value.assignmentCycleId) ?? "") &&
+        uuidPattern.test(requiredString(value.justificationRequestId) ?? "");
+    case "ASSIGNMENT_CYCLE":
+      return uuidPattern.test(requiredString(value.assigneeId) ?? "") &&
+        uuidPattern.test(requiredString(value.assignmentCycleId) ?? "") && typeof value.reminder === "boolean";
     case "ASSIGNMENT":
       return Boolean(requiredString(value.assigneeId) && canonicalIso(value.taskUpdatedAt));
     case "BLOCKED_CLARIFICATION":
@@ -477,6 +488,9 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
   ) {
     return null;
   }
+  if ((value.type === "TASK_JUSTIFICATION_REQUESTED") !== (value.expected.kind === "JUSTIFICATION_PENDING")) return null;
+  if (value.expected.kind === "JUSTIFICATION_PENDING" &&
+    (value.expected.assigneeId !== value.recipientUserId || value.expected.justificationRequestId !== value.sourceEventId)) return null;
   const taskId = value.taskId as string;
   if (value.url !== taskNotificationUrl(value.type as TaskPushNotificationType, taskId))
     return null;
@@ -580,6 +594,10 @@ export function revalidationFailure(
     ) {
       return "REQUEST_REVIEW_STATE_CHANGED";
     }
+    if (expected.kind === "REQUEST_REVIEW" && request.kind === "APPROVAL_REQUEST" &&
+      !canReceiveApprovalReviewAlert(request.reporterId, parsed.recipientUserId)) {
+      return "REQUEST_REVIEW_STATE_CHANGED";
+    }
     const authorized = !request.sourceTaskId
       ? context.independentAuthorityAllowed === true && principal.locationIds.includes(request.locationId) &&
         (expected.kind === "REQUEST_DECISION" ? request.reporterId === parsed.recipientUserId :
@@ -593,8 +611,18 @@ export function revalidationFailure(
   if (!context.task) return "TASK_NOT_FOUND";
   const { task, updatedAt } = context.task;
   switch (parsed.type) {
+    case "TASK_JUSTIFICATION_REQUESTED":
+      // Request state and current cycle are locked/rechecked by withAssignmentDelivery.
+      return expected.kind === "JUSTIFICATION_PENDING" && task.assigneeId === parsed.recipientUserId
+        ? null : "JUSTIFICATION_CHANGED";
+    case "TASK_UNACKNOWLEDGED_REMINDER":
+      return expected.kind === "ASSIGNMENT_CYCLE" && expected.reminder &&
+        task.status === "ASSIGNED" && !task.acknowledgedAt && task.assigneeId === parsed.recipientUserId
+        ? null : "ASSIGNMENT_CHANGED";
     case "TASK_ASSIGNED":
     case "TASK_REASSIGNED":
+      if (expected.kind === "ASSIGNMENT_CYCLE") return !expected.reminder &&
+        task.assigneeId === parsed.recipientUserId ? null : "ASSIGNMENT_CHANGED";
       return expected.kind === "ASSIGNMENT" &&
         task.assigneeId === parsed.recipientUserId &&
         task.assigneeId === expected.assigneeId &&
@@ -747,6 +775,14 @@ function retryAfterSeconds(error: PushProviderError, now = Date.now()): number |
 
 @Injectable()
 export class PushDeliveryService implements OnApplicationBootstrap, OnApplicationShutdown {
+  private release?: ReleaseState;
+  private activeCycle?: Promise<void>;
+  private stopping=false;
+  private deliveryUnknown=false;
+  attachRelease(release:ReleaseState):void {
+    this.release=release;
+    release.onStop(()=>{this.stopping=true;if(this.interval)clearInterval(this.interval);});
+  }
   private readonly logger = new Logger(PushDeliveryService.name);
   private readonly workerId = randomUUID();
   private interval?: ReturnType<typeof setInterval>;
@@ -762,38 +798,57 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
   ) {}
 
   async onApplicationBootstrap(): Promise<void> {
-    if (!this.config.enabled) return;
+    if (!this.config.enabled && !this.config.assignmentNotificationsEnabled) return;
     if (!this.repository.available) {
       this.logger.warn("Web Push delivery necesită un DATA_STORE PostgreSQL/PGlite persistent.");
       return;
     }
-    this.sender.assertConfigured();
+    if (this.config.enabled) this.sender.assertConfigured();
     await this.runOnce();
+    if(this.stopping)return;
     this.interval = setInterval(
       () => void this.runSafely(),
       this.config.scanIntervalSeconds * 1_000,
     );
   }
 
-  onApplicationShutdown(): void {
+  async onApplicationShutdown(): Promise<void> {
+    this.stopping=true;
     if (this.interval) clearInterval(this.interval);
+    await drainBounded(this.activeCycle);
   }
 
-  async runOnce(): Promise<void> {
-    if (!this.config.enabled || !this.repository.available || this.running) return;
+  runOnce(): Promise<void> {
+    if ((!this.config.enabled && !this.config.assignmentNotificationsEnabled) || !this.repository.available || this.running || this.stopping) return Promise.resolve();
+    const cycle=this.release?this.release.work(()=>this.runCycle()):this.runCycle();
+    this.activeCycle=cycle;
+    void cycle.then(()=>{if(this.activeCycle===cycle)this.activeCycle=undefined;},()=>{if(this.activeCycle===cycle)this.activeCycle=undefined;});
+    return cycle;
+  }
+  private async runCycle():Promise<void> {
     this.running = true;
     try {
+      if (this.config.assignmentNotificationsEnabled) await this.repository.scanAssignmentReminders();
+      if (!this.config.enabled || this.stopping) return;
       const cutover = await this.repository.ensureCutoverMarker();
+      if(this.stopping)return;
       await this.repository.scanDeadlineSources(cutover);
+      if(this.stopping)return;
       await this.repository.scanBlockageReviewSources();
+      if(this.stopping)return;
       await this.produceLifecycleEvents(cutover);
+      if(this.stopping)return;
       await this.materializeDeliveries();
+      if(this.stopping)return;
       const claims = await this.repository.claimDeliveries(
         this.workerId,
         this.config.batchSize,
         this.config.leaseSeconds,
       );
-      for (const claim of claims) await this.processClaim(claim);
+      for (const claim of claims) {
+        if(this.deliveryUnknown)break;
+        await this.processClaim(claim);
+      }
     } finally {
       this.running = false;
     }
@@ -803,6 +858,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     try {
       await this.runOnce();
     } catch (error) {
+      if(this.stopping)this.release?.markUnresolved("push_cycle_failed_during_drain");
       const code = error instanceof Error ? error.name : "UNKNOWN_ERROR";
       this.logger.error(`Ciclul Web Push delivery a eșuat (${code}).`);
     }
@@ -814,6 +870,11 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       this.config.batchSize,
     );
     for (const source of sources) {
+      // Cycle notifications replace these two legacy Push sources; no double alert.
+      if (this.config.assignmentNotificationsEnabled && ["task.assigned", "task.reassigned"].includes(source.type)) {
+        await this.repository.markLifecycleEventProcessed(source.id, cutover);
+        continue;
+      }
       if (source.type === "request.created" || source.type === "request.review_decided" || source.type === "request.fulfillment_completed") {
         const request = await this.repository.findRequest(source.aggregateId);
         const expected = expectedState(source);
@@ -861,48 +922,59 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     }
   }
 
-  private async processClaim(claim: ClaimedPushDelivery): Promise<void> {
+  private async processClaim(claim: ClaimedPushDelivery, cycleLocked = false, repository = this.repository): Promise<void> {
+    if (!parseDerivedPushPayload(claim.event)) {
+      await repository.cancelDelivery(claim.deliveryId, this.workerId, "INVALID_PUSH_EVENT");
+      await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      return;
+    }
+    if (["ASSIGNMENT_CYCLE", "JUSTIFICATION_PENDING"].includes(claim.event.expected.kind) && !cycleLocked) {
+      const allowed = await repository.withAssignmentDelivery(claim, locked => this.processClaim(claim, true, locked));
+      if (!allowed) {
+        await repository.cancelDelivery(claim.deliveryId, this.workerId, "ASSIGNMENT_CHANGED");
+        await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      }
+      return;
+    }
     if (claim.attemptCount > this.config.maxAttempts) {
-      await this.repository.markPermanentFailure(
+      await repository.markPermanentFailure(
         claim.deliveryId,
         claim.subscriptionId,
         this.workerId,
         null,
         "MAX_ATTEMPTS",
       );
-      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       return;
     }
 
-    if (!parseDerivedPushPayload(claim.event)) {
-      await this.repository.cancelDelivery(claim.deliveryId, this.workerId, "INVALID_PUSH_EVENT");
-      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
-      return;
-    }
-
-    const context = await this.repository.loadDeliveryContext(claim, this.workerId);
+    const context = await repository.loadDeliveryContext(claim, this.workerId);
     if (!context) return;
     // Approval events keep their independent authority. Task events must still be
     // readable now, not merely when queued (scope/role/location/Division may change).
     const taskReadDenied = "taskId" in context.event &&
-      !(await this.repository.canReadTask(context.event.recipientUserId, context.event.taskId));
+      !(await repository.canReadTask(context.event.recipientUserId, context.event.taskId));
     const cancellation = taskReadDenied ? "TASK_READ_FORBIDDEN" : revalidationFailure(context, this.authorization);
     if (cancellation || !context.subscription) {
-      await this.repository.cancelDelivery(
+      await repository.cancelDelivery(
         claim.deliveryId,
         this.workerId,
         cancellation ?? "SUBSCRIPTION_NOT_FOUND",
       );
-      await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+      await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       return;
     }
 
     const payload = publicPushPayload(context.event, claim.outboxEventId);
 
+    if (cycleLocked && !(await this.repository.markAssignmentDispatchStarted(claim, this.workerId))) return;
+
     try {
-      const result = await this.sender.send(context.subscription, payload, this.config.ttlSeconds);
+      const result = cycleLocked
+        ? await this.sender.send(context.subscription, payload, this.config.ttlSeconds, 10_000)
+        : await this.sender.send(context.subscription, payload, this.config.ttlSeconds);
       if (result.statusCode >= 200 && result.statusCode < 300) {
-        await this.repository.markDeliverySent(
+        await repository.markDeliverySent(
           claim.deliveryId,
           claim.subscriptionId,
           this.workerId,
@@ -913,21 +985,29 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
           message: "",
           name: "PushProviderError",
           statusCode: result.statusCode,
-        });
+        }, repository);
       }
     } catch (error) {
-      await this.handleProviderFailure(claim, error as PushProviderError);
+      // An unacknowledged send or receipt write can mean external delivery
+      // happened. Preserve its lease; never turn this uncertainty into a retry.
+      if((cycleLocked || this.release) && typeof (error as PushProviderError).statusCode!=="number") {
+        this.deliveryUnknown=true;
+        this.release?.markUnresolved("push_delivery_outcome_unknown");
+        return;
+      }
+      await this.handleProviderFailure(claim, error as PushProviderError, repository);
     }
-    await this.repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
+    await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
   }
 
   private async handleProviderFailure(
     claim: ClaimedPushDelivery,
     error: PushProviderError,
+    repository = this.repository,
   ): Promise<void> {
     const statusCode = typeof error.statusCode === "number" ? error.statusCode : null;
     if (statusCode === 404 || statusCode === 410) {
-      await this.repository.markProviderGone(
+      await repository.markProviderGone(
         claim.deliveryId,
         claim.subscriptionId,
         this.workerId,
@@ -939,7 +1019,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     const retryable =
       statusCode === null || statusCode === 408 || statusCode === 429 || statusCode >= 500;
     if (!retryable) {
-      await this.repository.markPermanentFailure(
+      await repository.markPermanentFailure(
         claim.deliveryId,
         claim.subscriptionId,
         this.workerId,
@@ -949,7 +1029,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       return;
     }
     if (claim.attemptCount >= this.config.maxAttempts) {
-      await this.repository.markPermanentFailure(
+      await repository.markPermanentFailure(
         claim.deliveryId,
         claim.subscriptionId,
         this.workerId,
@@ -966,7 +1046,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       this.random,
       statusCode === 429 ? retryAfterSeconds(error) : undefined,
     );
-    await this.repository.retryDelivery(
+    await repository.retryDelivery(
       claim.deliveryId,
       claim.subscriptionId,
       this.workerId,

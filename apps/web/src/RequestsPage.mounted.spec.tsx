@@ -39,9 +39,12 @@ const apiMocks = vi.hoisted(() => ({
   listAssignmentEligibleAssignees: vi.fn(),
   listInbox: vi.fn(),
   listManagerNotifications: vi.fn(),
+  listJustificationNotifications: vi.fn(),
+  listTaskAssignmentNotifications: vi.fn(),
   listRequestAttachments: vi.fn(),
   listRequests: vi.fn(),
   listTasks: vi.fn(),
+  getAttentionOverview: vi.fn(),
   markManagerNotificationRead: vi.fn(),
   markRequestDecisionRead: vi.fn(),
   takeRequestForReview: vi.fn(),
@@ -59,9 +62,12 @@ vi.mock("./api", async (importOriginal) => ({
   listRequestAssignmentEligibleAssignees: apiMocks.listAssignmentEligibleAssignees,
   listInbox: apiMocks.listInbox,
   listManagerNotifications: apiMocks.listManagerNotifications,
+  listJustificationNotifications: apiMocks.listJustificationNotifications,
+  listTaskAssignmentNotifications: apiMocks.listTaskAssignmentNotifications,
   listRequestAttachments: apiMocks.listRequestAttachments,
   listRequests: apiMocks.listRequests,
   listTasks: apiMocks.listTasks,
+  getAttentionOverview: apiMocks.getAttentionOverview,
   markManagerNotificationRead: apiMocks.markManagerNotificationRead,
   markRequestDecisionRead: apiMocks.markRequestDecisionRead,
   takeRequestForReview: apiMocks.takeRequestForReview,
@@ -223,11 +229,12 @@ function labelSelect(container: ParentNode, labelText: string): HTMLSelectElemen
 }
 
 async function changeValue(
-  element: HTMLInputElement | HTMLSelectElement,
+  element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   value: string,
 ): Promise<void> {
   const prototype =
-    element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+    element instanceof HTMLInputElement ? HTMLInputElement.prototype :
+      element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   if (!setter) throw new Error("The form control value setter is missing.");
   setter.call(element, value);
@@ -280,6 +287,12 @@ describe("RequestsPage mounted attachment integration", () => {
     await dispatchEventInAct(window, new Event("focus")); await flushReact();
     expect(mounted.container.textContent).toContain(request.title);
     expect(mounted.container.querySelector("[data-address]")?.textContent).toContain(request.id);
+  });
+  it("keeps a manager's own approval visible but hides decision controls", async () => {
+    apiMocks.listRequests.mockResolvedValue([{ ...request, kind: "APPROVAL_REQUEST", status: "IN_REVIEW", reporterId: principal.userId, canManageIndependent: true }]);
+    const mounted = await mountRequestRead();
+    expect(mounted.container.textContent).toContain("Nu poți aproba sau respinge propria cerere.");
+    expect([...mounted.container.querySelectorAll("button")].some(button => ["Aprobă", "Respinge"].includes(button.textContent ?? ""))).toBe(false);
   });
   it("role alone never renders independent review buttons without the server capability", async () => {
     apiMocks.listRequests.mockResolvedValue([{ ...request, status: "IN_REVIEW", canManageIndependent: false }]);
@@ -336,6 +349,13 @@ describe("RequestsPage mounted attachment integration", () => {
     apiMocks.listInbox.mockResolvedValue([request]);
     apiMocks.listRequests.mockResolvedValue([request]);
     apiMocks.listTasks.mockResolvedValue([]);
+    apiMocks.getAttentionOverview.mockImplementation(async (token:string) => {
+      const tasks:TaskDto[] = await apiMocks.listTasks(token);
+      const states=tasks.filter(t=>t.assigneeId===principal.userId && t.status==="ASSIGNED").map(task=>({task,priority:2,reasons:["De preluat"],actions:[],managerial:false,workloadReasons:[],justificationActions:[]}));
+      return {tasks:states,taskActions:states,entries:[],actionCount:states.length,unreadInformationCount:0};
+    });
+    apiMocks.listJustificationNotifications.mockResolvedValue([]);
+    apiMocks.listTaskAssignmentNotifications.mockResolvedValue([]);
     apiMocks.markManagerNotificationRead.mockImplementation(
       async (_token: string, _notificationId: string) => ({
         ...operationalNotification,
@@ -379,6 +399,21 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(unexpectedWarnings).toEqual([]);
   });
 
+  it("folds ordinary Request details without unmounting its attachment panel", async () => {
+    apiMocks.listRequests.mockResolvedValue([{...request,kind:'PROBLEM_REPORT',expectedBenefit:undefined,reporterId:principal.userId}]);
+    apiMocks.listRequestAttachments.mockResolvedValue([]);
+    const mounted = await mountReact(createElement(MemoryRouter,{initialEntries:['/requests']},createElement(AuthProvider,null,createElement(RequestsPage))));
+    mountedRoots.push(mounted);await flushReact();
+    expect(mounted.container.textContent).not.toContain(request.description);
+    const reads = apiMocks.listRequestAttachments.mock.calls.length;
+    await dispatchClick(exactButton(mounted.container,'Deschide'));
+    expect(mounted.container.textContent).toContain(request.description);
+    const panel=mounted.container.querySelector('.attachment-panel');
+    await dispatchClick(exactButton(mounted.container,'Închide'));
+    expect(mounted.container.querySelector('.attachment-panel')).toBe(panel);
+    expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(reads);
+  });
+
   it("keeps the real Inbox request card and assignment UI usable when photos disable", async () => {
     apiMocks.listInbox.mockResolvedValue([assignmentRequest]);
     const mounted = await mountReact(
@@ -392,7 +427,7 @@ describe("RequestsPage mounted attachment integration", () => {
     await flushReact();
     await flushReact();
 
-    expect(mounted.container.textContent).toContain("Inbox management");
+    expect(mounted.container.querySelector("h1")?.textContent).toBe("Inbox");
     expect(mounted.container.textContent).toContain(request.title);
     expect(mounted.container.textContent).toContain("Atribuie direct");
     expect(apiMocks.listAssignableUsers).not.toHaveBeenCalled();
@@ -407,7 +442,7 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(1);
     expect(apiMocks.listRequestAttachments).toHaveBeenCalledWith("test-token", requestId);
 
-    expect(mounted.container.textContent).toContain("Inbox management");
+    expect(mounted.container.querySelector("h1")?.textContent).toBe("Inbox");
     expect(mounted.container.textContent).toContain(request.title);
     expect(mounted.container.textContent).toContain("Atribuie direct");
     expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
@@ -726,11 +761,17 @@ describe("RequestsPage mounted attachment integration", () => {
       if (!(actionButton instanceof HTMLButtonElement)) {
         throw new Error(`${buttonLabel} button is missing.`);
       }
+      if (kind === "APPROVAL_REQUEST") {
+        const comment = mounted.container.querySelector(".review-decision-actions textarea");
+        if (!(comment instanceof HTMLTextAreaElement)) throw new Error("Comment field missing");
+        await changeValue(comment, "Instrucțiune sintetică");
+      }
       await dispatchClick(actionButton);
       await flushReact();
 
       expect(apiMocks.decideRequestReview).toHaveBeenCalledWith("test-token", requestId, {
         action,
+        ...(kind === "APPROVAL_REQUEST" ? { decisionComment: "Instrucțiune sintetică" } : {}),
       });
       expect(mounted.container.textContent).toContain(reviewItem.title);
       expect(mounted.container.querySelector(`.request-status.${tone}`)?.textContent).toContain(
@@ -741,7 +782,7 @@ describe("RequestsPage mounted attachment integration", () => {
     },
   );
 
-  it("renders Task, Approval, Suggestion, and Blockage items in one newest-first list", async () => {
+  it("renders actionable Tasks before informational Approval, Suggestion, and Blockage history", async () => {
     const approval: WorkRequestDto = {
       ...request,
       createdAt: "2026-08-23T03:00:00.000Z",
@@ -768,18 +809,18 @@ describe("RequestsPage mounted attachment integration", () => {
     const feedItems = Array.from(mounted.container.querySelectorAll(".inbox-list > .inbox-item"));
     expect(feedItems).toHaveLength(4);
     expect(feedItems.map((item) => item.querySelector("h2, h3")?.textContent)).toEqual([
-      approval.title,
       assignedTask.title,
+      approval.title,
       operationalNotification.title,
       request.title,
     ]);
     expect(feedItems.map((item) => item.querySelector(".request-meta span")?.textContent)).toEqual([
-      "Aprobare",
       "Task",
+      "Aprobare",
       "Blocaj raportat",
       "Sugestie",
     ]);
-    expect(mounted.container.textContent).not.toContain("De preluat");
+    expect(mounted.container.textContent).toContain("De preluat");
     expect(mounted.container.textContent).not.toContain("Necesită atenție");
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
   });
@@ -834,8 +875,8 @@ describe("RequestsPage mounted attachment integration", () => {
       ),
     ).toBe("true");
     expect(inboxItemTitles(mounted.container)).toEqual([
-      unreadApproval.title,
       assignedTask.title,
+      unreadApproval.title,
       operationalNotification.title,
       request.title,
       readDecision.title,
@@ -896,8 +937,8 @@ describe("RequestsPage mounted attachment integration", () => {
 
     await dispatchClick(inboxFilterButton(mounted.container, "Filtru categorie", "Task"));
     expect(inboxItemTitles(mounted.container)).toEqual([
-      problem.title,
       assignedTask.title,
+      problem.title,
       operationalNotification.title,
     ]);
 
@@ -960,9 +1001,7 @@ describe("RequestsPage mounted attachment integration", () => {
       secondUnread.title,
       existingRead.title,
     ]);
-    const firstOpenButton = mounted.container.querySelector(
-      `#notification-task-${operationalNotification.taskId} button.secondary`,
-    );
+    const firstOpenButton = Array.from(mounted.container.querySelectorAll(`#notification-task-${operationalNotification.taskId} button`)).find(b=>b.textContent==="Deschide taskul");
     if (!(firstOpenButton instanceof HTMLButtonElement)) {
       throw new Error("First open task button is missing.");
     }
@@ -976,9 +1015,7 @@ describe("RequestsPage mounted attachment integration", () => {
 
     await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Necitite"));
     expect(inboxItemTitles(mounted.container)).toEqual([secondUnread.title]);
-    const secondOpenButton = mounted.container.querySelector(
-      `#notification-task-${secondUnread.taskId} button.secondary`,
-    );
+    const secondOpenButton = Array.from(mounted.container.querySelectorAll(`#notification-task-${secondUnread.taskId} button`)).find(b=>b.textContent==="Deschide taskul");
     if (!(secondOpenButton instanceof HTMLButtonElement)) {
       throw new Error("Second open task button is missing.");
     }
@@ -1043,7 +1080,7 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted);
     await flushReact();
 
-    const openButton = mounted.container.querySelector(".notification-card button.secondary");
+    const openButton = Array.from(mounted.container.querySelectorAll(".notification-card button")).find(b=>b.textContent==="Deschide taskul");
     if (!(openButton instanceof HTMLButtonElement)) {
       throw new Error("Operational task navigation button is missing.");
     }
@@ -1210,12 +1247,66 @@ describe("RequestsPage mounted attachment integration", () => {
     await flushReact();
 
     const emptyMessage = mounted.container.querySelector(".inbox-empty");
-    expect(emptyMessage?.textContent).toBe("Nu ai elemente noi.");
+    expect(emptyMessage?.textContent).toBe("Nu ai informări.");
+    expect(mounted.container.querySelector(".inbox-list")?.contains(emptyMessage)).toBe(true);
     expect(mounted.container.querySelectorAll(".inbox-empty")).toHaveLength(1);
     expect(mounted.container.querySelector(".empty")).toBeNull();
     expect(mounted.container.textContent).not.toContain("De preluat");
     expect(mounted.container.textContent).not.toContain("Necesită atenție");
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
+  });
+
+  it.each(["TASK_ASSIGNED", "TASK_UNACKNOWLEDGED_REMINDER"] as const)(
+    "keeps persistent %s visible after ACK without a false empty message",
+    async (type) => {
+      const acknowledgedTask: TaskDto = {
+        ...assignedTask,
+        status: "ACKNOWLEDGED",
+        acknowledgedAt: "2026-08-23T01:05:00.000Z",
+      };
+      apiMocks.listInbox.mockResolvedValue([]);
+      apiMocks.listTasks.mockResolvedValue([acknowledgedTask]);
+      apiMocks.listTaskAssignmentNotifications.mockResolvedValue([{
+        id: "persistent-assignment-notice", type,
+        createdAt: assignedTask.createdAt, task: acknowledgedTask,
+      }]);
+      const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+        createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
+      mountedRoots.push(mounted);
+      await flushReact();
+      const notices = mounted.container.querySelector('[aria-label="Notificări de atribuire"]');
+      expect(notices?.textContent).toContain(acknowledgedTask.title);
+      expect(notices?.querySelectorAll("article")).toHaveLength(1);
+      expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
+    },
+  );
+
+  it("waits for assignment notifications before declaring the whole Inbox empty", async () => {
+    apiMocks.listInbox.mockResolvedValue([]);
+    let resolveNotices!: (items: []) => void;
+    apiMocks.listTaskAssignmentNotifications.mockReturnValue(new Promise<[]>(resolve => { resolveNotices = resolve; }));
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+      createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
+    mountedRoots.push(mounted);
+    await flushReact();
+    expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
+    resolveNotices([]);
+    await flushReact();
+    expect(mounted.container.querySelector(".inbox-empty")?.textContent).toBe("Nu ai informări.");
+  });
+
+  it("shows persistent justification notifications in the real Inbox without a false empty message", async () => {
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listJustificationNotifications.mockResolvedValue([{
+      id: "justification-notice", taskId: assignedTask.id, taskCode: assignedTask.code, title: "Justification Task",
+      justificationRequestId: "request", assignmentCycleId: "cycle", type: "JUSTIFICATION_REQUESTED",
+      currentAssignment: true, state: "PENDING", createdAt: assignedTask.createdAt, read: false, reason: null,
+    }]);
+    const mounted = await mountReact(createElement(MemoryRouter, { initialEntries: ["/inbox"] },
+      createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
+    mountedRoots.push(mounted); await flushReact();
+    expect(mounted.container.textContent).toContain("Justification Task");
+    expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
   });
 
   it("shows request REPORT upload controls only to the eligible reporter outside Inbox", async () => {

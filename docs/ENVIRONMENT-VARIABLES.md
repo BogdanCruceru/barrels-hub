@@ -6,10 +6,29 @@ R = runtime; B = build; T = test/operations process. “Public” means non-secr
 
 ## API and Web
 
+### Local Slice 2B.2B Web release safety (not hosted)
+
+No environment variable is added. The existing `VITE_API_URL` determines both command/readiness routing and the non-secret normalized API-endpoint portion of browser recovery identity; URLs containing credentials/query/fragment are rejected for recovery context. Actor UUID supplies the account portion. Changing origin/API endpoint/profile changes recovery context: retain the original context for unresolved operations and do not use configuration changes or storage clearing to bypass a fence. Successful readiness now includes fixed public protocol identifiers; Web sends uncached checks and refuses missing/old identifiers. No separate mutable capability flag exists. Browser tests require explicitly supplied local `BH_BROWSER_PLAYWRIGHT_MODULE` and `BH_BROWSER_EXECUTABLE`; these are test-runner paths, not hosted settings. Build Web before the real-browser suite so it can exercise the actual generated service worker.
+
+### Local Slice 2B.2A release-safety candidate (not hosted)
+
+New API settings are strict, non-secret runtime choices. No hosted values were changed. The normal environment-file loading happens before boot selection, without constructing AppModule.
+
+| Name | Default / accepted values | Meaning |
+|---|---|---|
+| `API_RELEASE_MODE` | absent = `normal`; exact `normal` / `maintenance` | Maintenance starts only a small HTTP server: no AppModule, DB, migrations, identity seed or workers. Unknown, empty or null values fail closed. |
+| `API_SCHEMA_POLICY` | absent = `verify`; exact `verify` / `apply` | Normal persistent startup verifies the current full schema (v19) without migration, or explicitly applies the existing migration chain and verifies it. Unknown values fail before connecting. |
+| `API_RELEASE_ID` | absent = diagnostic `unidentified`; 1–48 ASCII letters/digits/dot/underscore/hyphen | PostgreSQL `application_name` becomes `barrels-api:<id>`. Supply only a non-secret build/deployment label, never credentials or user data. It is diagnostic, not an authorization or writer fence. |
+
+**Rollout prerequisite:** existing deployed binaries/configuration are unchanged. This candidate is not a drop-in replacement for v18: a normal restart without the new schema setting refuses v18 or a pristine database, without migrating. Default verification works on a compatible v19 database. A future release must separately authorize maintenance/exclusion, backup/recovery and an explicit `apply` start; use `verify` for ordinary subsequent starts. Never set `apply` merely to make a failing verification pass. Maintenance ignores database/schema/worker configuration because it never loads those components. Memory business behavior remains nonpersistent; database readiness intentionally fails in memory mode.
+
+Local migration fixtures must explicitly set `API_SCHEMA_POLICY=apply` in their isolated test process. Default/verify tests explicitly remove or override that setting. This is test authorization, not a hosted environment instruction. CLEAN initializer/bootstrap remain separately authorized commands, not a way to bypass normal startup verification.
+
 | Name | Component / phase | Requirement | Classification | Purpose |
 |---|---|---|---|---|
 | `DATA_STORE` | API R | Optional, defaults to PGlite | Public | Select PostgreSQL/PGlite/memory; memory is nonpersistent |
 | `DATABASE_URL` | API R | Required for PostgreSQL | Secret | Application DB credentials/target; never reused as a disposable test URL |
+| `DATABASE_PROVIDER_PROFILE` | API R / initializer / bootstrap | Absent for existing standalone/LEGACY; exact `supabase-clean-v1` for managed CLEAN | NON-SECRET | Explicit catalog/security policy only; invalid fails, no auto-detection; managed binding must agree; [candidate/future gate](MANAGED-SUPABASE-CLEAN.md) |
 | `PGLITE_DATA_DIR` | API R | Optional | Public/path | Persistent local database directory, relative to process cwd if not absolute |
 | `NODE_ENV` | API R / Docker | Explicit local dev/test for local fallback; Docker API sets production | Public | JWT/demo/renewable security behavior; logical Development/Test does not imply development mode |
 | `JWT_SECRET` | API R | Required outside explicit development/test | Secret | Legacy JWT signing, minimum 32 UTF-8 bytes, no exterior whitespace/control characters; no known development fallback outside dev/test |
@@ -25,6 +44,12 @@ R = runtime; B = build; T = test/operations process. “Public” means non-secr
 | `API_PROXY_UPSTREAM` | Caddy R | Required for configured API proxy | Public/internal target | Same-origin API forwarding, needed by renewable client; not a browser secret |
 
 Sources: [main](../apps/api/src/main.ts), [DatabaseService](../apps/api/src/database/database.service.ts), [JWT config](../apps/api/src/auth/auth.module.ts), [identity](../apps/api/src/auth/identity.service.ts), [Web API](../apps/web/src/api.ts), [Docker Web](../Dockerfile.web), [Caddy](../Caddyfile).
+
+### Slice 5 selector verification
+
+**2026-09-10 — DEVELOPMENT/TEST PASS:** Product Owner supplied evidence records `VITE_BRAND_PROFILE` **NOT SET** on Web and `BRAND_PROFILE` **NOT SET** on API, both SUCCESS at application `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`. This proves the real missing-selector fallback to `barrel-hub` on both services; no environment values were changed. See the [hosted acceptance](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out). These non-secret selector observations do not establish other live configuration values or Client Production state.
+
+For future isolated Report & Track provisioning, explicitly set both non-secret selectors: `VITE_BRAND_PROFILE=report-track` and `BRAND_PROFILE=report-track`. Review them together. Exact canonical values remain `barrel-hub` and `report-track`; missing defaults to `barrel-hub`, explicitly invalid fails. This is a future provisioning requirement, not a configuration change performed here.
 
 ## Renewable sessions — separate activation, not enabled by this slice
 
@@ -90,6 +115,7 @@ Sources: [attachment configuration](../apps/api/src/attachments/attachments.conf
 | `BH103_TASK_READ_POSTGRES_URL` | API T | Disposable Task visibility root |
 | `BH104_REQUEST_AUTH_POSTGRES_URL` | API T | Disposable Request authorization root |
 | `BH103_ROLE_BOOTSTRAP_POSTGRES_URL` | API T | **Required fresh separate disposable cluster** for real cross-root harness regression; not the shared migration cluster |
+| `BH103_MANAGED_CLEAN_POSTGRES_URL` | API T | **Required separate owned local PostgreSQL 17 superuser fixture root** for candidate managed-role/catalog tests; never a live URL; app actions use a generated unprivileged role |
 | `BH103_V11_ALLOW_REMOTE_POSTGRES_TEST` | API T | Security-sensitive opt-in in v11 fixture; keep unset for standard local gate |
 | `BH103_HEIC_SAMPLE_PATH`, `BH103_IPHONE_HEIC_PATH` | API T | External local fixtures; optional two pre-existing HEIC skips without them |
 | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE` | Adapter test T | Ambient credential-chain rejection tests only; not substitutes for explicit Supabase S3 settings |

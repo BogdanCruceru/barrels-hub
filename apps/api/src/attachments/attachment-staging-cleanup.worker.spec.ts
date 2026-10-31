@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AttachmentRuntime } from "./attachment-runtime.provider";
+import { ReleaseState } from "../release/release-state";
 import {
   AttachmentStagingCleanupWorker,
   CLEANUP_AFTER_SUCCESS_MS,
@@ -26,6 +27,16 @@ afterEach(() => {
 });
 
 describe("AttachmentStagingCleanupWorker", () => {
+  it('preserves an active cleanup through drain and schedules no further claim',async()=>{
+    vi.useFakeTimers();let finish!:()=>void;
+    const processNext=vi.fn(async()=>{await new Promise<void>(resolve=>{finish=resolve;});return 'COMPLETED';});
+    const state=new ReleaseState(),worker=new AttachmentStagingCleanupWorker(enabledRuntime(processNext));worker.attachRelease(state);
+    await worker.onApplicationBootstrap();await vi.advanceTimersByTimeAsync(1000);state.beginDrain();
+    expect(await state.drain(0)).toMatchObject({status:'INCOMPLETE'});
+    finish();await vi.advanceTimersByTimeAsync(0);
+    expect(await state.drain(0)).toMatchObject({status:'COMPLETE'});
+    expect(processNext).toHaveBeenCalledOnce();expect(vi.getTimerCount()).toBe(0);await worker.onApplicationShutdown();
+  });
   it("is inert while disabled and fails safe before timers when v8 is absent", async () => {
     vi.useFakeTimers();
     const disabled = new AttachmentStagingCleanupWorker({ enabled: false });

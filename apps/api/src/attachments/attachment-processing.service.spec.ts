@@ -114,7 +114,11 @@ describe("AttachmentProcessingService", () => {
     vi.restoreAllMocks();
     await database.query("DELETE FROM outbox_events");
     await database.query("DELETE FROM attachments");
-    await database.query("DELETE FROM tasks");
+    // Synthetic fixture cleanup respects the v19 circular Task/assignment-cycle foreign keys.
+    await database.transaction(async tx => {
+      await tx.query("DELETE FROM task_assignment_cycles");
+      await tx.query("DELETE FROM tasks");
+    });
     await database.query("DELETE FROM work_requests");
     await database.query("DELETE FROM users");
     userId = randomUUID();

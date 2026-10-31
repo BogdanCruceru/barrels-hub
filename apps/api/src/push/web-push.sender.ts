@@ -36,6 +36,7 @@ export class WebPushSender implements PushSender {
     subscription: StoredPushSubscription,
     payload: PushPayload,
     ttlSeconds: number,
+    timeoutMs?: number,
   ): Promise<PushProviderResult> {
     const details = this.vapidDetails();
     const result = await webPush.sendNotification(
@@ -49,6 +50,7 @@ export class WebPushSender implements PushSender {
       JSON.stringify(payload),
       {
         TTL: ttlSeconds,
+        ...(timeoutMs ? { timeout: timeoutMs } : {}),
         urgency: "high",
         vapidDetails: {
           privateKey: details.privateKey,

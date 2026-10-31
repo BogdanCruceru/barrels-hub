@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  managerNotificationTypes,
   type AssignmentDecisionInput,
   type AuthPrincipal,
   assignmentDecisionSchema,
@@ -34,6 +35,8 @@ import {
   type TaskFollowUpResultDto,
   type TaskFollowUpOptionsDto,
   taskReassignmentSchema,
+  taskReassignmentReconciliationSchema,
+  type TaskReassignmentReconciliationResultDto,
   taskResumePlanDecisionSchema,
   taskTransitionSchema,
   taskVerificationSchema,
@@ -351,7 +354,12 @@ export class WorkRequestsService {
   }
 
   private async projectRequest(request: WorkRequestDto, principal: AuthPrincipal): Promise<WorkRequestDto> {
-    return { ...request, canManageIndependent: !request.sourceTaskId &&
+    const { decisionComment: _legacyComment, decisionCommentAuthorId: _legacyAuthor, decisionCommentAt: _legacyTime, ...visible } = request;
+    const comment = request.kind === "APPROVAL_REQUEST" && ["APPROVED", "REJECTED"].includes(request.status)
+      ? await this.audit.approvalDecisionComment(request.id, request.sourceTaskId) : undefined;
+    const allowed = principal.userId === request.reporterId || principal.userId === comment?.actorId;
+    return { ...visible, ...(allowed && comment ? { decisionComment: comment.text, decisionCommentAuthorId: comment.actorId, decisionCommentAt: comment.decidedAt } : {}),
+      canManageIndependent: !request.sourceTaskId &&
       await this.repository.canAccessIndependentRequest(principal, request, "manage") };
   }
 
@@ -401,7 +409,11 @@ export class WorkRequestsService {
         await this.repository.canDecideLinked(request.id, principal);
       if (personal || managerial) {
         const approval = (await this.repository.listLinkedApprovals(request.sourceTaskId)).find(a => a.id === request.id);
-        if (approval) linked.push({ ...request, linkedApproval: approval });
+        if (approval) {
+          const projected = await this.projectRequest(request, principal);
+          linked.push({ ...projected, linkedApproval: projected.decisionComment
+            ? { ...approval, decisionComment: projected.decisionComment } : approval });
+        }
       }
     }
     const independent: WorkRequestDto[] = [];
@@ -410,7 +422,8 @@ export class WorkRequestsService {
       const personal = isReporterDecision(request, principal.userId) && await this.repository.canReadRequestPersonally(principal, request);
       const attention = awaitsInitialReview(request) || (request.kind === "PROBLEM_REPORT" &&
         (request.status === "AWAITING_TRIAGE" || request.assignmentProposal?.status === "PENDING"));
-      if (personal || (attention && await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
+      if (personal || (attention && !(request.kind === "APPROVAL_REQUEST" && request.reporterId === principal.userId) &&
+        await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
         independent.push(await this.projectRequest(request, principal));
       }
     }
@@ -482,6 +495,9 @@ export class WorkRequestsService {
     if (request.kind !== "APPROVAL_REQUEST" && request.kind !== "SUGGESTION") {
       throw new ConflictException("Numai aprobările și sugestiile pot primi o decizie.");
     }
+    if (request.kind !== "APPROVAL_REQUEST" && input.decisionComment) {
+      throw new BadRequestException({ error: "approval_comment_not_allowed" });
+    }
     if (request.status !== "IN_REVIEW") {
       throw new ConflictException("Cererea nu mai este în analiză.");
     }
@@ -506,7 +522,23 @@ export class WorkRequestsService {
     };
     let saved: WorkRequestDto;
     try {
-      saved = await this.repository.decideReview(updated, request.updatedAt);
+      saved = await this.repository.decideReview(updated, request.updatedAt, async transaction => {
+        const auditEvent = await this.audit.record({
+          action: "request.review_decided", actorId: principal.userId,
+          metadata: { code: updated.code, decision: updated.status, kind: updated.kind,
+            locationId: updated.locationId,
+            ...(input.decisionComment ? { decisionComment: input.decisionComment, decidedAt: updated.updatedAt } : {}) },
+          resourceId: updated.id, resourceType: "work_request",
+        }, transaction);
+        try { await this.outbox.append({ aggregateId: updated.id,
+          payload: { code: updated.code, decision: updated.status, kind: updated.kind,
+            locationId: updated.locationId, reporterNotificationVersion: 1 },
+          type: "request.review_decided" }, transaction); }
+        catch (error) {
+          if (!transaction) this.audit.discardUncommittedMemoryEvent(auditEvent.id);
+          throw error;
+        }
+      }, principal.userId);
     } catch (error) {
       if (error instanceof WorkRequestReviewDecisionConflictError) {
         throw new ConflictException("Cererea nu mai este în analiză.");
@@ -514,30 +546,7 @@ export class WorkRequestsService {
       throw error;
     }
 
-    await this.audit.record({
-      action: "request.review_decided",
-      actorId: principal.userId,
-      metadata: {
-        code: saved.code,
-        decision: saved.status,
-        kind: saved.kind,
-        locationId: saved.locationId,
-      },
-      resourceId: saved.id,
-      resourceType: "work_request",
-    });
-    await this.outbox.append({
-      aggregateId: saved.id,
-      payload: {
-        code: saved.code,
-        decision: saved.status,
-        kind: saved.kind,
-        locationId: saved.locationId,
-        reporterNotificationVersion: 1,
-      },
-      type: "request.review_decided",
-    });
-    return saved;
+    return this.projectRequest(saved, principal);
   }
 
   async markDecisionRead(id: string, principal: AuthPrincipal): Promise<WorkRequestDto> {
@@ -780,7 +789,7 @@ export class WorkRequestsService {
     const readable = new Set((await this.listTasks(principal)).map(task => task.id));
     const records = this.latestManagerNotificationPerTask(
       (await this.repository.listManagerNotifications()).filter((notification) =>
-        readable.has(notification.taskId) && this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
+        managerNotificationTypes.includes(notification.type) && readable.has(notification.taskId) && this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
       ),
     );
     return Promise.all(
@@ -816,6 +825,7 @@ export class WorkRequestsService {
     const task = notification ? await this.repository.findTaskById(notification.taskId) : undefined;
     if (
       !notification ||
+      !managerNotificationTypes.includes(notification.type) ||
       !task || !(await this.repository.canReadTask(principal, task)) ||
       !this.authorization.canReceiveTaskNotifications(principal, notification.locationId)
     ) {
@@ -914,6 +924,17 @@ export class WorkRequestsService {
     return saved;
   }
 
+  async reconcileTaskReassignment(
+    taskId: string, operationId: string, rawInput: unknown, principal: AuthPrincipal,
+  ): Promise<TaskReassignmentReconciliationResultDto> {
+    const parsed=taskReassignmentReconciliationSchema.safeParse({
+      ...(typeof rawInput === "object" && rawInput !== null ? rawInput : {}), operationId,
+    });
+    if (!parsed.success) throw new BadRequestException({error:"validation_failed",fields:parsed.error.flatten().fieldErrors});
+    return this.repository.reconcileReassignment({...parsed.data,taskId,actorId:principal.userId},
+      (current,tx)=>this.taskWriteScopes.assertCanWrite(principal,current,tx));
+  }
+
   async reassignTask(
     taskId: string,
     rawInput: unknown,
@@ -930,14 +951,24 @@ export class WorkRequestsService {
     const task = await this.repository.findTaskById(taskId);
     if (!task) throw new NotFoundException("Taskul nu a fost găsit.");
     this.authorization.assertCanApproveAssignment(principal, task.locationId);
+    const input: TaskReassignmentInput = parsed.data;
+    if (input.operationId) {
+      const replay = await this.repository.findReassignmentReplay({
+        operationId:input.operationId, actorId:principal.userId, taskId,
+        assigneeId:input.assigneeId, dueAt:input.dueAt,
+      }, (current,tx)=>this.taskWriteScopes.assertCanWrite(principal,current,tx));
+      if (replay) return replay;
+    } else if (this.repository.persistent) {
+      throw new ConflictException({error:"reassignment_operation_id_required",message:"Reîncarcă aplicația înainte de reatribuire."});
+    }
+    // A completed operation is replayed above after current authorization. Later
+    // lifecycle changes must not turn a lost response into a new command.
     if (task.status === "RESOLVED") {
       throw new ConflictException("Taskul rezolvat trebuie redeschis înainte de reatribuire.");
     }
     if (!["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status)) {
       throw new ConflictException("Taskul nu poate fi reatribuit în starea curentă.");
     }
-
-    const input: TaskReassignmentInput = parsed.data;
     this.assertFutureDueAt(input.dueAt);
     const assignee = await this.identity.findDirectoryUser(input.assigneeId);
     if (!assignee) throw new BadRequestException("Responsabilul nu există.");
@@ -947,6 +978,7 @@ export class WorkRequestsService {
     let saved: TaskDto;
     try {
       saved = await this.repository.reassignTask({
+        operationId:input.operationId,
         authorizeTaskWrite: (current, transaction) => this.taskWriteScopes.assertCanWrite(principal, current, transaction),
         actorId: principal.userId,
         assigneeId: assignee.id,
@@ -1090,7 +1122,7 @@ export class WorkRequestsService {
         title: current.title, description: input.instruction, predecessorTaskId: current.id,
         sourceRequestId: request.id, sourceRequestCode: request.code, locationId: current.locationId,
         responsibleDivisionId: division.id, assigneeId: assignee.id, assigneeName: assignee.display_name,
-        dueAt, status: "ASSIGNED", blockedReviewAt: null, createdAt: now, updatedAt: now }, transaction);
+        dueAt, status: "ASSIGNED", blockedReviewAt: null, createdAt: now, updatedAt: now }, transaction, principal.userId);
       const event = await this.operationalEvents.append({ id: randomUUID(), actorId: principal.userId, taskId: current.id,
         eventType: "FOLLOW_UP_CREATED", followUpTaskId: child.id, instructionText: input.instruction,
         idempotencyKey: input.idempotencyKey, payloadFingerprint: fingerprint, createdAt: now }, transaction);
@@ -2000,6 +2032,11 @@ export class WorkRequestsService {
     principal: AuthPrincipal,
   ): Promise<TaskDto> {
     // This entry point is manual executor reporting; automatic deadline handling is separate.
+    const actor = await this.identity.findDirectoryUser(principal.userId);
+    if (!actor || actor.id !== task.assigneeId ||
+      !principal.locationIds.includes(task.locationId) || !actor.locationIds.includes(task.locationId)) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
     if (task.fulfillmentApprovalId && !task.acknowledgedAt) {
       throw new ConflictException("Confirmă preluarea taskului înainte de a raporta un blocaj.");
     }
@@ -2017,7 +2054,7 @@ export class WorkRequestsService {
         initialReviewHours: this.blockageConfig?.initialReviewHours ?? 2,
         note: transition.note,
         taskId: task.id,
-      });
+      }, this.identity);
       if (!this.repository.persistent) {
         await this.audit.record({
           action: result.auditEvent.action,
@@ -2445,7 +2482,7 @@ export class WorkRequestsService {
       title: request.title,
       updatedAt: now,
     };
-    await this.repository.saveTask(task, transaction);
+    await this.repository.saveTask(task, transaction, actorId);
 
     const saved = await this.repository.update({
       ...request,

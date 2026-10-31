@@ -2,6 +2,40 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
+## UX-2 — compactare și prioritizare locală, 2026-10-22
+
+Implementat pe `work/ux-2-compaction`, pornind din UX-1 `9b60a235e36b0c8fc40ce46cf1252c63917f1b35`. Candidatul este exclusiv local, fără push/deployment sau acceptare pe telefon fizic; filtrul experimental Push `825d823` nu este în ascendența branch-ului.
+
+- Detaliul păstrează căutarea/sortarea/filtrele montate, dar ascunse cât timp taskul este deschis; revenirea păstrează selecțiile. Contextul este compact, descrierea rămâne vizibilă și ACK rămâne sub aceleași condiții de eligibilitate.
+- Taskuri/Workload: metadate compacte și termen fără secunde în rezumat (anul și valoarea ISO se păstrează), controale de navigare secundare de minimum 44 px, deschidere în dreapta pe desktop. Motivul Workload apare sub titlu și nu mai seamănă cu un buton.
+- Inbox: acțiunile preced informările; notificările citite și deciziile reporterului sunt grupate ca informări, fără eliminare sau marcare automată ca citit. Cardurile rămân într-o singură listă cu chei stabile, pentru a păstra formularele la regrupare. Filtrele existente păstrează domeniul lor; rezumatul filtrelor active rămâne vizibil. Informările de atribuire rămân persistente și reautorizate la deschidere.
+- Navigarea desktop este în fluxul paginii, deasupra conținutului; pe mobil rămâne jos. Workload are destinație și indicator activ pentru aceleași roluri manageriale ca intrarea existentă din Acasă. Nu reprezintă o permisiune backend nouă.
+- Cererile păstrează deschiderea progresivă și panourile existente. Nu s-au modificat API, reguli ACK/BLOCK/reassignment, autentificare, schema, workers, Push, variabile sau instanțe.
+
+Verificare locală: 277 regresii Web și 10 teste Chromium PASS; typecheck/build PASS. Cele 398 PASS ale UX-1 sunt dovezi istorice, nu numărul rerulat pentru UX-2. Comparație nouă: 20 scenarii logice / 40 PNG, aceleași date sintetice, roluri, ceas, ro-RO, Europe/Bucharest, 390×900 și 1440×900; zero cereri externe, mutații API și erori JavaScript. Pe scenariul mobil capturat, ACK ocupă y=505–554 px, față de 889–938 px. Taskuri și Workload arată două carduri complete pe mobil (anterior unul), respectiv trei pe desktop (anterior unul).
+
+| Pagină | Mobil înainte → UX-2 | Desktop înainte → UX-2 |
+|---|---|---|
+| Taskuri | 1415 → 1228 px | 1411 → 900 px |
+| Workload | 1417 → 1113 px | 1374 → 934 px |
+| Inbox | 1011 → 953 px | 1036 → 900 px |
+| Detalii task | 1877 → 1411 px | 1732 → 1196 px |
+| Cereri | 900 → 900 px | 900 → 900 px |
+
+Înălțimile includ spațiile de navigare și celelalte carduri; minimum 900 px nu înseamnă conținut neschimbat. Cazul ACK de mai sus nu garantează primul ecran pentru descrieri arbitrar de lungi. Nu există overflow orizontal în capturile verificate. Riscul rămas este acceptarea pe dispozitive fizice și cu date reale, ambele neexecutate; nu se revendică acceptare găzduită. Revenire locală: anularea commitului UX-2, păstrând istoricul; fără rollback DB.
+
+## Simplificare UX implementată local — 2026-10-20
+
+Această secțiune descrie implementarea locală pe `codex/ux-workflow-simplification`; restul documentului păstrează contextul istoric de planificare. Baza este `d90387f`, înaintea filtrului experimental Web Push, păstrat separat în istoricul existent. Nu reprezintă un deployment sau acceptare pe dispozitive fizice.
+
+- Taskuri: carduri cu titlu, status, responsabil și termen; sursa, actualizarea și descrierea rămân în detalii. Întoarcerea la listă păstrează filtrele. ACK/START preced fotografiile; la BLOCKED, contextul și fotografiile rămân înaintea reluării.
+- Istoricul operațional și schimbarea diviziei sunt expandabile, fără demontarea componentelor sau pierderea stării lor. Acțiunile critice, justificările, dovezile și finalizarea rămân accesibile cu aceleași reguli.
+- Cereri: detalii expandabile inclusiv pentru sesizări, cu panoul de atașamente păstrat montat. Inbox separă informările persistente de activitate/decizii; filtrele activității nu ascund notificările personale și nu modifică citirea lor.
+- Workload: aceleași taskuri și motive autorizate, afișate cu rezumat comun, motive distincte, căutare vizibilă și filtre secundare expandabile/resetabile. Fără noi categorii, ordine de prioritizare sau reguli backend.
+- Mobil: texte care se încadrează, controale de acțiune de minimum 44 px și carduri compacte. Navigația, brandingul, culorile semantice și bibliotecile existente sunt păstrate.
+
+Verificarea folosește teste montate și Chromium real cu date exclusiv sintetice, API interceptat local și fără mutații ori trafic găzduit. Nu schimbă schema, autentificarea, autorizarea, workers, Push sau configurația instanțelor. O eventuală grupare a tuturor tipurilor de Inbox într-un singur fir per task necesită o decizie separată: ar reduce repetarea, dar poate ascunde diferența dintre evenimente persistente și acțiuni curente; nu este implementată aici.
+
 ## 1. Principii UX
 
 - mobile-first pentru angajați și executanți;

@@ -70,6 +70,20 @@ describe("Phase C memory atomicity and lifecycle", () => {
     expect((await f.audit.list()).map(e => e.action)).toEqual(["task.approval_requested", "task.approval_approved", "task.assigned"]);
     expect(await f.outbox.list()).toHaveLength(0);
   });
+  it("persists an optional separate decision comment with author, time and audit", async () => {
+    const f = await decisionFixture();
+    const result = await f.service.decide(f.task.id, f.approval.id, {
+      decision: "APPROVE", decisionComment: "  Synthetic instruction  ",
+      fulfillmentDivisionId: f.divisionId, fulfillmentAssigneeId: f.actor.userId, fulfillmentDueAt: new Date(Date.now() + 86_400_000).toISOString(),
+    }, f.executive);
+    expect(result).toMatchObject({ decisionComment: "Synthetic instruction", decidedById: f.executive.userId, decidedAt: expect.any(String) });
+    expect((await f.service.list(f.task.id, f.executive))[0]).toMatchObject({ decisionComment: "Synthetic instruction" });
+    expect((await f.service.list(f.task.id, f.actor))[0]).toMatchObject({ decisionComment: "Synthetic instruction" });
+    expect((await f.service.list(f.task.id, { ...f.executive, userId: randomUUID() }))[0]?.decisionComment).toBeUndefined();
+    expect((await f.audit.list()).find(e => e.action === "task.approval_approved")).toMatchObject({
+      actorId: f.executive.userId, metadata: { decisionComment: "Synthetic instruction", decidedAt: result.decidedAt },
+    });
+  });
   it("memory fulfillment projection follows the relation through takeover and reassignment", async () => {
     const f = await decisionFixture(); const approved = await f.decide();
     const id = approved.fulfillmentTask!.id;

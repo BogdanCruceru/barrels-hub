@@ -1,4 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { recordAssignmentNotification } from "./task-assignment-notifications";
+import { TaskAssignmentCyclesRepository } from "./task-assignment-cycles.repository";
 import type {
   CreateLinkedApprovalInput,
   AuthPrincipal,
@@ -9,7 +11,8 @@ import type {
   TaskResumePlanDecisionDto,
   WorkRequestDto,
 } from "@barrels/contracts";
-import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { isUUID } from "class-validator";
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
@@ -117,6 +120,7 @@ export interface ResumePlanDecisionPersistenceResult {
 }
 
 export interface ReassignTaskPersistenceInput extends AuthorizedTaskWrite {
+  operationId?: string;
   actorId: string;
   assigneeId: string;
   assigneeName: string;
@@ -376,6 +380,7 @@ export class WorkRequestsRepository {
   private readonly linkedEvents: OutboxEvent[] = [];
   private readonly tasks = new Map<string, TaskDto>();
   private memoryTaskTransactionTail: Promise<void> = Promise.resolve();
+  private memoryDecisionTail: Promise<void> = Promise.resolve();
   private requestSequence = 0;
   private taskSequence = 0;
 
@@ -423,10 +428,10 @@ export class WorkRequestsRepository {
     });
   }
 
-  async listReadableTasks(principal: AuthPrincipal): Promise<TaskDto[]> {
+  async listReadableTasks(principal: AuthPrincipal, transaction?: DatabaseTransaction): Promise<TaskDto[]> {
     if (!this.database?.enabled) return this.filterReadableTasks(principal, await this.listTasks());
     // Projection and authorization share one database snapshot.
-    const result = await this.database.query<TaskRow>(
+    const result = await (transaction ?? this.database).query<TaskRow>(
       `SELECT payload, due_at, blocked_review_at, assignee_id, location_id,
               responsible_division_id, source_request_id, ${taskDisplayProjection}
        FROM tasks WHERE id IN (${TASK_READ_IDS_SQL}) ORDER BY created_at DESC`,
@@ -653,10 +658,20 @@ export class WorkRequestsRepository {
   async decideReview(
     request: WorkRequestDto,
     expectedUpdatedAt: string,
+    effects?: (transaction?: DatabaseTransaction) => Promise<void>,
+    actorId?: string,
   ): Promise<WorkRequestDto> {
     await this.assertLegacyApprovalMutation(request.id);
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<WorkRequestDto>>(
+      return this.database.transaction(async (transaction) => {
+        const locked = await transaction.query<{ reporter_id: string; kind: string }>(
+          "SELECT reporter_id, payload->>'kind' AS kind FROM work_requests WHERE id=$1 FOR UPDATE", [request.id]);
+        const identity = locked.rows[0];
+        if (!identity) throw new WorkRequestReviewDecisionConflictError();
+        if (identity.kind === "APPROVAL_REQUEST" && (!identity.reporter_id || !actorId || identity.reporter_id === actorId)) {
+          throw new ForbiddenException("Nu poți aproba sau respinge propria cerere.");
+        }
+        const result = await transaction.query<PayloadRow<WorkRequestDto>>(
         `UPDATE work_requests
          SET payload = $2::jsonb, updated_at = $3
          WHERE id = $1
@@ -667,21 +682,35 @@ export class WorkRequestsRepository {
          RETURNING payload`,
         [request.id, JSON.stringify(request), request.updatedAt, expectedUpdatedAt],
       );
-      const saved = result.rows[0]?.payload;
-      if (!saved) throw new WorkRequestReviewDecisionConflictError();
-      return saved;
+        const saved = result.rows[0]?.payload;
+        if (!saved) throw new WorkRequestReviewDecisionConflictError();
+        await effects?.(transaction);
+        return saved;
+      });
     }
-    const current = this.requests.get(request.id);
-    if (
-      !current ||
-      current.updatedAt !== expectedUpdatedAt ||
-      current.status !== "IN_REVIEW" ||
-      (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
-    ) {
-      throw new WorkRequestReviewDecisionConflictError();
+    const previous = this.memoryDecisionTail;
+    let release = (): void => undefined;
+    this.memoryDecisionTail = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try {
+      const current = this.requests.get(request.id);
+      if (current?.kind === "APPROVAL_REQUEST" && (!isUUID(current.reporterId ?? "") || !actorId || current.reporterId === actorId)) {
+        throw new ForbiddenException("Nu poți aproba sau respinge propria cerere.");
+      }
+      if (
+        !current ||
+        current.updatedAt !== expectedUpdatedAt ||
+        current.status !== "IN_REVIEW" ||
+        (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
+      ) {
+        throw new WorkRequestReviewDecisionConflictError();
+      }
+      await effects?.();
+      this.requests.set(request.id, structuredClone(request));
+      return structuredClone(request);
+    } finally {
+      release();
     }
-    this.requests.set(request.id, structuredClone(request));
-    return structuredClone(request);
   }
 
   async assertLegacyApprovalMutation(id: string): Promise<void> {
@@ -718,6 +747,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) return canDecideLinkedApproval(transaction ?? this.database, approvalId, principal.userId);
     const approval = this.linkedApprovals.get(approvalId);
     return Boolean(approval && approval.approvalAuthorityType === "EXECUTIVE" &&
+      approval.reporter?.id && approval.reporter.id !== principal.userId &&
       principal.roles.includes("EXECUTIVE_MANAGER") && principal.locationIds.includes(approval.locationId));
   }
 
@@ -764,6 +794,7 @@ export class WorkRequestsRepository {
       [approval.id, approval.sourceTaskId, JSON.stringify(patch), approval.decidedAt, approval.decidedById, approval.decisionReason, approval.fulfillmentDivision?.id ?? null]);
       if (update.rows.length !== 1) throw linkedApprovalConflict("linked_approval_already_decided");
       if (fulfillment) {
+        if (approval.decidedById) await new TaskAssignmentCyclesRepository().assignmentIntent(transaction, fulfillment.id, approval.decidedById);
         const inserted = await transaction.query(`INSERT INTO tasks
           (id,source_request_id,fulfillment_approval_id,assignee_id,location_id,responsible_division_id,
             due_at,blocked_review_at,payload,created_at,updated_at)
@@ -772,6 +803,7 @@ export class WorkRequestsRepository {
         [fulfillment.id, approval.id, fulfillment.assigneeId, approval.locationId, approval.fulfillmentDivision!.id,
           fulfillment.dueAt, JSON.stringify(taskPayload(fulfillment)), fulfillment.createdAt]);
         if (inserted.rows.length !== 1) throw linkedApprovalConflict("linked_approval_fulfillment_conflict");
+        await recordAssignmentNotification(transaction, fulfillment.id);
       }
       await audit(transaction);
       await this.publishLinkedEvents(events, transaction);
@@ -969,8 +1001,10 @@ export class WorkRequestsRepository {
     return [...this.tasks.values()].map((task) => this.memoryTaskProjection(task));
   }
 
-  async saveTask(task: TaskDto, transaction?: DatabaseTransaction): Promise<TaskDto> {
+  async saveTask(task: TaskDto, transaction?: DatabaseTransaction, actorId?: string): Promise<TaskDto> {
     if (this.database?.enabled) {
+      if (!transaction) return this.database.transaction(tx => this.saveTask(task, tx, actorId));
+      if (actorId) await new TaskAssignmentCyclesRepository().assignmentIntent(transaction,task.id,actorId);
       const result = await (transaction ?? this.database).query<TaskRow>(
         `INSERT INTO tasks
            (id, source_request_id, assignee_id, location_id, responsible_division_id,
@@ -992,6 +1026,7 @@ export class WorkRequestsRepository {
           task.updatedAt,
         ],
       );
+      await recordAssignmentNotification(transaction, task.id);
       return result.rows[0] ? taskFromRow(result.rows[0]) : task;
     }
     this.tasks.set(task.id, structuredClone(task));
@@ -1074,12 +1109,15 @@ export class WorkRequestsRepository {
     return this.memoryTaskProjection(task);
   }
 
-  async blockTask(input: BlockTaskPersistenceInput): Promise<TaskMutationPersistenceResult> {
-    const persist = async (
+  async blockTask(
+    input: BlockTaskPersistenceInput,
+    memoryIdentity?: Pick<IdentityService, "findDirectoryUser">,
+  ): Promise<TaskMutationPersistenceResult> {
+    const persist = (
       current: TaskDto,
       request: WorkRequestDto,
       blockedAt: string,
-    ): Promise<TaskMutationPersistenceResult> => {
+    ): TaskMutationPersistenceResult => {
       const blockedReviewAt = new Date(
         Date.parse(blockedAt) + input.initialReviewHours * 60 * 60 * 1_000,
       ).toISOString();
@@ -1142,9 +1180,20 @@ export class WorkRequestsRepository {
           [input.taskId],
         );
         const current = taskResult.rows[0] ? taskFromRow(taskResult.rows[0]) : undefined;
+        if (!current || current.assigneeId !== input.actorId) {
+          throw new NotFoundException("Taskul nu a fost găsit.");
+        }
+        // Lock the identity row on this same transaction connection. FOR SHARE
+        // conflicts with access/active updates (FOR KEY SHARE would not), so a
+        // revocation either commits before this check or waits until BLOCK commits.
+        const actor = (await transaction.query<{ active: boolean; location_ids: string[] }>(
+          "SELECT active, location_ids FROM users WHERE id = $1 FOR SHARE",
+          [input.actorId],
+        )).rows[0];
+        if (!actor?.active || !actor.location_ids.includes(current.locationId)) {
+          throw new NotFoundException("Taskul nu a fost găsit.");
+        }
         if (
-          !current ||
-          current.assigneeId !== input.actorId ||
           (Boolean(current.fulfillmentApprovalId) && !current.acknowledgedAt) ||
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||
           !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS"].includes(current.status)
@@ -1166,7 +1215,7 @@ export class WorkRequestsRepository {
           [current.updatedAt, request.updatedAt],
         );
         const blockedAt = new Date(clock.rows[0]?.current_time ?? Date.now()).toISOString();
-        const result = await persist(current, request, blockedAt);
+        const result = persist(current, request, blockedAt);
         const taskUpdate = await transaction.query<TaskRow>(
           `UPDATE tasks
            SET payload = $2::jsonb, blocked_review_at = $3, updated_at = $4
@@ -1214,7 +1263,14 @@ export class WorkRequestsRepository {
       });
     }
 
+    // Never substitute a caller-supplied principal when canonical memory identity
+    // is unavailable. Re-read Task state after this asynchronous identity lookup.
+    const actor = await (this.identity ?? memoryIdentity)?.findDirectoryUser(input.actorId);
     const current = this.tasks.get(input.taskId);
+    if (!actor || !current || current.assigneeId !== actor.id ||
+      !actor.locationIds.includes(current.locationId)) {
+      throw new NotFoundException("Taskul nu a fost găsit.");
+    }
     const request = current ? this.requests.get(current.sourceRequestId) : undefined;
     if (
       !current ||
@@ -1229,7 +1285,7 @@ export class WorkRequestsRepository {
     const blockedAt = new Date(
       Math.max(Date.now(), Date.parse(current.updatedAt) + 1, Date.parse(request.updatedAt) + 1),
     ).toISOString();
-    const result = await persist(current, request, blockedAt);
+    const result = persist(current, request, blockedAt);
     this.tasks.set(result.task.id, structuredClone(result.task));
     if (!this.linkedApprovals.has(request.id)) {
       this.requests.set(request.id, { ...structuredClone(request), status: "WAITING", updatedAt: blockedAt });
@@ -1596,6 +1652,7 @@ export class WorkRequestsRepository {
           updatedRequest = { ...request, status: "ASSIGNED", updatedAt: requestUpdatedAt };
         }
 
+        if (assigneeChanged) await new TaskAssignmentCyclesRepository().assignmentIntent(transaction,current.id,input.actorId,true);
         if (assigneeChanged || dueAtChanged) {
           const updateResult = await transaction.query<TaskRow>(
             `UPDATE tasks
@@ -1630,6 +1687,7 @@ export class WorkRequestsRepository {
           };
         }
 
+        if (assigneeChanged) await recordAssignmentNotification(transaction, current.id);
         if (updatedRequest) {
           const requestUpdate = await transaction.query(
             `UPDATE work_requests
@@ -1945,6 +2003,80 @@ export class WorkRequestsRepository {
     };
   }
 
+  private reassignmentFingerprint(assigneeId: string, dueAt: string): string {
+    return createHash("sha256").update(JSON.stringify({assigneeId,dueAt:new Date(dueAt).toISOString()})).digest("hex");
+  }
+
+  private async authorizeReassignmentActor(tx: DatabaseTransaction, task: TaskDto, actorId: string): Promise<void> {
+    const denied=()=>new ForbiddenException({error:"management_scope_forbidden",message:"Nu ai autoritate managerială pentru acest task."});
+    try {
+      const actor=(await tx.query<{roles:string[];active:boolean;location_ids:string[]}>(
+        "SELECT roles,active,location_ids FROM users WHERE id=$1 FOR SHARE",[actorId])).rows[0];
+      if (!actor?.active || !actor.location_ids.includes(task.locationId)) throw denied();
+      if (actor.roles.includes("EXECUTIVE_MANAGER")) return;
+      if (!actor.roles.includes("DIVISION_MANAGER") || !task.responsibleDivisionId) throw denied();
+      await tx.query("SELECT id FROM public.user_management_scopes WHERE user_id=$1 AND location_id=$2 AND division_id=$3 FOR SHARE",[actorId,task.locationId,task.responsibleDivisionId]);
+      const scope=await tx.query(`SELECT 1 FROM public.user_management_scopes s JOIN locations l ON l.id=s.location_id AND l.active
+        JOIN divisions d ON d.id=s.division_id AND d.active JOIN location_divisions m ON m.location_id=l.id AND m.division_id=d.id AND m.active
+        WHERE s.user_id=$1 AND s.location_id=$2 AND s.division_id=$3 AND s.active
+        FOR SHARE OF s,l,d,m`,[actorId,task.locationId,task.responsibleDivisionId]);
+      if (!scope.rows.length) throw denied();
+    } catch {throw denied();}
+  }
+
+  private async replayReassignment(tx: DatabaseTransaction, id: string, actorId: string, taskId: string, fingerprint: string): Promise<TaskDto|undefined> {
+    const prior=(await tx.query<{actor_id:string;task_id:string;payload_fingerprint:string;state:string;result:TaskDto|null}>(
+      "SELECT actor_id,task_id,payload_fingerprint,state,result FROM task_reassignment_operations WHERE id=$1",[id])).rows[0];
+    if (!prior) return undefined;
+    if (prior.actor_id!==actorId || prior.task_id!==taskId || prior.payload_fingerprint!==fingerprint)
+      throw new ConflictException({error:"reassignment_idempotency_conflict"});
+    if (prior.state === "ABORTED") throw new ConflictException({error:"reassignment_operation_aborted"});
+    if (prior.state !== "COMPLETED" || !prior.result) throw new ServiceUnavailableException({error:"reassignment_operation_unavailable"});
+    return prior.result;
+  }
+
+  async reconcileReassignment(
+    input: {operationId:string;actorId:string;taskId:string;assigneeId:string;dueAt:string},
+    authorize: AuthorizedTaskWrite["authorizeTaskWrite"],
+  ): Promise<{operationId:string;state:"COMPLETED"|"ABORTED"}> {
+    if (!this.database?.enabled) throw new ServiceUnavailableException({error:"reassignment_operation_requires_persistence"});
+    return this.database.transaction(async tx => {
+      // Shared order with execution: Task -> sorted user rows -> authority ->
+      // globally unique operation ID. The Task lock fences even executions
+      // that passed service validation before this transaction began.
+      const task = await this.findTaskById(input.taskId,tx,true);
+      if (!task) throw new NotFoundException();
+      await authorize(task,tx);
+      await tx.query("SELECT id FROM users WHERE id=$1 FOR UPDATE",[input.actorId]);
+      await this.authorizeReassignmentActor(tx,task,input.actorId);
+      const fingerprint=this.reassignmentFingerprint(input.assigneeId,input.dueAt);
+      await tx.query(`INSERT INTO task_reassignment_operations(id,task_id,actor_id,payload_fingerprint,state,aborted_at)
+        VALUES($1,$2,$3,$4,'ABORTED',clock_timestamp()) ON CONFLICT DO NOTHING`,
+      [input.operationId,input.taskId,input.actorId,fingerprint]);
+      const operation=(await tx.query<{actor_id:string;task_id:string;payload_fingerprint:string;state:string}>(
+        "SELECT actor_id,task_id,payload_fingerprint,state FROM task_reassignment_operations WHERE id=$1",[input.operationId])).rows[0];
+      if (!operation || operation.actor_id!==input.actorId || operation.task_id!==input.taskId || operation.payload_fingerprint!==fingerprint)
+        throw new ConflictException({error:"reassignment_idempotency_conflict"});
+      if (operation.state!=="COMPLETED" && operation.state!=="ABORTED")
+        throw new ServiceUnavailableException({error:"reassignment_operation_unavailable"});
+      // A receipt, never the historical Task DTO. Callers refresh through the
+      // existing authorized Task read after either terminal outcome.
+      return {operationId:input.operationId,state:operation.state};
+    });
+  }
+
+  async findReassignmentReplay(input:{operationId:string;actorId:string;taskId:string;assigneeId:string;dueAt:string}, authorize: AuthorizedTaskWrite["authorizeTaskWrite"]): Promise<TaskDto|undefined> {
+    if (!this.database?.enabled) throw new ServiceUnavailableException({error:"reassignment_operation_requires_persistence"});
+    if (!(await this.database.query("SELECT 1 FROM task_reassignment_operations WHERE id=$1",[input.operationId])).rows.length) return undefined;
+    return this.database.transaction(async tx=>{
+      const task=await this.findTaskById(input.taskId,tx,true);
+      if (!task) throw new NotFoundException();
+      await authorize(task,tx);
+      await this.authorizeReassignmentActor(tx,task,input.actorId);
+      return this.replayReassignment(tx,input.operationId,input.actorId,input.taskId,this.reassignmentFingerprint(input.assigneeId,input.dueAt));
+    });
+  }
+
   async reassignTask(input: ReassignTaskPersistenceInput): Promise<TaskDto> {
     if (this.database?.enabled) {
       return this.database.transaction(async (transaction) => {
@@ -1955,15 +2087,23 @@ export class WorkRequestsRepository {
           [input.taskId],
         );
         const current = currentResult.rows[0] ? taskFromRow(currentResult.rows[0]) : undefined;
+        if (!current) throw new TaskReassignmentConflictError();
+        await input.authorizeTaskWrite(current,transaction);
+        await transaction.query("SELECT id FROM users WHERE id=ANY($1::uuid[]) ORDER BY id FOR UPDATE",[[...new Set([input.actorId,input.assigneeId])].sort()]);
+        await this.authorizeReassignmentActor(transaction,current,input.actorId);
+        if (!input.operationId) throw new ConflictException({error:"reassignment_operation_id_required"});
+        const fingerprint=this.reassignmentFingerprint(input.assigneeId,input.dueAt);
+        const replay=await this.replayReassignment(transaction,input.operationId,input.actorId,input.taskId,fingerprint);
+        if (replay) return replay;
+        const inserted=await transaction.query(`INSERT INTO task_reassignment_operations(id,task_id,actor_id,payload_fingerprint)
+          VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING RETURNING id`,[input.operationId,input.taskId,input.actorId,fingerprint]);
+        if (!inserted.rows.length) return (await this.replayReassignment(transaction,input.operationId,input.actorId,input.taskId,fingerprint))!;
         if (
-          !current ||
           !sameInstant(current.updatedAt, input.expectedTaskUpdatedAt) ||
           !["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(current.status)
         ) {
           throw new TaskReassignmentConflictError();
         }
-
-        await input.authorizeTaskWrite(current, transaction);
 
         const notificationResult = await transaction.query<PayloadRow<ManagerNotificationRecord>>(
           `SELECT payload FROM manager_notifications
@@ -1999,19 +2139,25 @@ export class WorkRequestsRepository {
         );
         const request = requestResult.rows[0]?.payload;
         if (!request) throw new TaskReassignmentConflictError();
+        const clock=(await transaction.query<{changed_at:Date|string}>(
+          "SELECT GREATEST($1::timestamptz,clock_timestamp(),$2::timestamptz+interval '1 millisecond') AS changed_at",
+          [input.updatedAt,current.updatedAt])).rows[0];
+        if (!clock) throw new Error("Reassignment clock unavailable");
+        const changedAt=new Date(clock.changed_at).toISOString();
         const reassigned = reassignedTask(
           current,
           assignee.id,
           assignee.display_name,
           input.dueAt,
-          input.updatedAt,
+          changedAt,
         );
         const updatedRequest: WorkRequestDto = {
           ...request,
           status: "ASSIGNED",
-          updatedAt: input.updatedAt,
+          updatedAt: changedAt,
         };
 
+        await new TaskAssignmentCyclesRepository().assignmentIntent(transaction,current.id,input.actorId,true);
         const updateResult = await transaction.query<TaskRow>(
           `UPDATE tasks
            SET assignee_id = $2, payload = $3::jsonb, due_at = $4,
@@ -2030,6 +2176,7 @@ export class WorkRequestsRepository {
         );
         const saved = updateResult.rows[0] ? taskFromRow(updateResult.rows[0]) : undefined;
         if (!saved) throw new TaskReassignmentConflictError();
+        await recordAssignmentNotification(transaction, saved.id);
 
         const requestUpdate = await transaction.query(
           `UPDATE work_requests
@@ -2048,7 +2195,7 @@ export class WorkRequestsRepository {
             randomUUID(),
             input.actorId,
             current.id,
-            input.updatedAt,
+            changedAt,
             JSON.stringify({
               previousAssigneeId: current.assigneeId,
               previousAssigneeName: current.assigneeName,
@@ -2068,7 +2215,7 @@ export class WorkRequestsRepository {
           [
             randomUUID(),
             saved.id,
-            input.updatedAt,
+            changedAt,
             JSON.stringify({
               newAssigneeId: saved.assigneeId,
               previousAssigneeId: current.assigneeId,
@@ -2078,6 +2225,7 @@ export class WorkRequestsRepository {
             }),
           ],
         );
+        await transaction.query("UPDATE task_reassignment_operations SET state='COMPLETED',result=$2::jsonb,completed_at=clock_timestamp() WHERE id=$1",[input.operationId,JSON.stringify(saved)]);
         return saved;
       });
     }
@@ -2206,6 +2354,7 @@ export class WorkRequestsRepository {
           ? { ...current, dueAt: this.continuationDeadline(current, input.dueAt, changedAt), blockedReviewAt: null, seenAt: current.seenAt ?? changedAt, status: "IN_PROGRESS" as const, updatedAt: changedAt }
           : reassignedTask(current, nextAssigneeId, nextAssigneeName, input.dueAt!, changedAt);
         const updatedRequest: WorkRequestDto = { ...request, status: input.action === "CONTINUE" ? "IN_PROGRESS" : "ASSIGNED", updatedAt: changedAt };
+        if (input.action === "REASSIGN") await new TaskAssignmentCyclesRepository().assignmentIntent(transaction,current.id,input.actorId,true);
         const taskUpdate = await transaction.query<TaskRow>(
           `UPDATE tasks SET assignee_id=$2, payload=$3::jsonb, due_at=$4, blocked_review_at=NULL, updated_at=$5
            WHERE id=$1 AND updated_at=$6 AND payload->>'status'='BLOCKED'
@@ -2215,6 +2364,7 @@ export class WorkRequestsRepository {
         );
         const saved = taskUpdate.rows[0] ? taskFromRow(taskUpdate.rows[0]) : undefined;
         if (!saved) throw new TaskReassignmentConflictError();
+        if (input.action === "REASSIGN") await recordAssignmentNotification(transaction, saved.id);
         const requestUpdate = await transaction.query(
           `UPDATE work_requests SET ${sourceRequestSyncSet} WHERE id=$1 AND updated_at=$4 RETURNING id`,
           [request.id, JSON.stringify(updatedRequest), changedAt, request.updatedAt],
@@ -2614,7 +2764,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) {
       await (transaction ?? this.database).query(
         `UPDATE manager_notifications
-         SET payload = jsonb_set(payload, ARRAY['readAtByUserId', $2], to_jsonb($3::text), true)
+         SET payload = jsonb_set(payload, ARRAY['readAtByUserId', $2], to_jsonb(COALESCE(payload->'readAtByUserId'->>$2,$3::text)), true)
          WHERE id = $1`,
         [id, userId, readAt],
       );

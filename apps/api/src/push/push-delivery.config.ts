@@ -17,6 +17,10 @@ export class PushDeliveryConfig {
     );
   }
 
+  get assignmentNotificationsEnabled(): boolean {
+    return process.env.TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED === "true";
+  }
+
   get batchSize(): number {
     return positiveInteger(this.config.get<string>("PUSH_DELIVERY_BATCH_SIZE"), 50);
   }

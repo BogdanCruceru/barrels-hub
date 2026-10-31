@@ -172,7 +172,7 @@ describe("DatabaseService schema v10 blocked follow-up", () => {
       // Preserve the historical v10 assertions, then execute real v17/v18 startup
       // before asking the current repository to project its new Task columns.
       await database.upgradeToCurrentSchema();
-      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
+      expect(await database.schemaState()).toMatchObject({ origin: "LEGACY", version: 20 });
       expect((await database.query("SELECT applied_at FROM schema_migrations WHERE version = 10")).rows)
         .toEqual(after.rows);
       await expect(

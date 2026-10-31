@@ -341,3 +341,41 @@ Validările finale, fără date personale sau operaționale, includ:
 - Nu se modifică manual subscripții sau deliveries pentru a forța un rezultat.
 - Auditul production folosește interogări read-only și rezultate agregate/sanitizate.
 - Feature flags sunt mecanismul standard pentru oprire și revenire operațională.
+
+
+## Local candidate: justification-request Push — 2026-10-26
+
+New manual unacknowledged-justification requests enqueue `push.task.justification_requested`
+in the same transaction as their existing recipient Inbox notification. Retries of an
+existing request do not enqueue again; there is no historical scan/backfill. The existing
+v20 outbox/delivery tables, subscription selection, uniqueness, retries and provider-gone
+handling are reused; no migration, VAPID/configuration or hosted change is part of this candidate.
+
+Immediately before sending, the worker uses the current assignment-cycle delivery lock
+and additionally locks/checks the request: UNACKNOWLEDGED_ASSIGNMENT, PENDING, current cycle,
+correct recipient, active identity, current location and canonical Task read access. A response,
+reassignment or access revocation that wins the lock prevents sending. A dispatch already
+accepted by the provider cannot be recalled. Uncertain sends retain the existing no-automatic-resend
+marker behavior. The public payload contains only version, type, event ID, task ID and a
+same-origin `/tasks?taskId=...` deep link, never justification reasons or task descriptions.
+
+Compatibility: publish the updated Web/service worker parser before enabling this API source
+in a separately authorized release. Older service workers safely ignore the new notification
+type, so API success alone does not prove Android acceptance. Existing notification types remain
+compatible. Physical Android acceptance is PENDING. For rollback, return to the previous API
+source to stop creation of this new event type (old workers ignore this type); existing Inbox
+and other Push types remain supported. No database rollback is needed. Evaluate queued events
+before a later re-upgrade; a code rollback does not delete or unsend them.
+
+Local verification: 169 API tests across the focused Push/repository/justification Inbox files
+(including five disposable PGlite transaction/eligibility tests), 47 Web Push parser/enrollment
+tests, API/Web typecheck and builds passed. No real provider send or hosted test was executed.
+PGlite checks real SQL/transactions but do not certify concurrent PostgreSQL lock waiting;
+physical Android/provider acceptance remains a separate authorized release check.
+
+
+## Development/Test release — 2026-10-26
+
+The candidate above is now deployed at approved SHA `65acf2c14b43e8ccd784b80bb15262f99f2cba32`
+on Web first, then API. Both deployments succeeded; physical Android justification-Push
+acceptance remains PENDING. See [release evidence and rollback](PUSH-JUSTIFICATION-DEVTEST-RELEASE-20261026.md).

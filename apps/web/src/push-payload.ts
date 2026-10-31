@@ -10,6 +10,8 @@ import { brand } from "./brand";
 
 export const taskPushNotificationTitle = brand.productName;
 export const taskPushNotificationBodies: Record<TaskPushNotificationType, string> = {
+  TASK_JUSTIFICATION_REQUESTED: "Ți s-a solicitat justificarea nepreluării unui task.",
+  TASK_UNACKNOWLEDGED_REMINDER: "Taskul atribuit așteaptă preluarea de cel puțin 5 minute.",
   TASK_ADMIN_CLOSED: "Un task a fost închis administrativ.",
   TASK_ASSIGNED: "Ai primit un task nou.",
   TASK_BLOCKED: "Un task blocat necesită atenția ta.",

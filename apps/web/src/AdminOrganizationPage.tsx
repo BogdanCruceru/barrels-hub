@@ -430,57 +430,6 @@ export function AdminOrganizationPage(): React.JSX.Element {
     );
   }
 
-  function renderLocation(location: AdminLocationDto): React.JSX.Element {
-    const editing =
-      locationEditor?.mode === "edit" && locationEditor.entity?.id === location.id;
-    return (
-      <article
-        className={`organization-card ${location.active ? "" : "inactive"} ${editing ? "editing" : ""}`}
-        key={location.id}
-      >
-        <div className="user-card-heading">
-          <div>
-            <StatusBadge active={location.active} />
-            <h3>{location.name}</h3>
-            <p className="catalog-code">Cod: {location.code}</p>
-          </div>
-          <div className="action-row">
-            <button
-              className="secondary compact"
-              onClick={() => openLocationEdit(location)}
-              type="button"
-            >
-              Editează
-            </button>
-            <button
-              className="secondary compact"
-              disabled={pendingKey === `location-lifecycle-${location.id}`}
-              onClick={() => changeLocationLifecycle(location)}
-              type="button"
-            >
-              {location.active ? "Dezactivează" : "Reactivează"}
-            </button>
-          </div>
-        </div>
-        {editing ? (
-          <CatalogForm
-            code={locationCode}
-            editing
-            entityLabel="locație"
-            name={locationName}
-            onCancel={closeLocationEditor}
-            onCodeChange={setLocationCode}
-            onNameChange={setLocationName}
-            onSubmit={(event) => void saveLocation(event)}
-            pending={pendingKey === "location-save"}
-          />
-        ) : null}
-      </article>
-    );
-  }
-
-  const activeLocations = locations.filter((location) => location.active);
-
   const locationCreateForm =
     locationEditor?.mode === "create" ? (
       <CatalogForm
@@ -570,25 +519,72 @@ export function AdminOrganizationPage(): React.JSX.Element {
               <p className="eyebrow">CATALOG</p>
               <h2>Locații</h2>
             </div>
-            {activeLocations.length > 0 || locationEditor?.mode === "create" ? <button className="primary compact" onClick={openLocationCreate} type="button">
+            {locations.length > 0 || locationEditor ? <button className="primary compact" onClick={openLocationCreate} type="button">
               Adaugă locație
             </button> : null}
           </div>
           {locationCreateForm}
-          {activeLocations.length === 0 && locationEditor?.mode !== "create" ? (
-            <SetupGuidance title="Nu există locații active.">
+          {locations.length === 0 && !locationEditor ? (
+            <SetupGuidance title="Nu există încă locații">
               <p>Adaugă prima locație pentru a începe configurarea organizației.</p>
               <button className="primary compact" onClick={openLocationCreate} type="button">Adaugă locație</button>
             </SetupGuidance>
           ) : null}
-          {activeLocations.length > 0 && divisions.length === 0 ? (
+          {locations.length > 0 && divisions.length === 0 ? (
             <SetupGuidance title="Continuă cu diviziile">
               <p>Adaugă diviziile în care va lucra echipa.</p>
               <button className="secondary compact" type="button" onClick={() => setSection("divisions")}>Deschide diviziile</button>
             </SetupGuidance>
           ) : null}
           <div className="organization-card-list">
-            {activeLocations.map(renderLocation)}
+            {locations.map((location) => {
+              const editing =
+                locationEditor?.mode === "edit" && locationEditor.entity?.id === location.id;
+              return (
+                <article
+                  className={`organization-card ${location.active ? "" : "inactive"} ${editing ? "editing" : ""}`}
+                  key={location.id}
+                >
+                  <div className="user-card-heading">
+                    <div>
+                      <StatusBadge active={location.active} />
+                      <h3>{location.name}</h3>
+                      <p className="catalog-code">Cod: {location.code}</p>
+                    </div>
+                    <div className="action-row">
+                      <button
+                        className="secondary compact"
+                        onClick={() => openLocationEdit(location)}
+                        type="button"
+                      >
+                        Editează
+                      </button>
+                      <button
+                        className="secondary compact"
+                        disabled={pendingKey === `location-lifecycle-${location.id}`}
+                        onClick={() => changeLocationLifecycle(location)}
+                        type="button"
+                      >
+                        {location.active ? "Dezactivează" : "Reactivează"}
+                      </button>
+                    </div>
+                  </div>
+                  {editing ? (
+                    <CatalogForm
+                      code={locationCode}
+                      editing
+                      entityLabel="locație"
+                      name={locationName}
+                      onCancel={closeLocationEditor}
+                      onCodeChange={setLocationCode}
+                      onNameChange={setLocationName}
+                      onSubmit={(event) => void saveLocation(event)}
+                      pending={pendingKey === "location-save"}
+                    />
+                  ) : null}
+                </article>
+              );
+            })}
           </div>
         </div>
       ) : null}

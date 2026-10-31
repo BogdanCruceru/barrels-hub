@@ -513,6 +513,40 @@ describe("WorkRequestsService", () => {
     },
   );
 
+  it.each(["APPROVE", "REJECT"] as const)("rejects an Executive's own approval decision %s and keeps it out of Inbox", async action => {
+    const { service, audit, outbox } = createService();
+    const created = await service.create(reviewRequestInput("APPROVAL_REQUEST", "Cerere proprie sintetică"), `self-${action}`, executive);
+    expect((await service.listInbox(executive)).some(item => item.id === created.id)).toBe(false);
+    await service.takeForReview(created.id, executive);
+    const beforeAudit = await audit.list(), beforeOutbox = await outbox.list();
+    await expect(service.decideReview(created.id, { action, decisionComment: "Synthetic" }, executive)).rejects.toMatchObject({ status: 403 });
+    expect((await service.get(created.id, executive)).status).toBe("IN_REVIEW");
+    expect(await audit.list()).toEqual(beforeAudit); expect(await outbox.list()).toEqual(beforeOutbox);
+  });
+
+  it("stores an optional approval comment with its author, time and audit, visible to the reporter", async () => {
+    const { service, audit } = createService();
+    const created = await service.create(reviewRequestInput("APPROVAL_REQUEST", "Comentariu sintetic"), "comment-test", staff);
+    await service.takeForReview(created.id, executive);
+    const decided = await service.decideReview(created.id, { action: "APPROVE", decisionComment: "  Instrucțiuni sintetice  " }, executive);
+    expect(decided).toMatchObject({ decisionComment: "Instrucțiuni sintetice", decisionCommentAuthorId: executive.userId, decisionCommentAt: decided.updatedAt });
+    expect((await service.listInbox(staff)).find(item => item.id === created.id)).toMatchObject({ decisionComment: "Instrucțiuni sintetice" });
+    expect((await audit.list()).filter(event => event.action === "request.review_decided")).toMatchObject([{ actorId: executive.userId, metadata: { decisionComment: "Instrucțiuni sintetice", decidedAt: decided.updatedAt } }]);
+    expect((await service.listInbox(technical)).map(item => item.id)).not.toContain(created.id);
+    const otherManager = { ...executive, userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4199" };
+    expect((await service.get(created.id, otherManager)).decisionComment).toBeUndefined();
+  });
+
+  it("does not commit a decision or its audit when its outbox write fails", async () => {
+    const { service, audit, outbox } = createService();
+    const created = await service.create(reviewRequestInput("APPROVAL_REQUEST", "Atomicitate sintetică"), "comment-rollback", staff);
+    await service.takeForReview(created.id, executive);
+    vi.spyOn(outbox, "append").mockRejectedValueOnce(new Error("synthetic outbox failure"));
+    await expect(service.decideReview(created.id, { action: "APPROVE", decisionComment: "Test" }, executive)).rejects.toThrow();
+    expect((await service.get(created.id, staff)).status).toBe("IN_REVIEW");
+    expect((await audit.list()).filter(event => event.action === "request.review_decided")).toHaveLength(0);
+  });
+
   it("enforces review state, action, manager role, and location before a final decision", async () => {
     const { service } = createService();
     const approval = await service.create(
@@ -781,6 +815,7 @@ describe("WorkRequestsService", () => {
     const repository = new WorkRequestsRepository({
       enabled: true,
       query,
+      transaction: (work: (tx: DatabaseTransaction) => Promise<TaskDto>) => work({query} as unknown as DatabaseTransaction),
     } as unknown as DatabaseService);
 
     const saved = await repository.saveTask(task);
@@ -1592,6 +1627,7 @@ describe("WorkRequestsService", () => {
       updatedAt: new Date().toISOString(),
     };
     const query = vi.fn(async (text: string, _values?: readonly unknown[]) => {
+      if (text.includes("AS changed_at")) return {rows:[{changed_at:task.updatedAt}]};
       if (text.includes("FROM tasks WHERE id = $1 FOR UPDATE")) {
         return {
           rows: [
@@ -1605,9 +1641,11 @@ describe("WorkRequestsService", () => {
           ],
         };
       }
+      if (text.includes("task_reassignment_operations") && text.includes("SELECT")) return {rows:[]};
+      if (text.includes("INSERT INTO task_reassignment_operations")) return {rows:[{id:"operation"}]};
       if (text.includes("FROM manager_notifications")) return { rows: [] };
       if (text.includes("FROM users")) {
-        return { rows: [{ display_name: task.assigneeName, id: task.assigneeId }] };
+        return { rows: [{ display_name: task.assigneeName, id: task.assigneeId, active:true, location_ids:[barrelsPub], roles:["EXECUTIVE_MANAGER"] }] };
       }
       if (text.includes("FROM work_requests")) {
         return {
@@ -1657,6 +1695,7 @@ describe("WorkRequestsService", () => {
     } as unknown as DatabaseService);
 
     await repository.reassignTask({
+      operationId: "30000000-0000-4000-8000-000000000019",
       // Persistence fixture: authorization is exercised by the service integration suites.
       authorizeTaskWrite: () => undefined,
       // Storage serialization test; service eligibility is tested through real fixtures.
@@ -1835,6 +1874,44 @@ describe("WorkRequestsService", () => {
       status: "BLOCKED",
     });
     expect(await service.getManagerNotificationSummary(executive)).toMatchObject({ blocked: 1 });
+  });
+
+  it.each(["revoked", "inactive", "session-location-empty"] as const)("denies memory BLOCK after %s without effects", async cause => {
+    const f = createService();
+    const { task } = await createAssignedTask(f.service, `block-auth-${cause}`);
+    await setTaskDueAt(f.repository, task.id, new Date(Date.now() - 60_000).toISOString());
+    const before = await f.repository.findTaskById(task.id);
+    const requestBefore = await f.repository.findById(task.sourceRequestId);
+    const auditBefore = await f.audit.list(), outboxBefore = await f.outbox.list();
+    const original = f.identity.findDirectoryUser.bind(f.identity);
+    const spy = vi.spyOn(f.identity, "findDirectoryUser").mockImplementation(async id => {
+      const user = await original(id);
+      return id !== technical.userId || cause === "session-location-empty" ? user
+        : cause === "inactive" ? undefined : user ? { ...user, locationIds: [] } : undefined;
+    });
+    try {
+      await expect(f.service.transitionTask(task.id, { action: "BLOCK", note: "Synthetic reason" },
+        cause === "session-location-empty" ? { ...technical, locationIds: [] } : technical))
+        .rejects.toMatchObject({ status: 404, message: "Taskul nu a fost găsit." });
+    } finally { spy.mockRestore(); }
+    expect(await f.repository.findTaskById(task.id)).toEqual(before);
+    expect(await f.repository.findById(task.sourceRequestId)).toEqual(requestBefore);
+    expect(await f.audit.list()).toEqual(auditBefore);
+    expect(await f.outbox.list()).toEqual(outboxBefore);
+    expect(await f.repository.listManagerNotifications()).toEqual([]);
+  });
+
+  it("memory repository fails closed without a canonical identity provider", async () => {
+    const f = createService();
+    const { task } = await createAssignedTask(f.service, "block-no-identity");
+    const repository = new WorkRequestsRepository();
+    const request = await f.repository.findById(task.sourceRequestId);
+    await repository.save(request!, "synthetic-no-identity");
+    await repository.saveTask(task);
+    await expect(repository.blockTask({ actorId: task.assigneeId, taskId: task.id,
+      expectedTaskUpdatedAt: task.updatedAt, initialReviewHours: 2, note: "Synthetic reason" }))
+      .rejects.toMatchObject({ status: 404 });
+    expect(await repository.findTaskById(task.id)).toEqual(await f.repository.findTaskById(task.id));
   });
 
   it("rejects BLOCK without a reason for an overdue task", async () => {

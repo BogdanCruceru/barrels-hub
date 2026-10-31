@@ -1,3 +1,5 @@
+import { pwaOperations } from "../pwa-update-safety";
+
 export type DirectUploadErrorCode =
   | "UPLOAD_ABORTED"
   | "UPLOAD_HTTP_FAILED"
@@ -32,7 +34,7 @@ export function uploadFileToSignedUrl({
   timeoutMs = 120_000,
   url,
 }: DirectUploadInput): Promise<void> {
-  return new Promise((resolve, reject) => {
+  return pwaOperations.run("PUT", () => new Promise<void>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     let settled = false;
 
@@ -78,5 +80,5 @@ export function uploadFileToSignedUrl({
     xhr.addEventListener("timeout", () => fail("UPLOAD_TIMED_OUT"));
     signal?.addEventListener("abort", abort, { once: true });
     xhr.send(file);
-  });
+  }));
 }

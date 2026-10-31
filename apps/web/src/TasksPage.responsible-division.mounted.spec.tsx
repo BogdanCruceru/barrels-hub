@@ -10,9 +10,10 @@ import { createElement } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAttachmentFeatureAvailabilityForTests } from "./attachments/attachment-feature-state";
-import { AuthProvider } from "./auth";
+import { AuthProvider, useAuth } from "./auth";
 import { saveStoredAuthSession } from "./auth-session";
 import { TasksPage } from "./TasksPage";
+import { ApiError } from "./api";
 import {
   dispatchClick,
   dispatchEventInAct,
@@ -39,13 +40,18 @@ const apiMocks = vi.hoisted(() => ({
   listTaskSourceReportAttachments: vi.fn(),
   listTasks: vi.fn(),
   reassignTask: vi.fn(),
+  reconcileTaskReassignment: vi.fn(),
   scheduleTaskBlockageReview: vi.fn(),
   setTaskResponsibleDivision: vi.fn(),
   transitionTask: vi.fn(),
 }));
 
+vi.mock("./reassignment-recovery-store", () => import("./reassignment-recovery-store.test-fixture"));
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  checkReleaseCompatibility: async () => true,
+  getReleaseCompatibility: () => "ready",
+  subscribeReleaseCompatibility: () => () => {},
   decideTaskResumePlan: apiMocks.decideTaskResumePlan,
   clarifyBlockedTask: apiMocks.clarifyBlockedTask,
   getAttachmentDownload: apiMocks.getAttachmentDownload,
@@ -62,6 +68,7 @@ vi.mock("./api", async (importOriginal) => ({
   listTaskSourceReportAttachments: apiMocks.listTaskSourceReportAttachments,
   listTasks: apiMocks.listTasks,
   reassignTask: apiMocks.reassignTask,
+  reconcileTaskReassignment: apiMocks.reconcileTaskReassignment,
   scheduleTaskBlockageReview: apiMocks.scheduleTaskBlockageReview,
   setTaskResponsibleDivision: apiMocks.setTaskResponsibleDivision,
   transitionTask: apiMocks.transitionTask,
@@ -207,7 +214,9 @@ describe("TasksPage Responsible Division classification", () => {
       writable: true,
     });
     localStorage.clear();
+    sessionStorage.clear();
     for (const mock of Object.values(apiMocks)) mock.mockReset();
+    apiMocks.reconcileTaskReassignment.mockImplementation((_token, _taskId, input) => Promise.resolve({operationId:input.operationId,state:"ABORTED"}));
     apiMocks.getMe.mockResolvedValue(executive);
     apiMocks.getTaskResponsibleDivisionOptions.mockImplementation(
       (_token: string, currentTaskId: string) => Promise.resolve(optionsFor(currentTaskId)),
@@ -305,6 +314,223 @@ describe("TasksPage Responsible Division classification", () => {
     await flushReact();
     await flushReact();
   }
+
+  it("preserves reassignment identity and payload after uncertain failure and remount, then permits a new intentional action",async()=>{
+    const current={...baseTask,responsibleDivisionId:foodId};
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([{userId:executive.userId,displayName:'Eligible executor'}]);
+    apiMocks.reassignTask.mockRejectedValueOnce(new Error('Network response lost')).mockResolvedValue(current);
+    const mounted=await mountTasks(executive,[current]);
+    const card=await openTask(mounted),form=card.querySelector<HTMLElement>('.task-reassignment-actions')!;
+    await changeSelect(form.querySelector('select')!,executive.userId);
+    await chooseDeadline(form,'2031-09-03','18','00');
+    await dispatchClick(exactButton(form,'Reatribuie'));await flushReact();
+    expect(apiMocks.reassignTask).toHaveBeenCalledTimes(1);
+    const original=structuredClone(apiMocks.reassignTask.mock.calls[0]![2]);
+    expect(original.operationId).toMatch(/^[0-9a-f-]{36}$/i);
+    expect(form.querySelector('select')!.disabled).toBe(true);
+    expect(sessionStorage.getItem(`barrels:reassignment:${executive.userId}:${taskId}`)).toContain(original.operationId);
+    mountedRoots.splice(mountedRoots.indexOf(mounted),1);await mounted.unmount();
+    const remounted=await mountTasks(executive,[current]),secondCard=await openTask(remounted);
+    const retryForm=secondCard.querySelector<HTMLElement>('.task-reassignment-actions')!;
+    expect(remounted.container.textContent).toContain('Reîncearcă aceeași reatribuire');
+    await dispatchClick(exactButton(remounted.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    expect(apiMocks.reassignTask.mock.calls[1]![2]).toEqual(original);
+    expect(sessionStorage.getItem(`barrels:reassignment:${executive.userId}:${taskId}`)).toBeNull();
+    await changeSelect(retryForm.querySelector('select')!,executive.userId);
+    await chooseDeadline(retryForm,'2031-09-03','18','00');
+    await dispatchClick(exactButton(retryForm,'Reatribuie'));await flushReact();
+    expect(apiMocks.reassignTask.mock.calls[2]![2].operationId).not.toBe(original.operationId);
+  });
+
+  const recoveryButton='Verifică rezultatul / anulează dacă nu s-a executat';
+  const recoveryKey=`barrels:reassignment:${executive.userId}:${taskId}`;
+  function storePending(state?:'COMPLETED'|'ABORTED') {
+    const operation={operationId:crypto.randomUUID(),assigneeId:executive.userId,dueAt:'2031-09-03T18:00:00.000Z',...(state?{state}:{})};
+    sessionStorage.setItem(recoveryKey,JSON.stringify(operation));return operation;
+  }
+
+  it.each([404,405,503,'timeout'] as const)("actual Web transport never downgrades after %s and preserves UNKNOWN across remount",async failure=>{
+    const actual=await vi.importActual<typeof import('./api')>('./api');
+    apiMocks.reassignTask.mockImplementation(actual.reassignTask);
+    apiMocks.reconcileTaskReassignment.mockImplementation(actual.reconcileTaskReassignment);
+    const fetchMock=vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+      if(init?.method!=='POST')throw new TypeError('Unconfigured mounted read');
+      if(failure==='timeout')throw new TypeError('Synthetic timeout');
+      return new Response(JSON.stringify({message:'Unsupported synthetic server'}),{status:failure});
+    });
+    const posts=()=>fetchMock.mock.calls.filter(([,init])=>init?.method==='POST') as Array<[string,RequestInit]>;
+    vi.stubGlobal('fetch',fetchMock);
+    const original=storePending(),current={...baseTask,status:'RESOLVED' as const};
+    const first=await mountTasks(executive,[current]);
+    await dispatchClick(exactButton(first.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    expect(posts()).toHaveLength(1);
+    if(failure===404||failure===405)expect(first.container.textContent).toContain('Reatribuirea nu poate fi verificată cu versiunea actuală');
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(original);
+    mountedRoots.splice(mountedRoots.indexOf(first),1);await first.unmount();
+    const second=await mountTasks(executive,[current]);
+    expect(second.container.querySelector('.task-reassignment-actions')).toBeNull();
+    await dispatchClick(exactButton(second.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    expect(posts()).toHaveLength(2);
+    const calls=posts();
+    for(const [url,init] of calls) {
+      expect(url).toMatch(new RegExp(`/requests/tasks/${taskId}/reassign-v19$`));
+      expect(JSON.parse(init.body as string)).toMatchObject(original);
+    }
+    await dispatchClick(exactButton(second.container,recoveryButton));await flushReact();
+    expect(posts()).toHaveLength(3);
+    expect(posts()[2]![0]).toContain(`/reassignment-operations/${original.operationId}/reconcile`);
+    expect(posts().some(([url])=>url.endsWith('/reassign'))).toBe(false);
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(original);
+  });
+
+  it("actual v19 Web call discards replay snapshots and reloads the canonical Task",async()=>{
+    const actual=await vi.importActual<typeof import('./api')>('./api');
+    apiMocks.reassignTask.mockImplementation(actual.reassignTask);
+    const fetchMock=vi.fn(async(_url:RequestInfo|URL,init?:RequestInit)=>{
+      if(init?.method!=='POST')throw new TypeError('Unconfigured mounted read');
+      return new Response(JSON.stringify({...baseTask,title:'Historical replay'}),{status:201});
+    });
+    vi.stubGlobal('fetch',fetchMock);
+    const original=storePending(),canonical={...baseTask,title:'Canonical current Task',status:'RESOLVED' as const};
+    const mounted=await mountTasks(executive,[canonical]);
+    await dispatchClick(exactButton(mounted.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    const posts=fetchMock.mock.calls.filter(([,init])=>init?.method==='POST') as Array<[string,RequestInit]>;
+    const [url,init]=posts[0]!;
+    expect(url).toMatch(/\/reassign-v19$/);expect(JSON.parse(init.body as string)).toMatchObject(original);
+    expect(posts).toHaveLength(1);
+    expect(apiMocks.listTasks.mock.calls.length).toBeGreaterThan(1);
+    expect(mounted.container.textContent).toContain('Canonical current Task');
+    expect(mounted.container.textContent).not.toContain('Historical replay');
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+  });
+
+  it("a late unmounted A response cannot remove a newer pending B identity",async()=>{
+    const current={...baseTask,responsibleDivisionId:foodId};
+    const lateA=deferred<TaskDto>(),pendingB=deferred<TaskDto>();
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([{userId:executive.userId,displayName:'Eligible'}]);
+    apiMocks.reassignTask.mockReturnValueOnce(lateA.promise).mockResolvedValueOnce(current).mockReturnValueOnce(pendingB.promise);
+    const first=await mountTasks(executive,[current]),firstCard=await openTask(first);
+    const firstForm=firstCard.querySelector<HTMLElement>('.task-reassignment-actions')!;
+    await changeSelect(firstForm.querySelector('select')!,executive.userId);
+    await dispatchClick(exactButton(firstForm,'Reatribuie'));await flushReact();
+    const operationA=JSON.parse(sessionStorage.getItem(recoveryKey)!);
+    mountedRoots.splice(mountedRoots.indexOf(first),1);await first.unmount();
+    const second=await mountTasks(executive,[current]);await openTask(second);
+    await dispatchClick(exactButton(second.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+    const secondForm=taskCard(second.container).querySelector<HTMLElement>('.task-reassignment-actions')!;
+    await changeSelect(secondForm.querySelector('select')!,executive.userId);
+    await dispatchClick(exactButton(secondForm,'Reatribuie'));await flushReact();
+    const operationB=JSON.parse(sessionStorage.getItem(recoveryKey)!);
+    expect(operationB.operationId).not.toBe(operationA.operationId);
+    const reads=apiMocks.listTasks.mock.calls.length;
+    lateA.resolve(current);await flushReact();
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(operationB);
+    expect(apiMocks.listTasks).toHaveBeenCalledTimes(reads);
+    pendingB.resolve(current);await flushReact();
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+  });
+
+  it("definitive rejection stays fenced until explicit ABORTED reconciliation and canonical refresh",async()=>{
+    const current={...baseTask,responsibleDivisionId:foodId};
+    apiMocks.listAssignmentEligibleAssignees.mockResolvedValue([{userId:executive.userId,displayName:'Eligible'}]);
+    apiMocks.reassignTask.mockRejectedValueOnce(new ApiError('Deadline expired',400));
+    const mounted=await mountTasks(executive,[current]),card=await openTask(mounted);
+    const form=card.querySelector<HTMLElement>('.task-reassignment-actions')!;
+    await changeSelect(form.querySelector('select')!,executive.userId);
+    await dispatchClick(exactButton(form,'Reatribuie'));await flushReact();
+    const original=JSON.parse(sessionStorage.getItem(recoveryKey)!);
+    expect(apiMocks.reassignTask).toHaveBeenCalledTimes(1);
+    expect(form.querySelector('select')!.disabled).toBe(true);
+    await dispatchClick(exactButton(mounted.container,recoveryButton));await flushReact();
+    expect(apiMocks.reconcileTaskReassignment).toHaveBeenCalledWith('test-token',taskId,expect.objectContaining(original));
+    expect(apiMocks.listTasks.mock.calls.length).toBeGreaterThan(1);
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+    expect(taskCard(mounted.container).querySelector<HTMLSelectElement>('.task-reassignment-actions select')!.disabled).toBe(false);
+    expect(mounted.container.textContent).toContain('anulată în siguranță');
+  });
+
+  it.each(['BLOCKED','RESOLVED','ADMIN_CLOSED'] as const)("UNKNOWN and lost reconciliation response survive navigation with a hidden %s form",async status=>{
+    const original=storePending(),current={...baseTask,status,responsibleDivisionId:foodId};
+    apiMocks.reconcileTaskReassignment.mockRejectedValueOnce(new Error('Response timeout'))
+      .mockResolvedValue({operationId:original.operationId,state:'ABORTED'});
+    const first=await mountTasks(executive,[current]);
+    expect(first.container.querySelector('.task-reassignment-actions')).toBeNull();
+    await dispatchClick(exactButton(first.container,recoveryButton));await flushReact();
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(original);
+    mountedRoots.splice(mountedRoots.indexOf(first),1);await first.unmount();
+    const second=await mountTasks(executive,[current]);
+    expect(second.container.querySelector('.task-reassignment-actions')).toBeNull();
+    await dispatchClick(exactButton(second.container,recoveryButton));await flushReact();
+    expect(apiMocks.reconcileTaskReassignment.mock.calls.map(call=>call[2].operationId)).toEqual([original.operationId,original.operationId]);
+    expect(apiMocks.reassignTask).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+  });
+
+  it("lost-response replay refreshes canonical resolved state instead of applying its historical Task DTO",async()=>{
+    const original=storePending(),current={...baseTask,title:'Canonical current title',status:'RESOLVED' as const,assigneeName:'Canonical executor',updatedAt:'2031-09-03T19:00:00.000Z'};
+    apiMocks.reassignTask.mockResolvedValue({...baseTask,title:'Historical title',assigneeName:'Historical executor'});
+    const mounted=await mountTasks(executive,[current]);
+    await dispatchClick(exactButton(mounted.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    expect(apiMocks.reassignTask).toHaveBeenCalledWith('test-token',taskId,expect.objectContaining(original));
+    expect(taskCard(mounted.container).textContent).toContain('Canonical current title');
+    expect(taskCard(mounted.container).textContent).not.toContain('Historical title');
+    expect(taskCard(mounted.container).textContent).toContain('Rezolvat');
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+  });
+
+  it("a late canonical read cannot overwrite newer authorized Task data or unlock a new intention",async()=>{
+    const original=storePending(),late=deferred<TaskDto[]>(),newer={...baseTask,title:'Newer canonical title',status:'RESOLVED' as const};
+    const mounted=await mountTasks(executive,[baseTask]);
+    apiMocks.listTasks.mockReturnValueOnce(late.promise).mockResolvedValue([newer]);
+    apiMocks.reconcileTaskReassignment.mockResolvedValue({operationId:original.operationId,state:'COMPLETED'});
+    await dispatchClick(exactButton(mounted.container,recoveryButton));await flushReact();
+    await dispatchEventInAct(window,new Event('barrels:task-access-revalidate'));await flushReact();
+    late.resolve([baseTask]);await flushReact();
+    expect(taskCard(mounted.container).textContent).toContain('Newer canonical title');
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toMatchObject({operationId:original.operationId,state:'COMPLETED'});
+    await dispatchClick(exactButton(mounted.container,'Reîncarcă datele curente'));await flushReact();
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+  });
+
+  it("revoked access retains UNKNOWN without leaking operation results or enabling a new submission",async()=>{
+    const original=storePending();apiMocks.reconcileTaskReassignment.mockRejectedValue(new ApiError('Forbidden',403));
+    const mounted=await mountTasks(executive,[]);
+    await dispatchClick(exactButton(mounted.container,recoveryButton));await flushReact();
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(original);
+    expect(mounted.container.textContent).toContain('O reatribuire anterioară');
+    expect(mounted.container.textContent).not.toContain(baseTask.title);
+    expect(apiMocks.reassignTask).not.toHaveBeenCalled();
+  });
+
+  it("restored terminal hints are reauthorized by the server rather than trusted from browser storage",async()=>{
+    const original=storePending('ABORTED');apiMocks.reconcileTaskReassignment.mockRejectedValue(new ApiError('Forbidden',403));
+    const mounted=await mountTasks(executive,[]);
+    await dispatchClick(exactButton(mounted.container,'Reîncarcă datele curente'));await flushReact();
+    expect(apiMocks.reconcileTaskReassignment).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(original);
+  });
+
+  it("token refresh permits the same pending identity without stale callbacks releasing a newer in-flight retry",async()=>{
+    const original=storePending(),oldResponse=deferred<TaskDto>(),newResponse=deferred<TaskDto>();
+    apiMocks.reassignTask.mockReturnValueOnce(oldResponse.promise).mockReturnValueOnce(newResponse.promise);
+    function AccessReload(){const auth=useAuth();return createElement('button',{onClick:()=>void auth.reloadAccess()},'Reload access');}
+    saveStoredAuthSession(localStorage,{principal:executive,token:'test-token'});
+    const mounted=await mountReact(createElement(MemoryRouter,{initialEntries:['/tasks']},
+      createElement(AuthProvider,null,createElement('div',null,createElement(AccessReload),createElement(TasksPage)))));
+    mountedRoots.push(mounted);await flushReact();await flushReact();
+    await dispatchClick(exactButton(mounted.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    saveStoredAuthSession(localStorage,{principal:executive,token:'renewed-token'});
+    await dispatchClick(exactButton(mounted.container,'Reload access'));await flushReact();await flushReact();
+    expect(exactButton(mounted.container,'Reîncearcă aceeași reatribuire').disabled).toBe(false);
+    await dispatchClick(exactButton(mounted.container,'Reîncearcă aceeași reatribuire'));await flushReact();
+    expect(apiMocks.reassignTask.mock.calls[1]).toEqual(['renewed-token',taskId,expect.objectContaining(original)]);
+    oldResponse.resolve(baseTask);await flushReact();
+    expect(exactButton(mounted.container,'Reîncearcă aceeași reatribuire').disabled).toBe(true);
+    expect(JSON.parse(sessionStorage.getItem(recoveryKey)!)).toEqual(original);
+    newResponse.resolve(baseTask);await flushReact();
+    expect(sessionStorage.getItem(recoveryKey)).toBeNull();
+  });
 
   it("updates canonical read-only labels and ignores late Division A eligibility on the same Task", async () => {
     const currentTask = prepareFoodClassification();

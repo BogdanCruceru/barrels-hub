@@ -32,6 +32,13 @@ const payload = {
 describe("WebPushSender", () => {
   beforeEach(() => sendNotification.mockReset());
 
+  it("passes a socket timeout for lock-coordinated cycle notifications", async () => {
+    sendNotification.mockResolvedValue({ statusCode: 201 });
+    const sender = new WebPushSender(new ConfigService({VAPID_PUBLIC_KEY:publicKey,VAPID_PRIVATE_KEY:privateKey,VAPID_SUBJECT:"mailto:synthetic@example.invalid"}));
+    await sender.send(subscription,payload,300,10000);
+    expect(sendNotification.mock.calls[0]![2]).toMatchObject({timeout:10000});
+  });
+
   it("uses server-only VAPID configuration and sends the minimal payload", async () => {
     sendNotification.mockResolvedValue({ statusCode: 201 });
     const sender = new WebPushSender(

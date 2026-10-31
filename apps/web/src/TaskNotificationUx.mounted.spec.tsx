@@ -23,6 +23,7 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
+  getAttentionOverview: vi.fn(),
   getManagerNotificationSummary: vi.fn(),
   getMe: vi.fn(),
   getTaskSummary: vi.fn(),
@@ -32,6 +33,7 @@ const apiMocks = vi.hoisted(() => ({
 
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  getAttentionOverview: apiMocks.getAttentionOverview,
   getManagerNotificationSummary: apiMocks.getManagerNotificationSummary,
   getMe: apiMocks.getMe,
   getTaskSummary: apiMocks.getTaskSummary,
@@ -139,6 +141,8 @@ function pendingProblemRequest(id: string): WorkRequestDto {
   };
 }
 
+const overview = (actionCount: number) => ({ taskActions: [], tasks: [], entries: [], actionCount, unreadInformationCount: 0 });
+
 describe("task notification UX", () => {
   const mountedRoots: MountedReact[] = [];
   let restoreActEnvironment: (() => void) | undefined;
@@ -147,6 +151,7 @@ describe("task notification UX", () => {
     restoreActEnvironment = enableReactActEnvironment();
     localStorage.clear();
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
+    apiMocks.getAttentionOverview.mockReset().mockResolvedValue(overview(0));
     apiMocks.getMe.mockReset().mockResolvedValue(principal);
     apiMocks.getTaskSummary.mockReset().mockResolvedValue(activeInProgress);
     apiMocks.getManagerNotificationSummary.mockReset().mockResolvedValue(noManagerNotifications);
@@ -248,7 +253,8 @@ describe("task notification UX", () => {
     );
   });
 
-  it("uses Inbox for the initial assigned signal while Taskuri keeps the active count", async () => {
+  it("uses the server Inbox action count while Taskuri keeps the active count", async () => {
+    apiMocks.getAttentionOverview.mockResolvedValue(overview(1));
     apiMocks.getTaskSummary.mockResolvedValue({
       ...activeInProgress,
       assigned: 1,
@@ -280,7 +286,8 @@ describe("task notification UX", () => {
     expect(inboxLink?.querySelector(".notification-badge")).toBeNull();
   });
 
-  it("adds submitted approvals and suggestions to the Inbox badge without double-counting tasks", async () => {
+  it("shows the server count for approvals and suggestions", async () => {
+    apiMocks.getAttentionOverview.mockResolvedValue(overview(2));
     apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
     apiMocks.listInbox.mockResolvedValue([
       reviewRequest("APPROVAL_REQUEST", "84f652d3-12c0-4e31-8373-1a4785fb58ef"),
@@ -296,7 +303,8 @@ describe("task notification UX", () => {
     expect(inboxLink?.querySelector(".notification-badge")?.textContent).toBe("2");
   });
 
-  it("adds actionable PROBLEM_REPORT items to the Inbox badge and excludes stale ones", async () => {
+  it("shows the server count for actionable problem reports", async () => {
+    apiMocks.getAttentionOverview.mockResolvedValue(overview(2));
     apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
     const stalePending = pendingProblemRequest("84f652d3-12c0-4e31-8373-1a4785fb58f2");
     stalePending.status = "CLOSED";
@@ -324,6 +332,7 @@ describe("task notification UX", () => {
   ] as const)(
     "counts an unread reporter %s/%s decision in the Inbox badge",
     async (kind, status) => {
+      apiMocks.getAttentionOverview.mockResolvedValue(overview(1));
       apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
       apiMocks.listInbox.mockResolvedValue([
         {
@@ -348,7 +357,8 @@ describe("task notification UX", () => {
     },
   );
 
-  it("removes the request Inbox badge signal after takeover to IN_REVIEW", async () => {
+  it("updates the request Inbox badge from the server after takeover", async () => {
+    apiMocks.getAttentionOverview.mockResolvedValueOnce(overview(1)).mockResolvedValue(overview(0));
     apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
     apiMocks.listInbox
       .mockResolvedValueOnce([reviewRequest("SUGGESTION", "84f652d3-12c0-4e31-8373-1a4785fb58f0")])

@@ -8,6 +8,7 @@ import {
 import { PROCESSING_RECOVERY_INTERVAL_SECONDS } from "./attachment-processing.policy";
 import { ATTACHMENT_RUNTIME, type AttachmentRuntime } from "./attachment-runtime.provider";
 import { drainBounded, jitteredDelay } from "./attachment-worker.utils";
+import type { ReleaseState } from "../release/release-state";
 
 export const PROCESSING_FIRST_CYCLE_MS = 1_000;
 export const PROCESSING_AFTER_JOB_MS = 1_000;
@@ -16,6 +17,11 @@ export const PROCESSING_ERROR_BACKOFF_MS = [30_000, 60_000, 120_000, 240_000, 30
 
 @Injectable()
 export class AttachmentProcessingWorker implements OnApplicationBootstrap, OnApplicationShutdown {
+  private release?: ReleaseState;
+  attachRelease(release:ReleaseState):void {
+    this.release=release;
+    release.onStop(()=>{this.stopping=true;if(this.timer)clearTimeout(this.timer);this.timer=undefined;});
+  }
   private readonly logger = new Logger(AttachmentProcessingWorker.name);
   private activeCycle?: Promise<void>;
   private consecutiveErrors = 0;
@@ -45,11 +51,12 @@ export class AttachmentProcessingWorker implements OnApplicationBootstrap, OnApp
     this.timer = setTimeout(() => {
       this.timer = undefined;
       if (this.stopping) return;
-      const cycle = this.runCycle();
+      const cycle = this.release ? this.release.work(()=>this.runCycle()) : this.runCycle();
       this.activeCycle = cycle;
-      void cycle.finally(() => {
+      const finished=() => {
         if (this.activeCycle === cycle) this.activeCycle = undefined;
-      });
+      };
+      void cycle.then(finished,()=>{this.release?.markUnresolved("attachment_cycle_rejected");finished();});
     }, delayMs);
   }
 
@@ -76,8 +83,10 @@ export class AttachmentProcessingWorker implements OnApplicationBootstrap, OnApp
         result.outcome === "TRANSITION_UNRESOLVED"
       ) {
         this.logger.warn(`Attachment processing completed with ${result.outcome}.`);
+        if(result.outcome!=="STALE")this.release?.markUnresolved("attachment_transition_unresolved");
       }
     } catch (error) {
+      if(this.stopping)this.release?.markUnresolved("attachment_cycle_failed_during_drain");
       const backoff =
         PROCESSING_ERROR_BACKOFF_MS[
           Math.min(this.consecutiveErrors, PROCESSING_ERROR_BACKOFF_MS.length - 1)

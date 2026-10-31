@@ -1,4 +1,7 @@
+import { pwaOperations } from "./pwa-update-safety";
 import { brand } from "./brand";
+import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
+import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
 import type {
   RequestReportExportQuery,
   RequestReportQuery,
@@ -25,6 +28,8 @@ import type {
   AssignmentDecisionInput,
   AttachmentDto,
   AuthPrincipal,
+  TaskReassignmentReconciliationInput,
+  TaskReassignmentReconciliationResultDto,
   CreateLinkedApprovalInput,
   LinkedApprovalDecisionInput,
   LinkedApprovalDto,
@@ -75,6 +80,54 @@ import type {
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "http://localhost:3000/api/v1";
 const renewableApiUrl = "/api/v1";
+
+export type ReleaseCompatibility = "checking" | "ready" | "maintenance" | "incompatible" | "unavailable";
+let releaseCompatibility: ReleaseCompatibility = "checking";
+let releaseCheck = 0;
+const releaseListeners = new Set<() => void>();
+export const getReleaseCompatibility = () => releaseCompatibility;
+export function subscribeReleaseCompatibility(listener: () => void): () => void {
+  releaseListeners.add(listener); return () => { releaseListeners.delete(listener); };
+}
+export function recoveryInstance(): string {
+  const url = new URL(apiUrl, window.location.href);
+  if (url.username || url.password || url.search || url.hash) throw new Error("Unsafe API context");
+  return url.href.replace(/\/$/, "");
+}
+export async function checkReleaseCompatibility(): Promise<boolean> {
+  const version = ++releaseCheck;
+  const publish = (state: ReleaseCompatibility) => {
+    if (version !== releaseCheck) return;
+    releaseCompatibility = state; for (const listener of releaseListeners) listener();
+  };
+  // Retain the last known warning while a recovery check is in progress.
+  if (releaseCompatibility === "checking") publish("checking");
+  const abort = new AbortController(), timer = setTimeout(() => abort.abort(), 8_000);
+  try {
+    const response = await fetch(`${apiUrl}/health/ready`, {cache:"no-store", signal:abort.signal});
+    if (!response.ok) { publish(response.status === 503 ? "maintenance" : response.status === 404 ? "incompatible" : "unavailable"); return false; }
+    const value = await response.json();
+    const compatible = value?.status === "ready" && value.protocols?.reassignment === "reassign-v19-uuid-v1" && value.protocols?.reconciliation === "reassignment-terminal-v1";
+    publish(compatible ? "ready" : "incompatible");
+    return version === releaseCheck && compatible;
+  } catch { publish("unavailable"); return false; }
+  finally { clearTimeout(timer); }
+}
+export function startReleaseChecks(): () => void {
+  const check = () => { void checkReleaseCompatibility(); };
+  const visibility = () => { if (document.visibilityState === "visible") check(); };
+  check();
+  const recoveryTimer = window.setInterval(() => {
+    if (document.visibilityState === "visible" && releaseCompatibility !== "ready") check();
+  }, 30_000);
+  window.addEventListener("pageshow", check); window.addEventListener("focus", check); window.addEventListener("online", check);
+  document.addEventListener("visibilitychange", visibility);
+  return () => {
+    window.clearInterval(recoveryTimer);
+    window.removeEventListener("pageshow", check); window.removeEventListener("focus", check); window.removeEventListener("online", check);
+    document.removeEventListener("visibilitychange", visibility);
+  };
+}
 
 let unauthorizedHandler: ((rejectedToken: string) => void) | undefined;
 let tokenRenewalHandler: ((rejectedToken: string) => Promise<string | null>) | undefined;
@@ -127,6 +180,11 @@ async function request<T>(
   mayRenew = true,
   decode: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>,
 ): Promise<T> {
+  return pwaOperations.run(options.method ?? "GET", () => performRequest(path, options, baseUrl, mayRenew, decode));
+}
+
+async function performRequest<T>(path: string, options: RequestInit, baseUrl: string, mayRenew: boolean,
+  decode: (response: Response) => Promise<T>): Promise<T> {
   const requestUrl = `${baseUrl}${path}`;
   const response = await fetch(requestUrl, options);
   if (!response.ok) {
@@ -843,13 +901,20 @@ export function transitionTask(
   );
 }
 
+export function reconcileTaskReassignment(
+  token: string, taskId: string, input: TaskReassignmentReconciliationInput,
+): Promise<TaskReassignmentReconciliationResultDto> {
+  return request(`/requests/tasks/${taskId}/reassignment-operations/${input.operationId}/reconcile`,
+    authorized(token,{method:"POST",body:JSON.stringify({assigneeId:input.assigneeId,dueAt:input.dueAt})}));
+}
+
 export function reassignTask(
   token: string,
   taskId: string,
-  input: TaskReassignmentInput,
+  input: TaskReassignmentInput & {operationId:string},
 ): Promise<TaskDto> {
   return request<TaskDto>(
-    `/requests/tasks/${taskId}/reassign`,
+    `/requests/tasks/${taskId}/reassign-v19`,
     authorized(token, { body: JSON.stringify(input), method: "POST" }),
   );
 }
@@ -1042,3 +1107,40 @@ export function removePushSubscription(
     authorized(token, { body: JSON.stringify(input), method: "DELETE" }),
   );
 }
+
+export function listTaskJustifications(token: string, taskId: string) {
+  return request<TaskJustificationContextDto>(`/requests/tasks/${taskId}/unacknowledged-justifications`, authorized(token));
+}
+
+export function submitTaskJustificationReview(token: string, taskId: string, requestId: string, input: ReviewTaskJustificationInput) {
+  return request<TaskJustificationContextDto>(`/requests/tasks/${taskId}/unacknowledged-justifications/${requestId}/review-events`,
+    authorized(token, { method: "POST", body: JSON.stringify(input) }));
+}
+
+export function listJustificationNotifications(token: string) {
+  return request<TaskJustificationNotificationDto[]>("/requests/justification-notifications", authorized(token));
+}
+
+export function markJustificationNotificationRead(token: string, id: string) {
+  return request<TaskJustificationNotificationDto>(`/requests/justification-notifications/${id}/read`, authorized(token, { method: "POST" }));
+}
+
+export function createTaskJustification(token: string, taskId: string, assignmentCycleId: string | null) {
+  return request<TaskJustificationContextDto>(`/requests/tasks/${taskId}/unacknowledged-justifications`, authorized(token, {
+    method: "POST", body: JSON.stringify({ assignmentCycleId }),
+  }));
+}
+
+export function respondTaskJustification(token: string, taskId: string, requestId: string, reason: string) {
+  return request<TaskJustificationContextDto>(`/requests/tasks/${taskId}/unacknowledged-justifications/${requestId}/response`, authorized(token, {
+    method: "POST", body: JSON.stringify({ reason }),
+  }));
+}
+
+export const listManagerialWorkload = (token:string) => request<ManagerialWorkloadItemDto[]>("/managerial-workload",authorized(token));
+export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications",authorized(token));
+
+
+export const getAttentionOverview = (token:string) => request<import("@barrels/contracts").AttentionOverviewDto>("/attention-overview",authorized(token));
+export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>
+  request<import("@barrels/contracts").MarkInformationReadResultDto>("/information-read",{...authorized(token),method:"POST",body:JSON.stringify({items})});

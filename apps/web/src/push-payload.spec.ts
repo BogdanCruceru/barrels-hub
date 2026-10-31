@@ -19,6 +19,7 @@ const eventId = "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec";
 const taskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
 const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
 const cases = [
+  ["TASK_JUSTIFICATION_REQUESTED", "Ți s-a solicitat justificarea nepreluării unui task.", "/tasks"],
   ["TASK_ASSIGNED", "Ai primit un task nou.", "/tasks"],
   ["TASK_REASSIGNED", "Ți-a fost reatribuit un task.", "/tasks"],
   ["TASK_DEADLINE_UPDATED", "Termenul taskului tău a fost actualizat.", "/tasks"],

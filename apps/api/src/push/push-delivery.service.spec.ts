@@ -5,6 +5,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { describe, expect, it, vi } from "vitest";
+import { ReleaseState } from "../release/release-state";
 import { AuthorizationService } from "../authorization/authorization.service";
 import type { PushDeliveryConfig } from "./push-delivery.config";
 import type { PushDeliveryRepository } from "./push-delivery.repository";
@@ -40,6 +41,33 @@ const databaseNow = "2026-08-17T10:10:00.000Z";
 const dueAt = "2026-08-17T10:05:00.000Z";
 
 describe("Phase D linked notification revalidation",()=>{
+  it.each(["EXECUTIVE_MANAGER", "LOCATION_MANAGER"] as const)("suppresses queued self-approval alerts for %s in both workflows", async role => {
+    for (const linked of [false, true]) {
+      const context=validRequestContext("APPROVAL_REQUEST");
+      context.recipient!.roles=[role]; context.request!.request.reporterId=recipientId;
+      if(linked){ context.request!.request.sourceTaskId=taskId; context.linkedAuthorityAllowed=true; }
+      const harness=deliveryHarness({context}); await harness.service.runOnce();
+      expect(harness.sender.send).not.toHaveBeenCalled();
+      expect(harness.repository.cancelDelivery).toHaveBeenCalledWith(context.deliveryId,expect.any(String),"REQUEST_REVIEW_STATE_CHANGED");
+    }
+  });
+  it.each([false,true])("suppresses queued approval alerts with missing requester (linked=%s)", async linked => {
+    const context=validRequestContext("APPROVAL_REQUEST"); context.request!.request.reporterId="";
+    if(linked){context.request!.request.sourceTaskId=taskId;context.linkedAuthorityAllowed=true;}
+    const harness=deliveryHarness({context});await harness.service.runOnce();
+    expect(harness.sender.send).not.toHaveBeenCalled();
+    expect(harness.repository.cancelDelivery).toHaveBeenCalledWith(context.deliveryId,expect.any(String),"REQUEST_REVIEW_STATE_CHANGED");
+  });
+  it.each([false,true])("allows approval alerts for another authorized manager (linked=%s)", linked => {
+    const context=validRequestContext("APPROVAL_REQUEST");
+    if(linked){context.request!.request.sourceTaskId=taskId;context.linkedAuthorityAllowed=true;}
+    expect(revalidationFailure(context,new AuthorizationService())).toBeNull();
+  });
+  it.each([false,true])("allows queued decision notification for the original requester (linked=%s)", linked => {
+    const context=validDecisionContext("APPROVAL_REQUEST","APPROVED");
+    if(linked)context.request!.request.sourceTaskId=taskId;
+    expect(revalidationFailure(context,new AuthorizationService())).toBeNull();
+  });
   it.each(["scope revoked", "role revoked", "location revoked", "personal access revoked"])("independent delivery suppresses %s before provider call", async () => {
     const context = validRequestContext("APPROVAL_REQUEST");
     context.independentAuthorityAllowed = false;
@@ -516,6 +544,36 @@ function deliveryHarness(
   );
   return { claim, context, recipients, repository, sender, service };
 }
+
+describe('coordinated Push release drain',()=>{
+  it('finishes an already claimed send, waits for its receipt and never claims another batch',async()=>{
+    const h=deliveryHarness(),state=new ReleaseState();state.serve();h.service.attachRelease(state);
+    let sent!:()=>void,entered!:()=>void;
+    const sending=new Promise<void>(resolve=>{entered=resolve;});
+    h.sender.send.mockImplementation(async()=>{entered();await new Promise<void>(resolve=>{sent=resolve;});return {statusCode:201};});
+    const active=h.service.runOnce();await sending;
+    expect(await state.drain(1)).toMatchObject({status:'INCOMPLETE'});
+    await h.service.runOnce();expect(h.repository.claimDeliveries).toHaveBeenCalledTimes(1);
+    sent();await active;expect(h.repository.markDeliverySent).toHaveBeenCalledOnce();
+    expect(await state.drain()).toMatchObject({status:'COMPLETE'});await h.service.onApplicationShutdown();
+  });
+  it('a stop during scanning cannot enter the next claim stage',async()=>{
+    const h=deliveryHarness(),state=new ReleaseState();h.service.attachRelease(state);
+    let finish!:()=>void;
+    h.repository.scanDeadlineSources.mockImplementation(async()=>{await new Promise<void>(resolve=>{finish=resolve;});return 0;});
+    const active=h.service.runOnce();
+    while(!finish)await Promise.resolve();state.beginDrain();finish();await active;
+    expect(h.repository.claimDeliveries).not.toHaveBeenCalled();expect(await state.drain()).toMatchObject({status:'COMPLETE'});
+  });
+  it('unknown external delivery retains its lease, stops processing and fails the release gate without retry',async()=>{
+    const h=deliveryHarness({provider:new Error('synthetic transport outcome unknown')}),state=new ReleaseState();
+    h.repository.claimDeliveries.mockResolvedValue([h.claim,{...h.claim,deliveryId:'second-synthetic-claim'}]);
+    h.service.attachRelease(state);await h.service.runOnce();await h.service.runOnce();
+    expect(h.sender.send).toHaveBeenCalledOnce();expect(h.repository.retryDelivery).not.toHaveBeenCalled();
+    expect(h.repository.markDeliverySent).not.toHaveBeenCalled();expect(h.repository.markPushEventPublishedIfTerminal).not.toHaveBeenCalled();
+    expect(await state.drain()).toMatchObject({status:'INCOMPLETE',unresolved:1});
+  });
+});
 
 describe("generic push event derivation", () => {
   it.each(sourceCases)("derives $pushType from $sourceType", (testCase) => {
@@ -1271,5 +1329,56 @@ describe("PushDeliveryService orchestration", () => {
   it("caps retry delay and keeps deterministic jitter injectable", () => {
     expect(retryDelaySeconds(10, 30, 3_600, () => 1)).toBe(3_600);
     expect(retryDelaySeconds(1, 30, 3_600, () => 0)).toBe(15);
+  });
+});
+
+
+describe("justification request Push dispatch", () => {
+  function harness() {
+    const context = validContext("TASK_ASSIGNED");
+    context.event = { ...context.event, taskId, sourceEventId: requestId, type: "TASK_JUSTIFICATION_REQUESTED",
+      expected: { kind: "JUSTIFICATION_PENDING", assigneeId: recipientId,
+        assignmentCycleId: eventId, justificationRequestId: requestId } };
+    const h = deliveryHarness({ context });
+    Object.assign(h.repository, {
+      withAssignmentDelivery: vi.fn(async (_claim, work) => { await work(h.repository); return true; }),
+      markAssignmentDispatchStarted: vi.fn(async () => true),
+    });
+    return h;
+  }
+  it("sends only a generic task deep link after locked eligibility validation", async () => {
+    const h = harness();
+    await h.service.runOnce();
+    expect(h.sender.send).toHaveBeenCalledTimes(1);
+    expect(h.sender.send.mock.calls[0]?.[1]).toEqual({ v: 1, eventId, taskId,
+      type: "TASK_JUSTIFICATION_REQUESTED", url: `/tasks?taskId=${taskId}` });
+    expect(h.repository.markDeliverySent).toHaveBeenCalled();
+  });
+  it("never sends when the request/cycle eligibility check fails", async () => {
+    const h = harness();
+    (h.repository as unknown as { withAssignmentDelivery: ReturnType<typeof vi.fn> }).withAssignmentDelivery.mockResolvedValue(false);
+    await h.service.runOnce();
+    expect(h.sender.send).not.toHaveBeenCalled();
+    expect(h.repository.cancelDelivery).toHaveBeenCalled();
+  });
+  it("rechecks canonical Task access immediately before sending", async () => {
+    const h = harness(); h.repository.canReadTask.mockResolvedValue(false);
+    await h.service.runOnce();
+    expect(h.sender.send).not.toHaveBeenCalled();
+    expect(h.repository.cancelDelivery).toHaveBeenCalledWith(expect.any(String), expect.any(String), "TASK_READ_FORBIDDEN");
+  });
+  it("rejects forged recipient, request identity and mismatched event kinds", () => {
+    const h = harness(), e = h.context.event;
+    expect(parseDerivedPushPayload(e)).toEqual(e);
+    expect(parseDerivedPushPayload({ ...e, recipientUserId: otherUserId })).toBeNull();
+    expect(parseDerivedPushPayload({ ...e, sourceEventId: eventId })).toBeNull();
+    expect(parseDerivedPushPayload({ ...e, type: "TASK_ASSIGNED" })).toBeNull();
+  });
+  it("suppresses inactive users and missing/expired subscriptions", async () => {
+    for (const mutate of [
+      (c: PushDeliveryContext) => { c.recipient!.active = false; },
+      (c: PushDeliveryContext) => { c.subscription = null; },
+      (c: PushDeliveryContext) => { c.subscription!.expirationTime = stateTime; },
+    ]) { const h = harness(); mutate(h.context); await h.service.runOnce(); expect(h.sender.send).not.toHaveBeenCalled(); }
   });
 });

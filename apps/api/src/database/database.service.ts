@@ -1,3 +1,6 @@
+import { applySchemaMigrationV19 } from "./schema-v19";
+import { applySchemaMigrationV20 } from "./schema-v20";
+import { connectionTag, schemaPolicy, type ReleaseState } from "../release/release-state";
 import { mkdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -1142,6 +1145,14 @@ export interface DatabaseTransaction {
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
+  private release?: ReleaseState;
+  attachRelease(release: ReleaseState): void { this.release=release; }
+  get releaseReady(): boolean { return !this.release || this.release.ready; }
+  async readiness(): Promise<boolean> {
+    if (!this.enabled || !this.releaseReady) return false;
+    try { await this.query("SELECT 1"); return (await this.schemaState()).version===CURRENT_SCHEMA_VERSION; }
+    catch { return false; }
+  }
   private readonly logger = new Logger(DatabaseService.name);
   private pglite?: PGlite;
   private pool?: Pool;
@@ -1176,6 +1187,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async onModuleInit(): Promise<void> {
+    const policy=schemaPolicy(this.config.get<unknown>("API_SCHEMA_POLICY"));
     const profile = this.providerProfile();
     if (!this.enabled) {
       this.logger.warn("DATA_STORE=memory: datele se reseteaza la repornirea API-ului.");
@@ -1183,16 +1195,30 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
 
     await this.connect();
+    if(policy==="verify") {
+      const state=await this.schemaState();
+      if(state.version!==CURRENT_SCHEMA_VERSION) throw new Error("Schema startup verification requires the current schema; migration is not authorized.");
+      if(state.origin==="CLEAN_BASELINE") this.assertCleanDemoDisabled();
+      return;
+    }
     await this.withInitializationLock(async () => {
       const state = await classifySchema(this.schemaExecutor(), this.persistentEngine(), profile);
+      if (state.version === CURRENT_SCHEMA_VERSION) {
+        if (state.origin === "CLEAN_BASELINE") this.assertCleanDemoDisabled();
+        return;
+      }
       if (state.origin === "CLEAN_BASELINE") {
         this.assertCleanDemoDisabled();
         await this.runSchemaMigrationV18();
+        await this.runSchemaMigrationV19();
+        await this.runSchemaMigrationV20();
         return;
       }
       await this.runLegacyMigrations();
       await this.runSchemaMigrationV17();
       await this.runSchemaMigrationV18();
+      await this.runSchemaMigrationV19();
+      await this.runSchemaMigrationV20();
     });
     this.logger.log(this.storage + " conectat; schema v" + CURRENT_SCHEMA_VERSION + " este pregatita.");
   }
@@ -1221,6 +1247,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   }
 
   async onApplicationShutdown(): Promise<void> {
+    if(this.release && (await this.release.drain()).status!=="COMPLETE")
+      throw new Error("Release drain INCOMPLETE; database resources remain open.");
     await this.pool?.end();
     this.pool = undefined;
     try { await this.pglite?.close(); } finally {
@@ -1241,14 +1269,17 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     if (this.storage === "postgres") {
       const connectionString = this.config.get<string>("DATABASE_URL");
       if (!connectionString) throw new Error("DATABASE_URL este obligatoriu cand DATA_STORE=postgres.");
-      this.pool = new Pool({ connectionString, ...(bootstrap ? { connectionTimeoutMillis: 10_000 } : {}) });
+      this.pool = new Pool({ connectionString, application_name:connectionTag(this.config.get<unknown>("API_RELEASE_ID")), connectionTimeoutMillis: bootstrap ? 10_000 : 2_000 });
       // Pool idle errors are asynchronous; the operator CLI must never emit a raw error/URL.
       if (bootstrap) {
         this.pool.on("error", () => {});
         // pg removes its idle listener at checkout. Keep a safe handler during the transaction too.
         this.pool.on("connect", client => { client.on("error", () => {}); });
       }
-      if (!bootstrap) await this.pool.query("SELECT 1");
+      if (!bootstrap) {
+        this.pool.on("error", () => this.logger.warn("Database idle connection failed; discarded by pool."));
+        await this.queryUntracked("SELECT 1", []);
+      }
     } else if (this.storage === "pglite") {
       const directory = resolve(this.config.get<string>("PGLITE_DATA_DIR", "./data/pglite"));
       mkdirSync(directory, { recursive: true });
@@ -1326,6 +1357,28 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     if (this.pglite) await this.pgliteTransaction((executor) => applySchemaMigrationV18(executor, false));
   }
 
+  private async runSchemaMigrationV19(): Promise<void> {
+    if (this.pglite) {
+      await this.pgliteTransaction(db=>applySchemaMigrationV19(db,false));
+      return;
+    }
+    await this.transaction(async tx => {
+      if (this.pool) await tx.query("SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v19'))");
+      await applySchemaMigrationV19({ query: tx.query.bind(tx), exec: async sql => { await tx.query(sql); } }, !!this.pool);
+    });
+  }
+
+  private async runSchemaMigrationV20(): Promise<void> {
+    if (this.pglite) {
+      await this.pgliteTransaction(db=>applySchemaMigrationV20(db,false));
+      return;
+    }
+    await this.transaction(async tx => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v20'))");
+      await applySchemaMigrationV20({ query: tx.query.bind(tx), exec: async sql => { await tx.query(sql); } }, true);
+    });
+  }
+
   /** The single authority for migration coverage; never fabricate historical ledger entries. */
   async schemaState(): Promise<SchemaState> {
     return classifySchema(this.schemaExecutor(), this.persistentEngine(), this.providerProfile());
@@ -1389,6 +1442,9 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await this.initializationPhase("after-v17");
         await applySchemaMigrationV18(db, this.persistentEngine() === "postgres");
         await this.initializationPhase("after-v18");
+        await applySchemaMigrationV19(db, this.persistentEngine() === "postgres");
+        await applySchemaMigrationV20(db, this.persistentEngine() === "postgres");
+        await this.initializationPhase("after-v20");
         await assertZeroOperationalRows(db);
         await this.initializationPhase("before-commit");
         return { status: "INITIALIZED" as const };
@@ -1458,7 +1514,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         try {
           await verifyTargetBinding(db, binding, this.pgliteDirectory);
           before = await classifySchema(db, binding.engine, profile);
-          if (before.origin !== "CLEAN_BASELINE" || before.version !== 18 ||
+          if (before.origin !== "CLEAN_BASELINE" || before.version !== CURRENT_SCHEMA_VERSION ||
               before.receipt?.initialization_id !== binding.initializationId.toLowerCase()) {
             throw new Error();
           }
@@ -1510,10 +1566,62 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     text: string,
     values: readonly unknown[] = [],
   ): Promise<QueryResult<Row>> {
-    if (this.pool) return this.pool.query<Row>(text, [...values]);
+    if(this.release) return this.release.database(()=>this.queryUntracked<Row>(text,values));
+    return this.queryUntracked<Row>(text,values);
+  }
+
+  // Retry checkout only: no application SQL has been submitted on this attempt.
+  private async acquireConnection(): Promise<PoolClient> {
+    const delays = [100, 250];
+    for (let attempt = 0; ; attempt++) {
+      try { return await this.pool!.connect(); }
+      catch (error) {
+        const code = (error as {code?: unknown})?.code;
+        const transient = typeof code === "string" &&
+          ["08001", "08006", "08P01", "57P01", "57P02", "57P03",
+            "ECONNRESET", "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "EAI_AGAIN"].includes(code);
+        if (!transient || attempt >= delays.length || this.release?.draining) {
+          this.logger.warn("Database connection acquisition unavailable; no SQL submitted on this attempt.");
+          throw error;
+        }
+        this.logger.warn(`Database connection acquisition failed; retry ${attempt + 1}/2.`);
+        await new Promise<void>(resolve => setTimeout(resolve, delays[attempt]));
+        if (this.release?.draining) throw error;
+      }
+    }
+  }
+
+  private statementOutcomeUnknown(error: unknown): boolean {
+    const code = (error as {code?: unknown})?.code;
+    return typeof code === "string" && (/^08/.test(code) ||
+      ["57P01", "57P02", "57P03", "ECONNRESET", "EPIPE", "ETIMEDOUT"].includes(code));
+  }
+
+  private async queryUntracked<Row extends QueryResultRow>(text:string,values:readonly unknown[]):Promise<QueryResult<Row>> {
+    if (this.pool) {
+      const client = await this.acquireConnection();
+      let failed = false;
+      // A checked-out client no longer has pg-pool's idle error listener.
+      const onError = () => { failed = true; };
+      client.on("error", onError);
+      try { return await client.query<Row>(text, [...values]); }
+      catch (error) {
+        failed = true;
+        if (this.statementOutcomeUnknown(error)) this.release?.markUnresolved("database_statement_outcome_unknown");
+        throw error;
+      } finally {
+        client.removeListener("error", onError);
+        client.release(failed);
+      }
+    }
     if (this.pglite) {
-      const result = await this.pglite.query<Row>(text, [...values] as never[]);
-      return result as unknown as QueryResult<Row>;
+      try {
+        const result = await this.pglite.query<Row>(text, [...values] as never[]);
+        return result as unknown as QueryResult<Row>;
+      } catch (error) {
+        if (this.statementOutcomeUnknown(error)) this.release?.markUnresolved("database_statement_outcome_unknown");
+        throw error;
+      }
     }
     throw new Error("PostgreSQL nu este activ.");
   }
@@ -1521,8 +1629,16 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
   async transaction<Result>(
     work: (transaction: DatabaseTransaction) => Promise<Result>,
   ): Promise<Result> {
+    if(this.release) return this.release.database(()=>this.transactionUntracked(work));
+    return this.transactionUntracked(work);
+  }
+  private async transactionUntracked<Result>(work:(transaction:DatabaseTransaction)=>Promise<Result>):Promise<Result> {
     if (this.pool) {
-      const client = await this.pool.connect();
+      const client = await this.acquireConnection();
+      let failed=false;
+      const onError=()=>{failed=true;};
+      client.on("error",onError);
+      let committing=false;
       try {
         await client.query("BEGIN");
         const result = await work({
@@ -1531,13 +1647,17 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
             values: readonly unknown[] = [],
           ) => client.query<Row>(text, [...values]),
         });
+        committing=true;
         await client.query("COMMIT");
         return result;
       } catch (error) {
-        await client.query("ROLLBACK");
+        failed=true;
+        if(committing)this.release?.markUnresolved("database_commit_unknown");
+        try { await client.query("ROLLBACK"); } catch { this.release?.markUnresolved("database_rollback_unknown"); }
         throw error;
       } finally {
-        client.release();
+        client.removeListener("error",onError);
+        client.release(failed);
       }
     }
 

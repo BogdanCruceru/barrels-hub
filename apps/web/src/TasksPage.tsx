@@ -1,3 +1,4 @@
+import { useAttentionOverview } from "./attention-overview";
 import type {
   AdminTaskResponsibleDivisionOptionsDto,
   AdminTaskResponsibleDivisionResultDto,
@@ -12,13 +13,19 @@ import type {
   TaskResumePlanDto,
   TaskStatus,
   TaskTransitionInput,
+  TaskReassignmentReconciliationInput,
 } from "@barrels/contracts";
 import { Button, Input, Select } from "antd";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { importLegacyRecovery, listRecovery, reserveRecovery, terminalRecovery, releaseRecovery, watchRecovery, type RecoveryOperation } from "./reassignment-recovery-store";
 import { useSearchParams } from "react-router-dom";
 import {
   adminCloseTask,
   ApiError,
+  checkReleaseCompatibility,
+  getReleaseCompatibility,
+  subscribeReleaseCompatibility,
+  recoveryInstance,
   clarifyBlockedTask,
   decideTaskResumePlan,
   getTaskResponsibleDivisionOptions,
@@ -29,6 +36,7 @@ import {
   listTaskOperationalHistory,
   listTasks,
   reassignTask,
+  reconcileTaskReassignment,
   scheduleTaskBlockageReview,
   setTaskResponsibleDivision,
   transitionTask,
@@ -42,20 +50,13 @@ import {
 } from "./attachments/attachment-upload-state";
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
+import { TaskJustificationPanel } from "./TaskJustificationPanel";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 import { TaskFilters } from "./TaskFilters";
+import { TaskSummary, taskStatusLabels as statusLabels } from "./TaskSummary";
 import { TaskDeadlinePicker, toTaskDeadlineIso as toDueAtIso, toDateTimeIso } from "./TaskDeadlinePicker";
 import { canReviewTaskResolution, ResolvedTaskReview } from "./ResolvedTaskReview";
 import { filterAndSortTasks, isTaskOverdue, parseTaskFilters, serializeTaskFilters, taskFilterOptions, type TaskFilters as TaskFilterState } from "./task-filters";
-
-const statusLabels: Record<TaskStatus, string> = {
-  ACKNOWLEDGED: "Preluat",
-  ASSIGNED: "Așteaptă preluarea",
-  BLOCKED: "Blocat",
-  IN_PROGRESS: "În lucru",
-  RESOLVED: "Rezolvat",
-  ADMIN_CLOSED: "Închis",
-};
 
 const taskCardStatusClasses: Partial<Record<TaskStatus, string>> = {
   ADMIN_CLOSED: "task-card-closed",
@@ -379,7 +380,7 @@ function TaskActions({
     <div className="task-actions">
       {section === "primary" && !task.acknowledgedAt && ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status) ? (
         <button
-          className="primary"
+          className={resumeExpanded ? "secondary" : "primary"}
           disabled={pending}
           onClick={() => void perform({ action: "ACKNOWLEDGE" })}
           type="button"
@@ -437,7 +438,7 @@ function TaskActions({
       {section === "primary" && task.status === "BLOCKED" && (!task.fulfillmentApprovalId || Boolean(task.acknowledgedAt)) ? (
         <div className="task-action-section">
           <button
-            className="primary compact"
+            className={resumeExpanded || !task.acknowledgedAt ? "secondary compact" : "primary compact"}
             disabled={pending}
             onClick={() => setResumeExpanded((current) => !current)}
             type="button"
@@ -691,7 +692,139 @@ function ManagerClarificationPanel({ onUpdated, task, token, currentTime }: Task
   );
 }
 
-function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): React.JSX.Element {
+type StoredReassignment = TaskReassignmentReconciliationInput & { state?: "COMPLETED" | "ABORTED" };
+interface PendingReassignment { taskId: string; operation: RecoveryOperation }
+
+function useReassignmentRecovery(actorId: string | undefined, token: string | null | undefined, refresh: () => Promise<boolean>) {
+  const [records,setRecords] = useState<PendingReassignment[]>([]);
+  const [recordOwner,setRecordOwner] = useState<object|null>();
+  const [storageInvalid,setStorageInvalid] = useState(true);
+  const [busy,setBusy] = useState<Set<string>>(new Set());
+  const [message,setMessage] = useState("");
+  const compatible=useSyncExternalStore(subscribeReleaseCompatibility,getReleaseCompatibility,getReleaseCompatibility);
+  const running = useRef(new Set<string>());
+  const scanSequence = useRef(0);
+  const context = useRef<{actorId:typeof actorId;token:typeof token}|null>(null);
+  if (context.current?.actorId !== actorId || context.current?.token !== token) context.current={actorId,token};
+  const currentContext=context.current;
+  const active=()=>context.current===currentContext && Boolean(actorId && token);
+  const storeContext=()=>({instance:recoveryInstance(),actorId:actorId!});
+  const reload=useCallback(async()=>{
+    const sequence=++scanSequence.current;
+    try {
+      if(!actorId || !token) return;
+      const c={instance:recoveryInstance(),actorId};
+      await importLegacyRecovery(c);
+      const pending=await listRecovery(c);
+      if(context.current!==currentContext || sequence!==scanSequence.current)return;
+      setRecords(pending.map(operation=>({taskId:operation.taskId,operation})));
+      setRecordOwner(currentContext);setStorageInvalid(false);
+    } catch {
+      if(context.current===currentContext && sequence===scanSequence.current){setRecordOwner(currentContext);setStorageInvalid(true);}
+    }
+  },[actorId,token,currentContext]);
+  useEffect(()=>{
+    context.current=currentContext;
+    running.current=new Set();setBusy(new Set());setMessage("");setRecords([]);setStorageInvalid(true);
+    void reload();void checkReleaseCompatibility();
+    const rescan=()=>{void reload();};
+    const resume=()=>{void checkReleaseCompatibility();void reload();};
+    const visible=()=>{if(document.visibilityState==="visible")resume();};
+    const unsubscribe=watchRecovery(rescan);
+    window.addEventListener("focus",resume);window.addEventListener("pageshow",resume);window.addEventListener("online",resume);
+    document.addEventListener("visibilitychange",visible);
+    return ()=>{
+      if(context.current===currentContext)context.current=null;
+      unsubscribe();window.removeEventListener("focus",resume);window.removeEventListener("pageshow",resume);window.removeEventListener("online",resume);
+      document.removeEventListener("visibilitychange",visible);
+    };
+  },[currentContext,reload]);
+
+  const payload=(op:RecoveryOperation):StoredReassignment=>({operationId:op.operationId,assigneeId:op.assigneeId,dueAt:op.dueAt});
+  async function finish(operation:RecoveryOperation,state:"COMPLETED"|"ABORTED"):Promise<void> {
+    if(!active())return;
+    await terminalRecovery(storeContext(),operation,state);
+    // Always reload current authorized data; never apply historical replay DTOs.
+    if(!active() || !await refresh() || !active())return;
+    await releaseRecovery(storeContext(),operation);
+    if(!active())return;
+    await reload();
+    setMessage(state==="COMPLETED" ? "Reatribuirea este confirmată. Datele curente au fost reîncărcate." :
+      "Operațiunea a fost anulată în siguranță. Poți pregăti o reatribuire nouă dacă ai în continuare permisiunea.");
+  }
+  async function run(operation:RecoveryOperation,reconcile:boolean):Promise<void> {
+    const contextRunning=running.current;
+    if(!active() || contextRunning.has(operation.operationId))return;
+    contextRunning.add(operation.operationId);setBusy(new Set(contextRunning));setMessage("");
+    try {
+      const current=(await listRecovery(storeContext())).find(op=>op.operationId===operation.operationId);
+      if(!active() || !current)return;
+      if(!await checkReleaseCompatibility()) {
+        if(active())setMessage("Serviciul nu este disponibil. Reatribuirea este păstrată; verifică rezultatul după reconectare.");
+        return;
+      }
+      if(!active())return;
+      if(reconcile || current.state!=="UNKNOWN") {
+        const receipt=await reconcileTaskReassignment(token!,current.taskId,payload(current));
+        if(receipt.operationId!==current.operationId || !["COMPLETED","ABORTED"].includes(receipt.state))throw new Error("Invalid receipt");
+        await finish(current,receipt.state);
+      } else {
+        await reassignTask(token!,current.taskId,payload(current));
+        await finish(current,"COMPLETED");
+      }
+    } catch(caught) {
+      if(active() && caught instanceof ApiError && [401,403].includes(caught.status)) {
+        try { await refresh(); } catch { /* Retain the identity, never a historical receipt. */ }
+      }
+      if(active())setMessage(caught instanceof ApiError && [404,405].includes(caught.status)
+        ? "Reatribuirea nu poate fi verificată cu versiunea actuală. Datele sunt păstrate. Nu trimite una nouă."
+        : "Rezultatul nu este confirmat. Datele sunt păstrate. Verifică rezultatul înainte de a trimite o reatribuire nouă.");
+    } finally {contextRunning.delete(operation.operationId);if(active())setBusy(new Set(contextRunning));}
+  }
+  async function submit(taskId:string,assigneeId:string,dueAt:string):Promise<void> {
+    if(!active() || storageInvalid)return;
+    try {
+      if(!await checkReleaseCompatibility() || !active())return;
+      // Import this tab's legacy identity before atomically competing for the Task.
+      await importLegacyRecovery(storeContext());
+      if(!active())return;
+      const operation=await reserveRecovery(storeContext(),taskId,{operationId:crypto.randomUUID(),assigneeId,dueAt});
+      await reload();
+      if(active())await run(operation,false);
+    } catch {
+      if(active()){await reload();setMessage("O reatribuire este deja de verificat sau stocarea nu este disponibilă. Nu a fost înlocuită.");}
+    }
+  }
+  return {records:recordOwner===currentContext?records:[],storageInvalid:recordOwner!==currentContext || storageInvalid,
+    compatible:compatible==="ready",busy,message:recordOwner===currentContext?message:"",submit,
+    retry:(record:PendingReassignment)=>run(record.operation,false),
+    reconcile:(record:PendingReassignment)=>run(record.operation,true)};
+}
+type ReassignmentRecovery = ReturnType<typeof useReassignmentRecovery>;
+
+function ReassignmentRecoveryPanel({recovery,tasks}:{recovery:ReassignmentRecovery;tasks:TaskDto[]}):React.JSX.Element|null {
+  if(!recovery.records.length && !recovery.storageInvalid && !recovery.message) return null;
+  return <section className="task-reassignment-recovery" aria-label="Recuperarea reatribuirilor">
+    <h2>Reatribuiri de verificat</h2>
+    {recovery.storageInvalid ? <p role="alert">O operațiune păstrată nu poate fi verificată. Verifică rezultatul înainte de a trimite o reatribuire nouă.</p> : null}
+    {recovery.message ? <p role="status">{recovery.message}</p> : null}
+    {recovery.records.map(record=>{
+      const task=tasks.find(candidate=>candidate.id===record.taskId),pending=recovery.busy.has(record.operation.operationId);
+      return <div key={record.operation.operationId}>
+        <p>{task ? `Task ${task.code}` : "O reatribuire anterioară"}: {record.operation.state!=="UNKNOWN" ?
+          "rezultat păstrat; confirmarea accesului și a datelor curente este necesară." : "rezultat încă neconfirmat."}</p>
+        <Button disabled={pending} onClick={()=>void recovery.reconcile(record)}>
+          {record.operation.state!=="UNKNOWN" ? "Reîncarcă datele curente" : "Verifică rezultatul / anulează dacă nu s-a executat"}
+        </Button>
+        {record.operation.state==="UNKNOWN" ? <Button disabled={pending} onClick={()=>void recovery.retry(record)}>Reîncearcă aceeași reatribuire</Button> : null}
+      </div>;
+    })}
+  </section>;
+}
+
+function ReassignmentActions({ task, token, recovery }: TaskActionsProps & {recovery:ReassignmentRecovery}): React.JSX.Element {
+  const unresolvedOperation=recovery.records.find(record=>record.taskId===task.id);
+  const operationStorageInvalid=recovery.storageInvalid;
   const eligibilityKey = JSON.stringify([
     token,
     task.id,
@@ -711,7 +844,6 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const [dueHour, setDueHour] = useState("");
   const [dueMinute, setDueMinute] = useState("00");
   const [error, setError] = useState("");
-  const [success, setSuccess] = useState(false);
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
   const activeContext = useRef<string | null>(eligibilityKey);
@@ -757,7 +889,6 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
 
   useEffect(() => {
     setError("");
-    setSuccess(false);
   }, [task.id, task.locationId, task.responsibleDivisionId, token]);
 
   const currentEligibility = eligibility?.key === eligibilityKey ? eligibility : undefined;
@@ -765,22 +896,17 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   const ready = hasDivision && currentEligibility?.status === "ready";
   const assignees = ready ? currentEligibility.users : [];
   const selectedIsEligible = assignees.some((user) => user.userId === assigneeId);
-  const controlsDisabled = pending || !ready || assignees.length === 0;
+  const controlsDisabled = pending || !ready || !recovery.compatible || assignees.length === 0 || Boolean(unresolvedOperation) || operationStorageInvalid;
   const dueAt = toDueAtIso(dueDate, dueHour, dueMinute);
   const dueDateInvalid = Boolean(dueDate && dueHour && dueMinute && !dueAt);
   const deadlineErrorId = `task-reassignment-deadline-error-${task.id}`;
   async function submit(): Promise<void> {
-    if (pendingRef.current || !selectedIsEligible || !dueAt) return;
+    if (pendingRef.current || operationStorageInvalid || unresolvedOperation || !selectedIsEligible || !dueAt) return;
     pendingRef.current = true;
     setError("");
-    setSuccess(false);
     setPending(true);
     try {
-      const updated = await reassignTask(token, task.id, { assigneeId, dueAt });
-      if (activeContext.current !== eligibilityKey) return;
-      onUpdated(updated);
-      setSuccess(true);
-      window.dispatchEvent(new Event("barrels:tasks-changed"));
+      await recovery.submit(task.id,assigneeId,dueAt);
     } catch (caught) {
       if (activeContext.current === eligibilityKey) {
         setError(taskManagementError(caught, "Taskul nu a putut fi reatribuit. Încearcă din nou."));
@@ -794,6 +920,9 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
   return (
     <div className="task-actions task-reassignment-actions">
       <h3>Reatribuie taskul</h3>
+      {!recovery.compatible ? <p role="status">Reatribuirea este oprită până la verificarea compatibilității serverului.</p> : null}
+      {unresolvedOperation ? <p role="status">Folosește recuperarea reatribuirilor de mai sus înainte de o acțiune nouă.</p> : null}
+      {operationStorageInvalid ? <p className="error" role="alert">Operațiunea anterioară nu poate fi verificată. Verifică rezultatul înainte de a trimite o reatribuire nouă.</p> : null}
       {!hasDivision ? (
         <p className="muted">
           Setează mai întâi Divizia responsabilă pentru a putea reatribui taskul.
@@ -863,13 +992,12 @@ function ReassignmentActions({ onUpdated, task, token }: TaskActionsProps): Reac
       </label>
       <button
         className="secondary compact"
-        disabled={pending || !selectedIsEligible || !dueAt}
+        disabled={pending || !recovery.compatible || operationStorageInvalid || Boolean(unresolvedOperation) || !selectedIsEligible || !dueAt}
         onClick={() => void submit()}
         type="button"
       >
         Reatribuie
       </button>
-      {success ? <p className="success">Task-ul a fost reatribuit.</p> : null}
       {error ? <p className="error">{error}</p> : null}
     </div>
   );
@@ -1254,6 +1382,7 @@ export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<TaskDto[]>([]);
+  const attentionOverview = useAttentionOverview(auth.token);
   const taskReadSequence = useRef(0);
   const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
   const [error, setError] = useState("");
@@ -1301,7 +1430,7 @@ export function TasksPage(): React.JSX.Element {
   const filterOptions = useMemo(() => taskFilterOptions(items, currentCatalog?.data), [items, currentCatalog?.data]);
   // Do not drop zero-Task URL selections while their catalog is still loading/unavailable.
   const filters = parseTaskFilters(searchParams, !loading && !error && currentCatalog?.data ? filterOptions : undefined, auth.principal?.userId);
-  const filteredTasks = filterAndSortTasks(items, filters, currentTime);
+  const filteredTasks = filterAndSortTasks(items, filters, currentTime, attentionOverview.data ? new Map(attentionOverview.data.tasks.map(s=>[s.task.id,s.priority])) : undefined);
   const outsideFilters = Boolean(focusedTask && !filteredTasks.some(task => task.id === focusedTask.id));
   const displayedTasks = outsideFilters && focusedTask ? [focusedTask, ...filteredTasks] : filteredTasks;
   function changeFilters(next: TaskFilterState, replace = false): void {
@@ -1585,6 +1714,25 @@ export function TasksPage(): React.JSX.Element {
     setSearchParams(nextSearchParams);
   }
 
+  const reassignmentReadContext=useRef({token:auth.token,actorId:auth.principal?.userId});
+  if(reassignmentReadContext.current.token!==auth.token || reassignmentReadContext.current.actorId!==auth.principal?.userId)
+    reassignmentReadContext.current={token:auth.token,actorId:auth.principal?.userId};
+  const readContext=reassignmentReadContext.current;
+  const refreshReassignmentTasks=useCallback(async ():Promise<boolean>=>{
+    if(!readContext.token) return false;
+    const version=++taskReadSequence.current;
+    const current=()=>version===taskReadSequence.current && reassignmentReadContext.current===readContext;
+    try {
+      const tasks=await listTasks(readContext.token);
+      if(!current()) return false;
+      setItems(tasks);setError("");return true;
+    } catch(caught) {
+      if(current() && caught instanceof ApiError && [401,403].includes(caught.status)) {setItems([]);setResumePlans({});}
+      throw caught;
+    }
+  },[readContext]);
+  const reassignmentRecovery=useReassignmentRecovery(auth.principal?.userId,auth.token,refreshReassignmentTasks);
+
   const refreshTasksAfterUploadPolicyError = useCallback(async (): Promise<void> => {
     if (!auth.token) return;
     const version = ++taskReadSequence.current;
@@ -1601,12 +1749,16 @@ export function TasksPage(): React.JSX.Element {
   }, [auth.token]);
 
   return (
-    <section className="tasks-page">
-      <p className="eyebrow">EXECUȚIE</p>
+    <section className={`tasks-page ${focusedTask ? "task-detail-page" : ""}`}>
+      <div className="workflow-heading">
       <h1>Taskuri</h1>
+      {filters.sort === "attention" && attentionOverview.error ? <p role="alert">Prioritățile nu pot fi verificate momentan. Reîncarcă pagina.</p> : null}
+      {!loading && !error ? <p className="list-result-count" role="status">{filteredTasks.length} {filteredTasks.length === 1 ? "task" : "taskuri"}</p> : null}
+      </div>
+      <ReassignmentRecoveryPanel recovery={reassignmentRecovery} tasks={items} />
       {focusedTask && searchParams.get("followUpCreated") === focusedTask.code && focusedTask.predecessorTaskId ?
         <p role="status">Lucrarea anterioară a fost acceptată. Taskul nou {focusedTask.code} a fost creat.</p> : null}
-      <TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} />
+      <div hidden={Boolean(focusedTask)}><TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} /></div>
       {currentCatalog?.error && <div role="alert" className="error">
         <p>{currentCatalog.error}</p>
         <button type="button" className="secondary compact" onClick={() => void reloadFilterCatalog()}>Reîncarcă opțiunile</button>
@@ -1671,14 +1823,27 @@ export function TasksPage(): React.JSX.Element {
               key={task.id}
               tabIndex={-1}
             >
+              {isOpen ? <button type="button" className="secondary compact task-back-button" onClick={() => {
+                const next = new URLSearchParams(searchParams);
+                next.delete("taskId"); next.delete("followUpCreated");
+                setSearchParams(next);
+              }}>Înapoi la listă</button> : null}
               <div className="request-meta">
                 <span>
                   {task.code}
                   {newTaskIds.has(task.id) ? <em className="new-label">Nou</em> : null}
                 </span>
-                <span>Sursă: {task.sourceRequestCode}</span>
+                {isOpen ? <span>Sursă: {task.sourceRequestCode}</span> : null}
               </div>
               <h2>{task.title}</h2>
+              {!isOpen && filters.sort === "attention" && attentionOverview.data?.tasks.find(s=>s.task.id===task.id)?.reasons.length ? <p className="task-attention-reason">{attentionOverview.data.tasks.find(s=>s.task.id===task.id)?.reasons.join(" · ")}</p> : null}
+              <div className="request-footer task-state-line">
+                <strong className="task-status">{statusLabels[task.status]}</strong>
+                {isOpen ? <time dateTime={task.updatedAt}>Actualizat {new Date(task.updatedAt).toLocaleString("ro-RO")}</time> : null}
+                {!isOpen && overdue ? <span className="task-overdue-label">Termen depășit</span> : null}
+              </div>
+              {!isOpen ? <TaskSummary task={task} /> : null}
+
               {task.fulfillmentApprovalId ? <p className="muted">Punere în aplicare a unei aprobări</p> : null}
               {isOpen ? (
                 <>
@@ -1713,6 +1878,8 @@ export function TasksPage(): React.JSX.Element {
                   </dl>
                   <p>{task.description}</p>
                   {canClassifyTaskResponsibleDivision && auth.token ? (
+                    <details className="secondary-details">
+                    <summary>Schimbă divizia responsabilă</summary>
                     <ResponsibleDivisionPanel
                       key={`responsible-division:${task.id}`}
                       onClassified={recordResponsibleDivision}
@@ -1722,6 +1889,7 @@ export function TasksPage(): React.JSX.Element {
                       task={task}
                       token={auth.token}
                     />
+                    </details>
                   ) : null}
                   {reviewLabel ? (
                     <p className={`decision-note blockage-review-state ${task.blockedReviewAt && Date.parse(task.blockedReviewAt) <= currentTime ? "due" : ""}`}>
@@ -1777,10 +1945,6 @@ export function TasksPage(): React.JSX.Element {
                   ) : null}
                 </>
               ) : null}
-              <div className="request-footer">
-                <strong className="task-status">{statusLabels[task.status]}</strong>
-                <time>{new Date(task.updatedAt).toLocaleString("ro-RO")}</time>
-              </div>
               {!isOpen ? (
                 <button
                   className="secondary compact task-open-button"
@@ -1789,6 +1953,9 @@ export function TasksPage(): React.JSX.Element {
                 >
                   Deschide taskul
                 </button>
+              ) : null}
+              {isOpen && isOwnTask && auth.token && task.status !== "BLOCKED" && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED" ? (
+                <TaskActions onUpdated={updateTask} overdue={overdue} section="primary" task={task} token={auth.token} />
               ) : null}
               {isOpen && !task.fulfillmentApprovalId && auth.token && auth.principal ? (
                 <TaskApprovalsPanel task={task} token={auth.token} principal={auth.principal} />
@@ -1821,18 +1988,8 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {isOpen &&
-              isOwnTask &&
-              auth.token &&
-              task.status !== "RESOLVED" &&
-              task.status !== "ADMIN_CLOSED" ? (
-                <TaskActions
-                  onUpdated={updateTask}
-                  overdue={overdue}
-                  section="primary"
-                  task={task}
-                  token={auth.token}
-                />
+              {isOpen && isOwnTask && auth.token && task.status === "BLOCKED" ? (
+                <TaskActions onUpdated={updateTask} overdue={overdue} section="primary" task={task} token={auth.token} />
               ) : null}
               {isOpen && readsResumePlan && resumePlanLoading ? (
                 <div className="task-actions">
@@ -1853,7 +2010,8 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {isOpen && auth.token ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
+              {isOpen && auth.token ? <details className="secondary-details"><summary>Istoric operațional</summary><TaskOperationalHistory task={task} token={auth.token} /></details> : null}
+              {isOpen && auth.token ? <TaskJustificationPanel key={`justification:${task.id}:${auth.token}`} taskId={task.id} token={auth.token} /> : null}
               {isOpen && task.status === "RESOLVED" && task.managerDecision !== "CLOSED" && auth.token && auth.principal && canReviewTaskResolution(auth.principal, task.locationId) ? (
                 <ResolvedTaskReview
                   key={`resolved-review:${task.id}:${auth.token}`}
@@ -1875,7 +2033,7 @@ export function TasksPage(): React.JSX.Element {
                 />
               ) : null}
               {isOpen && canShowOrdinaryReassignment && task.status !== "BLOCKED" && auth.token ? (
-                <ReassignmentActions key={`reassign:${task.id}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} />
+                <ReassignmentActions key={`reassign:${task.id}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} recovery={reassignmentRecovery} />
               ) : null}
               {isOpen && canAdminClose && auth.token ? (
                 <AdminCloseActions key={`admin-close:${task.id}:${task.status}:${auth.token}`} onUpdated={updateTask} task={task} token={auth.token} />
