@@ -229,11 +229,12 @@ function labelSelect(container: ParentNode, labelText: string): HTMLSelectElemen
 }
 
 async function changeValue(
-  element: HTMLInputElement | HTMLSelectElement,
+  element: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
   value: string,
 ): Promise<void> {
   const prototype =
-    element instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLSelectElement.prototype;
+    element instanceof HTMLInputElement ? HTMLInputElement.prototype :
+      element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLSelectElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(prototype, "value")?.set;
   if (!setter) throw new Error("The form control value setter is missing.");
   setter.call(element, value);
@@ -286,6 +287,12 @@ describe("RequestsPage mounted attachment integration", () => {
     await dispatchEventInAct(window, new Event("focus")); await flushReact();
     expect(mounted.container.textContent).toContain(request.title);
     expect(mounted.container.querySelector("[data-address]")?.textContent).toContain(request.id);
+  });
+  it("keeps a manager's own approval visible but hides decision controls", async () => {
+    apiMocks.listRequests.mockResolvedValue([{ ...request, kind: "APPROVAL_REQUEST", status: "IN_REVIEW", reporterId: principal.userId, canManageIndependent: true }]);
+    const mounted = await mountRequestRead();
+    expect(mounted.container.textContent).toContain("Nu poți aproba sau respinge propria cerere.");
+    expect([...mounted.container.querySelectorAll("button")].some(button => ["Aprobă", "Respinge"].includes(button.textContent ?? ""))).toBe(false);
   });
   it("role alone never renders independent review buttons without the server capability", async () => {
     apiMocks.listRequests.mockResolvedValue([{ ...request, status: "IN_REVIEW", canManageIndependent: false }]);
@@ -754,11 +761,17 @@ describe("RequestsPage mounted attachment integration", () => {
       if (!(actionButton instanceof HTMLButtonElement)) {
         throw new Error(`${buttonLabel} button is missing.`);
       }
+      if (kind === "APPROVAL_REQUEST") {
+        const comment = mounted.container.querySelector(".review-decision-actions textarea");
+        if (!(comment instanceof HTMLTextAreaElement)) throw new Error("Comment field missing");
+        await changeValue(comment, "Instrucțiune sintetică");
+      }
       await dispatchClick(actionButton);
       await flushReact();
 
       expect(apiMocks.decideRequestReview).toHaveBeenCalledWith("test-token", requestId, {
         action,
+        ...(kind === "APPROVAL_REQUEST" ? { decisionComment: "Instrucțiune sintetică" } : {}),
       });
       expect(mounted.container.textContent).toContain(reviewItem.title);
       expect(mounted.container.querySelector(`.request-status.${tone}`)?.textContent).toContain(

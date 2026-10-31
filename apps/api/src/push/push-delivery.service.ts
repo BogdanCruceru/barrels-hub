@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { canReceiveApprovalReviewAlert } from "./approval-push-policy";
 import type { ReleaseState } from "../release/release-state";
 import { drainBounded } from "../attachments/attachment-worker.utils";
 import {
@@ -591,6 +592,10 @@ export function revalidationFailure(
       !requestMatchesExpectedState(request, expected) ||
       !principal
     ) {
+      return "REQUEST_REVIEW_STATE_CHANGED";
+    }
+    if (expected.kind === "REQUEST_REVIEW" && request.kind === "APPROVAL_REQUEST" &&
+      !canReceiveApprovalReviewAlert(request.reporterId, parsed.recipientUserId)) {
       return "REQUEST_REVIEW_STATE_CHANGED";
     }
     const authorized = !request.sourceTaskId

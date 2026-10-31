@@ -18,6 +18,8 @@ Manager actions notify the authorized recipient; clarification replies notify th
 
 As-built at the [recorded base](PROJECT-CURRENT-STATE.md). All grants remain subject to current active identity, appropriate location access, resource state and endpoint-specific validation. UI visibility is not security.
 
+Local candidate (not deployed): no requester may approve or reject their own independent or task-linked approval, including Executive Managers. Backend checks the canonical requester under the decision transaction; missing identity fails closed. Decision-request Push excludes the requester both at recipient selection and before delivery, including queued events; personal notifications of the final decision remain available. Existing historical decisions and the separate task-resolution review policy are unchanged.
+
 **Membership != Management Scope != role authority.**
 
 - Role identifies an eligible capability class; a role alone does not grant broad task/request management.

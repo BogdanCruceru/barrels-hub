@@ -4,6 +4,12 @@ import { describe, expect, it } from "vitest";
 
 describe("Executive-first compatible contracts", () => {
   const fields = { title: "Approval title", description: "Approval description", requestedDecision: "Requested decision", blocksCompletion: true };
+  it("validates an optional separate comment and preserves mandatory rejection reason", () => {
+    expect(linkedApprovalDecisionSchema.parse({ decision: "APPROVE", decisionComment: "  Test  " }).decisionComment).toBe("Test");
+    expect(linkedApprovalDecisionSchema.safeParse({ decision: "APPROVE" }).success).toBe(true);
+    expect(linkedApprovalDecisionSchema.safeParse({ decision: "REJECT", decisionComment: "Test" }).success).toBe(false);
+    expect(linkedApprovalDecisionSchema.safeParse({ decision: "APPROVE", decisionComment: "x".repeat(2001) }).success).toBe(false);
+  });
   it("resolves omitted creation routing to the fixed compatibility values", () => {
     expect(createLinkedApprovalSchema.parse(fields)).toEqual({ ...fields,
       approvalAuthorityType: "EXECUTIVE", approvalDivisionId: null, fulfillmentDivisionId: null });

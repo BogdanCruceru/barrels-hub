@@ -513,6 +513,40 @@ describe("WorkRequestsService", () => {
     },
   );
 
+  it.each(["APPROVE", "REJECT"] as const)("rejects an Executive's own approval decision %s and keeps it out of Inbox", async action => {
+    const { service, audit, outbox } = createService();
+    const created = await service.create(reviewRequestInput("APPROVAL_REQUEST", "Cerere proprie sintetică"), `self-${action}`, executive);
+    expect((await service.listInbox(executive)).some(item => item.id === created.id)).toBe(false);
+    await service.takeForReview(created.id, executive);
+    const beforeAudit = await audit.list(), beforeOutbox = await outbox.list();
+    await expect(service.decideReview(created.id, { action, decisionComment: "Synthetic" }, executive)).rejects.toMatchObject({ status: 403 });
+    expect((await service.get(created.id, executive)).status).toBe("IN_REVIEW");
+    expect(await audit.list()).toEqual(beforeAudit); expect(await outbox.list()).toEqual(beforeOutbox);
+  });
+
+  it("stores an optional approval comment with its author, time and audit, visible to the reporter", async () => {
+    const { service, audit } = createService();
+    const created = await service.create(reviewRequestInput("APPROVAL_REQUEST", "Comentariu sintetic"), "comment-test", staff);
+    await service.takeForReview(created.id, executive);
+    const decided = await service.decideReview(created.id, { action: "APPROVE", decisionComment: "  Instrucțiuni sintetice  " }, executive);
+    expect(decided).toMatchObject({ decisionComment: "Instrucțiuni sintetice", decisionCommentAuthorId: executive.userId, decisionCommentAt: decided.updatedAt });
+    expect((await service.listInbox(staff)).find(item => item.id === created.id)).toMatchObject({ decisionComment: "Instrucțiuni sintetice" });
+    expect((await audit.list()).filter(event => event.action === "request.review_decided")).toMatchObject([{ actorId: executive.userId, metadata: { decisionComment: "Instrucțiuni sintetice", decidedAt: decided.updatedAt } }]);
+    expect((await service.listInbox(technical)).map(item => item.id)).not.toContain(created.id);
+    const otherManager = { ...executive, userId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4199" };
+    expect((await service.get(created.id, otherManager)).decisionComment).toBeUndefined();
+  });
+
+  it("does not commit a decision or its audit when its outbox write fails", async () => {
+    const { service, audit, outbox } = createService();
+    const created = await service.create(reviewRequestInput("APPROVAL_REQUEST", "Atomicitate sintetică"), "comment-rollback", staff);
+    await service.takeForReview(created.id, executive);
+    vi.spyOn(outbox, "append").mockRejectedValueOnce(new Error("synthetic outbox failure"));
+    await expect(service.decideReview(created.id, { action: "APPROVE", decisionComment: "Test" }, executive)).rejects.toThrow();
+    expect((await service.get(created.id, staff)).status).toBe("IN_REVIEW");
+    expect((await audit.list()).filter(event => event.action === "request.review_decided")).toHaveLength(0);
+  });
+
   it("enforces review state, action, manager role, and location before a final decision", async () => {
     const { service } = createService();
     const approval = await service.create(

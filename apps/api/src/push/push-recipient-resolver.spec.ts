@@ -53,7 +53,7 @@ function recipient(id: string, roles: RoleCode[], locations = [locationId]): Pus
 }
 
 function requestSnapshot(
-  kind: "PROBLEM_REPORT" | "SUGGESTION" = "SUGGESTION",
+  kind: "PROBLEM_REPORT" | "SUGGESTION" | "APPROVAL_REQUEST" = "SUGGESTION",
 ): StoredRequestSnapshot {
   return {
     request: {
@@ -81,6 +81,7 @@ function createResolver(managers: PushRecipient[] = []) {
         (personal || user.roles.includes("EXECUTIVE_MANAGER") || user.roles.includes("LOCATION_MANAGER")));
     }),
     canReadTask: vi.fn(async () => true),
+    canDecideLinked: vi.fn(async () => true),
     findActiveUser: vi.fn(
       async (userId: string) => managers.find((user) => user.id === userId && user.active) ?? null,
     ),
@@ -93,6 +94,33 @@ function createResolver(managers: PushRecipient[] = []) {
 }
 
 describe("PushRecipientResolver", () => {
+  it.each(["EXECUTIVE_MANAGER", "LOCATION_MANAGER"] as const)("excludes requester %s from own approval alerts, retaining another authorized manager", async role => {
+    const other = "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101";
+    const { resolver } = createResolver([recipient(assigneeId, [role]), recipient(other, ["EXECUTIVE_MANAGER"])]);
+    for (const linked of [false, true]) {
+      const snapshot = requestSnapshot("APPROVAL_REQUEST");
+      if (linked) snapshot.request.sourceTaskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
+      expect(await resolver.resolveRequest(source("request.created", { kind: "APPROVAL_REQUEST", locationId }), snapshot)).toEqual([other]);
+    }
+  });
+  it.each([false,true])("fails closed when approval requester identity is unavailable (linked=%s)", async linked => {
+    const { resolver } = createResolver([recipient(assigneeId, ["EXECUTIVE_MANAGER"])]);
+    const snapshot = requestSnapshot("APPROVAL_REQUEST");
+    snapshot.request.reporterId = "";
+    if (linked) snapshot.request.sourceTaskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
+    expect(await resolver.resolveRequest(source("request.created", { kind: "APPROVAL_REQUEST", locationId }), snapshot)).toEqual([]);
+  });
+  it("compares UUID identity independent of letter case", async () => {
+    const { resolver }=createResolver([recipient(assigneeId,["EXECUTIVE_MANAGER"])]);
+    const snapshot=requestSnapshot("APPROVAL_REQUEST");snapshot.request.reporterId=assigneeId.toUpperCase();
+    expect(await resolver.resolveRequest(source("request.created",{kind:"APPROVAL_REQUEST",locationId}),snapshot)).toEqual([]);
+  });
+  it.each([false,true])("still notifies the requester of a final approval decision (linked=%s)", async linked => {
+    const { resolver } = createResolver([recipient(assigneeId, ["EXECUTIVE_MANAGER"])]);
+    const snapshot = requestSnapshot("APPROVAL_REQUEST"); snapshot.request.status = "APPROVED";
+    if (linked) snapshot.request.sourceTaskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
+    expect(await resolver.resolveRequest(source("request.review_decided", { kind: "APPROVAL_REQUEST", locationId, decision: "APPROVED", reporterNotificationVersion: 1 }), snapshot)).toEqual([assigneeId]);
+  });
   it("routes request review alerts only to active authorized managers in location scope", async () => {
     const expectedIds = [
       "4b7574ee-13a4-44a8-8ec0-d5a1da3e4101",

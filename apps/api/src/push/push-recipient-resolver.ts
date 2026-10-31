@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { canReceiveApprovalReviewAlert } from "./approval-push-policy";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { PushDeliveryRepository } from "./push-delivery.repository";
 import type {
@@ -98,16 +99,19 @@ export class PushRecipientResolver {
       return canRead ? [reporter.id] : [];
     }
     const candidates = await this.repository.listActiveUsersForLocation(request.locationId);
+    const approvalReview = source.type === "request.created" && request.kind === "APPROVAL_REQUEST";
     if (request.sourceTaskId) {
       const eligible: string[] = [];
       for (const candidate of candidates) {
-        if (candidate.active && await this.repository.canDecideLinked(request.id, candidate.id)) eligible.push(candidate.id);
+        if (candidate.active && (!approvalReview || canReceiveApprovalReviewAlert(request.reporterId, candidate.id)) &&
+          await this.repository.canDecideLinked(request.id, candidate.id)) eligible.push(candidate.id);
       }
       return eligible;
     }
     const eligible: string[] = [];
     for (const candidate of candidates) {
-      if (candidate.active && await this.repository.canAccessIndependentRequest(request.id, candidate.id)) {
+      if (candidate.active && (!approvalReview || canReceiveApprovalReviewAlert(request.reporterId, candidate.id)) &&
+        await this.repository.canAccessIndependentRequest(request.id, candidate.id)) {
         eligible.push(candidate.id);
       }
     }

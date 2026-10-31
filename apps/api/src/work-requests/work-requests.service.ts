@@ -354,7 +354,12 @@ export class WorkRequestsService {
   }
 
   private async projectRequest(request: WorkRequestDto, principal: AuthPrincipal): Promise<WorkRequestDto> {
-    return { ...request, canManageIndependent: !request.sourceTaskId &&
+    const { decisionComment: _legacyComment, decisionCommentAuthorId: _legacyAuthor, decisionCommentAt: _legacyTime, ...visible } = request;
+    const comment = request.kind === "APPROVAL_REQUEST" && ["APPROVED", "REJECTED"].includes(request.status)
+      ? await this.audit.approvalDecisionComment(request.id, request.sourceTaskId) : undefined;
+    const allowed = principal.userId === request.reporterId || principal.userId === comment?.actorId;
+    return { ...visible, ...(allowed && comment ? { decisionComment: comment.text, decisionCommentAuthorId: comment.actorId, decisionCommentAt: comment.decidedAt } : {}),
+      canManageIndependent: !request.sourceTaskId &&
       await this.repository.canAccessIndependentRequest(principal, request, "manage") };
   }
 
@@ -404,7 +409,11 @@ export class WorkRequestsService {
         await this.repository.canDecideLinked(request.id, principal);
       if (personal || managerial) {
         const approval = (await this.repository.listLinkedApprovals(request.sourceTaskId)).find(a => a.id === request.id);
-        if (approval) linked.push({ ...request, linkedApproval: approval });
+        if (approval) {
+          const projected = await this.projectRequest(request, principal);
+          linked.push({ ...projected, linkedApproval: projected.decisionComment
+            ? { ...approval, decisionComment: projected.decisionComment } : approval });
+        }
       }
     }
     const independent: WorkRequestDto[] = [];
@@ -413,7 +422,8 @@ export class WorkRequestsService {
       const personal = isReporterDecision(request, principal.userId) && await this.repository.canReadRequestPersonally(principal, request);
       const attention = awaitsInitialReview(request) || (request.kind === "PROBLEM_REPORT" &&
         (request.status === "AWAITING_TRIAGE" || request.assignmentProposal?.status === "PENDING"));
-      if (personal || (attention && await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
+      if (personal || (attention && !(request.kind === "APPROVAL_REQUEST" && request.reporterId === principal.userId) &&
+        await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
         independent.push(await this.projectRequest(request, principal));
       }
     }
@@ -485,6 +495,9 @@ export class WorkRequestsService {
     if (request.kind !== "APPROVAL_REQUEST" && request.kind !== "SUGGESTION") {
       throw new ConflictException("Numai aprobările și sugestiile pot primi o decizie.");
     }
+    if (request.kind !== "APPROVAL_REQUEST" && input.decisionComment) {
+      throw new BadRequestException({ error: "approval_comment_not_allowed" });
+    }
     if (request.status !== "IN_REVIEW") {
       throw new ConflictException("Cererea nu mai este în analiză.");
     }
@@ -509,7 +522,23 @@ export class WorkRequestsService {
     };
     let saved: WorkRequestDto;
     try {
-      saved = await this.repository.decideReview(updated, request.updatedAt);
+      saved = await this.repository.decideReview(updated, request.updatedAt, async transaction => {
+        const auditEvent = await this.audit.record({
+          action: "request.review_decided", actorId: principal.userId,
+          metadata: { code: updated.code, decision: updated.status, kind: updated.kind,
+            locationId: updated.locationId,
+            ...(input.decisionComment ? { decisionComment: input.decisionComment, decidedAt: updated.updatedAt } : {}) },
+          resourceId: updated.id, resourceType: "work_request",
+        }, transaction);
+        try { await this.outbox.append({ aggregateId: updated.id,
+          payload: { code: updated.code, decision: updated.status, kind: updated.kind,
+            locationId: updated.locationId, reporterNotificationVersion: 1 },
+          type: "request.review_decided" }, transaction); }
+        catch (error) {
+          if (!transaction) this.audit.discardUncommittedMemoryEvent(auditEvent.id);
+          throw error;
+        }
+      }, principal.userId);
     } catch (error) {
       if (error instanceof WorkRequestReviewDecisionConflictError) {
         throw new ConflictException("Cererea nu mai este în analiză.");
@@ -517,30 +546,7 @@ export class WorkRequestsService {
       throw error;
     }
 
-    await this.audit.record({
-      action: "request.review_decided",
-      actorId: principal.userId,
-      metadata: {
-        code: saved.code,
-        decision: saved.status,
-        kind: saved.kind,
-        locationId: saved.locationId,
-      },
-      resourceId: saved.id,
-      resourceType: "work_request",
-    });
-    await this.outbox.append({
-      aggregateId: saved.id,
-      payload: {
-        code: saved.code,
-        decision: saved.status,
-        kind: saved.kind,
-        locationId: saved.locationId,
-        reporterNotificationVersion: 1,
-      },
-      type: "request.review_decided",
-    });
-    return saved;
+    return this.projectRequest(saved, principal);
   }
 
   async markDecisionRead(id: string, principal: AuthPrincipal): Promise<WorkRequestDto> {

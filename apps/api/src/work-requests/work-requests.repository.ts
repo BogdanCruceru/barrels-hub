@@ -12,6 +12,7 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
+import { isUUID } from "class-validator";
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
@@ -379,6 +380,7 @@ export class WorkRequestsRepository {
   private readonly linkedEvents: OutboxEvent[] = [];
   private readonly tasks = new Map<string, TaskDto>();
   private memoryTaskTransactionTail: Promise<void> = Promise.resolve();
+  private memoryDecisionTail: Promise<void> = Promise.resolve();
   private requestSequence = 0;
   private taskSequence = 0;
 
@@ -656,10 +658,20 @@ export class WorkRequestsRepository {
   async decideReview(
     request: WorkRequestDto,
     expectedUpdatedAt: string,
+    effects?: (transaction?: DatabaseTransaction) => Promise<void>,
+    actorId?: string,
   ): Promise<WorkRequestDto> {
     await this.assertLegacyApprovalMutation(request.id);
     if (this.database?.enabled) {
-      const result = await this.database.query<PayloadRow<WorkRequestDto>>(
+      return this.database.transaction(async (transaction) => {
+        const locked = await transaction.query<{ reporter_id: string; kind: string }>(
+          "SELECT reporter_id, payload->>'kind' AS kind FROM work_requests WHERE id=$1 FOR UPDATE", [request.id]);
+        const identity = locked.rows[0];
+        if (!identity) throw new WorkRequestReviewDecisionConflictError();
+        if (identity.kind === "APPROVAL_REQUEST" && (!identity.reporter_id || !actorId || identity.reporter_id === actorId)) {
+          throw new ForbiddenException("Nu poți aproba sau respinge propria cerere.");
+        }
+        const result = await transaction.query<PayloadRow<WorkRequestDto>>(
         `UPDATE work_requests
          SET payload = $2::jsonb, updated_at = $3
          WHERE id = $1
@@ -670,21 +682,35 @@ export class WorkRequestsRepository {
          RETURNING payload`,
         [request.id, JSON.stringify(request), request.updatedAt, expectedUpdatedAt],
       );
-      const saved = result.rows[0]?.payload;
-      if (!saved) throw new WorkRequestReviewDecisionConflictError();
-      return saved;
+        const saved = result.rows[0]?.payload;
+        if (!saved) throw new WorkRequestReviewDecisionConflictError();
+        await effects?.(transaction);
+        return saved;
+      });
     }
-    const current = this.requests.get(request.id);
-    if (
-      !current ||
-      current.updatedAt !== expectedUpdatedAt ||
-      current.status !== "IN_REVIEW" ||
-      (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
-    ) {
-      throw new WorkRequestReviewDecisionConflictError();
+    const previous = this.memoryDecisionTail;
+    let release = (): void => undefined;
+    this.memoryDecisionTail = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try {
+      const current = this.requests.get(request.id);
+      if (current?.kind === "APPROVAL_REQUEST" && (!isUUID(current.reporterId ?? "") || !actorId || current.reporterId === actorId)) {
+        throw new ForbiddenException("Nu poți aproba sau respinge propria cerere.");
+      }
+      if (
+        !current ||
+        current.updatedAt !== expectedUpdatedAt ||
+        current.status !== "IN_REVIEW" ||
+        (current.kind !== "APPROVAL_REQUEST" && current.kind !== "SUGGESTION")
+      ) {
+        throw new WorkRequestReviewDecisionConflictError();
+      }
+      await effects?.();
+      this.requests.set(request.id, structuredClone(request));
+      return structuredClone(request);
+    } finally {
+      release();
     }
-    this.requests.set(request.id, structuredClone(request));
-    return structuredClone(request);
   }
 
   async assertLegacyApprovalMutation(id: string): Promise<void> {
@@ -721,6 +747,7 @@ export class WorkRequestsRepository {
     if (this.database?.enabled) return canDecideLinkedApproval(transaction ?? this.database, approvalId, principal.userId);
     const approval = this.linkedApprovals.get(approvalId);
     return Boolean(approval && approval.approvalAuthorityType === "EXECUTIVE" &&
+      approval.reporter?.id && approval.reporter.id !== principal.userId &&
       principal.roles.includes("EXECUTIVE_MANAGER") && principal.locationIds.includes(approval.locationId));
   }
 

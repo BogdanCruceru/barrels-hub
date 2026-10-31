@@ -41,6 +41,33 @@ const databaseNow = "2026-08-17T10:10:00.000Z";
 const dueAt = "2026-08-17T10:05:00.000Z";
 
 describe("Phase D linked notification revalidation",()=>{
+  it.each(["EXECUTIVE_MANAGER", "LOCATION_MANAGER"] as const)("suppresses queued self-approval alerts for %s in both workflows", async role => {
+    for (const linked of [false, true]) {
+      const context=validRequestContext("APPROVAL_REQUEST");
+      context.recipient!.roles=[role]; context.request!.request.reporterId=recipientId;
+      if(linked){ context.request!.request.sourceTaskId=taskId; context.linkedAuthorityAllowed=true; }
+      const harness=deliveryHarness({context}); await harness.service.runOnce();
+      expect(harness.sender.send).not.toHaveBeenCalled();
+      expect(harness.repository.cancelDelivery).toHaveBeenCalledWith(context.deliveryId,expect.any(String),"REQUEST_REVIEW_STATE_CHANGED");
+    }
+  });
+  it.each([false,true])("suppresses queued approval alerts with missing requester (linked=%s)", async linked => {
+    const context=validRequestContext("APPROVAL_REQUEST"); context.request!.request.reporterId="";
+    if(linked){context.request!.request.sourceTaskId=taskId;context.linkedAuthorityAllowed=true;}
+    const harness=deliveryHarness({context});await harness.service.runOnce();
+    expect(harness.sender.send).not.toHaveBeenCalled();
+    expect(harness.repository.cancelDelivery).toHaveBeenCalledWith(context.deliveryId,expect.any(String),"REQUEST_REVIEW_STATE_CHANGED");
+  });
+  it.each([false,true])("allows approval alerts for another authorized manager (linked=%s)", linked => {
+    const context=validRequestContext("APPROVAL_REQUEST");
+    if(linked){context.request!.request.sourceTaskId=taskId;context.linkedAuthorityAllowed=true;}
+    expect(revalidationFailure(context,new AuthorizationService())).toBeNull();
+  });
+  it.each([false,true])("allows queued decision notification for the original requester (linked=%s)", linked => {
+    const context=validDecisionContext("APPROVAL_REQUEST","APPROVED");
+    if(linked)context.request!.request.sourceTaskId=taskId;
+    expect(revalidationFailure(context,new AuthorizationService())).toBeNull();
+  });
   it.each(["scope revoked", "role revoked", "location revoked", "personal access revoked"])("independent delivery suppresses %s before provider call", async () => {
     const context = validRequestContext("APPROVAL_REQUEST");
     context.independentAuthorityAllowed = false;

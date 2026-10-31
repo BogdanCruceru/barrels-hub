@@ -136,7 +136,18 @@ export class LinkedApprovalsService {
     this.assertId(taskId);
     return this.repository.withTaskForUpdate(taskId, async (task, transaction) => {
       await this.assertAccess(task, principal, transaction);
-      return this.repository.listLinkedApprovals(taskId, transaction);
+      const approvals = await this.repository.listLinkedApprovals(taskId, transaction);
+      const result: LinkedApprovalDto[] = [];
+      for (const approval of approvals) {
+        const { decisionComment: _comment, ...visible } = approval;
+        if (principal.userId !== approval.reporter.id && principal.userId !== approval.decidedById) {
+          result.push(visible);
+          continue;
+        }
+        const comment = await this.audit.approvalDecisionComment(approval.id, taskId, transaction);
+        result.push(comment ? { ...visible, decisionComment: comment.text } : visible);
+      }
+      return result;
     }, false);
   }
 
@@ -169,6 +180,9 @@ export class LinkedApprovalsService {
       if (!task || !principal.locationIds.includes(task.locationId)) throw new NotFoundException();
       const approval = await this.repository.lockLinkedApproval(taskId, approvalId, transaction);
       if (!approval || approval.locationId !== task.locationId) throw new NotFoundException();
+      if (!approval.reporter?.id || !isUUID(approval.reporter.id) || approval.reporter.id === principal.userId) {
+        throw new ForbiddenException("Nu poți aproba sau respinge propria cerere.");
+      }
       const forbidden = () => new ForbiddenException({ error: "linked_approval_decision_forbidden" });
       const exactScope = async (divisionId: string) => {
         if (!principal.roles.includes("DIVISION_MANAGER") || !transaction) throw forbidden();
@@ -224,12 +238,14 @@ export class LinkedApprovalsService {
       const decided: LinkedApprovalDto = { ...approval, status: input.decision === "APPROVE" ? "APPROVED" : "REJECTED",
         fulfillmentDivision,
         decidedById: principal.userId, decidedAt: now, decisionReason: input.decisionReason ?? null,
+        ...(input.decisionComment ? { decisionComment: input.decisionComment } : {}),
         fulfillmentTask: fulfillment ? { id: fulfillment.id, code: fulfillment.code, status: fulfillment.status, managerDecision: null } : null };
       const metadata = { taskId, approvalRequestId: approvalId, authorityType: approval.approvalAuthorityType,
         fulfillmentDivisionId: fulfillmentDivision?.id ?? null, fulfillmentTaskId: fulfillment?.id ?? null };
-      return this.repository.commitLinkedDecision(decided, fulfillment, tx => this.audit.recordMany([
+      const committed = await this.repository.commitLinkedDecision(decided, fulfillment, tx => this.audit.recordMany([
         { action: input.decision === "APPROVE" ? "task.approval_approved" : "task.approval_rejected",
-          actorId: principal.userId, resourceId: taskId, resourceType: "task", metadata },
+          actorId: principal.userId, resourceId: taskId, resourceType: "task",
+          metadata: { ...metadata, ...(input.decisionComment ? { decisionComment: input.decisionComment, decidedAt: now } : {}) } },
         ...(fulfillment ? [{ action: "task.assigned", actorId: principal.userId, resourceId: fulfillment.id,
           resourceType: "task", metadata: { ...metadata, assigneeId: fulfillment.assigneeId } }] : []),
       ], tx), transaction, [
@@ -238,6 +254,7 @@ export class LinkedApprovalsService {
         ...(fulfillment ? [this.event("task.assigned", fulfillment.id, { assigneeId: fulfillment.assigneeId,
           taskUpdatedAt: fulfillment.updatedAt, requestId: approval.id })] : []),
       ]);
+      return input.decisionComment ? { ...committed, decisionComment: input.decisionComment } : committed;
     }, false);
   }
 

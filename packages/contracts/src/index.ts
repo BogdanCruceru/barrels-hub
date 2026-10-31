@@ -912,6 +912,7 @@ export type SupersedeLinkedApprovalInput = z.infer<typeof supersedeLinkedApprova
 export const linkedApprovalDecisionSchema = z.object({
   decision: z.enum(["APPROVE", "REJECT"]),
   decisionReason: z.string().trim().min(1).max(2000).optional(),
+  decisionComment: z.string().trim().min(1).max(2000).optional(),
   fulfillmentAssigneeId: z.string().uuid().optional(),
   fulfillmentDueAt: z.string().datetime({ offset: true }).optional(),
   fulfillmentDivisionId: z.string().uuid().nullable().optional(),
@@ -944,6 +945,7 @@ export interface LinkedApprovalDto {
   decidedById: string | null;
   decidedAt: string | null;
   decisionReason: string | null;
+  decisionComment?: string;
   supersedesApprovalId: string | null;
   supersededByApprovalId?: string | null;
   fulfillmentTask: { id: string; code: string; status: TaskStatus; managerDecision: string | null } | null;
@@ -982,6 +984,7 @@ export type AssignmentDecisionInput = z.infer<typeof assignmentDecisionSchema>;
 
 export const reviewDecisionSchema = z.object({
   action: z.enum(["ACCEPT", "APPROVE", "REJECT"]),
+  decisionComment: z.string().trim().min(1).max(2000).optional(),
 });
 export type ReviewDecisionInput = z.infer<typeof reviewDecisionSchema>;
 
@@ -1236,6 +1239,9 @@ export interface ManagerNotificationSummaryDto {
 }
 
 export interface WorkRequestDto extends Omit<CreateWorkRequestInput, "assigneeId" | "dueAt"> {
+  decisionComment?: string;
+  decisionCommentAuthorId?: string;
+  decisionCommentAt?: string;
   linkedApprovalWorkflow?: "EXECUTIVE_FIRST";
   /** Server-computed UI hint, never an authorization grant or accepted input. */
   canManageIndependent?: boolean;

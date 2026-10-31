@@ -8,6 +8,7 @@ export async function canDecideLinkedApproval(executor: DatabaseTransaction, app
   const result = await executor.query<{ allowed: boolean }>(`SELECT EXISTS (
     SELECT 1 FROM work_requests wr JOIN users u ON u.id=$2
     WHERE wr.id=$1 AND wr.source_task_id IS NOT NULL AND wr.payload->>'kind'='APPROVAL_REQUEST'
+      AND wr.reporter_id IS NOT NULL AND wr.reporter_id <> u.id
       AND u.active=true AND u.location_ids @> jsonb_build_array(wr.approval_location_id)
       AND ((wr.approval_authority_type='EXECUTIVE' AND u.roles @> '["EXECUTIVE_MANAGER"]'::jsonb)
         OR (wr.approval_authority_type='DIVISION' AND u.roles @> '["DIVISION_MANAGER"]'::jsonb

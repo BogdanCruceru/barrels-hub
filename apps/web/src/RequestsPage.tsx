@@ -122,6 +122,7 @@ function canDecideReview(principal: AuthPrincipal, item: WorkRequestDto): boolea
   return (
     item.status === "IN_REVIEW" &&
     (item.kind === "APPROVAL_REQUEST" || item.kind === "SUGGESTION") &&
+    (item.kind !== "APPROVAL_REQUEST" || (Boolean(item.reporterId) && item.reporterId !== principal.userId)) &&
     principal.locationIds.includes(item.locationId) &&
     item.canManageIndependent === true
   );
@@ -824,21 +825,31 @@ function ReviewDecisionActions({
 }): React.JSX.Element {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
+  const [comment, setComment] = useState("");
+  const busy = useRef(false);
 
   async function decide(action: ReviewDecisionInput["action"]): Promise<void> {
+    if (busy.current) return;
+    busy.current = true;
     setPending(true);
     setError("");
     try {
-      onUpdated(await decideRequestReview(token, item.id, { action }));
+      onUpdated(await decideRequestReview(token, item.id, { action,
+        ...(item.kind === "APPROVAL_REQUEST" && comment.trim() ? { decisionComment: comment.trim() } : {}) }));
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Decizia nu a putut fi salvată.");
     } finally {
+      busy.current = false;
       setPending(false);
     }
   }
 
   return (
     <div className="assignment-panel review-decision-actions">
+      {item.kind === "APPROVAL_REQUEST" && <label>
+        Comentariu / Instrucțiuni pentru solicitant (opțional)
+        <textarea value={comment} maxLength={2000} disabled={pending} onChange={event => setComment(event.target.value)} />
+      </label>}
       <button
         className="primary compact"
         disabled={pending}
@@ -855,6 +866,7 @@ function ReviewDecisionActions({
       >
         Respinge
       </button>
+      {pending ? <p role="status">Se salvează decizia…</p> : null}
       {error ? <p className="error">{error}</p> : null}
     </div>
   );
@@ -1200,6 +1212,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
                 <strong>Decizia solicitată:</strong> {item.requestedDecision}
               </p>
             ) : null}
+            {item.kind === "APPROVAL_REQUEST" && (item.linkedApproval?.decisionComment || item.decisionComment) ? (
+              <p><strong>Comentariu / Instrucțiuni:</strong> {item.linkedApproval?.decisionComment || item.decisionComment}
+                {(item.linkedApproval?.decidedAt || item.decisionCommentAt) ? ` · ${new Date((item.linkedApproval?.decidedAt || item.decisionCommentAt)!).toLocaleString("ro-RO")}` : ""}</p>
+            ) : null}
             {item.kind === "SUGGESTION" && item.expectedBenefit ? (
               <p>
                 <strong>Beneficiul așteptat:</strong> {item.expectedBenefit}
@@ -1271,6 +1287,9 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
             </button>
           </div>
         ) : null}
+        {!inbox && auth.principal && item.kind === "APPROVAL_REQUEST" &&
+          item.reporterId === auth.principal.userId && ["SUBMITTED", "IN_REVIEW"].includes(item.status) ?
+          <p>Nu poți aproba sau respinge propria cerere.</p> : null}
         {!inbox && auth.token && auth.principal && !item.sourceTaskId && canDecideReview(auth.principal, item) ? (
           <ReviewDecisionActions
             item={item}
