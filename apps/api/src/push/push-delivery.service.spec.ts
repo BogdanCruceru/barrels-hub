@@ -968,6 +968,30 @@ describe("push delivery revalidation", () => {
 });
 
 describe("PushDeliveryService orchestration", () => {
+  it("keeps the immediate scan outside Commercial protected mode", async () => {
+    const h = deliveryHarness();
+    const run = vi.spyOn(h.service, "runOnce").mockResolvedValue();
+    await h.service.onApplicationBootstrap();
+    expect(run).toHaveBeenCalledTimes(1);
+    await h.service.onApplicationShutdown();
+  });
+
+  it("starts the Commercial timer after listen and logs a failed scan", async () => {
+    vi.useFakeTimers();
+    const h = deliveryHarness();
+    Object.assign((h.service as unknown as { config: object }).config, { deferInitialScan: true, scanIntervalSeconds: 1 });
+    const run = vi.spyOn(h.service, "runOnce").mockRejectedValue(new Error("synthetic failure"));
+    const log = vi.spyOn((h.service as unknown as { logger: { error: (message: string) => void } }).logger, "error").mockImplementation(() => {});
+    try {
+      await h.service.onApplicationBootstrap();
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(run).not.toHaveBeenCalled();
+      h.service.startAfterListen();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledTimes(1);
+    } finally { await h.service.onApplicationShutdown(); vi.useRealTimers(); }
+  });
   it("performs zero cutover, scan, producer, worker or sends when disabled", async () => {
     const harness = deliveryHarness({ enabled: false });
     await harness.service.onApplicationBootstrap();

@@ -7,6 +7,10 @@
 
 The real repository and infrastructure state override historical values recorded in documentation.
 
+## Commercial v20 TLS candidate — local, 2026-11-05
+
+Commercial's live API is the separate TLS-only v18 release; the v20 integration and its guarded migration are a local candidate, not deployed. The v20 candidate retains strict Commercial TLS and requires explicit read-only v20 startup verification; Push begins after listen. Migration, writer exclusion, recovery and API/Web deployment require separate approval and evidence. See [candidate and release gates](COMMERCIAL-V20-TLS-RELEASE-20261105.md).
+
 ## Local UX-2 handoff — 2026-10-22
 
 Local UX-2 on `work/ux-2-compaction` extends the verified clean UX-1 base `9b60a235e36b0c8fc40ce46cf1252c63917f1b35`; experimental Push `825d823` is excluded. Task detail hides (without unmounting) list filters, keeps instructions and eligible ACK on the captured mobile first screen; Task/Workload cards are denser, Inbox actions preced persistent information, and desktop navigation no longer overlays content. All backend contracts and lifecycle/access conditions remain unchanged. 277 relevant Web regressions + 10 real Chromium tests PASS, typecheck/build PASS, 40 comparative synthetic PNGs. Details and limits: [UX-2 UI specification](05-ui-spec.md#ux-2--compactare-și-prioritizare-locală-2026-10-22). No push/deployment, hosted reads/writes, migration or physical-phone acceptance. Existing dated hosted evidence below remains unchanged.

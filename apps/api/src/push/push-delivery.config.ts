@@ -17,6 +17,10 @@ export class PushDeliveryConfig {
     );
   }
 
+  get deferInitialScan(): boolean {
+    return this.config.get<string>("COMMERCIAL_STARTUP_MODE") === "verify-legacy-v20";
+  }
+
   get assignmentNotificationsEnabled(): boolean {
     return process.env.TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED === "true";
   }

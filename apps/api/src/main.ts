@@ -70,6 +70,7 @@ async function bootstrap(): Promise<void> {
       throw new Error("API startup not ready");
     }
     release.serve();
+    app.get(PushDeliveryService).startAfterListen();
     return app;
   });
 }

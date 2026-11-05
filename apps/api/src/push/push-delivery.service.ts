@@ -787,6 +787,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
   private readonly workerId = randomUUID();
   private interval?: ReturnType<typeof setInterval>;
   private running = false;
+  private deferredReady = false;
 
   constructor(
     private readonly authorization: AuthorizationService,
@@ -804,8 +805,19 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
       return;
     }
     if (this.config.enabled) this.sender.assertConfigured();
+    if (this.config.deferInitialScan) { this.deferredReady = true; return; }
     await this.runOnce();
-    if(this.stopping)return;
+    this.schedule();
+  }
+
+  startAfterListen(): void {
+    if (!this.deferredReady) return;
+    this.deferredReady = false;
+    this.schedule();
+  }
+
+  private schedule(): void {
+    if (this.stopping) return;
     this.interval = setInterval(
       () => void this.runSafely(),
       this.config.scanIntervalSeconds * 1_000,
@@ -814,6 +826,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
 
   async onApplicationShutdown(): Promise<void> {
     this.stopping=true;
+    this.deferredReady=false;
     if (this.interval) clearInterval(this.interval);
     await drainBounded(this.activeCycle);
   }
