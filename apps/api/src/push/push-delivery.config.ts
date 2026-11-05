@@ -17,6 +17,11 @@ export class PushDeliveryConfig {
     );
   }
 
+  /** Commercial validates v18 without startup writes; the first scan runs on the normal timer. */
+  get deferInitialScan(): boolean {
+    return this.config.get<string>("COMMERCIAL_STARTUP_MODE") === "verify-legacy-v18";
+  }
+
   get batchSize(): number {
     return positiveInteger(this.config.get<string>("PUSH_DELIVERY_BATCH_SIZE"), 50);
   }

@@ -9,7 +9,7 @@ export function commercialReadOnlyStartup(config: ConfigService): boolean {
   if (mode !== "verify-legacy-v18") throw new Error("COMMERCIAL_STARTUP_MODE_INVALID");
   if (config.get<string>("DATA_STORE") !== "postgres" || config.get<string>("DATABASE_TLS_MODE") !== "verify-full")
     throw new Error("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
-  for (const name of ["DEMO_USERS_ENABLED", "ATTACHMENTS_ENABLED", "WEB_PUSH_DELIVERY_ENABLED"]) {
+  for (const name of ["DEMO_USERS_ENABLED", "ATTACHMENTS_ENABLED"]) {
     const value = config.get<string>(name);
     if (value !== undefined && value.trim().toLowerCase() !== "false")
       throw new Error(`COMMERCIAL_STARTUP_SIDE_EFFECT_BLOCKED:${name}`);

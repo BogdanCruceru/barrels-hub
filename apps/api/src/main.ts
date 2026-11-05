@@ -3,6 +3,7 @@ import { ConfigService } from "@nestjs/config";
 import { NestFactory } from "@nestjs/core";
 import "reflect-metadata";
 import { AppModule } from "./app.module";
+import { PushDeliveryService } from "./push/push-delivery.service";
 
 async function bootstrap(): Promise<void> {
   const app = await NestFactory.create(AppModule);
@@ -33,6 +34,7 @@ async function bootstrap(): Promise<void> {
   );
 
   await app.listen(port, "0.0.0.0");
+  app.get(PushDeliveryService).startAfterListen();
 }
 
 void bootstrap();
