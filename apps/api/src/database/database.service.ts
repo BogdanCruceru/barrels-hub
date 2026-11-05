@@ -4,6 +4,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { Injectable, Logger, OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { Pool, type PoolClient, type QueryResult, type QueryResultRow } from "pg";
+import { postgresTlsOptions } from "./database-tls";
 
 import {
   APPLICATION_TABLES, applyV17, assertFreshTarget, assertZeroOperationalRows, classifySchema, createCleanBaseline,
@@ -1169,7 +1170,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     }
     const connectionString = this.config.get<string>("DATABASE_URL");
     if (!connectionString) throw new Error("operator_postgres_connection_required");
-    this.pool = new Pool({ connectionString, connectionTimeoutMillis: 10_000, max: 1 });
+    this.pool = new Pool({ connectionString, ...postgresTlsOptions(this.config, connectionString), connectionTimeoutMillis: 10_000, max: 1 });
     // Foreground query failures reach the operator's redacted error handler.
     this.pool.on("error", () => undefined);
     await this.pool.query("SELECT 1");
@@ -1241,7 +1242,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     if (this.storage === "postgres") {
       const connectionString = this.config.get<string>("DATABASE_URL");
       if (!connectionString) throw new Error("DATABASE_URL este obligatoriu cand DATA_STORE=postgres.");
-      this.pool = new Pool({ connectionString, ...(bootstrap ? { connectionTimeoutMillis: 10_000 } : {}) });
+      this.pool = new Pool({ connectionString, ...postgresTlsOptions(this.config, connectionString), ...(bootstrap ? { connectionTimeoutMillis: 10_000 } : {}) });
       // Pool idle errors are asynchronous; the operator CLI must never emit a raw error/URL.
       if (bootstrap) {
         this.pool.on("error", () => {});
