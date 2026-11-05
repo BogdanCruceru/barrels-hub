@@ -9,11 +9,12 @@ import { createSecureContext, TLSSocket } from "node:tls";
 import { ConfigService } from "@nestjs/config";
 import type { INestApplication } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
-import type { Pool } from "pg";
+import { Client, type Pool } from "pg";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { AppModule } from "../app.module";
 import { DatabaseService } from "./database.service";
+import { commercialReadOnlyStartup, verifyCommercialLegacyV18 } from "./commercial-v18-readonly";
 
 const harness = new PostgresTestHarness({ allowRemote: false, prefixRoot: "bh103_tlsv18", sourceConnectionString: process.env.BH103_V14_POSTGRES_URL });
 describe.skipIf(!harness.target.allowed)("Commercial v18 startup over synthetic TLS", () => {
@@ -61,10 +62,15 @@ describe.skipIf(!harness.target.allowed)("Commercial v18 startup over synthetic 
     const target = new URL(created.connectionString);
     target.hostname = "localhost"; target.port = String((proxy.address() as { port: number }).port);
     for (const [name, value] of Object.entries({ NODE_ENV: "test", DATA_STORE: "postgres", DATABASE_URL: target.toString(),
-      DATABASE_TLS_MODE: "verify-full", DATABASE_TLS_CA_PEM: ca, DEMO_USERS_ENABLED: "false", ATTACHMENTS_ENABLED: "false",
+      DATABASE_TLS_MODE: "verify-full", DATABASE_TLS_CA_PEM: ca, COMMERCIAL_STARTUP_MODE: "verify-legacy-v18", DEMO_USERS_ENABLED: "false", ATTACHMENTS_ENABLED: "false",
       WEB_PUSH_ENABLED: "false", WEB_PUSH_DELIVERY_ENABLED: "false" })) vi.stubEnv(name, value);
+    const queries = vi.spyOn(Client.prototype, "query");
     app = await NestFactory.create(AppModule, { logger: false });
     await app.listen(0, "127.0.0.1");
+    const startupQueries = queries.mock.calls.map(call => typeof call[0] === "string" ? call[0] : (call[0] as { text?: string }).text ?? "");
+    expect(startupQueries.length).toBeGreaterThan(0);
+    expect(startupQueries.every(sql => /^\s*(SELECT\b|BEGIN READ ONLY\s*$|ROLLBACK\s*$)/i.test(sql))).toBe(true);
+    queries.mockRestore();
     const response = await fetch(`${await app.getUrl()}/health`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ status: "ok", storage: "postgres", persistent: true });
@@ -79,5 +85,34 @@ describe.skipIf(!harness.target.allowed)("Commercial v18 startup over synthetic 
     expect(await securedDatabase.schemaState()).toMatchObject({ origin: "LEGACY", version: 18 });
     expect((await securedDatabase.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(ledger);
     expect((await securedDatabase.query("SELECT * FROM users ORDER BY id")).rows).toEqual(users);
+    // These mutations are confined to a rollback-only transaction on the disposable fixture.
+    const fixture = await (initial as unknown as { pool: Pool }).pool.connect();
+    const executor = { query: (sql: string, values?: readonly unknown[]) => fixture.query(sql, values ? [...values] : undefined),
+      exec: async () => { throw new Error("unexpected write"); } };
+    try {
+      await fixture.query("BEGIN");
+      await fixture.query("DELETE FROM schema_migrations WHERE version=18");
+      await expect(verifyCommercialLegacyV18(executor)).rejects.toThrow();
+      await fixture.query("ROLLBACK");
+      await fixture.query("BEGIN");
+      await fixture.query("DROP INDEX public.work_requests_v16_supersedes_unique");
+      await expect(verifyCommercialLegacyV18(executor)).rejects.toThrow("COMMERCIAL_V18_CONTRACT_INVALID:indexes");
+      await fixture.query("ROLLBACK");
+    } finally { fixture.release(); }
+    expect((await initial.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(ledger);
   }, 60_000);
+});
+
+describe("Commercial startup side-effect guard", () => {
+  const base = { COMMERCIAL_STARTUP_MODE: "verify-legacy-v18", DATA_STORE: "postgres", DATABASE_TLS_MODE: "verify-full" };
+  it.each(["DEMO_USERS_ENABLED", "ATTACHMENTS_ENABLED", "WEB_PUSH_DELIVERY_ENABLED"])("rejects %s before connecting", async name => {
+    const db = new DatabaseService(new ConfigService({ ...base, [name]: "true" }));
+    const connection = vi.spyOn(db as unknown as { connect: () => Promise<void> }, "connect");
+    await expect(db.onModuleInit()).rejects.toThrow(`COMMERCIAL_STARTUP_SIDE_EFFECT_BLOCKED:${name}`);
+    expect(connection).not.toHaveBeenCalled();
+  });
+  it("requires the explicit verified TLS mode and leaves the default startup unchanged", () => {
+    expect(commercialReadOnlyStartup(new ConfigService({}))).toBe(false);
+    expect(() => commercialReadOnlyStartup(new ConfigService({ ...base, DATABASE_TLS_MODE: "" }))).toThrow("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
+  });
 });
