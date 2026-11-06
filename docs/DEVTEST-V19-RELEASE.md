@@ -1,5 +1,9 @@
 # Development/Test v20: disposable-data release and historical v19 record
 
+## Manual Update Manager MVP — Development/Test
+
+Use the shared [manual preflight and report](RELEASE-ROLLBACK.md#manual-update-manager-mvp) for a new release, then apply this runbook's relevant target-specific safety and recovery gates. Reverify the logical Development/Test project, environment and individual API/Web services against current authenticated provider evidence; the provider environment name alone does not identify the business instance. Confirm current Auto Deploy, staged and concurrent work, source and active artifact, schema compatibility and recovery before a separately authorized action. A prior disposable-data waiver or deployment SUCCESS is limited to its recorded release and is not approval, a current backup or acceptance of a new release. Preserve the dated records below as historical evidence, not live state.
+
 ## Workload release execution — 2026-10-20
 
 ### Inbox-only assignment generation activated — 2026-10-20
