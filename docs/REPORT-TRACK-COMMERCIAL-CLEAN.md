@@ -1,5 +1,12 @@
 # Report & Track Commercial Clean
 
+## Current Commercial state — 2026-11-05
+
+Report & Track Commercial is an independent LEGACY v20 deployment, not a clean reinitialization. API and Web run `e24a1e8c81245eeaf079917c59baa5cb4422b29b`; the existing administrator was retained. API uses strict verified PostgreSQL TLS and read-only v20 schema verification at startup; Push remains configured enabled. API/Web deployments succeeded and an existing authenticated administrator session was observed. A fresh login, actual Push delivery, complete approval/comment flow and physical mobile acceptance have not been independently confirmed. Integrated Dev/Test features include tasks, requests, approvals/comments, Inbox, Workload and administration, subject to these acceptance limits.
+
+Migration was explicitly approved without a current full checkpoint and completed without clean installation. The code snapshot is not a database or Storage backup. See [current registry](INSTANCE-REGISTRY.md), [backup coverage](BACKUP-RESTORE.md), and [release/rollback](RELEASE-ROLLBACK.md). Dated clean-install and older recovery descriptions below are historical and do not authorize reset or describe current verified recovery.
+
+
 **Status: approved product concept; Commercial Clean is NOT yet deployed.** Slices 1–5 provide the implemented capabilities below, with Development/Test acceptance on the existing LEGACY instance. Separate Commercial provisioning and its remaining acceptance are required before this baseline can be claimed. Follow [instance isolation](INSTANCE-AND-BRANDING-ARCHITECTURE.md) and [branding](BRANDING.md).
 
 ## Purpose and initial baseline

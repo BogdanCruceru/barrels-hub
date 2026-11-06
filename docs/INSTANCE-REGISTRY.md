@@ -1,5 +1,21 @@
 # Instance registry
 
+## Client Production recovery evidence — 2026-11-06
+
+The v20 PostgreSQL archive and all 20 Storage objects are retained in the protected [backup location](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06). Isolated PostgreSQL 17 restoration succeeded only with Supabase Vault excluded; application login, original ownership and full Supabase recovery remain unverified. This is dated recovery evidence, not an assertion of current deployment or current data after 2026-11-06.
+
+
+## Verified service snapshot — 2026-11-05
+
+| Instance | Railway project | API and Web commit | Schema evidence |
+| --- | --- | --- | --- |
+| Development/Test | `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941` | `ef323e859a961782b859a0b871447852e2a8b648` | Supabase `ogjorcenpvkrknjvarve`; ledger max 20, 20 entries, read-only query |
+| Client Production | `a8c01a79-56d9-4e44-a50b-b9f5d406b381` | `155039f0f8dc0459cdfb87ae109901376e760b7f` | Supabase `hvpvodjhmmqklrgshwsw`; ledger max 20, 20 entries, read-only query |
+| Report & Track Commercial | `e46cb947-e96d-4fbe-8812-cefb98b64425` | `e24a1e8c81245eeaf079917c59baa5cb4422b29b` | Supabase `iejwixsxkesqyfrwscdr`; LEGACY v20 verified at deployment |
+
+All six latest Railway deployments returned SUCCESS. Source SHAs are service deployment metadata, not a claim that all product workflows passed. Dev/Test, Client and Commercial use distinct projects; never infer that an operation against one is authorized for another. Commercial API `bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d` and Web `a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1` are on branch `commercial/v20-tls-release-20261105`. Commercial's `DATABASE_TLS_MODE=verify-full`, `COMMERCIAL_STARTUP_MODE=verify-legacy-v20`, CA and Push settings were recorded during release; current secret values were not read. Historical entries below remain dated evidence.
+
+
 ## Development/Test v20 — deployed, partial acceptance, 2026-10-20
 
 Approved API/Web SHA `eec13557b18b2f0b055099a633d81e29453c4cf9` is deployed from `codex/devtest-v20-release` to `talented-wisdom`, project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`, environment `d1e67287-4880-47c7-aae5-f98f48141298` (provider name `production`, logical Development/Test). API service `c1bb2912-88df-49d1-9d47-d8de2338050c`, deployment `2a4e1949-5e58-4561-b0df-1cbeec1a77b8`, is normal/verify; Web service `424378c4-f2a9-48b1-a95c-620871339aa8`, deployment `3d97c7f7-b8da-40b2-a008-fc2d260a7fd3`, is online. Supabase `ogjorcenpvkrknjvarve` is LEGACY v20; private bucket `barrels-hub-attachments` remains the configured Storage binding. Migration, preserved-data checks and scoped RLS/ACL/integrity verification passed. No Storage or role change is claimed outside the approved v20 migration.

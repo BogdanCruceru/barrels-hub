@@ -1,5 +1,14 @@
 # As-built architecture — Development/Test LEGACY v20
 
+## Instance update design — proposed, not implemented, 2026-11-05
+
+Each customer remains an isolated Railway project and Supabase database/Storage. Use a versioned, non-secret registry with project/environment/service identifiers, branding, API/Web SHA, schema version, backup policy and operator-approved deploy target. A release manifest records source SHA per component, source and target schema versions, ordered migrations, compatibility/rollback bounds, required variable names (never values), artifacts and verification evidence. Compare the registry with the live provider before an operation; a mismatch stops promotion.
+
+MVP: a manual or GitHub Actions workflow generates a release plan and checks the manifest and target; require an explicit customer publication approval, verify an appropriately scoped DB plus object backup and recovery policy, then deploy only the selected instance. Health, representative login and logs are checked with a dedicated least-privilege test account where available; record missing checks as incomplete. Record result, operator, timestamps, deployment IDs and evidence without secrets. Roll back code only when its schema compatibility is demonstrated; database recovery is a separately authorized restore procedure. Onboard a customer by adding a reviewed registry entry and secrets in its own provider scope.
+
+Second stage: automate compatibility checks, artifact hashes, backup coverage and evidence capture. Third stage: add orchestration only if instance volume justifies it. No implementation, new service, infrastructure or deployment is authorized by this design.
+
+
 ## Local Workload and assignment reminders — 2026-10-20
 
 This candidate reuses schema v20; no migration, new table, dependency or hosted service. Assignment writes (ordinary/follow-up/fulfillment creation, reassignment including same assignee, blocked clarification reassignment and resume-plan assignee change) insert one recipient Inbox event and one derived Push outbox intent in the existing mutation transaction. An existing unique outbox `deduplication_key` encodes type + assignment-cycle UUID + recipient; the Inbox row uses that same event UUID. No legacy assignment/reassignment Push is additionally derived when the feature is enabled. The original lifecycle audit/outbox remains intact. Failed transactions roll back both notification records; intent retry cannot duplicate the logical event.

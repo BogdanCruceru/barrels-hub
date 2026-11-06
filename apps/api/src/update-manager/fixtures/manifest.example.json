@@ -1,0 +1,1 @@
+{"version":1,"releaseId":"example-release","targetId":"demo-devtest","sourceSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","apiSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","webSha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","minSchema":20,"maxSchema":20,"origin":"LEGACY","migrations":"none","rollbackCompatible":null,"devtestAccepted":false}

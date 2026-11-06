@@ -1,5 +1,17 @@
 # Barrel Hub — operational current state
 
+## Client Production checkpoint — 2026-11-06
+
+A protected PostgreSQL archive and 20/20 Storage objects were checked against restored metadata. Isolated PostgreSQL restoration is **partial overall**: the app schemas/data restored, but Supabase Vault was excluded; a fresh login and full provider recovery are unverified. See [backup and restore evidence](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06).
+
+
+## Operational snapshot — 2026-11-05
+
+Railway reports API and Web SUCCESS for Development/Test at `ef323e859a961782b859a0b871447852e2a8b648`, Client Production at `155039f0f8dc0459cdfb87ae109901376e760b7f`, and Report & Track Commercial at `e24a1e8c81245eeaf079917c59baa5cb4422b29b`. Development/Test and Client Production ledgers each returned 20 entries with max version 20 on 2026-11-05. Commercial LEGACY v20 was verified during its deployment on that date. See [instance registry](INSTANCE-REGISTRY.md) for targets and evidence limits.
+
+Commercial preserves Report & Track branding, strict database TLS, startup verification without migration and enabled Push configuration. Existing administrator session was observed after release; a fresh login was requested, but the owner's response only confirmed being authenticated. End-to-end approval/comment workflows, actual Push delivery and physical mobile acceptance were not established. Earlier dated records below are historical, not current deployment claims.
+
+
 ## Local UX-2 candidate — 2026-10-22
 
 The local-only `work/ux-2-compaction` branch starts at UX-1 `9b60a235e36b0c8fc40ce46cf1252c63917f1b35`, excluding experimental Push `825d823`. ACK is at y=505–554 px in the identical captured 390×900 scenario (previously 889–938); Tasks/Workload show two complete mobile cards and three desktop cards. Inbox retains all records/actions while grouping actions before information with stable component identity. Desktop navigation is in normal page flow, with an active managerial Workload destination. No backend/schema/auth/worker/Push/instance change. Relevant Web regressions 277 PASS + Chromium 10 PASS; typecheck/build PASS. See [current UX-2 behavior, measurements and acceptance limits](05-ui-spec.md#ux-2--compactare-și-prioritizare-locală-2026-10-22). Local commit is not push, deployment or physical-device acceptance. Earlier local UX-1 and hosted checkpoints below are historical evidence.

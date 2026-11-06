@@ -1,5 +1,22 @@
 # Controlled release and rollback
 
+## Offline Update Manager preflight - local Stage 1
+
+The offline validator consumes a bounded JSON envelope from stdin and does not initiate network connections or open user-provided file paths. It cannot guarantee that the producer of stdin obtained its input offline. Its reports never authorize deployment and cannot verify provider identity, backup recovery, artifact provenance or acceptance. A READY local check confirms only input shape; overall READY is unreachable. Follow the separately authorized target, backup, recovery and promotion procedures below.
+
+
+## Client Production recovery boundary — 2026-11-06
+
+The v20 checkpoint covers a PostgreSQL archive and 20 Storage objects, verified against the restored metadata. A PostgreSQL 17 isolated restore succeeded only with Vault excluded and ownership reassigned locally; application startup/login and full Supabase recovery were not tested. A Railway code rollback does not restore the database or Vault. Follow [checkpoint evidence and recovery procedure](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06).
+
+
+## Commercial v20 and future promotion — 2026-11-05
+
+Commercial API and Web `e24a1e8c81245eeaf079917c59baa5cb4422b29b` are deployed against LEGACY v20. API startup uses `COMMERCIAL_STARTUP_MODE=verify-legacy-v20`; database TLS uses `DATABASE_TLS_MODE=verify-full` and the deployment-specific CA. Push was left enabled. The owner accepted the migration without a current checkpoint; no restore capability is thereby demonstrated.
+
+For future releases: identify and confirm one target and its versions; review migration compatibility, backup coverage and recovery; obtain explicit customer-publication approval; quiesce writers when needed; apply only separately approved migrations; deploy API then Web to the selected instance; check readiness, authenticated behavior and logs; record incomplete checks. Railway reports rollback availability for the current service deployments, but redeploying a prior code version is safe only if it is compatible with the current schema and security requirements. Do not automatically restore v18 API to v20 or infer database recovery from Railway code rollback. Recovery of database/Storage requires its own validated artifacts and authorized procedure.
+
+
 ## PostgreSQL connection recovery — DevTest API released, 2026-10-27
 
 See [pre-SQL recovery policy, verification limits and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md). The local correction retries only acquisition before application SQL submission; unresolved outcomes and controlled drain remain closed. Published API-only to Development/Test at 18818b663c69b187ca6bb013e3864070c2f9423a; see [release and rollback evidence](EAUTHPROTOCOL-DEVTEST-API-RELEASE-20261027.md). Web and other instances are unchanged. Real isolated PostgreSQL integration and POSIX process-signal verification passed (eight distinct cases); see the linked evidence and remaining limitations. No migration/configuration change or automatic replay is authorized. Dated hosted snapshots below are historical evidence, not current deployment verification.

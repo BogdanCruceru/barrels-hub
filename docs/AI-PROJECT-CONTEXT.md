@@ -1,5 +1,17 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Client Production restore evidence — 2026-11-06
+
+A PostgreSQL v20 archive and 20/20 Storage objects have been checked; an isolated PostgreSQL 17 restore succeeded with Vault excluded. Original ownership, app login and full Supabase recovery remain unverified. See [backup evidence](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06).
+
+
+## Current operational handoff — 2026-11-05
+
+Start with [current state](PROJECT-CURRENT-STATE.md), [instance registry](INSTANCE-REGISTRY.md), [backup boundaries](BACKUP-RESTORE.md), and [release/rollback](RELEASE-ROLLBACK.md). Commercial v20 is deployed at `e24a1e8c81245eeaf079917c59baa5cb4422b29b`; Dev/Test and Client Production are separately deployed and their schemas report v20. Commercial uses strict verified TLS and read-only v20 startup validation. Do not treat dated records below as current when they conflict with this snapshot. ChatGPT Project Sources are not confirmed synchronized by a repository commit.
+
+The original repository branch `work/database-pre-sql-recovery` has pre-existing uncommitted changes that must be preserved. The Commercial release worktree `C:\Dev\barrels-hub-commercial-v20-clean` is at the release base and has pre-existing untracked files. The documentation worktree `C:\Dev\barrels-hub-postrelease-docs` on `docs/postrelease-20261105` is separate; review and merge its docs without overwriting the original worktree's changes.
+
+
 - Context status: MAINTAINED
 - Last context review: 2026-10-22
 - Repository source of truth: YES
