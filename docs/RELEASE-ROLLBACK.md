@@ -5,6 +5,12 @@
 The offline validator consumes a bounded JSON envelope from stdin and does not initiate network connections or open user-provided file paths. It cannot guarantee that the producer of stdin obtained its input offline. Its reports never authorize deployment and cannot verify provider identity, backup recovery, artifact provenance or acceptance. A READY local check confirms only input shape; overall READY is unreachable. Follow the separately authorized target, backup, recovery and promotion procedures below.
 
 
+## Stage 2A comparison and scheduled updates - design only
+
+A separate local pure comparator can compare declared GitHub and Railway-shaped values. It never queries providers, authenticates evidence, authorizes deployment or verifies release readiness. Matching identities remain unverified and do not prevent BLOCKED from other conditions, such as staged changes or failed deployments. Identity conflicts are BLOCKED; differences between branch head and deployment or between API and Web SHAs are not automatically BLOCKED. Stage 1 stdin and release behavior remain unchanged.
+
+A future scheduled update proposal must bind a unique schedule ID, exact instance/project/environment/service identities, full approved component SHAs, Europe/Bucharest local time and resolved UTC instant, explicit execution order, approver identity, approval scope/expiry, maximum execution window, cancellation conditions, append-only audit and per-step results. DST ambiguous or nonexistent local times require explicit resolution, not silent adjustment. Future execution requires durable idempotency keys, atomic claiming with fencing and recovery, approval and target revalidation immediately before each action, artifact-to-approved-SHA verification, stop on drift or uncertainty, and an explicit unknown-outcome reconciliation path rather than automatic retries. This is a proposal, not a scheduler or permission to deploy.
+
 ## Client Production recovery boundary — 2026-11-06
 
 The v20 checkpoint covers a PostgreSQL archive and 20 Storage objects, verified against the restored metadata. A PostgreSQL 17 isolated restore succeeded only with Vault excluded and ownership reassigned locally; application startup/login and full Supabase recovery were not tested. A Railway code rollback does not restore the database or Vault. Follow [checkpoint evidence and recovery procedure](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06).
