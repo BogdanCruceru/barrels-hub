@@ -1,0 +1,61 @@
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+
+const TOKEN_URL = "https://backboard.railway.com/oauth/token";
+const API_URL = "https://backboard.railway.com/graphql/v2";
+// All identities come from the approved registry, never from the caller.
+const QUERY = `query ActiveDeployments($serviceId: String!, $environmentId: String!) {
+  service(id: $serviceId) { id projectId }
+  environment(id: $environmentId) { id projectId }
+  serviceInstance(serviceId: $serviceId, environmentId: $environmentId) {
+    serviceId environmentId activeDeployments { id status meta }
+  }
+}`;
+const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const sha = /^[a-f0-9]{40}$/;
+type Fetcher = typeof fetch;
+type Active = { id: string; sha: string; state: string };
+export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIFIED"; authorizedToDeploy: false; observedAt: string | null; services: { api: Active | null; web: Active | null } };
+
+async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> {
+  const response = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10_000) });
+  if (!response.ok || !response.body) throw new Error("PROVIDER_UNAVAILABLE");
+  const reader = response.body.getReader(); let size = 0; const parts: Uint8Array[] = [];
+  try {
+    while (true) { const item = await reader.read(); if (item.done) break; size += item.value.byteLength; if (size > 131_072) throw new Error("RESPONSE_TOO_LARGE"); parts.push(item.value); }
+  } finally { await reader.cancel().catch(() => undefined); }
+  return JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown;
+}
+
+/** Fixed endpoint and format; network errors never escape as raw provider errors. */
+export function createRailwayOAuthTransport(fetcher: Fetcher = fetch) {
+  return async (request: Readonly<{ endpoint: string; body: string }>): Promise<unknown> => {
+    if (request.endpoint !== TOKEN_URL || typeof request.body !== "string" || request.body.length > 4096) throw new Error("INVALID_REQUEST");
+    const body = new URLSearchParams(request.body), keys = [...body.keys()].sort().join(",");
+    if (keys !== "client_id,code,code_verifier,grant_type,redirect_uri" || body.get("grant_type") !== "authorization_code" || body.get("redirect_uri") !== "http://127.0.0.1:43187/oauth/callback" || !/^rlwy_oaci_[A-Za-z0-9]+$/.test(body.get("client_id") ?? "") || !/^[A-Za-z0-9_-]{1,256}$/.test(body.get("code") ?? "") || !/^[A-Za-z0-9_-]{43,128}$/.test(body.get("code_verifier") ?? "")) throw new Error("INVALID_REQUEST");
+    try { return await json(fetcher, TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() }); }
+    catch { throw new Error("TOKEN_EXCHANGE_FAILED"); }
+  };
+}
+
+/** Internal backend operation. Never returns raw provider output or credentials. */
+export async function readActiveDeployments(token: string, instanceId: unknown, fetcher: Fetcher = fetch): Promise<ActiveReport> {
+  const report: ActiveReport = { status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt: null, services: { api: null, web: null } };
+  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === instanceId);
+  if (!target || typeof token !== "string" || token.length < 1 || token.length > 8192) { report.status = "BLOCKED"; return report; }
+  for (const role of ["api", "web"] as const) {
+    const serviceId = role === "api" ? target.apiServiceId : target.webServiceId;
+    try {
+      const raw = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: QUERY, variables: { serviceId, environmentId: target.environmentId } }) });
+      if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) continue;
+      const { service, environment, serviceInstance: instance } = raw.data;
+      if (!object(service) || !object(environment) || !object(instance) || service.id !== serviceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== serviceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) continue;
+      const dep = instance.activeDeployments[0];
+      if (!object(dep) || typeof dep.id !== "string" || !uuid.test(dep.id) || dep.status !== "SUCCESS" || !object(dep.meta) || typeof dep.meta.commitHash !== "string" || !sha.test(dep.meta.commitHash)) continue;
+      report.services[role] = { id: dep.id, sha: dep.meta.commitHash, state: dep.status };
+    } catch { /* Fail closed without retaining errors or raw responses. */ }
+  }
+  if (report.services.api && report.services.web && report.services.api.id === report.services.web.id) report.services = { api: null, web: null };
+  report.observedAt = new Date().toISOString();
+  return report;
+}

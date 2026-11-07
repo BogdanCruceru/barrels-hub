@@ -1,5 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
+import { readActiveDeployments } from "./railway-oauth-transport";
 
 // Not wired to the desktop host. The exchange transport must be injected by the caller.
 // No function in this module reads or changes Railway CLI credentials.
@@ -45,7 +46,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
       void exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body })).then(raw => {
         if (disposed || settled || typeof raw !== "object" || raw === null || Array.isArray(raw)) { finish(false); return; }
         const r = raw as Record<string, unknown>;
-        if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192 || r.token_type !== "Bearer" || !Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600 || r.refresh_token !== undefined) { finish(false); return; }
+        if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192 || r.token_type !== "Bearer" || typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== "openid project:viewer" || !Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600 || r.refresh_token !== undefined) { finish(false); return; }
         const expiresAt = clock() + (r.expires_in as number) * 1000;
         session = { token: r.access_token, expiresAt };
         expireTimer = setTimeout(clear, (r.expires_in as number) * 1000);
@@ -56,5 +57,12 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     catch { finish(false); throw new Error("CALLBACK_UNAVAILABLE"); }
     return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
   }
-  return Object.freeze({ begin, close, isAuthenticated: () => { if (!session || clock() >= session.expiresAt || disposed) { clear(); return false; } return true; } });
+  const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed) { clear(); return false; } return true; };
+  return Object.freeze({ begin, close, isAuthenticated, read: async (instanceId: unknown) => {
+    const empty = { status: "UNKNOWN" as const, authorizedToDeploy: false as const, observedAt: null, services: { api: null, web: null } };
+    if (!isAuthenticated() || !session) return empty;
+    const current = session;
+    try { const result = await readActiveDeployments(current.token, instanceId); return session === current && isAuthenticated() ? result : empty; }
+    catch { return empty; }
+  } });
 }
