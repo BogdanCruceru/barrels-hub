@@ -48,7 +48,7 @@
       </section>
     </div>
     <section aria-labelledby="status-title"><h2 id="status-title">3. Status servicii — exclusiv date sintetice</h2><p>Sursă: scenariu local, neautentificat. Nu reprezintă observații live.</p><div id="services" class="service-grid" aria-live="polite"></div></section>
-    <section aria-labelledby="live-title"><h2 id="live-title">4. Status Railway local, numai citire</h2><p>Disponibil exclusiv prin serverul local autentificat. Nu există executor de deployment.</p><label for="live-instance">Instanță aprobată</label><select id="live-instance"><option value="">Alege o instanță</option><option value="development-test">Development/Test</option><option value="client-production">Client Production</option><option value="commercial">Commercial</option></select><button id="live-read" type="button" disabled>Verifică statusul read-only</button><p id="live-result" role="status">UNKNOWN — fără citire live. Deployment activ UNKNOWN.</p><div id="live-services" class="service-grid"></div></section>
+    <section aria-labelledby="live-title"><h2 id="live-title">4. Status Railway local, numai citire</h2><p>Disponibil în aplicația desktop sau prin serverul local autentificat. Nu există executor de deployment.</p><label for="live-instance">Instanță aprobată</label><select id="live-instance"><option value="">Alege o instanță</option><option value="development-test">Development/Test</option><option value="client-production">Client Production</option><option value="commercial">Commercial</option></select><button id="live-read" type="button" disabled>Verifică statusul read-only</button><p id="live-result" role="status">UNKNOWN — fără citire live. Deployment activ UNKNOWN.</p><div id="live-services" class="service-grid"></div></section>
   </main>
   <script>
     (() => {
@@ -102,14 +102,18 @@
       update();
       const liveInstance = document.getElementById('live-instance'), liveButton = document.getElementById('live-read'), liveResult = document.getElementById('live-result'), liveServices = document.getElementById('live-services');
       const localServer = window.location.protocol === 'http:' && window.location.hostname === '127.0.0.1';
-      if (localServer) { document.getElementById('mode-notice').textContent = 'SIMULARE + STATUS RAILWAY READ-ONLY — selecția și release-urile demo rămân sintetice. NO DEPLOYMENT EXECUTED.'; document.querySelector('header p').textContent = 'INSTRUMENT LOCAL · SIMULARE ȘI STATUS READ-ONLY'; }
-      liveInstance.addEventListener('change', () => { liveButton.disabled = !localServer || !liveInstance.value; liveServices.replaceChildren(); liveResult.textContent = 'UNKNOWN — fără citire live. Deployment activ UNKNOWN.'; });
+      const desktop = window.location.href === 'https://update-manager.local/' && !!window.chrome?.webview;
+      let sequence = 0; const pending = new Map();
+      if (desktop) window.chrome.webview.addEventListener('message', event => { const message = event.data; if (!message || message.type !== 'STATUS_RESULT' || !Number.isSafeInteger(message.requestId)) return; const item = pending.get(message.requestId); if (item) { pending.delete(message.requestId); clearTimeout(item.timer); item.resolve(message.data); } });
+      function desktopRead(instanceId) { return new Promise((resolve, reject) => { const requestId = ++sequence; const timer = setTimeout(() => { pending.delete(requestId); reject(new Error('unavailable')); }, 60000); pending.set(requestId, { resolve, timer }); window.chrome.webview.postMessage({ type: 'READ_STATUS', instanceId, requestId }); }); }
+      if (localServer || desktop) { document.getElementById('mode-notice').textContent = 'SIMULARE + STATUS RAILWAY READ-ONLY — selecția și release-urile demo rămân sintetice. NO DEPLOYMENT EXECUTED.'; document.querySelector('header p').textContent = 'INSTRUMENT LOCAL · SIMULARE ȘI STATUS READ-ONLY'; }
+      liveInstance.addEventListener('change', () => { liveButton.disabled = !(localServer || desktop) || !liveInstance.value; liveServices.replaceChildren(); liveResult.textContent = 'UNKNOWN — fără citire live. Deployment activ UNKNOWN.'; });
       liveButton.addEventListener('click', async () => {
         const selected = liveInstance.value; liveButton.disabled = true; liveServices.replaceChildren(); liveResult.textContent = 'Se citește statusul Railway…';
         try {
-          const response = await fetch('/status/' + selected, { credentials: 'same-origin', cache: 'no-store' });
-          if (!response.ok) throw new Error('unavailable');
-          const data = await response.json();
+          let data;
+          if (desktop) data = await desktopRead(selected);
+          else { const response = await fetch('/status/' + selected, { credentials: 'same-origin', cache: 'no-store' }); if (!response.ok) throw new Error('unavailable'); data = await response.json(); }
           if (data.instanceId !== selected || liveInstance.value !== selected || data.authorizedToDeploy !== false || !data.services || !['UNKNOWN', 'BLOCKED'].includes(data.status)) throw new Error('invalid');
           const messages = { CLI_LAUNCH_UNAVAILABLE: 'Railway CLI indisponibil', CLI_LAUNCH_DENIED: 'Lansarea Railway CLI a fost refuzată', CLI_TIMEOUT: 'Citirea Railway a expirat', PROVIDER_ACCESS_DENIED: 'Accesul Railway a fost refuzat', CLI_EXECUTION_FAILED: 'Citirea Railway a eșuat', JSON_INVALID: 'Răspuns Railway invalid', RESPONSE_INCOMPLETE: 'Răspuns Railway incomplet', UNVERIFIED: 'Identitatea Railway nu a fost validată' };
           const diagnostics = Array.isArray(data.diagnostics) ? data.diagnostics.map(code => { if (typeof code !== 'string') return null; const match = /^(IDENTITY|API|WEB)_(CLI_LAUNCH_UNAVAILABLE|CLI_LAUNCH_DENIED|CLI_TIMEOUT|PROVIDER_ACCESS_DENIED|CLI_EXECUTION_FAILED|JSON_INVALID|RESPONSE_INCOMPLETE|UNVERIFIED)$/.exec(code); return match && Object.hasOwn(messages, match[2]) ? match[1] + ': ' + messages[match[2]] : null; }).filter(Boolean) : [];
@@ -121,7 +125,7 @@
             section.append(list); liveServices.append(section);
           }
         } catch { liveResult.textContent = 'UNKNOWN — citirea Railway nu este disponibilă. Deployment activ UNKNOWN.'; }
-        finally { liveButton.disabled = !localServer || !liveInstance.value; }
+        finally { liveButton.disabled = !(localServer || desktop) || !liveInstance.value; }
       });
     })();
   </script>

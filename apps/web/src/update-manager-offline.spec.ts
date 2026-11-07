@@ -68,9 +68,19 @@ describe("isolated offline update prototype", () => {
     expect(dom.window.document.getElementById("live-services")?.textContent).toContain("web-demo"); expect(dom.window.document.getElementById("live-result")?.textContent).toContain("Deployment activ UNKNOWN");
     expect(dom.window.document.getElementById("live-result")?.textContent).toContain("Citirea Railway a expirat"); expect(dom.window.document.getElementById("live-result")?.textContent).not.toContain("synthetic-secret"); expect(fetchMock.mock.calls[0]?.[0]).toBe("/status/development-test"); dom.window.close();
   });
+  it("uses the desktop bridge without browser HTTP for an approved instance", async () => {
+    const listeners: Array<(event: { data: unknown }) => void> = [];
+    const send = vi.fn((message: { type: string; instanceId: string; requestId: number }) => { for (const receive of listeners) receive({ data: { type: "STATUS_RESULT", requestId: message.requestId, data: { instanceId: message.instanceId, status: "UNKNOWN", authorizedToDeploy: false, observedAt: null, diagnostics: [], services: { api: { serviceId: "api-demo", latest: null }, web: { serviceId: "web-demo", latest: null } } } } }); });
+    const fetchMock = vi.fn();
+    const dom = new JSDOM(html, { url: "https://update-manager.local/", runScripts: "dangerously", beforeParse(window) { Object.defineProperty(window, "chrome", { value: { webview: { addEventListener: (_: string, cb: (event: { data: unknown }) => void) => listeners.push(cb), postMessage: send } } }); Object.defineProperty(window, "fetch", { value: fetchMock }); } });
+    const selection = dom.window.document.getElementById("live-instance") as HTMLSelectElement; selection.value = "commercial"; selection.dispatchEvent(new dom.window.Event("change"));
+    (dom.window.document.getElementById("live-read") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(dom.window.document.getElementById("live-services")?.textContent).toContain("api-demo"));
+    expect(send).toHaveBeenCalledWith({ type: "READ_STATUS", instanceId: "commercial", requestId: 1 }); expect(fetchMock).not.toHaveBeenCalled(); dom.window.close();
+  });
   it("has a narrow-screen single-column layout and a restrictive network policy", () => {
     expect(html).toMatch(/@media\s*\(max-width:\s*680px\)[\s\S]*grid-template-columns:\s*1fr/);
-    expect(html).toContain("default-src 'none'");
-    expect(html).not.toMatch(/<form\b|https?:\/\//);
+    expect(html).toContain("default-src 'none'"); expect(html).toContain("aplicația desktop sau prin serverul local autentificat");
+    expect(html).not.toMatch(/<form\b/); expect(html).not.toMatch(/https?:\/\/(?!update-manager\.local\/)/);
   });
 });

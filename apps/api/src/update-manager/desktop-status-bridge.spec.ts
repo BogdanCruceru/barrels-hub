@@ -1,0 +1,9 @@
+import { describe, expect, it, vi } from "vitest";
+import { readDesktopStatus } from "./desktop-status-bridge";
+import { readRailwayStatus } from "./railway-read-only";
+const result = { instanceId: "development-test", status: "UNKNOWN" as const, authorizedToDeploy: false as const, source: "RAILWAY_CLI_LOCAL" as const, observedAt: null, reasons: ["IDENTITY_CLI_TIMEOUT", "secret-should-not-leak"], services: { api: { serviceId: null, active: null, latest: null }, web: { serviceId: null, active: null, latest: null } } };
+describe("desktop status bridge", () => {
+  it("permits only approved instance requests and filters the output", async () => { const reader = vi.fn(async () => result) as unknown as typeof readRailwayStatus; const output = await readDesktopStatus({ instanceId: "development-test" }, reader); expect(reader).toHaveBeenCalledOnce(); expect(JSON.stringify(output)).not.toContain("secret-should-not-leak"); expect(output).toMatchObject({ status: "UNKNOWN", authorizedToDeploy: false, diagnostics: ["IDENTITY_CLI_TIMEOUT"] }); });
+  it.each([null, {}, { instanceId: "unknown" }, { instanceId: "development-test", command: "deploy" }, { instanceId: "development-test; deploy" }])("rejects non-allowlisted request", async input => { const reader = vi.fn(async () => result) as unknown as typeof readRailwayStatus; expect(await readDesktopStatus(input, reader)).toMatchObject({ status: "BLOCKED", authorizedToDeploy: false }); expect(reader).not.toHaveBeenCalled(); });
+  it("sanitizes reader failure", async () => { const reader = vi.fn(async () => { throw new Error("secret-should-not-leak"); }) as unknown as typeof readRailwayStatus; const output = await readDesktopStatus({ instanceId: "development-test" }, reader); expect(JSON.stringify(output)).not.toContain("secret-should-not-leak"); expect(output).toMatchObject({ status: "UNKNOWN", authorizedToDeploy: false }); });
+});

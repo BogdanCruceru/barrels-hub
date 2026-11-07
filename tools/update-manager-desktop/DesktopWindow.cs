@@ -1,0 +1,130 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace UpdateManagerDesktop;
+
+internal sealed class DesktopWindow : Form
+{
+    private readonly WebView2 web = new() { Dock = DockStyle.Fill };
+    private readonly CancellationTokenSource closing = new();
+    private readonly ChildJob job = new();
+    private readonly string root;
+    private bool busy;
+    private readonly TaskCompletionSource<bool> documentReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> probeNavigationBlocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<bool> probeMessageRejected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    internal DesktopWindow(string repositoryRoot)
+    {
+        root = repositoryRoot; Text = "Update Manager — read-only"; Width = 1100; Height = 800; MinimumSize = new Size(360, 500);
+        Controls.Add(web); Shown += async (_, _) => await InitializeAsync();
+        FormClosing += (_, _) => { closing.Cancel(); job.Dispose(); };
+    }
+    private async Task InitializeAsync()
+    {
+        try
+        {
+            var profile = Path.Combine(root, "tools", "update-manager-desktop", "bin", "webview2-profile");
+            var environment = await CoreWebView2Environment.CreateAsync(userDataFolder: profile);
+            await web.EnsureCoreWebView2Async(environment);
+            var core = web.CoreWebView2;
+            core.Settings.AreDevToolsEnabled = false; core.Settings.AreDefaultContextMenusEnabled = false; core.Settings.AreBrowserAcceleratorKeysEnabled = false; core.Settings.AreHostObjectsAllowed = false;
+            core.NavigationStarting += (_, e) => { if (!MessagePolicy.AllowedNavigation(e.Uri)) { e.Cancel = true; if (e.Uri == "https://example.invalid/") probeNavigationBlocked.TrySetResult(true); } };
+            core.NavigationCompleted += (_, e) => documentReady.TrySetResult(e.IsSuccess);
+            core.FrameNavigationStarting += (_, e) => e.Cancel = true;
+            core.NewWindowRequested += (_, e) => e.Handled = true;
+            core.LaunchingExternalUriScheme += (_, e) => e.Cancel = true;
+            core.DownloadStarting += (_, e) => e.Cancel = true;
+            core.PermissionRequested += (_, e) => e.State = CoreWebView2PermissionState.Deny;
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+            core.WebResourceRequested += (_, e) => {
+                var allowed = e.Request.Method == "GET" && e.Request.Uri == MessagePolicy.Origin && e.ResourceContext == CoreWebView2WebResourceContext.Document;
+                var body = allowed ? File.ReadAllBytes(Path.Combine(root, "tools", "update-manager-offline", "index.html")) : Encoding.UTF8.GetBytes("BLOCKED");
+                e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(body), allowed ? 200 : 403, allowed ? "OK" : "Forbidden", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n");
+            };
+            core.WebMessageReceived += async (_, e) => {
+                if (!MessagePolicy.TryRead(e.Source, e.WebMessageAsJson, out var id, out var requestId)) { probeMessageRejected.TrySetResult(true); return; }
+                if (busy) return;
+                busy = true;
+                try { var value = await ReadStatusAsync(id, closing.Token); if (!closing.IsCancellationRequested) core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "STATUS_RESULT", requestId, data = value })); }
+                finally { busy = false; }
+            };
+            core.Navigate(MessagePolicy.Origin);
+        }
+        catch { documentReady.TrySetResult(false); if (!closing.IsCancellationRequested) MessageBox.Show("Pornirea interfeței locale a eșuat.", "Update Manager", MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }
+    }
+    // A fixed synthetic navigation exercises the real WebView2 event path; no Railway call occurs.
+    internal async Task<bool> VerifyNavigationGuardAsync()
+    {
+        try
+        {
+            if (!await documentReady.Task.WaitAsync(TimeSpan.FromSeconds(20))) return false;
+            await web.CoreWebView2.ExecuteScriptAsync("window.chrome.webview.postMessage({type:'DEPLOY',instanceId:'development-test',requestId:1})");
+            if (!await probeMessageRejected.Task.WaitAsync(TimeSpan.FromSeconds(5))) return false;
+            await web.CoreWebView2.ExecuteScriptAsync("location.href='https://example.invalid/'");
+            return await probeNavigationBlocked.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        catch { return false; }
+    }
+    // Used only by the explicit local self-test; never reachable from a WebView message.
+    internal Process StartSyntheticChildForTest()
+    {
+        var executable = Environment.ProcessPath ?? throw new InvalidOperationException("PROCESS_UNAVAILABLE");
+        var child = new Process { StartInfo = new ProcessStartInfo { FileName = executable, UseShellExecute = false, CreateNoWindow = true } };
+        if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) child.StartInfo.ArgumentList.Add(System.Reflection.Assembly.GetEntryAssembly()!.Location);
+        child.StartInfo.ArgumentList.Add("--test-child");
+        try { if (!child.Start()) throw new InvalidOperationException("TEST_CHILD_FAILED"); job.Attach(child); return child; }
+        catch { try { if (!child.HasExited) child.Kill(true); } catch { } child.Dispose(); throw; }
+    }
+    private async Task<object> ReadStatusAsync(string instanceId, CancellationToken token)
+    {
+        var node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
+        var script = Path.Combine(root, "apps", "api", "dist", "update-manager", "desktop-status-bridge.js");
+        if (!File.Exists(node) || !File.Exists(script)) return SafeFallback(instanceId);
+        using var child = new Process { StartInfo = new ProcessStartInfo { FileName = node, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = root } };
+        child.StartInfo.ArgumentList.Add(script);
+        try
+        {
+            if (!child.Start()) return SafeFallback(instanceId);
+            try { job.Attach(child); } catch { child.Kill(entireProcessTree: true); return SafeFallback(instanceId); }
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromSeconds(55));
+            var output = child.StandardOutput.ReadToEndAsync(timeout.Token); var error = child.StandardError.ReadToEndAsync(timeout.Token);
+            await child.StandardInput.WriteAsync(JsonSerializer.Serialize(new { instanceId })); child.StandardInput.Close();
+            await child.WaitForExitAsync(timeout.Token); var text = await output; await error;
+            if (child.ExitCode != 0 || text.Length > 65536) return SafeFallback(instanceId);
+            return Sanitize(text, instanceId);
+        }
+        catch { try { if (!child.HasExited) child.Kill(entireProcessTree: true); } catch { } return SafeFallback(instanceId); }
+    }
+    private static object SafeFallback(string id) => new { instanceId = id, status = "UNKNOWN", authorizedToDeploy = false, observedAt = (string?)null, diagnostics = new[] { "IDENTITY_CLI_EXECUTION_FAILED" }, services = new { api = new { serviceId = (string?)null, active = (object?)null, latest = (object?)null }, web = new { serviceId = (string?)null, active = (object?)null, latest = (object?)null } } };
+    private static string? TextField(JsonElement obj, string name, string pattern) => obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is string s && Regex.IsMatch(s, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)) ? s : null;
+    private static object Sanitize(string json, string id)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json); var r = doc.RootElement;
+            if (r.ValueKind != JsonValueKind.Object || !r.TryGetProperty("instanceId", out var ident) || ident.GetString() != id || !r.TryGetProperty("authorizedToDeploy", out var flag) || flag.ValueKind != JsonValueKind.False || !r.TryGetProperty("services", out var services) || services.ValueKind != JsonValueKind.Object) return SafeFallback(id);
+            var status = TextField(r, "status", "^(UNKNOWN|BLOCKED)$") ?? "UNKNOWN";
+            var observed = TextField(r, "observedAt", "^[0-9T:.Z-]{20,24}$");
+            var validDiagnostics = new List<string>();
+            if (r.TryGetProperty("diagnostics", out var d) && d.ValueKind == JsonValueKind.Array) foreach (var item in d.EnumerateArray()) if (item.ValueKind == JsonValueKind.String && item.GetString() is string v && Regex.IsMatch(v, "^(IDENTITY_UNVERIFIED|(IDENTITY|API|WEB)_(CLI_LAUNCH_UNAVAILABLE|CLI_LAUNCH_DENIED|CLI_TIMEOUT|PROVIDER_ACCESS_DENIED|CLI_EXECUTION_FAILED|JSON_INVALID|RESPONSE_INCOMPLETE))$")) validDiagnostics.Add(v);
+            object Service(string role)
+            {
+                if (!services.TryGetProperty(role, out var s) || s.ValueKind != JsonValueKind.Object) return new { serviceId = (string?)null, active = (object?)null, latest = (object?)null };
+                var serviceId = TextField(s, "serviceId", "^[a-f0-9-]{36}$"); object? last = null;
+                if (s.TryGetProperty("latest", out var value) && value.ValueKind == JsonValueKind.Object)
+                {
+                    var dep = TextField(value, "id", "^[a-f0-9-]{36}$"); var state = TextField(value, "state", "^(SUCCESS|FAILED|CRASHED|BUILDING|DEPLOYING|INITIALIZING|WAITING|QUEUED|REMOVED|REMOVING|SKIPPED|SLEEPING)$");
+                    if (dep != null && state != null) last = new { id = dep, state, createdAt = TextField(value, "createdAt", "^[0-9T:.Z-]{20,24}$"), sha = TextField(value, "sha", "^[a-f0-9]{40}$") };
+                }
+                return new { serviceId, active = (object?)null, latest = last };
+            }
+            return new { instanceId = id, status, authorizedToDeploy = false, observedAt = observed, diagnostics = validDiagnostics, services = new { api = Service("api"), web = Service("web") } };
+        }
+        catch { return SafeFallback(id); }
+    }
+}
