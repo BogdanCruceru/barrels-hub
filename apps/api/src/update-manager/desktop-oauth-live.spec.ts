@@ -51,6 +51,11 @@ describe("desktop OAuth process boundary", () => {
     await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });
     expect(send.mock.calls[1]?.[0]).toMatchObject({ diagnostics: ["TOKEN_VALIDATION_FAILED"], status: "UNKNOWN", authorizedToDeploy: false });
   });
+  it.each(["TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED"] as const)("forwards %s without response data", async code => {
+    const session: Session = { ...fake(false), diagnostic: () => code }, send = vi.fn();
+    await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });
+    expect(send.mock.calls[1]?.[0]).toMatchObject({ diagnostics: [code], status: "UNKNOWN", authorizedToDeploy: false });
+  });
   it("sanitizes a rejected read without leaking error contents", async () => {
     const session: Session = { ...fake(true), read: vi.fn(async () => { throw new Error("synthetic-private"); }) }, send = vi.fn();
     await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });

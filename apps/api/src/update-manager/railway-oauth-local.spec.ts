@@ -74,7 +74,25 @@ describe("local OAuth callback with synthetic transport", () => {
     try {
       const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
       expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
-      expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false); expect(session.diagnostic()).toBe("TOKEN_VALIDATION_FAILED");
+      expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false); expect(session.diagnostic()).toBe("TOKEN_SCOPE_INVALID");
+    } finally { await session.close(); }
+  });
+  it.each([
+    ["TOKEN_MISSING", { access_token: "" }],
+    ["TOKEN_MISSING", { access_token: "", token_type: "wrong", scope: "wrong", expires_in: 0, refresh_token: "synthetic" }],
+    ["TOKEN_MISSING", { access_token: "a".repeat(8193) }],
+    ["TOKEN_TYPE_INVALID", { token_type: "bearer" }],
+    ["TOKEN_SCOPE_INVALID", { scope: undefined }],
+    ["TOKEN_EXPIRATION_INVALID", { expires_in: 0 }],
+    ["TOKEN_EXPIRATION_INVALID", { expires_in: 3601 }],
+    ["REFRESH_TOKEN_UNEXPECTED", { refresh_token: "synthetic-private-refresh" }],
+  ] as const)("reports %s without displaying response values", async (expected, override) => {
+    const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic-private", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60, ...override }));
+    try {
+      const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
+      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
+      expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false); expect(session.diagnostic()).toBe(expected);
+      expect(JSON.stringify(session)).not.toContain("synthetic-private");
     } finally { await session.close(); }
   });
   it("reports token exchange failure without exposing the error", async () => {

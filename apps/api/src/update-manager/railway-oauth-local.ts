@@ -47,7 +47,11 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
         if (disposed || settled) { finish(false); return; }
         if (typeof raw !== "object" || raw === null || Array.isArray(raw)) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
         const r = raw as Record<string, unknown>;
-        if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192 || r.token_type !== "Bearer" || typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== "openid project:viewer" || !Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600 || r.refresh_token !== undefined) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
+        if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192) { diagnostic = "TOKEN_MISSING"; finish(false); return; }
+        if (r.token_type !== "Bearer") { diagnostic = "TOKEN_TYPE_INVALID"; finish(false); return; }
+        if (typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== "openid project:viewer") { diagnostic = "TOKEN_SCOPE_INVALID"; finish(false); return; }
+        if (!Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
+        if (r.refresh_token !== undefined) { diagnostic = "REFRESH_TOKEN_UNEXPECTED"; finish(false); return; }
         const expiresAt = clock() + (r.expires_in as number) * 1000;
         session = { token: r.access_token, expiresAt };
         expireTimer = setTimeout(clear, (r.expires_in as number) * 1000);

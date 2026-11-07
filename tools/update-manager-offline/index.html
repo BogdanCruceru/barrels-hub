@@ -116,7 +116,7 @@
           const data = await desktopRead(selected, 'CONNECT_OAUTH');
           if (selected !== liveInstance.value || data.status !== 'UNKNOWN' || data.provenance !== 'UNVERIFIED' || data.authorizedToDeploy !== false || !data.services) throw new Error('invalid');
           const value = role => { const row = data.services[role]; return row && typeof row.sha === 'string' && /^[a-f0-9]{40}$/.test(row.sha) ? row.sha : 'UNKNOWN'; };
-          const allowed = new Set(['TOKEN_EXCHANGE_FAILED', 'TOKEN_VALIDATION_FAILED', 'PERMISSION_DENIED', 'GRAPHQL_FAILED', 'IDENTITY_MISMATCH', 'INCOMPLETE_RESPONSE']);
+          const allowed = new Set(['TOKEN_EXCHANGE_FAILED', 'TOKEN_VALIDATION_FAILED', 'TOKEN_MISSING', 'TOKEN_TYPE_INVALID', 'TOKEN_SCOPE_INVALID', 'TOKEN_EXPIRATION_INVALID', 'REFRESH_TOKEN_UNEXPECTED', 'PERMISSION_DENIED', 'GRAPHQL_FAILED', 'IDENTITY_MISMATCH', 'INCOMPLETE_RESPONSE']);
           const diagnostics = Array.isArray(data.diagnostics) ? [...new Set(data.diagnostics.filter(code => allowed.has(code)))] : [];
           oauthLiveResult.textContent = 'OBSERVAȚIE NEVERIFICATĂ — API: ' + value('api') + '; Web: ' + value('web') + (diagnostics.length ? '. Diagnostic: ' + diagnostics.join(', ') : '') + '. Deployment activ UNKNOWN. NO DEPLOYMENT EXECUTED.';
         } catch { oauthLiveResult.textContent = 'UNKNOWN — conectarea sau citirea nu a putut fi verificată. NO DEPLOYMENT EXECUTED.'; }
