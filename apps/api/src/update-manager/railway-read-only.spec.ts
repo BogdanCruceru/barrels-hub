@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS, validateApprovedTargets } from "./approved-read-only-targets";
-import { createRailwayFixtureReader } from "./railway-read-only";
+import { createRailwayFixtureReader, classifyRailwayFailure } from "./railway-read-only";
 const dep = { id: "11111111-1111-4111-8111-111111111111", status: "SUCCESS", createdAt: "2026-11-05T14:06:25.432Z", meta: { commitHash: "a".repeat(40), ignoredSecret: "synthetic-secret" } };
 function fixture(target = APPROVED_READ_ONLY_TARGETS[0]!) {
   return vi.fn(async (args: readonly string[]) => args[0] === "status" ? JSON.stringify({ id: target.projectId, environments: { edges: [{ node: { id: target.environmentId } }] }, services: { edges: [{ node: { id: target.apiServiceId } }, { node: { id: target.webServiceId } }] } }) : JSON.stringify([dep]));
@@ -31,11 +31,28 @@ describe("approved Railway read-only reader", () => {
   });
   it.each(["401 secret", "403 secret", "timeout secret"])("sanitizes read errors: %s", async message => {
     const run = vi.fn(async () => { throw new Error(message); }); const result = await createRailwayFixtureReader(run)({ instanceId: "development-test" });
-    expect(result.reasons).toEqual(["IDENTITY_READ_UNAVAILABLE"]); expect(JSON.stringify(result)).not.toContain("secret");
+    expect(result.reasons).toEqual(["IDENTITY_CLI_EXECUTION_FAILED"]); expect(JSON.stringify(result)).not.toContain("secret");
+  });
+  it.each([
+    [{ code: "ENOENT" }, "", "CLI_LAUNCH_UNAVAILABLE"],
+    [{ code: "EACCES" }, "", "CLI_LAUNCH_DENIED"],
+    [{ killed: true }, "", "CLI_TIMEOUT"],
+    [{ code: 1 }, "HTTP status 401 synthetic-secret", "PROVIDER_ACCESS_DENIED"],
+    [{ code: 1 }, "HTTP 403 synthetic-secret", "PROVIDER_ACCESS_DENIED"],
+    [{ code: 1 }, "unrecognized synthetic-secret", "CLI_EXECUTION_FAILED"],
+    [new SyntaxError("synthetic-secret"), "", "JSON_INVALID"],
+  ])("classifies only safe error categories", (error, stderr, expected) => {
+    expect(classifyRailwayFailure(error, stderr as string)).toBe(expected);
+  });
+  it("classifies JSON errors and launch failures without returning raw data", async () => {
+    const malformed = await createRailwayFixtureReader(async () => "{synthetic-secret")({ instanceId: "development-test" });
+    expect(malformed.reasons).toEqual(["IDENTITY_JSON_INVALID"]);
+    const unavailable = await createRailwayFixtureReader(async () => { throw Object.assign(new Error("synthetic-secret"), { code: "ENOENT" }); })({ instanceId: "development-test" });
+    expect(unavailable.reasons).toEqual(["IDENTITY_CLI_LAUNCH_UNAVAILABLE"]); expect(JSON.stringify([malformed, unavailable])).not.toContain("synthetic-secret");
   });
   it("rejects malformed responses and invalid SHA without returning raw data", async () => {
     const base = fixture(); const run = vi.fn(async (args: readonly string[]) => args[0] === "status" ? base(args) : JSON.stringify([{ ...dep, meta: { commitHash: "synthetic-secret" } }]));
-    const result = await createRailwayFixtureReader(run)({ instanceId: "development-test" }); expect(result.reasons).toContain("api_INCOMPLETE_OR_INVALID"); expect(result.services.api.latest).toBeNull(); expect(JSON.stringify(result)).not.toContain("synthetic-secret");
+    const result = await createRailwayFixtureReader(run)({ instanceId: "development-test" }); expect(result.reasons).toContain("API_RESPONSE_INCOMPLETE"); expect(result.services.api.latest).toBeNull(); expect(JSON.stringify(result)).not.toContain("synthetic-secret");
   });
   it("retains separate unknown for unavailable SHA and never infers active", async () => {
     const base = fixture(); const run = async (args: readonly string[]) => args[0] === "status" ? base(args) : JSON.stringify([{ ...dep, meta: {} }]);
@@ -43,6 +60,6 @@ describe("approved Railway read-only reader", () => {
   });
   it("handles partial service failure without exposing stderr", async () => {
     const base = fixture(); const run = async (args: readonly string[]) => { if (args.includes(APPROVED_READ_ONLY_TARGETS[0]!.apiServiceId)) throw new Error("sensitive stderr"); return base(args); };
-    const result = await createRailwayFixtureReader(run)({ instanceId: "development-test" }); expect(result.reasons).toContain("api_READ_UNAVAILABLE"); expect(result.services.web.latest).not.toBeNull(); expect(JSON.stringify(result)).not.toContain("sensitive stderr");
+    const result = await createRailwayFixtureReader(run)({ instanceId: "development-test" }); expect(result.reasons).toContain("API_CLI_EXECUTION_FAILED"); expect(result.services.web.latest).not.toBeNull(); expect(JSON.stringify(result)).not.toContain("sensitive stderr");
   });
 });

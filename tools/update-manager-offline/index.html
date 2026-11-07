@@ -111,7 +111,9 @@
           if (!response.ok) throw new Error('unavailable');
           const data = await response.json();
           if (data.instanceId !== selected || liveInstance.value !== selected || data.authorizedToDeploy !== false || !data.services || !['UNKNOWN', 'BLOCKED'].includes(data.status)) throw new Error('invalid');
-          liveResult.textContent = data.status + ' — Railway CLI local; observație: ' + (data.observedAt ?? 'UNKNOWN') + '. Deployment activ UNKNOWN. NO DEPLOYMENT EXECUTED.';
+          const messages = { CLI_LAUNCH_UNAVAILABLE: 'Railway CLI indisponibil', CLI_LAUNCH_DENIED: 'Lansarea Railway CLI a fost refuzată', CLI_TIMEOUT: 'Citirea Railway a expirat', PROVIDER_ACCESS_DENIED: 'Accesul Railway a fost refuzat', CLI_EXECUTION_FAILED: 'Citirea Railway a eșuat', JSON_INVALID: 'Răspuns Railway invalid', RESPONSE_INCOMPLETE: 'Răspuns Railway incomplet', UNVERIFIED: 'Identitatea Railway nu a fost validată' };
+          const diagnostics = Array.isArray(data.diagnostics) ? data.diagnostics.map(code => { if (typeof code !== 'string') return null; const match = /^(IDENTITY|API|WEB)_(CLI_LAUNCH_UNAVAILABLE|CLI_LAUNCH_DENIED|CLI_TIMEOUT|PROVIDER_ACCESS_DENIED|CLI_EXECUTION_FAILED|JSON_INVALID|RESPONSE_INCOMPLETE|UNVERIFIED)$/.exec(code); return match && Object.hasOwn(messages, match[2]) ? match[1] + ': ' + messages[match[2]] : null; }).filter(Boolean) : [];
+          liveResult.textContent = data.status + ' — ' + (diagnostics.length ? diagnostics.join('; ') + '. ' : '') + 'Observație: ' + (data.observedAt ?? 'UNKNOWN') + '. Deployment activ UNKNOWN. NO DEPLOYMENT EXECUTED.';
           for (const role of ['api', 'web']) {
             const section = document.createElement('article'), heading = document.createElement('h3'), list = document.createElement('dl'); heading.textContent = role.toUpperCase(); section.append(heading);
             const service = data.services[role], last = service?.latest;

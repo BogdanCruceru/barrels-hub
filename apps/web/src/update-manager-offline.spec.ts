@@ -59,14 +59,14 @@ describe("isolated offline update prototype", () => {
     expect(html).not.toMatch(/authorization:|bearer\s+\S+|api[_-]?key|token\s*[:=]/i);
   });
   it("renders mocked live API and Web observations without enabling deployment", async () => {
-    const reply = { instanceId: "development-test", status: "UNKNOWN", authorizedToDeploy: false, observedAt: "2026-01-01T00:00:00.000Z", services: { api: { serviceId: "api-demo", latest: { id: "api-last", state: "SUCCESS", createdAt: "2026-01-01T00:00:00.000Z", sha: "a".repeat(40) } }, web: { serviceId: "web-demo", latest: null } } };
+    const reply = { diagnostics: ["IDENTITY_CLI_TIMEOUT", "synthetic-secret"], instanceId: "development-test", status: "UNKNOWN", authorizedToDeploy: false, observedAt: "2026-01-01T00:00:00.000Z", services: { api: { serviceId: "api-demo", latest: { id: "api-last", state: "SUCCESS", createdAt: "2026-01-01T00:00:00.000Z", sha: "a".repeat(40) } }, web: { serviceId: "web-demo", latest: null } } };
     const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => reply }));
     const dom = new JSDOM(html, { url: "http://127.0.0.1:48321/", runScripts: "dangerously", beforeParse(window) { Object.defineProperty(window, "fetch", { value: fetchMock }); } });
     const selection = dom.window.document.getElementById("live-instance") as HTMLSelectElement; selection.value = "development-test"; selection.dispatchEvent(new dom.window.Event("change"));
     (dom.window.document.getElementById("live-read") as HTMLButtonElement).click();
     await vi.waitFor(() => expect(dom.window.document.getElementById("live-services")?.textContent).toContain("api-last"));
     expect(dom.window.document.getElementById("live-services")?.textContent).toContain("web-demo"); expect(dom.window.document.getElementById("live-result")?.textContent).toContain("Deployment activ UNKNOWN");
-    expect(fetchMock.mock.calls[0]?.[0]).toBe("/status/development-test"); dom.window.close();
+    expect(dom.window.document.getElementById("live-result")?.textContent).toContain("Citirea Railway a expirat"); expect(dom.window.document.getElementById("live-result")?.textContent).not.toContain("synthetic-secret"); expect(fetchMock.mock.calls[0]?.[0]).toBe("/status/development-test"); dom.window.close();
   });
   it("has a narrow-screen single-column layout and a restrictive network policy", () => {
     expect(html).toMatch(/@media\s*\(max-width:\s*680px\)[\s\S]*grid-template-columns:\s*1fr/);

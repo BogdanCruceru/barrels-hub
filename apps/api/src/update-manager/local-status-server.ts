@@ -48,7 +48,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     try {
       const report = await reader({ instanceId: path[1] });
       const project = (role: "api" | "web") => { const service = report.services[role], last = service.latest; return { serviceId: service.serviceId, active: null, latest: last ? { id: last.id, state: last.state, createdAt: last.createdAt, sha: last.sha } : null }; };
-      return send(res, 200, JSON.stringify({ instanceId: report.instanceId, status: report.status, source: report.source, observedAt: report.observedAt, authorizedToDeploy: false, services: { api: project("api"), web: project("web") } }), "application/json; charset=utf-8");
+      const diagnostics = report.reasons.filter(reason => /^(?:IDENTITY_UNVERIFIED|(?:IDENTITY|API|WEB)_(?:CLI_LAUNCH_UNAVAILABLE|CLI_LAUNCH_DENIED|CLI_TIMEOUT|PROVIDER_ACCESS_DENIED|CLI_EXECUTION_FAILED|JSON_INVALID|RESPONSE_INCOMPLETE))$/.test(reason));
+      return send(res, 200, JSON.stringify({ diagnostics, instanceId: report.instanceId, status: report.status, source: report.source, observedAt: report.observedAt, authorizedToDeploy: false, services: { api: project("api"), web: project("web") } }), "application/json; charset=utf-8");
     } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
   });
   return server;

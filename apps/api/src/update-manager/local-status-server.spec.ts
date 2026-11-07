@@ -4,7 +4,7 @@ import { createLocalStatusServer } from "./local-status-server";
 const pass = "synthetic-passphrase-123456789";
 const navigate = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
 const same = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
-const data = { instanceId: "development-test", status: "UNKNOWN" as const, authorizedToDeploy: false as const, source: "RAILWAY_CLI_LOCAL" as const, observedAt: "2026-01-01T00:00:00.000Z", reasons: [], services: { api: { serviceId: "api-id", active: null, latest: { id: "api-deployment", state: "SUCCESS", createdAt: "2026-01-01T00:00:00.000Z", sha: "a".repeat(40) } }, web: { serviceId: "web-id", active: null, latest: null } } };
+const data = { instanceId: "development-test", status: "UNKNOWN" as const, authorizedToDeploy: false as const, source: "RAILWAY_CLI_LOCAL" as const, observedAt: "2026-01-01T00:00:00.000Z", reasons: [] as string[], services: { api: { serviceId: "api-id", active: null, latest: { id: "api-deployment", state: "SUCCESS", createdAt: "2026-01-01T00:00:00.000Z", sha: "a".repeat(40) } }, web: { serviceId: "web-id", active: null, latest: null } } };
 const servers: ReturnType<typeof createLocalStatusServer>[] = [];
 async function setup(reader = vi.fn(async () => data)) {
   const server = createLocalStatusServer(pass, "<html>demo</html>", reader); servers.push(server);
@@ -38,6 +38,12 @@ describe("loopback local status server", () => {
     expect((await s.get("/status/development-test", { ...same, cookie, "sec-fetch-site": "cross-site" })).status).toBe(403);
     expect((await s.get("/status/development-test", { ...same, cookie }, "POST")).status).toBe(405);
     expect((await s.get("/status/unknown", { ...same, cookie })).status).toBe(404); expect(s.reader).not.toHaveBeenCalled();
+  });
+  it("sends only allowlisted diagnostic codes through an authorized session", async () => {
+    const s = await setup(vi.fn(async () => ({ ...data, reasons: ["IDENTITY_CLI_TIMEOUT", "API_JSON_INVALID", "synthetic-secret", "IDENTITY_CLI_TIMEOUT synthetic-secret"] }))), cookie = await s.login();
+    const res = await s.get("/status/development-test", { ...same, cookie }); const json = JSON.parse(res.body);
+    expect(json.diagnostics).toEqual(["IDENTITY_CLI_TIMEOUT", "API_JSON_INVALID"]); expect(res.body).not.toContain("synthetic-secret");
+    expect((await s.get("/status/development-test", { ...same, cookie, origin: "https://evil.test" })).status).toBe(403);
   });
   it("returns sanitized unknown when reader fails or times out", async () => {
     const s = await setup(vi.fn(async () => { throw new Error("synthetic-secret"); })), cookie = await s.login(), res = await s.get("/status/development-test", { ...same, cookie });

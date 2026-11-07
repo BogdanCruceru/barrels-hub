@@ -5,6 +5,19 @@ import { APPROVED_READ_ONLY_TARGETS, type ApprovedTarget } from "./approved-read
 
 type Role = "api" | "web";
 type RawRunner = (args: readonly string[]) => Promise<string>;
+type FailureCode = "CLI_LAUNCH_UNAVAILABLE" | "CLI_LAUNCH_DENIED" | "CLI_TIMEOUT" | "PROVIDER_ACCESS_DENIED" | "CLI_EXECUTION_FAILED" | "JSON_INVALID";
+class ReadFailure extends Error { constructor(readonly diagnostic: FailureCode) { super(diagnostic); } }
+/** Only exact, allowlisted categories leave this boundary; no raw error text is returned. */
+export function classifyRailwayFailure(error: unknown, stderr: unknown = ""): FailureCode {
+  if (error instanceof ReadFailure) return error.diagnostic;
+  if (error instanceof SyntaxError) return "JSON_INVALID";
+  if (!object(error)) return "CLI_EXECUTION_FAILED";
+  if (error.killed === true || error.code === "ETIMEDOUT") return "CLI_TIMEOUT";
+  if (error.code === "ENOENT") return "CLI_LAUNCH_UNAVAILABLE";
+  if (error.code === "EACCES" || error.code === "EPERM") return "CLI_LAUNCH_DENIED";
+  if (typeof stderr === "string" && /\b(?:http(?:\s+status)?|status(?:\s+code)?)\s*[:=]?\s*(?:401|403)\b/i.test(stderr)) return "PROVIDER_ACCESS_DENIED";
+  return "CLI_EXECUTION_FAILED";
+}
 type Observation = { id: string; state: string; createdAt: string; sha: string | null };
 type Report = { instanceId: string | null; status: "UNKNOWN" | "BLOCKED"; authorizedToDeploy: false; source: "RAILWAY_CLI_LOCAL" | "SIMULATED_UNVERIFIED"; observedAt: string | null; reasons: string[]; services: Record<Role, { serviceId: string | null; active: null; latest: Observation | null }> };
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(v);
@@ -35,17 +48,17 @@ function makeReader(run: RawRunner, source: Report["source"]) {
     report.instanceId = target.id;
     let project: unknown;
     try { project = JSON.parse(await run(["status", "--project", target.projectId, "--environment", target.environmentId, "--json"])); }
-    catch { report.reasons.push("IDENTITY_READ_UNAVAILABLE"); return report; }
-    if (!identity(project, target)) { report.status = "BLOCKED"; report.reasons.push("IDENTITY_UNVERIFIED_OR_MISMATCH"); return report; }
+    catch (error) { report.reasons.push("IDENTITY_" + classifyRailwayFailure(error)); return report; }
+    if (!identity(project, target)) { report.status = "BLOCKED"; report.reasons.push("IDENTITY_UNVERIFIED"); return report; }
     for (const role of ["api", "web"] as const) {
       const id = role === "api" ? target.apiServiceId : target.webServiceId;
       report.services[role].serviceId = id;
       try {
         const parsed: unknown = JSON.parse(await run(["deployment", "list", "--project", target.projectId, "--environment", target.environmentId, "--service", id, "--limit", "1", "--json"]));
         const latest = observation(parsed);
-        if (!latest) report.reasons.push(role + "_INCOMPLETE_OR_INVALID");
+        if (!latest) report.reasons.push(role.toUpperCase() + "_RESPONSE_INCOMPLETE");
         else { report.services[role].latest = latest; if (!latest.sha) report.reasons.push(role + "_SHA_UNKNOWN"); }
-      } catch { report.reasons.push(role + "_READ_UNAVAILABLE"); }
+      } catch (error) { report.reasons.push(role.toUpperCase() + "_" + classifyRailwayFailure(error)); }
     }
     report.observedAt = new Date().toISOString();
     report.reasons.push("ACTIVE_DEPLOYMENT_UNKNOWN");
@@ -55,7 +68,7 @@ function makeReader(run: RawRunner, source: Report["source"]) {
 // Production executable is fixed; never resolve a browser-supplied command or invoke a shell.
 const executable = join(homedir(), "AppData", "Roaming", "npm", "node_modules", "@railway", "cli", "bin", "railway.exe");
 const railway: RawRunner = args => new Promise((resolve, reject) => {
-  execFile(executable, [...args], { shell: false, windowsHide: true, timeout: 15_000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" }, (error, stdout) => error ? reject(new Error("READ_FAILED")) : resolve(stdout));
+  execFile(executable, [...args], { shell: false, windowsHide: true, timeout: 15_000, maxBuffer: 2 * 1024 * 1024, encoding: "utf8" }, (error, stdout, stderr) => error ? reject(new ReadFailure(classifyRailwayFailure(error, stderr))) : resolve(stdout));
 });
 export const readRailwayStatus = makeReader(railway, "RAILWAY_CLI_LOCAL");
 /** Test-only transport: fixture results can never be labeled as Railway observations. */
