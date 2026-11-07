@@ -12,25 +12,27 @@ describe("isolated OAuth simulation", () => {
     const flow = createSimulatedOAuth(now), exchange = vi.fn((request: { verifier: string }) => createHash("sha256").update(request.verifier).digest("base64url") === flow.request.codeChallenge);
     expect(SIMULATED_SCOPES).toEqual(["openid", "project:viewer"]);
     expect(flow.request.codeChallengeMethod).toBe("S256");
-    const callback = `${flow.request.redirectUri}?code=synthetic&state=${flow.request.state}`;
+    const callback = `${flow.request.redirectUri}?code=synthetic&state=${flow.request.state}&iss=https%3A%2F%2Fbackboard.railway.com`;
     expect(flow.complete(callback, now + 1, exchange)).toBe(true);
     expect(flow.complete(callback, now + 2, exchange)).toBe(false);
     expect(exchange).toHaveBeenCalledOnce();
     expect(createSimulatedOAuth(now).request.state).not.toBe(flow.request.state);
   });
-  it.each(["wrong-state", "wrong-host", "duplicate", "fragment", "expired"])("rejects %s before exchange", kind => {
+  it.each(["wrong-state", "wrong-host", "duplicate", "fragment", "expired", "wrong-issuer", "missing-issuer"])("rejects %s before exchange", kind => {
     const flow = createSimulatedOAuth(now), exchange = vi.fn();
-    let url = `${flow.request.redirectUri}?code=synthetic&state=${flow.request.state}`;
-    if (kind === "wrong-state") url = `${flow.request.redirectUri}?code=synthetic&state=wrong`;
+    let url = `${flow.request.redirectUri}?code=synthetic&state=${flow.request.state}&iss=https%3A%2F%2Fbackboard.railway.com`;
+    if (kind === "wrong-state") url = url.replace(flow.request.state, "wrong");
     if (kind === "wrong-host") url = url.replace("127.0.0.1", "localhost");
     if (kind === "duplicate") url += "&code=another";
     if (kind === "fragment") url += "#bad";
+    if (kind === "wrong-issuer") url = url.replace("backboard.railway.com", "example.invalid");
+    if (kind === "missing-issuer") url = url.replace("&iss=https%3A%2F%2Fbackboard.railway.com", "");
     expect(flow.complete(url, now + (kind === "expired" ? 300_001 : 1), exchange)).toBe(false);
     expect(exchange).not.toHaveBeenCalled();
   });
   it("never returns fixture exchange data or thrown errors", () => {
     const flow = createSimulatedOAuth(now);
-    expect(flow.complete(`${flow.request.redirectUri}?code=synthetic&state=${flow.request.state}`, now, () => ({ token: "synthetic-private" }))).toBe(false);
+    expect(flow.complete(`${flow.request.redirectUri}?code=synthetic&state=${flow.request.state}&iss=https%3A%2F%2Fbackboard.railway.com`, now, () => ({ token: "synthetic-private" }))).toBe(false);
   });
 });
 

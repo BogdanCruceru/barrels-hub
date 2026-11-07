@@ -1,0 +1,60 @@
+import { createServer, type Server } from "node:http";
+import { createSimulatedOAuth } from "./railway-oauth-simulation";
+
+// Not wired to the desktop host. The exchange transport must be injected by the caller.
+// No function in this module reads or changes Railway CLI credentials.
+const REDIRECT = "http://127.0.0.1:43187/oauth/callback";
+const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
+type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
+type Session = { token: string; expiresAt: number };
+
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now) {
+  if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
+  let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined;
+  let closing: Promise<void> = Promise.resolve();
+  let expireTimer: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => { session = undefined; if (expireTimer) clearTimeout(expireTimer); expireTimer = undefined; };
+  const close = async () => { disposed = true; clear(); const current = server; cancelPending?.(); current?.closeAllConnections(); await closing; };
+  async function begin(): Promise<{ authorizationUrl: string; completed: Promise<boolean> }> {
+    if (disposed || server) throw new Error("SESSION_UNAVAILABLE");
+    clear();
+    const flow = createSimulatedOAuth(clock());
+    const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256" });
+    let resolveDone!: (value: boolean) => void;
+    let settled = false;
+    const completed = new Promise<boolean>(resolve => { resolveDone = resolve; });
+    const finish = (value: boolean) => {
+      if (settled) return;
+      settled = true; cancelPending = undefined; clearTimeout(timer);
+      const current = server; server = undefined;
+      closing = current?.listening ? new Promise<void>(resolve => current.close(() => resolve())) : Promise.resolve();
+      void closing.then(() => resolveDone(value));
+    };
+    cancelPending = () => finish(false);
+    const timer = setTimeout(() => finish(false), 300_000);
+    server = createServer((req, res) => {
+      res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Security-Policy", "default-src 'none'");
+      res.setHeader("Referrer-Policy", "no-referrer");
+      res.setHeader("Connection", "close");
+      if (req.method !== "GET" || req.headers.host !== "127.0.0.1:43187" || typeof req.url !== "string" || !req.url.startsWith("/oauth/callback?")) { res.writeHead(400); res.end("Invalid request"); return; }
+      let code: string | undefined, verifier: string | undefined;
+      const valid = flow.complete("http://127.0.0.1:43187" + req.url, clock(), value => { code = value.code; verifier = value.verifier; return true; });
+      if (!valid || !code || !verifier) { res.writeHead(400); res.end("Authentication failed"); finish(false); return; }
+      res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); res.end("You may return to Update Manager.");
+      const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }).toString();
+      void exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body })).then(raw => {
+        if (disposed || settled || typeof raw !== "object" || raw === null || Array.isArray(raw)) { finish(false); return; }
+        const r = raw as Record<string, unknown>;
+        if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192 || r.token_type !== "Bearer" || !Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600 || r.refresh_token !== undefined) { finish(false); return; }
+        const expiresAt = clock() + (r.expires_in as number) * 1000;
+        session = { token: r.access_token, expiresAt };
+        expireTimer = setTimeout(clear, (r.expires_in as number) * 1000);
+        finish(true);
+      }).catch(() => finish(false));
+    });
+    try { await new Promise<void>((resolve, reject) => { server!.once("error", reject); server!.listen(43187, "127.0.0.1", () => { server!.removeListener("error", reject); resolve(); }); }); }
+    catch { finish(false); throw new Error("CALLBACK_UNAVAILABLE"); }
+    return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
+  }
+  return Object.freeze({ begin, close, isAuthenticated: () => { if (!session || clock() >= session.expiresAt || disposed) { clear(); return false; } return true; } });
+}

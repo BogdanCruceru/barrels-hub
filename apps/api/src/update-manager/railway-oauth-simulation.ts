@@ -23,7 +23,7 @@ export function createSimulatedOAuth(now: number) {
       if (!Number.isSafeInteger(at) || at < now || at - now > 300_000 || typeof callback !== "string" || !callback.startsWith(redirect + "?") || callback.length > 2048 || typeof exchange !== "function") return false;
       try {
         const url = new URL(callback);
-        if (url.origin + url.pathname !== redirect || url.hash || url.username || url.password || [...url.searchParams.keys()].sort().join(",") !== "code,state") return false;
+        if (url.origin + url.pathname !== redirect || url.hash || url.username || url.password || [...url.searchParams.keys()].sort().join(",") !== "code,iss,state" || url.searchParams.get("iss") !== "https://backboard.railway.com") return false;
         const returnedState = url.searchParams.get("state") ?? "";
         const a = Buffer.from(returnedState), b = Buffer.from(state);
         const code = url.searchParams.get("code");
