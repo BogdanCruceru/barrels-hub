@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'">
   <title>Update Manager — simulare offline</title>
   <style>
     :root { color-scheme: light; font-family: system-ui, sans-serif; color: #183049; background: #f1f5f8; }
@@ -33,7 +33,7 @@
 <body>
   <header><p>INSTRUMENT LOCAL · DATE SINTETICE</p><h1>Update Manager</h1><p>Simulare de preflight</p></header>
   <main>
-    <div class="notice" role="note"><strong>DEMO OFFLINE — NO DEPLOYMENT EXECUTED</strong><br>Nu sunt citite instanțe reale și nu se poate executa o actualizare.</div>
+    <div class="notice" id="mode-notice" role="note"><strong>DEMO OFFLINE — NO DEPLOYMENT EXECUTED</strong><br>Nu sunt citite instanțe reale și nu se poate executa o actualizare.</div>
     <div class="grid">
       <section aria-labelledby="selection-title"><h2 id="selection-title">1. Selectează scenariul</h2>
         <label for="instance">Instanță demonstrativă</label><select id="instance"></select>
@@ -48,6 +48,7 @@
       </section>
     </div>
     <section aria-labelledby="status-title"><h2 id="status-title">3. Status servicii — exclusiv date sintetice</h2><p>Sursă: scenariu local, neautentificat. Nu reprezintă observații live.</p><div id="services" class="service-grid" aria-live="polite"></div></section>
+    <section aria-labelledby="live-title"><h2 id="live-title">4. Status Railway local, numai citire</h2><p>Disponibil exclusiv prin serverul local autentificat. Nu există executor de deployment.</p><label for="live-instance">Instanță aprobată</label><select id="live-instance"><option value="">Alege o instanță</option><option value="development-test">Development/Test</option><option value="client-production">Client Production</option><option value="commercial">Commercial</option></select><button id="live-read" type="button" disabled>Verifică statusul read-only</button><p id="live-result" role="status">UNKNOWN — fără citire live. Deployment activ UNKNOWN.</p><div id="live-services" class="service-grid"></div></section>
   </main>
   <script>
     (() => {
@@ -99,6 +100,27 @@
       instance.addEventListener('change', update); release.addEventListener('change', update);
       button.addEventListener('click', () => { if (!button.disabled) result.textContent = 'Intenție simulată înregistrată numai în pagină. NO DEPLOYMENT EXECUTED.'; });
       update();
+      const liveInstance = document.getElementById('live-instance'), liveButton = document.getElementById('live-read'), liveResult = document.getElementById('live-result'), liveServices = document.getElementById('live-services');
+      const localServer = window.location.protocol === 'http:' && window.location.hostname === '127.0.0.1';
+      if (localServer) { document.getElementById('mode-notice').textContent = 'SIMULARE + STATUS RAILWAY READ-ONLY — selecția și release-urile demo rămân sintetice. NO DEPLOYMENT EXECUTED.'; document.querySelector('header p').textContent = 'INSTRUMENT LOCAL · SIMULARE ȘI STATUS READ-ONLY'; }
+      liveInstance.addEventListener('change', () => { liveButton.disabled = !localServer || !liveInstance.value; liveServices.replaceChildren(); liveResult.textContent = 'UNKNOWN — fără citire live. Deployment activ UNKNOWN.'; });
+      liveButton.addEventListener('click', async () => {
+        const selected = liveInstance.value; liveButton.disabled = true; liveServices.replaceChildren(); liveResult.textContent = 'Se citește statusul Railway…';
+        try {
+          const response = await fetch('/status/' + selected, { credentials: 'same-origin', cache: 'no-store' });
+          if (!response.ok) throw new Error('unavailable');
+          const data = await response.json();
+          if (data.instanceId !== selected || liveInstance.value !== selected || data.authorizedToDeploy !== false || !data.services || !['UNKNOWN', 'BLOCKED'].includes(data.status)) throw new Error('invalid');
+          liveResult.textContent = data.status + ' — Railway CLI local; observație: ' + (data.observedAt ?? 'UNKNOWN') + '. Deployment activ UNKNOWN. NO DEPLOYMENT EXECUTED.';
+          for (const role of ['api', 'web']) {
+            const section = document.createElement('article'), heading = document.createElement('h3'), list = document.createElement('dl'); heading.textContent = role.toUpperCase(); section.append(heading);
+            const service = data.services[role], last = service?.latest;
+            for (const [label, value] of [['Serviciu', service?.serviceId ?? 'UNKNOWN'], ['Deployment activ', 'UNKNOWN'], ['Ultimul deployment', last?.id ?? 'UNKNOWN'], ['Stare ultim deployment', last?.state ?? 'UNKNOWN'], ['Creat la', last?.createdAt ?? 'UNKNOWN'], ['SHA ultim deployment', last?.sha ?? 'UNKNOWN']]) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = label; dd.textContent = value; if (label.startsWith('SHA')) dd.className = 'sha'; list.append(dt, dd); }
+            section.append(list); liveServices.append(section);
+          }
+        } catch { liveResult.textContent = 'UNKNOWN — citirea Railway nu este disponibilă. Deployment activ UNKNOWN.'; }
+        finally { liveButton.disabled = !localServer || !liveInstance.value; }
+      });
     })();
   </script>
 </body>

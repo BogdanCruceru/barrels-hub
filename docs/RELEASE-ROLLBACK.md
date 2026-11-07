@@ -5,7 +5,7 @@
 The shared PostgreSQL pool can opt in to `DATABASE_TLS_MODE=verify-full`; absent mode preserves existing behavior. Before any separately authorized promotion, verify each target's existing TLS policy and certificate configuration without exposing values. Do not roll back a strict-TLS instance to a build that weakens its connection security. This code change performs no migration or hosted configuration change.
 
 
-The local Railway read-only adapter uses only the explicit [approved bindings](INSTANCE-REGISTRY.md#approved-update-manager-read-only-targets--2026-11-07) and fixed project/environment/service CLI reads; it neither links a project nor authorizes deployment. It returns the latest reported deployment metadata, not proof of the active artifact. The adapter has no HTTP endpoint or UI connection. Account identity, exact permissions, freshness and target identity remain separate checks.
+The local Railway read-only adapter uses only the explicit [approved bindings](INSTANCE-REGISTRY.md#approved-update-manager-read-only-targets--2026-11-07) and fixed project/environment/service CLI reads; it neither links a project nor authorizes deployment. It returns the latest reported deployment metadata, not proof of the active artifact. The separate local status server serves its isolated UI on loopback after operator authentication; it provides only approved status reads and has no deployment endpoint. Account identity, exact permissions, freshness and target identity remain separate checks.
 
 ## Manual Update Manager MVP
 

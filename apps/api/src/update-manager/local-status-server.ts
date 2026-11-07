@@ -1,0 +1,77 @@
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { readRailwayStatus } from "./railway-read-only";
+
+const lifetime = 15 * 60_000;
+type Reader = typeof readRailwayStatus;
+type Session = { token: string; expires: number };
+const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
+/** The caller obtains the operator's passphrase from a trusted local terminal. */
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus) {
+  if (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512) throw new Error("PASSPHRASE_LENGTH_INVALID");
+  const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
+  let session: Session | null = null, failures = 0;
+  const send = (res: ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8") => {
+    res.writeHead(status, { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "X-Frame-Options": "DENY" }); res.end(body);
+  };
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    const address = server.address();
+    const host = address && typeof address !== "string" ? `127.0.0.1:${address.port}` : "";
+    if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== host || req.rawHeaders.filter((v, i) => i % 2 === 0 && v.toLowerCase() === "host").length !== 1) return send(res, 403, "BLOCKED");
+    if (req.method !== "GET") return send(res, 405, "METHOD NOT ALLOWED");
+    const origin = req.headers.origin;
+    if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "BLOCKED");
+    const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
+    if (req.url === "/") {
+      if (site !== "none" || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "BLOCKED");
+      if (failures >= 5) return send(res, 403, "BLOCKED");
+      const auth = req.headers.authorization;
+      let bytes = Buffer.alloc(0);
+      try { if (auth?.startsWith("Basic ") && auth.length < 2048) bytes = Buffer.from(auth.slice(6), "base64"); } catch { /* invalid auth */ }
+      const colon = bytes.indexOf(58), user = colon >= 0 ? bytes.subarray(0, colon).toString("utf8") : "";
+      const supplied = colon >= 0 ? bytes.subarray(colon + 1).toString("utf8") : "";
+      const digest = scryptSync(supplied.slice(0, 512), salt, 32);
+      if (user !== "operator" || !equal(digest, expected)) {
+        failures++; res.setHeader("WWW-Authenticate", 'Basic realm="Update Manager local", charset="UTF-8"'); return send(res, 401, "UNAUTHORIZED");
+      }
+      failures = 0; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime };
+      res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=900`);
+      return send(res, 200, html, "text/html; charset=utf-8");
+    }
+    if (site !== "same-origin" || !["cors", "same-origin"].includes(String(mode)) || dest !== "empty") return send(res, 403, "BLOCKED");
+    const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
+    if (!session || Date.now() >= session.expires || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "UNAUTHORIZED");
+    const path = /^\/status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
+    if (!path) return send(res, 404, "NOT FOUND");
+    try {
+      const report = await reader({ instanceId: path[1] });
+      const project = (role: "api" | "web") => { const service = report.services[role], last = service.latest; return { serviceId: service.serviceId, active: null, latest: last ? { id: last.id, state: last.state, createdAt: last.createdAt, sha: last.sha } : null }; };
+      return send(res, 200, JSON.stringify({ instanceId: report.instanceId, status: report.status, source: report.source, observedAt: report.observedAt, authorizedToDeploy: false, services: { api: project("api"), web: project("web") } }), "application/json; charset=utf-8");
+    } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
+  });
+  return server;
+}
+
+/** Standalone only: no credential is written to disk or exposed through page script. */
+if (require.main === module) {
+  if (!process.stdin.isTTY || !process.stdin.setRawMode) throw new Error("INTERACTIVE_TERMINAL_REQUIRED");
+  process.stderr.write("Introdu o parolă locală temporară (minimum 20 caractere), apoi Enter: ");
+  process.stdin.setRawMode(true); process.stdin.resume(); process.stdin.setEncoding("utf8"); let value = "";
+  process.stdin.on("data", (chunk: string) => {
+    for (const char of chunk) {
+      if (char === "\u0003") process.exit(1);
+      if (char === "\r" || char === "\n") {
+        process.stdin.setRawMode(false); process.stdin.pause(); process.stderr.write("\n");
+        try {
+          const html = readFileSync(resolve(__dirname, "../../../../tools/update-manager-offline/index.html"), "utf8");
+          const server = createLocalStatusServer(value, html); value = "";
+          server.listen(0, "127.0.0.1", () => { const addr = server.address(); if (addr && typeof addr !== "string") process.stderr.write(`Deschide http://127.0.0.1:${addr.port}/ și autentifică-te ca operator. Ctrl+C oprește serverul.\n`); });
+        } catch { value = ""; process.stderr.write("Pornire blocată.\n"); process.exitCode = 1; }
+        return;
+      }
+      if (char === "\u007f" || char === "\b") value = value.slice(0, -1); else if (char >= " " && value.length < 256) value += char;
+    }
+  });
+}

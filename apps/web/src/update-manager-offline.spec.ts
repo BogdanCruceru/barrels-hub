@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+const JSDOM = createRequire(import.meta.url)("jsdom").JSDOM as new (html: string, options: { url: string; runScripts: string; beforeParse: (window: Window) => void }) => { window: Window & typeof globalThis };
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -24,7 +26,7 @@ describe("isolated offline update prototype", () => {
     expect(document.getElementById("overall")?.textContent).toBe("BLOCKED");
     expect(document.getElementById("checks")?.textContent).toContain("UNKNOWN");
     expect(document.body.textContent).toContain("NO DEPLOYMENT EXECUTED");
-    expect(document.querySelectorAll("button")).toHaveLength(1);
+    expect(document.querySelectorAll("button")).toHaveLength(2);
   });
   it("selects both versions and confirms a simulation without network calls", () => {
     const fetcher = vi.spyOn(globalThis, "fetch"); mount();
@@ -55,6 +57,16 @@ describe("isolated offline update prototype", () => {
     expect(text).toContain("a".repeat(40)); expect(text).toContain("b".repeat(40));
     expect(text).toContain("UNKNOWN"); expect(text).toContain("nicio observație autentificată");
     expect(html).not.toMatch(/authorization:|bearer\s+\S+|api[_-]?key|token\s*[:=]/i);
+  });
+  it("renders mocked live API and Web observations without enabling deployment", async () => {
+    const reply = { instanceId: "development-test", status: "UNKNOWN", authorizedToDeploy: false, observedAt: "2026-01-01T00:00:00.000Z", services: { api: { serviceId: "api-demo", latest: { id: "api-last", state: "SUCCESS", createdAt: "2026-01-01T00:00:00.000Z", sha: "a".repeat(40) } }, web: { serviceId: "web-demo", latest: null } } };
+    const fetchMock = vi.fn(async (_url: string) => ({ ok: true, json: async () => reply }));
+    const dom = new JSDOM(html, { url: "http://127.0.0.1:48321/", runScripts: "dangerously", beforeParse(window) { Object.defineProperty(window, "fetch", { value: fetchMock }); } });
+    const selection = dom.window.document.getElementById("live-instance") as HTMLSelectElement; selection.value = "development-test"; selection.dispatchEvent(new dom.window.Event("change"));
+    (dom.window.document.getElementById("live-read") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(dom.window.document.getElementById("live-services")?.textContent).toContain("api-last"));
+    expect(dom.window.document.getElementById("live-services")?.textContent).toContain("web-demo"); expect(dom.window.document.getElementById("live-result")?.textContent).toContain("Deployment activ UNKNOWN");
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/status/development-test"); dom.window.close();
   });
   it("has a narrow-screen single-column layout and a restrictive network policy", () => {
     expect(html).toMatch(/@media\s*\(max-width:\s*680px\)[\s\S]*grid-template-columns:\s*1fr/);
