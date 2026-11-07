@@ -9,7 +9,7 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
   let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined;
   let closing: Promise<void> = Promise.resolve();
@@ -62,7 +62,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     const empty = { status: "UNKNOWN" as const, authorizedToDeploy: false as const, observedAt: null, services: { api: null, web: null } };
     if (!isAuthenticated() || !session) return empty;
     const current = session;
-    try { const result = await readActiveDeployments(current.token, instanceId); return session === current && isAuthenticated() ? result : empty; }
+    try { const result = await reader(current.token, instanceId); return session === current && isAuthenticated() ? result : empty; }
     catch { return empty; }
   } });
 }

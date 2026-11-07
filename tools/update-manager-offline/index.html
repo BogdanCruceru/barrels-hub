@@ -49,6 +49,7 @@
     </div>
     <section aria-labelledby="status-title"><h2 id="status-title">3. Status servicii — exclusiv date sintetice</h2><p>Sursă: scenariu local, neautentificat. Nu reprezintă observații live.</p><div id="services" class="service-grid" aria-live="polite"></div></section>
     <section aria-labelledby="live-title"><h2 id="live-title">4. Status Railway local, numai citire</h2><p>Disponibil în aplicația desktop sau prin serverul local autentificat. Nu există executor de deployment.</p><label for="live-instance">Instanță aprobată</label><select id="live-instance"><option value="">Alege o instanță</option><option value="development-test">Development/Test</option><option value="client-production">Client Production</option><option value="commercial">Commercial</option></select><button id="live-read" type="button" disabled>Verifică statusul read-only</button><p id="live-result" role="status">UNKNOWN — fără citire live. Deployment activ UNKNOWN.</p><div id="live-services" class="service-grid"></div></section>
+    <section aria-labelledby="oauth-title"><h2 id="oauth-title">5. Conectare Railway — simulare</h2><p>Autentificarea reală este blocată. Datele sunt sintetice, fără acces la Railway; nu confirmă deploymentul activ.</p><button id="oauth-simulate" type="button" disabled>Conectează Railway — simulare</button><p id="oauth-result" role="status">UNKNOWN — simulare neexecutată. NO DEPLOYMENT EXECUTED.</p></section>
   </main>
   <script>
     (() => {
@@ -105,9 +106,20 @@
       const desktop = window.location.href === 'https://update-manager.local/' && !!window.chrome?.webview;
       let sequence = 0; const pending = new Map();
       if (desktop) window.chrome.webview.addEventListener('message', event => { const message = event.data; if (!message || message.type !== 'STATUS_RESULT' || !Number.isSafeInteger(message.requestId)) return; const item = pending.get(message.requestId); if (item) { pending.delete(message.requestId); clearTimeout(item.timer); item.resolve(message.data); } });
-      function desktopRead(instanceId) { return new Promise((resolve, reject) => { const requestId = ++sequence; const timer = setTimeout(() => { pending.delete(requestId); reject(new Error('unavailable')); }, 60000); pending.set(requestId, { resolve, timer }); window.chrome.webview.postMessage({ type: 'READ_STATUS', instanceId, requestId }); }); }
+      function desktopRead(instanceId, type = 'READ_STATUS') { return new Promise((resolve, reject) => { const requestId = ++sequence; const timer = setTimeout(() => { pending.delete(requestId); reject(new Error('unavailable')); }, 60000); pending.set(requestId, { resolve, timer }); window.chrome.webview.postMessage({ type, instanceId, requestId }); }); }
       if (localServer || desktop) { document.getElementById('mode-notice').textContent = 'SIMULARE + STATUS RAILWAY READ-ONLY — selecția și release-urile demo rămân sintetice. NO DEPLOYMENT EXECUTED.'; document.querySelector('header p').textContent = 'INSTRUMENT LOCAL · SIMULARE ȘI STATUS READ-ONLY'; }
-      liveInstance.addEventListener('change', () => { liveButton.disabled = !(localServer || desktop) || !liveInstance.value; liveServices.replaceChildren(); liveResult.textContent = 'UNKNOWN — fără citire live. Deployment activ UNKNOWN.'; });
+      const oauthButton = document.getElementById('oauth-simulate'), oauthResult = document.getElementById('oauth-result');
+      liveInstance.addEventListener('change', () => { liveButton.disabled = !(localServer || desktop) || !liveInstance.value; oauthButton.disabled = !desktop || !liveInstance.value; oauthResult.textContent = 'UNKNOWN — simulare neexecutată. NO DEPLOYMENT EXECUTED.'; liveServices.replaceChildren(); liveResult.textContent = 'UNKNOWN — fără citire live. Deployment activ UNKNOWN.'; });
+      oauthButton.addEventListener('click', async () => {
+        const selected = liveInstance.value; oauthButton.disabled = true;
+        try {
+          const data = await desktopRead(selected, 'SIMULATE_OAUTH');
+          if (selected !== liveInstance.value || data.status !== 'UNKNOWN' || data.provenance !== 'SIMULATED_UNVERIFIED' || data.authorizedToDeploy !== false || data.liveOAuthEnabled !== false || !data.services) throw new Error('invalid');
+          const value = role => typeof data.services[role] === 'string' && /^[a-f0-9]{40}$/.test(data.services[role]) ? data.services[role] : 'UNKNOWN';
+          oauthResult.textContent = 'SIMULARE NEAUTENTIFICATĂ — API: ' + value('api') + '; Web: ' + value('web') + '. Deployment activ real UNKNOWN. NO DEPLOYMENT EXECUTED.';
+        } catch { oauthResult.textContent = 'UNKNOWN — simularea nu a reușit. Autentificarea reală rămâne blocată.'; }
+        finally { oauthButton.disabled = !desktop || !liveInstance.value; }
+      });
       liveButton.addEventListener('click', async () => {
         const selected = liveInstance.value; liveButton.disabled = true; liveServices.replaceChildren(); liveResult.textContent = 'Se citește statusul Railway…';
         try {

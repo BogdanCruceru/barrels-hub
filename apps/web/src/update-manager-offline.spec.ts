@@ -26,7 +26,7 @@ describe("isolated offline update prototype", () => {
     expect(document.getElementById("overall")?.textContent).toBe("BLOCKED");
     expect(document.getElementById("checks")?.textContent).toContain("UNKNOWN");
     expect(document.body.textContent).toContain("NO DEPLOYMENT EXECUTED");
-    expect(document.querySelectorAll("button")).toHaveLength(2);
+    expect(document.querySelectorAll("button")).toHaveLength(3);
   });
   it("selects both versions and confirms a simulation without network calls", () => {
     const fetcher = vi.spyOn(globalThis, "fetch"); mount();
@@ -77,6 +77,18 @@ describe("isolated offline update prototype", () => {
     (dom.window.document.getElementById("live-read") as HTMLButtonElement).click();
     await vi.waitFor(() => expect(dom.window.document.getElementById("live-services")?.textContent).toContain("api-demo"));
     expect(send).toHaveBeenCalledWith({ type: "READ_STATUS", instanceId: "commercial", requestId: 1 }); expect(fetchMock).not.toHaveBeenCalled(); dom.window.close();
+  });
+  it("allows only a clearly labeled desktop OAuth simulation", async () => {
+    const listeners: Array<(event: { data: unknown }) => void> = [];
+    const send = vi.fn((message: { type: string; instanceId: string; requestId: number }) => { for (const receive of listeners) receive({ data: { type: "STATUS_RESULT", requestId: message.requestId, data: { status: "UNKNOWN", provenance: "SIMULATED_UNVERIFIED", authorizedToDeploy: false, liveOAuthEnabled: false, services: { api: "a".repeat(40), web: "b".repeat(40) } } } }); });
+    const fetchMock = vi.fn();
+    const dom = new JSDOM(html, { url: "https://update-manager.local/", runScripts: "dangerously", beforeParse(window) { Object.defineProperty(window, "chrome", { value: { webview: { addEventListener: (_: string, cb: (event: { data: unknown }) => void) => listeners.push(cb), postMessage: send } } }); Object.defineProperty(window, "fetch", { value: fetchMock }); } });
+    const selection = dom.window.document.getElementById("live-instance") as HTMLSelectElement; selection.value = "commercial"; selection.dispatchEvent(new dom.window.Event("change"));
+    (dom.window.document.getElementById("oauth-simulate") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(dom.window.document.getElementById("oauth-result")?.textContent).toContain("SIMULARE NEAUTENTIFICATĂ"));
+    expect(send).toHaveBeenCalledWith({ type: "SIMULATE_OAUTH", instanceId: "commercial", requestId: 1 });
+    expect(dom.window.document.getElementById("oauth-result")?.textContent).toContain("Deployment activ real UNKNOWN");
+    expect(fetchMock).not.toHaveBeenCalled(); dom.window.close();
   });
   it("has a narrow-screen single-column layout and a restrictive network policy", () => {
     expect(html).toMatch(/@media\s*\(max-width:\s*680px\)[\s\S]*grid-template-columns:\s*1fr/);

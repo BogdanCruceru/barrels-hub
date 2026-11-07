@@ -1,6 +1,8 @@
 import { createServer, get } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createLocalOAuthSession } from "./railway-oauth-local";
+import { simulateDesktopOAuth } from "./desktop-oauth-mock";
+import { readDesktopOAuthSimulation } from "./desktop-status-bridge";
 
 const clientId = "rlwy_oaci_synthetic";
 const callback = (path: string) => new Promise<number>((resolve, reject) => {
@@ -74,5 +76,22 @@ describe("local OAuth callback with synthetic transport", () => {
       expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
       expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false);
     } finally { await session.close(); }
+  });
+});
+
+describe("desktop OAuth hard gate", () => {
+  it("uses synthetic exchange and GraphQL without external fetch", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch");
+    try {
+      const result = await simulateDesktopOAuth("development-test");
+      expect(result).toMatchObject({ status: "UNKNOWN", provenance: "SIMULATED_UNVERIFIED", authorizedToDeploy: false, liveOAuthEnabled: false, services: { api: "a".repeat(40), web: "b".repeat(40) } });
+      expect(fetcher).not.toHaveBeenCalled(); expect(JSON.stringify(result)).not.toContain("synthetic-only");
+    } finally { fetcher.mockRestore(); }
+  });
+  it("rejects unapproved targets and arbitrary operations", async () => {
+    for (const request of [{ operation: "LIVE_OAUTH", instanceId: "development-test" }, { operation: "SIMULATE_OAUTH", instanceId: "unapproved" }, { operation: "SIMULATE_OAUTH", instanceId: "commercial", url: "https://example.invalid" }]) expect(await readDesktopOAuthSimulation(request)).toMatchObject({ status: "BLOCKED", liveOAuthEnabled: false, authorizedToDeploy: false });
+  });
+  it("routes the approved desktop operation to the synthetic flow", async () => {
+    expect(await readDesktopOAuthSimulation({ operation: "SIMULATE_OAUTH", instanceId: "commercial" })).toMatchObject({ status: "UNKNOWN", provenance: "SIMULATED_UNVERIFIED", liveOAuthEnabled: false, authorizedToDeploy: false, services: { api: "a".repeat(40), web: "b".repeat(40) } });
   });
 });

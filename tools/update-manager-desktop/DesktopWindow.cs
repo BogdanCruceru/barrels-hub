@@ -47,10 +47,11 @@ internal sealed class DesktopWindow : Form
                 e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(body), allowed ? 200 : 403, allowed ? "OK" : "Forbidden", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n");
             };
             core.WebMessageReceived += async (_, e) => {
-                if (!MessagePolicy.TryRead(e.Source, e.WebMessageAsJson, out var id, out var requestId)) { probeMessageRejected.TrySetResult(true); return; }
+                var simulation = MessagePolicy.TrySimulation(e.Source, e.WebMessageAsJson, out var id, out var requestId);
+                if (!simulation && !MessagePolicy.TryRead(e.Source, e.WebMessageAsJson, out id, out requestId)) { probeMessageRejected.TrySetResult(true); return; }
                 if (busy) return;
                 busy = true;
-                try { var value = await ReadStatusAsync(id, closing.Token); if (!closing.IsCancellationRequested) core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "STATUS_RESULT", requestId, data = value })); }
+                try { var value = await ReadStatusAsync(id, closing.Token, simulation); if (!closing.IsCancellationRequested) core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "STATUS_RESULT", requestId, data = value })); }
                 finally { busy = false; }
             };
             core.Navigate(MessagePolicy.Origin);
@@ -80,7 +81,7 @@ internal sealed class DesktopWindow : Form
         try { if (!child.Start()) throw new InvalidOperationException("TEST_CHILD_FAILED"); job.Attach(child); return child; }
         catch { try { if (!child.HasExited) child.Kill(true); } catch { } child.Dispose(); throw; }
     }
-    private async Task<object> ReadStatusAsync(string instanceId, CancellationToken token)
+    private async Task<object> ReadStatusAsync(string instanceId, CancellationToken token, bool simulation)
     {
         var node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
         var script = Path.Combine(root, "apps", "api", "dist", "update-manager", "desktop-status-bridge.js");
@@ -93,12 +94,23 @@ internal sealed class DesktopWindow : Form
             try { job.Attach(child); } catch { child.Kill(entireProcessTree: true); return SafeFallback(instanceId); }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromSeconds(55));
             var output = child.StandardOutput.ReadToEndAsync(timeout.Token); var error = child.StandardError.ReadToEndAsync(timeout.Token);
-            await child.StandardInput.WriteAsync(JsonSerializer.Serialize(new { instanceId })); child.StandardInput.Close();
+            await child.StandardInput.WriteAsync(simulation ? JsonSerializer.Serialize(new { instanceId, operation = "SIMULATE_OAUTH" }) : JsonSerializer.Serialize(new { instanceId })); child.StandardInput.Close();
             await child.WaitForExitAsync(timeout.Token); var text = await output; await error;
             if (child.ExitCode != 0 || text.Length > 65536) return SafeFallback(instanceId);
-            return Sanitize(text, instanceId);
+            return simulation ? SanitizeSimulation(text) : Sanitize(text, instanceId);
         }
         catch { try { if (!child.HasExited) child.Kill(entireProcessTree: true); } catch { } return SafeFallback(instanceId); }
+    }
+    private static object SanitizeSimulation(string json)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json); var root = doc.RootElement;
+            if (root.GetProperty("status").GetString() != "UNKNOWN" || root.GetProperty("provenance").GetString() != "SIMULATED_UNVERIFIED" || root.GetProperty("authorizedToDeploy").ValueKind != JsonValueKind.False || root.GetProperty("liveOAuthEnabled").ValueKind != JsonValueKind.False) throw new InvalidOperationException();
+            var services = root.GetProperty("services");
+            return new { status = "UNKNOWN", provenance = "SIMULATED_UNVERIFIED", authorizedToDeploy = false, liveOAuthEnabled = false, services = new { api = TextField(services, "api", "^[a-f0-9]{40}$"), web = TextField(services, "web", "^[a-f0-9]{40}$") } };
+        }
+        catch { return new { status = "UNKNOWN", provenance = "SIMULATED_UNVERIFIED", authorizedToDeploy = false, liveOAuthEnabled = false, services = new { api = (string?)null, web = (string?)null } }; }
     }
     private static object SafeFallback(string id) => new { instanceId = id, status = "UNKNOWN", authorizedToDeploy = false, observedAt = (string?)null, diagnostics = new[] { "IDENTITY_CLI_EXECUTION_FAILED" }, services = new { api = new { serviceId = (string?)null, active = (object?)null, latest = (object?)null }, web = new { serviceId = (string?)null, active = (object?)null, latest = (object?)null } } };
     private static string? TextField(JsonElement obj, string name, string pattern) => obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && v.GetString() is string s && Regex.IsMatch(s, pattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(100)) ? s : null;
