@@ -25,8 +25,9 @@
     dl { margin: 0; } dt { color: #536a7c; font-size: .9rem; margin-top: .8rem; } dd { margin: .2rem 0; font-weight: 650; }
     ul { padding-left: 1.25rem; line-height: 1.5; } li { margin: .6rem 0; }
     .state { font-weight: 750; color: #903615; } .unknown { color: #6d4d00; }
+    .service-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; } .service-grid article { min-width: 0; } .sha { overflow-wrap: anywhere; font-family: monospace; font-size: .82rem; }
     .result { border-top: 1px solid #d1dce4; padding-top: .8rem; margin-top: 1rem; font-weight: 650; }
-    @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+    @media (max-width: 680px) { .grid, .service-grid { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
@@ -46,6 +47,7 @@
         <p id="result" class="result" role="status">Nicio intenție simulată confirmată.</p>
       </section>
     </div>
+    <section aria-labelledby="status-title"><h2 id="status-title">3. Status servicii — exclusiv date sintetice</h2><p>Sursă: scenariu local, neautentificat. Nu reprezintă observații live.</p><div id="services" class="service-grid" aria-live="polite"></div></section>
   </main>
   <script>
     (() => {
@@ -54,6 +56,7 @@
       const releases = [{ id: 'demo-11', label: 'Release demonstrativ 1.1', version: 'demo-1.1' }, { id: 'demo-20', label: 'Release demonstrativ 2.0', version: 'demo-2.0' }];
       const instance = document.getElementById('instance'), release = document.getElementById('release');
       const current = document.getElementById('current'), proposed = document.getElementById('proposed');
+      const services = document.getElementById('services');
       const checks = document.getElementById('checks'), button = document.getElementById('simulate'), result = document.getElementById('result');
       function populate(select, rows, placeholder) {
         const option = document.createElement('option'); option.value = ''; option.textContent = placeholder; select.append(option);
@@ -63,6 +66,24 @@
         const selectedInstance = instances.find(item => item.id === instance.value);
         const selectedRelease = releases.find(item => item.id === release.value);
         current.textContent = selectedInstance?.current ?? '—'; proposed.textContent = selectedRelease?.version ?? '—';
+        services.replaceChildren();
+        for (const role of ['API', 'Web']) {
+          const article = document.createElement('article');
+          const title = document.createElement('h3'); title.textContent = role; article.append(title);
+          const details = document.createElement('dl');
+          const rows = selectedInstance ? [
+            ['Instanță și serviciu', selectedInstance.label + ' / ' + role + ' demonstrativ'],
+            ['Deployment activ simulat', role === 'API' ? 'demo-activ-api' : 'demo-activ-web'],
+            ['Stare deployment activ', 'UNKNOWN — sursă sintetică'],
+            ['SHA activ simulat', (role === 'API' ? 'a' : 'b').repeat(40)],
+            ['Ultimul deployment simulat', role === 'API' ? 'demo-ultim-api' : 'demo-activ-web'],
+            ['SHA ultim deployment simulat', (role === 'API' ? 'c' : 'b').repeat(40)],
+            ['Stare ultim deployment', 'UNKNOWN — sursă sintetică'],
+            ['Moment observație', 'UNKNOWN — nicio observație autentificată'],
+          ] : [['Status', 'UNKNOWN — selectează o instanță demonstrativă']];
+          for (const [label, value] of rows) { const dt = document.createElement('dt'), dd = document.createElement('dd'); dt.textContent = label; dd.textContent = value; if (label.startsWith('SHA')) dd.className = 'sha'; details.append(dt, dd); }
+          article.append(details); services.append(article);
+        }
         checks.replaceChildren();
         const rows = [
           ['UNKNOWN', 'Identitatea instanței și versiunile sunt simulate, neverificate.'],

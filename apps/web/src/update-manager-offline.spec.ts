@@ -47,6 +47,15 @@ describe("isolated offline update prototype", () => {
     release.replaceChildren(); release.dispatchEvent(new Event("change"));
     expect((document.getElementById("simulate") as HTMLButtonElement).disabled).toBe(true);
   });
+  it("shows distinct synthetic service deployments without credentials or live observations", () => {
+    mount(); select("instance", "demo-a");
+    const text = document.getElementById("services")?.textContent ?? "";
+    expect(text).toContain("API"); expect(text).toContain("Web");
+    expect(text).toContain("demo-activ-api"); expect(text).toContain("demo-ultim-api");
+    expect(text).toContain("a".repeat(40)); expect(text).toContain("b".repeat(40));
+    expect(text).toContain("UNKNOWN"); expect(text).toContain("nicio observație autentificată");
+    expect(html).not.toMatch(/authorization:|bearer\s+\S+|api[_-]?key|token\s*[:=]/i);
+  });
   it("has a narrow-screen single-column layout and a restrictive network policy", () => {
     expect(html).toMatch(/@media\s*\(max-width:\s*680px\)[\s\S]*grid-template-columns:\s*1fr/);
     expect(html).toContain("default-src 'none'");
