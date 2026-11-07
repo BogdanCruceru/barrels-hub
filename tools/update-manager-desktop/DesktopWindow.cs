@@ -47,16 +47,57 @@ internal sealed class DesktopWindow : Form
                 e.Response = core.Environment.CreateWebResourceResponse(new MemoryStream(body), allowed ? 200 : 403, allowed ? "OK" : "Forbidden", "Content-Type: text/html; charset=utf-8\r\nCache-Control: no-store\r\nContent-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n");
             };
             core.WebMessageReceived += async (_, e) => {
-                var simulation = MessagePolicy.TrySimulation(e.Source, e.WebMessageAsJson, out var id, out var requestId);
-                if (!simulation && !MessagePolicy.TryRead(e.Source, e.WebMessageAsJson, out id, out requestId)) { probeMessageRejected.TrySetResult(true); return; }
+                var oauth = MessagePolicy.TryOAuth(e.Source, e.WebMessageAsJson, out var id, out var requestId);
+                var simulation = !oauth && MessagePolicy.TrySimulation(e.Source, e.WebMessageAsJson, out id, out requestId);
+                if (!oauth && !simulation && !MessagePolicy.TryRead(e.Source, e.WebMessageAsJson, out id, out requestId)) { probeMessageRejected.TrySetResult(true); return; }
                 if (busy) return;
                 busy = true;
-                try { var value = await ReadStatusAsync(id, closing.Token, simulation); if (!closing.IsCancellationRequested) core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "STATUS_RESULT", requestId, data = value })); }
+                try { var value = oauth ? await ReadOAuthAsync(id, closing.Token) : await ReadStatusAsync(id, closing.Token, simulation); if (!closing.IsCancellationRequested) core.PostWebMessageAsJson(JsonSerializer.Serialize(new { type = "STATUS_RESULT", requestId, data = value })); }
                 finally { busy = false; }
             };
             core.Navigate(MessagePolicy.Origin);
         }
         catch { documentReady.TrySetResult(false); if (!closing.IsCancellationRequested) MessageBox.Show("Pornirea interfeței locale a eșuat.", "Update Manager", MessageBoxButtons.OK, MessageBoxIcon.Error); Close(); }
+    }
+    private async Task<object> ReadOAuthAsync(string instanceId, CancellationToken token)
+    {
+        var node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
+        var script = Path.Combine(root, "apps", "api", "dist", "update-manager", "desktop-oauth-live.js");
+        if (!File.Exists(node) || !File.Exists(script)) return OAuthFallback();
+        using var child = new Process { StartInfo = new ProcessStartInfo { FileName = node, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = root } };
+        child.StartInfo.ArgumentList.Add(script);
+        try
+        {
+            if (!child.Start()) return OAuthFallback();
+            try { job.Attach(child); } catch { child.Kill(true); return OAuthFallback(); }
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromMinutes(6));
+            var errors = child.StandardError.ReadToEndAsync(timeout.Token);
+            await child.StandardInput.WriteAsync(JsonSerializer.Serialize(new { instanceId })); child.StandardInput.Close();
+            var first = await child.StandardOutput.ReadLineAsync(timeout.Token);
+            if (first is null || first.Length > 8192) return OAuthFallback();
+            using var open = JsonDocument.Parse(first); var message = open.RootElement;
+            if (message.GetProperty("type").GetString() != "OPEN_BROWSER" || message.GetProperty("authorizationUrl").GetString() is not string url || !MessagePolicy.AllowedAuthorizationUri(url)) return OAuthFallback();
+            using var browser = Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
+            var result = await child.StandardOutput.ReadLineAsync(timeout.Token);
+            await child.WaitForExitAsync(timeout.Token); await errors;
+            if (child.ExitCode != 0 || result is null || result.Length > 8192) return OAuthFallback();
+            return SanitizeOAuth(result, instanceId);
+        }
+        catch { return OAuthFallback(); }
+        finally { try { if (!child.HasExited) child.Kill(true); } catch { } }
+    }
+    private static object OAuthFallback() => new { status = "UNKNOWN", provenance = "UNVERIFIED", authorizedToDeploy = false, services = new { api = (object?)null, web = (object?)null } };
+    private static object SanitizeOAuth(string json, string id)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json); var r = doc.RootElement;
+            if (r.GetProperty("type").GetString() != "RESULT" || r.GetProperty("instanceId").GetString() != id || r.GetProperty("status").GetString() != "UNKNOWN" || r.GetProperty("provenance").GetString() != "UNVERIFIED" || r.GetProperty("authorizedToDeploy").ValueKind != JsonValueKind.False) return OAuthFallback();
+            var services = r.GetProperty("services");
+            object? Service(string role) { var row = services.GetProperty(role); if (row.ValueKind != JsonValueKind.Object) return null; var dep = TextField(row, "id", "^[a-f0-9-]{36}$"); var sha = TextField(row, "sha", "^[a-f0-9]{40}$"); return dep is null || sha is null ? null : new { id = dep, sha }; }
+            return new { status = "UNKNOWN", provenance = "UNVERIFIED", authorizedToDeploy = false, observedAt = TextField(r, "observedAt", "^[0-9T:.Z-]{20,24}$"), services = new { api = Service("api"), web = Service("web") } };
+        }
+        catch { return OAuthFallback(); }
     }
     // A fixed synthetic navigation exercises the real WebView2 event path; no Railway call occurs.
     internal async Task<bool> VerifyNavigationGuardAsync()

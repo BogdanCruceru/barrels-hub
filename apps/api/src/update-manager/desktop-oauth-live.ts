@@ -1,0 +1,34 @@
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { createLocalOAuthSession } from "./railway-oauth-local";
+import { createRailwayOAuthTransport } from "./railway-oauth-transport";
+
+const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
+type Session = ReturnType<typeof createLocalOAuthSession>;
+type Hooks = { createSession: () => Session; send: (value: unknown) => void };
+const failure = () => ({ type: "RESULT", status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, services: { api: null, web: null } });
+
+/** One process, one approved target. Never emits a credential or raw provider response. */
+export async function runDesktopOAuth(input: unknown, hooks: Hooks): Promise<void> {
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).length !== 1 || !Object.hasOwn(input, "instanceId") || typeof (input as { instanceId?: unknown }).instanceId !== "string" || !APPROVED_READ_ONLY_TARGETS.some(t => t.id === (input as { instanceId: string }).instanceId)) { hooks.send(failure()); return; }
+  const target = (input as { instanceId: string }).instanceId;
+  let session: Session;
+  try { session = hooks.createSession(); } catch { hooks.send(failure()); return; }
+  try {
+    const flow = await session.begin();
+    hooks.send({ type: "OPEN_BROWSER", authorizationUrl: flow.authorizationUrl });
+    if (!await flow.completed) { hooks.send(failure()); return; }
+    const report = await session.read(target);
+    if (report.authorizedToDeploy !== false || !("provenance" in report) || report.provenance !== "UNVERIFIED") { hooks.send(failure()); return; }
+    const project = (role: "api" | "web") => { const item = report.services[role]; return item && typeof item.id === "string" && /^[a-f0-9-]{36}$/.test(item.id) && typeof item.sha === "string" && /^[a-f0-9]{40}$/.test(item.sha) && item.state === "SUCCESS" ? { id: item.id, sha: item.sha, state: "SUCCESS" } : null; };
+    const observedAt = typeof report.observedAt === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(report.observedAt) ? report.observedAt : null;
+    hooks.send({ type: "RESULT", instanceId: target, status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt, services: { api: project("api"), web: project("web") } });
+  } catch { hooks.send(failure()); }
+  finally { await session.close(); }
+}
+
+if (require.main === module) {
+  let input = "", overflow = false;
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (part: string) => { if (Buffer.byteLength(input, "utf8") + Buffer.byteLength(part, "utf8") > 1024) { overflow = true; input = ""; } else if (!overflow) input += part; });
+  process.stdin.on("end", () => { let value: unknown = null; try { if (!overflow) value = JSON.parse(input); } catch { /* reject */ } void runDesktopOAuth(value, { createSession: () => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport()), send: event => process.stdout.write(JSON.stringify(event) + "\n") }); });
+}
