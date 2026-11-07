@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>Update Manager — simulare offline</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #183049; background: #f1f5f8; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { background: #12304b; color: white; padding: 1.4rem max(1rem, calc((100% - 1050px)/2)); }
+    header p, header h1 { margin: .25rem 0; }
+    main { max-width: 1050px; margin: auto; padding: 1.25rem 1rem 3rem; }
+    .notice { border: 1px solid #ad6a11; background: #fff7e8; color: #663b03; border-radius: .6rem; padding: 1rem; margin-bottom: 1rem; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+    section { background: white; border: 1px solid #d1dce4; border-radius: .7rem; padding: 1.2rem; }
+    h2 { font-size: 1.1rem; margin: 0 0 1rem; }
+    label { display: block; font-weight: 650; margin: 1rem 0 .4rem; }
+    select, button { font: inherit; min-height: 44px; border-radius: .4rem; width: 100%; }
+    select { border: 1px solid #71889b; background: white; padding: .55rem; color: inherit; }
+    button { border: 0; background: #154f75; color: white; padding: .7rem; font-weight: 700; cursor: pointer; margin-top: 1rem; }
+    button:disabled { background: #6b7c89; cursor: not-allowed; }
+    :focus-visible { outline: 3px solid #d57d00; outline-offset: 2px; }
+    dl { margin: 0; } dt { color: #536a7c; font-size: .9rem; margin-top: .8rem; } dd { margin: .2rem 0; font-weight: 650; }
+    ul { padding-left: 1.25rem; line-height: 1.5; } li { margin: .6rem 0; }
+    .state { font-weight: 750; color: #903615; } .unknown { color: #6d4d00; }
+    .result { border-top: 1px solid #d1dce4; padding-top: .8rem; margin-top: 1rem; font-weight: 650; }
+    @media (max-width: 680px) { .grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header><p>INSTRUMENT LOCAL · DATE SINTETICE</p><h1>Update Manager</h1><p>Simulare de preflight</p></header>
+  <main>
+    <div class="notice" role="note"><strong>DEMO OFFLINE — NO DEPLOYMENT EXECUTED</strong><br>Nu sunt citite instanțe reale și nu se poate executa o actualizare.</div>
+    <div class="grid">
+      <section aria-labelledby="selection-title"><h2 id="selection-title">1. Selectează scenariul</h2>
+        <label for="instance">Instanță demonstrativă</label><select id="instance"></select>
+        <label for="release">Release demonstrativ</label><select id="release"></select>
+        <dl><dt>Versiune curentă simulată</dt><dd id="current">—</dd><dt>Versiune propusă simulată</dt><dd id="proposed">—</dd></dl>
+      </section>
+      <section aria-labelledby="preflight-title"><h2 id="preflight-title">2. Preflight simulat</h2>
+        <p>Rezultat: <span class="state" id="overall">BLOCKED</span></p>
+        <ul id="checks" aria-live="polite"></ul>
+        <button id="simulate" type="button">Confirmă intenția simulată</button>
+        <p id="result" class="result" role="status">Nicio intenție simulată confirmată.</p>
+      </section>
+    </div>
+  </main>
+  <script>
+    (() => {
+      'use strict';
+      const instances = [{ id: 'demo-a', label: 'Instanța demonstrativă A', current: 'demo-1.0' }, { id: 'demo-b', label: 'Instanța demonstrativă B', current: 'demo-0.9' }];
+      const releases = [{ id: 'demo-11', label: 'Release demonstrativ 1.1', version: 'demo-1.1' }, { id: 'demo-20', label: 'Release demonstrativ 2.0', version: 'demo-2.0' }];
+      const instance = document.getElementById('instance'), release = document.getElementById('release');
+      const current = document.getElementById('current'), proposed = document.getElementById('proposed');
+      const checks = document.getElementById('checks'), button = document.getElementById('simulate'), result = document.getElementById('result');
+      function populate(select, rows, placeholder) {
+        const option = document.createElement('option'); option.value = ''; option.textContent = placeholder; select.append(option);
+        for (const row of rows) { const item = document.createElement('option'); item.value = row.id; item.textContent = row.label; select.append(item); }
+      }
+      function update() {
+        const selectedInstance = instances.find(item => item.id === instance.value);
+        const selectedRelease = releases.find(item => item.id === release.value);
+        current.textContent = selectedInstance?.current ?? '—'; proposed.textContent = selectedRelease?.version ?? '—';
+        checks.replaceChildren();
+        const rows = [
+          ['UNKNOWN', 'Identitatea instanței și versiunile sunt simulate, neverificate.'],
+          ['UNKNOWN', 'Schema, backupul și compatibilitatea nu sunt verificate.'],
+          ['BLOCKED', 'Nu există aprobare sau mecanism de deployment în această demonstrație.'],
+        ];
+        if (!selectedInstance || !selectedRelease) rows.unshift(['BLOCKED', 'Selectează o instanță și un release demonstrativ.']);
+        for (const [status, reason] of rows) { const li = document.createElement('li'), label = document.createElement('strong'); label.textContent = status + ': '; label.className = status === 'UNKNOWN' ? 'unknown' : 'state'; li.append(label, document.createTextNode(reason)); checks.append(li); }
+        button.disabled = !selectedInstance || !selectedRelease;
+        result.textContent = 'Nicio intenție simulată confirmată.';
+      }
+      populate(instance, instances, 'Alege o instanță'); populate(release, releases, 'Alege un release');
+      instance.addEventListener('change', update); release.addEventListener('change', update);
+      button.addEventListener('click', () => { if (!button.disabled) result.textContent = 'Intenție simulată înregistrată numai în pagină. NO DEPLOYMENT EXECUTED.'; });
+      update();
+    })();
+  </script>
+</body>
+</html>
