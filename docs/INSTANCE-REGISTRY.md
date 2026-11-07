@@ -1,5 +1,16 @@
 # Instance registry
 
+## Approved Update Manager read-only targets — 2026-11-07
+
+The Product Owner approved only status, deployment history and non-sensitive metadata reads for the exact project/environment/API/Web bindings below. This is not deployment, redeploy, rollback, settings or database authorization. The executable registry is `apps/api/src/update-manager/approved-read-only-targets.ts`; the synthetic fixture remains separate. Provider identity and access must still be checked. Active deployment remains UNKNOWN unless independently evidenced.
+
+| Instance | Project ID | Environment ID | API service ID | Web service ID |
+| --- | --- | --- | --- | --- |
+| Development/Test | `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941` | `d1e67287-4880-47c7-aae5-f98f48141298` | `c1bb2912-88df-49d1-9d47-d8de2338050c` | `424378c4-f2a9-48b1-a95c-620871339aa8` |
+| Client Production | `a8c01a79-56d9-4e44-a50b-b9f5d406b381` | `864f7470-3b98-467a-9f60-e0042c87df99` | `c0e77764-8416-4994-8c87-d42384cc60f8` | `e0d6b60a-98f9-443a-a48d-e12c2acf970e` |
+| Commercial | `e46cb947-e96d-4fbe-8812-cefb98b64425` | `05f0f479-ad4a-4594-a747-465f008784bb` | `bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d` | `a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1` |
+
+
 ## Client Production recovery evidence — 2026-11-06
 
 The v20 PostgreSQL archive and all 20 Storage objects are retained in the protected [backup location](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06). Isolated PostgreSQL 17 restoration succeeded only with Supabase Vault excluded; application login, original ownership and full Supabase recovery remain unverified. This is dated recovery evidence, not an assertion of current deployment or current data after 2026-11-06.
