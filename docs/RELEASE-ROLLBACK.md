@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## PostgreSQL TLS shared-source candidate — local only
+
+The shared PostgreSQL pool can opt in to `DATABASE_TLS_MODE=verify-full`; absent mode preserves existing behavior. Before any separately authorized promotion, verify each target's existing TLS policy and certificate configuration without exposing values. Do not roll back a strict-TLS instance to a build that weakens its connection security. This code change performs no migration or hosted configuration change.
+
 ## Manual Update Manager MVP
 
 This is a manual, operator-controlled preflight and release procedure. It creates no deployment authority, scheduler or provider integration. Apply the target-specific gates in the [instance registry](INSTANCE-REGISTRY.md), [backup and isolated restore guide](BACKUP-RESTORE.md) and, for Development/Test, the [instance runbook](DEVTEST-V19-RELEASE.md#manual-update-manager-mvp--developmenttest). Historical snapshots, waivers and prior SUCCESS results are not current evidence or approval for a new release. Client Production and Commercial retain their separate, stricter target, recovery and explicit publication/operation approvals; a Development/Test waiver never carries over.

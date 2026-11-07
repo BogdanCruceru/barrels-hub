@@ -28,6 +28,8 @@ Local migration fixtures must explicitly set `API_SCHEMA_POLICY=apply` in their 
 |---|---|---|---|---|
 | `DATA_STORE` | API R | Optional, defaults to PGlite | Public | Select PostgreSQL/PGlite/memory; memory is nonpersistent |
 | `DATABASE_URL` | API R | Required for PostgreSQL | Secret | Application DB credentials/target; never reused as a disposable test URL |
+| `DATABASE_TLS_MODE` | API R | Absent preserves existing PostgreSQL connection behavior; exact `verify-full` enables strict verification | NON-SECRET | Invalid or contradictory strict TLS configuration fails before connection; this local capability does not change hosted configuration. |
+| `DATABASE_TLS_CA_PEM` | API R | Required when `DATABASE_TLS_MODE=verify-full` | Protected configuration | CA certificate used to verify the PostgreSQL server certificate and hostname. Do not put connection credentials or private keys in documentation or logs. |
 | `DATABASE_PROVIDER_PROFILE` | API R / initializer / bootstrap | Absent for existing standalone/LEGACY; exact `supabase-clean-v1` for managed CLEAN | NON-SECRET | Explicit catalog/security policy only; invalid fails, no auto-detection; managed binding must agree; [candidate/future gate](MANAGED-SUPABASE-CLEAN.md) |
 | `PGLITE_DATA_DIR` | API R | Optional | Public/path | Persistent local database directory, relative to process cwd if not absolute |
 | `NODE_ENV` | API R / Docker | Explicit local dev/test for local fallback; Docker API sets production | Public | JWT/demo/renewable security behavior; logical Development/Test does not imply development mode |

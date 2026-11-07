@@ -1,5 +1,9 @@
 # As-built architecture — Development/Test LEGACY v20
 
+## PostgreSQL TLS — local shared-source candidate
+
+PostgreSQL runtime pool creation supports the opt-in `DATABASE_TLS_MODE=verify-full` with a validated CA and hostname verification. Absent mode preserves the existing connection behavior; invalid or contradictory strict settings fail before connection. This local capability does not change hosted configuration, schema, migration or startup policy; see [environment names](ENVIRONMENT-VARIABLES.md). Live target configuration and release require separate authorization.
+
 ## Instance update design — proposed, not implemented, 2026-11-05
 
 Each customer remains an isolated Railway project and Supabase database/Storage. Use a versioned, non-secret registry with project/environment/service identifiers, branding, API/Web SHA, schema version, backup policy and operator-approved deploy target. A release manifest records source SHA per component, source and target schema versions, ordered migrations, compatibility/rollback bounds, required variable names (never values), artifacts and verification evidence. Compare the registry with the live provider before an operation; a mismatch stops promotion.
