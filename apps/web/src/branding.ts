@@ -9,7 +9,7 @@ export interface BrandProfile {
   readonly brandLine: string | null;
   readonly loginSupportingCopy: string;
   readonly description: string;
-  readonly logo: Readonly<{ src: string; alt: string; compact: boolean }>;
+  readonly logo: Readonly<{ src: string; headerSrc?: string; alt: string; compact: boolean }>;
   readonly icons: Readonly<{ regular192: string; regular512: string; maskable192: string; maskable512: string }>;
   readonly exportPrefix: BrandId;
   readonly themeColor: string;
@@ -46,7 +46,7 @@ const profiles: Readonly<Record<BrandId, BrandProfile>> = {
     brandLine: null,
     loginSupportingCopy: "Report. Assign. Resolve. Verify.",
     description: "Report. Assign. Resolve. Verify.",
-    logo: { src: "/branding/report-track/report-track-logo.png", alt: "Report & Track", compact: false },
+    logo: { src: "/branding/report-track/report-track-logo.png", headerSrc: "/branding/report-track/report-track-logo-transparent.png", alt: "Report & Track", compact: false },
     icons: {
       regular192: "/branding/report-track/report-track-192x192.png",
       regular512: "/branding/report-track/report-track-512x512.png",

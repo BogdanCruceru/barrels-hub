@@ -1,6 +1,6 @@
 # Branding
 
-**Status: Slice 5 IMPLEMENTED / DEVELOPMENT/TEST PASS, 2026-09-10.** Web and API are SUCCESS at application `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; both selectors were absent, proving the hosted `barrel-hub` fallback. The Product Owner visually confirmed unchanged legacy artwork, OPERATIONS HUB, colors and layout, with no accidental Report & Track branding. The explicit Report & Track profile remains locally validated; its hosted visual acceptance belongs to later isolated Commercial provisioning. See the [implementation guide](SLICE-5-BRANDING-PROFILES.md) and [dated evidence](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out).
+**Historical Slice 5: IMPLEMENTED / DEVELOPMENT/TEST PASS, 2026-09-10.** Web and API were SUCCESS at application `bc9b126a1c20cff522aff1a37d2918fe67fd17a7`; both selectors were absent, proving the hosted `barrel-hub` fallback at that date. The Product Owner visually confirmed unchanged legacy artwork, OPERATIONS HUB, colors and layout, with no accidental Report & Track branding. Later Commercial deployment is recorded in the [instance registry](INSTANCE-REGISTRY.md); the shared-source header change in this checkout remains local and needs separate promotion and acceptance. See the [implementation guide](SLICE-5-BRANDING-PROFILES.md) and [dated evidence](INSTANCE-REGISTRY.md#developmenttest-slice-5-close-out).
 
 ## Approved commercial identity
 
@@ -24,11 +24,11 @@ At the [recorded source observation](AI-PROJECT-CONTEXT.md), legacy presentation
 | Profile identity | Intended use | Default and status |
 |---|---|---|
 | `barrel-hub` | Existing legacy presentation | Default when selection is absent; existing presentation preserved |
-| `report-track` | Commercial Report & Track presentation | Source/assets and explicit local build/tests PASS; hosted instance NOT yet deployed, visual acceptance deferred to isolated Commercial provisioning |
+| `report-track` | Commercial Report & Track presentation | Shared-source header integration is local; hosted state and visual acceptance require separate verification |
 
 Web uses non-secret build-time `VITE_BRAND_PROFILE`; API uses non-secret startup `BRAND_PROFILE` only for report filenames. Both accept exactly `barrel-hub` or `report-track`. Absence defaults to `barrel-hub`; explicit empty, whitespace, wrong-case or unknown values fail. API validation occurs during provider construction before database/worker lifecycle hooks. No general white-label administration platform is approved.
 
-A future isolated Report & Track instance must explicitly set both `VITE_BRAND_PROFILE=report-track` and `BRAND_PROFILE=report-track`, reviewed together during authorized provisioning. Development/Test exercised genuine absence of both selectors; no environment values were changed for this promotion.
+An isolated Report & Track instance selects both `VITE_BRAND_PROFILE=report-track` and `BRAND_PROFILE=report-track`, reviewed together during authorized provisioning. Development/Test exercised genuine absence of both selectors in the dated Slice 5 acceptance; this local change does not verify or alter hosted configuration.
 
 The Web profile consistently controls application name, logo/alternative text, favicon/app icons, browser title, HTML/PWA metadata, brand colors, push presentation and branded export filenames. Preserve default behavior. Add organization-facing support identity only when a corresponding product surface is approved. Branding never changes data access or infrastructure targets.
 
@@ -36,7 +36,7 @@ The Web profile consistently controls application name, logo/alternative text, f
 
 The selected Report & Track visual identity is supplied by the Product Owner. **Do not create, approximate or replace the selected logo.** Slice 5 preserves the [approved master](../apps/web/public/branding/report-track/report-track-logo.png) byte-for-byte and generates regular/maskable icons with existing local image tooling. Checksums, dimensions and the full palette are recorded in the [Slice 5 guide](SLICE-5-BRANDING-PROFILES.md#approved-assets).
 
-Commercial assets are separate files under `apps/web/public/branding/report-track/`. Existing [legacy public assets](../apps/web/public/) remain intact at their original paths. Report & Track uses the full logo on a light Login/recovery panel and a text-only compact header, `REPORT & TRACK`.
+Commercial assets are separate files under `apps/web/public/branding/report-track/`. Existing [legacy public assets](../apps/web/public/) remain intact at their original paths. Report & Track uses the full logo on a light Login/recovery panel and the approved transparent logo in the signed-in header. This shared-source change is local until separately promoted and accepted per instance.
 
 Both profiles supply regular and maskable PNG app icons at 192 × 192 and 512 × 512. The regular 192 icon also serves favicon, Apple touch and push uses. Report & Track preserves the entire master aspect ratio on white; maskable artwork fits inside the common central safe circle. Its installed name is `Report & Track`, short name `R&Track`; Login supporting copy and manifest description use the approved tagline. The longer Romanian positioning remains marketing copy, not normal application UI.
 

@@ -170,9 +170,9 @@ export function AppShell(): React.JSX.Element {
     <div className="app-shell">
       <header className="topbar">
         <div className="topbar-brand">
-          {brand.logo.compact ? <img className="topbar-logo" src={brand.logo.src} alt={brand.logo.alt} /> : null}
+          <img className="topbar-logo" src={brand.logo.headerSrc ?? brand.logo.src} alt={brand.logo.alt} />
           <div>
-            <p className="eyebrow">{brand.headerLabel}</p>
+            {brand.logo.compact ? <p className="eyebrow">{brand.headerLabel}</p> : null}
             <strong>{auth.principal?.displayName}</strong>
           </div>
         </div>

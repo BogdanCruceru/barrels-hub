@@ -74,19 +74,21 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
     expect(page.querySelector('input[type="password"]')?.getAttribute("pattern")).toBe("[0-9]{4}");
     if (id === "report-track") expect(page.textContent).not.toMatch(/Barrels|Barrel Hub|OPERATIONS HUB/);
   });
-  it("uses a compact header and preserves user/routes without a tagline", () => {
+  it("uses the selected header logo and preserves user/routes without a tagline", () => {
     state.profile = id;
     const page = render(AppShell);
-    expect(page.querySelector(".topbar .eyebrow")?.textContent).toBe(resolveBrandProfile(id).headerLabel);
+    expect(page.querySelector(".topbar .eyebrow")?.textContent).toBe(id === "barrel-hub" ? "OPERATIONS HUB" : undefined);
     expect(page.textContent).toContain("Synthetic Operator");
-    expect(page.querySelectorAll(".topbar-logo")).toHaveLength(id === "barrel-hub" ? 1 : 0);
+    expect(page.querySelectorAll(".topbar-logo")).toHaveLength(1);
+    expect(page.querySelector(".topbar-logo")?.getAttribute("src")).toBe(id === "barrel-hub" ? "/barrels-logo-white.png" : "/branding/report-track/report-track-logo-transparent.png");
+    expect(page.querySelector(".topbar-logo")?.getAttribute("alt")).toBe(resolveBrandProfile(id).logo.alt);
     expect(page.querySelector(".topbar")?.textContent).not.toContain("Report. Assign.");
     expect([...page.querySelectorAll(".bottom-nav a")].map(a => a.getAttribute("href"))).toEqual(["/", "/new", "/requests", "/tasks", "/inbox"]);
   });
   it("uses selected identity in unavailable/recovery without changing its actions", () => {
     state.profile = id; state.status = "temporarily_unavailable";
     const page = render(App);
-    expect(page.textContent).toContain(`Conexiunea cu serviciul ${resolveBrandProfile(id).serviceName}`);
+    expect(page.textContent).toContain(`Conexiunea cu ${resolveBrandProfile(id).serviceName} este temporar indisponibilă.`);
     expect(page.querySelector(".login-logo")?.getAttribute("src")).toBe(resolveBrandProfile(id).logo.src);
     expect(page.textContent).toContain("Încearcă din nou");
     if (id === "report-track") expect(page.textContent).not.toMatch(/Barrels|Barrel Hub|OPERATIONS HUB/);
