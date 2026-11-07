@@ -15,10 +15,14 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{40}$/;
 type Fetcher = typeof fetch;
 type Active = { id: string; sha: string; state: string };
-export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIFIED"; authorizedToDeploy: false; observedAt: string | null; services: { api: Active | null; web: Active | null } };
+export const OAUTH_DIAGNOSTICS = ["TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAILED", "PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const;
+export type OAuthDiagnostic = typeof OAUTH_DIAGNOSTICS[number];
+export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIFIED"; authorizedToDeploy: false; observedAt: string | null; diagnostics: OAuthDiagnostic[]; services: { api: Active | null; web: Active | null } };
+class PermissionDenied extends Error {}
 
 async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> {
   const response = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10_000) });
+  if (response.status === 401 || response.status === 403) throw new PermissionDenied();
   if (!response.ok || !response.body) throw new Error("PROVIDER_UNAVAILABLE");
   const reader = response.body.getReader(); let size = 0; const parts: Uint8Array[] = [];
   try {
@@ -40,22 +44,30 @@ export function createRailwayOAuthTransport(fetcher: Fetcher = fetch) {
 
 /** Internal backend operation. Never returns raw provider output or credentials. */
 export async function readActiveDeployments(token: string, instanceId: unknown, fetcher: Fetcher = fetch): Promise<ActiveReport> {
-  const report: ActiveReport = { status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt: null, services: { api: null, web: null } };
+  const report: ActiveReport = { status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt: null, diagnostics: [], services: { api: null, web: null } };
+  const add = (code: OAuthDiagnostic) => { if (!report.diagnostics.includes(code)) report.diagnostics.push(code); };
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === instanceId);
   if (!target || typeof token !== "string" || token.length < 1 || token.length > 8192) { report.status = "BLOCKED"; return report; }
   for (const role of ["api", "web"] as const) {
     const serviceId = role === "api" ? target.apiServiceId : target.webServiceId;
     try {
       const raw = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: QUERY, variables: { serviceId, environmentId: target.environmentId } }) });
-      if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) continue;
+      if (!object(raw)) { add("GRAPHQL_FAILED"); continue; }
+      if (Object.hasOwn(raw, "errors")) {
+        const denied = Array.isArray(raw.errors) && raw.errors.some(item => object(item) && object(item.extensions) && (item.extensions.code === "FORBIDDEN" || item.extensions.code === "UNAUTHENTICATED"));
+        add(denied ? "PERMISSION_DENIED" : "GRAPHQL_FAILED"); continue;
+      }
+      if (!object(raw.data)) { add("INCOMPLETE_RESPONSE"); continue; }
       const { service, environment, serviceInstance: instance } = raw.data;
-      if (!object(service) || !object(environment) || !object(instance) || service.id !== serviceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== serviceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) continue;
+      if (!object(service) || !object(environment) || !object(instance) || [service.id, service.projectId, environment.id, environment.projectId, instance.serviceId, instance.environmentId].some(value => typeof value !== "string")) { add("INCOMPLETE_RESPONSE"); continue; }
+      if (service.id !== serviceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== serviceId || instance.environmentId !== target.environmentId) { add("IDENTITY_MISMATCH"); continue; }
+      if (!Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) { add("INCOMPLETE_RESPONSE"); continue; }
       const dep = instance.activeDeployments[0];
-      if (!object(dep) || typeof dep.id !== "string" || !uuid.test(dep.id) || dep.status !== "SUCCESS" || !object(dep.meta) || typeof dep.meta.commitHash !== "string" || !sha.test(dep.meta.commitHash)) continue;
+      if (!object(dep) || typeof dep.id !== "string" || !uuid.test(dep.id) || dep.status !== "SUCCESS" || !object(dep.meta) || typeof dep.meta.commitHash !== "string" || !sha.test(dep.meta.commitHash)) { add("INCOMPLETE_RESPONSE"); continue; }
       report.services[role] = { id: dep.id, sha: dep.meta.commitHash, state: dep.status };
-    } catch { /* Fail closed without retaining errors or raw responses. */ }
+    } catch (error) { add(error instanceof PermissionDenied ? "PERMISSION_DENIED" : "GRAPHQL_FAILED"); }
   }
-  if (report.services.api && report.services.web && report.services.api.id === report.services.web.id) report.services = { api: null, web: null };
+  if (report.services.api && report.services.web && report.services.api.id === report.services.web.id) { report.services = { api: null, web: null }; add("IDENTITY_MISMATCH"); }
   report.observedAt = new Date().toISOString();
   return report;
 }

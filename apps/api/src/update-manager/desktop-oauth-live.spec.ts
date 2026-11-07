@@ -5,8 +5,8 @@ import { createLocalOAuthSession } from "./railway-oauth-local";
 type Session = ReturnType<typeof createLocalOAuthSession>;
 const fake = (ok: boolean): Session => ({
   begin: vi.fn(async () => ({ authorizationUrl: "synthetic-only", completed: Promise.resolve(ok) })),
-  close: vi.fn(async () => {}), isAuthenticated: () => ok,
-  read: vi.fn(async () => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, authorizedToDeploy: false as const, observedAt: "2026-01-01T00:00:00.000Z", services: { api: { id: "11111111-1111-1111-1111-111111111111", sha: "a".repeat(40), state: "SUCCESS" }, web: null } })),
+  close: vi.fn(async () => {}), isAuthenticated: () => ok, diagnostic: () => null,
+  read: vi.fn(async () => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, authorizedToDeploy: false as const, observedAt: "2026-01-01T00:00:00.000Z", diagnostics: [], services: { api: { id: "11111111-1111-1111-1111-111111111111", sha: "a".repeat(40), state: "SUCCESS" }, web: null } })),
 });
 describe("desktop OAuth process boundary", () => {
   it("rejects an unapproved target before starting a session", async () => {
@@ -28,6 +28,28 @@ describe("desktop OAuth process boundary", () => {
   it("fails closed when authorization fails and closes the session", async () => {
     const session = fake(false), send = vi.fn(); await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });
     expect(session.read).not.toHaveBeenCalled(); expect(session.close).toHaveBeenCalledOnce(); expect(send.mock.calls[1]?.[0]).toMatchObject({ status: "UNKNOWN", authorizedToDeploy: false });
+  });
+  it("forwards only the sanitized token failure category", async () => {
+    const session: Session = { ...fake(false), diagnostic: () => "TOKEN_EXCHANGE_FAILED" }, send = vi.fn();
+    await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });
+    expect(send.mock.calls[1]?.[0]).toMatchObject({ instanceId: "commercial", diagnostics: ["TOKEN_EXCHANGE_FAILED"], authorizedToDeploy: false });
+  });
+  it("forwards GraphQL diagnostic categories without raw values", async () => {
+    const data = await fake(true).read("commercial");
+    const session: Session = { ...fake(true), read: vi.fn(async () => ({ ...data, provenance: "UNVERIFIED" as const, diagnostics: ["PERMISSION_DENIED" as const] })) }, send = vi.fn();
+    await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });
+    expect(send.mock.calls[1]?.[0]).toMatchObject({ diagnostics: ["PERMISSION_DENIED"], authorizedToDeploy: false });
+  });
+  it.each(["PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const)("forwards %s conservatively", async code => {
+    const data = await fake(true).read("commercial");
+    const session: Session = { ...fake(true), read: vi.fn(async () => ({ ...data, provenance: "UNVERIFIED" as const, diagnostics: [code] })) }, send = vi.fn();
+    await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });
+    expect(send.mock.calls[1]?.[0]).toMatchObject({ diagnostics: [code], status: "UNKNOWN", authorizedToDeploy: false });
+  });
+  it("forwards token validation failure conservatively", async () => {
+    const session: Session = { ...fake(false), diagnostic: () => "TOKEN_VALIDATION_FAILED" }, send = vi.fn();
+    await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });
+    expect(send.mock.calls[1]?.[0]).toMatchObject({ diagnostics: ["TOKEN_VALIDATION_FAILED"], status: "UNKNOWN", authorizedToDeploy: false });
   });
   it("sanitizes a rejected read without leaking error contents", async () => {
     const session: Session = { ...fake(true), read: vi.fn(async () => { throw new Error("synthetic-private"); }) }, send = vi.fn();

@@ -61,6 +61,11 @@ describe("active deployment read", () => {
       expect(result.services).toEqual({ api: null, web: null }); expect(JSON.stringify(result)).not.toContain("synthetic-secret");
     }
   });
+  it("classifies explicit GraphQL permission errors without retaining details", async () => {
+    const fetcher = vi.fn(async () => response({ errors: [{ extensions: { code: "FORBIDDEN" }, message: "synthetic-secret" }] }));
+    const result = await readActiveDeployments("synthetic", target.id, fetcher);
+    expect(result.diagnostics).toContain("PERMISSION_DENIED"); expect(JSON.stringify(result)).not.toContain("synthetic-secret");
+  });
   it.each(["errors", "multiple", "wrong-identity", "missing-sha", "http-401", "http-403"])("returns UNKNOWN for %s", async mode => {
     const fetcher = vi.fn(async () => {
       const data = { service: { id: target.apiServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.apiServiceId, environmentId: target.environmentId, activeDeployments: [{ id: target.apiServiceId, status: "SUCCESS", meta: { commitHash: "a".repeat(40) } }] } };
@@ -71,6 +76,8 @@ describe("active deployment read", () => {
     });
     const result = await readActiveDeployments("synthetic", target.id, fetcher);
     expect(result.services).toEqual({ api: null, web: null }); expect(result.status).toBe("UNKNOWN");
+    const code = mode === "errors" ? "GRAPHQL_FAILED" : mode === "wrong-identity" ? "IDENTITY_MISMATCH" : mode === "http-401" || mode === "http-403" ? "PERMISSION_DENIED" : "INCOMPLETE_RESPONSE";
+    expect(result.diagnostics).toContain(code);
     expect(JSON.stringify(result)).not.toContain("synthetic-private");
   });
 });

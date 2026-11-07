@@ -74,7 +74,16 @@ describe("local OAuth callback with synthetic transport", () => {
     try {
       const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
       expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
-      expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false);
+      expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false); expect(session.diagnostic()).toBe("TOKEN_VALIDATION_FAILED");
+    } finally { await session.close(); }
+  });
+  it("reports token exchange failure without exposing the error", async () => {
+    const session = createLocalOAuthSession(clientId, async () => { throw new Error("synthetic-sensitive-error"); });
+    try {
+      const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
+      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
+      expect(await flow.completed).toBe(false); expect(session.diagnostic()).toBe("TOKEN_EXCHANGE_FAILED");
+      expect(JSON.stringify(session)).not.toContain("synthetic-sensitive-error");
     } finally { await session.close(); }
   });
 });

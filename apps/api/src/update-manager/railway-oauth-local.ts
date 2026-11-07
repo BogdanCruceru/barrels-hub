@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
-import { readActiveDeployments } from "./railway-oauth-transport";
+import { readActiveDeployments, type OAuthDiagnostic } from "./railway-oauth-transport";
 
 // Not wired to the desktop host. The exchange transport must be injected by the caller.
 // No function in this module reads or changes Railway CLI credentials.
@@ -11,14 +11,14 @@ type Session = { token: string; expiresAt: number };
 
 export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
-  let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined;
+  let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined, diagnostic: OAuthDiagnostic | null = null;
   let closing: Promise<void> = Promise.resolve();
   let expireTimer: ReturnType<typeof setTimeout> | undefined;
   const clear = () => { session = undefined; if (expireTimer) clearTimeout(expireTimer); expireTimer = undefined; };
   const close = async () => { disposed = true; clear(); const current = server; cancelPending?.(); current?.closeAllConnections(); await closing; };
   async function begin(): Promise<{ authorizationUrl: string; completed: Promise<boolean> }> {
     if (disposed || server) throw new Error("SESSION_UNAVAILABLE");
-    clear();
+    clear(); diagnostic = null;
     const flow = createSimulatedOAuth(clock());
     const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256" });
     let resolveDone!: (value: boolean) => void;
@@ -43,22 +43,23 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
       if (!valid || !code || !verifier) { res.writeHead(400); res.end("Authentication failed"); finish(false); return; }
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); res.end("You may return to Update Manager.");
       const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }).toString();
-      void exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body })).then(raw => {
-        if (disposed || settled || typeof raw !== "object" || raw === null || Array.isArray(raw)) { finish(false); return; }
+      void Promise.resolve().then(() => exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body }))).then(raw => {
+        if (disposed || settled) { finish(false); return; }
+        if (typeof raw !== "object" || raw === null || Array.isArray(raw)) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
         const r = raw as Record<string, unknown>;
-        if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192 || r.token_type !== "Bearer" || typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== "openid project:viewer" || !Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600 || r.refresh_token !== undefined) { finish(false); return; }
+        if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192 || r.token_type !== "Bearer" || typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== "openid project:viewer" || !Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600 || r.refresh_token !== undefined) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
         const expiresAt = clock() + (r.expires_in as number) * 1000;
         session = { token: r.access_token, expiresAt };
         expireTimer = setTimeout(clear, (r.expires_in as number) * 1000);
         finish(true);
-      }).catch(() => finish(false));
+      }).catch(() => { if (!disposed && !settled) diagnostic = "TOKEN_EXCHANGE_FAILED"; finish(false); });
     });
     try { await new Promise<void>((resolve, reject) => { server!.once("error", reject); server!.listen(43187, "127.0.0.1", () => { server!.removeListener("error", reject); resolve(); }); }); }
     catch { finish(false); throw new Error("CALLBACK_UNAVAILABLE"); }
     return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
   }
   const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed) { clear(); return false; } return true; };
-  return Object.freeze({ begin, close, isAuthenticated, read: async (instanceId: unknown) => {
+  return Object.freeze({ begin, close, isAuthenticated, diagnostic: () => diagnostic, read: async (instanceId: unknown) => {
     const empty = { status: "UNKNOWN" as const, authorizedToDeploy: false as const, observedAt: null, services: { api: null, web: null } };
     if (!isAuthenticated() || !session) return empty;
     const current = session;

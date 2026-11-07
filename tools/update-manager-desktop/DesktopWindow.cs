@@ -86,16 +86,18 @@ internal sealed class DesktopWindow : Form
         catch { return OAuthFallback(); }
         finally { try { if (!child.HasExited) child.Kill(true); } catch { } }
     }
-    private static object OAuthFallback() => new { status = "UNKNOWN", provenance = "UNVERIFIED", authorizedToDeploy = false, services = new { api = (object?)null, web = (object?)null } };
-    private static object SanitizeOAuth(string json, string id)
+    private static object OAuthFallback() => new { status = "UNKNOWN", provenance = "UNVERIFIED", authorizedToDeploy = false, diagnostics = Array.Empty<string>(), services = new { api = (object?)null, web = (object?)null } };
+    internal static object SanitizeOAuth(string json, string id)
     {
         try
         {
             using var doc = JsonDocument.Parse(json); var r = doc.RootElement;
             if (r.GetProperty("type").GetString() != "RESULT" || r.GetProperty("instanceId").GetString() != id || r.GetProperty("status").GetString() != "UNKNOWN" || r.GetProperty("provenance").GetString() != "UNVERIFIED" || r.GetProperty("authorizedToDeploy").ValueKind != JsonValueKind.False) return OAuthFallback();
             var services = r.GetProperty("services");
+            var diagnostics = new List<string>();
+            if (r.TryGetProperty("diagnostics", out var codes) && codes.ValueKind == JsonValueKind.Array) foreach (var code in codes.EnumerateArray()) if (code.ValueKind == JsonValueKind.String && code.GetString() is string value && value is "TOKEN_EXCHANGE_FAILED" or "TOKEN_VALIDATION_FAILED" or "PERMISSION_DENIED" or "GRAPHQL_FAILED" or "IDENTITY_MISMATCH" or "INCOMPLETE_RESPONSE") { if (!diagnostics.Contains(value)) diagnostics.Add(value); }
             object? Service(string role) { var row = services.GetProperty(role); if (row.ValueKind != JsonValueKind.Object) return null; var dep = TextField(row, "id", "^[a-f0-9-]{36}$"); var sha = TextField(row, "sha", "^[a-f0-9]{40}$"); return dep is null || sha is null ? null : new { id = dep, sha }; }
-            return new { status = "UNKNOWN", provenance = "UNVERIFIED", authorizedToDeploy = false, observedAt = TextField(r, "observedAt", "^[0-9T:.Z-]{20,24}$"), services = new { api = Service("api"), web = Service("web") } };
+            return new { status = "UNKNOWN", provenance = "UNVERIFIED", authorizedToDeploy = false, diagnostics, observedAt = TextField(r, "observedAt", "^[0-9T:.Z-]{20,24}$"), services = new { api = Service("api"), web = Service("web") } };
         }
         catch { return OAuthFallback(); }
     }

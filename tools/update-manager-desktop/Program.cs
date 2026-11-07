@@ -38,6 +38,9 @@ internal static class Program
         if (!MessagePolicy.TryOAuth(MessagePolicy.Origin, oauth, out _, out _) || MessagePolicy.TryOAuth("https://evil.invalid/", oauth, out _, out _) || MessagePolicy.TryOAuth(MessagePolicy.Origin, oauth.Replace("commercial", "unknown").Replace("development-test", "unknown"), out _, out _)) return 9;
         var authUrl = "https://backboard.railway.com/oauth/auth?response_type=code&client_id=rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr&redirect_uri=http%3A%2F%2F127.0.0.1%3A43187%2Foauth%2Fcallback&scope=openid+project%3Aviewer&state=" + new string('a', 43) + "&code_challenge=" + new string('b', 43) + "&code_challenge_method=S256";
         if (!MessagePolicy.AllowedAuthorizationUri(authUrl) || MessagePolicy.AllowedAuthorizationUri(authUrl.Replace("backboard.railway.com", "example.invalid")) || MessagePolicy.AllowedAuthorizationUri(authUrl + "&extra=x")) return 10;
+        const string diagnosticFixture = "{\"type\":\"RESULT\",\"instanceId\":\"commercial\",\"status\":\"UNKNOWN\",\"provenance\":\"UNVERIFIED\",\"authorizedToDeploy\":false,\"diagnostics\":[\"GRAPHQL_FAILED\",\"synthetic-secret\"],\"services\":{\"api\":null,\"web\":null}}";
+        var sanitized = System.Text.Json.JsonSerializer.Serialize(DesktopWindow.SanitizeOAuth(diagnosticFixture, "commercial"));
+        if (!sanitized.Contains("GRAPHQL_FAILED", StringComparison.Ordinal) || sanitized.Contains("synthetic-secret", StringComparison.Ordinal)) return 11;
         if (Environment.ProcessPath is not string executable) return 3;
         using var child = new Process { StartInfo = new ProcessStartInfo { FileName = executable, UseShellExecute = false, CreateNoWindow = true } };
         if (Path.GetFileNameWithoutExtension(executable).Equals("dotnet", StringComparison.OrdinalIgnoreCase)) child.StartInfo.ArgumentList.Add(Assembly.GetEntryAssembly()!.Location);

@@ -1,11 +1,11 @@
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createLocalOAuthSession } from "./railway-oauth-local";
-import { createRailwayOAuthTransport } from "./railway-oauth-transport";
+import { createRailwayOAuthTransport, OAUTH_DIAGNOSTICS, type OAuthDiagnostic } from "./railway-oauth-transport";
 
 const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
 type Session = ReturnType<typeof createLocalOAuthSession>;
 type Hooks = { createSession: () => Session; send: (value: unknown) => void };
-const failure = () => ({ type: "RESULT", status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, services: { api: null, web: null } });
+const failure = (instanceId: string | null = null, diagnostics: OAuthDiagnostic[] = []) => ({ type: "RESULT", instanceId, status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, diagnostics, services: { api: null, web: null } });
 
 /** One process, one approved target. Never emits a credential or raw provider response. */
 export async function runDesktopOAuth(input: unknown, hooks: Hooks): Promise<void> {
@@ -16,13 +16,14 @@ export async function runDesktopOAuth(input: unknown, hooks: Hooks): Promise<voi
   try {
     const flow = await session.begin();
     hooks.send({ type: "OPEN_BROWSER", authorizationUrl: flow.authorizationUrl });
-    if (!await flow.completed) { hooks.send(failure()); return; }
+    if (!await flow.completed) { const diagnostic = session.diagnostic(); hooks.send(failure(target, diagnostic && OAUTH_DIAGNOSTICS.includes(diagnostic) ? [diagnostic] : [])); return; }
     const report = await session.read(target);
     if (report.authorizedToDeploy !== false || !("provenance" in report) || report.provenance !== "UNVERIFIED") { hooks.send(failure()); return; }
     const project = (role: "api" | "web") => { const item = report.services[role]; return item && typeof item.id === "string" && /^[a-f0-9-]{36}$/.test(item.id) && typeof item.sha === "string" && /^[a-f0-9]{40}$/.test(item.sha) && item.state === "SUCCESS" ? { id: item.id, sha: item.sha, state: "SUCCESS" } : null; };
     const observedAt = typeof report.observedAt === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(report.observedAt) ? report.observedAt : null;
-    hooks.send({ type: "RESULT", instanceId: target, status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt, services: { api: project("api"), web: project("web") } });
-  } catch { hooks.send(failure()); }
+    const diagnostics = Array.isArray(report.diagnostics) ? report.diagnostics.filter((value): value is OAuthDiagnostic => OAUTH_DIAGNOSTICS.includes(value)) : [];
+    hooks.send({ type: "RESULT", instanceId: target, status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt, diagnostics, services: { api: project("api"), web: project("web") } });
+  } catch { hooks.send(failure(target)); }
   finally { await session.close(); }
 }
 
