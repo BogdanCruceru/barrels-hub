@@ -1,0 +1,73 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { resolve, join, sep } from "node:path";
+import { createServer } from "node:http";
+import { chromium, type BrowserContext } from "playwright-core";
+import { describe, expect, it, vi } from "vitest";
+import { createLocalStatusServer } from "./local-status-server";
+import { createBrowserOAuth } from "./browser-oauth";
+import { createLocalOAuthSession } from "./railway-oauth-local";
+
+describe("isolated Chrome dashboard acceptance", () => {
+  it("uses the real browser with a simulated OAuth provider and no external network", async () => {
+    const tempRoot = resolve(process.cwd());
+    const profile = mkdtempSync(join(tempRoot, ".chrome-acceptance-"));
+    if (!profile.startsWith(tempRoot + sep + ".chrome-acceptance-")) throw new Error("PROFILE_INVALID");
+    const pass = "synthetic-operator-password-123456";
+    const exchange = vi.fn(async () => ({ access_token: "synthetic-private-access", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 }));
+    let oauthSession: ReturnType<typeof createLocalOAuthSession> | undefined;
+    const oauth = createBrowserOAuth(valid => oauthSession = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, undefined, valid));
+    const reader = vi.fn(async () => ({ instanceId: "development-test", status: "UNKNOWN" as const, authorizedToDeploy: false as const, source: "SIMULATED_UNVERIFIED" as const, observedAt: new Date().toISOString(), reasons: [], services: { api: { serviceId: "synthetic-api", active: null, latest: null }, web: { serviceId: "synthetic-web", active: null, latest: null } } }));
+    const html = readFileSync(resolve("../../tools/update-manager-browser/index.html"), "utf8");
+    const server = createLocalStatusServer(pass, html, reader, oauth);
+    const attacker = createServer((_req, res) => { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<html>synthetic origin</html>"); });
+    let browser: BrowserContext | undefined;
+    let stage = "SERVER_START";
+    try {
+      await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", () => ok()); });
+      const a = server.address(); if (!a || typeof a === "string" || a.address !== "127.0.0.1") throw new Error("BIND_INVALID");
+      const origin = `http://127.0.0.1:${a.port}`;
+      await new Promise<void>((ok, fail) => { attacker.once("error", fail); attacker.listen(0, "127.0.0.1", () => ok()); });
+      const other = attacker.address(); if (!other || typeof other === "string") throw new Error("BIND_INVALID");
+      const attackerOrigin = `http://127.0.0.1:${other.port}`;
+      stage = "CHROME_START";
+      browser = await chromium.launchPersistentContext(profile, { executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", headless: true, chromiumSandbox: true, httpCredentials: { username: "operator", password: pass }, timeout: 15_000 });
+      await browser.route("**/*", async route => {
+        const url = new URL(route.request().url());
+        if (url.origin === "https://backboard.railway.com" && url.pathname === "/oauth/auth") {
+          const state = url.searchParams.get("state"); if (!state) { await route.abort(); return; }
+          const callback = new URL("http://127.0.0.1:43187/oauth/callback");
+          callback.searchParams.set("code", "synthetic"); callback.searchParams.set("state", state); callback.searchParams.set("iss", "https://backboard.railway.com");
+          await route.fulfill({ status: 302, headers: { location: callback.href } }); return;
+        }
+        if (url.origin === origin || url.origin === attackerOrigin || url.origin === "http://127.0.0.1:43187") await route.continue(); else await route.abort();
+      });
+      stage = "DASHBOARD_NAVIGATION"; const page = browser.pages()[0] ?? await browser.newPage();
+      const response = await page.goto(origin + "/"); expect(response?.status()).toBe(200);
+      expect(await page.locator("body").innerText()).toContain("SIMULARE: date sintetice");
+      await page.locator("#refresh").click(); await expect.poll(async () => await page.locator("#instances").innerText()).toContain("SIMULARE NEAUTENTIFICATĂ");
+      stage = "CROSS_ORIGIN"; const hostile = await browser.newPage(); await hostile.goto(attackerOrigin);
+      const cross = await hostile.evaluate(async target => { try { await fetch(target + "/oauth/start", { method: "POST", credentials: "include", headers: { "X-Update-Manager-Request": "1" } }); return "ALLOWED"; } catch { return "BLOCKED"; } }, origin);
+      expect(cross).toBe("BLOCKED"); await hostile.close();
+      stage = "OAUTH_CALLBACK"; const popupPromise = page.waitForEvent("popup"); await page.locator("#connect").click(); const popup = await popupPromise;
+      await expect.poll(() => oauthSession?.isAuthenticated() === true).toBe(true);
+      expect(exchange).toHaveBeenCalledOnce(); expect(await popup.locator("body").innerText()).not.toContain("synthetic-private-access");
+      stage = "LOGOUT"; await page.locator("#logout").click(); await expect.poll(() => oauthSession?.isAuthenticated() === false).toBe(true);
+      expect(await page.locator("#oauth-status").innerText()).toContain("închisă");
+      expect(await page.evaluate(async () => (await fetch('/status/development-test')).status)).toBe(401);
+      expect(await page.evaluate(() => document.body.innerText)).not.toContain("synthetic-private-access");
+      stage = "SESSION_EXPIRY"; const fresh = await browser.newPage(); expect((await fresh.goto(origin + "/"))?.status()).toBe(200);
+      const realNow = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(realNow + 900001);
+      try { expect(await fresh.evaluate(async () => (await fetch('/status/development-test')).status)).toBe(401); } finally { clock.mockRestore(); }
+    } catch { throw new Error(`CHROME_ACCEPTANCE_FAILED_${stage}`); }
+    finally {
+      try { if (browser) await browser.close(); }
+      finally {
+        try { server.closeAllConnections(); await new Promise<void>(done => server.close(() => done())); }
+        finally {
+          try { attacker.closeAllConnections(); if (attacker.listening) await new Promise<void>(done => attacker.close(() => done())); }
+          finally { rmSync(profile, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 }); }
+        }
+      }
+    }
+  }, 30_000);
+});

@@ -36,6 +36,7 @@
     "@types/web-push": "3.6.4",
     "node-addon-api": "8.5.0",
     "node-gyp": "11.5.0",
+    "playwright-core": "1.56.1",
     "typescript": "6.0.3",
     "vitest": "4.1.10"
   }

@@ -11,8 +11,11 @@ afterEach(async () => { vi.restoreAllMocks(); await Promise.all(servers.splice(0
 describe("operator-bound browser OAuth", () => {
   it("enforces session, CSRF, expiry, concurrent flow and logout without leaking tokens", async () => {
     const exchange = vi.fn(async () => ({ access_token: "synthetic-secret-value", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 }));
-    const oauth = createBrowserOAuth(valid => createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, undefined, valid));
-    const server = createLocalStatusServer(pass, "synthetic page", undefined, oauth); servers.push(server);
+    let railway: ReturnType<typeof createLocalOAuthSession> | undefined;
+    const oauth = createBrowserOAuth(valid => railway = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, undefined, valid));
+    const reader = vi.fn(async () => ({ instanceId: "development-test", status: "UNKNOWN" as const, authorizedToDeploy: false as const, source: "SIMULATED_UNVERIFIED" as const, observedAt: new Date().toISOString(), reasons: [], services: { api: { serviceId: "synthetic-api", active: null, latest: null }, web: { serviceId: "synthetic-web", active: null, latest: null } } }));
+    const server = createLocalStatusServer(pass, "synthetic page", reader, oauth); servers.push(server);
+    const output = vi.spyOn(console, "log"); const errors = vi.spyOn(console, "error");
     await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
     const address = server.address(); if (!address || typeof address === "string") throw Error("NO_ADDRESS");
     const host = `127.0.0.1:${address.port}`, origin = `http://${host}`;
@@ -32,11 +35,17 @@ describe("operator-bound browser OAuth", () => {
     const cb = `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`;
     const callback = await new Promise<string>((done, fail) => get({ hostname: "127.0.0.1", port: 43187, path: cb, agent: false, headers: { host: "127.0.0.1:43187" } }, res => { let text = ""; res.on("data", c => text += c); res.on("end", () => done(text)); }).on("error", fail));
     expect(callback).not.toContain("synthetic-secret-value"); expect(started.body).not.toContain("synthetic-secret-value");
-    await vi.waitFor(() => expect(exchange).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(railway?.isAuthenticated()).toBe(true)); expect(exchange).toHaveBeenCalledOnce();
+    const status = await send("/status/development-test", "GET", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie });
+    expect(status.status).toBe(200); expect(JSON.parse(status.body)).toMatchObject({ source: "SIMULATED_UNVERIFIED", authorizedToDeploy: false });
+    expect(status.body).not.toContain("synthetic-secret-value"); expect(status.body).not.toContain(cookie); expect(reader).toHaveBeenCalledOnce();
     expect((await send("/logout", "POST", { ...same, cookie })).status).toBe(200);
+    expect(railway?.isAuthenticated()).toBe(false);
     expect((await send("/oauth/start", "POST", { ...same, cookie })).status).toBe(401);
     const next = (await login()).cookie; const now = Date.now(); vi.spyOn(Date, "now").mockReturnValue(now + 900001);
     expect((await send("/oauth/start", "POST", { ...same, cookie: next })).status).toBe(401);
+    const logs = JSON.stringify([output.mock.calls, errors.mock.calls]);
+    for (const value of [pass, cookie, "synthetic-secret-value", "code=synthetic"]) expect(logs).not.toContain(value);
   });
   it("does not exchange a callback after its owner becomes invalid", async () => {
     let valid = true; const exchange = vi.fn(async () => ({}));
