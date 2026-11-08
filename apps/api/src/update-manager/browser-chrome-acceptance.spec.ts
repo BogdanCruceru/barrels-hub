@@ -7,6 +7,13 @@ import { createLocalStatusServer } from "./local-status-server";
 import { createBrowserOAuth } from "./browser-oauth";
 import { createLocalOAuthSession } from "./railway-oauth-local";
 
+// The real local server is exercised; only the GitHub collector is replaced.
+const githubFixture = vi.hoisted(() => ({ mode: "valid", calls: 0 }));
+vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async () => {
+  githubFixture.calls++; const now = Date.now(), start = githubFixture.mode === "stale" ? now - 60_000 : now;
+  return { status: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "VERIFIED_SOURCE" : "UNKNOWN", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/feature/task-deadline", sha: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "a".repeat(40) : null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), approvedForRelease: false, authorizedToDeploy: false };
+} }));
+
 describe("isolated Chrome dashboard acceptance", () => {
   it("uses the real browser with a simulated OAuth provider and no external network", async () => {
     const tempRoot = resolve(process.cwd());
@@ -49,9 +56,11 @@ describe("isolated Chrome dashboard acceptance", () => {
       stage = "RELEASE_SAFETY"; await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("VERDICT: BLOCKED");
       expect(await page.locator("#release-results").innerText()).toContain("Candidat: UNKNOWN");
       stage = "GITHUB_CANDIDATE_UI";
-      await page.route("**/github-candidate", async route => { const now=Date.now(); await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/feature/task-deadline", sha: "a".repeat(40), observedAt: new Date(now).toISOString(), expiresAt: new Date(now+30000).toISOString(), approvedForRelease: false, authorizedToDeploy: false }) }); });
+      githubFixture.mode = "valid"; githubFixture.calls = 0;
       await page.locator("#github-candidate").click(); await expect.poll(async () => await page.locator("#github-status").innerText()).toContain("VERIFIED_SOURCE"); expect(await page.locator("#candidate").inputValue()).toBe("a".repeat(40)); expect(await page.locator("#github-status").innerText()).toContain("APPROVED_FOR_RELEASE: false");
-      await page.locator("#candidate").fill("invalid"); expect(await page.locator("#github-status").innerText()).toContain("UNKNOWN"); await page.unroute("**/github-candidate");
+      expect(githubFixture.calls).toBe(1); await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("Candidat MANUAL_UNAPPROVED: " + "a".repeat(40)); expect(await page.locator("#release-results").innerText()).toContain("VERDICT: BLOCKED");
+      for (const mode of ["missing", "stale", "changed-ref"]) { githubFixture.mode = mode; const before = githubFixture.calls; const response = page.waitForResponse(r => r.url() === origin + "/github-candidate"); await page.locator("#github-candidate").click(); await response; await page.waitForLoadState("networkidle"); expect(githubFixture.calls).toBe(before + 1); expect(await page.locator("#github-status").innerText()).toContain("UNKNOWN"); }
+      await page.locator("#candidate").fill("invalid"); expect(await page.locator("#github-status").innerText()).toContain("UNKNOWN");
       await page.locator("#candidate").fill("invalid"); await page.locator("#release-check").click(); expect(await page.locator("#release-results").innerText()).toContain("SHA candidat invalid");
       await page.locator("#candidate").fill("");
       let mode = "stale";
@@ -76,6 +85,7 @@ describe("isolated Chrome dashboard acceptance", () => {
       stage = "LOGOUT_AUTH"; await page.locator("#logout").click(); await expect.poll(() => oauthSession?.isAuthenticated() === false).toBe(true);
       stage = "LOGOUT_UI"; await expect.poll(async () => await page.locator("#oauth-status").innerText()).toContain("închisă");
       stage = "LOGOUT_DENIAL"; expect(await page.evaluate(async () => (await fetch('/status/development-test')).status)).toBe(401);
+      expect(await page.evaluate(async () => (await fetch('/github-candidate')).status)).toBe(401);
       expect(await page.evaluate(() => document.body.innerText)).not.toContain("synthetic-private-access");
       stage = "SESSION_EXPIRY"; const fresh = await browser.newPage(); expect((await fresh.goto(origin + "/"))?.status()).toBe(200);
       const realNow = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(realNow + 900001);
