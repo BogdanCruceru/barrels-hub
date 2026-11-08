@@ -30,6 +30,8 @@ async function read(host: string, path: string, signal: AbortSignal): Promise<Ra
     }, res => {
       const status = res.statusCode ?? 0;
       if (status >= 300 && status < 400) { res.destroy(); reject(new Error("REDIRECT")); return; }
+      // A 403 is sufficient for a neutral access diagnostic; do not read its body.
+      if (status === 403) { res.destroy(); resolve({ status, contentType: "", body: "" }); return; }
       if (res.headers["content-encoding"] && res.headers["content-encoding"] !== "identity") { res.destroy(); reject(new Error("ENCODING")); return; }
       const chunks: Buffer[] = []; let size = 0;
       res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > MAX_BYTES) { res.destroy(); reject(new Error("TOO_LARGE")); } else chunks.push(chunk); });

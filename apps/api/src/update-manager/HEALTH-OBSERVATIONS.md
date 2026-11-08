@@ -10,4 +10,6 @@ The separate `collectHttpsHealth` prepares an HTTPS GET for the six Product Owne
 
 The collector labels the route as `HTTPS_COLLECTION`, but the returned assessment remains `UNVERIFIED` and `UNKNOWN` or `BLOCKED`: a TLS connection to an approved hostname does not by itself establish current Railway project/service binding, application health, deployment version or compatibility. The existing offline evaluator is reused with sanitized fields; its `SIMULATED` input marker does not confer trust. Tests replace DNS and HTTPS with mocks; no live request was made during implementation.
 
+HTTP 403 is reported as `BLOCKED / ACCESS_RESTRICTED_POSSIBLE`, without reading its body or attributing the denial to Railway Edge or any particular rule. HTTP 401 and other non-200 responses remain `BLOCKED / HTTP_NOT_OK`; network failures remain `UNKNOWN`. A 200 response never establishes full health.
+
 Live use requires separate exact-target authorization and current hostname-to-service verification. API readiness may query the database and therefore needs approval covering that read. An arbitrary JSON claim or mock must never serve as authenticated evidence. API readiness, Web availability, active deployment, application health and release compatibility remain separate checks.

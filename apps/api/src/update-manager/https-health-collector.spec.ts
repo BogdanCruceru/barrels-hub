@@ -36,6 +36,18 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
     for (const id of ["development-test", "client-production", "commercial"]) await collectHttpsHealth(id, "api");
     expect(mocks.request.mock.calls.slice(3).map(c => c[0].hostname)).toEqual(["barrelsapi-production.up.railway.app", "balanced-solace-production-8717.up.railway.app", "report-track-api-production.up.railway.app"]);
   });
+  it("reports 403 as a possible access restriction without attributing it to Edge", async () => {
+    answer(403, "synthetic-sensitive-body");
+    for (const role of ["api", "web"] as const) {
+      const result = await collectHttpsHealth("development-test", role);
+      expect(result).toMatchObject({ status: "BLOCKED", reason: "ACCESS_RESTRICTED_POSSIBLE", authorizedToDeploy: false });
+      expect(JSON.stringify(result)).not.toMatch(/synthetic-sensitive-body|railway.edge/i);
+    }
+    answer(401, "");
+    expect(await collectHttpsHealth("development-test", "api")).toMatchObject({ status: "BLOCKED", reason: "HTTP_NOT_OK", authorizedToDeploy: false });
+    answer(200, JSON.stringify({ status: "ready", protocols: { reassignment: "a", reconciliation: "b" } }));
+    expect(await collectHttpsHealth("development-test", "api")).toMatchObject({ status: "UNKNOWN", reason: "API_READINESS_UNAUTHENTICATED", authorizedToDeploy: false });
+  });
   it("rejects private, special and mixed DNS answers and IPv6", async () => {
     for (const ip of ["127.0.0.1", "10.0.0.1", "169.254.169.254", "100.64.0.1", "192.0.2.1", "198.51.100.1", "203.0.113.1", "::1", "::ffff:8.8.8.8"]) expect(isPublicHealthAddress(ip)).toBe(false);
     mocks.lookup.mockResolvedValue([{ address: "8.8.8.8", family: 4 }, { address: "10.0.0.1", family: 4 }]);

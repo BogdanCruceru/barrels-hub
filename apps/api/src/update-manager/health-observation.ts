@@ -21,6 +21,7 @@ export function assessHealthObservation(targetId: unknown, role: unknown, observ
   if (maxAgeMs === null || age < 0 || age > maxAgeMs) return result("UNKNOWN", "OBSERVATION_NOT_CURRENT");
   if (observation.httpStatus === null) return result("UNKNOWN", "HTTP_UNAVAILABLE");
   if (!Number.isInteger(observation.httpStatus) || (observation.httpStatus as number) < 100 || (observation.httpStatus as number) > 599) return result("BLOCKED", "INVALID_HTTP_STATUS");
+  if (observation.httpStatus === 403) return result("BLOCKED", "ACCESS_RESTRICTED_POSSIBLE");
   if (observation.httpStatus !== 200) return result("BLOCKED", "HTTP_NOT_OK");
   if (role === "api") {
     const value = observation.response;
