@@ -22,6 +22,14 @@ async function setup(reader = vi.fn(async () => data)) {
 }
 afterEach(async () => { await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve())))); });
 describe("loopback local status server", () => {
+  it("exposes only authenticated simulated workflow and never grants approval", async () => {
+    const s = await setup(), url = "/devtest-workflow?candidate=" + "a".repeat(40) + "&scenario=success&intent=1";
+    expect((await s.get(url, same)).status).toBe(401); const cookie = await s.login();
+    const response = await s.get(url, { ...same, cookie }), data = JSON.parse(response.body);
+    expect(data).toMatchObject({ verdict: "BLOCKED", mode: "SIMULATED_UNVERIFIED", authorizedToDeploy: false, approval: { intent: "DECLARED_SIMULATED_INTENT", authorizedToDeploy: false } });
+    expect((await s.get(url, { ...same, cookie, origin: "https://evil.test" })).status).toBe(403);
+    expect((await s.get(url.replace("intent=1", "intent=true"), { ...same, cookie })).status).toBe(404);
+  });
   it("serves only unverified DevTest recovery gates to an authenticated session", async () => {
     const s = await setup(), url = "/devtest-recovery?candidate=" + "a".repeat(40);
     expect((await s.get(url, same)).status).toBe(401);

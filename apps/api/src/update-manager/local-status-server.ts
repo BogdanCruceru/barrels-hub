@@ -8,6 +8,7 @@ import { readVerifiedGitHubCandidate } from "./github-candidate";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
+import { createDevtestWorkflow } from "./devtest-workflow";
 
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
@@ -58,6 +59,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    const workflow = /^\/devtest-workflow\?candidate=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)&intent=([01])$/.exec(req.url ?? "");
+    if (workflow && req.method === "GET") return send(res, 200, JSON.stringify(createDevtestWorkflow(workflow[1]!, workflow[2]!, workflow[3] === "1")), "application/json; charset=utf-8");
     const recovery = /^\/devtest-recovery\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     if (recovery && req.method === "GET") return send(res, 200, JSON.stringify(createDevtestRecoveryPlan(recovery[1])), "application/json; charset=utf-8");
     const simulation = /^\/devtest-simulation\?sha=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)$/.exec(req.url ?? "");
