@@ -37,7 +37,12 @@ export function createRailwayOAuthTransport(fetcher: Fetcher = fetch) {
     if (request.endpoint !== TOKEN_URL || typeof request.body !== "string" || request.body.length > 4096) throw new Error("INVALID_REQUEST");
     const body = new URLSearchParams(request.body), keys = [...body.keys()].sort().join(",");
     if (keys !== "client_id,code,code_verifier,grant_type,redirect_uri" || body.get("grant_type") !== "authorization_code" || body.get("redirect_uri") !== "http://127.0.0.1:43187/oauth/callback" || !/^rlwy_oaci_[A-Za-z0-9]+$/.test(body.get("client_id") ?? "") || !/^[A-Za-z0-9_-]{1,256}$/.test(body.get("code") ?? "") || !/^[A-Za-z0-9_-]{43,128}$/.test(body.get("code_verifier") ?? "")) throw new Error("INVALID_REQUEST");
-    try { return await json(fetcher, TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() }); }
+    try {
+      const raw = await json(fetcher, TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() });
+      if (!object(raw)) return null;
+      // Retain only fields needed for short-lived access; never return refresh or ID tokens.
+      return { access_token: raw.access_token, token_type: raw.token_type, scope: raw.scope, expires_in: raw.expires_in };
+    }
     catch { throw new Error("TOKEN_EXCHANGE_FAILED"); }
   };
 }

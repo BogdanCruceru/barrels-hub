@@ -51,7 +51,6 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
         if (r.token_type !== "Bearer") { diagnostic = "TOKEN_TYPE_INVALID"; finish(false); return; }
         if (typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== "openid project:viewer") { diagnostic = "TOKEN_SCOPE_INVALID"; finish(false); return; }
         if (!Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
-        if (r.refresh_token !== undefined) { diagnostic = "REFRESH_TOKEN_UNEXPECTED"; finish(false); return; }
         const expiresAt = clock() + (r.expires_in as number) * 1000;
         session = { token: r.access_token, expiresAt };
         expireTimer = setTimeout(clear, (r.expires_in as number) * 1000);

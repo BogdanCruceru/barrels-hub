@@ -17,7 +17,7 @@ afterEach(async () => {
 describe("local OAuth callback with synthetic transport", () => {
   it("binds loopback and exchanges once without exposing token", async () => {
     let now = 1_800_000_000_000;
-    const exchange = vi.fn(async (_request: Readonly<{ endpoint: string; body: string }>) => ({ access_token: "synthetic-private", token_type: "Bearer", scope: "openid project:viewer", expires_in: 2 }));
+    const exchange = vi.fn(async (_request: Readonly<{ endpoint: string; body: string }>) => ({ access_token: "synthetic-private", token_type: "Bearer", scope: "openid project:viewer", expires_in: 2, refresh_token: "synthetic-private-refresh" }));
     const session = createLocalOAuthSession(clientId, exchange, () => now);
     try {
       const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
@@ -26,9 +26,9 @@ describe("local OAuth callback with synthetic transport", () => {
       expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
       expect(await flow.completed).toBe(true); expect(session.isAuthenticated()).toBe(true);
       const body = new URLSearchParams(exchange.mock.calls[0]![0].body);
-      expect(body.get("client_secret")).toBeNull(); expect(body.get("code_verifier")).toBeTruthy();
+      expect(body.get("client_secret")).toBeNull(); expect(body.get("code_verifier")).toBeTruthy(); expect(exchange).toHaveBeenCalledOnce();
       expect(JSON.stringify(session)).not.toContain("synthetic-private");
-      now += 2000; expect(session.isAuthenticated()).toBe(false);
+      now += 2000; expect(session.isAuthenticated()).toBe(false); expect(exchange).toHaveBeenCalledOnce();
       expect(await session.read("development-test")).toMatchObject({ status: "UNKNOWN", authorizedToDeploy: false, services: { api: null, web: null } });
     } finally { await session.close(); }
   });
@@ -61,12 +61,13 @@ describe("local OAuth callback with synthetic transport", () => {
     try { await first.begin(); await expect(second.begin()).rejects.toThrow("CALLBACK_UNAVAILABLE"); }
     finally { await first.close(); await second.close(); }
   });
-  it("does not accept refresh tokens in a response", async () => {
-    const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60, refresh_token: "synthetic" }));
+  it.each([undefined, null, "synthetic-private-refresh"])("accepts a valid access response without retaining a refresh credential", async refresh => {
+    const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60, refresh_token: refresh }));
     try {
       const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
       expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
-      expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false);
+      expect(await flow.completed).toBe(true); expect(session.isAuthenticated()).toBe(true); expect(session.diagnostic()).toBeNull();
+      expect(JSON.stringify(session)).not.toContain("synthetic-private-refresh");
     } finally { await session.close(); }
   });
   it.each(["openid", "openid project:viewer project:member"])("rejects a different token scope: %s", async scope => {
@@ -83,9 +84,9 @@ describe("local OAuth callback with synthetic transport", () => {
     ["TOKEN_MISSING", { access_token: "a".repeat(8193) }],
     ["TOKEN_TYPE_INVALID", { token_type: "bearer" }],
     ["TOKEN_SCOPE_INVALID", { scope: undefined }],
+    ["TOKEN_SCOPE_INVALID", { scope: "openid offline_access project:viewer", refresh_token: "synthetic-private-refresh" }],
     ["TOKEN_EXPIRATION_INVALID", { expires_in: 0 }],
     ["TOKEN_EXPIRATION_INVALID", { expires_in: 3601 }],
-    ["REFRESH_TOKEN_UNEXPECTED", { refresh_token: "synthetic-private-refresh" }],
   ] as const)("reports %s without displaying response values", async (expected, override) => {
     const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic-private", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60, ...override }));
     try {

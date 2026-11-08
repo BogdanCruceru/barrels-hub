@@ -27,6 +27,12 @@ describe("Railway OAuth transport", () => {
     await expect(transport({ endpoint: "https://example.invalid", body: postBody })).rejects.toThrow("INVALID_REQUEST");
     await expect(transport({ endpoint: "https://backboard.railway.com/oauth/token", body: postBody })).rejects.toThrow("TOKEN_EXCHANGE_FAILED");
   });
+  it.each([undefined, null, "synthetic-private-refresh"])("returns only access fields regardless of refresh field", async refresh => {
+    const fetcher = vi.fn(async () => response({ access_token: "synthetic-access", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60, refresh_token: refresh, id_token: "synthetic-private-id" }));
+    const value = await createRailwayOAuthTransport(fetcher)({ endpoint: "https://backboard.railway.com/oauth/token", body: postBody });
+    expect(value).toEqual({ access_token: "synthetic-access", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 });
+    expect(JSON.stringify(value)).not.toContain("synthetic-private"); expect(fetcher).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("active deployment read", () => {
