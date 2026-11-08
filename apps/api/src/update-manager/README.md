@@ -1,5 +1,9 @@
 # Update Manager: offline preflight
 
+## Disabled DevTest execution boundary
+
+`devtest-execution-boundary.ts` defines an untrusted authorization **claim** tied to a request ID, repository, exact candidate SHA, Development/Test project/environment/API/Web IDs, action and expiry. No input can authenticate that claim or authorize deployment: schema, backup, restore, Web configuration, Railway observation and approval remain unverified; the real executor does not exist. Its bounded per-instance replay set models duplicate detection only and is not durable or safe for real deployment. The boundary reuses the existing in-memory simulated executor to model partial and uncertain outcomes; it never retries, deploys or performs rollback/database recovery. Real authorization, durable replay protection, fresh evidence and a separately reviewed write boundary require future work and explicit approval. `authorizedToDeploy` remains false.
+
 The CLI accepts one UTF-8 JSON envelope through stdin: `{ "registry": {...}, "manifest": {...}, "evidence": null }`. The evidence property is mandatory and can contain a declared snapshot instead of null. The registry, manifest and evidence shapes are validated by the offline validator; example registry and manifest structures are available in `fixtures/`. No path arguments are accepted. A producer must supply the envelope and close stdin (EOF).
 
 The CLI does not open user-provided paths, initiate network connections, query providers, access databases or the API, deploy, migrate, back up, restore or roll back. It cannot guarantee that stdin itself originated offline: another process may obtain or transmit its contents elsewhere. Never place credentials or private customer data in input or reports. Input is restricted to 1 MiB of UTF-8 bytes; an additional byte is refused, and error messages omit raw input and exception text.
