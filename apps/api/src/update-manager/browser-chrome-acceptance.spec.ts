@@ -80,6 +80,28 @@ describe("isolated Chrome dashboard acceptance", () => {
       await page.locator("#candidate").fill("invalid"); expect(await page.locator("#github-status").innerText()).toContain("UNKNOWN");
       await page.locator("#candidate").fill("invalid"); await page.locator("#release-check").click(); expect(await page.locator("#release-results").innerText()).toContain("SHA candidat invalid");
       await page.locator("#candidate").fill("");
+      stage = "DEVTEST_DRY_RUN";
+      await page.locator("#devtest-dry-run").click(); expect(await page.locator("#devtest-dry-results").innerText()).toContain("Candidat: UNKNOWN");
+      expect(await page.locator("#devtest-dry-results").innerText()).toContain("NO DEPLOYMENT EXECUTED");
+      await page.locator("#candidate").fill("a".repeat(40));
+      let dryMode = "valid";
+      await page.route("**/live-status/development-test", async route => {
+        if (dryMode === "timeout") { await route.abort(); return; }
+        const now=Date.now(), start=dryMode === "stale" ? now-60000 : now-1000;
+        const dep=(serviceId:string,id:string) => ({serviceId,id,state:"SUCCESS",sha:"b".repeat(40)});
+        const report={ instanceId:"development-test", projectId:dryMode === "wrong-target" ? "wrong" : "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941", environmentId:"d1e67287-4880-47c7-aae5-f98f48141298", source:"RAILWAY_OAUTH", provenance:"VERIFIED", authorizedToDeploy:false, observedAt:new Date(start).toISOString(),expiresAt:new Date(start+30000).toISOString(),services:{api:dep("c1bb2912-88df-49d1-9d47-d8de2338050c","11111111-1111-1111-1111-111111111111"),web:dryMode === "partial" ? null : dep("424378c4-f2a9-48b1-a95c-620871339aa8","22222222-2222-2222-2222-222222222222")} };
+        await route.fulfill({status:200,contentType:"application/json",body:JSON.stringify(report)});
+      });
+      for (dryMode of ["valid", "partial", "stale", "wrong-target", "timeout"]) {
+        const settled=page.waitForResponse(r=>r.url().endsWith('/live-status/commercial')); await page.locator('#live-refresh').click(); await settled; await expect.poll(async()=>await page.locator('#live-results').innerText()).toContain('Commercial');
+        await page.locator('#devtest-dry-run').click(); const text=await page.locator('#devtest-dry-results').innerText();
+        expect(text).toContain('SIMULARE LOCALĂ'); expect(text).toContain('authorizedToDeploy=false'); expect(text).toContain('codex/approval-no-self-20261030');
+        if (dryMode === 'valid') expect(text).toContain('activ: '+ 'b'.repeat(40));
+        else if (dryMode === 'partial') expect(text).toContain('424378c4-f2a9-48b1-a95c-620871339aa8 — activ: UNKNOWN');
+        else expect(text).not.toContain('activ: '+ 'b'.repeat(40));
+      }
+      for (const [scenario,expected] of [['partial','SIMULATED FAILURE'],['timeout','SIMULATED TIMEOUT'],['unknown','SIMULATED UNKNOWN']]) { await page.locator('#devtest-scenario').selectOption(scenario!); await page.locator('#devtest-dry-run').click(); const result=await page.locator('#devtest-dry-results').innerText(); expect(result).toContain(expected); expect(result).toContain('NO DEPLOYMENT EXECUTED'); expect(result).toContain('BLOCKED'); }
+      await page.unroute('**/live-status/development-test'); await page.locator('#candidate').fill('');
       let mode = "stale";
       await page.route("**/release-safety", async route => {
         if (mode === "failure") { await route.fulfill({ status: 503, body: "unavailable" }); return; }
