@@ -3,6 +3,7 @@
 <style>body{font:16px system-ui,sans-serif;margin:auto;padding:1.2rem;max-width:68rem;background:#f4f6f8;color:#152735}header,section{background:white;padding:1rem;border-radius:.6rem;margin-bottom:1rem}h1,h2{margin:.3rem 0}.warning{color:#842b12;font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}.sha{overflow-wrap:anywhere;font-family:monospace}button{padding:.6rem 1rem}dt{font-weight:700}dd{margin:0 0 .6rem}</style></head>
 <body><header><h1>Update Manager — dashboard local</h1><p class="warning">SIMULARE: date sintetice în secțiunea de simulare. NO DEPLOYMENT EXECUTED.</p><p>Nu există executor de deployment. Autorizare deployment: false.</p><button id="refresh" type="button">Încarcă simularea</button> <button id="connect" type="button">Conectează Railway</button> <button id="check-oauth" type="button">Verifică sesiunea OAuth</button> <button id="logout" type="button">Închide sesiunea</button><p id="oauth-status">Observațiile Railway necesită autentificare și verificare.</p></header>
 <section><h2>Observații Railway autentificate</h2><button id="live-refresh" type="button">Citește status Railway</button><div id="live-results" aria-live="polite">UNKNOWN — nu există observații verificate.</div></section>
+<section><h2>Plan de release și verificări de siguranță</h2><p>Development/Test → Client Production. Candidatul introdus manual nu este aprobat.</p><label for="candidate">SHA candidat (40 caractere, opțional)</label> <input id="candidate" maxlength="40" pattern="[a-f0-9]{40}" autocomplete="off"> <button id="release-check" type="button">Analizează read-only</button><div id="release-results" aria-live="polite">BLOCKED — lipsește analiza și aprobarea.</div></section>
 <main><section><h2>Instanțe și servicii</h2><div id="instances" class="grid" aria-live="polite"></div></section><section><h2>Comparație Development/Test → Client Production</h2><p id="comparison">API: UNKNOWN; Web: UNKNOWN — lipsesc observații autentificate.</p><p>SHA-urile diferite nu stabilesc ordinea sau compatibilitatea.</p></section></main>
 <script>
 (() => {
@@ -11,9 +12,24 @@
   const text = (parent, tag, value) => { const e=document.createElement(tag); e.textContent=value; parent.appendChild(e); return e; };
   let generation=0, timer;
   let liveGeneration=0, liveTimer; const liveArea=document.getElementById('live-results');
+  let releaseGeneration=0, releaseTimer; const releaseArea=document.getElementById('release-results');
+  const clearRelease=()=>{releaseGeneration++;clearTimeout(releaseTimer);releaseArea.textContent='BLOCKED — analiza lipsește sau a expirat.'};
   const clearLive=()=>{liveGeneration++; clearTimeout(liveTimer); liveArea.textContent='UNKNOWN — nu există observații verificate.'};
   const channel=typeof BroadcastChannel==='function' ? new BroadcastChannel('update-manager-local-logout') : null;
-  if(channel) channel.onmessage=()=>clearLive();
+  if(channel) channel.onmessage=()=>{clearLive();clearRelease()};
+  async function releaseCheck(){
+    clearRelease(); const sha=document.getElementById('candidate').value.trim(); if(sha && !/^[a-f0-9]{40}$/.test(sha)){releaseArea.textContent='BLOCKED — SHA candidat invalid.';return;}
+    const generation=releaseGeneration;
+    try{const r=await fetch('/release-safety'+(sha?'?candidate='+sha:''),{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error();const d=await r.json();if(generation!==releaseGeneration)return;if(d.verdict!=='BLOCKED'||d.authorizedToDeploy!==false||d.plan?.authorizedToDeploy!==false||d.safety?.authorizedToDeploy!==false)throw new Error();
+      releaseArea.replaceChildren();text(releaseArea,'p','VERDICT: BLOCKED — fără autorizare de deployment.');text(releaseArea,'p',d.candidate?'Candidat MANUAL_UNAPPROVED: '+d.candidate.sha:'Candidat: UNKNOWN — niciun SHA furnizat.');
+      let expiry=Infinity; for(const [i,o] of (d.observations??[]).entries()){const start=Date.parse(o.observedAt),end=Date.parse(o.expiresAt);const valid=o.instanceId===['development-test','client-production'][i]&&o.provenance==='VERIFIED'&&o.source==='RAILWAY_OAUTH'&&Number.isFinite(start)&&start<=Date.now()&&Number.isFinite(end)&&end>Date.now()&&end-start<=30000&&/^[a-f0-9]{40}$/.test(o.api)&&/^[a-f0-9]{40}$/.test(o.web);if(valid){expiry=Math.min(expiry,end);text(releaseArea,'p',o.instanceId+' — VERIFIED '+o.observedAt+' proiect '+o.projectId+' mediu '+o.environmentId+' API '+o.apiServiceId+' deployment '+o.apiDeploymentId+' SHA '+o.api+' Web '+o.webServiceId+' deployment '+o.webDeploymentId+' SHA '+o.web);}else text(releaseArea,'p',(o.instanceId??'instanță')+' — UNKNOWN');}
+      text(releaseArea,'h3','Verificări de siguranță'); for(const c of d.safety.checks??[])text(releaseArea,'p',c.id+': '+c.status+' — '+c.detail);
+      text(releaseArea,'h3','Comparație Git istorică — NOT LIVE VERIFIED'); for(const role of ['api','web']){const g=d.safety.historicalGit?.[role];text(releaseArea,'p',role.toUpperCase()+': '+(g?g.ancestry+' / '+(g.reason||'analiză istorică'):'UNKNOWN'));for(const f of g?.riskAnalysis?.findings??[])text(releaseArea,'p',f.path+' — '+f.signals.join(', '));}
+      text(releaseArea,'h3','Plan de release');for(const step of d.plan.steps??[])text(releaseArea,'p',step.id+': '+step.status+' — '+step.stop);
+      for(const role of ['api','web','migrations']){const c=d.plan.components?.[role];text(releaseArea,'p',role.toUpperCase()+': '+(c?.historicalPaths?.join(', ')||'UNKNOWN'));}
+      if(Number.isFinite(expiry))releaseTimer=setTimeout(clearRelease,Math.max(0,expiry-Date.now())+1);
+    }catch{if(generation===releaseGeneration)clearRelease();}
+  }
   async function refreshLive(){
     clearLive(); const current=liveGeneration, reports=await Promise.all(targets.map(async ([id])=>{try{const r=await fetch('/live-status/'+id,{credentials:'same-origin',cache:'no-store'});return r.ok?await r.json():null}catch{return null}}));
     if(current!==liveGeneration)return; liveArea.replaceChildren(); let expiry=Infinity;
@@ -50,6 +66,7 @@
   }
   document.getElementById('refresh').addEventListener('click',refresh);
   document.getElementById('live-refresh').addEventListener('click',refreshLive);
+  document.getElementById('release-check').addEventListener('click',releaseCheck);
   document.getElementById('check-oauth').addEventListener('click',async()=>{try{const r=await fetch('/oauth/status',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error();const data=await r.json();if(data.authorizedToDeploy!==false || !['DISCONNECTED','PENDING','CONNECTED','FAILED'].includes(data.state))throw new Error();document.getElementById('oauth-status').textContent='Sesiune OAuth: '+data.state;if(data.state!=='CONNECTED')clearLive();}catch{clearLive();document.getElementById('oauth-status').textContent='Sesiune OAuth: UNKNOWN';}});
   const post=path=>fetch(path,{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'});
   document.getElementById('connect').addEventListener('click',async()=>{
@@ -57,7 +74,7 @@
     try { const response=await post('/oauth/start'); if(!response.ok) throw new Error(); const data=await response.json(); const url=new URL(data.authorizationUrl); if(data.authorizedToDeploy!==false || url.origin!=='https://backboard.railway.com' || url.pathname!=='/oauth/auth') throw new Error(); if(popup) popup.location.replace(url.href); else throw new Error(); document.getElementById('oauth-status').textContent='Finalizează autentificarea în browser, apoi solicită statusul Railway.'; }
     catch { if(popup) popup.close(); document.getElementById('oauth-status').textContent='UNKNOWN — autentificarea nu a putut fi inițiată.'; }
   });
-  document.getElementById('logout').addEventListener('click',async()=>{ clearLive(); if(channel)channel.postMessage('logout'); try { const response=await post('/logout'); if(!response.ok) throw new Error(); document.getElementById('oauth-status').textContent='Sesiunea a fost închisă.'; display(new Map()); } catch { document.getElementById('oauth-status').textContent='UNKNOWN — închiderea sesiunii nu a fost confirmată.'; } });
+  document.getElementById('logout').addEventListener('click',async()=>{ clearLive(); clearRelease(); if(channel)channel.postMessage('logout'); try { const response=await post('/logout'); if(!response.ok) throw new Error(); document.getElementById('oauth-status').textContent='Sesiunea a fost închisă.'; display(new Map()); } catch { document.getElementById('oauth-status').textContent='UNKNOWN — închiderea sesiunii nu a fost confirmată.'; } });
   display(new Map());
 })();
 </script></body></html>

@@ -46,6 +46,20 @@ describe("isolated Chrome dashboard acceptance", () => {
       const response = await page.goto(origin + "/"); expect(response?.status()).toBe(200);
       expect(await page.locator("body").innerText()).toContain("SIMULARE: date sintetice");
       await page.locator("#refresh").click(); await expect.poll(async () => await page.locator("#instances").innerText()).toContain("SIMULARE NEAUTENTIFICATĂ");
+      stage = "RELEASE_SAFETY"; await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("VERDICT: BLOCKED");
+      expect(await page.locator("#release-results").innerText()).toContain("Candidat: UNKNOWN");
+      await page.locator("#candidate").fill("invalid"); await page.locator("#release-check").click(); expect(await page.locator("#release-results").innerText()).toContain("SHA candidat invalid");
+      await page.locator("#candidate").fill("");
+      let mode = "stale";
+      await page.route("**/release-safety", async route => {
+        if (mode === "failure") { await route.fulfill({ status: 503, body: "unavailable" }); return; }
+        const now = Date.now(), start = mode === "stale" ? now - 60_000 : now - 1000;
+        const observation = { instanceId: mode === "contradictory" ? "commercial" : "development-test", provenance: "VERIFIED", source: "RAILWAY_OAUTH", observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), api: "a".repeat(40), web: "b".repeat(40) };
+        await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ verdict: "BLOCKED", authorizedToDeploy: false, candidate: null, observations: [observation], safety: { authorizedToDeploy: false, checks: [], historicalGit: {} }, plan: { authorizedToDeploy: false, steps: [], components: {} } }) });
+      });
+      for (mode of ["stale", "contradictory"]) { await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain((mode === "stale" ? "development-test" : "commercial") + " — UNKNOWN"); expect(await page.locator("#release-results").innerText()).not.toContain(" — VERIFIED"); }
+      mode = "failure"; const failedRelease = page.waitForResponse(r => r.url() === origin + "/release-safety" && r.status() === 503); await page.locator("#release-check").click(); await failedRelease; await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("BLOCKED — analiza lipsește sau a expirat");
+      await page.unroute("**/release-safety");
       stage = "CROSS_ORIGIN"; const hostile = await browser.newPage(); await hostile.goto(attackerOrigin);
       const cross = await hostile.evaluate(async target => { try { await fetch(target + "/oauth/start", { method: "POST", credentials: "include", headers: { "X-Update-Manager-Request": "1" } }); return "ALLOWED"; } catch { return "BLOCKED"; } }, origin);
       expect(cross).toBe("BLOCKED"); await hostile.close();
@@ -55,9 +69,9 @@ describe("isolated Chrome dashboard acceptance", () => {
       expect(exchange).toHaveBeenCalledOnce(); expect(await popup.locator("body").innerText()).not.toContain("synthetic-private-access");
       stage = "MOCKED_LIVE_STATUS"; await page.locator("#live-refresh").click(); await expect.poll(() => mockedReader.mock.calls.length).toBe(3);
       expect(await page.locator("#live-results").innerText()).toContain("UNKNOWN"); expect(await page.locator("#live-results").innerText()).not.toContain("VERIFIED —");
-      stage = "LOGOUT"; await page.locator("#logout").click(); await expect.poll(() => oauthSession?.isAuthenticated() === false).toBe(true);
-      expect(await page.locator("#oauth-status").innerText()).toContain("închisă");
-      expect(await page.evaluate(async () => (await fetch('/status/development-test')).status)).toBe(401);
+      stage = "LOGOUT_AUTH"; await page.locator("#logout").click(); await expect.poll(() => oauthSession?.isAuthenticated() === false).toBe(true);
+      stage = "LOGOUT_UI"; await expect.poll(async () => await page.locator("#oauth-status").innerText()).toContain("închisă");
+      stage = "LOGOUT_DENIAL"; expect(await page.evaluate(async () => (await fetch('/status/development-test')).status)).toBe(401);
       expect(await page.evaluate(() => document.body.innerText)).not.toContain("synthetic-private-access");
       stage = "SESSION_EXPIRY"; const fresh = await browser.newPage(); expect((await fresh.goto(origin + "/"))?.status()).toBe(200);
       const realNow = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(realNow + 900001);
