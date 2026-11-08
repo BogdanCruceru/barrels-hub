@@ -25,6 +25,20 @@ describe("desktop OAuth process boundary", () => {
     expect(send).toHaveBeenCalledTimes(2); expect(send.mock.calls[1]?.[0]).toMatchObject({ type: "RESULT", instanceId: "commercial", provenance: "UNVERIFIED", authorizedToDeploy: false });
     expect(session.close).toHaveBeenCalledOnce();
   });
+  it("does not sign a fully populated injected report as verified", async () => {
+    const base = await fake(true).read("commercial");
+    const row = { id: "22222222-2222-2222-2222-222222222222", sha: "b".repeat(40), state: "SUCCESS" as const };
+    const session: Session = { ...fake(true), read: vi.fn(async () => ({ ...base, provenance: "UNVERIFIED" as const, diagnostics: [], observedAt: new Date().toISOString(), services: { api: row, web: { ...row, id: "33333333-3333-3333-3333-333333333333" } } })) };
+    const send = vi.fn(), seal = vi.fn(() => "fake-signature");
+    await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send, seal });
+    expect(seal).not.toHaveBeenCalled(); expect(send.mock.calls[1]?.[0]).toMatchObject({ type: "RESULT", provenance: "UNVERIFIED", status: "UNKNOWN", authorizedToDeploy: false });
+  });
+  it("rejects a session that simply claims verified provenance", async () => {
+    const session = { ...fake(true), read: vi.fn(async () => ({ provenance: "VERIFIED", authorizedToDeploy: false, services: { api: null, web: null } })) } as unknown as Session;
+    const send = vi.fn(), seal = vi.fn(() => "synthetic-signature");
+    await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send, seal });
+    expect(seal).not.toHaveBeenCalled(); expect(send.mock.calls[1]?.[0]).toMatchObject({ type: "RESULT", provenance: "UNVERIFIED", authorizedToDeploy: false });
+  });
   it("fails closed when authorization fails and closes the session", async () => {
     const session = fake(false), send = vi.fn(); await runDesktopOAuth({ instanceId: "commercial" }, { createSession: () => session, send });
     expect(session.read).not.toHaveBeenCalled(); expect(session.close).toHaveBeenCalledOnce(); expect(send.mock.calls[1]?.[0]).toMatchObject({ status: "UNKNOWN", authorizedToDeploy: false });

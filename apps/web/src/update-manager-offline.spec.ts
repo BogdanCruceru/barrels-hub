@@ -100,6 +100,34 @@ describe("isolated offline update prototype", () => {
     await vi.waitFor(() => expect(dom.window.document.getElementById("oauth-live-result")?.textContent).toContain("OBSERVAȚIE NEVERIFICATĂ"));
     expect(send).toHaveBeenCalledWith({ type: "CONNECT_OAUTH", instanceId: "commercial", requestId: 1 }); expect(dom.window.document.getElementById("oauth-live-result")?.textContent).toContain("GRAPHQL_FAILED"); expect(dom.window.document.getElementById("oauth-live-result")?.textContent).not.toContain("synthetic-secret"); expect(fetchMock).not.toHaveBeenCalled(); dom.window.close();
   });
+  it("keeps a complete unverified response unverified", async () => {
+    const listeners: Array<(event: { data: unknown }) => void> = [];
+    const send = (message: { requestId: number }) => { for (const receive of listeners) receive({ data: { type: "STATUS_RESULT", requestId: message.requestId, data: { status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt: new Date().toISOString(), services: { api: { id: "11111111-1111-1111-1111-111111111111", sha: "a".repeat(40) }, web: { id: "22222222-2222-2222-2222-222222222222", sha: "a".repeat(40) } } } } }); };
+    const dom = new JSDOM(html, { url: "https://update-manager.local/", runScripts: "dangerously", beforeParse(window) { Object.defineProperty(window, "chrome", { value: { webview: { addEventListener: (_: string, cb: (event: { data: unknown }) => void) => listeners.push(cb), postMessage: send } } }); } });
+    const selection = dom.window.document.getElementById("live-instance") as HTMLSelectElement; selection.value = "commercial"; selection.dispatchEvent(new dom.window.Event("change"));
+    (dom.window.document.getElementById("oauth-connect") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(dom.window.document.getElementById("oauth-live-result")?.textContent).toContain("OBSERVAȚIE NEVERIFICATĂ"));
+    expect(dom.window.document.getElementById("oauth-live-result")?.textContent).not.toContain("VERIFIED"); dom.window.close();
+  });
+  it("rejects a stale result even if the native message claims VERIFIED", async () => {
+    const listeners: Array<(event: { data: unknown }) => void> = [];
+    const send = (message: { requestId: number }) => { for (const receive of listeners) receive({ data: { type: "STATUS_RESULT", requestId: message.requestId, data: { status: "UNKNOWN", provenance: "VERIFIED", authorizedToDeploy: false, observedAt: "2020-01-01T00:00:00.000Z", services: { api: { id: "11111111-1111-1111-1111-111111111111", sha: "a".repeat(40) }, web: { id: "22222222-2222-2222-2222-222222222222", sha: "a".repeat(40) } } } } }); };
+    const dom = new JSDOM(html, { url: "https://update-manager.local/", runScripts: "dangerously", beforeParse(window) { Object.defineProperty(window, "chrome", { value: { webview: { addEventListener: (_: string, cb: (event: { data: unknown }) => void) => listeners.push(cb), postMessage: send } } }); } });
+    const selection = dom.window.document.getElementById("live-instance") as HTMLSelectElement; selection.value = "commercial"; selection.dispatchEvent(new dom.window.Event("change"));
+    (dom.window.document.getElementById("oauth-connect") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(dom.window.document.getElementById("oauth-live-result")?.textContent).toContain("UNKNOWN"));
+    expect(dom.window.document.getElementById("oauth-live-result")?.textContent).not.toContain("VERIFIED"); dom.window.close();
+  });
+  it.each([["a", "SAME"], ["b", "DIFFERENT"]])("shows host-verified services and compares SHA as %s / %s", async (webSha, expected) => {
+    const listeners: Array<(event: { data: unknown }) => void> = [];
+    const send = (message: { requestId: number }) => { for (const receive of listeners) receive({ data: { type: "STATUS_RESULT", requestId: message.requestId, data: { status: "UNKNOWN", provenance: "VERIFIED", authorizedToDeploy: false, observedAt: new Date().toISOString(), services: { api: { id: "11111111-1111-1111-1111-111111111111", sha: "a".repeat(40) }, web: { id: "22222222-2222-2222-2222-222222222222", sha: webSha!.repeat(40) } } } } }); };
+    const dom = new JSDOM(html, { url: "https://update-manager.local/", runScripts: "dangerously", beforeParse(window) { Object.defineProperty(window, "chrome", { value: { webview: { addEventListener: (_: string, cb: (event: { data: unknown }) => void) => listeners.push(cb), postMessage: send } } }); } });
+    const selection = dom.window.document.getElementById("live-instance") as HTMLSelectElement; selection.value = "commercial"; selection.dispatchEvent(new dom.window.Event("change"));
+    (dom.window.document.getElementById("oauth-connect") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(dom.window.document.getElementById("oauth-live-result")?.textContent).toContain("Comparare SHA: " + expected));
+    const text = dom.window.document.getElementById("oauth-live-result")?.textContent ?? "";
+    expect(text).toContain("11111111-1111-1111-1111-111111111111"); expect(text).toContain("22222222-2222-2222-2222-222222222222"); expect(text).toContain("NO DEPLOYMENT EXECUTED"); dom.window.close();
+  });
   it.each(["TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED"])("displays only the allowed token diagnostic %s", async code => {
     const listeners: Array<(event: { data: unknown }) => void> = [];
     const send = (message: { requestId: number }) => { for (const receive of listeners) receive({ data: { type: "STATUS_RESULT", requestId: message.requestId, data: { status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, diagnostics: [code, "synthetic-secret"], services: { api: null, web: null } } } }); };

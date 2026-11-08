@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
 import { readActiveDeployments, type OAuthDiagnostic } from "./railway-oauth-transport";
 
-// Not wired to the desktop host. The exchange transport must be injected by the caller.
+// The desktop child supplies its exchange and reader; test injections cannot create trusted reports.
 // No function in this module reads or changes Railway CLI credentials.
 const REDIRECT = "http://127.0.0.1:43187/oauth/callback";
 const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";

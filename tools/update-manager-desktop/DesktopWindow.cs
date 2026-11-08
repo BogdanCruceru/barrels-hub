@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Security.Cryptography;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
@@ -66,13 +67,15 @@ internal sealed class DesktopWindow : Form
         if (!File.Exists(node) || !File.Exists(script)) return OAuthFallback();
         using var child = new Process { StartInfo = new ProcessStartInfo { FileName = node, UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = root } };
         child.StartInfo.ArgumentList.Add(script);
+        foreach (var name in new[] { "NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "NODE_TLS_REJECT_UNAUTHORIZED", "NODE_USE_ENV_PROXY", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY" }) child.StartInfo.Environment.Remove(name);
+        var proofKey = RandomNumberGenerator.GetBytes(32);
         try
         {
             if (!child.Start()) return OAuthFallback();
             try { job.Attach(child); } catch { child.Kill(true); return OAuthFallback(); }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token); timeout.CancelAfter(TimeSpan.FromMinutes(6));
             var errors = child.StandardError.ReadToEndAsync(timeout.Token);
-            await child.StandardInput.WriteAsync(JsonSerializer.Serialize(new { instanceId })); child.StandardInput.Close();
+            await child.StandardInput.WriteAsync(JsonSerializer.Serialize(new { instanceId, proofKey = Convert.ToHexString(proofKey).ToLowerInvariant() })); child.StandardInput.Close();
             var first = await child.StandardOutput.ReadLineAsync(timeout.Token);
             if (first is null || first.Length > 8192) return OAuthFallback();
             using var open = JsonDocument.Parse(first); var message = open.RootElement;
@@ -81,10 +84,32 @@ internal sealed class DesktopWindow : Form
             var result = await child.StandardOutput.ReadLineAsync(timeout.Token);
             await child.WaitForExitAsync(timeout.Token); await errors;
             if (child.ExitCode != 0 || result is null || result.Length > 8192) return OAuthFallback();
-            return SanitizeOAuth(result, instanceId);
+            return SanitizeOAuthEnvelope(result, instanceId, proofKey);
         }
         catch { return OAuthFallback(); }
-        finally { try { if (!child.HasExited) child.Kill(true); } catch { } }
+        finally { CryptographicOperations.ZeroMemory(proofKey); try { if (!child.HasExited) child.Kill(true); } catch { } }
+    }
+    internal static object SanitizeOAuthEnvelope(string json, string id, byte[] proofKey)
+    {
+        try
+        {
+            using var envelope = JsonDocument.Parse(json); var root = envelope.RootElement;
+            if (root.GetProperty("type").GetString() != "VERIFIED_RESULT") return SanitizeOAuth(json, id);
+            var payload = root.GetProperty("payload").GetString(); var macText = root.GetProperty("mac").GetString();
+            if (payload is null || payload.Length > 4096 || macText is null || !Regex.IsMatch(macText, "^[a-f0-9]{64}$")) return OAuthFallback();
+            var actual = Convert.FromHexString(macText); var expected = HMACSHA256.HashData(proofKey, Encoding.UTF8.GetBytes(payload));
+            if (!CryptographicOperations.FixedTimeEquals(actual, expected)) return OAuthFallback();
+            using var doc = JsonDocument.Parse(Convert.FromBase64String(payload)); var item = doc.RootElement;
+            if (item.GetProperty("instanceId").GetString() != id || item.GetProperty("status").GetString() != "UNKNOWN" || item.GetProperty("provenance").GetString() != "VERIFIED" || item.GetProperty("authorizedToDeploy").ValueKind != JsonValueKind.False) return OAuthFallback();
+            var timestamp = item.GetProperty("observedAt").GetString();
+            if (!DateTimeOffset.TryParseExact(timestamp, "yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out var observed) || observed > DateTimeOffset.UtcNow || DateTimeOffset.UtcNow - observed > TimeSpan.FromSeconds(60)) return OAuthFallback();
+            var services = item.GetProperty("services");
+            object? Service(string role) { var row = services.GetProperty(role); if (row.ValueKind != JsonValueKind.Object || row.GetProperty("state").GetString() != "SUCCESS") return null; var dep = TextField(row, "id", "^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$"); var sha = TextField(row, "sha", "^[a-f0-9]{40}$"); return dep is null || sha is null ? null : new { id = dep, sha }; }
+            var api = Service("api"); var web = Service("web");
+            if (api is null || web is null || services.GetProperty("api").GetProperty("id").GetString() == services.GetProperty("web").GetProperty("id").GetString()) return OAuthFallback();
+            return new { status = "UNKNOWN", provenance = "VERIFIED", authorizedToDeploy = false, observedAt = timestamp, diagnostics = Array.Empty<string>(), services = new { api, web } };
+        }
+        catch { return OAuthFallback(); }
     }
     private static object OAuthFallback() => new { status = "UNKNOWN", provenance = "UNVERIFIED", authorizedToDeploy = false, diagnostics = Array.Empty<string>(), services = new { api = (object?)null, web = (object?)null } };
     internal static object SanitizeOAuth(string json, string id)

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-import { createRailwayOAuthTransport, readActiveDeployments } from "./railway-oauth-transport";
+import { createRailwayOAuthTransport, isTrustedRailwayReport, readActiveDeployments } from "./railway-oauth-transport";
 
 const target = APPROVED_READ_ONLY_TARGETS[0]!;
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -56,6 +56,8 @@ describe("active deployment read", () => {
     const result = await readActiveDeployments("synthetic", target.id, fetcher);
     expect(result.services.api).not.toBeNull(); expect(result.services.web).not.toBeNull();
     expect(result).toMatchObject({ status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false });
+    expect(isTrustedRailwayReport(result, target.id)).toBe(false);
+    expect(isTrustedRailwayReport({ ...result, provenance: "VERIFIED" } as never, target.id)).toBe(false);
   });
   it("rejects unknown projects before any request", async () => {
     const fetcher = provider(); expect((await readActiveDeployments("synthetic", "unapproved", fetcher)).status).toBe("BLOCKED"); expect(fetcher).not.toHaveBeenCalled();

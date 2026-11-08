@@ -1,4 +1,5 @@
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { request as httpsRequest } from "node:https";
 
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
 const API_URL = "https://backboard.railway.com/graphql/v2";
@@ -19,6 +20,26 @@ export const OAUTH_DIAGNOSTICS = ["TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAI
 export type OAuthDiagnostic = typeof OAUTH_DIAGNOSTICS[number];
 export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIFIED"; authorizedToDeploy: false; observedAt: string | null; diagnostics: OAuthDiagnostic[]; services: { api: Active | null; web: Active | null } };
 class PermissionDenied extends Error {}
+// Private capability: only the fixed HTTPS collector can mark the exact frozen result.
+const trustedReports = new WeakMap<ActiveReport, string>();
+const fixedHttpsRequest = httpsRequest;
+export const isTrustedRailwayReport = (value: ActiveReport, instanceId: string): boolean => trustedReports.get(value) === instanceId;
+
+const fixedFetch: Fetcher = async (input, init) => {
+  if (input !== API_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new Error("INVALID_REQUEST");
+  const headers = init.headers as Record<string, string>;
+  if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new Error("INVALID_REQUEST");
+  return await new Promise<Response>((resolve, reject) => {
+    const req = fixedHttpsRequest(API_URL, { method: "POST", headers, signal: init.signal ?? undefined, timeout: 10_000, rejectUnauthorized: true, minVersion: "TLSv1.2" }, res => {
+      const chunks: Buffer[] = []; let size = 0;
+      res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 131_072) req.destroy(); else chunks.push(chunk); });
+      res.on("error", () => reject(new Error("PROVIDER_UNAVAILABLE")));
+      res.on("end", () => { try { resolve(new Response(Buffer.concat(chunks), { status: res.statusCode ?? 500 })); } catch { reject(new Error("PROVIDER_UNAVAILABLE")); } });
+    });
+    req.on("timeout", () => req.destroy()); req.on("error", () => reject(new Error("PROVIDER_UNAVAILABLE")));
+    req.end(init.body as string);
+  });
+};
 
 async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> {
   const response = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10_000) });
@@ -49,6 +70,7 @@ export function createRailwayOAuthTransport(fetcher: Fetcher = fetch) {
 
 /** Internal backend operation. Never returns raw provider output or credentials. */
 export async function readActiveDeployments(token: string, instanceId: unknown, fetcher: Fetcher = fetch): Promise<ActiveReport> {
+  const startedAt = new Date().toISOString();
   const report: ActiveReport = { status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, observedAt: null, diagnostics: [], services: { api: null, web: null } };
   const add = (code: OAuthDiagnostic) => { if (!report.diagnostics.includes(code)) report.diagnostics.push(code); };
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === instanceId);
@@ -73,6 +95,17 @@ export async function readActiveDeployments(token: string, instanceId: unknown, 
     } catch (error) { add(error instanceof PermissionDenied ? "PERMISSION_DENIED" : "GRAPHQL_FAILED"); }
   }
   if (report.services.api && report.services.web && report.services.api.id === report.services.web.id) { report.services = { api: null, web: null }; add("IDENTITY_MISMATCH"); }
-  report.observedAt = new Date().toISOString();
+  report.observedAt = startedAt;
+  return report;
+}
+
+/** Production-only collector: no injectable transport and no provenance from JSON. */
+export async function readTrustedActiveDeployments(token: string, instanceId: unknown): Promise<ActiveReport> {
+  const report = await readActiveDeployments(token, instanceId, fixedFetch);
+  const now = Date.now(), observed = report.observedAt === null ? NaN : Date.parse(report.observedAt);
+  if (report.status === "UNKNOWN" && report.services.api && report.services.web && report.diagnostics.length === 0 && Number.isFinite(observed) && observed <= now && now - observed <= 30_000) {
+    Object.freeze(report.services.api); Object.freeze(report.services.web); Object.freeze(report.services); Object.freeze(report.diagnostics); Object.freeze(report);
+    trustedReports.set(report, instanceId as string);
+  }
   return report;
 }
