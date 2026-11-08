@@ -39,13 +39,23 @@ describe("active deployment read", () => {
   it("binds separate API and Web results to registry identities", async () => {
     const fetcher = provider(), result = await readActiveDeployments("synthetic-token", target.id, fetcher);
     expect(result.services.api?.id).toBe(target.apiServiceId); expect(result.services.web?.id).toBe(target.webServiceId);
-    expect(result.authorizedToDeploy).toBe(false); expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(result).toMatchObject({ status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false }); expect(fetcher).toHaveBeenCalledTimes(2);
     expect(JSON.stringify(result)).not.toContain("synthetic-token");
     for (const [url, init] of fetcher.mock.calls) {
       expect(url).toBe("https://backboard.railway.com/graphql/v2");
       expect(init?.redirect).toBe("error");
       expect(String(init?.body)).not.toMatch(/\bmutation\b/i);
     }
+  });
+  it("never treats provider-shaped authenticity claims as verified evidence", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body)) as { variables: { serviceId: string } };
+      const serviceId = request.variables.serviceId;
+      return response({ authenticated: true, provenance: "AUTHENTICATED", data: { service: { id: serviceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId, environmentId: target.environmentId, activeDeployments: [{ id: serviceId, status: "SUCCESS", meta: { commitHash: "a".repeat(40) } }] } } });
+    });
+    const result = await readActiveDeployments("synthetic", target.id, fetcher);
+    expect(result.services.api).not.toBeNull(); expect(result.services.web).not.toBeNull();
+    expect(result).toMatchObject({ status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false });
   });
   it("rejects unknown projects before any request", async () => {
     const fetcher = provider(); expect((await readActiveDeployments("synthetic", "unapproved", fetcher)).status).toBe("BLOCKED"); expect(fetcher).not.toHaveBeenCalled();
