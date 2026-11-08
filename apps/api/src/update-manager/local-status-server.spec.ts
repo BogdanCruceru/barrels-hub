@@ -22,6 +22,14 @@ async function setup(reader = vi.fn(async () => data)) {
 }
 afterEach(async () => { await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve())))); });
 describe("loopback local status server", () => {
+  it("restricts simulated execution to the authenticated session and rejects malformed inputs", async () => {
+    const s = await setup(), url = "/devtest-simulation?sha=" + "a".repeat(40) + "&scenario=success";
+    expect((await s.get(url, same)).status).toBe(401);
+    const cookie = await s.login(); const response = await s.get(url, { ...same, cookie });
+    const result = JSON.parse(response.body); expect(response.status).toBe(200); expect(result.provenance).toBe("SIMULATED_UNVERIFIED"); expect(result.authorizedToDeploy).toBe(false); expect(result.outcomes.web).toBe("SIMULATED_SUCCESS");
+    expect((await s.get("/devtest-simulation?sha=bad&scenario=success", { ...same, cookie })).status).toBe(404);
+    expect((await s.get(url, { ...same, cookie, origin: "https://evil.test" })).status).toBe(403);
+  });
   it("requires operator auth and keeps credentials outside page and URL", async () => {
     const s = await setup(); const denied = await s.get("/", navigate); expect(denied.status).toBe(401);
     const page = await s.get("/", { ...navigate, authorization: s.auth }); expect(page.status).toBe(200); expect(page.body).not.toContain(pass); expect(page.headers["set-cookie"]?.[0]).toContain("HttpOnly"); expect(page.headers["cache-control"]).toBe("no-store");

@@ -100,7 +100,7 @@ describe("isolated Chrome dashboard acceptance", () => {
         else if (dryMode === 'partial') expect(text).toContain('424378c4-f2a9-48b1-a95c-620871339aa8 — activ: UNKNOWN');
         else expect(text).not.toContain('activ: '+ 'b'.repeat(40));
       }
-      for (const [scenario,expected] of [['partial','SIMULATED FAILURE'],['timeout','SIMULATED TIMEOUT'],['unknown','SIMULATED UNKNOWN']]) { await page.locator('#devtest-scenario').selectOption(scenario!); await page.locator('#devtest-dry-run').click(); const result=await page.locator('#devtest-dry-results').innerText(); expect(result).toContain(expected); expect(result).toContain('NO DEPLOYMENT EXECUTED'); expect(result).toContain('BLOCKED'); }
+      for (const [scenario,expected] of [['success','SIMULATED_SUCCESS; Web SIMULATED_SUCCESS'],['web-fails','SIMULATED_SUCCESS; Web SIMULATED_FAILURE'],['api-fails','SIMULATED_FAILURE; Web NOT_STARTED'],['timeout','SIMULATED_UNKNOWN; Web NOT_STARTED'],['contradictory','SIMULATED_UNKNOWN; Web NOT_STARTED']]) { await page.locator('#devtest-scenario').selectOption(scenario!); await page.locator('#devtest-dry-run').click(); await expect.poll(async()=>await page.locator('#devtest-dry-results').innerText()).toContain(expected); const result=await page.locator('#devtest-dry-results').innerText(); expect(result).toContain('NO DEPLOYMENT EXECUTED'); expect(result).toContain('BLOCKED'); }
       await page.unroute('**/live-status/development-test'); await page.locator('#candidate').fill('');
       let mode = "stale";
       await page.route("**/release-safety", async route => {

@@ -5,6 +5,8 @@ import { resolve } from "node:path";
 import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
 import { readVerifiedGitHubCandidate } from "./github-candidate";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { simulateDevtestDeployment } from "./devtest-simulation";
 
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
@@ -55,6 +57,12 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    const simulation = /^\/devtest-simulation\?sha=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)$/.exec(req.url ?? "");
+    if (simulation && req.method === "GET") {
+      const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+      const result = simulateDevtestDeployment({ sha: simulation[1], scenario: simulation[2], apiServiceId: target.apiServiceId, webServiceId: target.webServiceId });
+      return send(res, 200, JSON.stringify(result), "application/json; charset=utf-8");
+    }
     if (req.method === "POST") {
       if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
       if (req.url === "/logout") { invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
