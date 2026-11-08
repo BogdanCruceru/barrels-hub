@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Update Manager — simulare</title>
 <style>body{font:16px system-ui,sans-serif;margin:auto;padding:1.2rem;max-width:68rem;background:#f4f6f8;color:#152735}header,section{background:white;padding:1rem;border-radius:.6rem;margin-bottom:1rem}h1,h2{margin:.3rem 0}.warning{color:#842b12;font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}.sha{overflow-wrap:anywhere;font-family:monospace}button{padding:.6rem 1rem}dt{font-weight:700}dd{margin:0 0 .6rem}</style></head>
-<body><header><h1>Update Manager — dashboard local</h1><p class="warning">SIMULARE: date sintetice, fără conexiune Railway. NO DEPLOYMENT EXECUTED.</p><p>Nu există executor de deployment. Autorizare deployment: false.</p><button id="refresh" type="button">Încarcă simularea</button></header>
+<body><header><h1>Update Manager — dashboard local</h1><p class="warning">SIMULARE: date sintetice, fără conexiune Railway. NO DEPLOYMENT EXECUTED.</p><p>Nu există executor de deployment. Autorizare deployment: false.</p><button id="refresh" type="button">Încarcă simularea</button> <button id="connect" type="button">Conectează Railway</button> <button id="logout" type="button">Închide sesiunea</button><p id="oauth-status">OAuth nu colectează versiuni în această etapă.</p></header>
 <main><section><h2>Instanțe și servicii</h2><div id="instances" class="grid" aria-live="polite"></div></section><section><h2>Comparație Development/Test → Client Production</h2><p id="comparison">API: UNKNOWN; Web: UNKNOWN — lipsesc observații autentificate.</p><p>SHA-urile diferite nu stabilesc ordinea sau compatibilitatea.</p></section></main>
 <script>
 (() => {
@@ -33,6 +33,14 @@
     function update() { if(current!==generation)return; display(items); const delays=[...items.values()].map(x=>Date.parse(x.observedAt)+60000-Date.now()).filter(x=>Number.isFinite(x)&&x>=0); if(delays.length) timer=setTimeout(update,Math.min(...delays)+1); }
     update();
   }
-  document.getElementById('refresh').addEventListener('click',refresh); display(new Map());
+  document.getElementById('refresh').addEventListener('click',refresh);
+  const post=path=>fetch(path,{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'});
+  document.getElementById('connect').addEventListener('click',async()=>{
+    const popup=window.open('about:blank','_blank'); if(!popup) { document.getElementById('oauth-status').textContent='UNKNOWN — browserul a blocat fereastra OAuth.'; return; } popup.opener=null;
+    try { const response=await post('/oauth/start'); if(!response.ok) throw new Error(); const data=await response.json(); const url=new URL(data.authorizationUrl); if(data.authorizedToDeploy!==false || url.origin!=='https://backboard.railway.com' || url.pathname!=='/oauth/auth') throw new Error(); if(popup) popup.location.replace(url.href); else throw new Error(); document.getElementById('oauth-status').textContent='Finalizează autentificarea în browser. Nu se citesc deploymenturi în această etapă.'; }
+    catch { if(popup) popup.close(); document.getElementById('oauth-status').textContent='UNKNOWN — autentificarea nu a putut fi inițiată.'; }
+  });
+  document.getElementById('logout').addEventListener('click',async()=>{ try { const response=await post('/logout'); if(!response.ok) throw new Error(); document.getElementById('oauth-status').textContent='Sesiunea a fost închisă.'; display(new Map()); } catch { document.getElementById('oauth-status').textContent='UNKNOWN — închiderea sesiunii nu a fost confirmată.'; } });
+  display(new Map());
 })();
 </script></body></html>

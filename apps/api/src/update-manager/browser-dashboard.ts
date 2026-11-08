@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { createLocalStatusServer } from "./local-status-server";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import type { readRailwayStatus } from "./railway-read-only";
+import { createBrowserOAuth } from "./browser-oauth";
 
 const fixtureReader: typeof readRailwayStatus = async input => {
   const id = typeof input === "object" && input !== null && "instanceId" in input ? input.instanceId : null;
@@ -16,7 +17,7 @@ const fixtureReader: typeof readRailwayStatus = async input => {
 
 /** Fixed local-only reader; no injected provider or configurable listener address. */
 export function createBrowserDashboard(passphrase: string, html: string) {
-  return createLocalStatusServer(passphrase, html, fixtureReader);
+  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth());
 }
 export async function startBrowserDashboard(passphrase: string, html: string) {
   const server = createBrowserDashboard(passphrase, html);

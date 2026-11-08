@@ -9,7 +9,7 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
   let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined, diagnostic: OAuthDiagnostic | null = null;
   let closing: Promise<void> = Promise.resolve();
@@ -17,7 +17,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
   const clear = () => { session = undefined; if (expireTimer) clearTimeout(expireTimer); expireTimer = undefined; };
   const close = async () => { disposed = true; clear(); const current = server; cancelPending?.(); current?.closeAllConnections(); await closing; };
   async function begin(): Promise<{ authorizationUrl: string; completed: Promise<boolean> }> {
-    if (disposed || server) throw new Error("SESSION_UNAVAILABLE");
+    if (disposed || server || !sessionValid()) throw new Error("SESSION_UNAVAILABLE");
     clear(); diagnostic = null;
     const flow = createSimulatedOAuth(clock());
     const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256" });
@@ -37,6 +37,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
       res.setHeader("Cache-Control", "no-store"); res.setHeader("Content-Security-Policy", "default-src 'none'");
       res.setHeader("Referrer-Policy", "no-referrer");
       res.setHeader("Connection", "close");
+      if (!sessionValid()) { res.writeHead(400); res.end("Authentication failed"); finish(false); return; }
       if (req.method !== "GET" || req.headers.host !== "127.0.0.1:43187" || typeof req.url !== "string" || !req.url.startsWith("/oauth/callback?")) { res.writeHead(400); res.end("Invalid request"); return; }
       let code: string | undefined, verifier: string | undefined;
       const valid = flow.complete("http://127.0.0.1:43187" + req.url, clock(), value => { code = value.code; verifier = value.verifier; return true; });
@@ -44,7 +45,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); res.end("You may return to Update Manager.");
       const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }).toString();
       void Promise.resolve().then(() => exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body }))).then(raw => {
-        if (disposed || settled) { finish(false); return; }
+        if (disposed || settled || !sessionValid()) { finish(false); return; }
         if (typeof raw !== "object" || raw === null || Array.isArray(raw)) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
         const r = raw as Record<string, unknown>;
         if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192) { diagnostic = "TOKEN_MISSING"; finish(false); return; }
@@ -61,7 +62,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     catch { finish(false); throw new Error("CALLBACK_UNAVAILABLE"); }
     return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
   }
-  const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed) { clear(); return false; } return true; };
+  const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed || !sessionValid()) { clear(); return false; } return true; };
   return Object.freeze({ begin, close, isAuthenticated, diagnostic: () => diagnostic, read: async (instanceId: unknown) => {
     const empty = { status: "UNKNOWN" as const, authorizedToDeploy: false as const, observedAt: null, services: { api: null, web: null } };
     if (!isAuthenticated() || !session) return empty;

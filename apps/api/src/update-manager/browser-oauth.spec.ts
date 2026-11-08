@@ -1,0 +1,62 @@
+import { createServer, get, request } from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLocalStatusServer } from "./local-status-server";
+import { createBrowserOAuth } from "./browser-oauth";
+import { createLocalOAuthSession } from "./railway-oauth-local";
+
+const pass = "synthetic-operator-password-123456";
+const servers: ReturnType<typeof createLocalStatusServer>[] = [];
+afterEach(async () => { vi.restoreAllMocks(); await Promise.all(servers.splice(0).map(s => new Promise<void>(done => s.close(() => done())))); });
+
+describe("operator-bound browser OAuth", () => {
+  it("enforces session, CSRF, expiry, concurrent flow and logout without leaking tokens", async () => {
+    const exchange = vi.fn(async () => ({ access_token: "synthetic-secret-value", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 }));
+    const oauth = createBrowserOAuth(valid => createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, undefined, valid));
+    const server = createLocalStatusServer(pass, "synthetic page", undefined, oauth); servers.push(server);
+    await new Promise<void>(done => server.listen(0, "127.0.0.1", done));
+    const address = server.address(); if (!address || typeof address === "string") throw Error("NO_ADDRESS");
+    const host = `127.0.0.1:${address.port}`, origin = `http://${host}`;
+    const send = (path: string, method: string, headers: Record<string,string>) => new Promise<{ status: number; body: string; cookie: string }>((done, fail) => {
+      const req = request({ hostname: "127.0.0.1", port: address.port, path, method, headers: { host, ...headers } }, res => { let body = ""; res.setEncoding("utf8"); res.on("data", c => body += c); res.on("end", () => done({ status: res.statusCode ?? 0, body, cookie: res.headers["set-cookie"]?.[0]?.split(";")[0] ?? "" })); }); req.on("error", fail); req.end();
+    });
+    const nav = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
+    const same = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", origin, "x-update-manager-request": "1", "content-length": "0" };
+    const login = () => send("/", "GET", { ...nav, authorization: "Basic " + Buffer.from("operator:" + pass).toString("base64") });
+    expect((await send("/oauth/start", "POST", same)).status).toBe(401);
+    const cookie = (await login()).cookie;
+    expect((await send("/oauth/start", "POST", { ...same, cookie, origin: "https://attacker.invalid" })).status).toBe(403);
+    expect((await send("/oauth/start", "POST", { ...same, cookie, "sec-fetch-site": "cross-site" })).status).toBe(403);
+    const started = await send("/oauth/start", "POST", { ...same, cookie }); expect(started.status).toBe(200);
+    const auth = new URL(JSON.parse(started.body).authorizationUrl); expect(auth.searchParams.get("code_challenge_method")).toBe("S256");
+    expect((await send("/oauth/start", "POST", { ...same, cookie })).status).toBe(503);
+    const cb = `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`;
+    const callback = await new Promise<string>((done, fail) => get({ hostname: "127.0.0.1", port: 43187, path: cb, agent: false, headers: { host: "127.0.0.1:43187" } }, res => { let text = ""; res.on("data", c => text += c); res.on("end", () => done(text)); }).on("error", fail));
+    expect(callback).not.toContain("synthetic-secret-value"); expect(started.body).not.toContain("synthetic-secret-value");
+    await vi.waitFor(() => expect(exchange).toHaveBeenCalledOnce());
+    expect((await send("/logout", "POST", { ...same, cookie })).status).toBe(200);
+    expect((await send("/oauth/start", "POST", { ...same, cookie })).status).toBe(401);
+    const next = (await login()).cookie; const now = Date.now(); vi.spyOn(Date, "now").mockReturnValue(now + 900001);
+    expect((await send("/oauth/start", "POST", { ...same, cookie: next })).status).toBe(401);
+  });
+  it("does not exchange a callback after its owner becomes invalid", async () => {
+    let valid = true; const exchange = vi.fn(async () => ({}));
+    const session = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, undefined, () => valid);
+    try { const flow = await session.begin(); const auth = new URL(flow.authorizationUrl); valid = false;
+      const status = await new Promise<number>((done, fail) => get({ hostname: "127.0.0.1", port: 43187, path: `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`, agent: false, headers: { host: "127.0.0.1:43187" } }, r => { r.resume(); r.on("end", () => done(r.statusCode ?? 0)); }).on("error", fail));
+      expect(status).toBe(400); expect(await flow.completed).toBe(false); expect(exchange).not.toHaveBeenCalled();
+    } finally { await session.close(); }
+    const probe = createServer(); await new Promise<void>((done, fail) => { probe.once("error", fail); probe.listen(43187, "127.0.0.1", done); }); await new Promise<void>(done => probe.close(() => done()));
+  });
+  it("discards the token if the operator session changes during exchange", async () => {
+    let valid = true; let complete!: (v: unknown) => void;
+    const exchange = vi.fn(() => new Promise<unknown>(resolve => { complete = resolve; }));
+    const session = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, undefined, () => valid);
+    try {
+      const flow = await session.begin(); const auth = new URL(flow.authorizationUrl);
+      await new Promise<void>((done, fail) => get({ hostname: "127.0.0.1", port: 43187, path: `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`, agent: false, headers: { host: "127.0.0.1:43187" } }, r => { r.resume(); r.on("end", done); }).on("error", fail));
+      await vi.waitFor(() => expect(exchange).toHaveBeenCalledOnce()); valid = false;
+      complete({ access_token: "synthetic-secret-value", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 });
+      expect(await flow.completed).toBe(false); expect(session.isAuthenticated()).toBe(false);
+    } finally { await session.close(); }
+  });
+});

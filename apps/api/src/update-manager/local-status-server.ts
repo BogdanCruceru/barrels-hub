@@ -7,12 +7,15 @@ import { readRailwayStatus } from "./railway-read-only";
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
 type Session = { token: string; expires: number };
+export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks) {
   if (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
   let session: Session | null = null, failures = 0;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  const invalidate = () => { session = null; if (expiryTimer) clearTimeout(expiryTimer); expiryTimer = undefined; oauth?.close(); };
   const send = (res: ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8") => {
     res.writeHead(status, { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "X-Frame-Options": "DENY" }); res.end(body);
   };
@@ -20,7 +23,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const address = server.address();
     const host = address && typeof address !== "string" ? `127.0.0.1:${address.port}` : "";
     if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== host || req.rawHeaders.filter((v, i) => i % 2 === 0 && v.toLowerCase() === "host").length !== 1) return send(res, 403, "BLOCKED");
-    if (req.method !== "GET") return send(res, 405, "METHOD NOT ALLOWED");
+    if (req.method !== "GET" && !(oauth && req.method === "POST" && (req.url === "/oauth/start" || req.url === "/logout"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "BLOCKED");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
@@ -36,13 +39,22 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (user !== "operator" || !equal(digest, expected)) {
         failures++; res.setHeader("WWW-Authenticate", 'Basic realm="Update Manager local", charset="UTF-8"'); return send(res, 401, "UNAUTHORIZED");
       }
-      failures = 0; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime };
+      invalidate(); failures = 0; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime };
+      expiryTimer = setTimeout(invalidate, lifetime); expiryTimer.unref();
       res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=900`);
       return send(res, 200, html, "text/html; charset=utf-8");
     }
     if (site !== "same-origin" || !["cors", "same-origin"].includes(String(mode)) || dest !== "empty") return send(res, 403, "BLOCKED");
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
-    if (!session || Date.now() >= session.expires || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "UNAUTHORIZED");
+    if (session && Date.now() >= session.expires) invalidate();
+    if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "UNAUTHORIZED");
+    if (req.method === "POST") {
+      if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "BLOCKED");
+      if (req.url === "/logout") { invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
+      const owner = session;
+      try { const url = await oauth!.begin(() => session === owner && Date.now() < owner.expires); if (session !== owner || Date.now() >= owner.expires) { oauth!.close(); return send(res, 401, "UNAUTHORIZED"); } return send(res, 200, JSON.stringify({ authorizationUrl: url, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
+      catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
+    }
     const path = /^\/status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
     if (!path) return send(res, 404, "NOT FOUND");
     try {
@@ -52,6 +64,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       return send(res, 200, JSON.stringify({ diagnostics, instanceId: report.instanceId, status: report.status, source: report.source, observedAt: report.observedAt, authorizedToDeploy: false, services: { api: project("api"), web: project("web") } }), "application/json; charset=utf-8");
     } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
   });
+  server.on("close", invalidate);
   return server;
 }
 
