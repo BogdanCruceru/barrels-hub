@@ -9,10 +9,12 @@ type Session = ReturnType<typeof createLocalOAuthSession>;
 export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid)): BrowserOAuthHooks {
   let current: Session | undefined;
   let completed = false;
+  let failed = false;
   let generation = 0;
-  const close = () => { generation++; const old = current; current = undefined; completed = false; if (old) void old.close(); };
+  const close = () => { generation++; const old = current; current = undefined; completed = false; failed = false; if (old) void old.close(); };
   return {
     close,
+    state() { if (!current) return failed ? "FAILED" : "DISCONNECTED"; if (!completed) return "PENDING"; if (!current.isAuthenticated()) { close(); return "DISCONNECTED"; } return "CONNECTED"; },
     async read(instanceId, valid, operatorExpiresAt) {
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === instanceId);
       const candidate = current, seq = generation;
@@ -31,12 +33,13 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
       if (current && completed && !current.isAuthenticated()) close();
       if (current || !valid()) throw new Error("OAUTH_UNAVAILABLE");
       const seq = ++generation;
+      failed = false;
       const candidate = factory(valid);
       current = candidate;
       try {
         const flow = await candidate.begin();
         if (seq !== generation || !valid()) throw new Error("OAUTH_UNAVAILABLE");
-        void flow.completed.then(ok => { if (current !== candidate) return; if (!ok || !valid()) close(); else completed = true; }).catch(() => { if (current === candidate) close(); });
+        void flow.completed.then(ok => { if (current !== candidate) return; if (!ok || !valid()) { close(); failed = true; } else completed = true; }).catch(() => { if (current === candidate) { close(); failed = true; } });
         return flow.authorizationUrl;
       } catch { if (current === candidate) close(); else void candidate.close(); throw new Error("OAUTH_UNAVAILABLE"); }
     },

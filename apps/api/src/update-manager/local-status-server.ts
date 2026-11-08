@@ -7,7 +7,7 @@ import { readRailwayStatus } from "./railway-read-only";
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
 type Session = { token: string; expires: number };
-export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
+export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
 export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks) {
@@ -22,14 +22,14 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
     const address = server.address();
     const host = address && typeof address !== "string" ? `127.0.0.1:${address.port}` : "";
-    if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== host || req.rawHeaders.filter((v, i) => i % 2 === 0 && v.toLowerCase() === "host").length !== 1) return send(res, 403, "BLOCKED");
+    if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== host || req.rawHeaders.filter((v, i) => i % 2 === 0 && v.toLowerCase() === "host").length !== 1) return send(res, 403, "HOST_OR_PEER_INVALID");
     if (req.method !== "GET" && !(oauth && req.method === "POST" && (req.url === "/oauth/start" || req.url === "/logout"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
-    if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "BLOCKED");
+    if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
     if (req.url === "/") {
-      if (site !== "none" || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "BLOCKED");
-      if (failures >= 5) return send(res, 403, "BLOCKED");
+      if (site !== "none" || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "NAVIGATION_METADATA_INVALID");
+      if (failures >= 5) return send(res, 403, "LOGIN_RATE_LIMITED");
       const auth = req.headers.authorization;
       let bytes = Buffer.alloc(0);
       try { if (auth?.startsWith("Basic ") && auth.length < 2048) bytes = Buffer.from(auth.slice(6), "base64"); } catch { /* invalid auth */ }
@@ -37,24 +37,25 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const supplied = colon >= 0 ? bytes.subarray(colon + 1).toString("utf8") : "";
       const digest = scryptSync(supplied.slice(0, 512), salt, 32);
       if (user !== "operator" || !equal(digest, expected)) {
-        failures++; res.setHeader("WWW-Authenticate", 'Basic realm="Update Manager local", charset="UTF-8"'); return send(res, 401, "UNAUTHORIZED");
+        failures++; res.setHeader("WWW-Authenticate", 'Basic realm="Update Manager local", charset="UTF-8"'); return send(res, 401, "LOGIN_REQUIRED_OR_INVALID");
       }
       invalidate(); failures = 0; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime };
       expiryTimer = setTimeout(invalidate, lifetime); expiryTimer.unref();
       res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=900`);
       return send(res, 200, html, "text/html; charset=utf-8");
     }
-    if (site !== "same-origin" || !["cors", "same-origin"].includes(String(mode)) || dest !== "empty") return send(res, 403, "BLOCKED");
+    if (site !== "same-origin" || !["cors", "same-origin"].includes(String(mode)) || dest !== "empty") return send(res, 403, "FETCH_METADATA_INVALID");
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
-    if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "UNAUTHORIZED");
+    if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
     if (req.method === "POST") {
-      if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "BLOCKED");
+      if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
       if (req.url === "/logout") { invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
       const owner = session;
       try { const url = await oauth!.begin(() => session === owner && Date.now() < owner.expires); if (session !== owner || Date.now() >= owner.expires) { oauth!.close(); return send(res, 401, "UNAUTHORIZED"); } return send(res, 200, JSON.stringify({ authorizationUrl: url, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
       catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
     }
+    if (req.url === "/oauth/status" && oauth) return send(res, 200, JSON.stringify({ state: oauth.state(), authorizedToDeploy: false }), "application/json; charset=utf-8");
     const live = /^\/live-status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
     if (live && oauth) { const owner = session; try { const report = await oauth.read(live[1]!, () => session === owner && Date.now() < owner.expires, owner.expires); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "UNAUTHORIZED"); return send(res, 200, JSON.stringify(report), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const path = /^\/status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");

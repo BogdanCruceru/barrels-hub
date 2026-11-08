@@ -33,11 +33,17 @@ describe("loopback local status server", () => {
   });
   it("blocks invalid Host, DNS rebinding, Origin, cross-site and methods", async () => {
     const s = await setup(), cookie = await s.login();
-    expect((await s.get("/status/development-test", { ...same, cookie, host: "evil.test" })).status).toBe(403);
-    expect((await s.get("/status/development-test", { ...same, cookie, origin: "https://evil.test" })).status).toBe(403);
-    expect((await s.get("/status/development-test", { ...same, cookie, "sec-fetch-site": "cross-site" })).status).toBe(403);
+    expect((await s.get("/status/development-test", { ...same, cookie, host: "evil.test" })).body).toBe("HOST_OR_PEER_INVALID");
+    expect((await s.get("/status/development-test", { ...same, cookie, origin: "https://evil.test" })).body).toBe("ORIGIN_INVALID");
+    expect((await s.get("/status/development-test", { ...same, cookie, "sec-fetch-site": "cross-site" })).body).toBe("FETCH_METADATA_INVALID");
     expect((await s.get("/status/development-test", { ...same, cookie }, "POST")).status).toBe(405);
     expect((await s.get("/status/unknown", { ...same, cookie })).status).toBe(404); expect(s.reader).not.toHaveBeenCalled();
+  });
+  it("reports navigation metadata and rate limit without echoing credentials", async () => {
+    const s = await setup(); const reload = await s.get("/", { ...navigate, "sec-fetch-site": "same-origin" });
+    expect(reload.status).toBe(403); expect(reload.body).toBe("NAVIGATION_METADATA_INVALID");
+    for (let i = 0; i < 5; i++) { const res = await s.get("/", { ...navigate, authorization: "Basic c3ludGhldGlj" }); expect(res.status).toBe(401); expect(res.body).toBe("LOGIN_REQUIRED_OR_INVALID"); }
+    const blocked = await s.get("/", { ...navigate, authorization: s.auth }); expect(blocked.status).toBe(403); expect(blocked.body).toBe("LOGIN_RATE_LIMITED"); expect(blocked.body).not.toContain(pass);
   });
   it("sends only allowlisted diagnostic codes through an authorized session", async () => {
     const s = await setup(vi.fn(async () => ({ ...data, reasons: ["IDENTITY_CLI_TIMEOUT", "API_JSON_INVALID", "synthetic-secret", "IDENTITY_CLI_TIMEOUT synthetic-secret"] }))), cookie = await s.login();

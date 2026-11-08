@@ -28,15 +28,19 @@ describe("operator-bound browser OAuth", () => {
     const login = () => send("/", "GET", { ...nav, authorization: "Basic " + Buffer.from("operator:" + pass).toString("base64") });
     expect((await send("/oauth/start", "POST", same)).status).toBe(401);
     const cookie = (await login()).cookie;
+    const fetchHeaders = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie };
+    expect(JSON.parse((await send("/oauth/status", "GET", fetchHeaders)).body)).toMatchObject({ state: "DISCONNECTED", authorizedToDeploy: false });
     expect((await send("/oauth/start", "POST", { ...same, cookie, origin: "https://attacker.invalid" })).status).toBe(403);
     expect((await send("/oauth/start", "POST", { ...same, cookie, "sec-fetch-site": "cross-site" })).status).toBe(403);
     const started = await send("/oauth/start", "POST", { ...same, cookie }); expect(started.status).toBe(200);
+    expect(JSON.parse((await send("/oauth/status", "GET", fetchHeaders)).body)).toMatchObject({ state: "PENDING", authorizedToDeploy: false });
     const auth = new URL(JSON.parse(started.body).authorizationUrl); expect(auth.searchParams.get("code_challenge_method")).toBe("S256");
     expect((await send("/oauth/start", "POST", { ...same, cookie })).status).toBe(503);
     const cb = `/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`;
     const callback = await new Promise<string>((done, fail) => get({ hostname: "127.0.0.1", port: 43187, path: cb, agent: false, headers: { host: "127.0.0.1:43187" } }, res => { let text = ""; res.on("data", c => text += c); res.on("end", () => done(text)); }).on("error", fail));
     expect(callback).not.toContain("synthetic-secret-value"); expect(started.body).not.toContain("synthetic-secret-value");
     await vi.waitFor(() => expect(railway?.isAuthenticated()).toBe(true)); expect(exchange).toHaveBeenCalledOnce();
+    await vi.waitFor(async () => expect(JSON.parse((await send("/oauth/status", "GET", fetchHeaders)).body)).toMatchObject({ state: "CONNECTED", authorizedToDeploy: false }));
     const live = await send("/live-status/development-test", "GET", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie });
     expect(live.status).toBe(200); expect(JSON.parse(live.body)).toMatchObject({ provenance: "UNVERIFIED", status: "UNKNOWN", authorizedToDeploy: false, services: { api: null, web: null } }); expect(mockedReader).toHaveBeenCalledOnce();
     expect(live.body).not.toContain("synthetic-secret-value");
@@ -45,6 +49,7 @@ describe("operator-bound browser OAuth", () => {
     expect(status.status).toBe(200); expect(JSON.parse(status.body)).toMatchObject({ source: "SIMULATED_UNVERIFIED", authorizedToDeploy: false });
     expect(status.body).not.toContain("synthetic-secret-value"); expect(status.body).not.toContain(cookie); expect(reader).toHaveBeenCalledOnce();
     expect((await send("/logout", "POST", { ...same, cookie })).status).toBe(200);
+    expect((await send("/oauth/status", "GET", fetchHeaders)).status).toBe(401);
     expect((await send("/live-status/development-test", "GET", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie })).status).toBe(401);
     expect(railway?.isAuthenticated()).toBe(false);
     expect((await send("/oauth/start", "POST", { ...same, cookie })).status).toBe(401);

@@ -51,6 +51,7 @@ describe("isolated Chrome dashboard acceptance", () => {
       expect(cross).toBe("BLOCKED"); await hostile.close();
       stage = "OAUTH_CALLBACK"; const popupPromise = page.waitForEvent("popup"); await page.locator("#connect").click(); const popup = await popupPromise;
       await expect.poll(() => oauthSession?.isAuthenticated() === true).toBe(true);
+      await page.locator("#check-oauth").click(); await expect.poll(async () => await page.locator("#oauth-status").innerText()).toContain("CONNECTED");
       expect(exchange).toHaveBeenCalledOnce(); expect(await popup.locator("body").innerText()).not.toContain("synthetic-private-access");
       stage = "MOCKED_LIVE_STATUS"; await page.locator("#live-refresh").click(); await expect.poll(() => mockedReader.mock.calls.length).toBe(3);
       expect(await page.locator("#live-results").innerText()).toContain("UNKNOWN"); expect(await page.locator("#live-results").innerText()).not.toContain("VERIFIED —");
