@@ -16,11 +16,11 @@ const fixtureReader: typeof readRailwayStatus = async input => {
 };
 
 /** Fixed local-only reader; no injected provider or configurable listener address. */
-export function createBrowserDashboard(passphrase: string, html: string) {
-  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth());
+export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
+  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin);
 }
-export async function startBrowserDashboard(passphrase: string, html: string) {
-  const server = createBrowserDashboard(passphrase, html);
+export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
+  const server = createBrowserDashboard(passphrase, html, pin);
   await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", () => { server.removeListener("error", fail); ok(); }); });
   return server;
 }

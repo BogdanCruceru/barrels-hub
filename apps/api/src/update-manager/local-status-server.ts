@@ -12,10 +12,10 @@ type Session = { token: string; expires: number };
 export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks) {
-  if (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512) throw new Error("PASSPHRASE_LENGTH_INVALID");
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }) {
+  if (pin ? (!/^\d{4}$/.test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
-  let session: Session | null = null, failures = 0;
+  let session: Session | null = null, failures = 0, pinConsumed = false, lockedUntil = 0;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   const invalidate = () => { session = null; if (expiryTimer) clearTimeout(expiryTimer); expiryTimer = undefined; oauth?.close(); };
   const send = (res: ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8") => {
@@ -30,7 +30,12 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
     if (req.url === "/") {
-      if (site !== "none" || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "NAVIGATION_METADATA_INVALID");
+      if (!(site === "none" || (pin && site === "same-origin")) || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "NAVIGATION_METADATA_INVALID");
+      if (pin && session && Date.now() >= session.expires) invalidate();
+      const navigationCookie = /^um_session=([a-f0-9]{64})$/.exec(req.headers.cookie ?? "");
+      if (pin && session && navigationCookie && equal(Buffer.from(navigationCookie[1]!), Buffer.from(session.token))) return send(res, 200, html, "text/html; charset=utf-8");
+      if (pin && (pinConsumed || Date.now() >= pin.expiresAt)) return send(res, 403, "PIN_EXPIRED");
+      if (pin && lockedUntil && Date.now() >= lockedUntil) { failures = 0; lockedUntil = 0; }
       if (failures >= 5) return send(res, 403, "LOGIN_RATE_LIMITED");
       const auth = req.headers.authorization;
       let bytes = Buffer.alloc(0);
@@ -39,9 +44,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const supplied = colon >= 0 ? bytes.subarray(colon + 1).toString("utf8") : "";
       const digest = scryptSync(supplied.slice(0, 512), salt, 32);
       if (user !== "operator" || !equal(digest, expected)) {
-        failures++; res.setHeader("WWW-Authenticate", 'Basic realm="Update Manager local", charset="UTF-8"'); return send(res, 401, "LOGIN_REQUIRED_OR_INVALID");
+        failures++; if (pin && failures >= 5) lockedUntil = Date.now() + 60_000; res.setHeader("WWW-Authenticate", 'Basic realm="Update Manager local", charset="UTF-8"'); return send(res, 401, "LOGIN_REQUIRED_OR_INVALID");
       }
-      invalidate(); failures = 0; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime };
+      invalidate(); failures = 0; pinConsumed = !!pin; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime };
       expiryTimer = setTimeout(invalidate, lifetime); expiryTimer.unref();
       res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=900`);
       return send(res, 200, html, "text/html; charset=utf-8");

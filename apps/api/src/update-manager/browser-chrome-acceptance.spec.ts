@@ -15,6 +15,23 @@ vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async () => 
 } }));
 
 describe("isolated Chrome dashboard acceptance", () => {
+  it("accepts one synthetic PIN and reloads using the session", async () => {
+    const tempRoot = resolve(process.cwd()), profile = mkdtempSync(join(tempRoot, ".chrome-pin-"));
+    if (!profile.startsWith(tempRoot + sep + ".chrome-pin-")) throw Error("PROFILE_INVALID");
+    const server = createLocalStatusServer("0123", "<html>synthetic PIN dashboard</html>", undefined, undefined, { expiresAt: Date.now() + 120000 });
+    let browser: BrowserContext | undefined;
+    try {
+      await new Promise<void>(ok => server.listen(0, "127.0.0.1", ok));
+      const address = server.address(); if (!address || typeof address === "string") throw Error("BIND_INVALID");
+      const origin = `http://127.0.0.1:${address.port}`;
+      browser = await chromium.launchPersistentContext(profile, { executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", headless: true, chromiumSandbox: true, httpCredentials: { username: "operator", password: "0123" }, timeout: 15000 });
+      await browser.route("**/*", async route => { if (new URL(route.request().url()).origin === origin) await route.continue(); else await route.abort(); });
+      const page = browser.pages()[0] ?? await browser.newPage();
+      expect((await page.goto(origin + "/"))?.status()).toBe(200);
+      expect((await page.reload())?.status()).toBe(200);
+      expect(await page.locator("body").innerText()).toContain("synthetic PIN dashboard");
+    } finally { if (browser) await browser.close(); await new Promise<void>(ok => server.close(() => ok())); rmSync(profile, { recursive: true, force: true }); }
+  });
   it("uses the real browser with a simulated OAuth provider and no external network", async () => {
     const tempRoot = resolve(process.cwd());
     const profile = mkdtempSync(join(tempRoot, ".chrome-acceptance-"));
