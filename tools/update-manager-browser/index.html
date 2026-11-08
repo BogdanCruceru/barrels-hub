@@ -17,7 +17,7 @@
   let githubGeneration=0, githubTimer; const githubStatus=document.getElementById('github-status');
   const clearGithub=()=>{githubGeneration++;clearTimeout(githubTimer);githubStatus.textContent='GitHub: UNKNOWN; APPROVED_FOR_RELEASE: false.'};
   const clearRelease=()=>{releaseGeneration++;clearTimeout(releaseTimer);releaseArea.textContent='BLOCKED — analiza lipsește sau a expirat.'};
-  let dryGeneration=0; const clearDry=()=>{dryGeneration++;document.getElementById('devtest-dry-results').textContent='BLOCKED — simularea lipsește sau dovezile au expirat.'};
+  let dryGeneration=0, dryTimer; const clearDry=()=>{dryGeneration++;clearTimeout(dryTimer);document.getElementById('devtest-dry-results').textContent='BLOCKED — simularea lipsește sau dovezile au expirat.'};
   const clearLive=()=>{liveGeneration++; currentDev=null; clearTimeout(liveTimer); liveArea.textContent='UNKNOWN — nu există observații verificate.';clearDry()};
   const channel=typeof BroadcastChannel==='function' ? new BroadcastChannel('update-manager-local-logout') : null;
   if(channel) channel.onmessage=()=>{clearLive();clearRelease();clearGithub()};
@@ -81,7 +81,7 @@
   document.getElementById('live-refresh').addEventListener('click',refreshLive);
   document.getElementById('release-check').addEventListener('click',releaseCheck);
   document.getElementById('devtest-dry-run').addEventListener('click',async()=>{
-    const out=document.getElementById('devtest-dry-results'), sha=document.getElementById('candidate').value.trim(); out.replaceChildren();
+    const out=document.getElementById('devtest-dry-results'), sha=document.getElementById('candidate').value.trim(); clearTimeout(dryTimer); out.replaceChildren();
     const generation=++dryGeneration;
     text(out,'p','SIMULARE LOCALĂ — BLOCKED — NO DEPLOYMENT EXECUTED — authorizedToDeploy=false.');
     text(out,'p','Țintă Development/Test: proiect a7e9f609-19e0-43c6-bb00-0f2b0f3e6941; mediu d1e67287-4880-47c7-aae5-f98f48141298.');
@@ -92,7 +92,15 @@
     text(out,'p','Metodă propusă: Railway serviceInstanceDeployV2 cu commitSha exact, separat pentru API și Web; nu este implementată sau apelată.');
     text(out,'p','Branch GitHub candidat: feature/task-deadline; ultima configurație Railway observată: codex/approval-no-self-20261030. Diferență istorică; asocierea actuală și aprobarea: UNKNOWN.');
     text(out,'p','STOP: verifică sursa și aprobarea SHA, branch-ul, Auto Deploy, staged changes, permisiunile, configurația Web, schema, backup și restore, rollback, health și identitatea artefactului. Dovezile lipsă sau expirate rămân UNKNOWN/BLOCKED.');
-    if(!/^[a-f0-9]{40}$/.test(sha))return;
+    if(!/^[a-f0-9]{40}$/.test(sha)){text(out,'h3','Recuperare și compatibilitate DevTest — UNKNOWN');for(const id of ['backup_coverage','backup_integrity','restore_test','schema_compatibility','recovery_and_rollback'])text(out,'p',id+': UNKNOWN — candidat complet necesar.');return;}
+    try { const response=await fetch('/devtest-recovery?candidate='+sha,{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw Error();const d=await response.json();if(generation!==dryGeneration)return;
+      const observed=Date.parse(d.observedAt), age=Date.now()-observed; const ids=['backup_coverage','backup_integrity','restore_test','schema_compatibility','recovery_and_rollback'];
+      if(d.targetId!=='development-test'||d.projectId!=='a7e9f609-19e0-43c6-bb00-0f2b0f3e6941'||d.environmentId!=='d1e67287-4880-47c7-aae5-f98f48141298'||d.apiServiceId!=='c1bb2912-88df-49d1-9d47-d8de2338050c'||d.webServiceId!=='424378c4-f2a9-48b1-a95c-620871339aa8'||d.candidateSha!==sha||d.provenance!=='UNVERIFIED'||d.authorizedToDeploy!==false||d.verdict!=='BLOCKED'||!Number.isFinite(age)||age<0||age>30000||!Array.isArray(d.checks)||d.checks.length!==ids.length||!d.checks.every((c,i)=>c.id===ids[i]&&['UNKNOWN','BLOCKED'].includes(c.status)&&typeof c.detail==='string'))throw Error();
+      if(!['UNKNOWN','STALE','WITHIN_WINDOW_UNVERIFIED'].includes(d.evidenceFreshness)||!(d.evidenceObservedAt===null||typeof d.evidenceObservedAt==='string'))throw Error();
+      text(out,'h3','Recuperare și compatibilitate DevTest — dovezi neverificate');text(out,'p','Candidat '+sha+'; evaluat '+d.observedAt+'; sursă: '+d.declarationKind+'; dovezi observate: '+(d.evidenceObservedAt||'UNKNOWN')+'; prospețime: '+d.evidenceFreshness+'.');for(const c of d.checks)text(out,'p',c.id+': '+c.status+' — '+c.detail);
+      dryTimer=setTimeout(clearDry,Math.max(0,30000-age)+1);
+    }catch{if(generation===dryGeneration)text(out,'p','Recuperare și schemă: UNKNOWN — evaluare indisponibilă.');}
+    if(generation!==dryGeneration)return;
     try {const scenario=document.getElementById('devtest-scenario').value; const response=await fetch('/devtest-simulation?sha='+sha+'&scenario='+scenario,{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw Error();const d=await response.json();if(generation!==dryGeneration)return;
       if(d.mode!=='SIMULATED'||d.message!=='NO DEPLOYMENT EXECUTED'||d.provenance!=='SIMULATED_UNVERIFIED'||d.verdict!=='BLOCKED'||d.authorizedToDeploy!==false||d.sha!==sha||d.scenario!==scenario||d.targetId!=='development-test'||!['SIMULATED_SUCCESS','SIMULATED_FAILURE','SIMULATED_UNKNOWN','NOT_STARTED'].includes(d.outcomes?.api)||!['SIMULATED_SUCCESS','SIMULATED_FAILURE','SIMULATED_UNKNOWN','NOT_STARTED'].includes(d.outcomes?.web))throw Error();
       text(out,'p','ADAPTOR FICTIV — NO DEPLOYMENT EXECUTED: API '+d.outcomes.api+'; Web '+d.outcomes.web+'.');

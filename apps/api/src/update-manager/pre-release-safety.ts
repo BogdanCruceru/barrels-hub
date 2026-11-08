@@ -13,6 +13,10 @@ type O = Record<string, unknown>;
 const obj = (v: unknown): v is O => v !== null && typeof v === "object" && !Array.isArray(v);
 const exact = (v: unknown, keys: string[]): v is O => obj(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 const tri = (v: unknown) => v === null || typeof v === "boolean";
+/** Schema declarations alone never establish compatibility. */
+export function assessSchemaCompatibilityDeclaration(value: unknown): "BLOCKED" | "UNKNOWN" {
+  return value === false || value !== undefined && !tri(value) ? "BLOCKED" : "UNKNOWN";
+}
 const iso = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(v) && Number.isFinite(Date.parse(v)) && new Date(v).toISOString() === v;
 
 /** Compares explicit local Git SHAs and untrusted declarations; does not query any provider. */
@@ -60,7 +64,7 @@ export function assessPreReleaseSafety(input: unknown, now = new Date(), reposit
     add(id, relevant.some(c => c.status === "BLOCKED") ? "BLOCKED" : "UNKNOWN", stale ? "Declared evidence is stale or future; inspect the checkpoint independently." : "Backup and restore assertions are unverified; inspect the checkpoint independently.");
   }
   for (const [id, field] of [["schema_compatibility", "schemaCompatible"], ["provider_permissions", "providerPermissions"], ["application_permissions", "applicationPermissions"]] as const) {
-    const value = data[field]; add(id, value === false || value !== undefined && !tri(value) ? "BLOCKED" : "UNKNOWN", "Declaration is not authenticated or sufficient to establish this gate.");
+    const value = data[field]; add(id, assessSchemaCompatibilityDeclaration(value), "Declaration is not authenticated or sufficient to establish this gate.");
   }
   const approval = data.approval;
   let approvalStatus: Status = "UNKNOWN";

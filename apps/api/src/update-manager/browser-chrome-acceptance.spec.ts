@@ -101,6 +101,10 @@ describe("isolated Chrome dashboard acceptance", () => {
         else expect(text).not.toContain('activ: '+ 'b'.repeat(40));
       }
       for (const [scenario,expected] of [['success','SIMULATED_SUCCESS; Web SIMULATED_SUCCESS'],['web-fails','SIMULATED_SUCCESS; Web SIMULATED_FAILURE'],['api-fails','SIMULATED_FAILURE; Web NOT_STARTED'],['timeout','SIMULATED_UNKNOWN; Web NOT_STARTED'],['contradictory','SIMULATED_UNKNOWN; Web NOT_STARTED']]) { await page.locator('#devtest-scenario').selectOption(scenario!); await page.locator('#devtest-dry-run').click(); await expect.poll(async()=>await page.locator('#devtest-dry-results').innerText()).toContain(expected); const result=await page.locator('#devtest-dry-results').innerText(); expect(result).toContain('NO DEPLOYMENT EXECUTED'); expect(result).toContain('BLOCKED'); }
+      const recovery = await page.locator('#devtest-dry-results').innerText(); for (const id of ['backup_coverage','backup_integrity','restore_test','schema_compatibility','recovery_and_rollback']) expect(recovery).toContain(id+': UNKNOWN');
+      await page.route('**/devtest-recovery?*', async route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({targetId:'wrong',candidateSha:'a'.repeat(40),provenance:'VERIFIED',authorizedToDeploy:false,verdict:'BLOCKED',checks:[]})}));
+      await page.locator('#devtest-dry-run').click(); await expect.poll(async()=>await page.locator('#devtest-dry-results').innerText()).toContain('Recuperare și schemă: UNKNOWN');
+      await page.unroute('**/devtest-recovery?*');
       await page.unroute('**/live-status/development-test'); await page.locator('#candidate').fill('');
       let mode = "stale";
       await page.route("**/release-safety", async route => {
