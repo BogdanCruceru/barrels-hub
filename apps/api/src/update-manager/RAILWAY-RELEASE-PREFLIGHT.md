@@ -9,3 +9,5 @@ Optional declared snapshots are marked `MANUAL` or `SIMULATED` and checked again
 Optional configuration metadata is limited to project, environment and service IDs, observation time, and boolean-or-null indicators for API/Web auto-deploy, staged changes and concurrent deployments. It accepts no environment-variable names or values. This metadata is always a declaration: `false` does not prove a safe live configuration, while a declared `true` unsafe condition blocks the preflight. Missing, old or unverified configuration remains unknown. Effective permissions, service health, backup, schema compatibility and approval require separate evidence and are not established by this module. The existing [release plan](./RELEASE-PLAN.md) remains read-only.
 
 Tests use synthetic observations and mocks. No provider access, permission change, deployment or database action is performed.
+
+The separate [offline health observation evaluator](./HEALTH-OBSERVATIONS.md) prepares API/Web response checks without making requests or establishing authenticated service health. It does not change this preflight's health checks from UNKNOWN.
