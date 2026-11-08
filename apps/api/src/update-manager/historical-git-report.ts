@@ -8,9 +8,33 @@ import { isFullGitSha } from "./github-railway-comparison";
 type Category = "WEB" | "API" | "MIGRATION" | "CONFIGURATION" | "SECURITY" | "DOCUMENTATION" | "OTHER";
 type Change = { status: "A" | "M" | "D" | "T"; path: string; categories: Category[]; additionalReview: boolean };
 type Relation = "SAME" | "FROM_ANCESTOR" | "TO_ANCESTOR" | "DIVERGED" | "UNRELATED" | "UNKNOWN";
-type Report = { provenance: "HISTORICAL / NOT LIVE VERIFIED"; status: "UNKNOWN"; authorizedToDeploy: false; from: string | null; to: string | null; ancestry: Relation; changes: Change[] | null; reason: string | null; warning: string };
+type RiskFinding = { path: string; signals: string[]; environmentNames: string[] };
+type RiskAnalysis = { status: "UNKNOWN"; migrationOrder: "UNKNOWN"; numericVersionHintsAscending: number[]; migrationCandidates: { path: string; versionHints: number[] }[]; findings: RiskFinding[]; skipped: string[]; checks: string[]; limitation: string };
+type Report = { provenance: "HISTORICAL / NOT LIVE VERIFIED"; status: "UNKNOWN"; authorizedToDeploy: false; from: string | null; to: string | null; ancestry: Relation; changes: Change[] | null; reason: string | null; warning: string; riskAnalysis: RiskAnalysis };
 const label = "HISTORICAL / NOT LIVE VERIFIED" as const;
-const empty = (from: string | null, to: string | null, reason: string): Report => ({ provenance: label, status: "UNKNOWN", authorizedToDeploy: false, from, to, ancestry: "UNKNOWN", changes: null, reason, warning: "Paths are hints only; review contents, schema, recovery and authorization separately." });
+const blankRisk = (): RiskAnalysis => ({ status: "UNKNOWN", migrationOrder: "UNKNOWN", numericVersionHintsAscending: [], migrationCandidates: [], findings: [], skipped: [], checks: ["Verify live source and target identities and exact SHAs", "Verify target schema and ledger; review migration order and compatibility", "Review destructive SQL, constraints, permissions, authentication, API and configuration", "Verify backup, isolated restore, rollback and recovery coverage", "Obtain explicit approval and revalidate immediately before any separately authorized action"], limitation: "Heuristics only; numeric hints do not establish execution order; dynamic SQL, unchanged migration dependencies, secrets, live schema and compatibility are not verified." });
+const empty = (from: string | null, to: string | null, reason: string): Report => ({ provenance: label, status: "UNKNOWN", authorizedToDeploy: false, from, to, ancestry: "UNKNOWN", changes: null, reason, warning: "Paths are hints only; review contents, schema, recovery and authorization separately.", riskAnalysis: blankRisk() });
+
+/** Scans changed lines only; returns fixed labels and variable names, never source or values. */
+export function scanHistoricalRisk(patch: string): { signals: string[]; environmentNames: string[] } {
+  const lines = patch.split(/\r?\n/); let inHunk = false; const changed: string[] = [];
+  for (const line of lines) { if (line.startsWith("@@ ")) { inHunk = true; continue; } if (inHunk && (line.startsWith("+") || line.startsWith("-"))) changed.push(line.slice(1)); }
+  const s = changed.join("\n"), signals: string[] = [];
+  for (const [label, pattern] of [
+    ["DROP", /\bDROP\s+(?:TABLE|COLUMN|SCHEMA|INDEX|CONSTRAINT|TYPE|FUNCTION|POLICY|VIEW|TRIGGER|DATABASE|ROLE)\b/i],
+    ["DELETE", /\b(?:DELETE\s+FROM|TRUNCATE(?:\s+TABLE)?)\b/i],
+    ["CASCADE_DELETE", /\bON\s+DELETE\s+CASCADE\b/i],
+    ["ALTER", /\bALTER\s+(?:TABLE|COLUMN|TYPE|SCHEMA|DATABASE|ROLE)\b/i],
+    ["CONSTRAINT", /\b(?:CONSTRAINT|FOREIGN\s+KEY|PRIMARY\s+KEY|REFERENCES)\b|\bCHECK\s*\(/i],
+    ["PERMISSION", /\b(?:GRANT|REVOKE)\b|\b(?:CREATE|ALTER|DROP)\s+POLICY\b|\bROW\s+LEVEL\s+SECURITY\b/i],
+    ["DYNAMIC_SQL", /\b(?:EXECUTE|EXECUTE\s+IMMEDIATE)\b/i],
+    ["AUTHENTICATION_OR_AUTHORIZATION", /\b(?:authenticate|authorize|authorization|authentication|permission|permissions|roles?|rbac|jwt)\b/i],
+    ["ENVIRONMENT", /\bprocess\.env\b|\b(?:getenv|envvar|environmentvariable)\b/i],
+  ] as const) if (pattern.test(s)) signals.push(label);
+  const names = new Set<string>();
+  for (const m of s.matchAll(/\bprocess\.env(?:\.([A-Z][A-Z0-9_]{0,99})|\[["']([A-Z][A-Z0-9_]{0,99})["']\])/g)) { const name = m[1] ?? m[2]; if (name) names.add(name); }
+  return { signals, environmentNames: [...names].sort().slice(0, 100) };
+}
 
 /** Labels are conservative path hints, not content or security analysis. */
 export function classifyHistoricalPath(path: string): { categories: Category[]; additionalReview: boolean } {
@@ -61,7 +85,26 @@ export function compareHistoricalGit(fromInput: unknown, toInput: unknown, repos
       if (!status || !["A", "M", "D", "T"].includes(status) || !path || path.length > 1024 || /[\x00-\x1f\x7f]/.test(path)) return empty(from, to, "DIFF_INVALID");
       changes.push({ status: status as Change["status"], path, ...classifyHistoricalPath(path) });
     }
-    return { ...empty(from, to, ""), ancestry, changes, reason: null };
+    const riskAnalysis = blankRisk();
+    for (const change of changes) {
+      if (change.categories.includes("MIGRATION") || /^apps\/api\/src\/database\//i.test(change.path)) {
+        const hints = [...change.path.matchAll(/(?:schema[-_]?v|migration[-_]?v?|migrate[-_]?v?)(\d{1,4})/gi), ...change.path.matchAll(/(?:^|\/)migrations?\/v?(\d{1,4})(?:[_.-]|$)/gi), ...change.path.matchAll(/(?:^|\/)migrat(?:e|ion)[^/]*[-_]v(\d{1,4})(?:[_.-]|$)/gi)].map(m => Number(m[1]));
+        riskAnalysis.migrationCandidates.push({ path: change.path, versionHints: [...new Set(hints)].sort((a, b) => a - b) });
+      }
+    }
+    riskAnalysis.numericVersionHintsAscending = [...new Set(riskAnalysis.migrationCandidates.flatMap(candidate => candidate.versionHints))].sort((a, b) => a - b);
+    // Avoid reading likely secret-bearing files and cap work/output. No patch content leaves this function.
+    for (const change of changes.slice(0, 100)) {
+      if (/(^|\/)(\.env(?:\.|$)|secrets?(?:\/|\.)|credentials?(?:\/|\.))|\.(?:pem|key|p12|pfx)$/i.test(change.path)) { riskAnalysis.skipped.push(change.path); continue; }
+      const patch = run("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-color", "--ignore-submodules=none", "--unified=0", from, to, "--", change.path);
+      if (patch.status !== 0) { riskAnalysis.skipped.push(change.path); continue; }
+      let content: string; try { content = text(patch.stdout); } catch { riskAnalysis.skipped.push(change.path); continue; }
+      if (/^(?:Binary files .* differ|GIT binary patch|Submodule |(?:new file mode|deleted file mode) 160000|index [0-9a-f]+\.\.[0-9a-f]+ 160000)/m.test(content)) { riskAnalysis.skipped.push(change.path); continue; }
+      const finding = scanHistoricalRisk(content);
+      if (finding.signals.length || finding.environmentNames.length) riskAnalysis.findings.push({ path: change.path, ...finding });
+    }
+    if (changes.length > 100) riskAnalysis.skipped.push("ADDITIONAL_FILES_NOT_SCANNED");
+    return { ...empty(from, to, ""), ancestry, changes, reason: null, riskAnalysis };
   } catch { return empty(from, to, "GIT_UNAVAILABLE"); }
 }
 
