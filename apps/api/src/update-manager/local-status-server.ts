@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
+import { readVerifiedGitHubCandidate } from "./github-candidate";
 
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
@@ -57,6 +58,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
     }
     if (req.url === "/oauth/status" && oauth) return send(res, 200, JSON.stringify({ state: oauth.state(), authorizedToDeploy: false }), "application/json; charset=utf-8");
+    if (req.url === "/github-candidate" && oauth) { const owner = session; try { const report = await readVerifiedGitHubCandidate(); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID"); if (report.status === "VERIFIED_SOURCE" && report.expiresAt) report.expiresAt = new Date(Math.min(Date.parse(report.expiresAt), owner.expires)).toISOString(); return send(res, 200, JSON.stringify(report), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", approvedForRelease: false, authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const release = /^\/release-safety(?:\?candidate=([a-f0-9]{40}))?$/.exec(req.url ?? "");
     if (release && oauth) {
       const owner = session, valid = () => session === owner && Date.now() < owner.expires;

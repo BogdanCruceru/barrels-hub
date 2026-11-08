@@ -21,11 +21,13 @@ describe("isolated browser dashboard", () => {
     });
     expect((await get("/", nav)).status).toBe(401);
     expect((await get("/status/development-test", same)).status).toBe(401);
+    expect((await get("/github-candidate", same)).status).toBe(401);
     const login=await get("/",{...nav,authorization:"Basic "+Buffer.from("operator:"+pass).toString("base64")});
     expect(login.status).toBe(200); expect(login.body).toContain("SIMULARE: date sintetice"); expect(login.body).not.toContain(pass); expect(login.headers["set-cookie"]?.[0]).toContain("HttpOnly"); expect(login.headers["cache-control"]).toBe("no-store");
     for(const id of ["development-test","client-production","commercial"]) { const response=await get('/status/'+id,{...same,cookie:login.cookie}); const result=JSON.parse(response.body); expect(result).toMatchObject({instanceId:id,source:"SIMULATED_UNVERIFIED",status:"UNKNOWN",authorizedToDeploy:false}); expect(result.services.api.active).toBeNull(); }
     expect((await get("/status/development-test",{...same,cookie:login.cookie,host:"evil.invalid"})).status).toBe(403);
     expect((await get("/status/development-test",{...same,cookie:login.cookie,origin:"https://evil.invalid"})).status).toBe(403);
+    expect((await get("/github-candidate",{...same,cookie:login.cookie,origin:"https://evil.invalid"})).status).toBe(403);
     expect((await get("/status/development-test",{...same,cookie:login.cookie,"sec-fetch-site":"cross-site"})).status).toBe(403);
     expect((await get("/status/development-test",{...same,cookie:login.cookie},"POST")).status).toBe(405);
     expect((await get("/status/unknown",{...same,cookie:login.cookie})).status).toBe(404);

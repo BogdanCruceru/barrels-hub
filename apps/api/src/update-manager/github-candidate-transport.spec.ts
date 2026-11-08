@@ -1,0 +1,26 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+const fixture = vi.hoisted(() => ({ mode: "valid", requests: 0, spawns: 0, paths: [] as string[] }));
+vi.mock("node:child_process", async () => {
+  const { EventEmitter } = await import("node:events"); const { PassThrough } = await import("node:stream");
+  return { spawn: () => { fixture.spawns++; const child = new EventEmitter() as any; child.stdout = new PassThrough(); child.stdin = new PassThrough(); child.kill = () => {}; child.stdin.on("finish", () => { child.stdout.write("protocol=https\nhost=github.com\nusername=synthetic\npassword=synthetic-secret\n\n"); child.stdout.end(); setImmediate(() => child.emit("close", 0)); }); return child; } };
+});
+vi.mock("node:https", async () => {
+  const { EventEmitter } = await import("node:events");
+  return { request: (options: { path: string }, callback: (r: any) => void) => { const req = new EventEmitter() as any; req.destroy = () => req.emit("error", new Error("synthetic-secret")); req.end = () => setImmediate(() => {
+    fixture.requests++; fixture.paths.push(options.path); if (fixture.mode === "network") { req.emit("error", new Error("synthetic-secret")); return; }
+    const res = new EventEmitter() as any; res.statusCode = fixture.mode === "expired" ? 401 : 200; callback(res);
+    const body = options.path.endsWith("barrels-hub") ? { id: fixture.mode === "wrong-repo" ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : { ref: "refs/heads/feature/task-deadline", object: { type: "commit", sha: fixture.mode === "moved" && fixture.requests === 3 ? "b".repeat(40) : "a".repeat(40) } };
+    res.emit("data", Buffer.from(fixture.mode === "incomplete" ? "{}" : JSON.stringify(body))); res.emit("end");
+  }); return req; } };
+});
+import { readVerifiedGitHubCandidate } from "./github-candidate";
+beforeEach(() => { fixture.mode = "valid"; fixture.requests = 0; fixture.spawns = 0; fixture.paths = []; });
+describe("fixed GitHub transport with mocks only", () => {
+  it("verifies a stable private repository ref and never returns the credential", async () => {
+    const r = await readVerifiedGitHubCandidate(); expect(r).toMatchObject({ status: "VERIFIED_SOURCE", sha: "a".repeat(40), approvedForRelease: false, authorizedToDeploy: false });
+    expect(fixture.spawns).toBe(1); expect(fixture.requests).toBe(3); expect(fixture.paths[1]).toBe(fixture.paths[2]); expect(JSON.stringify(r)).not.toContain("synthetic-secret");
+  });
+  it.each(["wrong-repo", "moved", "expired", "incomplete", "network"])("keeps %s UNKNOWN", async mode => {
+    fixture.mode = mode; const r = await readVerifiedGitHubCandidate(); expect(r).toMatchObject({ status: "UNKNOWN", sha: null, approvedForRelease: false, authorizedToDeploy: false }); expect(JSON.stringify(r)).not.toContain("synthetic-secret");
+  });
+});

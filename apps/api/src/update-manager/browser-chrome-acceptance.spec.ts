@@ -48,6 +48,10 @@ describe("isolated Chrome dashboard acceptance", () => {
       await page.locator("#refresh").click(); await expect.poll(async () => await page.locator("#instances").innerText()).toContain("SIMULARE NEAUTENTIFICATĂ");
       stage = "RELEASE_SAFETY"; await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("VERDICT: BLOCKED");
       expect(await page.locator("#release-results").innerText()).toContain("Candidat: UNKNOWN");
+      stage = "GITHUB_CANDIDATE_UI";
+      await page.route("**/github-candidate", async route => { const now=Date.now(); await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/feature/task-deadline", sha: "a".repeat(40), observedAt: new Date(now).toISOString(), expiresAt: new Date(now+30000).toISOString(), approvedForRelease: false, authorizedToDeploy: false }) }); });
+      await page.locator("#github-candidate").click(); await expect.poll(async () => await page.locator("#github-status").innerText()).toContain("VERIFIED_SOURCE"); expect(await page.locator("#candidate").inputValue()).toBe("a".repeat(40)); expect(await page.locator("#github-status").innerText()).toContain("APPROVED_FOR_RELEASE: false");
+      await page.locator("#candidate").fill("invalid"); expect(await page.locator("#github-status").innerText()).toContain("UNKNOWN"); await page.unroute("**/github-candidate");
       await page.locator("#candidate").fill("invalid"); await page.locator("#release-check").click(); expect(await page.locator("#release-results").innerText()).toContain("SHA candidat invalid");
       await page.locator("#candidate").fill("");
       let mode = "stale";
