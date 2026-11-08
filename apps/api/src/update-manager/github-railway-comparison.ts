@@ -11,6 +11,8 @@ const isObject = (v: unknown): v is O => v !== null && typeof v === "object" && 
 const exact = (v: unknown, keys: readonly string[]): v is O => isObject(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const sha = /^[a-f0-9]{40}$/;
+/** Shared syntax check only; a matching SHA does not prove origin or authentication. */
+export const isFullGitSha = (value: unknown): value is string => typeof value === "string" && sha.test(value);
 const repo = /^[1-9][0-9]{0,19}$/;
 const instanceId = /^[a-z][a-z0-9_-]{1,63}$/;
 const branch = /^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$/;
