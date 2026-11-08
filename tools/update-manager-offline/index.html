@@ -49,7 +49,7 @@
     </div>
     <section aria-labelledby="status-title"><h2 id="status-title">3. Status servicii — exclusiv date sintetice</h2><p>Sursă: scenariu local, neautentificat. Nu reprezintă observații live.</p><div id="services" class="service-grid" aria-live="polite"></div></section>
     <section aria-labelledby="live-title"><h2 id="live-title">4. Status Railway local, numai citire</h2><p>Disponibil în aplicația desktop sau prin serverul local autentificat. Nu există executor de deployment.</p><label for="live-instance">Instanță aprobată</label><select id="live-instance"><option value="">Alege o instanță</option><option value="development-test">Development/Test</option><option value="client-production">Client Production</option><option value="commercial">Commercial</option></select><button id="live-read" type="button" disabled>Verifică statusul read-only</button><p id="live-result" role="status">UNKNOWN — fără citire live. Deployment activ UNKNOWN.</p><div id="live-services" class="service-grid"></div></section>
-    <section aria-labelledby="oauth-title"><h2 id="oauth-title">5. Conectare Railway</h2><p>Conectarea deschide Railway în browser pentru consimțământ read-only. Observațiile expiră după 60 de secunde și nu autorizează deploymentul.</p><button id="oauth-connect" type="button" disabled>Conectează Railway</button><p id="oauth-live-result" role="status">UNKNOWN — fără conectare OAuth. NO DEPLOYMENT EXECUTED.</p><p>Simularea folosește exclusiv date sintetice.</p><button id="oauth-simulate" type="button" disabled>Conectează Railway — simulare</button><p id="oauth-result" role="status">UNKNOWN — simulare neexecutată. NO DEPLOYMENT EXECUTED.</p></section>
+    <section aria-labelledby="oauth-title"><h2 id="oauth-title">5. Conectare Railway</h2><p>Conectarea deschide Railway în browser pentru consimțământ read-only. Observațiile expiră după 60 de secunde și nu autorizează deploymentul.</p><button id="oauth-connect" type="button" disabled>Conectează Railway</button><p id="oauth-live-result" role="status">UNKNOWN — fără conectare OAuth. NO DEPLOYMENT EXECUTED.</p><h3>Development/Test ↔ Client Production</h3><p>Conectează pe rând fiecare instanță; comparația folosește numai observații OAuth verificate și recente. SHA-urile nu stabilesc ordinea sau compatibilitatea.</p><p id="instance-comparison" role="status">API: UNKNOWN; Web: UNKNOWN. NO DEPLOYMENT EXECUTED.</p><p>Simularea folosește exclusiv date sintetice.</p><button id="oauth-simulate" type="button" disabled>Conectează Railway — simulare</button><p id="oauth-result" role="status">UNKNOWN — simulare neexecutată. NO DEPLOYMENT EXECUTED.</p></section>
   </main>
   <script>
     (() => {
@@ -109,21 +109,33 @@
       function desktopRead(instanceId, type = 'READ_STATUS') { return new Promise((resolve, reject) => { const requestId = ++sequence; const timer = setTimeout(() => { pending.delete(requestId); reject(new Error('unavailable')); }, type === 'CONNECT_OAUTH' ? 370000 : 60000); pending.set(requestId, { resolve, timer }); window.chrome.webview.postMessage({ type, instanceId, requestId }); }); }
       if (localServer || desktop) { document.getElementById('mode-notice').textContent = 'SIMULARE + STATUS RAILWAY READ-ONLY — selecția și release-urile demo rămân sintetice. NO DEPLOYMENT EXECUTED.'; document.querySelector('header p').textContent = 'INSTRUMENT LOCAL · SIMULARE ȘI STATUS READ-ONLY'; }
       const oauthButton = document.getElementById('oauth-simulate'), oauthResult = document.getElementById('oauth-result'), oauthConnect = document.getElementById('oauth-connect'), oauthLiveResult = document.getElementById('oauth-live-result');
+      const snapshots = new Map(), generations = new Map(), comparison = document.getElementById('instance-comparison');
+      const compareInstances = () => {
+        const now = Date.now(), a = snapshots.get('development-test'), b = snapshots.get('client-production');
+        const fresh = s => s && now >= s.time && now - s.time < 60000;
+        if (!fresh(a) || !fresh(b)) { comparison.textContent = 'API: UNKNOWN; Web: UNKNOWN — observații lipsă sau expirate. NO DEPLOYMENT EXECUTED.'; return; }
+        if (new Set([a.apiId, a.webId, b.apiId, b.webId]).size !== 4) { comparison.textContent = 'API: UNKNOWN; Web: UNKNOWN — identități de deployment contradictorii. NO DEPLOYMENT EXECUTED.'; return; }
+        const same = role => a[role] === b[role] ? 'SAME' : 'DIFFERENT';
+        comparison.textContent = 'API: ' + same('api') + ' (Development/Test ' + a.api + '; Client Production ' + b.api + '); Web: ' + same('web') + ' (Development/Test ' + a.web + '; Client Production ' + b.web + '). Proveniență: Railway OAuth VERIFIED; Development/Test: ' + a.observedAt + '; Client Production: ' + b.observedAt + '. NO DEPLOYMENT EXECUTED.';
+      };
+      let comparisonTimer = null;
+      const refreshComparison = () => { clearTimeout(comparisonTimer); compareInstances(); const now = Date.now(); const times = [...snapshots.values()].map(s => s.time + 60000 - now).filter(ms => ms > 0); if (times.length) comparisonTimer = setTimeout(refreshComparison, Math.min(...times)); };
       let verifiedTimer = null, verifiedAt = null;
       const expireVerified = () => { clearTimeout(verifiedTimer); verifiedAt = null; oauthLiveResult.textContent = 'UNKNOWN — observația Railway a expirat. NO DEPLOYMENT EXECUTED.'; };
       const checkVerifiedAge = () => { if (verifiedAt !== null && (Date.now() < verifiedAt || Date.now() - verifiedAt >= 60000)) expireVerified(); };
-      document.addEventListener('visibilitychange', checkVerifiedAge); window.addEventListener('focus', checkVerifiedAge);
+      document.addEventListener('visibilitychange', () => { checkVerifiedAge(); refreshComparison(); }); window.addEventListener('focus', () => { checkVerifiedAge(); refreshComparison(); });
       liveInstance.addEventListener('change', () => { clearTimeout(verifiedTimer); verifiedAt = null; liveButton.disabled = !(localServer || desktop) || !liveInstance.value; oauthButton.disabled = !desktop || !liveInstance.value; oauthConnect.disabled = !desktop || !liveInstance.value; oauthResult.textContent = 'UNKNOWN — simulare neexecutată. NO DEPLOYMENT EXECUTED.'; oauthLiveResult.textContent = 'UNKNOWN — fără conectare OAuth. NO DEPLOYMENT EXECUTED.'; liveServices.replaceChildren(); liveResult.textContent = 'UNKNOWN — fără citire live. Deployment activ UNKNOWN.'; });
       oauthConnect.addEventListener('click', async () => {
-        const selected = liveInstance.value; clearTimeout(verifiedTimer); verifiedAt = null; oauthConnect.disabled = true; oauthLiveResult.textContent = 'Se așteaptă conectarea Railway în browser…';
+        const selected = liveInstance.value, generation = (generations.get(selected) || 0) + 1; generations.set(selected, generation); snapshots.delete(selected); refreshComparison(); clearTimeout(verifiedTimer); verifiedAt = null; oauthConnect.disabled = true; oauthLiveResult.textContent = 'Se așteaptă conectarea Railway în browser…';
         try {
           const data = await desktopRead(selected, 'CONNECT_OAUTH');
-          if (selected !== liveInstance.value || data.status !== 'UNKNOWN' || !['UNVERIFIED', 'VERIFIED'].includes(data.provenance) || data.authorizedToDeploy !== false || !data.services) throw new Error('invalid');
+          if (selected !== liveInstance.value || generations.get(selected) !== generation || data.status !== 'UNKNOWN' || !['UNVERIFIED', 'VERIFIED'].includes(data.provenance) || data.authorizedToDeploy !== false || !data.services) throw new Error('invalid');
           const value = role => { const row = data.services[role]; return row && typeof row.sha === 'string' && /^[a-f0-9]{40}$/.test(row.sha) ? row.sha : 'UNKNOWN'; };
           if (data.provenance === 'VERIFIED') {
             const observed = typeof data.observedAt === 'string' ? Date.parse(data.observedAt) : NaN, age = Date.now() - observed;
             const api = data.services.api, web = data.services.web, validId = row => row && typeof row.id === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(row.id);
             if (!Number.isFinite(observed) || new Date(observed).toISOString() !== data.observedAt || age < 0 || age >= 60000 || !validId(api) || !validId(web) || api.id === web.id || value('api') === 'UNKNOWN' || value('web') === 'UNKNOWN') throw new Error('invalid');
+            if (selected === 'development-test' || selected === 'client-production') { snapshots.set(selected, { time: observed, observedAt: data.observedAt, api: api.sha, web: web.sha, apiId: api.id, webId: web.id }); refreshComparison(); }
             oauthLiveResult.textContent = 'RAILWAY OAUTH VERIFIED — API: ' + api.id + ' / ' + api.sha + '; Web: ' + web.id + ' / ' + web.sha + '. Comparare SHA: ' + (api.sha === web.sha ? 'SAME' : 'DIFFERENT') + '. Observat: ' + data.observedAt + '. NO DEPLOYMENT EXECUTED.';
             verifiedAt = observed; verifiedTimer = setTimeout(expireVerified, 60000 - age);
             return;

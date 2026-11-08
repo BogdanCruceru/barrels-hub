@@ -128,6 +128,30 @@ describe("isolated offline update prototype", () => {
     const text = dom.window.document.getElementById("oauth-live-result")?.textContent ?? "";
     expect(text).toContain("11111111-1111-1111-1111-111111111111"); expect(text).toContain("22222222-2222-2222-2222-222222222222"); expect(text).toContain("NO DEPLOYMENT EXECUTED"); dom.window.close();
   });
+  it("compares only fresh verified target observations and invalidates on failure and expiry", async () => {
+    const listeners: Array<(event: { data: unknown }) => void> = [];
+    let rejectClient = false, collision = false, unauthorized = false;
+    const send = (message: { instanceId: string; requestId: number }) => {
+      const dev = message.instanceId === "development-test";
+      const data = { status: "UNKNOWN", provenance: !dev && rejectClient ? "UNVERIFIED" : "VERIFIED", authorizedToDeploy: unauthorized, observedAt: new Date().toISOString(), services: { api: { id: (dev || collision ? "1" : "3").repeat(8) + "-1111-1111-1111-111111111111", sha: "a".repeat(40) }, web: { id: (dev ? "2" : "4").repeat(8) + "-2222-2222-2222-222222222222", sha: (dev ? "b" : "c").repeat(40) } } };
+      for (const receive of listeners) receive({ data: { type: "STATUS_RESULT", requestId: message.requestId, data } });
+    };
+    const dom = new JSDOM(html, { url: "https://update-manager.local/", runScripts: "dangerously", beforeParse(window) { Object.defineProperty(window, "chrome", { value: { webview: { addEventListener: (_: string, cb: (event: { data: unknown }) => void) => listeners.push(cb), postMessage: send } } }); } });
+    const selection = dom.window.document.getElementById("live-instance") as HTMLSelectElement;
+    const read = (id: string) => { selection.value = id; selection.dispatchEvent(new dom.window.Event("change")); (dom.window.document.getElementById("oauth-connect") as HTMLButtonElement).click(); };
+    const result = () => dom.window.document.getElementById("instance-comparison")?.textContent ?? "";
+    read("development-test"); await vi.waitFor(() => expect(dom.window.document.getElementById("oauth-live-result")?.textContent).toContain("VERIFIED"));
+    expect(result()).toContain("API: UNKNOWN");
+    read("client-production"); await vi.waitFor(() => expect(result()).toContain("Web: DIFFERENT"));
+    expect(result()).toContain("API: SAME"); expect(result()).toContain("Railway OAuth VERIFIED"); expect(result()).toContain("NO DEPLOYMENT EXECUTED");
+    rejectClient = true; read("client-production"); await vi.waitFor(() => expect(result()).toContain("API: UNKNOWN"));
+    rejectClient = false; read("client-production"); await vi.waitFor(() => expect(result()).toContain("API: SAME"));
+    collision = true; read("client-production"); await vi.waitFor(() => expect(result()).toContain("contradictorii"));
+    collision = false; read("client-production"); await vi.waitFor(() => expect(result()).toContain("API: SAME"));
+    unauthorized = true; read("client-production"); await vi.waitFor(() => expect(result()).toContain("API: UNKNOWN"));
+    unauthorized = false; read("client-production"); await vi.waitFor(() => expect(result()).toContain("API: SAME"));
+    vi.spyOn(dom.window.Date, "now").mockReturnValue(Date.now() + 61000); dom.window.dispatchEvent(new dom.window.Event("focus")); expect(result()).toContain("API: UNKNOWN"); dom.window.close();
+  });
   it.each(["TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED"])("displays only the allowed token diagnostic %s", async code => {
     const listeners: Array<(event: { data: unknown }) => void> = [];
     const send = (message: { requestId: number }) => { for (const receive of listeners) receive({ data: { type: "STATUS_RESULT", requestId: message.requestId, data: { status: "UNKNOWN", provenance: "UNVERIFIED", authorizedToDeploy: false, diagnostics: [code, "synthetic-secret"], services: { api: null, web: null } } } }); };
