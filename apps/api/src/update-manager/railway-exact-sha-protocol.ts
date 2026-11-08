@@ -1,0 +1,35 @@
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+
+// Contract: https://docs.railway.com/integrations/api/manage-services
+const URL = "https://backboard.railway.com/graphql/v2";
+const MUTATION = "mutation serviceInstanceDeployV2($serviceId: String!, $environmentId: String!, $commitSha: String!) { serviceInstanceDeployV2(serviceId: $serviceId, environmentId: $environmentId, commitSha: $commitSha) }";
+const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+type FakeReply = { kind: "response"; status: number; body: string } | { kind: "timeout" | "network-error" };
+type Request = Readonly<{ url: string; method: "POST"; contentType: "application/json"; body: string }>;
+type FakeHttp = Readonly<{ calls: () => readonly Request[] }>;
+const fakes = new WeakMap<FakeHttp, { reply: FakeReply; calls: Request[] }>();
+
+/** Only this sealed, in-memory fake is accepted; it has no callback or network capability. */
+export function createInMemoryRailwayHttp(reply: FakeReply): FakeHttp {
+  const calls: Request[] = [], fake = Object.freeze({ calls: () => calls.slice() });
+  fakes.set(fake, { reply, calls }); return fake;
+}
+
+/** Contract test harness only. No credentials, actual HTTP client or production entry point. */
+export function exerciseExactShaProtocol(input: { projectId: unknown; environmentId: unknown; serviceId: unknown; sha: unknown }, http: FakeHttp) {
+  const fake = fakes.get(http);
+  const blocked = (reason: string) => ({ mode: "SIMULATED_UNVERIFIED" as const, authorizedToDeploy: false as const, outcome: "UNKNOWN" as const, reason, deploymentId: null, retry: false as const });
+  if (!fake) return blocked("UNTRUSTED_TRANSPORT");
+  if (input.projectId !== target.projectId || input.environmentId !== target.environmentId || (input.serviceId !== target.apiServiceId && input.serviceId !== target.webServiceId) || typeof input.sha !== "string" || !/^[a-f0-9]{40}$/.test(input.sha)) return blocked("INVALID_TARGET_OR_SHA");
+  const request: Request = Object.freeze({ url: URL, method: "POST", contentType: "application/json", body: JSON.stringify({ query: MUTATION, variables: { serviceId: input.serviceId, environmentId: target.environmentId, commitSha: input.sha } }) });
+  fake.calls.push(request);
+  const reply = fake.reply;
+  if (reply.kind !== "response") return blocked(reply.kind === "timeout" ? "TIMEOUT_UNKNOWN" : "NETWORK_UNKNOWN");
+  if (!Number.isInteger(reply.status) || reply.status !== 200) return blocked("HTTP_UNKNOWN");
+  if (typeof reply.body !== "string" || Buffer.byteLength(reply.body, "utf8") > 131072) return blocked("RESPONSE_INVALID");
+  let data: unknown; try { data = JSON.parse(reply.body); } catch { return blocked("RESPONSE_INVALID"); }
+  if (!object(data) || Object.hasOwn(data, "errors") || !object(data.data) || Object.keys(data.data).length !== 1 || typeof data.data.serviceInstanceDeployV2 !== "string" || !uuid.test(data.data.serviceInstanceDeployV2)) return blocked("GRAPHQL_UNKNOWN");
+  return { mode: "SIMULATED_UNVERIFIED" as const, authorizedToDeploy: false as const, outcome: "SIMULATED_ACCEPTED" as const, reason: "FAKE_RESPONSE_ONLY" as const, deploymentId: data.data.serviceInstanceDeployV2, retry: false as const };
+}
