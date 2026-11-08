@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Update Manager — simulare</title>
+<style>body{font:16px system-ui,sans-serif;margin:auto;padding:1.2rem;max-width:68rem;background:#f4f6f8;color:#152735}header,section{background:white;padding:1rem;border-radius:.6rem;margin-bottom:1rem}h1,h2{margin:.3rem 0}.warning{color:#842b12;font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}.sha{overflow-wrap:anywhere;font-family:monospace}button{padding:.6rem 1rem}dt{font-weight:700}dd{margin:0 0 .6rem}</style></head>
+<body><header><h1>Update Manager — dashboard local</h1><p class="warning">SIMULARE: date sintetice, fără conexiune Railway. NO DEPLOYMENT EXECUTED.</p><p>Nu există executor de deployment. Autorizare deployment: false.</p><button id="refresh" type="button">Încarcă simularea</button></header>
+<main><section><h2>Instanțe și servicii</h2><div id="instances" class="grid" aria-live="polite"></div></section><section><h2>Comparație Development/Test → Client Production</h2><p id="comparison">API: UNKNOWN; Web: UNKNOWN — lipsesc observații autentificate.</p><p>SHA-urile diferite nu stabilesc ordinea sau compatibilitatea.</p></section></main>
+<script>
+(() => {
+  const targets = [['development-test','Development/Test'],['client-production','Client Production'],['commercial','Commercial']];
+  const area = document.getElementById('instances');
+  const text = (parent, tag, value) => { const e=document.createElement(tag); e.textContent=value; parent.appendChild(e); return e; };
+  let generation=0, timer;
+  function display(items) {
+    area.replaceChildren();
+    for (const [id,label] of targets) {
+      const card=text(area,'section',''), report=items.get(id); text(card,'h3',label);
+      if (!report) { text(card,'p','UNKNOWN — date lipsă sau indisponibile.'); continue; }
+      const valid=report.instanceId===id && report.source==='SIMULATED_UNVERIFIED' && report.status==='UNKNOWN' && report.authorizedToDeploy===false && typeof report.observedAt==='string' && Number.isFinite(Date.parse(report.observedAt));
+      const age=valid ? Date.now()-Date.parse(report.observedAt) : NaN;
+      if (!valid || age<0 || age>60000) { text(card,'p','UNKNOWN — date invalide, contradictorii sau expirate.'); continue; }
+      text(card,'p','SURSĂ: SIMULARE NEAUTENTIFICATĂ — nu este observație Railway.');
+      text(card,'p','Observat: '+report.observedAt+' | Expiră: '+new Date(Date.parse(report.observedAt)+60000).toISOString());
+      for (const role of ['api','web']) {
+        const service=report.services && report.services[role], sha=service && service.active===null && service.latest && service.latest.sha;
+        text(card,'h4',role.toUpperCase());
+        text(card,'p','Deployment activ: UNKNOWN');
+        text(card,'p',typeof sha==='string' && /^[a-f0-9]{40}$/.test(sha) ? 'SHA ultim deployment SIMULAT: '+sha : 'SHA: UNKNOWN').className='sha';
+      }
+    }
+  }
+  async function refresh() {
+    const current=++generation; clearTimeout(timer); const items=new Map(); display(items);
+    await Promise.all(targets.map(async ([id]) => { try { const r=await fetch('/status/'+id,{cache:'no-store',credentials:'same-origin'}); if(r.ok) items.set(id,await r.json()); } catch {} }));
+    function update() { if(current!==generation)return; display(items); const delays=[...items.values()].map(x=>Date.parse(x.observedAt)+60000-Date.now()).filter(x=>Number.isFinite(x)&&x>=0); if(delays.length) timer=setTimeout(update,Math.min(...delays)+1); }
+    update();
+  }
+  document.getElementById('refresh').addEventListener('click',refresh); display(new Map());
+})();
+</script></body></html>
