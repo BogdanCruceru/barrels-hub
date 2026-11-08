@@ -15,7 +15,8 @@ describe("isolated Chrome dashboard acceptance", () => {
     const pass = "synthetic-operator-password-123456";
     const exchange = vi.fn(async () => ({ access_token: "synthetic-private-access", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 }));
     let oauthSession: ReturnType<typeof createLocalOAuthSession> | undefined;
-    const oauth = createBrowserOAuth(valid => oauthSession = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, undefined, valid));
+    const mockedReader = vi.fn(async () => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, authorizedToDeploy: false as const, observedAt: new Date().toISOString(), diagnostics: [], services: { api: null, web: null } }));
+    const oauth = createBrowserOAuth(valid => oauthSession = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, mockedReader, valid));
     const reader = vi.fn(async () => ({ instanceId: "development-test", status: "UNKNOWN" as const, authorizedToDeploy: false as const, source: "SIMULATED_UNVERIFIED" as const, observedAt: new Date().toISOString(), reasons: [], services: { api: { serviceId: "synthetic-api", active: null, latest: null }, web: { serviceId: "synthetic-web", active: null, latest: null } } }));
     const html = readFileSync(resolve("../../tools/update-manager-browser/index.html"), "utf8");
     const server = createLocalStatusServer(pass, html, reader, oauth);
@@ -51,6 +52,8 @@ describe("isolated Chrome dashboard acceptance", () => {
       stage = "OAUTH_CALLBACK"; const popupPromise = page.waitForEvent("popup"); await page.locator("#connect").click(); const popup = await popupPromise;
       await expect.poll(() => oauthSession?.isAuthenticated() === true).toBe(true);
       expect(exchange).toHaveBeenCalledOnce(); expect(await popup.locator("body").innerText()).not.toContain("synthetic-private-access");
+      stage = "MOCKED_LIVE_STATUS"; await page.locator("#live-refresh").click(); await expect.poll(() => mockedReader.mock.calls.length).toBe(3);
+      expect(await page.locator("#live-results").innerText()).toContain("UNKNOWN"); expect(await page.locator("#live-results").innerText()).not.toContain("VERIFIED —");
       stage = "LOGOUT"; await page.locator("#logout").click(); await expect.poll(() => oauthSession?.isAuthenticated() === false).toBe(true);
       expect(await page.locator("#oauth-status").innerText()).toContain("închisă");
       expect(await page.evaluate(async () => (await fetch('/status/development-test')).status)).toBe(401);

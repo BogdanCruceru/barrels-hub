@@ -1,18 +1,32 @@
 import { createLocalOAuthSession } from "./railway-oauth-local";
-import { createRailwayOAuthTransport } from "./railway-oauth-transport";
+import { createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments } from "./railway-oauth-transport";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import type { BrowserOAuthHooks } from "./local-status-server";
 
 const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
 type Session = ReturnType<typeof createLocalOAuthSession>;
 
-/** No deployment queries or observations are exposed in this step. */
-export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, undefined, valid)): BrowserOAuthHooks {
+export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid)): BrowserOAuthHooks {
   let current: Session | undefined;
   let completed = false;
   let generation = 0;
   const close = () => { generation++; const old = current; current = undefined; completed = false; if (old) void old.close(); };
   return {
     close,
+    async read(instanceId, valid, operatorExpiresAt) {
+      const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === instanceId);
+      const candidate = current, seq = generation;
+      const unknown = { instanceId, provenance: "UNVERIFIED", status: "UNKNOWN", authorizedToDeploy: false, observedAt: null, expiresAt: null, services: { api: null, web: null } };
+      if (!target || !candidate || !completed || !valid() || !candidate.isAuthenticated()) return unknown;
+      try {
+        const report = await candidate.read(instanceId);
+        const now = Date.now(), tokenExpiry = candidate.expiresAt();
+        if (candidate !== current || seq !== generation || !valid() || !candidate.isAuthenticated() || tokenExpiry === null || !("provenance" in report) || !isTrustedRailwayReport(report, instanceId) || !report.observedAt || !report.services.api || !report.services.web) return unknown;
+        const observed = Date.parse(report.observedAt), expires = Math.min(observed + 30_000, tokenExpiry, operatorExpiresAt);
+        if (!Number.isFinite(observed) || observed > now || expires <= now) return unknown;
+        return { instanceId, status: "UNKNOWN", provenance: "VERIFIED", source: "RAILWAY_OAUTH", authorizedToDeploy: false, observedAt: report.observedAt, expiresAt: new Date(expires).toISOString(), projectId: target.projectId, environmentId: target.environmentId, services: { api: { serviceId: target.apiServiceId, ...report.services.api }, web: { serviceId: target.webServiceId, ...report.services.web } } };
+      } catch { return unknown; }
+    },
     async begin(valid) {
       if (current && completed && !current.isAuthenticated()) close();
       if (current || !valid()) throw new Error("OAUTH_UNAVAILABLE");

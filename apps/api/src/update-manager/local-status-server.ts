@@ -7,7 +7,7 @@ import { readRailwayStatus } from "./railway-read-only";
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
 type Session = { token: string; expires: number };
-export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void };
+export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
 export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks) {
@@ -55,6 +55,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       try { const url = await oauth!.begin(() => session === owner && Date.now() < owner.expires); if (session !== owner || Date.now() >= owner.expires) { oauth!.close(); return send(res, 401, "UNAUTHORIZED"); } return send(res, 200, JSON.stringify({ authorizationUrl: url, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
       catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
     }
+    const live = /^\/live-status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
+    if (live && oauth) { const owner = session; try { const report = await oauth.read(live[1]!, () => session === owner && Date.now() < owner.expires, owner.expires); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "UNAUTHORIZED"); return send(res, 200, JSON.stringify(report), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const path = /^\/status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
     if (!path) return send(res, 404, "NOT FOUND");
     try {

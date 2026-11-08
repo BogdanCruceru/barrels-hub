@@ -63,7 +63,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
   }
   const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed || !sessionValid()) { clear(); return false; } return true; };
-  return Object.freeze({ begin, close, isAuthenticated, diagnostic: () => diagnostic, read: async (instanceId: unknown) => {
+  return Object.freeze({ begin, close, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, read: async (instanceId: unknown) => {
     const empty = { status: "UNKNOWN" as const, authorizedToDeploy: false as const, observedAt: null, services: { api: null, web: null } };
     if (!isAuthenticated() || !session) return empty;
     const current = session;
