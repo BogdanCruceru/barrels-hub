@@ -8,6 +8,18 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 type FakeReply = { kind: "response"; status: number; body: string } | { kind: "timeout" | "network-error" };
 type Request = Readonly<{ url: string; method: "POST"; contentType: "application/json"; body: string }>;
+export function buildExactShaRequest(input: { projectId: unknown; environmentId: unknown; serviceId: unknown; sha: unknown }): Request | null {
+  if (input.projectId !== target.projectId || input.environmentId !== target.environmentId || (input.serviceId !== target.apiServiceId && input.serviceId !== target.webServiceId) || typeof input.sha !== "string" || !/^[a-f0-9]{40}$/.test(input.sha)) return null;
+  return Object.freeze({ url: URL, method: "POST", contentType: "application/json", body: JSON.stringify({ query: MUTATION, variables: { serviceId: input.serviceId, environmentId: target.environmentId, commitSha: input.sha } }) });
+}
+
+export function parseExactShaReply(status: number, body: string): { reason: string; deploymentId: string | null } {
+  if (!Number.isInteger(status) || status !== 200) return { reason: "HTTP_UNKNOWN", deploymentId: null };
+  if (typeof body !== "string" || Buffer.byteLength(body, "utf8") > 131072) return { reason: "RESPONSE_INVALID", deploymentId: null };
+  let data: unknown; try { data = JSON.parse(body); } catch { return { reason: "RESPONSE_INVALID", deploymentId: null }; }
+  if (!object(data) || Object.hasOwn(data, "errors") || !object(data.data) || Object.keys(data.data).length !== 1 || typeof data.data.serviceInstanceDeployV2 !== "string" || !uuid.test(data.data.serviceInstanceDeployV2)) return { reason: "GRAPHQL_UNKNOWN", deploymentId: null };
+  return { reason: "ACCEPTED_UNVERIFIED", deploymentId: data.data.serviceInstanceDeployV2 };
+}
 type FakeHttp = Readonly<{ calls: () => readonly Request[] }>;
 const fakes = new WeakMap<FakeHttp, { reply: FakeReply; calls: Request[] }>();
 
@@ -22,14 +34,12 @@ export function exerciseExactShaProtocol(input: { projectId: unknown; environmen
   const fake = fakes.get(http);
   const blocked = (reason: string) => ({ mode: "SIMULATED_UNVERIFIED" as const, authorizedToDeploy: false as const, outcome: "UNKNOWN" as const, reason, deploymentId: null, retry: false as const });
   if (!fake) return blocked("UNTRUSTED_TRANSPORT");
-  if (input.projectId !== target.projectId || input.environmentId !== target.environmentId || (input.serviceId !== target.apiServiceId && input.serviceId !== target.webServiceId) || typeof input.sha !== "string" || !/^[a-f0-9]{40}$/.test(input.sha)) return blocked("INVALID_TARGET_OR_SHA");
-  const request: Request = Object.freeze({ url: URL, method: "POST", contentType: "application/json", body: JSON.stringify({ query: MUTATION, variables: { serviceId: input.serviceId, environmentId: target.environmentId, commitSha: input.sha } }) });
+  const request = buildExactShaRequest(input);
+  if (!request) return blocked("INVALID_TARGET_OR_SHA");
   fake.calls.push(request);
   const reply = fake.reply;
   if (reply.kind !== "response") return blocked(reply.kind === "timeout" ? "TIMEOUT_UNKNOWN" : "NETWORK_UNKNOWN");
-  if (!Number.isInteger(reply.status) || reply.status !== 200) return blocked("HTTP_UNKNOWN");
-  if (typeof reply.body !== "string" || Buffer.byteLength(reply.body, "utf8") > 131072) return blocked("RESPONSE_INVALID");
-  let data: unknown; try { data = JSON.parse(reply.body); } catch { return blocked("RESPONSE_INVALID"); }
-  if (!object(data) || Object.hasOwn(data, "errors") || !object(data.data) || Object.keys(data.data).length !== 1 || typeof data.data.serviceInstanceDeployV2 !== "string" || !uuid.test(data.data.serviceInstanceDeployV2)) return blocked("GRAPHQL_UNKNOWN");
-  return { mode: "SIMULATED_UNVERIFIED" as const, authorizedToDeploy: false as const, outcome: "SIMULATED_ACCEPTED" as const, reason: "FAKE_RESPONSE_ONLY" as const, deploymentId: data.data.serviceInstanceDeployV2, retry: false as const };
+  const parsed = parseExactShaReply(reply.status, reply.body);
+  if (!parsed.deploymentId) return blocked(parsed.reason);
+  return { mode: "SIMULATED_UNVERIFIED" as const, authorizedToDeploy: false as const, outcome: "SIMULATED_ACCEPTED" as const, reason: "FAKE_RESPONSE_ONLY" as const, deploymentId: parsed.deploymentId, retry: false as const };
 }
