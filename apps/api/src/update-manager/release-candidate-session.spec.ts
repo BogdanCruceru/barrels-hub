@@ -7,17 +7,18 @@ import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createLocalStatusServer } from "./local-status-server";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 
-const f = vi.hoisted(() => ({ github: null as any, client: null as any, commercial: null as any, railway: {} as Record<string, any>, trusted: new WeakSet<object>(), calls: 0 }));
-vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (id: string) => { f.calls++; return id === 'commercial' ? f.commercial : id === 'client-production' ? f.client : f.github; }, isTrustedGithubCandidate: (x: unknown) => x === f.github || x === f.client || x === f.commercial }));
+const f = vi.hoisted(() => ({ github: null as any, client: null as any, clientCandidate: null as any, commercial: null as any, railway: {} as Record<string, any>, trusted: new WeakSet<object>(), calls: 0, rejectGithub: false }));
+vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (id: string, selection?: string) => { f.calls++; return id === 'commercial' ? f.commercial : id === 'client-production' ? selection && selection !== 'source' ? f.clientCandidate : f.client : f.github; }, isTrustedGithubCandidate: (x: unknown) => !f.rejectGithub && (x === f.github || x === f.client || x === f.clientCandidate || x === f.commercial) }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (x: object) => f.trusted.has(x) }));
 const servers: ReturnType<typeof createLocalStatusServer>[] = [], pass = "synthetic-operator-password-12345", sha = "a".repeat(40);
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(servers.splice(0).map(s => new Promise<void>(done => s.close(() => done())))); });
 async function setup(file?: string) {
   const now = Date.now(), observedAt = new Date(now).toISOString(), expiresAt = new Date(now + 25000).toISOString();
-  f.calls = 0; f.trusted = new WeakSet(); f.railway = {};
+  f.calls = 0; f.trusted = new WeakSet(); f.railway = {}; f.rejectGithub = false;
   f.github = { instanceId: "development-test", status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/codex/approval-no-self-20261030", sha, observedAt, expiresAt, approvedForRelease: false, authorizedToDeploy: false };
   f.commercial = { ...f.github, instanceId: 'commercial', ref: 'refs/heads/commercial/v20-tls-release-20261105' };
   f.client = { ...f.github, instanceId: 'client-production', ref: 'refs/heads/client/approval-safety-20261030' };
+  f.clientCandidate = { ...f.client, ref: 'refs/heads/candidate/client-web-ios-2bdd6989', sha: '2bdd69898676d6129fb0fd9cca08e9769fcc5f91' };
   for (const t of APPROVED_READ_ONLY_TARGETS) {
     const r = { instanceId: t.id, projectId: t.projectId, environmentId: t.environmentId, provenance: "VERIFIED", source: "RAILWAY_OAUTH", authorizedToDeploy: false, observedAt, expiresAt, services: { api: { serviceId: t.apiServiceId, id: "11111111-1111-1111-1111-111111111111", sha: "b".repeat(40), state: "SUCCESS" }, web: { serviceId: t.webServiceId, id: "22222222-2222-2222-2222-222222222222", sha, state: "SUCCESS" } } };
     f.railway[t.id] = r; f.trusted.add(r);
@@ -50,6 +51,53 @@ describe("session-bound release candidate view", () => {
     const id='client-production', s = await setup(); const source = JSON.parse((await s.get('/release-candidate-source/'+id)).body); expect(source).toMatchObject({status:'VERIFIED_SOURCE',ref:'refs/heads/client/approval-safety-20261030'});
     await s.get('/live-status/'+id); const view=JSON.parse((await s.get(s.view(id,'WEB_ONLY','c'.repeat(40)))).body);
     expect(view).toMatchObject({ target:{id}, candidate:{provenance:'LOCAL_UNVERIFIED',sourceConfiguration:'CONFIGURED'}, railway:{provenance:'VERIFIED'}, services:{api:{action:'UNCHANGED'},web:{action:'PROPOSED_ONLY',comparison:'UNKNOWN'}},approvedForRelease:false,authorizedToDeploy:false });
+  });
+  it("keeps source and candidate proofs separate and compares only the fixed selected ref", async () => {
+    const s=await setup(), id='client-production', key='client-web-ios-2bdd6989', candidate=f.clientCandidate.sha;
+    const refs=JSON.parse((await s.get('/release-candidate-refs/'+id)).body);
+    expect(refs.refs).toEqual(expect.arrayContaining([{selection:'source',ref:'refs/heads/client/approval-safety-20261030'},{selection:key,ref:'refs/heads/candidate/client-web-ios-2bdd6989'}]));
+    await s.get('/release-candidate-source/'+id);await s.get('/live-status/'+id);
+    expect(JSON.parse((await s.get(s.view(id,'WEB_ONLY',candidate)+'&selection='+key)).body)).toMatchObject({candidate:{selection:key,provenance:'LOCAL_UNVERIFIED'},services:{api:{action:'UNCHANGED'},web:{comparison:'UNKNOWN'}}});
+    expect(JSON.parse((await s.get('/release-candidate-source/'+id+'?selection='+key)).body)).toMatchObject({status:'VERIFIED_SOURCE',ref:'refs/heads/candidate/client-web-ios-2bdd6989',sha:candidate,approvedForRelease:false,authorizedToDeploy:false});
+    expect(JSON.parse((await s.get(s.view(id,'WEB_ONLY',candidate)+'&selection='+key)).body)).toMatchObject({candidate:{selection:key,provenance:'VERIFIED_SOURCE'},services:{api:{action:'UNCHANGED'},web:{action:'PROPOSED_ONLY',comparison:'DIFFERENT_ORDER_UNKNOWN'}},verdict:'BLOCKED',authorizedToDeploy:false});
+    const preview='/web-only-preview?target='+id+'&source='+'d'.repeat(40)+'&candidate='+candidate;
+    expect(JSON.parse((await s.get(preview+'&selection='+key)).body)).toMatchObject({selection:key,targetCandidateProvenance:'VERIFIED_SOURCE',github:{ref:'refs/heads/candidate/client-web-ios-2bdd6989'},services:{api:{action:'UNCHANGED'}}});
+    expect(JSON.parse((await s.get(preview)).body).targetCandidateProvenance).toBe('LOCAL_UNVERIFIED');
+    expect(JSON.parse((await s.get(s.view(id,'WEB_ONLY',sha))).body).candidate).toMatchObject({selection:'source',provenance:'VERIFIED_SOURCE',ref:'refs/heads/client/approval-safety-20261030'});
+    const calls=f.calls;expect((await s.get('/release-candidate-source/'+id+'?selection=other')).status).toBe(404);expect((await s.get('/release-candidate-source/commercial?selection='+key)).status).toBe(404);expect(f.calls).toBe(calls);
+    expect((await s.get(s.view(id,'WEB_ONLY',candidate)+'&selection=other')).status).toBe(404);
+  });
+  it("does not promote a missing candidate ref or stale candidate proof", async () => {
+    const s=await setup(), id='client-production', key='client-web-ios-2bdd6989', candidate=f.clientCandidate.sha;
+    await s.get('/live-status/'+id);f.clientCandidate.status='NOT_PUBLISHED';f.clientCandidate.sha=null;
+    expect(JSON.parse((await s.get('/release-candidate-source/'+id+'?selection='+key)).body)).toMatchObject({status:'NOT_PUBLISHED',sha:null,authorizedToDeploy:false});
+    expect(JSON.parse((await s.get(s.view(id,'WEB_ONLY',candidate)+'&selection='+key)).body)).toMatchObject({candidate:{provenance:'LOCAL_UNVERIFIED'},services:{web:{comparison:'UNKNOWN'}}});
+    f.clientCandidate.status='VERIFIED_SOURCE';f.clientCandidate.sha=candidate;await s.get('/release-candidate-source/'+id+'?selection='+key);
+    f.clientCandidate.expiresAt=new Date(Date.now()-1).toISOString();
+    expect(JSON.parse((await s.get(s.view(id,'WEB_ONLY',candidate)+'&selection='+key)).body).candidate.provenance).toBe('LOCAL_UNVERIFIED');
+    expect((await s.post('/logout')).status).toBe(200);
+    expect((await s.get(s.view(id,'WEB_ONLY',candidate)+'&selection='+key)).status).toBe(401);
+    const next=await setup();expect(JSON.parse((await next.get(next.view(id,'WEB_ONLY',candidate)+'&selection='+key)).body).candidate.provenance).toBe('LOCAL_UNVERIFIED');
+  });
+  it("does not accept an untrusted or wrong-target absence declaration", async () => {
+    const s=await setup(), path='/release-candidate-source/client-production?selection=client-web-ios-2bdd6989';
+    f.clientCandidate.status='NOT_PUBLISHED';f.clientCandidate.sha=null;f.rejectGithub=true;
+    expect(JSON.parse((await s.get(path)).body).status).toBe('UNKNOWN');
+    f.rejectGithub=false;f.clientCandidate.instanceId='commercial';
+    expect(JSON.parse((await s.get(path)).body).status).toBe('UNKNOWN');
+  });
+  it("cannot reuse a local preparation confirmation for a different ref", async () => {
+    const dir=mkdtempSync(join(tmpdir(),'um-ref-binding-')),file=join(dir,'journal.sqlite');
+    try {
+      const s=await setup(file),id='client-production',key='client-web-ios-2bdd6989',candidate=f.clientCandidate.sha,source='f2b73e6992f38c5693dbb401bc4f339f3b630551';
+      await s.get('/release-candidate-source/'+id+'?selection='+key);await s.get('/live-status/'+id);
+      const q='source='+source+'&candidate='+candidate;
+      const approval=JSON.parse((await s.post('/client-web-approval?'+q+'&selection='+key)).body);
+      expect(approval).toMatchObject({state:'LOCAL_PREPARATION_APPROVED',provenance:'VERIFIED_SOURCE',approvedForRelease:false,authorizedToDeploy:false});
+      expect((await s.post('/client-web-intent?'+q+'&approval='+approval.id)).status).toBe(403);
+      const again=JSON.parse((await s.post('/client-web-approval?'+q+'&selection='+key)).body);
+      expect(JSON.parse((await s.post('/client-web-intent?'+q+'&approval='+again.id+'&selection='+key)).body)).toMatchObject({state:'PREPARED_NOT_EXECUTED',scope:'WEB_ONLY',api:'UNCHANGED',authorizedToDeploy:false});
+    } finally { await Promise.all(servers.splice(0).map(s=>new Promise<void>(done=>s.close(()=>done()))));rmSync(dir,{recursive:true,force:true}); }
   });
   it('reports no update only when the selected Commercial services match authenticated current evidence', async () => {
     const s=await setup(); await s.get('/release-candidate-source/commercial'); await s.get('/live-status/commercial');

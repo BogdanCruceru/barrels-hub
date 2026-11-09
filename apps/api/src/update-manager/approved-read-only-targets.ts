@@ -25,3 +25,13 @@ export const APPROVED_GITHUB_SOURCE_REFS: Readonly<Record<string, string | null>
   "client-production": "refs/heads/client/approval-safety-20261030",
   commercial: "refs/heads/commercial/v20-tls-release-20261105",
 });
+/** Candidate keys are fixed identifiers, never browser-supplied branch names. */
+export const APPROVED_GITHUB_CANDIDATE_REFS: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
+  "client-production": Object.freeze({ "client-web-ios-2bdd6989": "refs/heads/candidate/client-web-ios-2bdd6989" }),
+});
+export function approvedGitHubRef(instanceId: string, selection = "source"): string | null {
+  if (!Object.hasOwn(APPROVED_GITHUB_SOURCE_REFS, instanceId)) return null;
+  if (selection === "source") return APPROVED_GITHUB_SOURCE_REFS[instanceId] ?? null;
+  const refs = APPROVED_GITHUB_CANDIDATE_REFS[instanceId];
+  return refs && Object.hasOwn(refs, selection) ? refs[selection] ?? null : null;
+}

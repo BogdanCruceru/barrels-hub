@@ -8,8 +8,10 @@ vi.mock("node:https", async () => {
   const { EventEmitter } = await import("node:events");
   return { request: (options: { path: string }, callback: (r: any) => void) => { const req = new EventEmitter() as any; req.destroy = () => req.emit("error", new Error("synthetic-secret")); req.end = () => setImmediate(() => {
     fixture.requests++; fixture.paths.push(options.path); if (fixture.mode === "network") { req.emit("error", new Error("synthetic-secret")); return; }
-    const res = new EventEmitter() as any; res.statusCode = fixture.mode === "expired" ? 401 : 200; callback(res);
-    const body = options.path.endsWith("barrels-hub") ? { id: fixture.mode === "wrong-repo" ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : options.path.includes('/git/commits/') ? { sha: fixture.mode === 'wrong-commit' ? 'b'.repeat(40) : 'a'.repeat(40) } : { ref: options.path.includes('/heads/commercial/') ? 'refs/heads/commercial/v20-tls-release-20261105' : options.path.includes('/heads/client/') ? 'refs/heads/client/approval-safety-20261030' : 'refs/heads/codex/approval-no-self-20261030', object: { type: "commit", sha: fixture.mode === "moved" && fixture.requests === 4 ? "b".repeat(40) : "a".repeat(40) } };
+    const candidate = options.path.includes('/heads/candidate/'), client = options.path.includes('/heads/client/');
+    const missing = candidate && ['not-published','source-denied','source-moved','wrong-repo-missing'].includes(fixture.mode) || candidate && fixture.mode === 'appears' && fixture.requests === 2 || client && fixture.mode === 'source-denied';
+    const res = new EventEmitter() as any; res.statusCode = fixture.mode === "expired" ? 401 : fixture.mode === 'forbidden' ? 403 : missing ? 404 : 200; callback(res);
+    const body = options.path.endsWith("barrels-hub") ? { id: ['wrong-repo','wrong-repo-missing'].includes(fixture.mode) ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : options.path.includes('/git/commits/') ? { sha: fixture.mode === 'wrong-commit' ? 'b'.repeat(40) : 'a'.repeat(40) } : { ref: options.path.includes('/heads/commercial/') ? 'refs/heads/commercial/v20-tls-release-20261105' : candidate ? 'refs/heads/candidate/client-web-ios-2bdd6989' : client ? 'refs/heads/client/approval-safety-20261030' : 'refs/heads/codex/approval-no-self-20261030', object: { type: "commit", sha: fixture.mode === "moved" && fixture.requests === 4 || fixture.mode === 'source-moved' && client && fixture.requests === 5 ? "b".repeat(40) : "a".repeat(40) } };
     res.emit("data", Buffer.from(fixture.mode === "incomplete" ? "{}" : JSON.stringify(body))); res.emit("end");
   }); return req; } };
 });
@@ -36,5 +38,22 @@ describe("fixed GitHub transport with mocks only", () => {
   });
   it.each(['moved','wrong-repo','wrong-commit','expired','incomplete','network'])("keeps Client Production %s UNKNOWN", async mode => {
     fixture.mode=mode; expect(await readVerifiedGitHubCandidate('client-production')).toMatchObject({status:'UNKNOWN',sha:null,approvedForRelease:false,authorizedToDeploy:false});
+  });
+  it('verifies a separately allowed candidate ref without replacing the source ref', async () => {
+    const r=await readVerifiedGitHubCandidate('client-production','client-web-ios-2bdd6989');
+    expect(r).toMatchObject({status:'VERIFIED_SOURCE',ref:'refs/heads/candidate/client-web-ios-2bdd6989',sha:'a'.repeat(40),approvedForRelease:false,authorizedToDeploy:false});
+    expect(fixture.paths[1]).toBe('/repos/BogdanCruceru/barrels-hub/git/ref/heads/candidate/client-web-ios-2bdd6989');expect(fixture.paths[3]).toBe(fixture.paths[1]);
+  });
+  it('reports absence only after two 404s and stable access to the fixed source ref', async () => {
+    fixture.mode='not-published';const r=await readVerifiedGitHubCandidate('client-production','client-web-ios-2bdd6989');
+    expect(r).toMatchObject({status:'NOT_PUBLISHED',sha:null,ref:'refs/heads/candidate/client-web-ios-2bdd6989',approvedForRelease:false,authorizedToDeploy:false});
+    expect(fixture.requests).toBe(5);expect(fixture.paths[1]).toBe(fixture.paths[3]);expect(fixture.paths[2]).toBe(fixture.paths[4]);expect(JSON.stringify(r)).not.toContain('synthetic-secret');
+  });
+  it.each(['source-denied','source-moved','wrong-repo-missing','appears','moved','expired','forbidden','incomplete','network'])("keeps candidate %s UNKNOWN", async mode => {
+    fixture.mode=mode;expect(await readVerifiedGitHubCandidate('client-production','client-web-ios-2bdd6989')).toMatchObject({status:'UNKNOWN',sha:null,approvedForRelease:false,authorizedToDeploy:false});
+  });
+  it('rejects arbitrary ref selectors and wrong instance before reading credentials', async () => {
+    for(const [id,key] of [['client-production','refs/heads/other'],['client-production','__proto__'],['commercial','client-web-ios-2bdd6989']]) expect((await readVerifiedGitHubCandidate(id,key)).status).toBe('CONFIGURATION_REQUIRED');
+    expect(fixture.spawns).toBe(0);expect(fixture.requests).toBe(0);
   });
 });
