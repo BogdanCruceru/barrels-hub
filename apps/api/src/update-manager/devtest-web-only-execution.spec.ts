@@ -10,7 +10,7 @@ const fixture = vi.hoisted(() => ({ github: null as any, railway: null as any, r
 vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (value: unknown) => value === fixture.github }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway }));
 // This fixture tests the guarded branch only. Production has no authenticated recovery source.
-vi.mock("./devtest-recovery-plan", () => ({ createDevtestRecoveryPlan: () => fixture.recovery }));
+vi.mock("./devtest-recovery-plan", () => ({ createDevtestRecoveryPlan: () => fixture.recovery, isTrustedDevtestRecovery: (value: unknown) => value === fixture.recovery }));
 import { bindDevtestOperatorApproval, exerciseDevtestWebOnly, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
 
 const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==="development-test")!;
@@ -18,21 +18,21 @@ const candidate="a".repeat(40), currentWeb="b".repeat(40), currentApi="c".repeat
 const checks=["backup_coverage","backup_integrity","object_storage","restore_test","schema_compatibility","web_configuration","recovery_and_rollback"];
 const accepted=()=>createExactShaHttpTestDouble({kind:"response",status:200,body:JSON.stringify({data:{serviceInstanceDeployV2:"33333333-3333-3333-3333-333333333333"}})});
 
-async function scenario() {
+async function scenario(longApproval=false) {
   const root=resolve(process.cwd()), dir=mkdtempSync(join(root,".web-only-synthetic-"));
   if(!dir.startsWith(root+sep+".web-only-synthetic-"))throw Error("TEMP_INVALID");
   const file=join(dir,"journal.sqlite"), now=Date.now(), observedAt=new Date(now).toISOString(), expiresAt=new Date(now+25000).toISOString();
   fixture.github={instanceId:target.id,status:"VERIFIED_SOURCE",repository:"BogdanCruceru/barrels-hub",ref:"refs/heads/codex/approval-no-self-20261030",sha:candidate,observedAt,expiresAt,approvedForRelease:false,authorizedToDeploy:false};
   fixture.railway={instanceId:target.id,projectId:target.projectId,environmentId:target.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:target.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:currentApi,state:"SUCCESS"},web:{serviceId:target.webServiceId,id:"22222222-2222-2222-2222-222222222222",sha:currentWeb,state:"SUCCESS"}}};
-  fixture.recovery={provenance:"VERIFIED",targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,candidateSha:candidate,observedAt,expiresAt,evidenceDigest:"d".repeat(64),checks:checks.map(id=>({id,status:"PASS"}))};
+  fixture.recovery={provenance:"VERIFIED",targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,candidateSha:candidate,observedAt,expiresAt:new Date(now+(longApproval?120000:25000)).toISOString(),evidenceDigest:"d".repeat(64),checks:checks.map(id=>({id,status:"PASS"}))};
   let active=true;
-  const store=new DevtestApprovalStore(file), base={candidateSha:candidate,projectId:target.projectId,environmentId:target.environmentId,apiServiceId:target.apiServiceId,webServiceId:target.webServiceId,expectedApiSha:currentApi,expectedWebSha:currentWeb,intentId:undefined,claim:null,githubProof:fixture.github,railwayProof:fixture.railway,sessionConnected:true,sessionExpiresAt:now+30000};
+  const store=new DevtestApprovalStore(file), base={candidateSha:candidate,projectId:target.projectId,environmentId:target.environmentId,apiServiceId:target.apiServiceId,webServiceId:target.webServiceId,expectedApiSha:currentApi,expectedWebSha:currentWeb,intentId:undefined,claim:null,githubProof:fixture.github,railwayProof:fixture.railway,sessionConnected:true,sessionExpiresAt:now+(longApproval?120000:30000)};
   const preflight=await inspectDevtestWebOnly(base,store,new Date(now));if(!preflight.evidenceHash)throw Error("SYNTHETIC_PREFLIGHT_INVALID");
-  const expires=now+20000, approval=store.recordDevtestWebApproval(candidate,expires,preflight.evidenceHash,now), intent=store.recordDevtestWebIntent(approval.id,candidate,preflight.evidenceHash,expires,now);
+  const expires=now+(longApproval?90000:20000), approval=store.recordDevtestWebApproval(candidate,expires,preflight.evidenceHash,now), intent=store.recordDevtestWebIntent(approval.id,candidate,preflight.evidenceHash,expires,now);
   const operatorProof=bindDevtestOperatorApproval({id:approval.id,sha:candidate,expiresAt:expires,evidenceHash:preflight.evidenceHash},()=>active);
   const input={...base,intentId:intent.id,operatorProof};
   const refresh=async()=>({githubProof:fixture.github,railwayProof:fixture.railway});
-  return {dir,file,store,input,approval,intent,expires,hash:preflight.evidenceHash,refresh,expire:()=>{active=false},cleanup:()=>{try{store.close()}catch{};if(dir.startsWith(root+sep+".web-only-synthetic-"))rmSync(dir,{recursive:true,force:true})}};
+  return {dir,file,store,input,approval,intent,now,expires,hash:preflight.evidenceHash,refresh,expire:()=>{active=false},cleanup:()=>{try{store.close()}catch{};if(dir.startsWith(root+sep+".web-only-synthetic-"))rmSync(dir,{recursive:true,force:true})}};
 }
 
 describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake",()=>{
@@ -62,12 +62,30 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       expect(result).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["CURRENT_WEB_CHANGED"])});expect(fake.calls()).toHaveLength(0);expect(s.store.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");
     }finally{s.cleanup()}
   });
-  it("does not reuse approval for a different evidence snapshot",async()=>{
+  it("retains approval for a fresh equivalent provider observation",async()=>{
     const s=await scenario(),fake=accepted();try{
       fixture.github.observedAt=new Date(Date.parse(fixture.github.observedAt)-1000).toISOString();
       const result=await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh);
-      expect(result).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["OPERATOR_APPROVAL_REQUIRED","INTENT_BINDING_MISMATCH"])});
-      expect(fake.calls()).toHaveLength(0);expect(s.store.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");
+      expect(result).toMatchObject({outcome:"SIMULATED_UNVERIFIED",state:"RECONCILIATION_REQUIRED",authorizedToDeploy:false});
+      expect(fake.calls()).toHaveLength(1);
+    }finally{s.cleanup()}
+  });
+  it("requires fresh provider proofs after 30 seconds without extending approval",async()=>{
+    const s=await scenario(true);try{
+      let result=await inspectDevtestWebOnly(s.input,s.store,new Date(s.now+31000));
+      expect(result.stops).toEqual(expect.arrayContaining(["GITHUB_EVIDENCE_REQUIRED","RAILWAY_EVIDENCE_REQUIRED"]));
+      for(const proof of [fixture.github,fixture.railway]){proof.observedAt=new Date(s.now+30000).toISOString();proof.expiresAt=new Date(s.now+55000).toISOString()}
+      result=await inspectDevtestWebOnly(s.input,s.store,new Date(s.now+31000));
+      expect(result).toMatchObject({operatorApproval:"SESSION_CONFIRMED",authorizedToDeploy:false});
+      expect(result.stops).not.toContain("GITHUB_EVIDENCE_REQUIRED");expect(result.stops).not.toContain("RAILWAY_EVIDENCE_REQUIRED");
+      result=await inspectDevtestWebOnly(s.input,s.store,new Date(s.expires+1));expect(result.stops).toContain("OPERATOR_APPROVAL_REQUIRED");
+    }finally{s.cleanup()}
+  });
+  it("invalidates approval when a deployment identity changes even if SHA matches",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      fixture.railway.services.web.id="44444444-4444-4444-4444-444444444444";
+      const result=await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh);
+      expect(result).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["OPERATOR_APPROVAL_REQUIRED","INTENT_BINDING_MISMATCH"])});expect(fake.calls()).toHaveLength(0);
     }finally{s.cleanup()}
   });
   it("does not use an expired or revoked session approval",async()=>{
@@ -141,7 +159,7 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       const health={kind:"SIMULATED",projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,observedAt:new Date().toISOString(),httpStatus:503,response:null};
       const session={connected:true,expiresAt:Date.now()+30000};
       const apiDeploymentId="11111111-1111-1111-1111-111111111111";
-      expect(reconcileDevtestWebOnly(candidate,currentApi,apiDeploymentId,fixture.railway,health,session)).toMatchObject({state:"RECONCILIATION_REQUIRED",web:"OBSERVED_MATCH_NOT_POST_VERIFIED",api:"OBSERVED_UNCHANGED",health:"BLOCKED",smokeTests:"UNKNOWN",authorizedToDeploy:false,retry:"NEVER_AUTOMATIC"});
+      expect(reconcileDevtestWebOnly(candidate,currentApi,apiDeploymentId,fixture.railway,health,session)).toMatchObject({state:"RECONCILIATION_REQUIRED",web:"OBSERVED_MATCH_NOT_POST_VERIFIED",api:"MATCHES_DECLARED_BASELINE_UNVERIFIED",health:"BLOCKED",smokeTests:"UNKNOWN",authorizedToDeploy:false,retry:"NEVER_AUTOMATIC"});
       const available={...health,httpStatus:200,response:{contentType:"text/html",htmlDocument:true,scriptReference:true}};expect(reconcileDevtestWebOnly(candidate,currentApi,apiDeploymentId,fixture.railway,available,session)).toMatchObject({state:"RECONCILIATION_REQUIRED",health:"UNKNOWN",smokeTests:"UNKNOWN"});
       fixture.railway.services.api.id="44444444-4444-4444-4444-444444444444";expect(reconcileDevtestWebOnly(candidate,currentApi,apiDeploymentId,fixture.railway,health,session).api).toBe("UNKNOWN");
       expect(reconcileDevtestWebOnly(candidate,currentApi,apiDeploymentId,fixture.railway,health,{...session,connected:false}).web).toBe("UNKNOWN");

@@ -6,6 +6,9 @@ import { isFullGitSha } from "./github-railway-comparison";
 const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
 const obj = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const names = ["candidateSha", "instanceId", "projectId", "environmentId", "observedAt", "kind", "backup", "schemaCompatible"];
+// No authenticated recovery collector exists yet. Declarations cannot enter this set.
+const verifiedRecovery = new WeakSet<object>();
+export const isTrustedDevtestRecovery = (value: unknown) => !!value && typeof value === "object" && verifiedRecovery.has(value);
 
 /** Read-only DevTest release-plan projection. Inputs are declarations, never verified evidence. */
 export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: unknown = null, now = new Date()) {

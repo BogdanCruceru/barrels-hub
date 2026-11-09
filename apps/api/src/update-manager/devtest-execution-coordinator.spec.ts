@@ -1,16 +1,23 @@
 import { mkdtempSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { DevtestApprovalStore } from "./devtest-approval-store";
 import { inspectDevtestExecution, inspectDevtestWebOnly, reconcileDevtestResults } from "./devtest-execution-coordinator";
 import { createExactShaHttpTestDouble, exerciseExactShaHttp } from "./railway-exact-sha-http";
+import * as transport from "./railway-exact-sha-http";
 
 const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!, sha = "a".repeat(40), digest = "b".repeat(64);
 const fixed = { candidateSha: sha, projectId: t.projectId, environmentId: t.environmentId, apiServiceId: t.apiServiceId, webServiceId: t.webServiceId, claim: null };
 const create = () => new DevtestApprovalStore(join(mkdtempSync(join(process.cwd(), ".coordinator-test-")), "journal.sqlite"));
 
 describe("disabled DevTest execution coordinator", () => {
+  it("never invokes a deployment transport during read-only Web preflight", async () => {
+    const spy=vi.spyOn(transport,"exerciseExactShaHttp");try{
+      const r=await inspectDevtestWebOnly({...fixed,expectedApiSha:"b".repeat(40),expectedWebSha:"c".repeat(40),intentId:undefined},null);
+      expect(r).toMatchObject({verdict:"BLOCKED",authorizedToDeploy:false,networkRequest:"NOT_SENT"});expect(spy).not.toHaveBeenCalled();
+    }finally{spy.mockRestore()}
+  });
   it("keeps Web-only blocked with the real, unauthenticated recovery evaluator", async () => {
     const r=await inspectDevtestWebOnly({...fixed,expectedApiSha:"b".repeat(40),expectedWebSha:"c".repeat(40),intentId:undefined},null);
     expect(r).toMatchObject({scope:"WEB_ONLY",verdict:"BLOCKED",api:"UNCHANGED",authorizedToDeploy:false,networkRequest:"NOT_SENT",evidence:{recovery:"UNKNOWN"}});
