@@ -31,6 +31,9 @@ async function setup(file: string) {
 describe("session-bound local approval", () => {
   it("requires fresh evidence and prevents concurrent or restarted replay", async () => {
     const file = join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"), s = await setup(file);
+    const context = JSON.parse((await s.get('/devtest-approval/context?candidate='+sha)).body);
+    expect(context).toMatchObject({ repository: 'BogdanCruceru/barrels-hub', candidateSha: sha, target: t, action: 'DEPLOY_EXACT_SHA', authorizedToDeploy: false, stops: ['BACKUP_UNVERIFIED','RESTORE_UNVERIFIED','SCHEMA_UNVERIFIED','WEB_CONFIGURATION_UNVERIFIED'] });
+    expect((await s.send('/devtest-approval/context?candidate='+sha,'GET',{ "sec-fetch-site":"same-origin", "sec-fetch-mode":"cors", "sec-fetch-dest":"empty" })).status).toBe(401);
     expect((await s.post('/devtest-approval?candidate='+sha)).body).toBe('FRESH_EVIDENCE_REQUIRED');
     await s.get('/github-candidate'); await s.get('/live-status/development-test');
     const approval = await s.post('/devtest-approval?candidate='+sha); expect(approval.status).toBe(200); const data = JSON.parse(approval.body);
@@ -51,5 +54,17 @@ describe("session-bound local approval", () => {
     const approval = JSON.parse((await s.post('/devtest-approval?candidate='+sha)).body);
     s.disconnect();
     expect((await s.post('/devtest-intent?candidate='+sha+'&approval='+approval.id)).body).toBe('APPROVAL_INACTIVE');
+  });
+  it("blocks wrong target evidence and expired approvals", async () => {
+    const s = await setup(join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"));
+    await s.get('/github-candidate');
+    (fixture.railway as { projectId: string }).projectId = 'wrong';
+    await s.get('/live-status/development-test');
+    expect((await s.post('/devtest-approval?candidate='+sha)).status).toBe(403);
+    (fixture.railway as { projectId: string }).projectId = t.projectId;
+    await s.get('/live-status/development-test');
+    const approval = JSON.parse((await s.post('/devtest-approval?candidate='+sha)).body);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(approval.expiresAt) + 1);
+    try { expect((await s.post('/devtest-intent?candidate='+sha+'&approval='+approval.id)).status).toBe(403); } finally { clock.mockRestore(); }
   });
 });

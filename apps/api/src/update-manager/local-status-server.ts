@@ -64,6 +64,11 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    const approvalContext = /^\/devtest-approval\/context\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
+    if (approvalContext && req.method === "GET") {
+      const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+      return send(res, 200, JSON.stringify({ repository: "BogdanCruceru/barrels-hub", candidateSha: approvalContext[1], target, action: "DEPLOY_EXACT_SHA", stops: ["BACKUP_UNVERIFIED", "RESTORE_UNVERIFIED", "SCHEMA_UNVERIFIED", "WEB_CONFIGURATION_UNVERIFIED"], authorizedToDeploy: false }), "application/json; charset=utf-8");
+    }
     const workflow = /^\/devtest-workflow\?candidate=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)&intent=([01])$/.exec(req.url ?? "");
     if (workflow && session.approval && session.approval.sha !== workflow[1]) session.approval = undefined;
     if (workflow && req.method === "GET") return send(res, 200, JSON.stringify(createDevtestWorkflow(workflow[1]!, workflow[2]!, workflow[3] === "1")), "application/json; charset=utf-8");
