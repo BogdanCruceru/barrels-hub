@@ -13,7 +13,7 @@ const servers: ReturnType<typeof createLocalStatusServer>[] = [];
 afterEach(async () => { await Promise.all(servers.splice(0).map(s => new Promise<void>(resolve => s.close(() => resolve())))); });
 async function setup(file: string) {
   const now = Date.now(), observedAt = new Date(now).toISOString(), expiresAt = new Date(now + 25000).toISOString();
-  fixture.github = { status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/feature/task-deadline", sha, observedAt, expiresAt, approvedForRelease: false, authorizedToDeploy: false };
+  fixture.github = { status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/codex/approval-no-self-20261030", sha, observedAt, expiresAt, approvedForRelease: false, authorizedToDeploy: false };
   fixture.railway = { instanceId: t.id, projectId: t.projectId, environmentId: t.environmentId, provenance: "VERIFIED", source: "RAILWAY_OAUTH", authorizedToDeploy: false, observedAt, expiresAt, services: { api: { serviceId: t.apiServiceId, id: "11111111-1111-1111-1111-111111111111", sha, state: "SUCCESS" }, web: { serviceId: t.webServiceId, id: "22222222-2222-2222-2222-222222222222", sha, state: "SUCCESS" } } };
   let connected = true;
   const oauth = { begin: async () => "", close: () => { connected = false; }, state: () => connected ? "CONNECTED" as const : "DISCONNECTED" as const, read: async () => fixture.railway };
@@ -29,6 +29,19 @@ async function setup(file: string) {
   return { get, post, send, host, cookie, disconnect: () => { connected = false; } };
 }
 describe("session-bound local approval", () => {
+  it("compares only current session-bound authenticated DevTest observations", async () => {
+    const s = await setup(join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"));
+    const path = '/devtest-version-comparison?candidate='+sha;
+    expect(JSON.parse((await s.get(path)).body)).toMatchObject({ status:'UNKNOWN', authorizedToDeploy:false });
+    await s.get('/github-candidate'); await s.get('/live-status/development-test');
+    expect(JSON.parse((await s.get(path)).body)).toMatchObject({ status:'NO_UPDATE_NECESSARY', authorizedToDeploy:false });
+    (fixture.railway as { services: { api: { sha: string } } }).services.api.sha = 'b'.repeat(40);
+    await s.get('/live-status/development-test');
+    expect(JSON.parse((await s.get(path)).body).status).toBe('DIFFERENT_ORDER_UNKNOWN');
+    expect(JSON.parse((await s.get('/devtest-version-comparison?candidate='+'b'.repeat(40))).body).status).toBe('UNKNOWN');
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now()+30001);
+    try { expect(JSON.parse((await s.get(path)).body).status).toBe('UNKNOWN'); } finally { clock.mockRestore(); }
+  });
   it("requires fresh evidence and prevents concurrent or restarted replay", async () => {
     const file = join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"), s = await setup(file);
     const context = JSON.parse((await s.get('/devtest-approval/context?candidate='+sha)).body);

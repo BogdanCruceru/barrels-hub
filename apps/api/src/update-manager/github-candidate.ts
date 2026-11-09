@@ -1,8 +1,8 @@
 import { spawn } from "node:child_process";
 import { request } from "node:https";
 
-const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/heads/feature/task-deadline";
-const paths = ["/repos/BogdanCruceru/barrels-hub", "/repos/BogdanCruceru/barrels-hub/git/ref/heads/feature/task-deadline"] as const;
+const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/heads/codex/approval-no-self-20261030";
+const paths = ["/repos/BogdanCruceru/barrels-hub", "/repos/BogdanCruceru/barrels-hub/git/ref/heads/codex/approval-no-self-20261030"] as const;
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const sha = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
 type Evidence = { status: "VERIFIED_SOURCE" | "UNKNOWN"; approvedForRelease: false; authorizedToDeploy: false; repository: string; ref: string; sha: string | null; observedAt: string | null; expiresAt: string | null };

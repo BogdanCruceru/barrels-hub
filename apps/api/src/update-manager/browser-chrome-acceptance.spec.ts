@@ -11,7 +11,7 @@ import { createLocalOAuthSession } from "./railway-oauth-local";
 const githubFixture = vi.hoisted(() => ({ mode: "valid", calls: 0 }));
 vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async () => {
   githubFixture.calls++; const now = Date.now(), start = githubFixture.mode === "stale" ? now - 60_000 : now;
-  return { status: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "VERIFIED_SOURCE" : "UNKNOWN", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/feature/task-deadline", sha: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "a".repeat(40) : null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), approvedForRelease: false, authorizedToDeploy: false };
+  return { status: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "VERIFIED_SOURCE" : "UNKNOWN", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/codex/approval-no-self-20261030", sha: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "a".repeat(40) : null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), approvedForRelease: false, authorizedToDeploy: false };
 }, isTrustedGithubCandidate: () => false }));
 
 describe("isolated Chrome dashboard acceptance", () => {
@@ -107,6 +107,12 @@ describe("isolated Chrome dashboard acceptance", () => {
         else if (dryMode === 'partial') expect(text).toContain('424378c4-f2a9-48b1-a95c-620871339aa8 — activ: UNKNOWN');
         else expect(text).not.toContain('activ: '+ 'b'.repeat(40));
       }
+      stage = 'DEVTEST_VERSION_STATUS'; githubFixture.mode = 'valid'; await page.locator('#github-candidate').click(); await expect.poll(async()=>await page.locator('#github-status').innerText()).toContain('VERIFIED_SOURCE');
+      await page.route('**/devtest-version-comparison?*', async route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'NO_UPDATE_NECESSARY',candidateSha:'a'.repeat(40),authorizedToDeploy:false})}));
+      dryMode = 'valid'; const versionSettled=page.waitForResponse(r=>r.url().endsWith('/live-status/commercial')); await page.locator('#live-refresh').click(); await versionSettled;
+      await expect.poll(async()=>await page.locator('#devtest-version-status').innerText()).toContain('NO UPDATE NECESSARY');
+      await page.locator('#candidate').fill('b'.repeat(40)); expect(await page.locator('#devtest-version-status').innerText()).toContain('UNKNOWN');
+      await page.unroute('**/devtest-version-comparison?*'); await page.locator('#candidate').fill('a'.repeat(40));
       for (const [scenario,expected] of [['success','SIMULATED_SUCCESS; Web SIMULATED_SUCCESS'],['web-fails','SIMULATED_SUCCESS; Web SIMULATED_FAILURE'],['api-fails','SIMULATED_FAILURE; Web NOT_STARTED'],['timeout','SIMULATED_UNKNOWN; Web NOT_STARTED'],['contradictory','SIMULATED_UNKNOWN; Web NOT_STARTED']]) { await page.locator('#devtest-scenario').selectOption(scenario!); await page.locator('#devtest-dry-run').click(); await expect.poll(async()=>await page.locator('#devtest-dry-results').innerText()).toContain(expected); const result=await page.locator('#devtest-dry-results').innerText(); expect(result).toContain('NO DEPLOYMENT EXECUTED'); expect(result).toContain('BLOCKED'); }
       const recovery = await page.locator('#devtest-dry-results').innerText(); for (const id of ['backup_coverage','backup_integrity','restore_test','schema_compatibility','recovery_and_rollback']) expect(recovery).toContain(id+': UNKNOWN');
       await page.locator('#devtest-intent').check(); await page.locator('#devtest-dry-run').click(); await expect.poll(async()=>await page.locator('#devtest-dry-results').innerText()).toContain('DECLARED_SIMULATED_INTENT'); expect(await page.locator('#devtest-dry-results').innerText()).toContain('NU este aprobare autentificată');

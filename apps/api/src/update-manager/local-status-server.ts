@@ -64,6 +64,13 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    const versionComparison = /^\/devtest-version-comparison\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
+    if (versionComparison && req.method === "GET") {
+      const gh = session.github, railway = session.railway, now = Date.now();
+      const fresh = gh && railway && oauth?.state() === "CONNECTED" && gh.sha === versionComparison[1] && Date.parse(gh.expiresAt) > now && Date.parse(railway.expiresAt) > now;
+      const status = !fresh ? "UNKNOWN" : gh.sha === railway.apiSha && gh.sha === railway.webSha ? "NO_UPDATE_NECESSARY" : "DIFFERENT_ORDER_UNKNOWN";
+      return send(res, 200, JSON.stringify({ status, candidateSha: versionComparison[1], authorizedToDeploy: false }), "application/json; charset=utf-8");
+    }
     const approvalContext = /^\/devtest-approval\/context\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     if (approvalContext && req.method === "GET") {
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
