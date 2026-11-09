@@ -58,9 +58,9 @@ export class DevtestApprovalStore {
   /** Read-only inspection: journal contents never establish release authority. */
   inspectIntent(id: string) {
     if (!/^[a-f0-9-]{36}$/.test(id)) return null;
-    const row = this.db.prepare("SELECT attempts.id, attempts.state, approvals.sha, approvals.repository, approvals.project_id, approvals.environment_id, approvals.api_service_id, approvals.web_service_id, approvals.action, approvals.expires_at FROM attempts JOIN approvals ON approvals.id=attempts.approval_id WHERE attempts.id=?").get(id);
+    const row = this.db.prepare("SELECT attempts.id, attempts.state, approvals.id AS approval_id, approvals.evidence_hash, approvals.sha, approvals.repository, approvals.project_id, approvals.environment_id, approvals.api_service_id, approvals.web_service_id, approvals.action, approvals.expires_at FROM attempts JOIN approvals ON approvals.id=attempts.approval_id WHERE attempts.id=?").get(id);
     if (!row || (row.state !== "PREPARED_NOT_EXECUTED" && row.state !== "RECONCILIATION_REQUIRED")) return null;
-    return { id: row.id, state: row.state, sha: row.sha, repository: row.repository, projectId: row.project_id, environmentId: row.environment_id, apiServiceId: row.api_service_id, webServiceId: row.web_service_id, action: row.action, expiresAt: row.expires_at };
+    return { id: row.id, state: row.state, approvalId: row.approval_id, evidenceHash: row.evidence_hash, sha: row.sha, repository: row.repository, projectId: row.project_id, environmentId: row.environment_id, apiServiceId: row.api_service_id, webServiceId: row.web_service_id, action: row.action, expiresAt: row.expires_at };
   }
   close() { this.db.close(); }
 }

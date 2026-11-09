@@ -11,7 +11,7 @@ import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
 import { createDevtestWorkflow } from "./devtest-workflow";
 import { DevtestApprovalStore, openDefaultDevtestApprovalStore } from "./devtest-approval-store";
-import { inspectDevtestExecution } from "./devtest-execution-coordinator";
+import { bindDevtestOperatorApproval, inspectDevtestExecution } from "./devtest-execution-coordinator";
 
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
@@ -29,7 +29,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, g = owner.githubProof as Record<string, any> | undefined, r = owner.railwayProof as Record<string, any> | undefined, gh = owner.github, rail = owner.railway;
     const githubMatches = !!(g && gh && g.sha === gh.sha && g.observedAt === gh.observedAt && g.expiresAt === gh.expiresAt);
     const railwayMatches = !!(r && rail && r.observedAt === rail.observedAt && r.expiresAt === rail.expiresAt && r.services?.api?.id === rail.apiId && r.services?.api?.sha === rail.apiSha && r.services?.web?.id === rail.webId && r.services?.web?.sha === rail.webSha);
-    return { candidateSha, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, intentId: owner.intentId, claim: null, githubProof: githubMatches ? g : undefined, railwayProof: railwayMatches ? r : undefined, sessionExpiresAt: owner.expires, sessionConnected: oauth?.state() === "CONNECTED" };
+    const approval=owner.approval, operatorProof=approval ? bindDevtestOperatorApproval(approval, () => session === owner && owner.approval === approval && Date.now() < owner.expires && Date.now() < approval.expiresAt && oauth?.state() === "CONNECTED" && !!owner.github && !!owner.railway && Date.parse(owner.github.expiresAt) > Date.now() && Date.parse(owner.railway.expiresAt) > Date.now() && createHash("sha256").update(JSON.stringify({ github: owner.github, railway: owner.railway })).digest("hex") === approval.evidenceHash) : undefined;
+    return { candidateSha, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, intentId: owner.intentId, claim: null, githubProof: githubMatches ? g : undefined, railwayProof: railwayMatches ? r : undefined, sessionExpiresAt: owner.expires, sessionConnected: oauth?.state() === "CONNECTED", operatorProof };
   };
   const invalidate = () => { session = null; if (expiryTimer) clearTimeout(expiryTimer); expiryTimer = undefined; oauth?.close(); };
   const send = (res: ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8") => {
@@ -89,10 +90,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const owner = session, now = Date.now(), gh = owner.github, railway = owner.railway;
       const fresh = gh && railway && oauth?.state() === "CONNECTED" && gh.sha === workflow[1] && Date.parse(gh.expiresAt) > now && Date.parse(railway.expiresAt) > now;
       const evidence = fresh ? { status: "VERIFIED_SESSION_OBSERVATIONS", candidateSha: gh.sha, apiSha: railway.apiSha, webSha: railway.webSha, githubObservedAt: gh.observedAt, railwayObservedAt: railway.observedAt, expiresAt: new Date(Math.min(Date.parse(gh.expiresAt), Date.parse(railway.expiresAt), owner.expires)).toISOString(), authorizedToDeploy: false } : { status: "UNKNOWN", authorizedToDeploy: false };
-      const githubGeneration = owner.githubGeneration, railwayGeneration = owner.railwayGeneration;
+      const githubGeneration = owner.githubGeneration, railwayGeneration = owner.railwayGeneration, approvalAtStart = owner.approval;
       const coordinator = await inspectDevtestExecution(coordinatorInput(owner, workflow[1]!), store ?? null);
       if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
-      if (githubGeneration !== owner.githubGeneration || railwayGeneration !== owner.railwayGeneration || fresh && (oauth?.state() !== "CONNECTED" || Date.parse(gh.expiresAt) <= Date.now() || Date.parse(railway.expiresAt) <= Date.now())) return send(res, 409, "EVIDENCE_SUPERSEDED");
+      if (githubGeneration !== owner.githubGeneration || railwayGeneration !== owner.railwayGeneration || coordinator.operatorApproval === "SESSION_CONFIRMED" && (owner.approval !== approvalAtStart || !approvalAtStart || Date.now() >= approvalAtStart.expiresAt) || fresh && (oauth?.state() !== "CONNECTED" || Date.parse(gh.expiresAt) <= Date.now() || Date.parse(railway.expiresAt) <= Date.now())) return send(res, 409, "EVIDENCE_SUPERSEDED");
       const verified = coordinator.evidence.github === "VERIFIED" && coordinator.evidence.railway === "VERIFIED";
       return send(res, 200, JSON.stringify({ ...createDevtestWorkflow(workflow[1]!, workflow[2]!, workflow[3] === "1"), sourceEvidence: verified ? evidence : { status: "UNKNOWN", authorizedToDeploy: false }, coordinator }), "application/json; charset=utf-8");
     }
