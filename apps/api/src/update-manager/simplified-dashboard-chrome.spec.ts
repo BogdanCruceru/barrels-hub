@@ -1,0 +1,133 @@
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import { chromium, type BrowserContext, type Page } from "playwright-core";
+import { describe, expect, it, vi } from "vitest";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { createLocalStatusServer } from "./local-status-server";
+
+const fixture = vi.hoisted(() => ({
+  connected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000,
+  githubCalls: 0, journalCalls: 0, requests: [] as string[],
+  githubProofs: new WeakSet<object>(), railwayProofs: new WeakSet<object>(),
+  wait: null as Promise<void> | null, release: null as (() => void) | null,
+}));
+const candidate = "2bdd69898676d6129fb0fd9cca08e9769fcc5f91";
+const baseline = "155039f0f8dc0459cdfb87ae109901376e760b7f";
+const selection = "client-web-ios-2bdd6989";
+vi.mock("./github-candidate", () => ({
+  readVerifiedGitHubCandidate: async (id: string) => {
+    fixture.githubCalls++; if (fixture.wait) await fixture.wait;
+    if (fixture.githubMode === "network") throw Error("SYNTHETIC_NETWORK_FAILURE");
+    const now=Date.now(), start=fixture.githubMode === "stale" ? now-60000 : now;
+    const proof={instanceId:id,repository:"BogdanCruceru/barrels-hub",ref:"refs/heads/candidate/client-web-ios-2bdd6989",status:fixture.githubMode === "missing" ? "NOT_PUBLISHED" : "VERIFIED_SOURCE",sha:fixture.githubMode === "missing" ? null : fixture.githubMode === "mismatch" ? "b".repeat(40) : candidate,observedAt:new Date(start).toISOString(),expiresAt:new Date(start+fixture.ttl).toISOString(),approvedForRelease:false,authorizedToDeploy:false};
+    fixture.githubProofs.add(proof); return proof;
+  },
+  isTrustedGithubCandidate: (value: unknown) => !!value && typeof value === "object" && fixture.githubProofs.has(value),
+}));
+vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => !!value && typeof value === "object" && fixture.railwayProofs.has(value) }));
+
+async function exercise(viewport: { width: number; height: number }, test: (page: Page) => Promise<void>) {
+  const root=resolve(process.cwd()), temp=mkdtempSync(join(root,".simplified-chrome-"));
+  if(!temp.startsWith(root+sep+".simplified-chrome-"))throw Error("TEMP_INVALID");
+  const pass="synthetic-dashboard-password-123456", html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");
+  fixture.connected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.githubCalls=0;fixture.journalCalls=0;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();
+  const oauth={begin:async()=>"",close:()=>{fixture.connected=false},state:()=>fixture.connected?"CONNECTED" as const:"DISCONNECTED" as const,read:async(id:string)=>{
+    if(!fixture.connected)return {instanceId:id,provenance:"UNVERIFIED",status:"UNKNOWN",authorizedToDeploy:false};
+    if(fixture.railwayMode==="network")throw Error("SYNTHETIC_NETWORK_FAILURE");
+    const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id===id)!, now=Date.now(), start=fixture.railwayMode==="stale"?now-60000:now;
+    const proof={instanceId:id,projectId:fixture.railwayMode==="wrong-target"?"wrong":t.projectId,environmentId:t.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt:new Date(start).toISOString(),expiresAt:new Date(start+fixture.ttl).toISOString(),services:{api:{serviceId:t.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:baseline,state:"SUCCESS"},web:{serviceId:t.webServiceId,id:fixture.railwayMode==="contradictory"?"11111111-1111-1111-1111-111111111111":"22222222-2222-2222-2222-222222222222",sha:baseline,state:"SUCCESS"}}};
+    fixture.railwayProofs.add(proof);return proof;
+  }};
+  const server=createLocalStatusServer(pass,html,undefined,oauth,undefined,()=>{fixture.journalCalls++;throw Error("JOURNAL_NOT_ALLOWED")},()=>({status:"NO_JOURNAL",operations:[],authorizedToDeploy:false}));
+  server.on("request",req=>fixture.requests.push(req.url??""));
+  let browser:BrowserContext|undefined;
+  try {
+    await new Promise<void>(done=>server.listen(0,"127.0.0.1",done));const address=server.address();if(!address||typeof address==="string"||address.address!=="127.0.0.1")throw Error("BIND_INVALID");
+    const origin=`http://127.0.0.1:${address.port}`;
+    browser=await chromium.launchPersistentContext(join(temp,"profile"),{executablePath:"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",headless:true,chromiumSandbox:true,viewport,httpCredentials:{username:"operator",password:pass,origin},timeout:15000});
+    await browser.route("**/*",async route=>{if(new URL(route.request().url()).origin===origin)await route.continue();else await route.abort()});
+    const page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+"/"))?.status()).toBe(200);fixture.connected=true;
+    await test(page);
+    expect(fixture.journalCalls).toBe(0);
+    expect(fixture.requests.some(path=>/^\/(?:client-web-approval|client-web-intent|devtest-approval|devtest-intent)/.test(path))).toBe(false);
+  } finally {
+    (fixture.release as (() => void) | null)?.();if(browser)await browser.close();server.closeAllConnections();if(server.listening)await new Promise<void>(done=>server.close(()=>done()));rmSync(temp,{recursive:true,force:true});
+  }
+}
+async function selectClient(page: Page) {
+  await page.locator("#primary-target").selectOption("client-production");
+  await expect.poll(async()=>await page.locator(`#primary-update option[value="${selection}"]`).count()).toBe(1);
+  await page.locator("#primary-update").selectOption(selection);
+  await expect.poll(async()=>await page.locator("#primary-verify").isEnabled()).toBe(true);
+}
+async function verify(page: Page) {
+  await page.locator("#primary-verify").click();
+  await expect.poll(async()=>await page.locator("#primary-verify").isEnabled(),{timeout:10000}).toBe(true);
+}
+
+describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it("verifies the fixed Client Web candidate and preserves advanced controls", async () => {
+    await exercise({width:1440,height:900},async page=>{
+      expect(await page.locator("#advanced").getAttribute("open")).toBeNull();
+      expect(await page.locator('#primary-target option[value="commercial"]').getAttribute("hidden")).not.toBeNull();
+      await page.locator("#primary-target").selectOption("development-test");
+      await expect.poll(async()=>await page.locator("#primary-empty").innerText()).toContain("Nu există actualizări");
+      expect(await page.locator("#primary-verify").isDisabled()).toBe(true);
+      await selectClient(page);await verify(page);
+      const text=await page.locator("#primary-result").innerText();
+      for(const value of ["Client Production","Corecție zoom iPhone","155039f0","2bdd6989","API: nu este inclus","sursa candidatului a fost verificată","versiunile serviciilor au fost verificate","Release blocat","Backupul actual","Restaurarea"])expect(text).toContain(value);
+      if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,"desktop-simulated.png"),fullPage:true});
+      expect(await page.locator("#primary-railway-connection").innerText()).toContain("conectat");
+      expect(await page.locator("#oauth-status").innerText()).toContain("CONNECTED");
+      const contradictory=await page.evaluate(async({candidate,selection})=>await(await fetch('/web-only-preview?target=client-production&source=f2b73e6992f38c5693dbb401bc4f339f3b630551&candidate='+candidate+'&selection='+selection)).json(),{candidate,selection});
+      contradictory.services.api.action='PROPOSED_ONLY';await page.route('**/web-only-preview?*',async route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(contradictory)}));
+      await verify(page);expect(await page.locator("#primary-result").innerText()).not.toContain("versiunile serviciilor au fost verificate");
+      await page.unroute('**/web-only-preview?*');await verify(page);
+      await page.locator("#advanced > summary").click();
+      const diagnostics=await page.locator("#primary-diagnostics").innerText();
+      for(const value of [candidate,baseline,"VERIFIED_SOURCE","Railway: VERIFIED","PATCH_INCLUSION: UNKNOWN","BACKUP_UNVERIFIED","authorizedToDeploy=false"])expect(diagnostics).toContain(value);
+      expect(await page.locator("#web-target").inputValue()).toBe("client-production");expect(await page.locator("#web-candidate").inputValue()).toBe(candidate);expect(await page.locator("#release-ref").inputValue()).toBe(selection);expect(await page.locator("#release-scope").inputValue()).toBe("WEB_ONLY");
+      await page.locator("#web-target").selectOption("commercial");
+      await expect.poll(async()=>await page.locator("#primary-target").inputValue()).toBe("commercial");
+      await expect.poll(async()=>await page.locator("#primary-empty").innerText()).toContain("Nu există actualizări");
+      expect(await page.locator("#primary-result").innerText()).not.toContain(candidate.slice(0,8));
+    });
+  },45000);
+  it("handles disconnected, wrong-target, contradictory, stale, moved and failed evidence without approving anything", async () => {
+    await exercise({width:1440,height:900},async page=>{
+      await selectClient(page);fixture.connected=false;await verify(page);
+      let text=await page.locator("#primary-result").innerText();expect(text).toContain("sursa candidatului a fost verificată");expect(text).toContain("Conectează Railway");expect(text).toContain("Web curent: necunoscută");
+      fixture.connected=true;fixture.railwayMode="wrong-target";await verify(page);text=await page.locator("#primary-result").innerText();expect(text).toContain("sursa candidatului a fost verificată");expect(text).not.toContain("versiunile serviciilor au fost verificate");
+      fixture.railwayMode="contradictory";await verify(page);expect(await page.locator("#primary-result").innerText()).not.toContain("versiunile serviciilor au fost verificate");
+      fixture.railwayMode="stale";await verify(page);expect(await page.locator("#primary-result").innerText()).not.toContain("versiunile serviciilor au fost verificate");
+      fixture.railwayMode="network";await verify(page);expect(await page.locator("#primary-result").innerText()).toContain("sursa candidatului a fost verificată");
+      fixture.railwayMode="valid";fixture.githubMode="mismatch";await verify(page);expect(await page.locator("#primary-result").innerText()).toContain("Ref-ul indică alt candidat");
+      fixture.githubMode="missing";await verify(page);expect(await page.locator("#primary-result").innerText()).toContain("nu este publicat");
+      fixture.githubMode="stale";await verify(page);expect(await page.locator("#primary-result").innerText()).not.toContain("sursa candidatului a fost verificată");
+      fixture.githubMode="network";await verify(page);expect(await page.locator("#primary-result").innerText()).not.toContain("sursa candidatului a fost verificată");
+      fixture.githubMode="valid";await verify(page);expect(await page.locator("#primary-result").innerText()).toContain("sursa candidatului a fost verificată");
+      fixture.ttl=1200;await verify(page);await expect.poll(async()=>await page.locator("#primary-result").innerText(),{timeout:5000}).toContain("dovada lipsește sau a expirat");
+      await page.evaluate(()=>{const channel=new BroadcastChannel('update-manager-local-logout');channel.postMessage('logout');channel.close()});await expect.poll(async()=>await page.locator("#primary-result").innerText()).toContain("Sesiunea locală s-a închis");
+      await page.locator("#logout").click();expect(await page.locator("#primary-result").innerText()).toContain("Sesiunea locală s-a închis");expect(await page.locator("#primary-verify").isDisabled()).toBe(true);
+    });
+  },60000);
+  it("prevents double clicks and ignores a delayed response after target change", async () => {
+    await exercise({width:1440,height:900},async page=>{
+      await selectClient(page);fixture.wait=new Promise<void>(done=>{fixture.release=done});
+      await page.evaluate(()=>{const button=document.getElementById("primary-verify") as HTMLButtonElement;button.click();button.click()});
+      await expect.poll(()=>fixture.githubCalls).toBe(1);expect(await page.locator("#primary-verify").isDisabled()).toBe(true);
+      await page.locator("#primary-target").selectOption("development-test");fixture.release?.();fixture.wait=null;
+      await expect.poll(async()=>await page.locator("#primary-empty").innerText()).toContain("Nu există actualizări");
+      await page.waitForTimeout(300);expect(await page.locator("#primary-result").innerText()).not.toContain(candidate.slice(0,8));expect(fixture.githubCalls).toBe(1);
+    });
+  },30000);
+  it("renders and verifies at a narrow viewport", async () => {
+    await exercise({width:390,height:844},async page=>{
+      await selectClient(page);await verify(page);
+      expect(await page.locator("#primary-result").innerText()).toContain("versiunile serviciilor au fost verificate");
+      if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,"mobile-simulated.png"),fullPage:true});
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+      await page.locator("#advanced > summary").click();expect(await page.locator("#web-preview").isVisible()).toBe(true);
+    });
+  },30000);
+});

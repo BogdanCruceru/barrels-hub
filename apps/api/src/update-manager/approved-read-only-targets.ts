@@ -35,3 +35,18 @@ export function approvedGitHubRef(instanceId: string, selection = "source"): str
   const refs = APPROVED_GITHUB_CANDIDATE_REFS[instanceId];
   return refs && Object.hasOwn(refs, selection) ? refs[selection] ?? null : null;
 }
+
+/** Named discovery choices are configuration, not proof of publication or release approval. */
+const namedCandidates = Object.freeze([
+  Object.freeze({
+    instanceId: "client-production", selection: "client-web-ios-2bdd6989",
+    label: "Corecție zoom iPhone", scope: "WEB_ONLY" as const,
+    sha: "2bdd69898676d6129fb0fd9cca08e9769fcc5f91",
+    sourcePatchSha: "f2b73e6992f38c5693dbb401bc4f339f3b630551",
+  }),
+]);
+export function namedReleaseCandidates(instanceId: string) {
+  return namedCandidates.filter(candidate => candidate.instanceId === instanceId).map(candidate => ({
+    ...candidate, ref: approvedGitHubRef(candidate.instanceId, candidate.selection),
+  })).filter(candidate => candidate.ref !== null);
+}

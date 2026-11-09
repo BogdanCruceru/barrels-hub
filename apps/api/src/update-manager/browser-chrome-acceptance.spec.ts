@@ -29,10 +29,10 @@ describe("isolated Chrome dashboard acceptance", () => {
     try {
       let origin=await start();browser=await chromium.launchPersistentContext(profile,{executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true,chromiumSandbox:true,httpCredentials:{username:'operator',password:pass},timeout:15000});
       await browser.route('**/*',async route=>{if(new URL(route.request().url()).origin===origin)await route.continue();else await route.abort()});
-      let page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(intent.id);expect(await page.locator('#pending-operations').innerText()).toContain('PREPARED_NOT_EXECUTED');
+      let page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await page.locator('#advanced > summary').click();await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(intent.id);expect(await page.locator('#pending-operations').innerText()).toContain('PREPARED_NOT_EXECUTED');
       await page.close();await new Promise<void>(ok=>server!.close(()=>ok()));server=undefined;
       const check=new DevtestApprovalStore(file);expect(()=>check.recordIntent(approval.id,sha,hash,now+60000,now)).toThrow('INTENT_BLOCKED');check.close();
-      origin=await start();page=await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(intent.id);expect(await page.locator('#pending-operations').innerText()).toContain('REVIZUIRE NECESARĂ');
+      origin=await start();page=await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await page.locator('#advanced > summary').click();await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(intent.id);expect(await page.locator('#pending-operations').innerText()).toContain('REVIZUIRE NECESARĂ');
       const status=await page.evaluate(async ({sha,id})=>(await fetch('/devtest-intent?candidate='+sha+'&approval='+id,{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status,{sha,id:approval.id});expect(status).toBe(403);
     } finally { if(browser)await browser.close();if(server)await new Promise<void>(ok=>server!.close(()=>ok()));rmSync(temp,{recursive:true,force:true}); }
   },30000);
@@ -89,7 +89,7 @@ describe("isolated Chrome dashboard acceptance", () => {
         if (url.origin === origin || url.origin === attackerOrigin || url.origin === "http://127.0.0.1:43187") await route.continue(); else await route.abort();
       });
       stage = "DASHBOARD_NAVIGATION"; const page = browser.pages()[0] ?? await browser.newPage();
-      const response = await page.goto(origin + "/"); expect(response?.status()).toBe(200);
+      const response = await page.goto(origin + "/"); expect(response?.status()).toBe(200); await page.locator('#advanced > summary').click();
       await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain('RECONCILIATION_REQUIRED'); expect(await page.locator('#pending-operations').innerText()).toContain('REVIZUIRE NECESARĂ');
       expect(await page.locator("body").innerText()).toContain("SIMULARE: date sintetice");
       await page.locator('#web-target').selectOption('client-production'); await page.locator('#web-source').fill('a'.repeat(40)); await page.locator('#web-candidate').fill('b'.repeat(40)); await page.locator('#web-preview').click();

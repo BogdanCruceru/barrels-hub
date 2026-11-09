@@ -29,7 +29,7 @@ describe("Client Web-only preparation in Chrome with synthetic providers", () =>
       await new Promise<void>(ok=>server.listen(0,'127.0.0.1',ok));const address=server.address();if(!address||typeof address==='string')throw Error('BIND_INVALID');const origin=`http://127.0.0.1:${address.port}`;
       browser=await chromium.launchPersistentContext(profile,{executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true,chromiumSandbox:true,httpCredentials:{username:'operator',password:pass},timeout:15000});
       await browser.route('**/*',async route=>{if(new URL(route.request().url()).origin===origin)await route.continue();else await route.abort()});
-      const page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);connected=true;
+      const page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await page.locator('#advanced > summary').click();connected=true;
       expect(await page.evaluate(async()=> (await fetch('/live-status/client-production')).status)).toBe(200);
       await page.locator('#web-target').selectOption('client-production');
       await expect.poll(async()=>await page.locator('#release-ref option').count()).toBe(2);

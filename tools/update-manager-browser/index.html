@@ -1,7 +1,11 @@
 <!doctype html>
-<html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Update Manager — simulare</title>
-<style>body{font:16px system-ui,sans-serif;margin:auto;padding:1.2rem;max-width:68rem;background:#f4f6f8;color:#152735}header,section{background:white;padding:1rem;border-radius:.6rem;margin-bottom:1rem}h1,h2{margin:.3rem 0}.warning{color:#842b12;font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:1rem}.sha{overflow-wrap:anywhere;font-family:monospace}button{padding:.6rem 1rem}dt{font-weight:700}dd{margin:0 0 .6rem}</style></head>
-<body><header><h1>Update Manager — dashboard local</h1><p class="warning">SIMULARE: date sintetice în secțiunea de simulare. NO DEPLOYMENT EXECUTED.</p><p>Nu există executor de deployment. Autorizare deployment: false.</p><button id="refresh" type="button">Încarcă simularea</button> <button id="connect" type="button">Conectează Railway</button> <button id="check-oauth" type="button">Verifică sesiunea OAuth</button> <button id="logout" type="button">Închide sesiunea</button><p id="oauth-status">Observațiile Railway necesită autentificare și verificare.</p></header>
+<html lang="ro"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Update Manager</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:#172b3a;background:#f1f5f7;line-height:1.5}*{box-sizing:border-box}body{margin:auto;padding:clamp(1rem,3vw,2rem);max-width:70rem}header,section,details{background:#fff;border:1px solid #dce5e9;border-radius:1rem;padding:clamp(1rem,2.5vw,1.6rem);margin-bottom:1rem;box-shadow:0 3px 12px #213a4a0a}h1,h2,h3{line-height:1.25;margin:.2rem 0 .7rem}h1{font-size:clamp(1.7rem,4vw,2.2rem)}h2{font-size:1.2rem}p{margin:.5rem 0}.muted{color:#516674}.warning{color:#842b12;font-weight:700}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:1rem}.sha{overflow-wrap:anywhere;font-family:monospace}button,select,input{font:inherit}button,select{min-height:2.7rem;border-radius:.55rem;border:1px solid #9caeb8;background:white;color:#172b3a;padding:.55rem .85rem}button{cursor:pointer;font-weight:600}button:hover:not(:disabled){background:#edf5f6}button:disabled{cursor:not-allowed;opacity:.55}button.primary{background:#0c615f;color:#fff;border-color:#0c615f}button.primary:hover:not(:disabled){background:#084b49}button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid #d28627;outline-offset:3px}.connections{display:flex;flex-wrap:wrap;gap:.5rem;margin:1rem 0}.badge{background:#edf3f5;border-radius:2rem;padding:.35rem .75rem;font-size:.9rem}.controls{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}.field{display:grid;gap:.4rem}.field label{font-weight:650}.primary-layout{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}.primary-layout select{width:100%}.result{border-left:4px solid #b47b21;background:#fff9ec;border-radius:.4rem;padding:.8rem 1rem;margin-top:1rem}.result p{overflow-wrap:anywhere}summary{cursor:pointer;font-weight:700;color:#174e59}details>section,details>header{box-shadow:none;background:#f8fafb}dt{font-weight:700}dd{margin:0 0 .6rem}@media(max-width:600px){body{padding:.75rem}.primary-layout{grid-template-columns:1fr}.controls button{flex:1 1 auto}.primary{width:100%}}
+</style></head>
+<body><header><h1>Update Manager</h1><p class="muted">Verifică o actualizare fără să modifici aplicațiile sau datele.</p><div class="connections" aria-live="polite"><span class="badge" id="primary-github-connection">GitHub: neverificat</span><span class="badge" id="primary-railway-connection">Railway: se verifică</span></div><div class="controls"><button id="connect" type="button">Conectează Railway</button><button id="logout" type="button">Închide sesiunea</button></div><p id="oauth-status" class="muted" role="status">Observațiile Railway necesită autentificare.</p></header>
+<main id="primary-dashboard"><section><h2>Verifică o actualizare</h2><p class="muted">Alege instanța și actualizarea. Verificarea nu instalează și nu aprobă nimic.</p><div class="primary-layout"><div class="field"><label for="primary-target">Instanță</label><select id="primary-target"><option value="">Alege instanța</option><option value="development-test">Development/Test</option><option value="client-production">Client Production</option><option value="commercial" hidden>Commercial — detalii avansate</option></select></div><div class="field"><label for="primary-update">Actualizare</label><select id="primary-update" disabled><option value="">Alege mai întâi instanța</option></select></div></div><p id="primary-empty" class="muted" role="status">Selectează o instanță pentru a vedea actualizările configurate.</p><button id="primary-verify" class="primary" type="button" disabled>Verifică actualizarea</button><div id="primary-result" class="result" role="status" aria-live="polite">Nicio verificare efectuată.</div></section></main>
+<details id="advanced"><summary>Detalii tehnice și diagnostic</summary><section><h2>Ultima verificare simplificată</h2><div id="primary-diagnostics" aria-live="polite">UNKNOWN — nicio verificare curentă.</div></section><header><p class="warning">SIMULARE: date sintetice în secțiunea de simulare. NO DEPLOYMENT EXECUTED.</p><p>Nu există executor de deployment. Autorizare deployment: false.</p><button id="refresh" type="button">Încarcă simularea</button> <button id="check-oauth" type="button">Verifică sesiunea OAuth</button></header>
 <section><h2>Observații Railway autentificate</h2><button id="live-refresh" type="button">Citește status Railway</button><div id="live-results" aria-live="polite">UNKNOWN — nu există observații verificate.</div></section>
 <section><h2>Plan de release și verificări de siguranță</h2><p>Development/Test → Client Production. Niciun candidat nu este aprobat automat.</p><button id="github-candidate" type="button">Verifică sursa GitHub Development/Test</button><p id="github-status">GitHub: UNKNOWN; APPROVED_FOR_RELEASE: false.</p><p id="devtest-version-status" aria-live="polite">Development/Test: UNKNOWN — lipsesc observații proaspete.</p><label for="candidate">SHA candidat (40 caractere, opțional)</label> <input id="candidate" maxlength="40" pattern="[a-f0-9]{40}" autocomplete="off"> <button id="release-check" type="button">Analizează read-only</button><div id="release-results" aria-live="polite">BLOCKED — lipsește analiza și aprobarea.</div></section>
 <section><h2>Development/Test — dry run deployment</h2><p class="warning">SIMULARE LOCALĂ — NU EXECUTĂ DEPLOYMENT. authorizedToDeploy=false.</p><label for="devtest-scenario">Scenariu fictiv:</label> <select id="devtest-scenario"><option value="success">Ambele reușesc simulat</option><option value="web-fails">API reușește, Web eșuează</option><option value="api-fails">API eșuează</option><option value="timeout">Timeout: rezultat necunoscut</option><option value="contradictory">Rezultat contradictoriu</option></select> <label><input id="devtest-intent" type="checkbox"> Intenție simulată, nu aprobare</label> <button id="devtest-dry-run" type="button">Simulează planul DevTest</button><div id="devtest-dry-results" aria-live="polite">BLOCKED — simularea nu a fost rulată.</div></section>
@@ -10,7 +14,7 @@
 <main><section><h2>Instanțe și servicii</h2><div id="instances" class="grid" aria-live="polite"></div></section><section><h2>Comparație Development/Test → Client Production</h2><p id="comparison">API: UNKNOWN; Web: UNKNOWN — lipsesc observații autentificate.</p><p>SHA-urile diferite nu stabilesc ordinea sau compatibilitatea.</p></section></main>
 <section><h2>Previzualizare release Web-only</h2><p>NU EXECUTĂ DEPLOYMENT. Un SHA introdus manual rămâne neverificat. Pentru Client Production, citește întâi observațiile Railway autentificate.</p><label for="web-target">Instanță țintă</label> <select id="web-target"><option value="development-test">Development/Test</option><option value="client-production">Client Production</option><option value="commercial">Commercial</option></select> <label for="web-source">SHA patch sursă</label> <input id="web-source" maxlength="40" autocomplete="off"> <label for="web-candidate">SHA release specific țintei</label> <input id="web-candidate" maxlength="40" autocomplete="off"> <button id="web-preview" type="button">Previzualizează Web-only</button><div id="web-preview-result" aria-live="polite">BLOCKED — lipsește candidatul verificat pentru țintă.</div><p>Numai Client Production: confirmarea înregistrează o intenție locală de pregătire, nu o aprobare de release sau deployment.</p><button id="client-web-approve" type="button">Confirmă pregătirea locală Web-only</button> <button id="client-web-intent" type="button">Înregistrează pregătirea fără execuție</button><p id="client-web-approval-status" aria-live="polite">Nicio confirmare locală. Release BLOCKED.</p></section>
 <section><h2>Verificare candidat de release</h2><p>Folosește ținta și SHA-ul candidatului de mai sus. Verificarea sursei nu este aprobare de release.</p><label for="release-ref">Ref aprobat</label> <select id="release-ref"><option value="source">Ramura sursă configurată</option></select> <label for="release-scope">Servicii propuse</label> <select id="release-scope"><option value="WEB_ONLY">WEB_ONLY</option><option value="API_ONLY">API_ONLY</option><option value="API_AND_WEB">API_AND_WEB</option></select> <button id="release-source" type="button">Verifică sursa aprobată</button> <button id="release-candidate-view" type="button">Compară candidatul</button><p id="release-source-status">Sursă: UNKNOWN</p><div id="release-candidate-result" aria-live="polite">BLOCKED — candidat și observații neverificate.</div></section>
-<script>
+</details><script>
 (() => {
   const targets = [['development-test','Development/Test'],['client-production','Client Production'],['commercial','Commercial']];
   const area = document.getElementById('instances');
@@ -170,5 +174,156 @@
   document.getElementById('logout').addEventListener('click',async()=>{ clearPending(); clearLive(); clearRelease(); clearGithub(); clearSource(); if(channel)channel.postMessage('logout'); try { const response=await post('/logout'); if(!response.ok) throw new Error(); document.getElementById('oauth-status').textContent='Sesiunea a fost închisă.'; display(new Map()); } catch { document.getElementById('oauth-status').textContent='UNKNOWN — închiderea sesiunii nu a fost confirmată.'; } });
   document.getElementById('refresh-pending').addEventListener('click',refreshPending);void refreshPending();
   display(new Map());
+})();
+
+/* The operator view only orchestrates the existing authenticated read-only routes. */
+(() => {
+  const $ = id => document.getElementById(id);
+  const target = $('primary-target'), updates = $('primary-update'), verify = $('primary-verify');
+  const result = $('primary-result'), diagnostics = $('primary-diagnostics'), empty = $('primary-empty'), githubBadge = $('primary-github-connection'), railwayBadge = $('primary-railway-connection');
+  const advancedTarget = $('web-target'), advancedRef = $('release-ref');
+  let generation = 0, choicesGeneration = 0, controller = null, syncing = false, syncPending = false, localEnded = false, configuration = null, selected = null, last = null;
+  let githubTimer, railwayTimer, connectionGeneration = 0;
+  const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+  const fresh = (start, end) => { const a=Date.parse(start), b=Date.parse(end), now=Date.now(); return Number.isFinite(a)&&Number.isFinite(b)&&a<=now&&b>now&&b>a&&b-a<=30000; };
+  const short = value => sha(value) ? value.slice(0,8) : 'necunoscută';
+  const add = (parent, tag, value) => { const item=document.createElement(tag); item.textContent=value; parent.appendChild(item); return item; };
+  const setButton = () => { verify.disabled = !selected || !!controller || syncPending; };
+  const reset = () => {
+    generation++; if(controller)controller.abort(); controller=null; syncPending=false; last=null; clearTimeout(githubTimer);clearTimeout(railwayTimer);
+    githubBadge.textContent='GitHub: neverificat'; result.textContent='Nicio verificare efectuată.';diagnostics.textContent='UNKNOWN — nicio verificare curentă.';setButton();
+  };
+  const endLocalSession = () => {
+    localEnded=true;connectionGeneration++;choicesGeneration++;reset();selected=null;target.disabled=true;updates.value='';updates.disabled=true;setButton();$('connect').disabled=true;
+    railwayBadge.textContent='Railway: neconectat';result.textContent='Sesiunea locală s-a închis. Repornește aplicația pentru a te autentifica.';
+  };
+  const read = async (path, signal) => {
+    try { const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal}); return response.ok ? await response.json() : null; } catch { return null; }
+  };
+  function updateRailwayBadge(state) {
+    const labels={CONNECTED:'Railway: conectat',PENDING:'Railway: conectare în curs',DISCONNECTED:'Railway: neconectat',FAILED:'Railway: conectare nereușită'};
+    railwayBadge.textContent=labels[state] || 'Railway: stare necunoscută';
+    $('connect').disabled=localEnded || state==='CONNECTED' || state==='PENDING';
+    if(state==='CONNECTED')$('oauth-status').textContent='Sesiune OAuth: CONNECTED — Railway este conectat.';
+    else if(state==='PENDING')$('oauth-status').textContent='Sesiune OAuth: PENDING — finalizează conectarea în fereastra Railway.';
+    else if(state==='FAILED')$('oauth-status').textContent='Sesiune OAuth: FAILED — conectarea nu a fost finalizată. Reîncearcă.';
+    else if(state==='DISCONNECTED' && $('oauth-status').textContent.startsWith('Sesiune OAuth: CONNECTED'))$('oauth-status').textContent='Sesiune OAuth: DISCONNECTED — conectează Railway pentru verificare.';
+    if(last && state!=='CONNECTED' && last.railway){last.railway=null;last.railwayCode='OAUTH_DISCONNECTED';last.railwayError='Sesiunea Railway nu mai este conectată.';render();}
+  }
+  async function refreshConnection() {
+    if(localEnded)return;
+    const n=++connectionGeneration;
+    try {
+      const response=await fetch('/oauth/status',{credentials:'same-origin',cache:'no-store'});
+      if(n!==connectionGeneration)return;
+      if(response.status===401 || response.status===403){endLocalSession();return;}
+      const status=response.ok ? await response.json() : null;if(n!==connectionGeneration)return;
+      updateRailwayBadge(status?.authorizedToDeploy===false ? status.state : 'UNKNOWN');
+    } catch {if(n===connectionGeneration)updateRailwayBadge('UNKNOWN');}
+  }
+  const changeAdvanced = (element, value) => { element.value=value; element.dispatchEvent(new Event('input',{bubbles:true})); };
+  function waitForRef(value) {
+    if(Array.from(advancedRef.options).some(option=>option.value===value))return Promise.resolve(true);
+    return new Promise(resolve=>{let timer;const observer=new MutationObserver(()=>{if(Array.from(advancedRef.options).some(option=>option.value===value)){clearTimeout(timer);observer.disconnect();resolve(true)}});observer.observe(advancedRef,{childList:true});timer=setTimeout(()=>{observer.disconnect();resolve(false)},5000)});
+  }
+  async function loadChoices(id, fromAdvanced=false) {
+    if(localEnded)return;
+    const n=++choicesGeneration; reset(); selected=null; configuration=null; updates.replaceChildren();
+    const initial=add(updates,'option','Alege o actualizare');initial.value='';updates.disabled=true;setButton();
+    if(!fromAdvanced && id){syncing=true;changeAdvanced(advancedTarget,id);syncing=false;}
+    if(!id){empty.textContent='Selectează o instanță pentru a vedea actualizările configurate.';return;}
+    empty.textContent='Se încarcă actualizările configurate…';
+    const data=await read('/release-candidate-refs/'+encodeURIComponent(id));
+    if(n!==choicesGeneration || target.value!==id)return;
+    if(!data || data.authorizedToDeploy!==false || data.instanceId!==id || data.target?.id!==id || !Array.isArray(data.refs) || !Array.isArray(data.candidates)) { empty.textContent='Lista actualizărilor nu este disponibilă. Reîncearcă selectarea instanței.'; return; }
+    const valid=data.candidates.filter(c=>c.instanceId===id && /^[a-z0-9-]+$/.test(c.selection) && typeof c.label==='string' && c.label.length<=100 && c.scope==='WEB_ONLY' && sha(c.sha) && sha(c.sourcePatchSha) && data.refs.some(r=>r.selection===c.selection && r.ref===c.ref && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')));
+    configuration={target:data.target,candidates:valid};
+    for(const item of valid){const option=add(updates,'option',item.label);option.value=item.selection;}
+    updates.disabled=valid.length===0;
+    empty.textContent=valid.length ? 'Actualizarea este configurată. Proveniența se verifică la apăsarea butonului.' : 'Nu există actualizări configurate pentru această instanță.';
+  }
+  target.addEventListener('change',()=>void loadChoices(target.value));
+  advancedTarget.addEventListener('input',()=>{if(syncing)return;target.value=advancedTarget.value;void loadChoices(target.value,true)});
+  for(const id of ['web-source','web-candidate','release-ref','release-scope']) $(id).addEventListener('input',()=>{
+    if(syncing)return;reset();selected=null;updates.value='';setButton();
+    if(configuration?.candidates.length)empty.textContent='Selecția avansată s-a schimbat. Alege din nou actualizarea pentru verificarea simplificată.';
+  });
+  updates.addEventListener('change',async()=>{
+    if(localEnded)return;
+    reset();const n=generation;selected=configuration?.candidates.find(item=>item.selection===updates.value) || null;syncPending=!!selected;setButton();
+    if(!selected)return;
+    const item=selected;if(!await waitForRef(item.selection) || n!==generation || selected!==item){if(n===generation){selected=null;setButton();empty.textContent='Ref-ul aprobat nu este disponibil. Reîncearcă.';}return;}
+    syncing=true;changeAdvanced($('web-source'),item.sourcePatchSha);changeAdvanced($('web-candidate'),item.sha);changeAdvanced($('release-scope'),item.scope);changeAdvanced(advancedRef,item.selection);syncing=false;syncPending=false;setButton();
+    empty.textContent='Candidat configurat; verifică sursa și versiunea curentă înainte de orice decizie.';
+  });
+  const sameTarget = (value, expected) => value?.id===expected.id && value.projectId===expected.projectId && value.environmentId===expected.environmentId && value.apiServiceId===expected.apiServiceId && value.webServiceId===expected.webServiceId;
+  const stopLabels={TARGET_SPECIFIC_CANDIDATE_UNVERIFIED:'Sursa candidatului nu este verificată.',PATCH_INCLUSION_UNVERIFIED:'Includerea corecției nu este verificată independent.',CURRENT_TARGET_UNVERIFIED:'Versiunile curente Railway nu sunt verificate.',RELEASE_APPROVAL_MISSING:'Lipsește aprobarea separată pentru release.',BACKUP_UNVERIFIED:'Backupul actual nu este verificat.',RESTORE_UNVERIFIED:'Restaurarea nu este verificată.',SCHEMA_UNVERIFIED:'Compatibilitatea schemei nu este verificată.',WEB_CONFIGURATION_UNVERIFIED:'Configurația Web nu este verificată.'};
+  function render() {
+    if(!last)return;
+    const g=last.github && fresh(last.github.observedAt,last.github.expiresAt), r=last.railway && fresh(last.railway.observedAt,last.railway.expiresAt);
+    githubBadge.textContent=g ? 'GitHub: verificat în această operație' : 'GitHub: neverificat';
+    result.replaceChildren();add(result,'h3','Rezultatul verificării');
+    add(result,'p','Instanță: '+last.label+' · Actualizare: '+last.update.label);
+    add(result,'p','Web curent: '+(r ? short(last.webSha) : 'necunoscută')+' · Web propus: '+short(last.update.sha)+(g ? ' (sursă verificată)' : ' (sursă neverificată)'));
+    add(result,'p','API: nu este inclus în actualizare.');
+    add(result,'p','GitHub: '+(g ? 'sursa candidatului a fost verificată.' : last.githubError || 'dovada lipsește sau a expirat.'));
+    add(result,'p','Railway: '+(r ? 'versiunile serviciilor au fost verificate.' : last.railwayError || 'dovada lipsește sau a expirat.'));
+    add(result,'p','Includerea corecției: neverificată independent. Compatibilitate: neconfirmată.');
+    add(result,'p','Release blocat: sunt necesare verificări și o aprobare separată.');
+    const reasons=last.stops?.map(code=>stopLabels[code]).filter(Boolean) || [];
+    if(!g)reasons.unshift(stopLabels.TARGET_SPECIFIC_CANDIDATE_UNVERIFIED);
+    if(!r)reasons.unshift(stopLabels.CURRENT_TARGET_UNVERIFIED);
+    if(reasons.length){const list=add(result,'ul','');for(const reason of [...new Set(reasons)])add(list,'li',reason);}else add(result,'p','Verificările de siguranță nu au putut fi evaluate.');
+    add(result,'p','Pas următor: reînnoiește dovezile lipsă și consultă detaliile tehnice. Nu s-a instalat nimic.');
+    diagnostics.replaceChildren();
+    add(diagnostics,'p','Țintă: '+last.expected.id+'; proiect '+last.expected.projectId+'; mediu '+last.expected.environmentId);
+    add(diagnostics,'p','Ref candidat: '+last.update.ref+'; SHA candidat: '+last.update.sha+'; patch declarat: '+last.update.sourcePatchSha+'; scop WEB_ONLY.');
+    add(diagnostics,'p','GitHub: '+(g?'VERIFIED_SOURCE — observat '+last.github.observedAt+'; expiră '+last.github.expiresAt:last.githubCode));
+    add(diagnostics,'p','Railway: '+(r?'VERIFIED — observat '+last.railway.observedAt+'; expiră '+last.railway.expiresAt:last.railwayCode));
+    add(diagnostics,'p','API '+last.expected.apiServiceId+': UNCHANGED; SHA '+(r?last.apiSha:'UNKNOWN')+'; Web '+last.expected.webServiceId+': PROPOSED_ONLY; SHA '+(r?last.webSha:'UNKNOWN'));
+    add(diagnostics,'p','PATCH_INCLUSION: UNKNOWN; COMPATIBILITY: UNKNOWN; APPROVED_FOR_RELEASE: false; authorizedToDeploy=false.');
+    const liveStops=new Set(last.stops || ['SAFETY_EVIDENCE_UNKNOWN']);if(!g)liveStops.add('TARGET_SPECIFIC_CANDIDATE_UNVERIFIED');if(!r)liveStops.add('CURRENT_TARGET_UNVERIFIED');
+    add(diagnostics,'p','STOP: '+[...liveStops].join(', '));
+  }
+  verify.addEventListener('click',async()=>{
+    if(localEnded || controller || !selected || !configuration)return;
+    const item=selected, chosenTarget=target.value, expected=configuration.target, n=++generation;
+    last=null;clearTimeout(githubTimer);clearTimeout(railwayTimer);controller=new AbortController();const own=controller, timeout=setTimeout(()=>own.abort(),25000);setButton();
+    result.textContent='Se verifică sursa GitHub și versiunile Railway…';diagnostics.textContent='Verificare în curs.';githubBadge.textContent='GitHub: se verifică';
+    const encoded=encodeURIComponent, query='target='+encoded(chosenTarget)+'&source='+item.sourcePatchSha+'&candidate='+item.sha+'&selection='+encoded(item.selection);
+    try {
+      const [gh,live]=await Promise.all([read('/release-candidate-source/'+encoded(chosenTarget)+'?selection='+encoded(item.selection),own.signal),read('/live-status/'+encoded(chosenTarget),own.signal)]);
+      if(n!==generation)return;
+      const preview=await read('/web-only-preview?'+query,own.signal);
+      const [view,status]=await Promise.all([read('/release-candidate-view?target='+encoded(chosenTarget)+'&scope='+item.scope+'&candidate='+item.sha+'&selection='+encoded(item.selection),own.signal),read('/oauth/status',own.signal)]);
+      if(n!==generation)return;
+      const sessionValid=status?.authorizedToDeploy===false && ['CONNECTED','DISCONNECTED','PENDING','FAILED'].includes(status.state);
+      updateRailwayBadge(sessionValid ? status.state : 'UNKNOWN');
+      const github= sessionValid && gh?.status==='VERIFIED_SOURCE' && gh.instanceId===chosenTarget && gh.selection===item.selection && gh.repository==='BogdanCruceru/barrels-hub' && gh.ref===item.ref && gh.sha===item.sha && gh.approvedForRelease===false && gh.authorizedToDeploy===false && fresh(gh.observedAt,gh.expiresAt) ? gh : null;
+      const viewOk=view && sameTarget(view.target,expected) && view.scope===item.scope && view.candidate?.sha===item.sha && view.candidate.selection===item.selection && view.verdict==='BLOCKED' && view.authorizedToDeploy===false && view.approvedForRelease===false && view.services?.api?.serviceId===expected.apiServiceId && view.services?.web?.serviceId===expected.webServiceId && view.services.api.action==='UNCHANGED' && view.services.web.action==='PROPOSED_ONLY';
+      const githubCurrent=github && viewOk && view.candidate.provenance==='VERIFIED_SOURCE' && view.candidate.ref===item.ref && view.candidate.observedAt===github.observedAt && view.candidate.expiresAt===github.expiresAt && fresh(view.candidate.observedAt,view.candidate.expiresAt) ? github : null;
+      const railway= viewOk && sessionValid && status.state==='CONNECTED' && live?.instanceId===chosenTarget && live.projectId===expected.projectId && live.environmentId===expected.environmentId && live.provenance==='VERIFIED' && live.source==='RAILWAY_OAUTH' && live.authorizedToDeploy===false && live.services?.api?.serviceId===expected.apiServiceId && live.services?.web?.serviceId===expected.webServiceId && view.railway?.provenance==='VERIFIED' && view.railway.source==='RAILWAY_OAUTH' && view.railway.observedAt===live.observedAt && view.railway.expiresAt===live.expiresAt && fresh(view.railway.observedAt,view.railway.expiresAt) && sha(view.services.api.currentSha) && sha(view.services.web.currentSha) && view.services.api.currentSha===live.services.api.sha && view.services.web.currentSha===live.services.web.sha ? view.railway : null;
+      const requiredStops=['PATCH_INCLUSION_UNVERIFIED','RELEASE_APPROVAL_MISSING','BACKUP_UNVERIFIED','RESTORE_UNVERIFIED','SCHEMA_UNVERIFIED','WEB_CONFIGURATION_UNVERIFIED'];
+      const requiredChecks=['migration_review','backup','recovery','schema_compatibility','provider_permissions','application_permissions'];
+      const previewOk=preview && sameTarget(preview.target,expected) && preview.selection===item.selection && preview.sourcePatchSha===item.sourcePatchSha && preview.targetReleaseSha===item.sha && preview.verdict==='BLOCKED' && preview.authorizedToDeploy===false && preview.services?.api?.id===expected.apiServiceId && preview.services?.web?.id===expected.webServiceId && preview.services.api.action==='UNCHANGED' && preview.services.web.action==='PROPOSED_ONLY' && Array.isArray(preview.stops) && requiredStops.every(stop=>preview.stops.includes(stop)) && Array.isArray(preview.safetyChecks) && requiredChecks.every(id=>preview.safetyChecks.some(check=>check.id===id)) && preview.safetyChecks.every(check=>['PASS','UNKNOWN','BLOCKED'].includes(check.status));
+      const matchingPreview=previewOk && (!githubCurrent || preview.targetCandidateProvenance==='VERIFIED_SOURCE' && preview.github?.ref===item.ref && preview.github.sha===item.sha && preview.github.observedAt===githubCurrent.observedAt && preview.github.expiresAt===githubCurrent.expiresAt) && (!railway || preview.railway?.provenance==='VERIFIED' && preview.railway.source==='RAILWAY_OAUTH' && preview.railway.observedAt===railway.observedAt && preview.railway.expiresAt===railway.expiresAt && preview.services.api.currentSha===view.services.api.currentSha && preview.services.web.currentSha===view.services.web.currentSha);
+      last={label:target.selectedOptions[0].textContent,update:item,expected,github:githubCurrent,railway:matchingPreview?railway:null,apiSha:viewOk?view.services.api.currentSha:null,webSha:viewOk?view.services.web.currentSha:null,stops:matchingPreview?preview.stops:null,
+        githubCode:gh?.status==='NOT_PUBLISHED'?'NOT_PUBLISHED':gh?.status==='VERIFIED_SOURCE'&&gh.sha!==item.sha?'SHA_MISMATCH':'UNKNOWN_OR_EXPIRED',railwayCode:sessionValid&&status.state!=='CONNECTED'?'OAUTH_DISCONNECTED':'UNKNOWN_OR_EXPIRED',
+        githubError:gh?.status==='NOT_PUBLISHED'?'Candidatul nu este publicat pe ref-ul aprobat.':gh?.status==='VERIFIED_SOURCE'&&gh.sha!==item.sha?'Ref-ul indică alt candidat; verificarea este blocată.':!sessionValid?'Sesiunea locală nu poate fi verificată.':null,
+        railwayError:sessionValid&&status.state!=='CONNECTED'?'Conectează Railway și reîncearcă.':!matchingPreview?'Dovezile sunt incomplete, contradictorii sau au expirat.':null};
+      render();
+      if(last.github)githubTimer=setTimeout(render,Math.max(0,Date.parse(last.github.expiresAt)-Date.now())+1);
+      if(last.railway)railwayTimer=setTimeout(render,Math.max(0,Date.parse(last.railway.expiresAt)-Date.now())+1);
+    } finally {
+      clearTimeout(timeout);if(n===generation){controller=null;setButton();if(!last){githubBadge.textContent='GitHub: neverificat';result.textContent='Verificarea nu a putut fi finalizată. Reîncearcă.';}}
+    }
+  });
+  $('connect').addEventListener('click',()=>{let remaining=60;const poll=async()=>{await refreshConnection();if(remaining-->0 && !railwayBadge.textContent.endsWith(': conectat'))setTimeout(poll,2000)};setTimeout(poll,500)});
+  $('check-oauth').addEventListener('click',()=>void refreshConnection());
+  $('logout').addEventListener('click',endLocalSession);
+  const primaryLogout=typeof BroadcastChannel==='function' ? new BroadcastChannel('update-manager-local-logout') : null;
+  if(primaryLogout)primaryLogout.onmessage=endLocalSession;
+  window.addEventListener('focus',()=>void refreshConnection());
+  setInterval(()=>void refreshConnection(),5000);void refreshConnection();
 })();
 </script></body></html>

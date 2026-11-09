@@ -39,6 +39,24 @@ async function setup(file?: string) {
 }
 
 describe("session-bound release candidate view", () => {
+  it("exposes only the configured named choice to an authenticated session", async () => {
+    const s = await setup();
+    expect((await s.send('/release-candidate-refs/client-production','GET',{ 'sec-fetch-site':'same-origin','sec-fetch-mode':'cors','sec-fetch-dest':'empty' })).status).toBe(401);
+    const client=JSON.parse((await s.get('/release-candidate-refs/client-production')).body);
+    expect(client.candidates).toEqual([{instanceId:'client-production',selection:'client-web-ios-2bdd6989',label:'Corecție zoom iPhone',scope:'WEB_ONLY',sha:'2bdd69898676d6129fb0fd9cca08e9769fcc5f91',sourcePatchSha:'f2b73e6992f38c5693dbb401bc4f339f3b630551',ref:'refs/heads/candidate/client-web-ios-2bdd6989'}]);
+    expect(JSON.parse((await s.get('/release-candidate-refs/development-test')).body).candidates).toEqual([]);
+    expect(JSON.parse((await s.get('/release-candidate-refs/commercial')).body).candidates).toEqual([]);
+  });
+  it("keeps GitHub proof distinct from missing Railway evidence in the Web preview", async () => {
+    const s=await setup(), id='client-production', key='client-web-ios-2bdd6989', candidate=f.clientCandidate.sha;
+    await s.get('/release-candidate-source/'+id+'?selection='+key);s.disconnect();
+    const url='/web-only-preview?target='+id+'&source='+'d'.repeat(40)+'&candidate='+candidate+'&selection='+key;
+    const preview=JSON.parse((await s.get(url)).body);
+    expect(preview).toMatchObject({targetCandidateProvenance:'VERIFIED_SOURCE',github:{sha:candidate},railway:{provenance:'UNKNOWN'},services:{api:{action:'UNCHANGED',currentSha:null},web:{action:'PROPOSED_ONLY',currentSha:null}},verdict:'BLOCKED',authorizedToDeploy:false});
+    expect(preview.stops).toContain('CURRENT_TARGET_UNVERIFIED');expect(preview.stops).toContain('BACKUP_UNVERIFIED');expect(preview.stops).not.toContain('TARGET_SPECIFIC_CANDIDATE_UNVERIFIED');
+    const clock=vi.spyOn(Date,'now').mockReturnValue(Date.now()+30001);
+    try { expect(JSON.parse((await s.get(url)).body)).toMatchObject({targetCandidateProvenance:'LOCAL_UNVERIFIED',railway:{provenance:'UNKNOWN'},verdict:'BLOCKED'}); } finally { clock.mockRestore(); }
+  });
   it("binds trusted DevTest source and Railway observations while preserving scope", async () => {
     const s = await setup(); await s.get('/release-candidate-source/development-test'); await s.get('/live-status/development-test');
     const web = JSON.parse((await s.get(s.view('development-test'))).body);

@@ -6,7 +6,7 @@ import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
 import { readVerifiedGitHubCandidate, isTrustedGithubCandidate } from "./github-candidate";
 import { isTrustedBrowserObservation } from "./browser-oauth";
-import { APPROVED_GITHUB_CANDIDATE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef } from "./approved-read-only-targets";
+import { APPROVED_GITHUB_CANDIDATE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, namedReleaseCandidates } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
 import { createDevtestWorkflow } from "./devtest-workflow";
@@ -36,13 +36,17 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   };
   // The journal is a local preparation record; this snapshot is never release authority.
   const githubProof = (owner: Session, id: string, selection: string) => selection === "source" ? owner.releaseGithub?.[id] : owner.releaseGithubCandidates?.[id]?.[selection];
+  const verifiedGithubProof = (owner: Session, id: string, selection: string, sha: string | null) => {
+    const ref = approvedGitHubRef(id, selection), proof = githubProof(owner, id, selection) as Record<string, any> | undefined;
+    const start = Date.parse(proof?.observedAt), end = Date.parse(proof?.expiresAt), now = Date.now();
+    return ref && sha && proof && isTrustedGithubCandidate(proof) && proof.instanceId === id && proof.repository === "BogdanCruceru/barrels-hub" && proof.ref === ref && proof.sha === sha && proof.status === "VERIFIED_SOURCE" && proof.approvedForRelease === false && proof.authorizedToDeploy === false && Number.isFinite(start) && Number.isFinite(end) && start <= now && end > now && end > start && end - start <= 30000 && now < owner.expires ? proof : null;
+  };
   const clientWebSnapshot = (owner: Session, source: string, sha: string, selection: string) => {
     const id = "client-production", target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === id)!;
     const ref = approvedGitHubRef(id, selection); if (!ref) return null;
     const railway = owner.releaseRailway?.[id];
     if (!railwayValid(railway, id, owner)) return null;
-    const proof = githubProof(owner, id, selection) as Record<string, any> | undefined, start = Date.parse(proof?.observedAt), end = Date.parse(proof?.expiresAt);
-    const verified = !!(proof && isTrustedGithubCandidate(proof) && proof.instanceId === id && proof.repository === "BogdanCruceru/barrels-hub" && proof.ref === ref && proof.sha === sha && proof.status === "VERIFIED_SOURCE" && proof.approvedForRelease === false && proof.authorizedToDeploy === false && Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000);
+    const proof = verifiedGithubProof(owner, id, selection, sha), verified = !!proof, end = verified ? Date.parse(proof.expiresAt) : owner.expires;
     const evidence = { target, source, sha, scope: "WEB_ONLY", selection, ref, railway: { observedAt: railway.observedAt, expiresAt: railway.expiresAt, api: railway.services.api, web: railway.services.web }, github: verified ? { ref: proof!.ref, sha: proof!.sha, observedAt: proof!.observedAt, expiresAt: proof!.expiresAt } : null };
     return { evidenceHash: createHash("sha256").update(JSON.stringify(evidence)).digest("hex"), expiresAt: Math.min(owner.expires, Date.parse(railway.expiresAt), verified ? end : owner.expires), railway, github: evidence.github, provenance: verified ? "VERIFIED_SOURCE" : "LOCAL_UNVERIFIED" };
   };
@@ -98,7 +102,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const candidateRefs = /^\/release-candidate-refs\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
     if (candidateRefs && req.method === "GET") {
       const id = candidateRefs[1]!, source = approvedGitHubRef(id), entries = Object.entries(APPROVED_GITHUB_CANDIDATE_REFS[id] ?? {}).map(([selection, ref]) => ({ selection, ref }));
-      return send(res, 200, JSON.stringify({ instanceId: id, refs: [...(source ? [{ selection: "source", ref: source }] : []), ...entries], authorizedToDeploy: false }), "application/json; charset=utf-8");
+      const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === id)!;
+      return send(res, 200, JSON.stringify({ instanceId: id, target, refs: [...(source ? [{ selection: "source", ref: source }] : []), ...entries], candidates: namedReleaseCandidates(id), authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
     const candidateSource = /^\/release-candidate-source\/(development-test|client-production|commercial)(?:\?selection=([a-z0-9-]+))?$/.exec(req.url ?? "");
     if (candidateSource && req.method === "GET") {
@@ -128,8 +133,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const id = releaseCandidate[1]!, scope = releaseCandidate[2]!, candidate = releaseCandidate[3] ?? null, selection = releaseCandidate[4] ?? "source", owner = session;
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === id)!, ref = approvedGitHubRef(id, selection);
       if (!ref && selection !== "source") return send(res, 404, "SOURCE_NOT_APPROVED");
-      const proof = githubProof(owner, id, selection) as Record<string, any> | undefined, start = Date.parse(proof?.observedAt), end = Date.parse(proof?.expiresAt);
-      const verified = !!(ref && candidate && proof && isTrustedGithubCandidate(proof) && proof.instanceId === id && proof.repository === "BogdanCruceru/barrels-hub" && proof.ref === ref && proof.sha === candidate && proof.status === "VERIFIED_SOURCE" && proof.approvedForRelease === false && proof.authorizedToDeploy === false && Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000 && Date.now() < owner.expires);
+      const proof = verifiedGithubProof(owner, id, selection, candidate), verified = !!proof, end = verified ? Date.parse(proof.expiresAt) : 0;
       const evidence = owner.releaseRailway?.[id], current = railwayValid(evidence, id, owner) ? evidence : null;
       const service = (role: "api" | "web") => { const currentSha = current?.services?.[role]?.sha ?? null; return { serviceId: role === "api" ? target.apiServiceId : target.webServiceId, currentSha, action: scope === "API_AND_WEB" || scope === (role === "api" ? "API_ONLY" : "WEB_ONLY") ? "PROPOSED_ONLY" : "UNCHANGED", comparison: verified && currentSha ? (candidate === currentSha ? "SAME" : "DIFFERENT_ORDER_UNKNOWN") : "UNKNOWN" }; };
       const services = { api: service("api"), web: service("web") }, selected = [services.api, services.web].filter(item => item.action === "PROPOSED_ONLY");
@@ -141,11 +145,12 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const selection = webOnly[4] ?? "source"; if (selection !== "source" && !approvedGitHubRef(webOnly[1]!, selection)) return send(res, 404, "SOURCE_NOT_APPROVED");
       const plan = previewWebOnlyRelease(webOnly[1]!, webOnly[2]!, webOnly[3]!);
       if (!plan || webOnly[1] !== "client-production") return send(res, 200, JSON.stringify(plan ? { ...plan, selection } : null), "application/json; charset=utf-8");
-      const snapshot = clientWebSnapshot(session, webOnly[2]!, webOnly[3]!, selection);
+      const snapshot = clientWebSnapshot(session, webOnly[2]!, webOnly[3]!, selection), proof = verifiedGithubProof(session, "client-production", selection, webOnly[3]!);
+      const github = proof ? { ref: proof.ref, sha: proof.sha, observedAt: proof.observedAt, expiresAt: new Date(Math.min(Date.parse(proof.expiresAt), session.expires)).toISOString() } : null;
       // Reuse the Client safety evaluator without promoting local declarations to evidence.
       const safety = assessPreReleaseSafety({ targetId: "client-production" });
       const safetyChecks = safety.checks.filter(c => ["backup", "recovery", "schema_compatibility", "migration_review", "provider_permissions", "application_permissions"].includes(c.id));
-      return send(res, 200, JSON.stringify({ ...plan, selection, targetCandidateProvenance: snapshot?.provenance ?? "LOCAL_UNVERIFIED", github: snapshot?.github ?? null, evidenceExpiresAt: snapshot ? new Date(snapshot.expiresAt).toISOString() : null, railway: snapshot ? { source: "RAILWAY_OAUTH", provenance: "VERIFIED", observedAt: snapshot.railway.observedAt, expiresAt: snapshot.railway.expiresAt } : { provenance: "UNKNOWN", observedAt: null, expiresAt: null }, services: { api: { ...plan.services.api, currentSha: snapshot?.railway.services.api.sha ?? null }, web: { ...plan.services.web, currentSha: snapshot?.railway.services.web.sha ?? null } }, safetyChecks, stops: [ ...(snapshot?.provenance === "VERIFIED_SOURCE" ? [] : ["TARGET_SPECIFIC_CANDIDATE_UNVERIFIED"]), "PATCH_INCLUSION_UNVERIFIED", ...(snapshot ? [] : ["CURRENT_TARGET_UNVERIFIED"]), "RELEASE_APPROVAL_MISSING", "BACKUP_UNVERIFIED", "RESTORE_UNVERIFIED", "SCHEMA_UNVERIFIED", "WEB_CONFIGURATION_UNVERIFIED"] }), "application/json; charset=utf-8");
+      return send(res, 200, JSON.stringify({ ...plan, selection, targetCandidateProvenance: proof ? "VERIFIED_SOURCE" : "LOCAL_UNVERIFIED", github, evidenceExpiresAt: snapshot ? new Date(snapshot.expiresAt).toISOString() : github?.expiresAt ?? null, railway: snapshot ? { source: "RAILWAY_OAUTH", provenance: "VERIFIED", observedAt: snapshot.railway.observedAt, expiresAt: snapshot.railway.expiresAt } : { provenance: "UNKNOWN", observedAt: null, expiresAt: null }, services: { api: { ...plan.services.api, currentSha: snapshot?.railway.services.api.sha ?? null }, web: { ...plan.services.web, currentSha: snapshot?.railway.services.web.sha ?? null } }, safetyChecks, stops: [ ...(proof ? [] : ["TARGET_SPECIFIC_CANDIDATE_UNVERIFIED"]), "PATCH_INCLUSION_UNVERIFIED", ...(snapshot ? [] : ["CURRENT_TARGET_UNVERIFIED"]), "RELEASE_APPROVAL_MISSING", "BACKUP_UNVERIFIED", "RESTORE_UNVERIFIED", "SCHEMA_UNVERIFIED", "WEB_CONFIGURATION_UNVERIFIED"] }), "application/json; charset=utf-8");
     }
     if (req.url === "/devtest-pending" && req.method === "GET") { try { return send(res, 200, JSON.stringify(pendingReader()), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", operations: [], authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const versionComparison = /^\/devtest-version-comparison\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
