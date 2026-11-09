@@ -21,6 +21,31 @@ select,
 textarea {
   font: inherit;
 }
+
+/* Prevent iOS focus zoom while preserving larger inherited text sizes. */
+@supports (-webkit-touch-callout: none) {
+  :root body input:not([type]),
+  :root body input[type="text"],
+  :root body input[type="password"],
+  :root body input[type="search"],
+  :root body input[type="email"],
+  :root body input[type="url"],
+  :root body input[type="tel"],
+  :root body input[type="number"],
+  :root body input[type="date"],
+  :root body input[type="time"],
+  :root body input[type="datetime-local"],
+  :root body input[type="month"],
+  :root body input[type="week"],
+  :root body textarea,
+  :root body select,
+  :root body .ant-picker .ant-picker-input > input,
+  :root body .ant-select .ant-select-input {
+    font-size: 16px;
+    font-size: max(16px, 1em);
+  }
+}
+
 button,
 a {
   -webkit-tap-highlight-color: transparent;
