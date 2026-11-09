@@ -1,5 +1,6 @@
 /** Read-only plan; describing an action never grants authority to execute it. */
 import { assessPreReleaseSafety } from "./pre-release-safety";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 
 type Status = "BLOCKED" | "UNKNOWN";
 type Step = { id: string; status: Status; dependsOn: string[]; action: string; stop: string };
@@ -9,6 +10,20 @@ type O = Record<string, unknown>;
 const obj = (v: unknown): v is O => v !== null && typeof v === "object" && !Array.isArray(v);
 const exact = (v: unknown, keys: string[]): v is O => obj(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 const tri = (v: unknown) => v === null || typeof v === "boolean";
+
+/** Planning declarations only: no caller can establish target-specific provenance here. */
+export function previewWebOnlyRelease(targetId: string, sourcePatchSha: string, targetReleaseSha: string) {
+  const target = APPROVED_READ_ONLY_TARGETS.find(item => item.id === targetId);
+  if (!target || !/^[a-f0-9]{40}$/.test(sourcePatchSha) || !/^[a-f0-9]{40}$/.test(targetReleaseSha)) return null;
+  return {
+    target, sourcePatchSha, targetReleaseSha,
+    sourcePatchProvenance: "MANUAL_UNVERIFIED", targetCandidateProvenance: "UNKNOWN",
+    patchInTargetCandidate: "UNKNOWN", approval: "UNKNOWN",
+    services: { api: { id: target.apiServiceId, action: "UNCHANGED" }, web: { id: target.webServiceId, action: "PROPOSED_ONLY" } },
+    stops: ["TARGET_SPECIFIC_CANDIDATE_UNVERIFIED", "PATCH_INCLUSION_UNVERIFIED", "CURRENT_TARGET_UNVERIFIED", "APPROVAL_MISSING", "BACKUP_RESTORE_SCHEMA_WEB_CONFIG_UNVERIFIED"],
+    verdict: "BLOCKED", authorizedToDeploy: false,
+  } as const;
+}
 
 /** Only raw declarations are accepted; a caller-supplied report is never trusted. */
 export function createReleasePlan(input: unknown, now = new Date(), repository = process.cwd()): ReleasePlan {

@@ -22,6 +22,16 @@ async function setup(reader = vi.fn(async () => data)) {
 }
 afterEach(async () => { await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve())))); });
 describe("loopback local status server", () => {
+  it("restricts Web-only previews to the authenticated session and fixed target", async () => {
+    const s = await setup(), url = "/web-only-preview?target=client-production&source=" + "a".repeat(40) + "&candidate=" + "b".repeat(40);
+    expect((await s.get(url, same)).status).toBe(401);
+    const cookie = await s.login(), response = await s.get(url, { ...same, cookie });
+    expect(JSON.parse(response.body)).toMatchObject({ verdict: "BLOCKED", authorizedToDeploy: false, targetCandidateProvenance: "UNKNOWN", services: { api: { action: "UNCHANGED" }, web: { action: "PROPOSED_ONLY" } } });
+    expect((await s.get(url, { ...same, cookie, origin: "https://evil.test" })).status).toBe(403);
+    expect((await s.get(url.replace("client-production", "wrong-target"), { ...same, cookie })).status).toBe(404);
+    expect((await s.get(url + "&service=other", { ...same, cookie })).status).toBe(404);
+    expect(s.reader).not.toHaveBeenCalled();
+  });
   it("exposes only authenticated simulated workflow and never grants approval", async () => {
     const s = await setup(), url = "/devtest-workflow?candidate=" + "a".repeat(40) + "&scenario=success&intent=1";
     expect((await s.get(url, same)).status).toBe(401); const cookie = await s.login();

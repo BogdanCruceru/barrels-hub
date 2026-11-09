@@ -10,6 +10,7 @@ import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
 import { createDevtestWorkflow } from "./devtest-workflow";
+import { previewWebOnlyRelease } from "./release-plan";
 import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations } from "./devtest-approval-store";
 import { bindDevtestOperatorApproval, inspectDevtestExecution } from "./devtest-execution-coordinator";
 
@@ -72,6 +73,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    const webOnly = /^\/web-only-preview\?target=(development-test|client-production|commercial)&source=([a-f0-9]{40})&candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
+    if (webOnly && req.method === "GET") return send(res, 200, JSON.stringify(previewWebOnlyRelease(webOnly[1]!, webOnly[2]!, webOnly[3]!)), "application/json; charset=utf-8");
     if (req.url === "/devtest-pending" && req.method === "GET") { try { return send(res, 200, JSON.stringify(pendingReader()), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", operations: [], authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const versionComparison = /^\/devtest-version-comparison\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     if (versionComparison && req.method === "GET") {

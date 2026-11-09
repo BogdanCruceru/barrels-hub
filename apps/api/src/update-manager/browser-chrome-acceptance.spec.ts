@@ -90,6 +90,11 @@ describe("isolated Chrome dashboard acceptance", () => {
       const response = await page.goto(origin + "/"); expect(response?.status()).toBe(200);
       await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain('RECONCILIATION_REQUIRED'); expect(await page.locator('#pending-operations').innerText()).toContain('REVIZUIRE NECESARĂ');
       expect(await page.locator("body").innerText()).toContain("SIMULARE: date sintetice");
+      await page.locator('#web-target').selectOption('client-production'); await page.locator('#web-source').fill('a'.repeat(40)); await page.locator('#web-candidate').fill('b'.repeat(40)); await page.locator('#web-preview').click();
+      await expect.poll(async()=>await page.locator('#web-preview-result').innerText()).toContain('UNCHANGED');
+      expect(await page.locator('#web-preview-result').innerText()).toContain('TARGET_SPECIFIC_CANDIDATE_UNVERIFIED');
+      expect(await page.locator('#web-preview-result').innerText()).toContain('authorizedToDeploy=false');
+      await page.locator('#web-candidate').fill('c'.repeat(40)); expect(await page.locator('#web-preview-result').innerText()).toContain('BLOCKED');
       await page.locator("#refresh").click(); await expect.poll(async () => await page.locator("#instances").innerText()).toContain("SIMULARE NEAUTENTIFICATĂ");
       stage = "RELEASE_SAFETY"; await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("VERDICT: BLOCKED");
       expect(await page.locator("#release-results").innerText()).toContain("Candidat: UNKNOWN");

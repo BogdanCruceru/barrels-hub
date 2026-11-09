@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { createReleasePlan } from "./release-plan";
+import { createReleasePlan, previewWebOnlyRelease } from "./release-plan";
 
 const now = new Date("2026-01-02T12:00:00.000Z");
 const plan = (safety: unknown = {}, rollback: unknown = null) => createReleasePlan({ safety, rollback }, now);
@@ -20,6 +20,17 @@ function fixture() {
 }
 
 describe("read-only release plan", () => {
+  it("keeps Web-only previews bound to fixed targets, unverified and unauthorized", () => {
+    const source = "a".repeat(40), candidate = "b".repeat(40);
+    const result = previewWebOnlyRelease("client-production", source, candidate)!;
+    expect(result).toMatchObject({ sourcePatchSha: source, targetReleaseSha: candidate, targetCandidateProvenance: "UNKNOWN", patchInTargetCandidate: "UNKNOWN", approval: "UNKNOWN", verdict: "BLOCKED", authorizedToDeploy: false, services: { api: { action: "UNCHANGED" }, web: { action: "PROPOSED_ONLY" } } });
+    expect(result.target.id).toBe("client-production");
+    expect(result.services.api.id).not.toBe(result.services.web.id);
+    expect(result.stops).toContain("APPROVAL_MISSING");
+    expect(previewWebOnlyRelease("wrong-target", source, candidate)).toBeNull();
+    expect(previewWebOnlyRelease("commercial", source, "invalid")).toBeNull();
+    expect(previewWebOnlyRelease("development-test", source, source)?.targetCandidateProvenance).toBe("UNKNOWN");
+  });
   it("has ordered gates, dependencies, separate API/Web/migration scopes and no authority", () => {
     const r = plan(); expect(r).toMatchObject({ source: "development-test", target: "client-production", verdict: "BLOCKED", authorizedToDeploy: false });
     expect(r.steps.map(s => s.id)).toEqual(["approved_version", "compatibility", "migration_review", "backup", "restore_test", "approval", "deployment_api", "deployment_web", "post_deployment", "rollback_if_needed"]);
