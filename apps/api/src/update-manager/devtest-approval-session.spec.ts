@@ -32,15 +32,19 @@ describe("session-bound local approval", () => {
   it("compares only current session-bound authenticated DevTest observations", async () => {
     const s = await setup(join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"));
     const path = '/devtest-version-comparison?candidate='+sha;
+    const workflow = '/devtest-workflow?candidate='+sha+'&scenario=success&intent=0';
+    expect(JSON.parse((await s.get(workflow)).body).sourceEvidence.status).toBe('UNKNOWN');
     expect(JSON.parse((await s.get(path)).body)).toMatchObject({ status:'UNKNOWN', authorizedToDeploy:false });
     await s.get('/github-candidate'); await s.get('/live-status/development-test');
     expect(JSON.parse((await s.get(path)).body)).toMatchObject({ status:'NO_UPDATE_NECESSARY', authorizedToDeploy:false });
+    expect(JSON.parse((await s.get(workflow)).body).sourceEvidence).toMatchObject({ status:'VERIFIED_SESSION_OBSERVATIONS', candidateSha:sha, apiSha:sha, webSha:sha, authorizedToDeploy:false });
     (fixture.railway as { services: { api: { sha: string } } }).services.api.sha = 'b'.repeat(40);
     await s.get('/live-status/development-test');
     expect(JSON.parse((await s.get(path)).body).status).toBe('DIFFERENT_ORDER_UNKNOWN');
     expect(JSON.parse((await s.get('/devtest-version-comparison?candidate='+'b'.repeat(40))).body).status).toBe('UNKNOWN');
+    expect(JSON.parse((await s.get('/devtest-workflow?candidate='+'b'.repeat(40)+'&scenario=success&intent=0')).body).sourceEvidence.status).toBe('UNKNOWN');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now()+30001);
-    try { expect(JSON.parse((await s.get(path)).body).status).toBe('UNKNOWN'); } finally { clock.mockRestore(); }
+    try { expect(JSON.parse((await s.get(path)).body).status).toBe('UNKNOWN'); expect(JSON.parse((await s.get(workflow)).body).sourceEvidence.status).toBe('UNKNOWN'); } finally { clock.mockRestore(); }
   });
   it("requires fresh evidence and prevents concurrent or restarted replay", async () => {
     const file = join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"), s = await setup(file);

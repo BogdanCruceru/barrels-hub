@@ -78,7 +78,12 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     }
     const workflow = /^\/devtest-workflow\?candidate=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)&intent=([01])$/.exec(req.url ?? "");
     if (workflow && session.approval && session.approval.sha !== workflow[1]) session.approval = undefined;
-    if (workflow && req.method === "GET") return send(res, 200, JSON.stringify(createDevtestWorkflow(workflow[1]!, workflow[2]!, workflow[3] === "1")), "application/json; charset=utf-8");
+    if (workflow && req.method === "GET") {
+      const owner = session, now = Date.now(), gh = owner.github, railway = owner.railway;
+      const fresh = gh && railway && oauth?.state() === "CONNECTED" && gh.sha === workflow[1] && Date.parse(gh.expiresAt) > now && Date.parse(railway.expiresAt) > now;
+      const evidence = fresh ? { status: "VERIFIED_SESSION_OBSERVATIONS", candidateSha: gh.sha, apiSha: railway.apiSha, webSha: railway.webSha, githubObservedAt: gh.observedAt, railwayObservedAt: railway.observedAt, expiresAt: new Date(Math.min(Date.parse(gh.expiresAt), Date.parse(railway.expiresAt), owner.expires)).toISOString(), authorizedToDeploy: false } : { status: "UNKNOWN", authorizedToDeploy: false };
+      return send(res, 200, JSON.stringify({ ...createDevtestWorkflow(workflow[1]!, workflow[2]!, workflow[3] === "1"), sourceEvidence: evidence }), "application/json; charset=utf-8");
+    }
     const recovery = /^\/devtest-recovery\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     if (recovery && session.approval && session.approval.sha !== recovery[1]) session.approval = undefined;
     if (recovery && req.method === "GET") return send(res, 200, JSON.stringify(createDevtestRecoveryPlan(recovery[1])), "application/json; charset=utf-8");
