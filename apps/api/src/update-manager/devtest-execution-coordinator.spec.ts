@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { DevtestApprovalStore } from "./devtest-approval-store";
-import { inspectDevtestExecution, reconcileDevtestResults } from "./devtest-execution-coordinator";
+import { inspectDevtestExecution, inspectDevtestWebOnly, reconcileDevtestResults } from "./devtest-execution-coordinator";
 import { createExactShaHttpTestDouble, exerciseExactShaHttp } from "./railway-exact-sha-http";
 
 const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!, sha = "a".repeat(40), digest = "b".repeat(64);
@@ -11,6 +11,11 @@ const fixed = { candidateSha: sha, projectId: t.projectId, environmentId: t.envi
 const create = () => new DevtestApprovalStore(join(mkdtempSync(join(process.cwd(), ".coordinator-test-")), "journal.sqlite"));
 
 describe("disabled DevTest execution coordinator", () => {
+  it("keeps Web-only blocked with the real, unauthenticated recovery evaluator", async () => {
+    const r=await inspectDevtestWebOnly({...fixed,expectedApiSha:"b".repeat(40),expectedWebSha:"c".repeat(40),intentId:undefined},null);
+    expect(r).toMatchObject({scope:"WEB_ONLY",verdict:"BLOCKED",api:"UNCHANGED",authorizedToDeploy:false,networkRequest:"NOT_SENT",evidence:{recovery:"UNKNOWN"}});
+    expect(r.stops).toEqual(expect.arrayContaining(["REAL_EXECUTOR_DISABLED","BACKUP_UNVERIFIED","RESTORE_UNVERIFIED","SCHEMA_UNVERIFIED","WEB_CONFIGURATION_UNVERIFIED","INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED"]));
+  });
   it("binds a durable intent but blocks all unverified release gates and network", async () => {
     const store = create(), now = Date.now(), approval = store.recordApproval(sha, now + 60000, digest, now), intent = store.recordIntent(approval.id, sha, digest, now + 60000, now);
     try {

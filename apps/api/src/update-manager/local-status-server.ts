@@ -13,7 +13,7 @@ import { createDevtestWorkflow } from "./devtest-workflow";
 import { previewWebOnlyRelease } from "./release-plan";
 import { assessPreReleaseSafety } from "./pre-release-safety";
 import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations } from "./devtest-approval-store";
-import { bindDevtestOperatorApproval, inspectDevtestExecution } from "./devtest-execution-coordinator";
+import { bindDevtestOperatorApproval, inspectDevtestExecution, inspectDevtestWebOnly } from "./devtest-execution-coordinator";
 
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
@@ -164,6 +164,15 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (approvalContext && req.method === "GET") {
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
       return send(res, 200, JSON.stringify({ repository: "BogdanCruceru/barrels-hub", candidateSha: approvalContext[1], target, action: "DEPLOY_EXACT_SHA", stops: ["BACKUP_UNVERIFIED", "RESTORE_UNVERIFIED", "SCHEMA_UNVERIFIED", "WEB_CONFIGURATION_UNVERIFIED"], authorizedToDeploy: false }), "application/json; charset=utf-8");
+    }
+    if (req.url === "/devtest-web-preflight" && req.method === "GET") {
+      const owner = session, gh = owner.github, railway = owner.railway, githubGeneration = owner.githubGeneration, railwayGeneration = owner.railwayGeneration;
+      const { evidenceHash: _privateHash, ...report } = await inspectDevtestWebOnly({ ...coordinatorInput(owner, gh?.sha ?? ""), expectedApiSha: railway?.apiSha, expectedWebSha: railway?.webSha, intentId: undefined, operatorProof: undefined }, null);
+      if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+      if (githubGeneration !== owner.githubGeneration || railwayGeneration !== owner.railwayGeneration || report.evidence.github === "VERIFIED" && (!gh || Date.parse(gh.expiresAt) <= Date.now()) || report.evidence.railway === "VERIFIED" && (!railway || oauth?.state() !== "CONNECTED" || Date.parse(railway.expiresAt) <= Date.now())) return send(res, 409, "EVIDENCE_SUPERSEDED");
+      const updateStatus = report.evidence.github === "VERIFIED" && report.evidence.railway === "VERIFIED" ? report.candidateSha === report.currentWebSha ? "NO_UPDATE_NECESSARY" : "DIFFERENT_ORDER_UNKNOWN" : "UNKNOWN";
+      const observations = { github: report.evidence.github === "VERIFIED" && gh ? { observedAt: gh.observedAt, expiresAt: gh.expiresAt } : null, railway: report.evidence.railway === "VERIFIED" && railway ? { observedAt: railway.observedAt, expiresAt: railway.expiresAt } : null };
+      return send(res, 200, JSON.stringify({ ...report, updateStatus, observations }), "application/json; charset=utf-8");
     }
     const workflow = /^\/devtest-workflow\?candidate=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)&intent=([01])$/.exec(req.url ?? "");
     if (workflow && session.approval && session.approval.sha !== workflow[1]) session.approval = undefined;

@@ -8,6 +8,10 @@ type Reply = { kind: "response"; status: number; body: string } | { kind: "timeo
 type Request = NonNullable<ReturnType<typeof buildExactShaRequest>>;
 type TestHttp = Readonly<{ calls: () => readonly Request[] }>;
 const fakes = new WeakMap<TestHttp, { reply: Reply; calls: Request[] }>();
+/** A forged object or ordinary HTTP client cannot act as this in-memory test transport. */
+export function isExactShaHttpTestDouble(value: unknown): value is TestHttp {
+  return !!value && typeof value === "object" && fakes.has(value as TestHttp);
+}
 
 /** This internal HTTPS implementation has no enabled production call path. */
 async function fixedHttps(request: Request, token: string, requester: typeof httpsRequest = httpsRequest): Promise<Reply> {
@@ -36,7 +40,7 @@ export function createExactShaHttpTestDouble(reply: Reply): TestHttp {
   fakes.set(fake, { reply, calls }); return fake;
 }
 
-/** No normal dashboard route imports this module; the real transport is disabled. */
+/** No dashboard route can activate the real network transport; it remains disabled. */
 export async function exerciseExactShaHttp(input: Input, credentials: CredentialProvider, http?: TestHttp) {
   const result = (reason: string, deploymentId: string | null = null) => ({ outcome: "UNKNOWN" as const, reason, deploymentId, authorizedToDeploy: false as const, retry: false as const });
   const request = buildExactShaRequest(input);
