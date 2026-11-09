@@ -1,5 +1,14 @@
 # Instance registry
 
+## Development/Test iPhone input-focus zoom - 2026-11-09
+
+| Service | Source branch | Deployed SHA | Railway deployment |
+| --- | --- | --- | --- |
+| Web | `codex/approval-no-self-20261030` | `f2b73e6992f38c5693dbb401bc4f339f3b630551` | `026bfd7e-917b-482b-a0aa-a10165a825b1` |
+| API | `codex/approval-no-self-20261030` | `ef323e859a961782b859a0b871447852e2a8b648` | `c6533ca0-b50c-483d-9dee-a1c47fd2bf47` |
+
+Both services were online with SUCCESS in Railway project `talented-wisdom` (`a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`), provider environment `production` (`d1e67287-4880-47c7-aae5-f98f48141298`), logical Development/Test. The Product Owner reports PASS on physical iPhone Safari and installed PWA for preventing focus-triggered automatic zoom. The earlier 2026-11-05 schema ledger observation is historical; this documentation work did not query the database. Older Development/Test entries below are dated snapshots, not current deployment, configuration or access evidence. The separate 2026-11-05/06 cross-instance checkpoint `d190af07db721444d2b5ded641e42c5492ae55be` is absent from this branch; review it before relying on older Client Production or Commercial entries. No API redeploy or schema/configuration/permission change was performed for this release. Full evidence and Web rollback limits: [iPhone release record](IOS-INPUT-ZOOM-DEVTEST-RELEASE-20261109.md).
+
 ## Development/Test v20 — deployed, partial acceptance, 2026-10-20
 
 Approved API/Web SHA `eec13557b18b2f0b055099a633d81e29453c4cf9` is deployed from `codex/devtest-v20-release` to `talented-wisdom`, project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`, environment `d1e67287-4880-47c7-aae5-f98f48141298` (provider name `production`, logical Development/Test). API service `c1bb2912-88df-49d1-9d47-d8de2338050c`, deployment `2a4e1949-5e58-4561-b0df-1cbeec1a77b8`, is normal/verify; Web service `424378c4-f2a9-48b1-a95c-620871339aa8`, deployment `3d97c7f7-b8da-40b2-a008-fc2d260a7fd3`, is online. Supabase `ogjorcenpvkrknjvarve` is LEGACY v20; private bucket `barrels-hub-attachments` remains the configured Storage binding. Migration, preserved-data checks and scoped RLS/ACL/integrity verification passed. No Storage or role change is claimed outside the approved v20 migration.

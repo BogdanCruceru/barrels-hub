@@ -1,5 +1,11 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Development/Test iPhone input-focus zoom - 2026-11-09
+
+Development/Test Web is deployed at `f2b73e6992f38c5693dbb401bc4f339f3b630551` on `codex/approval-no-self-20261030`; its API remains at `ef323e859a961782b859a0b871447852e2a8b648`. The Product Owner reports physical PASS for focus without automatic zoom in iPhone Safari and the installed PWA. This acceptance is limited to that behavior; it does not establish physical manual-zoom testing or broad workflow acceptance. See the [release evidence](IOS-INPUT-ZOOM-DEVTEST-RELEASE-20261109.md) and [instance registry](INSTANCE-REGISTRY.md). Earlier dated Development/Test handoffs below remain historical.
+
+This documentation commit is separate from the deployed application commit. The separately maintained 2026-11-05/06 cross-instance documentation checkpoint `d190af07db721444d2b5ded641e42c5492ae55be` is not included in this branch; review its newer Client Production and Commercial evidence before replacing consolidated documentation or Project Sources. Project Sources containing this orientation need a separately controlled refresh; a local commit does not synchronize them.
+
 - Context status: MAINTAINED
 - Last context review: 2026-10-22
 - Repository source of truth: YES
