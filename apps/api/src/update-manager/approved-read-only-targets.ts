@@ -23,5 +23,5 @@ export const APPROVED_READ_ONLY_TARGETS: readonly ApprovedTarget[] = Object.free
 export const APPROVED_GITHUB_SOURCE_REFS: Readonly<Record<string, string | null>> = Object.freeze({
   "development-test": "refs/heads/codex/approval-no-self-20261030",
   "client-production": null,
-  commercial: null,
+  commercial: "refs/heads/commercial/v20-tls-release-20261105",
 });

@@ -12,8 +12,8 @@ import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-ap
 const githubFixture = vi.hoisted(() => ({ mode: "valid", calls: 0, trusted: null as unknown }));
 vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (instanceId?: string) => {
   githubFixture.calls++; const now = Date.now(), start = githubFixture.mode === "stale" ? now - 60_000 : now;
-  const result = { instanceId: instanceId ?? 'development-test', status: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "VERIFIED_SOURCE" : "UNKNOWN", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/codex/approval-no-self-20261030", sha: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "a".repeat(40) : null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), approvedForRelease: false, authorizedToDeploy: false };
-  if (instanceId === 'development-test') githubFixture.trusted = result;
+  const result = { instanceId: instanceId ?? 'development-test', status: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "VERIFIED_SOURCE" : "UNKNOWN", repository: "BogdanCruceru/barrels-hub", ref: instanceId === 'commercial' ? 'refs/heads/commercial/v20-tls-release-20261105' : "refs/heads/codex/approval-no-self-20261030", sha: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "a".repeat(40) : null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), approvedForRelease: false, authorizedToDeploy: false };
+  if (instanceId === 'development-test' || instanceId === 'commercial') githubFixture.trusted = result;
   return result;
 }, isTrustedGithubCandidate: (value: unknown) => value === githubFixture.trusted }));
 
@@ -114,7 +114,17 @@ describe("isolated Chrome dashboard acceptance", () => {
       expect(await page.locator('#web-candidate').inputValue()).toBe(''); await page.locator('#web-candidate').fill('c'.repeat(40));
       await page.locator('#release-candidate-view').click(); await expect.poll(async()=>await page.locator('#release-candidate-result').innerText()).toContain('LOCAL_UNVERIFIED');
       await page.locator('#web-target').selectOption('commercial'); await page.locator('#release-source').click();
-      await expect.poll(async()=>await page.locator('#release-source-status').innerText()).toContain('CONFIGURATION_REQUIRED');
+      await expect.poll(async()=>await page.locator('#release-source-status').innerText()).toContain('VERIFIED_SOURCE');
+      expect(await page.locator('#release-source-status').innerText()).toContain('refs/heads/commercial/v20-tls-release-20261105');
+      await expect.poll(async()=>await page.locator('#release-candidate-result').innerText()).toContain('Stare versiune: UNKNOWN');
+      expect(await page.locator('#release-candidate-result').innerText()).toContain('APPROVED_FOR_RELEASE: false');
+      await page.locator('#release-scope').selectOption('WEB_ONLY');
+      const commercialView=await page.evaluate(async()=>await(await fetch('/release-candidate-view?target=commercial&scope=WEB_ONLY&candidate='+'a'.repeat(40))).json());
+      commercialView.updateStatus='NO_UPDATE_NECESSARY'; commercialView.railway={provenance:'VERIFIED',observedAt:new Date().toISOString(),expiresAt:new Date(Date.now()+25000).toISOString()};
+      commercialView.services.api={...commercialView.services.api,currentSha:'b'.repeat(40),comparison:'DIFFERENT_ORDER_UNKNOWN'}; commercialView.services.web={...commercialView.services.web,currentSha:'a'.repeat(40),comparison:'SAME'};
+      await page.route('**/release-candidate-view?*',async route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(commercialView)}));
+      await page.locator('#release-candidate-view').click(); await expect.poll(async()=>await page.locator('#release-candidate-result').innerText()).toContain('NO_UPDATE_NECESSARY');
+      expect(await page.locator('#release-candidate-result').innerText()).toContain('API: UNCHANGED'); await page.unroute('**/release-candidate-view?*');
       await page.locator("#refresh").click(); await expect.poll(async () => await page.locator("#instances").innerText()).toContain("SIMULARE NEAUTENTIFICATĂ");
       stage = "RELEASE_SAFETY"; await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("VERDICT: BLOCKED");
       expect(await page.locator("#release-results").innerText()).toContain("Candidat: UNKNOWN");

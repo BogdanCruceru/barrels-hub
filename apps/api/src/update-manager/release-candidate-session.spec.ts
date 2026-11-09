@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createLocalStatusServer } from "./local-status-server";
 
-const f = vi.hoisted(() => ({ github: null as any, railway: {} as Record<string, any>, trusted: new WeakSet<object>(), calls: 0 }));
-vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async () => { f.calls++; return f.github; }, isTrustedGithubCandidate: (x: unknown) => x === f.github }));
+const f = vi.hoisted(() => ({ github: null as any, commercial: null as any, railway: {} as Record<string, any>, trusted: new WeakSet<object>(), calls: 0 }));
+vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (id: string) => { f.calls++; return id === 'commercial' ? f.commercial : f.github; }, isTrustedGithubCandidate: (x: unknown) => x === f.github || x === f.commercial }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (x: object) => f.trusted.has(x) }));
 const servers: ReturnType<typeof createLocalStatusServer>[] = [], pass = "synthetic-operator-password-12345", sha = "a".repeat(40);
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(servers.splice(0).map(s => new Promise<void>(done => s.close(() => done())))); });
@@ -12,6 +12,7 @@ async function setup() {
   const now = Date.now(), observedAt = new Date(now).toISOString(), expiresAt = new Date(now + 25000).toISOString();
   f.calls = 0; f.trusted = new WeakSet(); f.railway = {};
   f.github = { instanceId: "development-test", status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/codex/approval-no-self-20261030", sha, observedAt, expiresAt, approvedForRelease: false, authorizedToDeploy: false };
+  f.commercial = { ...f.github, instanceId: 'commercial', ref: 'refs/heads/commercial/v20-tls-release-20261105' };
   for (const t of APPROVED_READ_ONLY_TARGETS) {
     const r = { instanceId: t.id, projectId: t.projectId, environmentId: t.environmentId, provenance: "VERIFIED", source: "RAILWAY_OAUTH", authorizedToDeploy: false, observedAt, expiresAt, services: { api: { serviceId: t.apiServiceId, id: "11111111-1111-1111-1111-111111111111", sha: "b".repeat(40), state: "SUCCESS" }, web: { serviceId: t.webServiceId, id: "22222222-2222-2222-2222-222222222222", sha, state: "SUCCESS" } } };
     f.railway[t.id] = r; f.trusted.add(r);
@@ -40,10 +41,22 @@ describe("session-bound release candidate view", () => {
     expect(JSON.parse((await s.get(s.view('development-test','API_AND_WEB'))).body).services).toMatchObject({ api: { action: 'PROPOSED_ONLY' }, web: { action: 'PROPOSED_ONLY' } });
     expect(JSON.parse((await s.get(s.view('development-test','WEB_ONLY','c'.repeat(40)))).body)).toMatchObject({ candidate: { provenance:'LOCAL_UNVERIFIED' }, services: { web: { comparison: 'UNKNOWN' } } });
   });
-  it.each(['client-production','commercial'])("does not invent an approved source for %s", async id => {
+  it.each(['client-production'])("does not invent an approved source for %s", async id => {
     const s = await setup(); const source = JSON.parse((await s.get('/release-candidate-source/'+id)).body); expect(source.status).toBe('CONFIGURATION_REQUIRED'); expect(f.calls).toBe(0);
     await s.get('/live-status/'+id); const view=JSON.parse((await s.get(s.view(id))).body);
     expect(view).toMatchObject({ target:{id}, candidate:{provenance:'LOCAL_UNVERIFIED',sourceConfiguration:'CONFIGURATION_REQUIRED'}, railway:{provenance:'VERIFIED'}, services:{api:{action:'UNCHANGED'},web:{action:'PROPOSED_ONLY',comparison:'UNKNOWN'}},approvedForRelease:false,authorizedToDeploy:false });
+  });
+  it('reports no update only when the selected Commercial services match authenticated current evidence', async () => {
+    const s=await setup(); await s.get('/release-candidate-source/commercial'); await s.get('/live-status/commercial');
+    const read=async(scope:string)=>JSON.parse((await s.get(s.view('commercial',scope))).body);
+    expect(await read('WEB_ONLY')).toMatchObject({candidate:{provenance:'VERIFIED_SOURCE',ref:'refs/heads/commercial/v20-tls-release-20261105'},services:{api:{action:'UNCHANGED',comparison:'DIFFERENT_ORDER_UNKNOWN'},web:{action:'PROPOSED_ONLY',comparison:'SAME'}},updateStatus:'NO_UPDATE_NECESSARY',verdict:'BLOCKED',approvedForRelease:false,authorizedToDeploy:false});
+    expect((await read('API_ONLY')).updateStatus).toBe('DIFFERENT_ORDER_UNKNOWN'); expect((await read('API_AND_WEB')).updateStatus).toBe('DIFFERENT_ORDER_UNKNOWN');
+    f.railway.commercial.services.api.sha=sha; await s.get('/live-status/commercial'); expect((await read('API_AND_WEB')).updateStatus).toBe('NO_UPDATE_NECESSARY');
+    expect(JSON.parse((await s.get(s.view('commercial','WEB_ONLY','c'.repeat(40)))).body).updateStatus).toBe('UNKNOWN');
+    const githubExpiry=f.commercial.expiresAt; f.commercial.expiresAt=new Date(Date.now()-1).toISOString(); expect((await read('WEB_ONLY')).updateStatus).toBe('UNKNOWN'); f.commercial.expiresAt=githubExpiry;
+    const railwayExpiry=f.railway.commercial.expiresAt; f.railway.commercial.expiresAt=new Date(Date.now()-1).toISOString(); expect((await read('WEB_ONLY')).updateStatus).toBe('UNKNOWN'); f.railway.commercial.expiresAt=railwayExpiry;
+    f.railway.commercial.services.web.id=f.railway.commercial.services.api.id; await s.get('/live-status/commercial'); expect((await read('WEB_ONLY')).updateStatus).toBe('UNKNOWN');
+    const clock=vi.spyOn(Date,'now').mockReturnValue(Date.now()+30001); try { expect((await read('WEB_ONLY')).updateStatus).toBe('UNKNOWN'); } finally { clock.mockRestore(); }
   });
   it("does not infer order or compatibility when the candidate is older than the active fixture", async () => {
     const s=await setup(), older='155039f0f8dc0459cdfb87ae109901376e760b7f', newer='2bdd69898676d6129fb0fd9cca08e9769fcc5f91';
