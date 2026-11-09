@@ -133,7 +133,12 @@ export async function exerciseDevtestWebOnly(input: WebOnlyInput, journal: Devte
   const again = await inspectDevtestWebOnly(current, null);
   if (again.stops.some(stop => stop !== "REAL_EXECUTOR_DISABLED" && stop !== "LOCAL_INTENT_MISSING")) return blocked("EVIDENCE_CHANGED_RECONCILIATION_REQUIRED", again.stops);
   const result = await exerciseExactShaHttp({ projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, sha: input.candidateSha }, async () => "synthetic-test-only", fake);
-  return { scope: "WEB_ONLY" as const, outcome: "SIMULATED_UNVERIFIED" as const, reason: result.reason, deploymentId: result.deploymentId, state: "RECONCILIATION_REQUIRED" as const, api: "UNCHANGED" as const, authorizedToDeploy: false as const, networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
+  let reason = result.reason;
+  if (result.deploymentId) {
+    try { journal.recordDevtestWebReceipt(input.intentId, proof.approval.id, input.candidateSha, check.evidenceHash, result.deploymentId); }
+    catch { reason = "LOCAL_RECEIPT_UNRECORDED"; }
+  }
+  return { scope: "WEB_ONLY" as const, outcome: "SIMULATED_UNVERIFIED" as const, reason, deploymentId: result.deploymentId, state: "RECONCILIATION_REQUIRED" as const, api: "UNCHANGED" as const, authorizedToDeploy: false as const, networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
 }
 
 /** Reconciliation reports observations only; it never clears an intent or retries. */

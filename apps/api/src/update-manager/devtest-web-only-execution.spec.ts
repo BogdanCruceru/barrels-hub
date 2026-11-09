@@ -43,6 +43,8 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       expect(fake.calls()).toHaveLength(1);const body=JSON.parse(fake.calls()[0]!.body);
       expect(body.variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId,commitSha:candidate});expect(body.variables.serviceId).not.toBe(target.apiServiceId);
       expect(s.store.inspectIntent(s.intent.id)?.state).toBe("RECONCILIATION_REQUIRED");
+      expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,dispatchAt:expect.any(String),providerDeploymentId:"33333333-3333-3333-3333-333333333333",dispatchProvenance:"LOCAL_UNVERIFIED"})]));
+      expect(()=>s.store.recordDevtestWebReceipt(s.intent.id,s.approval.id,candidate,s.hash,"33333333-3333-3333-3333-333333333333")).toThrow("RECEIPT_BLOCKED");
       expect((await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).outcome).toBe("BLOCKED");expect(fake.calls()).toHaveLength(1);
     }finally{s.cleanup()}
   });
@@ -80,6 +82,29 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({outcome:"BLOCKED",reason:"INTENT_BLOCKED_RECONCILIATION_REQUIRED"});expect(fake.calls()).toHaveLength(0);
     }finally{s.cleanup()}
   });
+  it("rejects invalid or mismatched receipt identities without accepting a response",async()=>{
+    const s=await scenario();try{
+      s.store.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires);
+      expect(()=>s.store.recordDevtestWebReceipt(s.intent.id,s.approval.id,candidate,s.hash,"bad-id")).toThrow("RECEIPT_BLOCKED");
+      expect(()=>s.store.recordDevtestWebReceipt(s.intent.id,s.approval.id,"e".repeat(40),s.hash,"33333333-3333-3333-3333-333333333333")).toThrow("RECEIPT_BLOCKED");
+      expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,providerDeploymentId:null})]));
+    }finally{s.cleanup()}
+  });
+  it("keeps reconciliation required if receipt persistence fails",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      vi.spyOn(s.store,"recordDevtestWebReceipt").mockImplementation(()=>{throw Error("SYNTHETIC_WRITE_FAILURE")});
+      const result=await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh);
+      expect(result).toMatchObject({reason:"LOCAL_RECEIPT_UNRECORDED",state:"RECONCILIATION_REQUIRED",retry:"NEVER_AUTOMATIC",authorizedToDeploy:false});
+      expect(fake.calls()).toHaveLength(1);expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,providerDeploymentId:null})]));
+    }finally{s.cleanup()}
+  });
+  it("rejects a corrupted dispatch record without repairing it",async()=>{
+    const s=await scenario();try{
+      s.store.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires);
+      const writer=new DatabaseSync(s.file);try{writer.prepare("UPDATE web_dispatches SET provider_deployment_id=? WHERE attempt_id=?").run("synthetic-invalid",s.intent.id)}finally{writer.close()}
+      expect(readDevtestPendingOperations(s.file)).toMatchObject({status:"UNKNOWN",operations:[],authorizedToDeploy:false});
+    }finally{s.cleanup()}
+  });
   it("blocks missing or contradictory recovery evidence and a candidate already active",async()=>{
     const s=await scenario(),fake=accepted();try{
       fixture.recovery.checks.find((x:any)=>x.id==="backup_coverage").status="UNKNOWN";
@@ -96,7 +121,7 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       const results=await Promise.all([exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh),exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)]);
       expect(results.filter(result=>result.outcome==="SIMULATED_UNVERIFIED")).toHaveLength(1);expect(fake.calls()).toHaveLength(1);s.store.close();
       const reopened=new DevtestApprovalStore(s.file);try{
-        expect(reopened.inspectIntent(s.intent.id)?.state).toBe("RECONCILIATION_REQUIRED");expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,state:"RECONCILIATION_REQUIRED"})]));
+        expect(reopened.inspectIntent(s.intent.id)?.state).toBe("RECONCILIATION_REQUIRED");expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,state:"RECONCILIATION_REQUIRED",dispatchAt:expect.any(String),providerDeploymentId:"33333333-3333-3333-3333-333333333333",dispatchProvenance:"LOCAL_UNVERIFIED"})]));
         expect(()=>reopened.recordDevtestWebIntent(s.approval.id,candidate,s.hash,s.expires)).toThrow("INTENT_BLOCKED");
         expect((await exerciseDevtestWebOnly({...s.input,operatorProof:undefined},reopened,fake,s.refresh)).outcome).toBe("BLOCKED");
       }finally{reopened.close()}
@@ -105,12 +130,13 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
   it("retains the durable fence if a process stops after claim and before transport",async()=>{
     const s=await scenario(),fake=accepted();try{
       s.store.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires);s.store.close();const reopened=new DevtestApprovalStore(s.file);
-      try{expect(reopened.inspectIntent(s.intent.id)?.state).toBe("RECONCILIATION_REQUIRED");expect((await exerciseDevtestWebOnly(s.input,reopened,fake,s.refresh)).outcome).toBe("BLOCKED");expect(fake.calls()).toHaveLength(0)}finally{reopened.close()}
+      try{expect(reopened.inspectIntent(s.intent.id)?.state).toBe("RECONCILIATION_REQUIRED");expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,dispatchAt:expect.any(String),providerDeploymentId:null})]));expect((await exerciseDevtestWebOnly(s.input,reopened,fake,s.refresh)).outcome).toBe("BLOCKED");expect(fake.calls()).toHaveLength(0)}finally{reopened.close()}
     }finally{s.cleanup()}
   });
   it("keeps timeout, bad health and disconnected reconciliation uncertain without retry",async()=>{
     const s=await scenario(),fake=createExactShaHttpTestDouble({kind:"timeout"});try{
       expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({reason:"TIMEOUT_UNKNOWN",state:"RECONCILIATION_REQUIRED",retry:"NEVER_AUTOMATIC"});expect(fake.calls()).toHaveLength(1);
+      expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,dispatchAt:expect.any(String),providerDeploymentId:null})]));
       fixture.railway.services.web.sha=candidate;
       const health={kind:"SIMULATED",projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,observedAt:new Date().toISOString(),httpStatus:503,response:null};
       const session={connected:true,expiresAt:Date.now()+30000};
@@ -123,5 +149,23 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
   });
   it("does not accept an ordinary HTTP object or call a credential provider",async()=>{
     const s=await scenario();try{let refreshed=false;const result=await exerciseDevtestWebOnly(s.input,s.store,{},async()=>{refreshed=true;return s.refresh()});expect(result).toMatchObject({outcome:"BLOCKED",reason:"TRANSPORT_DISABLED",networkRequest:"NOT_SENT"});expect(refreshed).toBe(false);expect(s.store.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");}finally{s.cleanup()}
+  });
+  it("blocks a different SHA and the combined scope while Web remains unresolved",async()=>{
+    const s=await scenario();try{
+      const other="e".repeat(40), web=s.store.recordDevtestWebApproval(other,s.expires,s.hash), combined=s.store.recordApproval(other,s.expires,s.hash);
+      expect(()=>s.store.recordDevtestWebIntent(web.id,other,s.hash,s.expires)).toThrow("INTENT_BLOCKED");
+      expect(()=>s.store.recordIntent(combined.id,other,s.hash,s.expires)).toThrow("INTENT_BLOCKED");
+    }finally{s.cleanup()}
+  });
+  it("leaves a v1 journal intact and blocks a dispatch without an approved upgrade",async()=>{
+    const s=await scenario();try{
+      s.store.close();const synthetic=new DatabaseSync(s.file);try{synthetic.exec("DROP TABLE web_dispatches; PRAGMA user_version=1;")}finally{synthetic.close()}
+      const old=new DevtestApprovalStore(s.file);try{
+        expect(()=>old.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires)).toThrow("JOURNAL_UPGRADE_REQUIRED");
+        expect(old.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");
+      }finally{old.close()}
+      const check=new DatabaseSync(s.file,{readOnly:true});try{expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(1);expect(check.prepare("SELECT name FROM sqlite_master WHERE name='web_dispatches'").get()).toBeUndefined()}finally{check.close()}
+      expect(readDevtestPendingOperations(s.file)).toMatchObject({status:"AVAILABLE",authorizedToDeploy:false});
+    }finally{s.cleanup()}
   });
 });

@@ -18,6 +18,26 @@ vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (insta
 }, isTrustedGithubCandidate: (value: unknown) => value === githubFixture.trusted }));
 
 describe("isolated Chrome dashboard acceptance", () => {
+  it("shows an unverified Web-only receipt after restart without resuming it", async () => {
+    const root=resolve(process.cwd()), temp=mkdtempSync(join(root,'.chrome-web-receipt-'));
+    if(!temp.startsWith(root+sep+'.chrome-web-receipt-'))throw Error('TEMP_INVALID');
+    const file=join(temp,'journal.sqlite'),profile=join(temp,'profile'),pass='synthetic-receipt-password-12345',now=Date.now(),sha='a'.repeat(40),hash='b'.repeat(64),deploymentId='33333333-3333-3333-3333-333333333333';
+    const journal=new DevtestApprovalStore(file),approval=journal.recordDevtestWebApproval(sha,now+60000,hash,now),intent=journal.recordDevtestWebIntent(approval.id,sha,hash,now+60000,now);
+    journal.claimDevtestWebIntent(intent.id,approval.id,sha,hash,now+60000,now);journal.recordDevtestWebReceipt(intent.id,approval.id,sha,hash,deploymentId);journal.close();
+    const html=readFileSync(resolve('../../tools/update-manager-browser/index.html'),'utf8');
+    let server:ReturnType<typeof createLocalStatusServer>|undefined,browser:BrowserContext|undefined;
+    const start=async()=>{server=createLocalStatusServer(pass,html,undefined,undefined,undefined,undefined,()=>readDevtestPendingOperations(file));await new Promise<void>(ok=>server!.listen(0,'127.0.0.1',ok));const a=server.address();if(!a||typeof a==='string')throw Error('BIND_INVALID');return `http://127.0.0.1:${a.port}`};
+    try {
+      let origin=await start();browser=await chromium.launchPersistentContext(profile,{executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true,chromiumSandbox:true,httpCredentials:{username:'operator',password:pass},timeout:15000});
+      await browser.route('**/*',async route=>{if(new URL(route.request().url()).origin===origin)await route.continue();else await route.abort()});
+      let page=browser.pages()[0]??await browser.newPage();await page.goto(origin+'/');await page.locator('#advanced > summary').click();await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(deploymentId);
+      expect(await page.locator('#pending-operations').innerText()).toContain('Nu confirmă un deployment');
+      await page.close();await new Promise<void>(ok=>server!.close(()=>ok()));server=undefined;
+      origin=await start();page=await browser.newPage();await page.goto(origin+'/');await page.locator('#advanced > summary').click();await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain('RECONCILIATION_REQUIRED');
+      expect(await page.locator('#pending-operations').innerText()).toContain(deploymentId);
+      expect(await page.evaluate(async()=> (await fetch('/devtest-web-execute',{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status)).toBe(405);
+    } finally {if(browser)await browser.close();if(server)await new Promise<void>(ok=>server!.close(()=>ok()));rmSync(temp,{recursive:true,force:true});}
+  },30000);
   it("displays the same synthetic unfinished operation after server restart without resuming it", async () => {
     const root=resolve(process.cwd()), temp=mkdtempSync(join(root,'.chrome-restart-'));
     if(!temp.startsWith(root+sep+'.chrome-restart-'))throw Error('TEMP_INVALID');
