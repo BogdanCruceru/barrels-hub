@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createLocalStatusServer } from "./local-status-server";
 import { createBrowserOAuth } from "./browser-oauth";
 import { createLocalOAuthSession } from "./railway-oauth-local";
+import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 
 // The real local server is exercised; only the GitHub collector is replaced.
 const githubFixture = vi.hoisted(() => ({ mode: "valid", calls: 0 }));
@@ -15,6 +16,24 @@ vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async () => 
 }, isTrustedGithubCandidate: () => false }));
 
 describe("isolated Chrome dashboard acceptance", () => {
+  it("displays the same synthetic unfinished operation after server restart without resuming it", async () => {
+    const root=resolve(process.cwd()), temp=mkdtempSync(join(root,'.chrome-restart-'));
+    if(!temp.startsWith(root+sep+'.chrome-restart-'))throw Error('TEMP_INVALID');
+    const file=join(temp,'journal.sqlite'), profile=join(temp,'profile'), pass='synthetic-restart-password-12345', now=Date.now(), sha='a'.repeat(40), hash='b'.repeat(64);
+    const journal=new DevtestApprovalStore(file), approval=journal.recordApproval(sha,now+60000,hash,now), intent=journal.recordIntent(approval.id,sha,hash,now+60000,now);journal.close();
+    const html=readFileSync(resolve('../../tools/update-manager-browser/index.html'),'utf8');
+    let server: ReturnType<typeof createLocalStatusServer> | undefined, browser: BrowserContext | undefined;
+    const start=async()=>{server=createLocalStatusServer(pass,html,undefined,undefined,undefined,undefined,()=>readDevtestPendingOperations(file));await new Promise<void>(ok=>server!.listen(0,'127.0.0.1',ok));const address=server.address();if(!address||typeof address==='string')throw Error('BIND_INVALID');return `http://127.0.0.1:${address.port}`};
+    try {
+      let origin=await start();browser=await chromium.launchPersistentContext(profile,{executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true,chromiumSandbox:true,httpCredentials:{username:'operator',password:pass},timeout:15000});
+      await browser.route('**/*',async route=>{if(new URL(route.request().url()).origin===origin)await route.continue();else await route.abort()});
+      let page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(intent.id);expect(await page.locator('#pending-operations').innerText()).toContain('PREPARED_NOT_EXECUTED');
+      await page.close();await new Promise<void>(ok=>server!.close(()=>ok()));server=undefined;
+      const check=new DevtestApprovalStore(file);expect(()=>check.recordIntent(approval.id,sha,hash,now+60000,now)).toThrow('INTENT_BLOCKED');check.close();
+      origin=await start();page=await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(intent.id);expect(await page.locator('#pending-operations').innerText()).toContain('REVIZUIRE NECESARĂ');
+      const status=await page.evaluate(async ({sha,id})=>(await fetch('/devtest-intent?candidate='+sha+'&approval='+id,{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status,{sha,id:approval.id});expect(status).toBe(403);
+    } finally { if(browser)await browser.close();if(server)await new Promise<void>(ok=>server!.close(()=>ok()));rmSync(temp,{recursive:true,force:true}); }
+  },30000);
   it("accepts one synthetic PIN and reloads using the session", async () => {
     const tempRoot = resolve(process.cwd()), profile = mkdtempSync(join(tempRoot, ".chrome-pin-"));
     if (!profile.startsWith(tempRoot + sep + ".chrome-pin-")) throw Error("PROFILE_INVALID");
@@ -43,7 +62,7 @@ describe("isolated Chrome dashboard acceptance", () => {
     const oauth = createBrowserOAuth(valid => oauthSession = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, mockedReader, valid));
     const reader = vi.fn(async () => ({ instanceId: "development-test", status: "UNKNOWN" as const, authorizedToDeploy: false as const, source: "SIMULATED_UNVERIFIED" as const, observedAt: new Date().toISOString(), reasons: [], services: { api: { serviceId: "synthetic-api", active: null, latest: null }, web: { serviceId: "synthetic-web", active: null, latest: null } } }));
     const html = readFileSync(resolve("../../tools/update-manager-browser/index.html"), "utf8");
-    const server = createLocalStatusServer(pass, html, reader, oauth);
+    const server = createLocalStatusServer(pass, html, reader, oauth, undefined, undefined, () => ({status:'AVAILABLE',operations:[{id:'55555555-5555-5555-5555-555555555555',state:'RECONCILIATION_REQUIRED',sha:'a'.repeat(40),createdAt:'2026-11-09T00:00:00.000Z',approvalExpiresAt:'2026-11-09T00:01:00.000Z'}],authorizedToDeploy:false}));
     const attacker = createServer((_req, res) => { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<html>synthetic origin</html>"); });
     let browser: BrowserContext | undefined;
     let stage = "SERVER_START", approvalDialog = false, approvalHttp = 0, approvalUi = "UNSEEN";
@@ -69,6 +88,7 @@ describe("isolated Chrome dashboard acceptance", () => {
       });
       stage = "DASHBOARD_NAVIGATION"; const page = browser.pages()[0] ?? await browser.newPage();
       const response = await page.goto(origin + "/"); expect(response?.status()).toBe(200);
+      await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain('RECONCILIATION_REQUIRED'); expect(await page.locator('#pending-operations').innerText()).toContain('REVIZUIRE NECESARĂ');
       expect(await page.locator("body").innerText()).toContain("SIMULARE: date sintetice");
       await page.locator("#refresh").click(); await expect.poll(async () => await page.locator("#instances").innerText()).toContain("SIMULARE NEAUTENTIFICATĂ");
       stage = "RELEASE_SAFETY"; await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("VERDICT: BLOCKED");

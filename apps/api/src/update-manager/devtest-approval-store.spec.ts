@@ -2,12 +2,20 @@ import { mkdtempSync, readFileSync, writeFileSync, mkdirSync, symlinkSync } from
 import { join } from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { DevtestApprovalStore, prepareDevtestJournalPath } from "./devtest-approval-store";
+import { DevtestApprovalStore, prepareDevtestJournalPath, readDevtestPendingOperations } from "./devtest-approval-store";
+import { DatabaseSync } from "node:sqlite";
 import { isTrustedBrowserObservation } from "./browser-oauth";
 import { isTrustedGithubCandidate } from "./github-candidate";
 const root = () => mkdtempSync(join(process.cwd(), ".approval-sqlite-test-"));
 const sha = "a".repeat(40), start = Date.parse("2026-11-09T12:00:00.000Z");
 describe("DevTest local durable intent journal", () => {
+  it("reads no-journal, rejects corruption and fails closed under an exclusive writer", () => {
+    const dir=root(), absent=join(dir,'missing.sqlite'); expect(readDevtestPendingOperations(absent)).toMatchObject({status:'NO_JOURNAL',authorizedToDeploy:false});
+    const bad=join(dir,'bad.sqlite'); writeFileSync(bad,'synthetic-corrupt'); expect(readDevtestPendingOperations(bad)).toMatchObject({status:'UNKNOWN',authorizedToDeploy:false}); expect(readFileSync(bad,'utf8')).toBe('synthetic-corrupt');
+    const file=join(dir,'journal.sqlite'), store=new DevtestApprovalStore(file); store.close();
+    const lock=new DatabaseSync(file); try { lock.exec('BEGIN EXCLUSIVE'); expect(readDevtestPendingOperations(file)).toMatchObject({status:'UNKNOWN',authorizedToDeploy:false}); lock.exec('ROLLBACK'); } finally { lock.close(); }
+    expect(readDevtestPendingOperations(file)).toMatchObject({status:'AVAILABLE',operations:[],authorizedToDeploy:false});
+  });
   it("uses a dedicated path and rejects missing bases, non-files and junctions", () => {
     const base = root(), file = prepareDevtestJournalPath(base);
     expect(file).toBe(join(base, "BarrelHub", "UpdateManager", "DevTest", "release-intents.sqlite"));

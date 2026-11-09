@@ -10,7 +10,7 @@ import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
 import { createDevtestWorkflow } from "./devtest-workflow";
-import { DevtestApprovalStore, openDefaultDevtestApprovalStore } from "./devtest-approval-store";
+import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations } from "./devtest-approval-store";
 import { bindDevtestOperatorApproval, inspectDevtestExecution } from "./devtest-execution-coordinator";
 
 const lifetime = 15 * 60_000;
@@ -19,7 +19,7 @@ type Session = { token: string; expires: number; githubGeneration: number; railw
 export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations) {
   if (pin ? (!/^\d{4}$/.test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
   let session: Session | null = null, failures = 0, pinConsumed = false, lockedUntil = 0;
@@ -72,6 +72,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    if (req.url === "/devtest-pending" && req.method === "GET") { try { return send(res, 200, JSON.stringify(pendingReader()), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", operations: [], authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const versionComparison = /^\/devtest-version-comparison\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     if (versionComparison && req.method === "GET") {
       const gh = session.github, railway = session.railway, now = Date.now();

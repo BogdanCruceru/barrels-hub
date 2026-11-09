@@ -93,3 +93,39 @@ export function openDefaultDevtestApprovalStore() {
   const file = prepareDevtestJournalPath(base);
   return new DevtestApprovalStore(file);
 }
+
+/** Reads an existing journal without creating, migrating or repairing it. */
+export function readDevtestPendingOperations(file: string) {
+  const result = (status: "NO_JOURNAL" | "UNKNOWN", operations: never[] = []) => ({ status, operations, authorizedToDeploy: false as const });
+  let db: DatabaseSync | undefined;
+  try {
+    let stat; try { stat = lstatSync(file); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return result("NO_JOURNAL"); throw error; }
+    if (!stat.isFile() || stat.isSymbolicLink()) return result("UNKNOWN");
+    accessSync(file, constants.R_OK);
+    db = new DatabaseSync(file, { readOnly: true, timeout: 0 });
+    if (db.prepare("PRAGMA user_version").get()?.user_version !== 1 || db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") return result("UNKNOWN");
+    const rows = db.prepare("SELECT attempts.id, attempts.state, attempts.created_at, approvals.sha, approvals.repository, approvals.project_id, approvals.environment_id, approvals.api_service_id, approvals.web_service_id, approvals.action, approvals.expires_at FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id ORDER BY attempts.created_at, attempts.id LIMIT 101").all();
+    if (rows.length > 100) return result("UNKNOWN");
+    const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+    const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
+    const operations: { id: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string }[] = [];
+    for (const row of rows) {
+      if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED"].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || row.project_id !== target.projectId || row.environment_id !== target.environmentId || row.api_service_id !== target.apiServiceId || row.web_service_id !== target.webServiceId || row.action !== "DEPLOY_EXACT_SHA" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
+      operations.push({ id: row.id, state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at });
+    }
+    return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const };
+  } catch { return result("UNKNOWN"); } finally { db?.close(); }
+}
+
+/** Fixed LocalAppData path; absence never creates directories or a journal. */
+export function readDefaultDevtestPendingOperations() {
+  const base = process.env.LOCALAPPDATA;
+  if (process.platform !== "win32" || !base || !parse(base).root) return { status: "UNKNOWN" as const, operations: [], authorizedToDeploy: false as const };
+  try {
+    for (const path of [base, join(base,"BarrelHub"), join(base,"BarrelHub","UpdateManager"), join(base,"BarrelHub","UpdateManager","DevTest")]) {
+      try { const stat=lstatSync(path); if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error(); accessSync(path, constants.R_OK); }
+      catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "NO_JOURNAL" as const, operations: [], authorizedToDeploy: false as const }; throw error; }
+    }
+    return readDevtestPendingOperations(join(base,"BarrelHub","UpdateManager","DevTest","release-intents.sqlite"));
+  } catch { return { status: "UNKNOWN" as const, operations: [], authorizedToDeploy: false as const }; }
+}
