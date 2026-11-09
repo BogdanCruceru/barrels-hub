@@ -19,3 +19,9 @@ export function validateApprovedTargets(input: readonly ApprovedTarget[]): boole
 }
 if (!validateApprovedTargets(entries)) throw new Error("INVALID_APPROVED_TARGETS");
 export const APPROVED_READ_ONLY_TARGETS: readonly ApprovedTarget[] = Object.freeze(entries.map(entry => Object.freeze(entry)));
+/** A target without an explicit source approval cannot discover a release candidate. */
+export const APPROVED_GITHUB_SOURCE_REFS: Readonly<Record<string, string | null>> = Object.freeze({
+  "development-test": "refs/heads/codex/approval-no-self-20261030",
+  "client-production": null,
+  commercial: null,
+});
