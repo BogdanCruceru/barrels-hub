@@ -25,7 +25,7 @@ describe("disabled DevTest execution coordinator", () => {
     } finally { store.close(); }
   });
   it("keeps a missing intent and forged approval blocked", async () => {
-    const store = create(); try { const r = await inspectDevtestExecution({ ...fixed, intentId: "bad", claim: { approved: true } }, store); expect(r.stops).toEqual(expect.arrayContaining(["LOCAL_INTENT_MISSING", "APPROVAL_INVALID"])); expect(r.authorizedToDeploy).toBe(false); } finally { store.close(); }
+    const store = create(); try { const now=Date.now(), proof={status:'VERIFIED_SOURCE',provenance:'VERIFIED',sha,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+20000).toISOString()}; const r = await inspectDevtestExecution({ ...fixed, intentId: "bad", claim: { approved: true }, githubProof:proof, railwayProof:proof, sessionConnected:true, sessionExpiresAt:now+30000 }, store); expect(r.stops).toEqual(expect.arrayContaining(["LOCAL_INTENT_MISSING", "APPROVAL_INVALID", "GITHUB_EVIDENCE_REQUIRED", "RAILWAY_EVIDENCE_REQUIRED"])); expect(r.evidence).toEqual({github:'UNKNOWN',railway:'UNKNOWN'}); expect(r.authorizedToDeploy).toBe(false); } finally { store.close(); }
   });
   it("retains uncertainty and rejects duplicates across journal restart", async () => {
     const file = join(mkdtempSync(join(process.cwd(), ".coordinator-restart-")), "journal.sqlite"), now = Date.now();

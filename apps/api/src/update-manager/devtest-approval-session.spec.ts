@@ -38,11 +38,12 @@ describe("session-bound local approval", () => {
     await s.get('/github-candidate'); await s.get('/live-status/development-test');
     expect(JSON.parse((await s.get(path)).body)).toMatchObject({ status:'NO_UPDATE_NECESSARY', authorizedToDeploy:false });
     expect(JSON.parse((await s.get(workflow)).body).sourceEvidence).toMatchObject({ status:'VERIFIED_SESSION_OBSERVATIONS', candidateSha:sha, apiSha:sha, webSha:sha, authorizedToDeploy:false });
+    expect(JSON.parse((await s.get(workflow)).body).coordinator).toMatchObject({ verdict:'BLOCKED', authorizedToDeploy:false, evidence:{github:'VERIFIED',railway:'VERIFIED'}, networkRequest:'NOT_SENT' });
     (fixture.railway as { services: { api: { sha: string } } }).services.api.sha = 'b'.repeat(40);
     await s.get('/live-status/development-test');
     expect(JSON.parse((await s.get(path)).body).status).toBe('DIFFERENT_ORDER_UNKNOWN');
     expect(JSON.parse((await s.get('/devtest-version-comparison?candidate='+'b'.repeat(40))).body).status).toBe('UNKNOWN');
-    expect(JSON.parse((await s.get('/devtest-workflow?candidate='+'b'.repeat(40)+'&scenario=success&intent=0')).body).sourceEvidence.status).toBe('UNKNOWN');
+    const changed = JSON.parse((await s.get('/devtest-workflow?candidate='+'b'.repeat(40)+'&scenario=success&intent=0')).body); expect(changed.sourceEvidence.status).toBe('UNKNOWN'); expect(changed.coordinator.evidence.github).toBe('UNKNOWN');
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now()+30001);
     try { expect(JSON.parse((await s.get(path)).body).status).toBe('UNKNOWN'); expect(JSON.parse((await s.get(workflow)).body).sourceEvidence.status).toBe('UNKNOWN'); } finally { clock.mockRestore(); }
   });
@@ -57,6 +58,8 @@ describe("session-bound local approval", () => {
     expect(data).toMatchObject({ state:'OPERATOR_APPROVAL_RECORDED', authorizedToDeploy:false, releaseVerdict:'BLOCKED' });
     const url = '/devtest-intent?candidate='+sha+'&approval='+data.id;
     const results = await Promise.all([s.post(url), s.post(url)]); expect(results.map(x=>x.status).sort()).toEqual([200,409]);
+    const w = JSON.parse((await s.get('/devtest-workflow?candidate='+sha+'&scenario=success&intent=0')).body); expect(w.coordinator).toMatchObject({ intentState:'PREPARED_NOT_EXECUTED', evidence:{github:'VERIFIED',railway:'VERIFIED'}, authorizedToDeploy:false });
+    await s.post('/logout'); expect((await s.get('/devtest-workflow?candidate='+sha+'&scenario=success&intent=0')).status).toBe(401);
     const again = await setup(file); expect((await again.post(url)).body).toBe('APPROVAL_INACTIVE');
   });
   it("rejects cross-origin and invalidates on evidence refresh", async () => {
@@ -72,12 +75,22 @@ describe("session-bound local approval", () => {
     s.disconnect();
     expect((await s.post('/devtest-intent?candidate='+sha+'&approval='+approval.id)).body).toBe('APPROVAL_INACTIVE');
   });
+  it("revalidates against contradictory evidence before recording intent", async () => {
+    const s = await setup(join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"));
+    await s.get('/github-candidate'); await s.get('/live-status/development-test');
+    const approval = JSON.parse((await s.post('/devtest-approval?candidate='+sha)).body);
+    (fixture.railway as { services: { api: { sha: string } } }).services.api.sha = 'c'.repeat(40);
+    const workflow = JSON.parse((await s.get('/devtest-workflow?candidate='+sha+'&scenario=success&intent=0')).body);
+    expect(workflow.sourceEvidence.status).toBe('UNKNOWN'); expect(workflow.coordinator.evidence.railway).toBe('UNKNOWN');
+    expect((await s.post('/devtest-intent?candidate='+sha+'&approval='+approval.id)).body).toBe('FRESH_EVIDENCE_REQUIRED');
+  });
   it("blocks wrong target evidence and expired approvals", async () => {
     const s = await setup(join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"));
     await s.get('/github-candidate');
     (fixture.railway as { projectId: string }).projectId = 'wrong';
     await s.get('/live-status/development-test');
     expect((await s.post('/devtest-approval?candidate='+sha)).status).toBe(403);
+    expect(JSON.parse((await s.get('/devtest-workflow?candidate='+sha+'&scenario=success&intent=0')).body).coordinator.evidence.railway).toBe('UNKNOWN');
     (fixture.railway as { projectId: string }).projectId = t.projectId;
     await s.get('/live-status/development-test');
     const approval = JSON.parse((await s.post('/devtest-approval?candidate='+sha)).body);
