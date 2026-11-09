@@ -12,8 +12,8 @@ import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-ap
 const githubFixture = vi.hoisted(() => ({ mode: "valid", calls: 0, trusted: null as unknown }));
 vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (instanceId?: string) => {
   githubFixture.calls++; const now = Date.now(), start = githubFixture.mode === "stale" ? now - 60_000 : now;
-  const result = { instanceId: instanceId ?? 'development-test', status: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "VERIFIED_SOURCE" : "UNKNOWN", repository: "BogdanCruceru/barrels-hub", ref: instanceId === 'commercial' ? 'refs/heads/commercial/v20-tls-release-20261105' : "refs/heads/codex/approval-no-self-20261030", sha: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "a".repeat(40) : null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), approvedForRelease: false, authorizedToDeploy: false };
-  if (instanceId === 'development-test' || instanceId === 'commercial') githubFixture.trusted = result;
+  const result = { instanceId: instanceId ?? 'development-test', status: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "VERIFIED_SOURCE" : "UNKNOWN", repository: "BogdanCruceru/barrels-hub", ref: instanceId === 'commercial' ? 'refs/heads/commercial/v20-tls-release-20261105' : instanceId === 'client-production' ? 'refs/heads/client/approval-safety-20261030' : "refs/heads/codex/approval-no-self-20261030", sha: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "a".repeat(40) : null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), approvedForRelease: false, authorizedToDeploy: false };
+  if (instanceId === 'development-test' || instanceId === 'commercial' || instanceId === 'client-production') githubFixture.trusted = result;
   return result;
 }, isTrustedGithubCandidate: (value: unknown) => value === githubFixture.trusted }));
 
@@ -110,8 +110,8 @@ describe("isolated Chrome dashboard acceptance", () => {
       const expiry=vi.spyOn(Date,'now').mockReturnValue(Date.now()+30001);
       try { await page.locator('#release-candidate-view').click(); await expect.poll(async()=>await page.locator('#release-candidate-result').innerText()).toContain('LOCAL_UNVERIFIED'); } finally { expiry.mockRestore(); }
       await page.locator('#web-target').selectOption('client-production'); await page.locator('#release-source').click();
-      await expect.poll(async()=>await page.locator('#release-source-status').innerText()).toContain('CONFIGURATION_REQUIRED');
-      expect(await page.locator('#web-candidate').inputValue()).toBe(''); await page.locator('#web-candidate').fill('c'.repeat(40));
+      await expect.poll(async()=>await page.locator('#release-source-status').innerText()).toContain('VERIFIED_SOURCE');
+      expect(await page.locator('#release-source-status').innerText()).toContain('refs/heads/client/approval-safety-20261030'); await page.locator('#web-candidate').fill('c'.repeat(40));
       await page.locator('#release-candidate-view').click(); await expect.poll(async()=>await page.locator('#release-candidate-result').innerText()).toContain('LOCAL_UNVERIFIED');
       await page.locator('#web-target').selectOption('commercial'); await page.locator('#release-source').click();
       await expect.poll(async()=>await page.locator('#release-source-status').innerText()).toContain('VERIFIED_SOURCE');

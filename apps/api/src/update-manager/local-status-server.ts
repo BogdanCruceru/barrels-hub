@@ -11,12 +11,13 @@ import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
 import { createDevtestWorkflow } from "./devtest-workflow";
 import { previewWebOnlyRelease } from "./release-plan";
+import { assessPreReleaseSafety } from "./pre-release-safety";
 import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations } from "./devtest-approval-store";
 import { bindDevtestOperatorApproval, inspectDevtestExecution } from "./devtest-execution-coordinator";
 
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
-type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; githubProof?: unknown; railwayProof?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
+type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; githubProof?: unknown; railwayProof?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; clientWebApproval?: { id: string; sha: string; source: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
 export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
@@ -32,6 +33,16 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const start = Date.parse(r.observedAt), end = Date.parse(r.expiresAt), api = r.services?.api, web = r.services?.web;
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/, sha = /^[a-f0-9]{40}$/;
     return r.instanceId === id && r.projectId === t.projectId && r.environmentId === t.environmentId && r.provenance === "VERIFIED" && r.source === "RAILWAY_OAUTH" && r.authorizedToDeploy === false && Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000 && end <= owner.expires && api?.serviceId === t.apiServiceId && web?.serviceId === t.webServiceId && uuid.test(api?.id ?? "") && uuid.test(web?.id ?? "") && api.id !== web.id && sha.test(api?.sha ?? "") && sha.test(web?.sha ?? "") && api.state === "SUCCESS" && web.state === "SUCCESS";
+  };
+  // The journal is a local preparation record; this snapshot is never release authority.
+  const clientWebSnapshot = (owner: Session, source: string, sha: string) => {
+    const id = "client-production", target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === id)!;
+    const railway = owner.releaseRailway?.[id];
+    if (!railwayValid(railway, id, owner)) return null;
+    const proof = owner.releaseGithub?.[id] as Record<string, any> | undefined, start = Date.parse(proof?.observedAt), end = Date.parse(proof?.expiresAt);
+    const verified = !!(proof && isTrustedGithubCandidate(proof) && proof.instanceId === id && proof.repository === "BogdanCruceru/barrels-hub" && proof.ref === APPROVED_GITHUB_SOURCE_REFS[id] && proof.sha === sha && proof.status === "VERIFIED_SOURCE" && proof.approvedForRelease === false && proof.authorizedToDeploy === false && Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000);
+    const evidence = { target, source, sha, scope: "WEB_ONLY", railway: { observedAt: railway.observedAt, expiresAt: railway.expiresAt, api: railway.services.api, web: railway.services.web }, github: verified ? { ref: proof!.ref, sha: proof!.sha, observedAt: proof!.observedAt, expiresAt: proof!.expiresAt } : null };
+    return { evidenceHash: createHash("sha256").update(JSON.stringify(evidence)).digest("hex"), expiresAt: Math.min(owner.expires, Date.parse(railway.expiresAt), verified ? end : owner.expires), railway, github: evidence.github, provenance: verified ? "VERIFIED_SOURCE" : "LOCAL_UNVERIFIED" };
   };
   const coordinatorInput = (owner: Session, candidateSha: string) => {
     const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, g = owner.githubProof as Record<string, any> | undefined, r = owner.railwayProof as Record<string, any> | undefined, gh = owner.github, rail = owner.railway;
@@ -50,7 +61,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== host || req.rawHeaders.filter((v, i) => i % 2 === 0 && v.toLowerCase() === "host").length !== 1) return send(res, 403, "HOST_OR_PEER_INVALID");
     const approvalAction = /^\/devtest-approval\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     const intentAction = /^\/devtest-intent\?candidate=([a-f0-9]{40})&approval=([a-f0-9-]{36})$/.exec(req.url ?? "");
-    if (req.method !== "GET" && !(req.method === "POST" && ((oauth && (req.url === "/oauth/start" || req.url === "/logout")) || approvalAction || intentAction || req.url === "/devtest-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
+    const clientApproval = /^\/client-web-approval\?source=([a-f0-9]{40})&candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
+    const clientIntent = /^\/client-web-intent\?source=([a-f0-9]{40})&candidate=([a-f0-9]{40})&approval=([a-f0-9-]{36})$/.exec(req.url ?? "");
+    if (req.method !== "GET" && !(req.method === "POST" && ((oauth && (req.url === "/oauth/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
@@ -83,6 +96,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const candidateSource = /^\/release-candidate-source\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
     if (candidateSource && req.method === "GET") {
       const owner = session, id = candidateSource[1]!, ref = APPROVED_GITHUB_SOURCE_REFS[id];
+      if (id === "client-production") owner.clientWebApproval = undefined;
       owner.releaseGithubGeneration ??= {}; owner.releaseGithub ??= {};
       const generation = owner.releaseGithubGeneration[id] = (owner.releaseGithubGeneration[id] ?? 0) + 1;
       delete owner.releaseGithub[id];
@@ -114,7 +128,15 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       return send(res, 200, JSON.stringify({ target, scope, candidate: { sha: candidate, provenance: verified ? "VERIFIED_SOURCE" : candidate ? "LOCAL_UNVERIFIED" : "UNKNOWN", sourceConfiguration: ref ? "CONFIGURED" : "CONFIGURATION_REQUIRED", ref: ref ?? null, observedAt: verified ? proof!.observedAt : null, expiresAt: verified ? new Date(Math.min(end, owner.expires)).toISOString() : null }, railway: current ? { provenance: "VERIFIED", source: "RAILWAY_OAUTH", observedAt: current.observedAt, expiresAt: current.expiresAt } : { provenance: "UNKNOWN", observedAt: null, expiresAt: null }, services, updateStatus, approvedForRelease: false, verdict: "BLOCKED", authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
     const webOnly = /^\/web-only-preview\?target=(development-test|client-production|commercial)&source=([a-f0-9]{40})&candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
-    if (webOnly && req.method === "GET") return send(res, 200, JSON.stringify(previewWebOnlyRelease(webOnly[1]!, webOnly[2]!, webOnly[3]!)), "application/json; charset=utf-8");
+    if (webOnly && req.method === "GET") {
+      const plan = previewWebOnlyRelease(webOnly[1]!, webOnly[2]!, webOnly[3]!);
+      if (!plan || webOnly[1] !== "client-production") return send(res, 200, JSON.stringify(plan), "application/json; charset=utf-8");
+      const snapshot = clientWebSnapshot(session, webOnly[2]!, webOnly[3]!);
+      // Reuse the Client safety evaluator without promoting local declarations to evidence.
+      const safety = assessPreReleaseSafety({ targetId: "client-production" });
+      const safetyChecks = safety.checks.filter(c => ["backup", "recovery", "schema_compatibility", "migration_review", "provider_permissions", "application_permissions"].includes(c.id));
+      return send(res, 200, JSON.stringify({ ...plan, targetCandidateProvenance: snapshot?.provenance ?? "LOCAL_UNVERIFIED", github: snapshot?.github ?? null, evidenceExpiresAt: snapshot ? new Date(snapshot.expiresAt).toISOString() : null, railway: snapshot ? { source: "RAILWAY_OAUTH", provenance: "VERIFIED", observedAt: snapshot.railway.observedAt, expiresAt: snapshot.railway.expiresAt } : { provenance: "UNKNOWN", observedAt: null, expiresAt: null }, services: { api: { ...plan.services.api, currentSha: snapshot?.railway.services.api.sha ?? null }, web: { ...plan.services.web, currentSha: snapshot?.railway.services.web.sha ?? null } }, safetyChecks, stops: [ ...(snapshot?.provenance === "VERIFIED_SOURCE" ? [] : ["TARGET_SPECIFIC_CANDIDATE_UNVERIFIED"]), "PATCH_INCLUSION_UNVERIFIED", ...(snapshot ? [] : ["CURRENT_TARGET_UNVERIFIED"]), "RELEASE_APPROVAL_MISSING", "BACKUP_UNVERIFIED", "RESTORE_UNVERIFIED", "SCHEMA_UNVERIFIED", "WEB_CONFIGURATION_UNVERIFIED"] }), "application/json; charset=utf-8");
+    }
     if (req.url === "/devtest-pending" && req.method === "GET") { try { return send(res, 200, JSON.stringify(pendingReader()), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", operations: [], authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const versionComparison = /^\/devtest-version-comparison\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     if (versionComparison && req.method === "GET") {
@@ -154,6 +176,19 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (req.method === "POST") {
       if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
       if (req.url === "/logout") { invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
+      if (req.url === "/client-web-approval/invalidate") { session.clientWebApproval = undefined; return send(res, 200, JSON.stringify({ state: "INVALIDATED", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
+      if (clientApproval) {
+        const owner = session, snapshot = clientWebSnapshot(owner, clientApproval[1]!, clientApproval[2]!);
+        if (!snapshot || snapshot.expiresAt <= Date.now()) { owner.clientWebApproval = undefined; return send(res, 403, "FRESH_TARGET_EVIDENCE_REQUIRED"); }
+        try { store ??= storeFactory(); const result = store.recordClientWebApproval(clientApproval[2]!, snapshot.expiresAt, snapshot.evidenceHash); owner.clientWebApproval = { id: result.id, sha: result.sha, source: clientApproval[1]!, expiresAt: snapshot.expiresAt, evidenceHash: snapshot.evidenceHash }; return send(res, 200, JSON.stringify({ ...result, provenance: snapshot.provenance, releaseVerdict: "BLOCKED" }), "application/json; charset=utf-8"); }
+        catch { owner.clientWebApproval = undefined; return send(res, 503, "APPROVAL_STORE_UNAVAILABLE"); }
+      }
+      if (clientIntent) {
+        const owner = session, approval = owner.clientWebApproval, snapshot = clientWebSnapshot(owner, clientIntent[1]!, clientIntent[2]!);
+        if (!approval || !snapshot || approval.id !== clientIntent[3] || approval.sha !== clientIntent[2] || approval.source !== clientIntent[1] || approval.expiresAt <= Date.now() || snapshot.expiresAt !== approval.expiresAt || snapshot.evidenceHash !== approval.evidenceHash) { owner.clientWebApproval = undefined; return send(res, 403, "APPROVAL_INACTIVE_OR_EVIDENCE_CHANGED"); }
+        try { store ??= storeFactory(); const result = store.recordClientWebIntent(approval.id, approval.sha, approval.evidenceHash, approval.expiresAt); owner.clientWebApproval = undefined; return send(res, 200, JSON.stringify(result), "application/json; charset=utf-8"); }
+        catch { owner.clientWebApproval = undefined; return send(res, 409, "INTENT_BLOCKED_RECONCILIATION_REQUIRED"); }
+      }
       if (req.url === "/devtest-approval/invalidate") { session.approval = undefined; return send(res, 200, JSON.stringify({ state: "INVALIDATED", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
       if (approvalAction) {
         const gh = session.github, railway = session.railway, now = Date.now();
@@ -171,7 +206,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       // A new OAuth flow must not revive observations from a prior Railway session.
       owner.releaseRailway = {}; owner.releaseRailwayGeneration ??= {};
       for (const id of Object.keys(owner.releaseRailwayGeneration)) owner.releaseRailwayGeneration[id]!++;
-      owner.railwayGeneration++; owner.railway = undefined; owner.railwayProof = undefined; owner.approval = undefined; owner.intentId = undefined;
+      owner.railwayGeneration++; owner.railway = undefined; owner.railwayProof = undefined; owner.approval = undefined; owner.clientWebApproval = undefined; owner.intentId = undefined;
       try { const url = await oauth!.begin(() => session === owner && Date.now() < owner.expires); if (session !== owner || Date.now() >= owner.expires) { oauth!.close(); return send(res, 401, "UNAUTHORIZED"); } return send(res, 200, JSON.stringify({ authorizationUrl: url, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
       catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
     }
@@ -184,7 +219,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       catch { return send(res, 503, JSON.stringify({ verdict: "BLOCKED", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
     }
     const live = /^\/live-status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
-    if (live && oauth) { const owner = session, id = live[1]!, generation = id === "development-test" ? ++owner.railwayGeneration : null; owner.releaseRailway ??= {}; owner.releaseRailwayGeneration ??= {}; const releaseGeneration = owner.releaseRailwayGeneration[id] = (owner.releaseRailwayGeneration[id] ?? 0) + 1; delete owner.releaseRailway[id]; owner.approval = undefined; owner.intentId = undefined; if (generation !== null) { owner.railway = undefined; owner.railwayProof = undefined; } try { const report = await oauth.read(id, () => session === owner && Date.now() < owner.expires, owner.expires); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "UNAUTHORIZED"); if ((generation !== null && generation !== owner.railwayGeneration) || releaseGeneration !== owner.releaseRailwayGeneration[id]) return send(res, 409, "EVIDENCE_SUPERSEDED");
+    if (live && oauth) { const owner = session, id = live[1]!, generation = id === "development-test" ? ++owner.railwayGeneration : null; owner.releaseRailway ??= {}; owner.releaseRailwayGeneration ??= {}; const releaseGeneration = owner.releaseRailwayGeneration[id] = (owner.releaseRailwayGeneration[id] ?? 0) + 1; delete owner.releaseRailway[id]; owner.approval = undefined; if (id === "client-production") owner.clientWebApproval = undefined; owner.intentId = undefined; if (generation !== null) { owner.railway = undefined; owner.railwayProof = undefined; } try { const report = await oauth.read(id, () => session === owner && Date.now() < owner.expires, owner.expires); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "UNAUTHORIZED"); if ((generation !== null && generation !== owner.railwayGeneration) || releaseGeneration !== owner.releaseRailwayGeneration[id]) return send(res, 409, "EVIDENCE_SUPERSEDED");
       if (live[1] === "development-test" && report && typeof report === "object") { const r = report as Record<string, any>, target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, api = r.services?.api, web = r.services?.web, timestamp = Date.parse(r.observedAt), expiry = Date.parse(r.expiresAt); const id = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/, sha = /^[a-f0-9]{40}$/;
         if (isTrustedBrowserObservation(report, target.id) && r.provenance === "VERIFIED" && r.source === "RAILWAY_OAUTH" && r.authorizedToDeploy === false && r.instanceId === target.id && r.projectId === target.projectId && r.environmentId === target.environmentId && Number.isFinite(timestamp) && timestamp <= Date.now() && Number.isFinite(expiry) && expiry > Date.now() && expiry - timestamp <= 30000 && api?.serviceId === target.apiServiceId && web?.serviceId === target.webServiceId && id.test(api?.id ?? "") && id.test(web?.id ?? "") && api.id !== web.id && sha.test(api?.sha ?? "") && sha.test(web?.sha ?? "") && api.state === "SUCCESS" && web.state === "SUCCESS") { owner.railway = { apiId: api.id, apiSha: api.sha, webId: web.id, webSha: web.sha, observedAt: r.observedAt, expiresAt: r.expiresAt }; owner.railwayProof = report; }
       } if (railwayValid(report, id, owner)) owner.releaseRailway[id] = report; return send(res, 200, JSON.stringify(report), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); } }

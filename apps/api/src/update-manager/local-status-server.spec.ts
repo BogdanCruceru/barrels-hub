@@ -26,7 +26,7 @@ describe("loopback local status server", () => {
     const s = await setup(), url = "/web-only-preview?target=client-production&source=" + "a".repeat(40) + "&candidate=" + "b".repeat(40);
     expect((await s.get(url, same)).status).toBe(401);
     const cookie = await s.login(), response = await s.get(url, { ...same, cookie });
-    expect(JSON.parse(response.body)).toMatchObject({ verdict: "BLOCKED", authorizedToDeploy: false, targetCandidateProvenance: "UNKNOWN", services: { api: { action: "UNCHANGED" }, web: { action: "PROPOSED_ONLY" } } });
+    expect(JSON.parse(response.body)).toMatchObject({ verdict: "BLOCKED", authorizedToDeploy: false, targetCandidateProvenance: "LOCAL_UNVERIFIED", railway: {provenance:"UNKNOWN"}, services: { api: { action: "UNCHANGED" }, web: { action: "PROPOSED_ONLY" } } });
     expect((await s.get(url, { ...same, cookie, origin: "https://evil.test" })).status).toBe(403);
     expect((await s.get(url.replace("client-production", "wrong-target"), { ...same, cookie })).status).toBe(404);
     expect((await s.get(url + "&service=other", { ...same, cookie })).status).toBe(404);

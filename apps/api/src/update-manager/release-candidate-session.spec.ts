@@ -1,25 +1,30 @@
 import { request } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createLocalStatusServer } from "./local-status-server";
+import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 
-const f = vi.hoisted(() => ({ github: null as any, commercial: null as any, railway: {} as Record<string, any>, trusted: new WeakSet<object>(), calls: 0 }));
-vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (id: string) => { f.calls++; return id === 'commercial' ? f.commercial : f.github; }, isTrustedGithubCandidate: (x: unknown) => x === f.github || x === f.commercial }));
+const f = vi.hoisted(() => ({ github: null as any, client: null as any, commercial: null as any, railway: {} as Record<string, any>, trusted: new WeakSet<object>(), calls: 0 }));
+vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (id: string) => { f.calls++; return id === 'commercial' ? f.commercial : id === 'client-production' ? f.client : f.github; }, isTrustedGithubCandidate: (x: unknown) => x === f.github || x === f.client || x === f.commercial }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (x: object) => f.trusted.has(x) }));
 const servers: ReturnType<typeof createLocalStatusServer>[] = [], pass = "synthetic-operator-password-12345", sha = "a".repeat(40);
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(servers.splice(0).map(s => new Promise<void>(done => s.close(() => done())))); });
-async function setup() {
+async function setup(file?: string) {
   const now = Date.now(), observedAt = new Date(now).toISOString(), expiresAt = new Date(now + 25000).toISOString();
   f.calls = 0; f.trusted = new WeakSet(); f.railway = {};
   f.github = { instanceId: "development-test", status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/codex/approval-no-self-20261030", sha, observedAt, expiresAt, approvedForRelease: false, authorizedToDeploy: false };
   f.commercial = { ...f.github, instanceId: 'commercial', ref: 'refs/heads/commercial/v20-tls-release-20261105' };
+  f.client = { ...f.github, instanceId: 'client-production', ref: 'refs/heads/client/approval-safety-20261030' };
   for (const t of APPROVED_READ_ONLY_TARGETS) {
     const r = { instanceId: t.id, projectId: t.projectId, environmentId: t.environmentId, provenance: "VERIFIED", source: "RAILWAY_OAUTH", authorizedToDeploy: false, observedAt, expiresAt, services: { api: { serviceId: t.apiServiceId, id: "11111111-1111-1111-1111-111111111111", sha: "b".repeat(40), state: "SUCCESS" }, web: { serviceId: t.webServiceId, id: "22222222-2222-2222-2222-222222222222", sha, state: "SUCCESS" } } };
     f.railway[t.id] = r; f.trusted.add(r);
   }
   let connected = true;
   const oauth = { begin: async () => "", close: () => { connected = false; }, state: () => connected ? "CONNECTED" as const : "DISCONNECTED" as const, read: async (id: string) => f.railway[id] };
-  const server = createLocalStatusServer(pass, "synthetic", undefined, oauth, undefined, () => { throw Error("NO_STORE"); }, () => ({ status: "NO_JOURNAL", operations: [], authorizedToDeploy: false })); servers.push(server);
+  const server = createLocalStatusServer(pass, "synthetic", undefined, oauth, undefined, () => { if (!file) throw Error("NO_STORE"); return new DevtestApprovalStore(file); }, () => ({ status: "NO_JOURNAL", operations: [], authorizedToDeploy: false })); servers.push(server);
   await new Promise<void>(done => server.listen(0, "127.0.0.1", done)); const a = server.address(); if (!a || typeof a === "string") throw Error("NO_ADDRESS");
   const host = `127.0.0.1:${a.port}`;
   const send = (url: string, method = "GET", headers: Record<string,string> = {}) => new Promise<{ status: number; body: string; cookie: string }>((done, fail) => { const req = request({ hostname: "127.0.0.1", port: a.port, path: url, method, headers: { host, ...headers } }, res => { let body = ""; res.on("data", c => body += c); res.on("end", () => done({ status: res.statusCode!, body, cookie: res.headers["set-cookie"]?.[0]?.split(";")[0] ?? "" })); }); req.on("error", fail); req.end(); });
@@ -41,10 +46,10 @@ describe("session-bound release candidate view", () => {
     expect(JSON.parse((await s.get(s.view('development-test','API_AND_WEB'))).body).services).toMatchObject({ api: { action: 'PROPOSED_ONLY' }, web: { action: 'PROPOSED_ONLY' } });
     expect(JSON.parse((await s.get(s.view('development-test','WEB_ONLY','c'.repeat(40)))).body)).toMatchObject({ candidate: { provenance:'LOCAL_UNVERIFIED' }, services: { web: { comparison: 'UNKNOWN' } } });
   });
-  it.each(['client-production'])("does not invent an approved source for %s", async id => {
-    const s = await setup(); const source = JSON.parse((await s.get('/release-candidate-source/'+id)).body); expect(source.status).toBe('CONFIGURATION_REQUIRED'); expect(f.calls).toBe(0);
-    await s.get('/live-status/'+id); const view=JSON.parse((await s.get(s.view(id))).body);
-    expect(view).toMatchObject({ target:{id}, candidate:{provenance:'LOCAL_UNVERIFIED',sourceConfiguration:'CONFIGURATION_REQUIRED'}, railway:{provenance:'VERIFIED'}, services:{api:{action:'UNCHANGED'},web:{action:'PROPOSED_ONLY',comparison:'UNKNOWN'}},approvedForRelease:false,authorizedToDeploy:false });
+  it("uses the verified Client Production source without approving a local candidate", async () => {
+    const id='client-production', s = await setup(); const source = JSON.parse((await s.get('/release-candidate-source/'+id)).body); expect(source).toMatchObject({status:'VERIFIED_SOURCE',ref:'refs/heads/client/approval-safety-20261030'});
+    await s.get('/live-status/'+id); const view=JSON.parse((await s.get(s.view(id,'WEB_ONLY','c'.repeat(40)))).body);
+    expect(view).toMatchObject({ target:{id}, candidate:{provenance:'LOCAL_UNVERIFIED',sourceConfiguration:'CONFIGURED'}, railway:{provenance:'VERIFIED'}, services:{api:{action:'UNCHANGED'},web:{action:'PROPOSED_ONLY',comparison:'UNKNOWN'}},approvedForRelease:false,authorizedToDeploy:false });
   });
   it('reports no update only when the selected Commercial services match authenticated current evidence', async () => {
     const s=await setup(); await s.get('/release-candidate-source/commercial'); await s.get('/live-status/commercial');
@@ -86,5 +91,51 @@ describe("session-bound release candidate view", () => {
     expect(JSON.parse((await s.get(s.view('development-test'))).body).railway.provenance).toBe('VERIFIED');
     expect((await s.post('/oauth/start')).status).toBe(200);
     expect(JSON.parse((await s.get(s.view('development-test'))).body).railway.provenance).toBe('UNKNOWN');
+  });
+  it("prepares the exact Client Web candidate only as a local intent, bound to fresh target evidence", async () => {
+    const dir=mkdtempSync(join(tmpdir(),'um-client-preparation-')), file=join(dir,'journal.sqlite');
+    try {
+      const s=await setup(file), baseline='155039f0f8dc0459cdfb87ae109901376e760b7f', candidate='2bdd69898676d6129fb0fd9cca08e9769fcc5f91', source='f2b73e6992f38c5693dbb401bc4f339f3b630551';
+      f.client.sha=baseline; f.railway['client-production'].services.api.sha='e'.repeat(40); f.railway['client-production'].services.web.sha=baseline;
+      const query=`source=${source}&candidate=${candidate}`;
+      expect((await s.post('/client-web-approval?'+query)).body).toBe('FRESH_TARGET_EVIDENCE_REQUIRED');
+      await s.get('/release-candidate-source/client-production'); await s.get('/live-status/client-production');
+      const published=JSON.parse((await s.get('/web-only-preview?target=client-production&source='+source+'&candidate='+baseline)).body);
+      expect(published).toMatchObject({targetCandidateProvenance:'VERIFIED_SOURCE',github:{ref:'refs/heads/client/approval-safety-20261030',sha:baseline},verdict:'BLOCKED',authorizedToDeploy:false});
+      const preview=JSON.parse((await s.get('/web-only-preview?target=client-production&'+query)).body);
+      expect(preview).toMatchObject({target:{id:'client-production'},sourcePatchSha:source,targetReleaseSha:candidate,targetCandidateProvenance:'LOCAL_UNVERIFIED',railway:{provenance:'VERIFIED'},services:{api:{action:'UNCHANGED',currentSha:'e'.repeat(40)},web:{action:'PROPOSED_ONLY',currentSha:baseline}},verdict:'BLOCKED',authorizedToDeploy:false});
+      expect(preview.safetyChecks).toEqual(expect.arrayContaining([expect.objectContaining({id:'backup',status:expect.stringMatching(/^(UNKNOWN|BLOCKED)$/)}),expect.objectContaining({id:'recovery',status:expect.stringMatching(/^(UNKNOWN|BLOCKED)$/)}),expect.objectContaining({id:'schema_compatibility',status:'UNKNOWN'})]));
+      expect(preview.stops).toEqual(expect.arrayContaining(['TARGET_SPECIFIC_CANDIDATE_UNVERIFIED','BACKUP_UNVERIFIED','RESTORE_UNVERIFIED','SCHEMA_UNVERIFIED','WEB_CONFIGURATION_UNVERIFIED']));
+      const approved=JSON.parse((await s.post('/client-web-approval?'+query)).body);
+      expect(approved).toMatchObject({state:'LOCAL_PREPARATION_APPROVED',provenance:'LOCAL_UNVERIFIED',approvedForRelease:false,authorizedToDeploy:false});
+      expect((await s.post('/client-web-intent?'+query+'&approval='+approved.id+'&service=api')).status).toBe(405);
+      const intent=JSON.parse((await s.post('/client-web-intent?'+query+'&approval='+approved.id)).body);
+      expect(intent).toMatchObject({state:'PREPARED_NOT_EXECUTED',scope:'WEB_ONLY',api:'UNCHANGED',approvedForRelease:false,authorizedToDeploy:false});
+      const reopened=new DevtestApprovalStore(file);
+      try { const record=reopened.inspectIntent(intent.id); expect(record).toMatchObject({action:'PREPARE_CLIENT_WEB_ONLY',projectId:APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!.projectId,sha:candidate}); expect(()=>reopened.recordIntent(approved.id,candidate,String(record!.evidenceHash),Date.parse(approved.expiresAt))).toThrow('INTENT_BLOCKED'); } finally { reopened.close(); }
+      const next=JSON.parse((await s.post('/client-web-approval?'+query)).body);
+      expect((await s.post('/client-web-intent?'+query+'&approval='+next.id)).status).toBe(409);
+      expect(readDevtestPendingOperations(file)).toMatchObject({status:'AVAILABLE',operations:[],authorizedToDeploy:false});
+    } finally { await Promise.all(servers.splice(0).map(s=>new Promise<void>(done=>s.close(()=>done())))); rmSync(dir,{recursive:true,force:true}); }
+  });
+  it("rejects stale, changed or wrong-target evidence and requires a current approval", async () => {
+    const dir=mkdtempSync(join(tmpdir(),'um-client-preparation-')), file=join(dir,'journal.sqlite');
+    try {
+      const s=await setup(file), q='source='+'d'.repeat(40)+'&candidate='+'c'.repeat(40);
+      expect((await s.post('/client-web-intent?'+q+'&approval=11111111-1111-1111-1111-111111111111')).status).toBe(403);
+      f.railway['client-production'].projectId='wrong'; await s.get('/live-status/client-production');
+      expect((await s.post('/client-web-approval?'+q)).status).toBe(403);
+      f.railway['client-production'].projectId=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!.projectId; await s.get('/live-status/client-production');
+      let a=JSON.parse((await s.post('/client-web-approval?'+q)).body);
+      f.railway['client-production'].services.api.sha='f'.repeat(40);
+      expect((await s.post('/client-web-intent?'+q+'&approval='+a.id)).status).toBe(403);
+      await s.get('/live-status/client-production'); a=JSON.parse((await s.post('/client-web-approval?'+q)).body);
+      await s.get('/release-candidate-source/client-production');
+      expect((await s.post('/client-web-intent?'+q+'&approval='+a.id)).status).toBe(403);
+      a=JSON.parse((await s.post('/client-web-approval?'+q)).body);
+      const clock=vi.spyOn(Date,'now').mockReturnValue(Date.parse(a.expiresAt)+1);
+      try { expect((await s.post('/client-web-intent?'+q+'&approval='+a.id)).status).toBe(403); } finally { clock.mockRestore(); }
+      expect((await s.post('/logout')).status).toBe(200); expect((await s.post('/client-web-approval?'+q)).status).toBe(401);
+    } finally { await Promise.all(servers.splice(0).map(s=>new Promise<void>(done=>s.close(()=>done())))); rmSync(dir,{recursive:true,force:true}); }
   });
 });

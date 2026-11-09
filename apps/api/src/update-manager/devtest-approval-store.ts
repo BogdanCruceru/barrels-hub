@@ -5,6 +5,8 @@ import { join, parse } from "node:path";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 
 const target = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!;
+const clientTarget = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "client-production")!;
+const clientWebAction = "PREPARE_CLIENT_WEB_ONLY";
 const shaPattern = /^[a-f0-9]{40}$/;
 const iso = (n: number) => new Date(n).toISOString();
 
@@ -34,6 +36,26 @@ export class DevtestApprovalStore {
     const id = randomUUID();
     this.db.prepare("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id, "BogdanCruceru/barrels-hub", sha, target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, "DEPLOY_EXACT_SHA", iso(now), iso(expiresAt), evidenceHash);
     return { id, sha, expiresAt: iso(expiresAt), state: "OPERATOR_APPROVAL_RECORDED" as const, authorizedToDeploy: false as const };
+  }
+  /** Local preparation only. It is not release approval or deployment authority. */
+  recordClientWebApproval(sha: string, expiresAt: number, evidenceHash: string, now = Date.now()) {
+    if (!shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 15 * 60_000) throw Error("INVALID_APPROVAL");
+    const id = randomUUID();
+    this.db.prepare("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id, "BogdanCruceru/barrels-hub", sha, clientTarget.projectId, clientTarget.environmentId, clientTarget.apiServiceId, clientTarget.webServiceId, clientWebAction, iso(now), iso(expiresAt), evidenceHash);
+    return { id, sha, expiresAt: iso(expiresAt), state: "LOCAL_PREPARATION_APPROVED" as const, approvedForRelease: false as const, authorizedToDeploy: false as const };
+  }
+  /** A distinct scope key makes duplicate preparation durable; it can never name an API deployment. */
+  recordClientWebIntent(approvalId: string, sha: string, expectedEvidenceHash: string, expectedExpiry: number, now = Date.now()) {
+    if (!shaPattern.test(sha) || !/^[a-f0-9-]{36}$/.test(approvalId) || !/^[a-f0-9]{64}$/.test(expectedEvidenceHash) || !Number.isSafeInteger(expectedExpiry)) throw Error("INVALID_INTENT");
+    const id = randomUUID(), scopeKey = `client-production:${clientWebAction}:${sha}`;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const approval = this.db.prepare("SELECT * FROM approvals WHERE id = ?").get(approvalId);
+      if (!approval || approval.repository !== "BogdanCruceru/barrels-hub" || approval.sha !== sha || approval.project_id !== clientTarget.projectId || approval.environment_id !== clientTarget.environmentId || approval.api_service_id !== clientTarget.apiServiceId || approval.web_service_id !== clientTarget.webServiceId || approval.action !== clientWebAction || approval.evidence_hash !== expectedEvidenceHash || approval.expires_at !== iso(expectedExpiry) || expectedExpiry <= now) throw Error("APPROVAL_INVALID");
+      this.db.prepare("INSERT INTO attempts VALUES (?,?,?,?,?)").run(id, approvalId, scopeKey, "PREPARED_NOT_EXECUTED", iso(now));
+      this.db.exec("COMMIT");
+      return { id, state: "PREPARED_NOT_EXECUTED" as const, scope: "WEB_ONLY" as const, api: "UNCHANGED" as const, approvedForRelease: false as const, authorizedToDeploy: false as const };
+    } catch { try { this.db.exec("ROLLBACK"); } catch { /* preserve original failure */ } throw Error("INTENT_BLOCKED"); }
   }
   /** Caller must already check the active authenticated session and evidence. */
   recordIntent(approvalId: string, sha: string, expectedEvidenceHash: string, expectedExpiry: number, now = Date.now()) {
@@ -110,7 +132,9 @@ export function readDevtestPendingOperations(file: string) {
     const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
     const operations: { id: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string }[] = [];
     for (const row of rows) {
-      if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED"].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || row.project_id !== target.projectId || row.environment_id !== target.environmentId || row.api_service_id !== target.apiServiceId || row.web_service_id !== target.webServiceId || row.action !== "DEPLOY_EXACT_SHA" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
+      if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED"].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
+      if (row.action === clientWebAction && row.project_id === clientTarget.projectId && row.environment_id === clientTarget.environmentId && row.api_service_id === clientTarget.apiServiceId && row.web_service_id === clientTarget.webServiceId) continue;
+      if (row.project_id !== target.projectId || row.environment_id !== target.environmentId || row.api_service_id !== target.apiServiceId || row.web_service_id !== target.webServiceId || row.action !== "DEPLOY_EXACT_SHA") return result("UNKNOWN");
       operations.push({ id: row.id, state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at });
     }
     return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const };
