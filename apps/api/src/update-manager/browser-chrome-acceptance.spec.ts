@@ -12,7 +12,7 @@ const githubFixture = vi.hoisted(() => ({ mode: "valid", calls: 0 }));
 vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async () => {
   githubFixture.calls++; const now = Date.now(), start = githubFixture.mode === "stale" ? now - 60_000 : now;
   return { status: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "VERIFIED_SOURCE" : "UNKNOWN", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/feature/task-deadline", sha: githubFixture.mode === "valid" || githubFixture.mode === "stale" ? "a".repeat(40) : null, observedAt: new Date(start).toISOString(), expiresAt: new Date(start+30_000).toISOString(), approvedForRelease: false, authorizedToDeploy: false };
-} }));
+}, isTrustedGithubCandidate: () => false }));
 
 describe("isolated Chrome dashboard acceptance", () => {
   it("accepts one synthetic PIN and reloads using the session", async () => {
@@ -46,7 +46,7 @@ describe("isolated Chrome dashboard acceptance", () => {
     const server = createLocalStatusServer(pass, html, reader, oauth);
     const attacker = createServer((_req, res) => { res.writeHead(200, { "Content-Type": "text/html" }); res.end("<html>synthetic origin</html>"); });
     let browser: BrowserContext | undefined;
-    let stage = "SERVER_START";
+    let stage = "SERVER_START", approvalDialog = false, approvalHttp = 0, approvalUi = "UNSEEN";
     try {
       await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", () => ok()); });
       const a = server.address(); if (!a || typeof a === "string" || a.address !== "127.0.0.1") throw new Error("BIND_INVALID");
@@ -56,6 +56,7 @@ describe("isolated Chrome dashboard acceptance", () => {
       const attackerOrigin = `http://127.0.0.1:${other.port}`;
       stage = "CHROME_START";
       browser = await chromium.launchPersistentContext(profile, { executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", headless: true, chromiumSandbox: true, httpCredentials: { username: "operator", password: pass }, timeout: 15_000 });
+      browser.setDefaultTimeout(5000);
       await browser.route("**/*", async route => {
         const url = new URL(route.request().url());
         if (url.origin === "https://backboard.railway.com" && url.pathname === "/oauth/auth") {
@@ -76,8 +77,9 @@ describe("isolated Chrome dashboard acceptance", () => {
       githubFixture.mode = "valid"; githubFixture.calls = 0;
       await page.locator("#github-candidate").click(); await expect.poll(async () => await page.locator("#github-status").innerText()).toContain("VERIFIED_SOURCE"); expect(await page.locator("#candidate").inputValue()).toBe("a".repeat(40)); expect(await page.locator("#github-status").innerText()).toContain("APPROVED_FOR_RELEASE: false");
       expect(githubFixture.calls).toBe(1); await page.locator("#release-check").click(); await expect.poll(async () => await page.locator("#release-results").innerText()).toContain("Candidat MANUAL_UNAPPROVED: " + "a".repeat(40)); expect(await page.locator("#release-results").innerText()).toContain("VERDICT: BLOCKED");
-      await page.locator('#devtest-dry-run').click(); await expect.poll(async()=>await page.locator('#devtest-dry-results').innerText()).toContain('Reconciliere: SIMULATED_COMPLETE'); const workflow=await page.locator('#devtest-dry-results').innerText(); expect(workflow).toContain('1. Candidat: VERIFIED_SOURCE'); expect(workflow).toContain('2. Verificare țintă: UNKNOWN'); expect(workflow).toContain('4. Aprobare: ABSENT'); expect(workflow).toContain('NETWORK NOT SENT'); expect(workflow).toContain('authorizedToDeploy=false');
-      for (const mode of ["missing", "stale", "changed-ref"]) { githubFixture.mode = mode; const before = githubFixture.calls; const response = page.waitForResponse(r => r.url() === origin + "/github-candidate"); await page.locator("#github-candidate").click(); await response; await page.waitForLoadState("networkidle"); expect(githubFixture.calls).toBe(before + 1); expect(await page.locator("#github-status").innerText()).toContain("UNKNOWN"); }
+      stage = 'APPROVAL_CLICK'; page.once('dialog', dialog => { approvalDialog = true; void dialog.accept(); }); page.on('response', response => { if (new URL(response.url()).pathname === '/devtest-approval') approvalHttp = response.status(); }); await page.locator('#record-approval').click(); stage = 'APPROVAL_RESPONSE'; await expect.poll(async()=>{const value=await page.locator('#approval-status').innerText();approvalUi=value.includes('BLOCKED')?'BLOCKED':value.includes('Nicio aprobare')?'EMPTY':'OTHER';return approvalUi}, { timeout: 3000 }).toBe('BLOCKED');
+      stage = 'WORKFLOW_AFTER_APPROVAL'; await page.locator('#devtest-dry-run').click(); await expect.poll(async()=>await page.locator('#devtest-dry-results').innerText()).toContain('Reconciliere: SIMULATED_COMPLETE'); const workflow=await page.locator('#devtest-dry-results').innerText(); stage = 'WORKFLOW_SOURCE'; expect(workflow).toContain('1. Candidat: VERIFIED_SOURCE'); stage = 'WORKFLOW_TARGET'; expect(workflow).toContain('2. Verificare țintă: UNKNOWN'); stage = 'WORKFLOW_APPROVAL'; expect(workflow).toContain('4. Aprobare: ABSENT'); stage = 'WORKFLOW_NETWORK'; expect(workflow).toContain('NETWORK NOT SENT'); expect(workflow).toContain('authorizedToDeploy=false');
+      for (const mode of ["missing", "stale", "changed-ref"]) { stage = `GITHUB_${mode}_CLICK`; githubFixture.mode = mode; const before = githubFixture.calls; const response = page.waitForResponse(r => r.url() === origin + "/github-candidate"); await page.locator("#github-candidate").click(); stage = `GITHUB_${mode}_RESPONSE`; await response; stage = `GITHUB_${mode}_CALLS`; expect(githubFixture.calls).toBe(before + 1); stage = `GITHUB_${mode}_DISPLAY`; await expect.poll(async () => await page.locator("#github-status").innerText()).toContain("UNKNOWN"); }
       await page.locator("#candidate").fill("invalid"); expect(await page.locator("#github-status").innerText()).toContain("UNKNOWN");
       await page.locator("#candidate").fill("invalid"); await page.locator("#release-check").click(); expect(await page.locator("#release-results").innerText()).toContain("SHA candidat invalid");
       await page.locator("#candidate").fill("");
@@ -135,7 +137,7 @@ describe("isolated Chrome dashboard acceptance", () => {
       stage = "SESSION_EXPIRY"; const fresh = await browser.newPage(); expect((await fresh.goto(origin + "/"))?.status()).toBe(200);
       const realNow = Date.now(); const clock = vi.spyOn(Date, "now").mockReturnValue(realNow + 900001);
       try { expect(await fresh.evaluate(async () => (await fetch('/status/development-test')).status)).toBe(401); } finally { clock.mockRestore(); }
-    } catch { throw new Error(`CHROME_ACCEPTANCE_FAILED_${stage}`); }
+    } catch { throw new Error(`CHROME_ACCEPTANCE_FAILED_${stage}_DIALOG_${approvalDialog}_HTTP_${approvalHttp}_UI_${approvalUi}`); }
     finally {
       try { if (browser) await browser.close(); }
       finally {

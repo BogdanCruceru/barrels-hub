@@ -6,6 +6,8 @@ const paths = ["/repos/BogdanCruceru/barrels-hub", "/repos/BogdanCruceru/barrels
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const sha = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
 type Evidence = { status: "VERIFIED_SOURCE" | "UNKNOWN"; approvedForRelease: false; authorizedToDeploy: false; repository: string; ref: string; sha: string | null; observedAt: string | null; expiresAt: string | null };
+const verifiedCandidates = new WeakSet<object>();
+export const isTrustedGithubCandidate = (value: unknown) => !!value && typeof value === "object" && verifiedCandidates.has(value);
 const unknown = (): Evidence => ({ status: "UNKNOWN", approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref: REF, sha: null, observedAt: null, expiresAt: null });
 
 /** Provider-shaped JSON alone cannot create authenticated evidence. */
@@ -44,6 +46,6 @@ export async function readVerifiedGitHubCandidate(): Promise<Evidence> {
   try {
     token = await credential(); const repository = await api(paths[0], token), before = await api(paths[1], token), after = await api(paths[1], token); const commit = assessGitHubResponses(repository, before, after); const end = Date.now();
     if (!commit || end < start || end - start >= 30_000) return unknown();
-    return { status: "VERIFIED_SOURCE", approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref: REF, sha: commit, observedAt: new Date(start).toISOString(), expiresAt: new Date(start + 30_000).toISOString() };
+    const result: Evidence = { status: "VERIFIED_SOURCE", approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref: REF, sha: commit, observedAt: new Date(start).toISOString(), expiresAt: new Date(start + 30_000).toISOString() }; verifiedCandidates.add(result); return result;
   } catch { return unknown(); } finally { token = undefined; }
 }

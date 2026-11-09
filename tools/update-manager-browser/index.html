@@ -5,23 +5,25 @@
 <section><h2>Observații Railway autentificate</h2><button id="live-refresh" type="button">Citește status Railway</button><div id="live-results" aria-live="polite">UNKNOWN — nu există observații verificate.</div></section>
 <section><h2>Plan de release și verificări de siguranță</h2><p>Development/Test → Client Production. Niciun candidat nu este aprobat automat.</p><button id="github-candidate" type="button">Verifică sursa GitHub Development/Test</button><p id="github-status">GitHub: UNKNOWN; APPROVED_FOR_RELEASE: false.</p><label for="candidate">SHA candidat (40 caractere, opțional)</label> <input id="candidate" maxlength="40" pattern="[a-f0-9]{40}" autocomplete="off"> <button id="release-check" type="button">Analizează read-only</button><div id="release-results" aria-live="polite">BLOCKED — lipsește analiza și aprobarea.</div></section>
 <section><h2>Development/Test — dry run deployment</h2><p class="warning">SIMULARE LOCALĂ — NU EXECUTĂ DEPLOYMENT. authorizedToDeploy=false.</p><label for="devtest-scenario">Scenariu fictiv:</label> <select id="devtest-scenario"><option value="success">Ambele reușesc simulat</option><option value="web-fails">API reușește, Web eșuează</option><option value="api-fails">API eșuează</option><option value="timeout">Timeout: rezultat necunoscut</option><option value="contradictory">Rezultat contradictoriu</option></select> <label><input id="devtest-intent" type="checkbox"> Intenție simulată, nu aprobare</label> <button id="devtest-dry-run" type="button">Simulează planul DevTest</button><div id="devtest-dry-results" aria-live="polite">BLOCKED — simularea nu a fost rulată.</div></section>
+<section><h2>Înregistrare locală DevTest</h2><p>Aprobarea operatorului este legată de sesiunea curentă și expiră odată cu dovezile. NU autorizează deployment; verificările de release rămân BLOCKED.</p><button id="record-approval" type="button">Înregistrează aprobarea locală</button> <button id="record-intent" type="button">Înregistrează intenția fără execuție</button><p id="approval-status" aria-live="polite">Nicio aprobare activă. authorizedToDeploy=false.</p></section>
 <main><section><h2>Instanțe și servicii</h2><div id="instances" class="grid" aria-live="polite"></div></section><section><h2>Comparație Development/Test → Client Production</h2><p id="comparison">API: UNKNOWN; Web: UNKNOWN — lipsesc observații autentificate.</p><p>SHA-urile diferite nu stabilesc ordinea sau compatibilitatea.</p></section></main>
 <script>
 (() => {
   const targets = [['development-test','Development/Test'],['client-production','Client Production'],['commercial','Commercial']];
   const area = document.getElementById('instances');
   const text = (parent, tag, value) => { const e=document.createElement(tag); e.textContent=value; parent.appendChild(e); return e; };
-  let generation=0, timer;
+  let generation=0, timer, approvalId=null, approvalTimer;
   let liveGeneration=0, liveTimer, currentDev=null; const liveArea=document.getElementById('live-results');
   let releaseGeneration=0, releaseTimer; const releaseArea=document.getElementById('release-results');
   let githubGeneration=0, githubTimer, githubEvidence=null; const githubStatus=document.getElementById('github-status');
-  const clearGithub=()=>{githubGeneration++;githubEvidence=null;clearTimeout(githubTimer);githubStatus.textContent='GitHub: UNKNOWN; APPROVED_FOR_RELEASE: false.'};
+  const clearApproval=()=>{approvalId=null;clearTimeout(approvalTimer);document.getElementById('approval-status').textContent='Nicio aprobare activă. authorizedToDeploy=false.'};
+  const clearGithub=()=>{clearApproval();githubGeneration++;githubEvidence=null;clearTimeout(githubTimer);githubStatus.textContent='GitHub: UNKNOWN; APPROVED_FOR_RELEASE: false.'};
   const clearRelease=()=>{releaseGeneration++;clearTimeout(releaseTimer);releaseArea.textContent='BLOCKED — analiza lipsește sau a expirat.'};
   let dryGeneration=0, dryTimer; const clearDry=()=>{dryGeneration++;clearTimeout(dryTimer);document.getElementById('devtest-dry-results').textContent='BLOCKED — simularea lipsește sau dovezile au expirat.'};
-  const clearLive=()=>{liveGeneration++; currentDev=null; clearTimeout(liveTimer); liveArea.textContent='UNKNOWN — nu există observații verificate.';clearDry()};
+  const clearLive=()=>{clearApproval();liveGeneration++; currentDev=null; clearTimeout(liveTimer); liveArea.textContent='UNKNOWN — nu există observații verificate.';clearDry()};
   const channel=typeof BroadcastChannel==='function' ? new BroadcastChannel('update-manager-local-logout') : null;
   if(channel) channel.onmessage=()=>{clearLive();clearRelease();clearGithub()};
-  document.getElementById('candidate').addEventListener('input',()=>{clearGithub();clearDry()});
+  document.getElementById('candidate').addEventListener('input',()=>{if(approvalId)void fetch('/devtest-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}).catch(()=>{});clearGithub();clearDry()});
   document.getElementById('devtest-scenario').addEventListener('change',clearDry);
   document.getElementById('devtest-intent').addEventListener('change',clearDry);
   document.getElementById('github-candidate').addEventListener('click',async()=>{
@@ -115,6 +117,15 @@
   });
   document.getElementById('check-oauth').addEventListener('click',async()=>{try{const r=await fetch('/oauth/status',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error();const data=await r.json();if(data.authorizedToDeploy!==false || !['DISCONNECTED','PENDING','CONNECTED','FAILED'].includes(data.state))throw new Error();document.getElementById('oauth-status').textContent='Sesiune OAuth: '+data.state;if(data.state!=='CONNECTED')clearLive();}catch{clearLive();document.getElementById('oauth-status').textContent='Sesiune OAuth: UNKNOWN';}});
   const post=path=>fetch(path,{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'});
+  document.getElementById('record-approval').addEventListener('click',async()=>{
+    const sha=document.getElementById('candidate').value.trim(); clearApproval();
+    if(!/^[a-f0-9]{40}$/.test(sha)||!window.confirm('Înregistrezi aprobarea locală pentru acest SHA DevTest? Nu autorizează sau execută deployment.'))return;
+    try{const r=await post('/devtest-approval?candidate='+sha);if(!r.ok)throw Error();const d=await r.json();if(d.state!=='OPERATOR_APPROVAL_RECORDED'||d.authorizedToDeploy!==false||d.releaseVerdict!=='BLOCKED'||d.sha!==sha||!/^[a-f0-9-]{36}$/.test(d.id)||Date.parse(d.expiresAt)<=Date.now())throw Error();approvalId=d.id;approvalTimer=setTimeout(clearApproval,Math.max(0,Date.parse(d.expiresAt)-Date.now())+1);document.getElementById('approval-status').textContent='Aprobare locală înregistrată până la '+d.expiresAt+'; release BLOCKED; authorizedToDeploy=false.';}catch{clearApproval();document.getElementById('approval-status').textContent='BLOCKED — aprobarea nu a putut fi înregistrată; verifică dovezile proaspete.';}
+  });
+  document.getElementById('record-intent').addEventListener('click',async()=>{
+    const sha=document.getElementById('candidate').value.trim(), id=approvalId;if(!id||!/^[a-f0-9]{40}$/.test(sha)){clearApproval();return;}
+    try{const r=await post('/devtest-intent?candidate='+sha+'&approval='+id);if(!r.ok)throw Error();const d=await r.json();if(d.state!=='PREPARED_NOT_EXECUTED'||d.authorizedToDeploy!==false)throw Error();document.getElementById('approval-status').textContent='PREPARED_NOT_EXECUTED — nicio execuție; authorizedToDeploy=false.';}catch{document.getElementById('approval-status').textContent='BLOCKED — intenția există, aprobarea a expirat sau este necesară reconcilierea.';}
+  });
   document.getElementById('connect').addEventListener('click',async()=>{
     const popup=window.open('about:blank','_blank'); if(!popup) { document.getElementById('oauth-status').textContent='UNKNOWN — browserul a blocat fereastra OAuth.'; return; } popup.opener=null;
     try { const response=await post('/oauth/start'); if(!response.ok) throw new Error(); const data=await response.json(); const url=new URL(data.authorizationUrl); if(data.authorizedToDeploy!==false || url.origin!=='https://backboard.railway.com' || url.pathname!=='/oauth/auth') throw new Error(); if(popup) popup.location.replace(url.href); else throw new Error(); document.getElementById('oauth-status').textContent='Finalizează autentificarea în browser, apoi solicită statusul Railway.'; }

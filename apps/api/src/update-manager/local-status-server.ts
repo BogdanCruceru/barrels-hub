@@ -1,26 +1,29 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
-import { readVerifiedGitHubCandidate } from "./github-candidate";
+import { readVerifiedGitHubCandidate, isTrustedGithubCandidate } from "./github-candidate";
+import { isTrustedBrowserObservation } from "./browser-oauth";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
 import { createDevtestWorkflow } from "./devtest-workflow";
+import { DevtestApprovalStore, openDefaultDevtestApprovalStore } from "./devtest-approval-store";
 
 const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
-type Session = { token: string; expires: number };
+type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string } };
 export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore) {
   if (pin ? (!/^\d{4}$/.test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
   let session: Session | null = null, failures = 0, pinConsumed = false, lockedUntil = 0;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let store: DevtestApprovalStore | undefined;
   const invalidate = () => { session = null; if (expiryTimer) clearTimeout(expiryTimer); expiryTimer = undefined; oauth?.close(); };
   const send = (res: ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8") => {
     res.writeHead(status, { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "X-Frame-Options": "DENY" }); res.end(body);
@@ -29,7 +32,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const address = server.address();
     const host = address && typeof address !== "string" ? `127.0.0.1:${address.port}` : "";
     if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== host || req.rawHeaders.filter((v, i) => i % 2 === 0 && v.toLowerCase() === "host").length !== 1) return send(res, 403, "HOST_OR_PEER_INVALID");
-    if (req.method !== "GET" && !(oauth && req.method === "POST" && (req.url === "/oauth/start" || req.url === "/logout"))) return send(res, 405, "METHOD NOT ALLOWED");
+    const approvalAction = /^\/devtest-approval\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
+    const intentAction = /^\/devtest-intent\?candidate=([a-f0-9]{40})&approval=([a-f0-9-]{36})$/.exec(req.url ?? "");
+    if (req.method !== "GET" && !(req.method === "POST" && ((oauth && (req.url === "/oauth/start" || req.url === "/logout")) || approvalAction || intentAction || req.url === "/devtest-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
@@ -50,7 +55,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (user !== "operator" || !equal(digest, expected)) {
         failures++; if (pin && failures >= 5) lockedUntil = Date.now() + 60_000; res.setHeader("WWW-Authenticate", 'Basic realm="Update Manager local", charset="UTF-8"'); return send(res, 401, "LOGIN_REQUIRED_OR_INVALID");
       }
-      invalidate(); failures = 0; pinConsumed = !!pin; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime };
+      invalidate(); failures = 0; pinConsumed = !!pin; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime, githubGeneration: 0, railwayGeneration: 0 };
       expiryTimer = setTimeout(invalidate, lifetime); expiryTimer.unref();
       res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=900`);
       return send(res, 200, html, "text/html; charset=utf-8");
@@ -60,10 +65,13 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
     const workflow = /^\/devtest-workflow\?candidate=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)&intent=([01])$/.exec(req.url ?? "");
+    if (workflow && session.approval && session.approval.sha !== workflow[1]) session.approval = undefined;
     if (workflow && req.method === "GET") return send(res, 200, JSON.stringify(createDevtestWorkflow(workflow[1]!, workflow[2]!, workflow[3] === "1")), "application/json; charset=utf-8");
     const recovery = /^\/devtest-recovery\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
+    if (recovery && session.approval && session.approval.sha !== recovery[1]) session.approval = undefined;
     if (recovery && req.method === "GET") return send(res, 200, JSON.stringify(createDevtestRecoveryPlan(recovery[1])), "application/json; charset=utf-8");
     const simulation = /^\/devtest-simulation\?sha=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)$/.exec(req.url ?? "");
+    if (simulation && session.approval && session.approval.sha !== simulation[1]) session.approval = undefined;
     if (simulation && req.method === "GET") {
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
       const result = simulateDevtestDeployment({ sha: simulation[1], scenario: simulation[2], apiServiceId: target.apiServiceId, webServiceId: target.webServiceId });
@@ -72,12 +80,25 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (req.method === "POST") {
       if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
       if (req.url === "/logout") { invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
+      if (req.url === "/devtest-approval/invalidate") { session.approval = undefined; return send(res, 200, JSON.stringify({ state: "INVALIDATED", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
+      if (approvalAction) {
+        const gh = session.github, railway = session.railway, now = Date.now();
+        if (!gh || gh.sha !== approvalAction[1] || !railway || Date.parse(gh.expiresAt) <= now || Date.parse(railway.expiresAt) <= now || oauth?.state() !== "CONNECTED") { session.approval = undefined; return send(res, 403, "FRESH_EVIDENCE_REQUIRED"); }
+        try { store ??= storeFactory(); const expires = Math.min(session.expires, Date.parse(gh.expiresAt), Date.parse(railway.expiresAt)); const hash = createHash("sha256").update(JSON.stringify({ github: gh, railway })).digest("hex"); const result = store.recordApproval(approvalAction[1]!, expires, hash, now); session.approval = { id: result.id, sha: result.sha, expiresAt: expires, evidenceHash: hash }; return send(res, 200, JSON.stringify({ ...result, releaseVerdict: "BLOCKED" }), "application/json; charset=utf-8"); }
+        catch { session.approval = undefined; return send(res, 503, "APPROVAL_STORE_UNAVAILABLE"); }
+      }
+      if (intentAction) {
+        const approval = session.approval;
+        if (!approval || approval.id !== intentAction[2] || approval.sha !== intentAction[1] || approval.expiresAt <= Date.now() || oauth?.state() !== "CONNECTED" || !session.github || !session.railway || createHash("sha256").update(JSON.stringify({ github: session.github, railway: session.railway })).digest("hex") !== approval.evidenceHash) { session.approval = undefined; return send(res, 403, "APPROVAL_INACTIVE"); }
+        try { store ??= storeFactory(); return send(res, 200, JSON.stringify(store.recordIntent(approval.id, approval.sha, approval.evidenceHash, approval.expiresAt)), "application/json; charset=utf-8"); }
+        catch { return send(res, 409, "INTENT_BLOCKED_RECONCILIATION_REQUIRED"); }
+      }
       const owner = session;
       try { const url = await oauth!.begin(() => session === owner && Date.now() < owner.expires); if (session !== owner || Date.now() >= owner.expires) { oauth!.close(); return send(res, 401, "UNAUTHORIZED"); } return send(res, 200, JSON.stringify({ authorizationUrl: url, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
       catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
     }
     if (req.url === "/oauth/status" && oauth) return send(res, 200, JSON.stringify({ state: oauth.state(), authorizedToDeploy: false }), "application/json; charset=utf-8");
-    if (req.url === "/github-candidate" && oauth) { const owner = session; try { const report = await readVerifiedGitHubCandidate(); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID"); if (report.status === "VERIFIED_SOURCE" && report.expiresAt) report.expiresAt = new Date(Math.min(Date.parse(report.expiresAt), owner.expires)).toISOString(); return send(res, 200, JSON.stringify(report), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", approvedForRelease: false, authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
+    if (req.url === "/github-candidate" && oauth) { const owner = session, generation = ++owner.githubGeneration; owner.approval = undefined; owner.github = undefined; try { const report = await readVerifiedGitHubCandidate(); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID"); if (generation !== owner.githubGeneration) return send(res, 409, "EVIDENCE_SUPERSEDED"); if (isTrustedGithubCandidate(report) && report.status === "VERIFIED_SOURCE" && report.sha && report.observedAt && report.expiresAt) { report.expiresAt = new Date(Math.min(Date.parse(report.expiresAt), owner.expires)).toISOString(); if (Date.parse(report.expiresAt) > Date.now()) owner.github = { sha: report.sha, observedAt: report.observedAt, expiresAt: report.expiresAt }; } return send(res, 200, JSON.stringify(report), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", approvedForRelease: false, authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const release = /^\/release-safety(?:\?candidate=([a-f0-9]{40}))?$/.exec(req.url ?? "");
     if (release && oauth) {
       const owner = session, valid = () => session === owner && Date.now() < owner.expires;
@@ -85,7 +106,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       catch { return send(res, 503, JSON.stringify({ verdict: "BLOCKED", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
     }
     const live = /^\/live-status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
-    if (live && oauth) { const owner = session; try { const report = await oauth.read(live[1]!, () => session === owner && Date.now() < owner.expires, owner.expires); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "UNAUTHORIZED"); return send(res, 200, JSON.stringify(report), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
+    if (live && oauth) { const owner = session, generation = live[1] === "development-test" ? ++owner.railwayGeneration : null; owner.approval = undefined; if (generation !== null) owner.railway = undefined; try { const report = await oauth.read(live[1]!, () => session === owner && Date.now() < owner.expires, owner.expires); if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "UNAUTHORIZED"); if (generation !== null && generation !== owner.railwayGeneration) return send(res, 409, "EVIDENCE_SUPERSEDED");
+      if (live[1] === "development-test" && report && typeof report === "object") { const r = report as Record<string, any>, target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, api = r.services?.api, web = r.services?.web, timestamp = Date.parse(r.observedAt), expiry = Date.parse(r.expiresAt); const id = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/, sha = /^[a-f0-9]{40}$/;
+        if (isTrustedBrowserObservation(report, target.id) && r.provenance === "VERIFIED" && r.source === "RAILWAY_OAUTH" && r.authorizedToDeploy === false && r.instanceId === target.id && r.projectId === target.projectId && r.environmentId === target.environmentId && Number.isFinite(timestamp) && timestamp <= Date.now() && Number.isFinite(expiry) && expiry > Date.now() && expiry - timestamp <= 30000 && api?.serviceId === target.apiServiceId && web?.serviceId === target.webServiceId && id.test(api?.id ?? "") && id.test(web?.id ?? "") && api.id !== web.id && sha.test(api?.sha ?? "") && sha.test(web?.sha ?? "") && api.state === "SUCCESS" && web.state === "SUCCESS") owner.railway = { apiId: api.id, apiSha: api.sha, webId: web.id, webSha: web.sha, observedAt: r.observedAt, expiresAt: r.expiresAt };
+      } return send(res, 200, JSON.stringify(report), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); } }
     const path = /^\/status\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
     if (!path) return send(res, 404, "NOT FOUND");
     try {
@@ -95,7 +119,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       return send(res, 200, JSON.stringify({ diagnostics, instanceId: report.instanceId, status: report.status, source: report.source, observedAt: report.observedAt, authorizedToDeploy: false, services: { api: project("api"), web: project("web") } }), "application/json; charset=utf-8");
     } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
   });
-  server.on("close", invalidate);
+  server.on("close", () => { invalidate(); store?.close(); store = undefined; });
   return server;
 }
 

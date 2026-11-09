@@ -5,6 +5,9 @@ import type { BrowserOAuthHooks } from "./local-status-server";
 
 const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
 type Session = ReturnType<typeof createLocalOAuthSession>;
+// Only this projection of an authenticated provider report may be used as evidence.
+const verifiedProjections = new WeakMap<object, string>();
+export const isTrustedBrowserObservation = (value: unknown, instanceId: string) => !!value && typeof value === "object" && verifiedProjections.get(value) === instanceId;
 
 export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid)): BrowserOAuthHooks {
   let current: Session | undefined;
@@ -26,7 +29,8 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
         if (candidate !== current || seq !== generation || !valid() || !candidate.isAuthenticated() || tokenExpiry === null || !("provenance" in report) || !isTrustedRailwayReport(report, instanceId) || !report.observedAt || !report.services.api || !report.services.web) return unknown;
         const observed = Date.parse(report.observedAt), expires = Math.min(observed + 30_000, tokenExpiry, operatorExpiresAt);
         if (!Number.isFinite(observed) || observed > now || expires <= now) return unknown;
-        return { instanceId, status: "UNKNOWN", provenance: "VERIFIED", source: "RAILWAY_OAUTH", authorizedToDeploy: false, observedAt: report.observedAt, expiresAt: new Date(expires).toISOString(), projectId: target.projectId, environmentId: target.environmentId, services: { api: { serviceId: target.apiServiceId, ...report.services.api }, web: { serviceId: target.webServiceId, ...report.services.web } } };
+        const projection = { instanceId, status: "UNKNOWN", provenance: "VERIFIED", source: "RAILWAY_OAUTH", authorizedToDeploy: false, observedAt: report.observedAt, expiresAt: new Date(expires).toISOString(), projectId: target.projectId, environmentId: target.environmentId, services: { api: { serviceId: target.apiServiceId, ...report.services.api }, web: { serviceId: target.webServiceId, ...report.services.web } } };
+        verifiedProjections.set(projection, instanceId); return projection;
       } catch { return unknown; }
     },
     async begin(valid) {

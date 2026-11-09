@@ -1,0 +1,55 @@
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { request } from "node:http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DevtestApprovalStore } from "./devtest-approval-store";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { createLocalStatusServer } from "./local-status-server";
+const fixture = vi.hoisted(() => ({ github: null as unknown, railway: null as unknown }));
+vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async () => fixture.github, isTrustedGithubCandidate: (value: unknown) => value === fixture.github }));
+vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway }));
+const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!, sha = "a".repeat(40), pass = "synthetic-operator-password-12345";
+const servers: ReturnType<typeof createLocalStatusServer>[] = [];
+afterEach(async () => { await Promise.all(servers.splice(0).map(s => new Promise<void>(resolve => s.close(() => resolve())))); });
+async function setup(file: string) {
+  const now = Date.now(), observedAt = new Date(now).toISOString(), expiresAt = new Date(now + 25000).toISOString();
+  fixture.github = { status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/feature/task-deadline", sha, observedAt, expiresAt, approvedForRelease: false, authorizedToDeploy: false };
+  fixture.railway = { instanceId: t.id, projectId: t.projectId, environmentId: t.environmentId, provenance: "VERIFIED", source: "RAILWAY_OAUTH", authorizedToDeploy: false, observedAt, expiresAt, services: { api: { serviceId: t.apiServiceId, id: "11111111-1111-1111-1111-111111111111", sha, state: "SUCCESS" }, web: { serviceId: t.webServiceId, id: "22222222-2222-2222-2222-222222222222", sha, state: "SUCCESS" } } };
+  let connected = true;
+  const oauth = { begin: async () => "", close: () => { connected = false; }, state: () => connected ? "CONNECTED" as const : "DISCONNECTED" as const, read: async () => fixture.railway };
+  const server = createLocalStatusServer(pass, "synthetic", undefined, oauth, undefined, () => new DevtestApprovalStore(file)); servers.push(server);
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve)); const a = server.address(); if (!a || typeof a === "string") throw Error(); const host = `127.0.0.1:${a.port}`;
+  const send = (url: string, method: string, headers: Record<string,string> = {}) => new Promise<{ status: number; body: string; cookie: string }>((resolve, reject) => { const req = request({ hostname: "127.0.0.1", port: a.port, path: url, method, headers: { host, ...headers } }, res => { let body = ""; res.on("data", c => body += c); res.on("end", () => resolve({ status: res.statusCode!, body, cookie: res.headers["set-cookie"]?.[0]?.split(";")[0] ?? "" })); }); req.on("error", reject); req.end(); });
+  const nav = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document", authorization: "Basic " + Buffer.from("operator:" + pass).toString("base64") };
+  const cookie = (await send("/", "GET", nav)).cookie;
+  // Local login invalidates any previous OAuth session; establish a new simulated one.
+  connected = true;
+  const get = (url: string) => send(url, "GET", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie });
+  const post = (url: string) => send(url, "POST", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie, origin: `http://${host}`, "x-update-manager-request": "1", "content-length": "0" });
+  return { get, post, send, host, cookie, disconnect: () => { connected = false; } };
+}
+describe("session-bound local approval", () => {
+  it("requires fresh evidence and prevents concurrent or restarted replay", async () => {
+    const file = join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"), s = await setup(file);
+    expect((await s.post('/devtest-approval?candidate='+sha)).body).toBe('FRESH_EVIDENCE_REQUIRED');
+    await s.get('/github-candidate'); await s.get('/live-status/development-test');
+    const approval = await s.post('/devtest-approval?candidate='+sha); expect(approval.status).toBe(200); const data = JSON.parse(approval.body);
+    expect(data).toMatchObject({ state:'OPERATOR_APPROVAL_RECORDED', authorizedToDeploy:false, releaseVerdict:'BLOCKED' });
+    const url = '/devtest-intent?candidate='+sha+'&approval='+data.id;
+    const results = await Promise.all([s.post(url), s.post(url)]); expect(results.map(x=>x.status).sort()).toEqual([200,409]);
+    const again = await setup(file); expect((await again.post(url)).body).toBe('APPROVAL_INACTIVE');
+  });
+  it("rejects cross-origin and invalidates on evidence refresh", async () => {
+    const s = await setup(join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"));
+    expect((await s.send('/devtest-approval?candidate='+sha,'POST',{ "sec-fetch-site":"same-origin", "sec-fetch-mode":"cors", "sec-fetch-dest":"empty", cookie:s.cookie, origin:'https://evil.test', "x-update-manager-request":"1", "content-length":"0" })).status).toBe(403);
+    await s.get('/github-candidate'); await s.get('/live-status/development-test'); const approval = JSON.parse((await s.post('/devtest-approval?candidate='+sha)).body);
+    await s.get('/github-candidate'); expect((await s.post('/devtest-intent?candidate='+sha+'&approval='+approval.id)).body).toBe('APPROVAL_INACTIVE');
+  });
+  it("invalidates approval when the Railway session is lost", async () => {
+    const s = await setup(join(mkdtempSync(join(process.cwd(), ".approval-session-test-")), "journal.sqlite"));
+    await s.get('/github-candidate'); await s.get('/live-status/development-test');
+    const approval = JSON.parse((await s.post('/devtest-approval?candidate='+sha)).body);
+    s.disconnect();
+    expect((await s.post('/devtest-intent?candidate='+sha+'&approval='+approval.id)).body).toBe('APPROVAL_INACTIVE');
+  });
+});
