@@ -36,6 +36,7 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
     { id: "schema_compatibility", status: gate(assessSchemaCompatibilityDeclaration(data?.schemaCompatible) === "BLOCKED"), detail: "Schema compatibility with this candidate is not independently verified." },
     { id: "web_configuration", status: gate(false), detail: "Effective Web deployment snapshot and candidate build/start configuration are not authenticated by the local collector." },
     { id: "recovery_and_rollback", status: gate(blocked(backup.checks.filter(c => c.id === "recovery-plan" || c.id === "rollback-compatibility"))), detail: "Recovery and rollback compatibility remain unverified; code rollback is not data recovery." },
+    { id: "health_verification", status: gate(false), detail: "An authenticated post-deployment Web health verification mechanism is not established." },
   ];
   const evidenceObservedAt = !invalid && typeof data?.observedAt === "string" ? data.observedAt : null;
   const evidenceFreshness = evidenceObservedAt === null ? "UNKNOWN" : now.getTime() - Date.parse(evidenceObservedAt) > 60000 ? "STALE" : "WITHIN_WINDOW_UNVERIFIED";

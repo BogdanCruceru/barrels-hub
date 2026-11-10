@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createDevtestExecutionBoundary } from "./devtest-execution-boundary";
 import { createDevtestRecoveryPlan, isTrustedDevtestRecovery } from "./devtest-recovery-plan";
 import { inspectDisabledRailwayTransport } from "./railway-exact-sha-disabled";
-import { dispatchDevtestWebExactSha, exerciseExactShaHttp, isExactShaHttpTestDouble, isRealRailwayWebDispatchEnabled } from "./railway-exact-sha-http";
+import { dispatchDevtestWebExactSha, exerciseExactShaHttp, isExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { assessHealthObservation } from "./health-observation";
 import { isTrustedGithubCandidate } from "./github-candidate";
 import { isTrustedBrowserObservation } from "./browser-oauth";
@@ -67,7 +67,7 @@ const requiredRecovery = [
   ["backup_coverage", "BACKUP_UNVERIFIED"], ["backup_integrity", "BACKUP_UNVERIFIED"],
   ["object_storage", "BACKUP_UNVERIFIED"], ["restore_test", "RESTORE_UNVERIFIED"],
   ["schema_compatibility", "SCHEMA_UNVERIFIED"], ["web_configuration", "WEB_CONFIGURATION_UNVERIFIED"],
-  ["recovery_and_rollback", "RECOVERY_UNVERIFIED"],
+  ["recovery_and_rollback", "RECOVERY_UNVERIFIED"], ["health_verification", "AUTHENTICATED_HEALTH_VERIFICATION_UNAVAILABLE"],
 ] as const;
 // This product-owner exception is limited to the identified DevTest checkpoint.
 // It never establishes that the database backup, restore or recovery is valid.
@@ -126,28 +126,57 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
 
 type WebRefresh = () => Promise<{ githubProof: unknown; railwayProof: unknown }>;
 type WebSend = (request: { projectId: string; environmentId: string; serviceId: string; sha: string }, revalidate: () => Promise<boolean>) => ReturnType<typeof dispatchDevtestWebExactSha>;
-// Preparation consent explicitly says no deployment. It cannot stand in for a
-// separately reviewed, one-shot live installation authorization.
-const LIVE_INSTALL_AUTHORIZATION_AVAILABLE: boolean = false;
+type LiveConfirmation = { intentId: string; approvalId: string; sha: string; evidenceHash: string; apiSha: string; webSha: string; expiresAt: number; isCurrent: () => boolean; consumed: boolean };
+const liveConfirmations = new WeakMap<object, LiveConfirmation>();
+const confirmedIntents = new Map<string, LiveConfirmation>();
 const blockedWeb = (reason: string, stops: string[] = []) => ({ scope: "WEB_ONLY" as const, outcome: "BLOCKED" as const, reason, stops, api: "UNCHANGED" as const, authorizedToDeploy: false as const, networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const });
 
+/** Separate explicit installation confirmation; never created from a journal or JSON alone. */
+export async function confirmDevtestWebInstall(input: WebOnlyInput, journal: DevtestApprovalStore | null, refresh: WebRefresh) {
+  if (!journal || typeof input.intentId !== "string") return null;
+  try {
+    const latest = await refresh();
+    const check = await inspectDevtestWebOnly({ ...input, githubProof: latest.githubProof, railwayProof: latest.railwayProof }, journal);
+    const proof = input.operatorProof && typeof input.operatorProof === "object" ? operatorProofs.get(input.operatorProof) : undefined;
+    const now = Date.now(), expiresAt = Math.min(now + 30_000, proof?.approval.expiresAt ?? 0, input.sessionExpiresAt ?? 0, check.approvalDeadline ?? 0);
+    const previous = confirmedIntents.get(input.intentId);
+    if (previous && previous.expiresAt > now) return null;
+    if (!proof || !proof.isCurrent() || !fullSha(input.candidateSha) || !fullSha(input.expectedApiSha) || !fullSha(input.expectedWebSha) || !check.evidenceHash || check.evidenceHash !== proof.approval.evidenceHash || expiresAt <= now || check.stops.some(stop => stop !== "REAL_EXECUTOR_DISABLED")) return null;
+    const confirmation: LiveConfirmation = { intentId: input.intentId, approvalId: proof.approval.id, sha: input.candidateSha, evidenceHash: check.evidenceHash, apiSha: input.expectedApiSha, webSha: input.expectedWebSha, expiresAt, isCurrent: proof.isCurrent, consumed: false };
+    const capability = Object.freeze({}); liveConfirmations.set(capability, confirmation); confirmedIntents.set(input.intentId, confirmation);
+    const intentId = input.intentId;
+    const timer = setTimeout(() => { if (confirmedIntents.get(intentId) === confirmation) confirmedIntents.delete(intentId); }, expiresAt - now); timer.unref();
+    return { capability, expiresAt };
+  } catch { return null; }
+}
+
 /** Shared boundary: the durable fence is committed before either transport is called. */
-async function runDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore, refresh: WebRefresh, send: WebSend, simulated: boolean) {
+async function runDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore, refresh: WebRefresh, send: WebSend, simulated: boolean, live?: LiveConfirmation) {
   const blocked = blockedWeb;
   let latest: { githubProof: unknown; railwayProof: unknown };
   try { latest = await refresh(); } catch { return blocked("REFRESH_FAILED"); }
   if (!latest || typeof latest !== "object") return blocked("REFRESH_FAILED");
   const current = { ...input, githubProof: latest.githubProof, railwayProof: latest.railwayProof };
-  const check = await inspectDevtestWebOnly(current, journal);
+  let check: Awaited<ReturnType<typeof inspectDevtestWebOnly>>;
+  try { check = await inspectDevtestWebOnly(current, journal); } catch { return blocked("PREFLIGHT_UNAVAILABLE"); }
   if (check.stops.some(stop => stop !== "REAL_EXECUTOR_DISABLED") || !check.evidenceHash || typeof input.intentId !== "string") return blocked("PREFLIGHT_BLOCKED", check.stops);
   const proof = input.operatorProof && typeof input.operatorProof === "object" ? operatorProofs.get(input.operatorProof) : undefined;
   if (!proof || !fullSha(input.candidateSha)) return blocked("APPROVAL_REQUIRED");
+  if (live) {
+    try {
+      const baseline = journal.inspectWebBaseline(input.intentId);
+      const railway = current.railwayProof as Record<string, any> | undefined;
+      if (!baseline || baseline.apiSha !== input.expectedApiSha || baseline.webSha !== input.expectedWebSha || baseline.apiDeploymentId !== railway?.services?.api?.id || baseline.webDeploymentId !== railway?.services?.web?.id) return blocked("JOURNAL_BASELINE_REQUIRED");
+    } catch { return blocked("JOURNAL_UNAVAILABLE"); }
+  }
   try { journal.claimDevtestWebIntent(input.intentId, proof.approval.id, input.candidateSha, check.evidenceHash, proof.approval.expiresAt); }
   catch { return blocked("INTENT_BLOCKED_RECONCILIATION_REQUIRED"); }
   // The claim is durable before transport; expiry or interruption leaves reconciliation required.
   const revalidate = async () => {
-    const again = await inspectDevtestWebOnly(current, null);
-    return again.evidenceHash === check.evidenceHash && again.operatorApproval === "SESSION_CONFIRMED" && again.stops.every(stop => stop === "REAL_EXECUTOR_DISABLED" || stop === "LOCAL_INTENT_MISSING");
+    // Recollect authenticated evidence, including immediately before the HTTP mutation.
+    const fresh = await refresh();
+    const again = await inspectDevtestWebOnly({ ...input, githubProof: fresh.githubProof, railwayProof: fresh.railwayProof }, null);
+    return (!live || Date.now() < live.expiresAt && live.isCurrent()) && again.evidenceHash === check.evidenceHash && again.operatorApproval === "SESSION_CONFIRMED" && again.stops.every(stop => stop === "REAL_EXECUTOR_DISABLED" || stop === "LOCAL_INTENT_MISSING");
   };
   try {
     if (!(await revalidate())) return { ...blocked("EVIDENCE_CHANGED_RECONCILIATION_REQUIRED"), state: "RECONCILIATION_REQUIRED" as const };
@@ -172,12 +201,19 @@ export async function exerciseDevtestWebOnly(input: WebOnlyInput, journal: Devte
   return runDevtestWebOnly(input, journal, refresh, request => exerciseExactShaHttp(request, async () => "synthetic-test-only", fake), true);
 }
 
-/** The live path is hard-disabled; no credential provider or refresh runs while disabled. */
-export async function executeDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore | null, refresh: WebRefresh, credentials: () => Promise<string>) {
-  if (!isRealRailwayWebDispatchEnabled()) return blockedWeb("REAL_EXECUTOR_DISABLED");
-  if (!LIVE_INSTALL_AUTHORIZATION_AVAILABLE) return blockedWeb("LIVE_INSTALL_AUTHORIZATION_REQUIRED");
+/** Disabled by default; a separate, session-bound capability is consumed exactly once. */
+export async function executeDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore | null, refresh: WebRefresh, credentials: () => Promise<string>, confirmation?: unknown, options?: { enabled: boolean; fake?: unknown }) {
+  if (!options?.enabled) return blockedWeb("REAL_EXECUTOR_DISABLED");
+  if (options.fake !== undefined && !isExactShaHttpTestDouble(options.fake)) return blockedWeb("TRANSPORT_DISABLED");
+  const live = confirmation && typeof confirmation === "object" ? liveConfirmations.get(confirmation) : undefined;
+  const proof = input.operatorProof && typeof input.operatorProof === "object" ? operatorProofs.get(input.operatorProof) : undefined;
+  let valid = false;
+  try { valid = !!(live && !live.consumed && proof && live.isCurrent() && proof.isCurrent() && Date.now() < live.expiresAt && live.intentId === input.intentId && live.approvalId === proof.approval.id && live.evidenceHash === proof.approval.evidenceHash && live.sha === input.candidateSha && live.apiSha === input.expectedApiSha && live.webSha === input.expectedWebSha); } catch { valid = false; }
+  if (!valid || !live) return blockedWeb("LIVE_INSTALL_AUTHORIZATION_REQUIRED");
+  live.consumed = true;
   if (!journal) return blockedWeb("JOURNAL_UNAVAILABLE");
-  return runDevtestWebOnly(input, journal, refresh, (request, revalidate) => dispatchDevtestWebExactSha(request, credentials, revalidate), false);
+  const fake = options.fake;
+  return runDevtestWebOnly(input, journal, refresh, (request, revalidate) => dispatchDevtestWebExactSha(request, credentials, revalidate, fake as Parameters<typeof dispatchDevtestWebExactSha>[3]), !!fake, live);
 }
 
 /** Reconciliation reports observations only; it never clears an intent or retries. */

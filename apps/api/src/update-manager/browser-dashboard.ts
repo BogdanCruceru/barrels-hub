@@ -15,9 +15,28 @@ const fixtureReader: typeof readRailwayStatus = async input => {
   return { instanceId: target.id, status: "UNKNOWN", authorizedToDeploy: false, source: "SIMULATED_UNVERIFIED", observedAt, reasons: [], services: { api: role("a"), web: role("b") } };
 };
 
-/** Fixed local-only reader; no injected provider or configurable listener address. */
+/** Read a project token only on the local terminal, without echo or persistence. */
+export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr): Promise<string> {
+  if (!input.isTTY || !input.setRawMode || !output.isTTY || input.isRaw) return Promise.reject(Error("TERMINAL_UNAVAILABLE"));
+  return new Promise((resolveToken, reject) => {
+    let value = "", complete = false;
+    const finish = (ok: boolean) => {
+      if (complete) return; complete = true; clearTimeout(timer); input.removeListener("data", onData); input.removeListener("error", onError); input.removeListener("end", onError);
+      try { input.setRawMode(false); input.pause(); output.write("\n"); } catch { ok = false; }
+      if (ok && value.length > 0) { const token = value; value = ""; resolveToken(token); } else { value = ""; reject(Error("CREDENTIAL_UNAVAILABLE")); }
+    };
+    const onError = () => finish(false);
+    const onData = (data: Buffer | string) => { for (const ch of data.toString("utf8")) { if (ch === "\u0003" || ch === "\u001b") return finish(false); if (ch === "\r" || ch === "\n") return finish(true); if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1); else if (ch >= "!" && ch <= "~" && value.length < 8192) value += ch; else return finish(false); } };
+    const timer = setTimeout(() => finish(false), 25_000); timer.unref();
+    try { output.write("Token de proiect Railway DevTest (nu este afișat; Esc anulează): "); input.setRawMode(true); input.on("data", onData); input.once("error", onError); input.once("end", onError); input.resume(); }
+    catch { finish(false); }
+  });
+}
+
+/** Fixed local-only reader; live execution is a separate, explicit process opt-in. */
 export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
-  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin);
+  const enabled = process.env.UPDATE_MANAGER_ENABLE_DEVTEST_WEB_LIVE === "1" && process.platform === "win32" && !!process.stdin.isTTY && !!process.stderr.isTTY;
+  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin, undefined, undefined, enabled ? () => requestDevtestProjectToken() : undefined, enabled ? { enabled: true } : undefined);
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
   const server = createBrowserDashboard(passphrase, html, pin);
@@ -29,11 +48,11 @@ if (require.main === module) {
   if (!process.stdin.isTTY || !process.stdin.setRawMode) throw new Error("INTERACTIVE_TERMINAL_REQUIRED");
   process.stderr.write("Parolă locală temporară (minimum 20 caractere), apoi Enter: ");
   process.stdin.setRawMode(true); process.stdin.setEncoding("utf8"); process.stdin.resume(); let pass = "";
-  process.stdin.on("data", (chunk: string) => {
+  const onPassword = (chunk: string) => {
     for (const char of chunk) {
       if (char === "\u0003") process.exit(1);
       if (char === "\r" || char === "\n") {
-        process.stdin.setRawMode(false); process.stdin.pause(); process.stderr.write("\n");
+        process.stdin.removeListener("data", onPassword); process.stdin.setRawMode(false); process.stdin.pause(); process.stderr.write("\n");
         try {
           const html = readFileSync(resolve(process.cwd(), "tools/update-manager-browser/index.html"), "utf8");
           void startBrowserDashboard(pass, html).then(server => { const address = server.address(); if (address && typeof address !== "string") process.stderr.write(`Deschide http://127.0.0.1:${address.port}/ — utilizator operator. Ctrl+C oprește serverul.\n`); }).catch(() => { process.stderr.write("Pornire blocată.\n"); process.exitCode = 1; });
@@ -42,5 +61,6 @@ if (require.main === module) {
       }
       if (char === "\u007f" || char === "\b") pass = pass.slice(0, -1); else if (char >= " " && pass.length < 256) pass += char;
     }
-  });
+  };
+  process.stdin.on("data", onPassword);
 }

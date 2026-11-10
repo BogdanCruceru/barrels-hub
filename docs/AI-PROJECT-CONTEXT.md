@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Update Manager DevTest Web-only boundary — 2026-11-10
+
+The browser executor is disabled by default and restricted to the fixed Development/Test Web target. A separate session-bound one-shot confirmation and scoped project token are required after explicit process opt-in; Client Production and API are not deployment targets. Recovery evidence, Web configuration and authenticated application-health checks remain incomplete, so live release is BLOCKED. Older local journals are not migrated automatically. See [operator and safety details](../tools/update-manager-browser/README.md#developmenttest-web-only-preparation).
+
 ## Development/Test recovery boundary — 2026-11-10
 
 A PostgreSQL v20 archive exists and its SHA-256 was checked, but restoration remains untested. The operator accepted excluding disposable Storage objects from this specific DevTest checkpoint only; Client Production requirements are unchanged. This is not evidence of full recovery or release readiness. See [DevTest checkpoint limits](BACKUP-RESTORE.md#developmenttest-v20-checkpoint--2026-11-10).

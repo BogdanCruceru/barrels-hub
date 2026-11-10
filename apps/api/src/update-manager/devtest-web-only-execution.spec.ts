@@ -5,18 +5,17 @@ import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 import { createExactShaHttpTestDouble, dispatchDevtestWebExactSha } from "./railway-exact-sha-http";
-import * as railwayHttp from "./railway-exact-sha-http";
 
 const fixture = vi.hoisted(() => ({ github: null as any, railway: null as any, recovery: null as any }));
 vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (value: unknown) => value === fixture.github }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway }));
 // This fixture tests the guarded branch only. Production has no authenticated recovery source.
 vi.mock("./devtest-recovery-plan", () => ({ createDevtestRecoveryPlan: () => fixture.recovery, isTrustedDevtestRecovery: (value: unknown) => value === fixture.recovery }));
-import { bindDevtestOperatorApproval, executeDevtestWebOnly, exerciseDevtestWebOnly, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
+import { bindDevtestOperatorApproval, confirmDevtestWebInstall, executeDevtestWebOnly, exerciseDevtestWebOnly, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
 
 const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==="development-test")!;
 const candidate="a".repeat(40), currentWeb="b".repeat(40), currentApi="c".repeat(40);
-const checks=["backup_coverage","backup_integrity","object_storage","restore_test","schema_compatibility","web_configuration","recovery_and_rollback"];
+const checks=["backup_coverage","backup_integrity","object_storage","restore_test","schema_compatibility","web_configuration","recovery_and_rollback","health_verification"];
 const accepted=()=>createExactShaHttpTestDouble({kind:"response",status:200,body:JSON.stringify({data:{serviceInstanceDeployV2:"33333333-3333-3333-3333-333333333333"}})});
 
 async function scenario(longApproval=false, storageExcluded=false) {
@@ -30,7 +29,7 @@ async function scenario(longApproval=false, storageExcluded=false) {
   let active=true;
   const store=new DevtestApprovalStore(file), base={candidateSha:candidate,projectId:target.projectId,environmentId:target.environmentId,apiServiceId:target.apiServiceId,webServiceId:target.webServiceId,expectedApiSha:currentApi,expectedWebSha:currentWeb,intentId:undefined,claim:null,githubProof:fixture.github,railwayProof:fixture.railway,sessionConnected:true,sessionExpiresAt:now+(longApproval?120000:30000)};
   const preflight=await inspectDevtestWebOnly(base,store,new Date(now));if(!preflight.evidenceHash)throw Error("SYNTHETIC_PREFLIGHT_INVALID");
-  const expires=now+(longApproval?90000:20000), approval=store.recordDevtestWebApproval(candidate,expires,preflight.evidenceHash,now), intent=store.recordDevtestWebIntent(approval.id,candidate,preflight.evidenceHash,expires,now);
+  const expires=now+(longApproval?90000:20000), operation=store.recordDevtestWebOperation(candidate,expires,preflight.evidenceHash,now,{apiSha:currentApi,apiDeploymentId:fixture.railway.services.api.id,webSha:currentWeb,webDeploymentId:fixture.railway.services.web.id}), approval={id:operation.approvalId}, intent={id:operation.intentId};
   const operatorProof=bindDevtestOperatorApproval({id:approval.id,sha:candidate,expiresAt:expires,evidenceHash:preflight.evidenceHash},()=>active);
   const input={...base,intentId:intent.id,operatorProof};
   const refresh=async()=>({githubProof:fixture.github,railwayProof:fixture.railway});
@@ -53,17 +52,63 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
     const s=await scenario();try{
       const refresh=vi.fn(s.refresh), credentials=vi.fn(async()=>"synthetic-only"), revalidate=vi.fn(async()=>true);
       expect(await executeDevtestWebOnly(s.input,s.store,refresh,credentials)).toMatchObject({reason:"REAL_EXECUTOR_DISABLED",networkRequest:"NOT_SENT",authorizedToDeploy:false});
-      expect(await dispatchDevtestWebExactSha({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.apiServiceId,sha:candidate},credentials,revalidate)).toMatchObject({reason:"REAL_EXECUTOR_DISABLED",authorizedToDeploy:false});
+      expect(await dispatchDevtestWebExactSha({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.apiServiceId,sha:candidate},credentials,revalidate,accepted())).toMatchObject({reason:"INVALID_TARGET_OR_SHA",authorizedToDeploy:false});
       expect(refresh).not.toHaveBeenCalled();expect(credentials).not.toHaveBeenCalled();expect(revalidate).not.toHaveBeenCalled();expect(s.store.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");
     }finally{s.cleanup()}
   });
-  it("does not treat local preparation as live installation consent even if the first gate is mocked open",async()=>{
+  it("does not treat local preparation as live installation consent even if configured",async()=>{
     const s=await scenario();try{
-      vi.spyOn(railwayHttp,"isRealRailwayWebDispatchEnabled").mockReturnValue(true);
       const refresh=vi.fn(s.refresh),credentials=vi.fn(async()=>"synthetic-only");
-      expect(await executeDevtestWebOnly(s.input,s.store,refresh,credentials)).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED",networkRequest:"NOT_SENT",authorizedToDeploy:false});
+      expect(await executeDevtestWebOnly(s.input,s.store,refresh,credentials,undefined,{enabled:true,fake:accepted()})).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED",networkRequest:"NOT_SENT",authorizedToDeploy:false});
       expect(refresh).not.toHaveBeenCalled();expect(credentials).not.toHaveBeenCalled();expect(s.store.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");
     }finally{vi.restoreAllMocks();s.cleanup()}
+  });
+  it("requires a separate one-shot confirmation bound to the operator, operation and target",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      const credentials=vi.fn(async()=>"synthetic-project-token"), confirmation=await confirmDevtestWebInstall(s.input,s.store,s.refresh);
+      expect(confirmation).not.toBeNull();expect(await confirmDevtestWebInstall(s.input,s.store,s.refresh)).toBeNull();
+      expect(await executeDevtestWebOnly({...s.input,expectedApiSha:"e".repeat(40)},s.store,s.refresh,credentials,confirmation!.capability,{enabled:true,fake})).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED"});
+      const result=await executeDevtestWebOnly(s.input,s.store,s.refresh,credentials,confirmation!.capability,{enabled:true,fake});
+      expect(result).toMatchObject({outcome:"SIMULATED_UNVERIFIED",state:"RECONCILIATION_REQUIRED",api:"UNCHANGED",authorizedToDeploy:false});
+      expect(fake.calls()).toHaveLength(1);expect(JSON.parse(fake.calls()[0]!.body).variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId,commitSha:candidate});
+      expect(await executeDevtestWebOnly(s.input,s.store,s.refresh,credentials,confirmation!.capability,{enabled:true,fake})).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED"});expect(fake.calls()).toHaveLength(1);
+    }finally{s.cleanup()}
+  });
+  it("rejects forged, expired or revoked live confirmations before accessing credentials",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      const credentials=vi.fn(async()=>"synthetic-project-token"), confirmation=await confirmDevtestWebInstall(s.input,s.store,s.refresh);expect(confirmation).not.toBeNull();
+      expect(await executeDevtestWebOnly(s.input,s.store,s.refresh,credentials,{}, {enabled:true,fake})).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED"});
+      s.expire();expect(await executeDevtestWebOnly(s.input,s.store,s.refresh,credentials,confirmation!.capability,{enabled:true,fake})).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED"});
+      expect(credentials).not.toHaveBeenCalled();expect(fake.calls()).toHaveLength(0);
+    }finally{s.cleanup()}
+  });
+  it("expires a live confirmation without requesting a credential",async()=>{
+    vi.useFakeTimers({toFake:["Date"]});const s=await scenario(true),fake=accepted();try{
+      const credentials=vi.fn(async()=>"synthetic"), confirmation=await confirmDevtestWebInstall(s.input,s.store,s.refresh);expect(confirmation).not.toBeNull();
+      vi.setSystemTime(s.now+31000);expect(await executeDevtestWebOnly(s.input,s.store,s.refresh,credentials,confirmation!.capability,{enabled:true,fake})).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED"});expect(credentials).not.toHaveBeenCalled();expect(fake.calls()).toHaveLength(0);
+    }finally{vi.useRealTimers();s.cleanup()}
+  });
+  it("refuses a project token for a different target without sending a mutation",async()=>{
+    const s=await scenario(),fake=createExactShaHttpTestDouble({kind:"response",status:200,body:"{}"},{kind:"response",status:200,body:JSON.stringify({data:{projectToken:{projectId:"wrong",environmentId:target.environmentId}}})});try{
+      const confirmation=await confirmDevtestWebInstall(s.input,s.store,s.refresh);expect(confirmation).not.toBeNull();
+      expect(await executeDevtestWebOnly(s.input,s.store,s.refresh,async()=>"synthetic",confirmation!.capability,{enabled:true,fake})).toMatchObject({reason:"PROJECT_TOKEN_WRONG_TARGET",state:"RECONCILIATION_REQUIRED",authorizedToDeploy:false});expect(fake.calls()).toHaveLength(0);
+    }finally{s.cleanup()}
+  });
+  it("fails closed without exposing errors when the durable baseline is unavailable",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      const confirmation=await confirmDevtestWebInstall(s.input,s.store,s.refresh),credentials=vi.fn(async()=>"synthetic");expect(confirmation).not.toBeNull();
+      vi.spyOn(s.store,"inspectWebBaseline").mockImplementation(()=>{throw Error("synthetic-private-journal-error")});
+      const result=await executeDevtestWebOnly(s.input,s.store,s.refresh,credentials,confirmation!.capability,{enabled:true,fake});
+      expect(result).toMatchObject({reason:"JOURNAL_UNAVAILABLE",networkRequest:"NOT_SENT"});expect(JSON.stringify(result)).not.toContain("synthetic-private-journal-error");expect(credentials).not.toHaveBeenCalled();expect(fake.calls()).toHaveLength(0);
+    }finally{vi.restoreAllMocks();s.cleanup()}
+  });
+  it("recollects both authenticated observations after credential verification and blocks a moved ref",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      const confirmation=await confirmDevtestWebInstall(s.input,s.store,s.refresh);expect(confirmation).not.toBeNull();let reads=0;
+      const refresh=async()=>{reads++;if(reads===3)fixture.github.sha='e'.repeat(40);return s.refresh()};
+      const result=await executeDevtestWebOnly(s.input,s.store,refresh,async()=>"synthetic",confirmation!.capability,{enabled:true,fake});
+      expect(result).toMatchObject({reason:"AUTHORIZATION_OR_EVIDENCE_EXPIRED",state:"RECONCILIATION_REQUIRED",authorizedToDeploy:false});expect(reads).toBe(3);expect(fake.calls()).toHaveLength(0);
+    }finally{s.cleanup()}
   });
   it("sends exactly one simulated Web request and never an API request",async()=>{
     const s=await scenario(),fake=accepted();try{
@@ -163,6 +208,13 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       expect((await inspectDevtestWebOnly({...s.input,expectedWebSha:candidate},s.store)).stops).toContain("CANDIDATE_ALREADY_ACTIVE");expect(fake.calls()).toHaveLength(0);
     }finally{s.cleanup()}
   });
+  it("blocks live authorization when authenticated post-deployment health verification is unavailable",async()=>{
+    const s=await scenario();try{
+      fixture.recovery.checks.find((item:any)=>item.id==='health_verification').status='UNKNOWN';
+      const report=await inspectDevtestWebOnly(s.input,s.store);expect(report.stops).toContain('AUTHENTICATED_HEALTH_VERIFICATION_UNAVAILABLE');
+      expect(await confirmDevtestWebInstall(s.input,s.store,s.refresh)).toBeNull();expect(s.store.inspectIntent(s.intent.id)?.state).toBe('PREPARED_NOT_EXECUTED');
+    }finally{s.cleanup()}
+  });
   it("prevents concurrent sends and keeps uncertainty after restart",async()=>{
     const s=await scenario(),fake=accepted();try{
       const results=await Promise.all([exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh),exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)]);
@@ -178,6 +230,26 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
     const s=await scenario(),fake=accepted();try{
       s.store.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires);s.store.close();const reopened=new DevtestApprovalStore(s.file);
       try{expect(reopened.inspectIntent(s.intent.id)?.state).toBe("RECONCILIATION_REQUIRED");expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,dispatchAt:expect.any(String),providerDeploymentId:null})]));expect((await exerciseDevtestWebOnly(s.input,reopened,fake,s.refresh)).outcome).toBe("BLOCKED");expect(fake.calls()).toHaveLength(0)}finally{reopened.close()}
+    }finally{s.cleanup()}
+  });
+  it("retains a locally declared API and Web baseline after restart without treating it as authenticated",async()=>{
+    const s=await scenario();try{
+      s.store.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires);s.store.close();
+      const reopened=new DevtestApprovalStore(s.file);try{
+        expect(reopened.inspectWebBaseline(s.intent.id)).toEqual({apiSha:currentApi,apiDeploymentId:"11111111-1111-1111-1111-111111111111",webSha:currentWeb,webDeploymentId:"22222222-2222-2222-2222-222222222222"});
+        expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,state:"RECONCILIATION_REQUIRED",baseline:expect.objectContaining({apiSha:currentApi,provenance:"LOCAL_UNVERIFIED"})})]));
+      }finally{reopened.close()}
+    }finally{s.cleanup()}
+  });
+  it("does not migrate a v2 journal or execute without a durable baseline",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      s.store.close();const synthetic=new DatabaseSync(s.file);try{synthetic.exec("DROP TABLE web_baselines; PRAGMA user_version=2;")}finally{synthetic.close()}
+      const old=new DevtestApprovalStore(s.file);try{
+        expect(old.inspectWebBaseline(s.intent.id)).toBeNull();expect(()=>old.recordDevtestWebOperation(candidate,s.expires,s.hash)).toThrow("JOURNAL_UPGRADE_REQUIRED");
+        const confirmation=await confirmDevtestWebInstall(s.input,old,s.refresh);expect(confirmation).not.toBeNull();
+        expect(await executeDevtestWebOnly(s.input,old,s.refresh,async()=>"synthetic",confirmation!.capability,{enabled:true,fake})).toMatchObject({reason:"JOURNAL_BASELINE_REQUIRED",networkRequest:"NOT_SENT"});expect(fake.calls()).toHaveLength(0);
+        const verify=new DatabaseSync(s.file,{readOnly:true});try{expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(2)}finally{verify.close()}
+      }finally{old.close()}
     }finally{s.cleanup()}
   });
   it("fails closed and retains the fence if revalidation throws after the claim",async()=>{

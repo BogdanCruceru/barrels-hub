@@ -45,7 +45,7 @@ describe("loopback local status server", () => {
     expect((await s.get(url, same)).status).toBe(401);
     const cookie = await s.login(), response = await s.get(url, { ...same, cookie }), data = JSON.parse(response.body);
     expect(response.status).toBe(200); expect(data).toMatchObject({ targetId: "development-test", candidateSha: "a".repeat(40), provenance: "UNVERIFIED", authorizedToDeploy: false, verdict: "BLOCKED" });
-    expect(data.checks.map((c: {id:string}) => c.id)).toEqual(["backup_coverage", "backup_integrity", "object_storage", "restore_test", "schema_compatibility", "web_configuration", "recovery_and_rollback"]);
+    expect(data.checks.map((c: {id:string}) => c.id)).toEqual(["backup_coverage", "backup_integrity", "object_storage", "restore_test", "schema_compatibility", "web_configuration", "recovery_and_rollback", "health_verification"]);
     expect((await s.get(url, { ...same, cookie, origin: "https://evil.test" })).status).toBe(403);
     expect((await s.get("/devtest-recovery?candidate=bad", { ...same, cookie })).status).toBe(404);
   });

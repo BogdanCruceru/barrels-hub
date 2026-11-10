@@ -1,8 +1,9 @@
 import { request } from "node:http";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { startBrowserDashboard } from "./browser-dashboard";
+import { requestDevtestProjectToken, startBrowserDashboard } from "./browser-dashboard";
 const pass = "synthetic-operator-password-123456";
 const nav = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
 const same = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
@@ -10,6 +11,19 @@ const servers: Awaited<ReturnType<typeof startBrowserDashboard>>[] = [];
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(servers.splice(0).map(s => new Promise<void>(resolve => s.close(() => resolve())))); });
 
 describe("isolated browser dashboard", () => {
+  it("accepts a synthetic project credential without echoing or persisting it", async () => {
+    const input = new PassThrough() as unknown as NodeJS.ReadStream, output = new PassThrough() as unknown as NodeJS.WriteStream;
+    Object.defineProperty(input, "isTTY", { value: true }); Object.defineProperty(output, "isTTY", { value: true }); Object.defineProperty(input, "isRaw", { value: false });
+    input.setRawMode = vi.fn(() => input); let displayed = ""; output.on("data", chunk => { displayed += chunk.toString(); });
+    const pending = requestDevtestProjectToken(input, output); input.write("synthetic-project-token\r");
+    expect(await pending).toBe("synthetic-project-token"); expect(displayed).not.toContain("synthetic-project-token"); expect(input.setRawMode).toHaveBeenCalledWith(true); expect(input.setRawMode).toHaveBeenCalledWith(false);
+  });
+  it("fails closed when the terminal is unavailable or input is cancelled", async () => {
+    const input = new PassThrough() as unknown as NodeJS.ReadStream, output = new PassThrough() as unknown as NodeJS.WriteStream;
+    await expect(requestDevtestProjectToken(input, output)).rejects.toThrow("TERMINAL_UNAVAILABLE");
+    Object.defineProperty(input, "isTTY", { value: true }); Object.defineProperty(output, "isTTY", { value: true }); Object.defineProperty(input, "isRaw", { value: false }); input.setRawMode = vi.fn(() => input);
+    const pending = requestDevtestProjectToken(input, output); input.write("\u001b"); await expect(pending).rejects.toThrow("CREDENTIAL_UNAVAILABLE");
+  });
   it("binds loopback, authenticates and serves only synthetic data", async () => {
     const html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");
     const server = await startBrowserDashboard(pass, html); servers.push(server);
