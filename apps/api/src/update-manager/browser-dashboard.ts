@@ -33,9 +33,10 @@ export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.st
   });
 }
 
-/** Fixed local-only reader; no live write credential is connected in this build. */
+/** Live mode is explicit process opt-in; the credential is requested lazily. */
 export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
-  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin);
+  const live = process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1" && !process.env.VITEST;
+  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin, undefined, undefined, live ? requestDevtestProjectToken : undefined, live ? { enabled: true } : undefined);
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
   const server = createBrowserDashboard(passphrase, html, pin);

@@ -11,7 +11,7 @@ const fixture = vi.hoisted(() => ({
   connected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000,
   githubCalls: 0, journalCalls: 0, requests: [] as string[],
   githubProofs: new WeakSet<object>(), railwayProofs: new WeakSet<object>(), settingsProofs: new WeakSet<object>(), historyProofs: new WeakSet<object>(), diffProofs: new WeakSet<object>(),
-  recovery: null as any, localBackup: null as any, settingsMode: "none", historyMode: "none", devtestRefEnabled: false, liveFake: null as any,
+  recovery: null as any, localBackup: null as any, settingsMode: "none", historyMode: "none", devtestRefEnabled: false, liveFake: null as any, liveCalls: [] as any[], credentialReads: 0,
   wait: null as Promise<void> | null, release: null as (() => void) | null,
 }));
 const candidate = "2bdd69898676d6129fb0fd9cca08e9769fcc5f91";
@@ -45,12 +45,22 @@ vi.mock("./devtest-recovery-plan", async importOriginal => {
   const actual=await importOriginal<typeof import("./devtest-recovery-plan")>();
   return {...actual,createDevtestRecoveryPlan:(...args:Parameters<typeof actual.createDevtestRecoveryPlan>)=>fixture.recovery ?? { ...actual.createDevtestRecoveryPlan(...args), ...(fixture.localBackup ? { localBackup: fixture.localBackup } : {}) },isTrustedDevtestRecovery:(value:unknown)=>!!fixture.recovery&&value===fixture.recovery,createWebOnlyRecoveryPlan:(...args:Parameters<typeof actual.createWebOnlyRecoveryPlan>)=>fixture.recovery??actual.createWebOnlyRecoveryPlan(...args),isTrustedWebOnlyRecovery:(value:unknown)=>!!fixture.recovery&&value===fixture.recovery};
 });
+// Exercise the live coordinator branch without permitting any network mutation.
+vi.mock("./railway-exact-sha-http", async importOriginal => {
+  const actual=await importOriginal<typeof import("./railway-exact-sha-http")>();
+  return { ...actual, dispatchWebOnlyExactSha: async (input:any, credentials:()=>Promise<string>, revalidate:()=>Promise<boolean>) => {
+    fixture.credentialReads++; const credential=await credentials();
+    if (credential!=="synthetic-project-token" || !await revalidate()) throw Error("SYNTHETIC_DISPATCH_REJECTED");
+    fixture.liveCalls.push(input);
+    return {outcome:"UNKNOWN" as const,reason:"SYNTHETIC_ACCEPTED",deploymentId:"33333333-3333-3333-3333-333333333333",authorizedToDeploy:false as const,retry:false as const};
+  }};
+});
 
-async function exercise(viewport: { width: number; height: number }, test: (page: Page) => Promise<void>, allowSyntheticJournal = false, allowFakeLive = false, sharedTarget?: 'development-test' | 'client-production') {
+async function exercise(viewport: { width: number; height: number }, test: (page: Page) => Promise<void>, allowSyntheticJournal = false, allowFakeLive = false, sharedTarget?: 'development-test' | 'client-production', allowConfiguredLive = false) {
   const root=resolve(process.cwd()), temp=mkdtempSync(join(root,".simplified-chrome-"));
   if(!temp.startsWith(root+sep+".simplified-chrome-"))throw Error("TEMP_INVALID");
   const pass="synthetic-dashboard-password-123456", html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");
-  fixture.connected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.githubCalls=0;fixture.journalCalls=0;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.devtestRefEnabled=false;fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();
+  fixture.connected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.githubCalls=0;fixture.journalCalls=0;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.devtestRefEnabled=false;fixture.liveCalls=[];fixture.credentialReads=0;fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();
   const oauth={begin:async()=>"",close:()=>{fixture.connected=false},state:()=>fixture.connected?"CONNECTED" as const:"DISCONNECTED" as const,read:async(id:string)=>{
     if(!fixture.connected)return {instanceId:id,provenance:"UNVERIFIED",status:"UNKNOWN",authorizedToDeploy:false};
     if(fixture.railwayMode==="network")throw Error("SYNTHETIC_NETWORK_FAILURE");
@@ -71,7 +81,7 @@ async function exercise(viewport: { width: number; height: number }, test: (page
   const journal=join(temp,"synthetic-journal.sqlite");
   const fakeTarget=APPROVED_READ_ONLY_TARGETS.find(value=>value.id===(sharedTarget??'development-test'))!;
   fixture.liveFake=createExactShaHttpTestDouble({kind:"response",status:200,body:JSON.stringify({data:{serviceInstanceDeployV2:"33333333-3333-3333-3333-333333333333"}})},{kind:'response',status:200,body:JSON.stringify({data:{projectToken:{projectId:fakeTarget.projectId,environmentId:fakeTarget.environmentId}}})});
-  const server=createLocalStatusServer(pass,html,undefined,oauth,undefined,()=>{fixture.journalCalls++;if(!allowSyntheticJournal)throw Error("JOURNAL_NOT_ALLOWED");return new DevtestApprovalStore(journal,sharedTarget?{newVersion:5}:undefined)},()=>readDevtestPendingOperations(journal),allowFakeLive&&!sharedTarget?async()=>"synthetic-project-token":undefined,allowFakeLive?{enabled:true,fake:fixture.liveFake}:undefined);
+  const server=createLocalStatusServer(pass,html,undefined,oauth,undefined,()=>{fixture.journalCalls++;if(!allowSyntheticJournal)throw Error("JOURNAL_NOT_ALLOWED");return new DevtestApprovalStore(journal,sharedTarget?{newVersion:5}:undefined)},()=>readDevtestPendingOperations(journal),allowConfiguredLive||allowFakeLive&&!sharedTarget?async()=>"synthetic-project-token":undefined,allowConfiguredLive?{enabled:true}:allowFakeLive?{enabled:true,fake:fixture.liveFake}:undefined);
   server.on("request",req=>fixture.requests.push(req.url??""));
   let browser:BrowserContext|undefined;
   try {
@@ -122,6 +132,35 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(fixture.liveFake.calls()).toHaveLength(1);expect(JSON.parse(fixture.liveFake.calls()[0].body).variables.serviceId).toBe(t.webServiceId);
       expect(fixture.requests.some(path=>path.includes('selection=test-web-candidate'))).toBe(true);
     },true,true,'development-test');
+  },30000);
+  it("requires separate confirmation before the configured DevTest live path calls its mocked transport",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback','health_verification'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await page.locator('#primary-update').selectOption('test-web-candidate');await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
+      const withoutApproval=await page.evaluate(async()=>{const r=await fetch('/web-only-install',{method:'POST',headers:{'X-Update-Manager-Request':'1'}});return r.status});expect(withoutApproval).toBe(403);
+      const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await prepare.click();
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+      const authorize=page.getByRole('button',{name:'Autorizează instalarea Web DevTest — REAL'});await expect.poll(async()=>await authorize.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await authorize.click();
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+      const install=page.getByRole('button',{name:'Instalează Web DevTest — REAL'});await expect.poll(async()=>await install.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await install.click();
+      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('Rezultat real neconfirmat');
+      expect(fixture.credentialReads).toBe(1);expect(fixture.liveCalls).toHaveLength(1);
+      expect(fixture.liveCalls[0]).toMatchObject({targetId:'development-test',projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,sha:devSource});expect(fixture.liveCalls[0].serviceId).not.toBe(t.apiServiceId);
+      const duplicate=await page.evaluate(async()=>{const r=await fetch('/web-only-install',{method:'POST',headers:{'X-Update-Manager-Request':'1'}});return r.status});expect(duplicate).toBe(403);expect(fixture.liveCalls).toHaveLength(1);
+      expect(fixture.liveFake.calls()).toHaveLength(0);
+    },true,false,'development-test',true);
+  },30000);
+  it("keeps Client Production live installation disabled even when DevTest live mode is configured",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='client-production')!,now=Date.now();
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:candidate,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await selectClient(page);await verify(page);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
+      const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await prepare.click();
+      const disabled=page.getByRole('button',{name:'Instalează Web — dezactivat'});await expect.poll(async()=>await disabled.count()).toBe(1);expect(await disabled.isDisabled()).toBe(true);
+      const status=await page.evaluate(async()=>{const r=await fetch('/web-only-confirm',{method:'POST',headers:{'X-Update-Manager-Request':'1'}});return r.status});
+      expect(status).toBe(403);expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+    },true,false,'client-production',true);
   },30000);
   it("rejects a moved approved candidate ref before requesting a credential or dispatching",async()=>{
     await exercise({width:1440,height:900},async page=>{

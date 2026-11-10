@@ -34,6 +34,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   let session: Session | null = null, failures = 0, pinConsumed = false, lockedUntil = 0;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
   let store: DevtestApprovalStore | undefined;
+  // An injected provider is never requested during verification or preparation.
+  // Live configuration is possible only for DevTest and still needs a separate,
+  // short-lived operator confirmation and all coordinator gates.
+  const executionMode = (targetId: string) => !liveOptions?.enabled ? "OFFLINE_ONLY" as const : isExactShaHttpTestDouble(liveOptions.fake) ? "OFFLINE_TEST_FAKE" as const : liveOptions.fake === undefined && targetId === "development-test" && typeof writeCredentialProvider === "function" ? "LIVE_DEVTEST_CONFIGURED" as const : "OFFLINE_ONLY" as const;
   const railwayValid = (value: unknown, id: string, owner: Session): value is Record<string, any> => {
     const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === id), r = value as Record<string, any> | null;
     if (!t || !r || !isTrustedBrowserObservation(r, id) || oauth?.state() !== "CONNECTED") return false;
@@ -234,7 +238,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const { evidenceHash: _privateHash, approvalDeadline, ...report } = check;
         const rail = snapshot.railwayProof as Record<string, any> | undefined;
         const deployments = check.evidence.railway === "VERIFIED" ? { api: rail?.services?.api?.id, web: rail?.services?.web?.id } : null;
-        return send(res, 200, JSON.stringify({ ...report, selection, deployments, confirmationAvailable, safetyEvidenceExpiresAt: typeof approvalDeadline === "number" ? new Date(approvalDeadline).toISOString() : null, executionMode: isExactShaHttpTestDouble(liveOptions?.fake) && liveOptions?.enabled ? "OFFLINE_TEST_FAKE" : "OFFLINE_ONLY", liveConfigured: false }), "application/json; charset=utf-8");
+        const mode = executionMode(targetId), liveConfigured = mode === "LIVE_DEVTEST_CONFIGURED";
+        return send(res, 200, JSON.stringify({ ...report, stops: liveConfigured ? report.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : report.stops, selection, deployments, confirmationAvailable, safetyEvidenceExpiresAt: typeof approvalDeadline === "number" ? new Date(approvalDeadline).toISOString() : null, executionMode: mode, liveConfigured }), "application/json; charset=utf-8");
       } catch { return send(res, 200, JSON.stringify({ scope: "WEB_ONLY", targetId, candidateSha, evidence: { github: "UNKNOWN", railway: "UNKNOWN", recovery: "UNKNOWN" }, stops: ["EVIDENCE_UNAVAILABLE"], confirmationAvailable: false, executionMode: "OFFLINE_ONLY", liveConfigured: false, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
     }
     if (sharedResult && req.method === "GET") {
@@ -312,7 +317,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const observations = { github: report.evidence.github === "VERIFIED" && gh ? { observedAt: gh.observedAt, expiresAt: gh.expiresAt } : null, railway: report.evidence.railway === "VERIFIED" && railway ? { observedAt: railway.observedAt, expiresAt: railway.expiresAt } : null };
       const allowed = new Set(["REAL_EXECUTOR_DISABLED", "OPERATOR_APPROVAL_REQUIRED", "LOCAL_INTENT_MISSING"]);
       const confirmationAvailable = !owner.devtestWebApproval && !!privateHash && typeof approvalDeadline === "number" && approvalDeadline > Date.now() && report.stops.every(stop => allowed.has(stop));
-      const liveConfigured = liveOptions?.enabled === true && typeof writeCredentialProvider === "function";
+      const liveConfigured = executionMode("development-test") === "LIVE_DEVTEST_CONFIGURED";
       return send(res, 200, JSON.stringify({ ...report, localBackup, webSettings, webHistory, stops: liveConfigured ? report.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : report.stops, liveConfigured, liveConfirmationExpiresAt: owner.devtestLive && owner.devtestLive.approval === owner.devtestWebApproval && owner.devtestLive.expiresAt > Date.now() ? new Date(owner.devtestLive.expiresAt).toISOString() : null, operatorApproval: owner.devtestWebApproval ? report.operatorApproval : "UNKNOWN", confirmationAvailable, safetyEvidenceExpiresAt: typeof approvalDeadline === "number" && Number.isFinite(approvalDeadline) ? new Date(approvalDeadline).toISOString() : null, approvalExpiresAt: owner.devtestWebApproval ? new Date(owner.devtestWebApproval.expiresAt).toISOString() : null, updateStatus, observations }), "application/json; charset=utf-8");
     }
     if (req.url === "/devtest-web-result" && req.method === "GET") {
@@ -394,9 +399,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (req.url === "/web-only-confirm" || req.url === "/web-only-install") {
         const owner = session, approval = owner.sharedApproval, snapshot = owner.sharedSnapshot;
         if (!approval || !snapshot || owner.sharedGeneration !== approval.generation || Date.now() >= approval.expiresAt || oauth?.state() !== "CONNECTED") return send(res, 403, "APPROVAL_INACTIVE");
-        // This route can only exercise an in-process sealed fake. It never accepts
-        // credentials or permits the real Railway HTTP transport.
-        if (!liveOptions?.enabled || !isExactShaHttpTestDouble(liveOptions.fake)) return send(res, 403, "REAL_EXECUTOR_DISABLED");
+        const mode = executionMode(approval.targetId);
+        if (mode === "OFFLINE_ONLY") return send(res, 403, "REAL_EXECUTOR_DISABLED");
         const valid = () => session === owner && owner.sharedApproval === approval && owner.sharedGeneration === approval.generation && !req.aborted && !res.destroyed && Date.now() < owner.expires && Date.now() < approval.expiresAt && oauth?.state() === "CONNECTED";
         const refresh = async () => { if (!valid()) throw Error("SESSION_UNAVAILABLE"); const result = await refreshShared(owner, approval.targetId, approval.selection, approval.sha); if (!valid()) throw Error("SESSION_UNAVAILABLE"); return result; };
         if (req.url === "/web-only-confirm") {
@@ -404,12 +408,13 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
           const confirmation = await confirmDevtestWebInstall(sharedInput(owner, snapshot), store ?? null, refresh);
           if (!confirmation || !valid()) return send(res, 403, "CONFIRMATION_BLOCKED");
           owner.sharedLive = { ...confirmation, approval };
-          return send(res, 200, JSON.stringify({ state: "OFFLINE_INSTALL_CONFIRMED", executionMode: "OFFLINE_TEST_FAKE", authorizedToDeploy: false }), "application/json; charset=utf-8");
+          return send(res, 200, JSON.stringify({ state: mode === "OFFLINE_TEST_FAKE" ? "OFFLINE_INSTALL_CONFIRMED" : "LIVE_INSTALL_CONFIRMED", executionMode: mode, authorizedToDeploy: false }), "application/json; charset=utf-8");
         }
         const live = owner.sharedLive; owner.sharedLive = undefined;
-        const result = await executeDevtestWebOnly(sharedInput(owner, snapshot), store ?? null, refresh, async () => { throw Error("CREDENTIALS_DISCONNECTED"); }, live?.approval === approval ? live.capability : undefined, liveOptions);
+        const credentials = mode === "LIVE_DEVTEST_CONFIGURED" ? writeCredentialProvider! : async () => { throw Error("CREDENTIALS_DISCONNECTED"); };
+        const result = await executeDevtestWebOnly(sharedInput(owner, snapshot), store ?? null, refresh, credentials, live?.approval === approval ? live.capability : undefined, liveOptions);
         if (session === owner && "state" in result && (result.state === "DISPATCH_RECORDED" || result.state === "RECONCILIATION_REQUIRED")) owner.sharedOperation = approval;
-        return send(res, result.outcome === "BLOCKED" ? 403 : 202, JSON.stringify({ ...result, operationId: "state" in result ? approval.intentId : null, executionMode: "OFFLINE_TEST_FAKE" }), "application/json; charset=utf-8");
+        return send(res, result.outcome === "BLOCKED" ? 403 : 202, JSON.stringify({ ...result, operationId: "state" in result ? approval.intentId : null, executionMode: mode }), "application/json; charset=utf-8");
       }
       if (sharedReview) {
         const owner = session, review = owner.sharedReview, previous = owner.sharedOperation;

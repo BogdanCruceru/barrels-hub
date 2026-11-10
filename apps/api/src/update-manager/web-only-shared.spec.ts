@@ -33,6 +33,33 @@ async function scenario(id: "development-test" | "client-production") {
 }
 
 describe("shared Web-only executor with synthetic provider evidence",()=>{
+  it("reports recovery separately while unverified Web configuration still blocks approval",async()=>{
+    const s=await scenario("development-test");try{
+      fixture.recovery.provenance="VERIFIED_PARTIAL";
+      fixture.recovery.storageExclusion={scope:"DEVTEST_17_DISPOSABLE_OBJECTS",databaseSha256:"8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad"};
+      Object.assign(fixture.recovery.webOnlyPolicy,{storage:"EXCLUDED_DEVTEST_ACCEPTED",restore:"NOT_TESTED",restorePolicy:"DEVTEST_WEB_ONLY_EXCEPTION",schema:"UNCHANGED_STATIC_MARKER"});
+      const partial:Record<string,string>={backup_coverage:"PARTIAL_DEVTEST_ACCEPTED",backup_integrity:"LOCAL_CHECKSUM_MATCH",object_storage:"EXCLUDED_DEVTEST_ACCEPTED",restore_test:"EXEMPT_DEVTEST_WEB_ONLY",schema_compatibility:"NO_SCHEMA_CHANGE_STATIC_MARKER",recovery_and_rollback:"PROVIDER_ROLLBACK_REPORTED"};
+      for(const item of fixture.recovery.checks)if(partial[item.id])item.status=partial[item.id];
+      fixture.recovery.checks.find((item:any)=>item.id==="web_configuration").status="UNKNOWN";
+      const result=await inspectWebOnly(s.input,s.store);
+      expect(result.evidence.recovery).toBe("TEST_GATE_ONLY");
+      expect(result.webOnlyPolicy).toMatchObject({restore:"NOT_TESTED",storage:"EXCLUDED_DEVTEST_ACCEPTED"});
+      expect(result.stops).toContain("WEB_CONFIGURATION_UNVERIFIED");
+      expect(result.stops).not.toContain("INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED");
+      expect(result.evidenceHash).toBeNull();expect(result.approvalDeadline).toBeNull();
+      expect(await confirmDevtestWebInstall(s.input,s.store,s.refresh)).toBeNull();
+      expect(s.fake.calls()).toHaveLength(0);
+    }finally{s.cleanup()}
+  });
+  it("cannot enable real transport for Client Production even with an injected credential",async()=>{
+    const s=await scenario("client-production");try{
+      const credentials=vi.fn(async()=>"synthetic");
+      const result=await executeDevtestWebOnly(s.input,s.store,s.refresh,credentials,{}, {enabled:true});
+      expect(result).toMatchObject({reason:"INVALID_TARGET_OR_SHA",networkRequest:"NOT_SENT"});
+      expect(credentials).not.toHaveBeenCalled();expect(s.fake.calls()).toHaveLength(0);
+      expect(s.store.inspectIntent(s.operation.intentId)?.state).toBe("PREPARED_NOT_EXECUTED");
+    }finally{s.cleanup()}
+  });
   it.each(["development-test","client-production"] as const)("records a single %s Web dispatch and never names the API",async id=>{
     const s=await scenario(id);try{
       const before=await inspectWebOnly(s.input,s.store);expect(before.postDeployment).toMatchObject({authenticatedSmoke:"PENDING",reconciliation:"PENDING"});
