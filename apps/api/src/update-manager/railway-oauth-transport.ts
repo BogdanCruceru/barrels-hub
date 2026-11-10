@@ -16,7 +16,7 @@ const WEB_SETTINGS_QUERY = `query DevtestWebSettings($serviceId: String!, $envir
   service(id: $serviceId) { id projectId }
   environment(id: $environmentId) { id projectId }
   serviceInstance(serviceId: $serviceId, environmentId: $environmentId) {
-    serviceId environmentId buildCommand startCommand rootDirectory healthcheckPath
+    serviceId environmentId buildCommand startCommand rootDirectory healthcheckPath builder dockerfilePath railwayConfigFile
   }
 }`;
 const WEB_HISTORY_QUERY = `query DevtestWebHistory($serviceId: String!, $environmentId: String!, $input: DeploymentListInput!) {
@@ -36,7 +36,7 @@ export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIF
 class PermissionDenied extends Error {}
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
-type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
+type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; builder: "RAILPACK" | "DOCKERFILE" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
 type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string; status: string; createdAt: string }[]; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
 const trustedHistory = new WeakMap<object, string>();
@@ -133,7 +133,7 @@ export async function readTrustedActiveDeployments(token: string, instanceId: un
 
 /** Fixed DevTest Web service settings only. Injected JSON cannot create provider provenance. */
 export async function readDevtestWebSettings(token: string, fetcher: Fetcher = fetch): Promise<WebSettings> {
-  const unknown = (): WebSettings => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, build: "UNKNOWN", start: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+  const unknown = (): WebSettings => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, build: "UNKNOWN", start: "UNKNOWN", builder: "UNKNOWN", dockerfile: "UNKNOWN", configFile: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
   if (typeof token !== "string" || !token || token.length > 8192) return unknown();
   const observedAt = new Date().toISOString();
@@ -142,8 +142,10 @@ export async function readDevtestWebSettings(token: string, fetcher: Fetcher = f
     if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return unknown();
     const { service, environment, serviceInstance: instance } = raw.data;
     if (!object(service) || !object(environment) || !object(instance) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId) return unknown();
-    for (const key of ["buildCommand", "startCommand", "rootDirectory", "healthcheckPath"]) if (!Object.hasOwn(instance, key) || !(instance[key] === null || typeof instance[key] === "string" && (instance[key] as string).length <= 8192)) return unknown();
-    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, build: instance.buildCommand === "pnpm --filter @barrels/web build" ? "EXPECTED_WEB_BUILD" : "OTHER_OR_MISSING", start: instance.startCommand === "pnpm --filter @barrels/web dev" ? "DEV_SERVER_SETTING" : "OTHER_OR_MISSING", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false };
+    for (const key of ["buildCommand", "startCommand", "rootDirectory", "healthcheckPath", "dockerfilePath", "railwayConfigFile"]) if (!Object.hasOwn(instance, key) || !(instance[key] === null || typeof instance[key] === "string" && (instance[key] as string).length <= 8192)) return unknown();
+    if (typeof instance.builder !== "string" || instance.builder.length > 80) return unknown();
+    const path = instance.dockerfilePath, config = instance.railwayConfigFile;
+    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, build: instance.buildCommand === "pnpm --filter @barrels/web build" ? "EXPECTED_WEB_BUILD" : "OTHER_OR_MISSING", start: instance.startCommand === "pnpm --filter @barrels/web dev" ? "DEV_SERVER_SETTING" : "OTHER_OR_MISSING", builder: instance.builder === "RAILPACK" || instance.builder === "DOCKERFILE" ? instance.builder : "OTHER", dockerfile: path === null ? "UNSET" : path === "Dockerfile.web" || path === "/Dockerfile.web" ? "EXPECTED_SERVICE_PATH" : "OTHER_SERVICE_PATH", configFile: config === null ? "UNSET" : config === "apps/web/railway.toml" || config === "/apps/web/railway.toml" ? "EXPECTED_SERVICE_FILE" : "OTHER_SERVICE_FILE", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false };
   } catch { return unknown(); }
 }
 

@@ -17,7 +17,7 @@ afterEach(async () => {
 describe("local OAuth callback with synthetic transport", () => {
   it("binds settings reads to the current session and discards a result after logout", async () => {
     let active = true, finish!: (value: any) => void;
-    const fakeResult = { status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, observedAt: new Date().toISOString(), build: "EXPECTED_WEB_BUILD" as const, start: "DEV_SERVER_SETTING" as const, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const };
+    const fakeResult = { status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, observedAt: new Date().toISOString(), build: "EXPECTED_WEB_BUILD" as const, start: "DEV_SERVER_SETTING" as const, builder: "RAILPACK" as const, dockerfile: "UNSET" as const, configFile: "EXPECTED_SERVICE_FILE" as const, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const };
     const settings = vi.fn(async () => fakeResult).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic-private", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 }), Date.now, undefined, () => active, settings);
     try {

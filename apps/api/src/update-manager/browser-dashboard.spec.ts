@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requestDevtestProjectToken, startBrowserDashboard } from "./browser-dashboard";
+import { requestDevtestApplicationSession, requestDevtestProjectToken, startBrowserDashboard } from "./browser-dashboard";
 const pass = "synthetic-operator-password-123456";
 const nav = { "sec-fetch-site": "none", "sec-fetch-mode": "navigate", "sec-fetch-dest": "document" };
 const same = { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty" };
@@ -23,6 +23,15 @@ describe("isolated browser dashboard", () => {
     await expect(requestDevtestProjectToken(input, output)).rejects.toThrow("TERMINAL_UNAVAILABLE");
     Object.defineProperty(input, "isTTY", { value: true }); Object.defineProperty(output, "isTTY", { value: true }); Object.defineProperty(input, "isRaw", { value: false }); input.setRawMode = vi.fn(() => input);
     const pending = requestDevtestProjectToken(input, output); input.write("\u001b"); await expect(pending).rejects.toThrow("CREDENTIAL_UNAVAILABLE");
+  });
+  it("reads an existing synthetic application session without echo and rejects conflicting identities", async () => {
+    const stream = () => { const input = new PassThrough() as unknown as NodeJS.ReadStream, output = new PassThrough() as unknown as NodeJS.WriteStream; Object.defineProperty(input, "isTTY", { value: true }); Object.defineProperty(output, "isTTY", { value: true }); Object.defineProperty(input, "isRaw", { value: false }); input.setRawMode = vi.fn(() => input); return { input, output }; };
+    const userId="11111111-1111-1111-1111-111111111111", token=`eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({userId})).toString("base64url")}.c2ln`;
+    const first=stream();let displayed="";first.output.on("data",chunk=>{displayed+=chunk.toString()});
+    const pending=requestDevtestApplicationSession(first.input,first.output);first.input.write(token+"\r");
+    expect(await pending).toEqual({token,userId});expect(displayed).not.toContain(token);expect(displayed).not.toContain(userId);
+    const next=stream(),bad=`eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({userId,sub:"22222222-2222-2222-2222-222222222222"})).toString("base64url")}.c2ln`;
+    const invalid=requestDevtestApplicationSession(next.input,next.output);next.input.write(bad+"\r");await expect(invalid).rejects.toThrow("APPLICATION_SESSION_UNAVAILABLE");
   });
   it("binds loopback, authenticates and serves only synthetic data", async () => {
     const html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");

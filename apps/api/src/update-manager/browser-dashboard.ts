@@ -15,8 +15,8 @@ const fixtureReader: typeof readRailwayStatus = async input => {
   return { instanceId: target.id, status: "UNKNOWN", authorizedToDeploy: false, source: "SIMULATED_UNVERIFIED", observedAt, reasons: [], services: { api: role("a"), web: role("b") } };
 };
 
-/** Read a project token only on the local terminal, without echo or persistence. */
-export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr): Promise<string> {
+/** Read a transient secret only from the local terminal, without echo or persistence. */
+function requestTerminalSecret(prompt: string, input: NodeJS.ReadStream, output: NodeJS.WriteStream): Promise<string> {
   if (!input.isTTY || !input.setRawMode || !output.isTTY || input.isRaw) return Promise.reject(Error("TERMINAL_UNAVAILABLE"));
   return new Promise((resolveToken, reject) => {
     let value = "", complete = false;
@@ -28,15 +28,33 @@ export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.st
     const onError = () => finish(false);
     const onData = (data: Buffer | string) => { for (const ch of data.toString("utf8")) { if (ch === "\u0003" || ch === "\u001b") return finish(false); if (ch === "\r" || ch === "\n") return finish(true); if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1); else if (ch >= "!" && ch <= "~" && value.length < 8192) value += ch; else return finish(false); } };
     const timer = setTimeout(() => finish(false), 25_000); timer.unref();
-    try { output.write("Token de proiect Railway DevTest (nu este afișat; Esc anulează): "); input.setRawMode(true); input.on("data", onData); input.once("error", onError); input.once("end", onError); input.resume(); }
+    try { output.write(prompt); input.setRawMode(true); input.on("data", onData); input.once("error", onError); input.once("end", onError); input.resume(); }
     catch { finish(false); }
   });
+}
+
+/** Read a project token only on the local terminal, without echo or persistence. */
+export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr): Promise<string> {
+  return requestTerminalSecret("Token de proiect Railway DevTest (nu este afișat; Esc anulează): ", input, output);
+}
+
+/** The user identity in a JWT is only a hint; the target API must authenticate it. */
+export async function requestDevtestApplicationSession(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr): Promise<{ token: string; userId: string }> {
+  const token = await requestTerminalSecret("Tokenul sesiunii existente a aplicației DevTest (nu este afișat; Esc anulează): ", input, output);
+  try {
+    if (token.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) throw Error();
+    const claims: unknown = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"));
+    if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw Error();
+    const value = claims as Record<string, unknown>, userId = value.userId ?? value.sub;
+    if (value.userId !== undefined && value.sub !== undefined && value.userId !== value.sub || typeof userId !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(userId)) throw Error();
+    return { token, userId };
+  } catch { throw Error("APPLICATION_SESSION_UNAVAILABLE"); }
 }
 
 /** Live mode is explicit process opt-in; the credential is requested lazily. */
 export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
   const live = process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1" && !process.env.VITEST;
-  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin, undefined, undefined, live ? requestDevtestProjectToken : undefined, live ? { enabled: true } : undefined);
+  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin, undefined, undefined, live ? requestDevtestProjectToken : undefined, live ? { enabled: true, appSession: requestDevtestApplicationSession } : undefined);
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
   const server = createBrowserDashboard(passphrase, html, pin);

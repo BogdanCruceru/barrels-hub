@@ -45,7 +45,7 @@ describe("DevTest integrated recovery release plan", () => {
     trusted.github.add(github);trusted.railway.add(railway);trusted.diff.add(diff);trusted.history.add(history);
     const context={github,railway,diff,history,selection:"source",sessionConnected:true,sessionExpiresAt};
     const plan=createDevtestRecoveryPlan(sha,null,now,null,context);
-    expect(plan.webOnlyPolicy).toMatchObject({profile:"DEVTEST_WEB_ONLY",source:"PASS",files:"PASS",rollback:"PROVIDER_AVAILABLE",restore:"NOT_TESTED",schema:"UNKNOWN",configuration:"UNKNOWN",postChecks:"UNKNOWN",verdict:"BLOCKED",authorizedToDeploy:false});
+    expect(plan.webOnlyPolicy).toMatchObject({profile:"DEVTEST_WEB_ONLY",source:"PASS",files:"PASS",sourceConfiguration:"UNKNOWN",rollback:"PROVIDER_AVAILABLE",restore:"NOT_TESTED",schema:"UNKNOWN",configuration:"UNKNOWN",postChecks:"UNKNOWN",verdict:"BLOCKED",authorizedToDeploy:false});
     expect(isTrustedDevtestRecovery(plan)).toBe(false);
     expect(createDevtestRecoveryPlan(sha,null,now,null,{...context,railway:{...railway,instanceId:"client-production"}}).webOnlyPolicy).toMatchObject({source:"UNKNOWN",files:"UNKNOWN",rollback:"UNKNOWN",verdict:"BLOCKED"});
     expect(createDevtestRecoveryPlan(sha,null,new Date(sessionExpiresAt+1),null,context).webOnlyPolicy).toMatchObject({source:"UNKNOWN",files:"UNKNOWN",rollback:"UNKNOWN",verdict:"BLOCKED"});
@@ -75,7 +75,9 @@ describe("DevTest integrated recovery release plan", () => {
     const smoke={status:'PUBLIC_WEB_SMOKE_OK',source:'FIXED_HTTPS_TLS',targetId:t.id,observedAt,expiresAt,authorizedToDeploy:false};trusted.smoke.add(smoke);
     const afterRailway={...railway,services:{api:{...railway.services.api},web:{...railway.services.web}}};trusted.railway.add(afterRailway);
     const checked=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,smoke,afterRailway});
-    expect(checked.webOnlyPolicy).toMatchObject({schema:'UNCHANGED_STATIC_MARKER',healthMechanism:'PUBLIC_TLS_SHELL_ASSET',postChecks:'UNKNOWN',configuration:'UNKNOWN',verdict:'BLOCKED'});
+    expect(checked.webOnlyPolicy).toMatchObject({schema:'UNCHANGED_STATIC_MARKER',sourceConfiguration:'UNCHANGED_AUTHENTICATED_DIFF',healthMechanism:'PUBLIC_TLS_SHELL_ASSET',postChecks:'UNKNOWN',configuration:'UNKNOWN',verdict:'BLOCKED'});
+    expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:{...marked}}).webOnlyPolicy?.sourceConfiguration).toBe('UNKNOWN');
+    expect(createDevtestRecoveryPlan(sha,null,new Date(sessionExpiresAt+1),local,{...context,diff:marked}).webOnlyPolicy?.sourceConfiguration).toBe('UNKNOWN');
     expect(check(checked,'schema_compatibility')).toBe('NO_SCHEMA_CHANGE_STATIC_MARKER');expect(check(checked,'health_verification')).toBe('UNKNOWN');
     const wrongAfter={...afterRailway,services:{...afterRailway.services,api:{...afterRailway.services.api,sha:'d'.repeat(40)}}};trusted.railway.add(wrongAfter);
     expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,smoke,afterRailway:wrongAfter}).webOnlyPolicy?.healthMechanism).toBe('UNKNOWN');

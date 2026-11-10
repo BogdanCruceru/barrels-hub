@@ -44,7 +44,7 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
         const observed = Date.parse(settings.observedAt), expires = Math.min(observed + 30000, expiry, operatorExpiresAt);
         if (!Number.isFinite(observed) || observed > now || expires <= now) return null;
         const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
-        const projection = Object.freeze({ targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, source: "RAILWAY_OAUTH" as const, scope: "SERVICE_SETTINGS_ONLY" as const, provenance: "VERIFIED" as const, observedAt: settings.observedAt, expiresAt: new Date(expires).toISOString(), build: settings.build, start: settings.start, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
+        const projection = Object.freeze({ targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, source: "RAILWAY_OAUTH" as const, scope: "SERVICE_SETTINGS_ONLY" as const, provenance: "VERIFIED" as const, observedAt: settings.observedAt, expiresAt: new Date(expires).toISOString(), build: settings.build, start: settings.start, builder: settings.builder, dockerfile: settings.dockerfile, configFile: settings.configFile, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
         verifiedWebSettings.add(projection); return projection;
       } catch { return null; }
     },

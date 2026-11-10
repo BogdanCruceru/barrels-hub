@@ -13,7 +13,7 @@ import { collectKnownDevtestChecksum } from "./backup-recovery-evidence";
 import { createDevtestWorkflow } from "./devtest-workflow";
 import { previewWebOnlyRelease } from "./release-plan";
 import { assessPreReleaseSafety } from "./pre-release-safety";
-import { collectHttpsHealth, collectDevtestWebSmoke, collectWebOnlySmoke } from "./https-health-collector";
+import { collectHttpsHealth, collectDevtestWebSmoke, collectWebOnlySmoke, collectAuthenticatedWebSmoke } from "./https-health-collector";
 import { isExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations } from "./devtest-approval-store";
 import { bindDevtestOperatorApproval, bindDevtestReconciliationReview, confirmDevtestWebInstall, executeDevtestWebOnly, inspectDevtestExecution, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
@@ -28,11 +28,11 @@ type Session = { token: string; expires: number; githubGeneration: number; railw
 export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: () => Promise<string>, liveOptions?: { enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown> }) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: () => Promise<string>, liveOptions?: { enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: () => Promise<{ token: string; userId: string }> }) {
   if (pin ? (!/^\d{4}$/.test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
   let session: Session | null = null, failures = 0, pinConsumed = false, lockedUntil = 0;
-  let expiryTimer: ReturnType<typeof setTimeout> | undefined;
+  let expiryTimer: ReturnType<typeof setTimeout> | undefined, appSessionInProgress = false;
   let store: DevtestApprovalStore | undefined;
   // An injected provider is never requested during verification or preparation.
   // Live configuration is possible only for DevTest and still needs a separate,
@@ -243,20 +243,36 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       } catch { return send(res, 200, JSON.stringify({ scope: "WEB_ONLY", targetId, candidateSha, evidence: { github: "UNKNOWN", railway: "UNKNOWN", recovery: "UNKNOWN" }, stops: ["EVIDENCE_UNAVAILABLE"], confirmationAvailable: false, executionMode: "OFFLINE_ONLY", liveConfigured: false, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
     }
     if (sharedResult && req.method === "GET") {
-      const owner = session, valid = () => session === owner && Date.now() < owner.expires && oauth?.state() === "CONNECTED";
+      const owner = session, valid = () => session === owner && !req.aborted && !res.destroyed && Date.now() < owner.expires && oauth?.state() === "CONNECTED";
       try {
         const snapshot = pendingReader(), operation = snapshot.status === "AVAILABLE" ? snapshot.operations.find(item => item.id === sharedResult[1]) : undefined, fixed = approvedWebOnlyTarget(operation?.targetId);
         if (!fixed || !operation?.baseline || !operation.dispatchAt || !["DISPATCH_RECORDED", "RECONCILIATION_REQUIRED"].includes(operation.state) || !valid() || !oauth) return send(res, 403, "RECONCILIATION_EVIDENCE_REQUIRED");
-        const before = await oauth.read(fixed.id, valid, owner.expires);
+        const previous = owner.sharedOperation, baseline = { apiSha: operation.baseline.apiSha, apiDeploymentId: operation.baseline.apiDeploymentId, webSha: operation.baseline.webSha, webDeploymentId: operation.baseline.webDeploymentId };
+        const sessionBound = !!(previous && previous.targetId === fixed.id && previous.intentId === operation.id && previous.sha === operation.sha && previous.apiSha === baseline.apiSha && previous.apiId === baseline.apiDeploymentId && previous.webSha === baseline.webSha && previous.webId === baseline.webDeploymentId);
+        let before = await oauth.read(fixed.id, valid, owner.expires);
         if (!valid()) return send(res, 409, "EVIDENCE_SUPERSEDED");
-        const [history, smoke, authenticatedSmoke] = await Promise.all([operation.providerDeploymentId && oauth.readWebHistory ? oauth.readWebHistory(valid, owner.expires, fixed.id).catch(() => null) : Promise.resolve(null), collectWebOnlySmoke(fixed.id).catch(() => null), isExactShaHttpTestDouble(liveOptions?.fake) && liveOptions?.postSmoke ? liveOptions.postSmoke(fixed.id).catch(() => null) : Promise.resolve(null)]);
+        let history = operation.providerDeploymentId && oauth.readWebHistory ? await oauth.readWebHistory(valid, owner.expires, fixed.id).catch(() => null) : null;
+        const preliminary = () => reconcileDevtestWebOnly(operation.sha, operation.baseline!.apiSha, operation.baseline!.apiDeploymentId, before, null, { connected: valid(), expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt });
+        let appSession: { token: string; userId: string } | null = null;
+        const initial = preliminary();
+        if (sessionBound && fixed.id === "development-test" && executionMode(fixed.id) === "LIVE_DEVTEST_CONFIGURED" && liveOptions?.appSession && initial.providerDisposition === "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED" && initial.api === "MATCHES_DECLARED_BASELINE_UNVERIFIED") {
+          if (appSessionInProgress) return send(res, 409, "APPLICATION_SMOKE_IN_PROGRESS");
+          appSessionInProgress = true;
+          try { appSession = await liveOptions.appSession(); } catch { appSession = null; } finally { appSessionInProgress = false; }
+          if (!valid()) return send(res, 409, "EVIDENCE_SUPERSEDED");
+          // The operator may take time at the terminal; renew provider evidence.
+          before = await oauth.read(fixed.id, valid, owner.expires);
+          history = oauth.readWebHistory ? await oauth.readWebHistory(valid, owner.expires, fixed.id).catch(() => null) : null;
+          const renewed = preliminary();
+          if (!valid() || renewed.providerDisposition !== "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED" || renewed.api !== "MATCHES_DECLARED_BASELINE_UNVERIFIED") appSession = null;
+        }
+        const [smoke, authenticatedSmoke] = await Promise.all([collectWebOnlySmoke(fixed.id).catch(() => null), isExactShaHttpTestDouble(liveOptions?.fake) && liveOptions?.postSmoke ? liveOptions.postSmoke(fixed.id).catch(() => null) : appSession ? collectAuthenticatedWebSmoke(fixed.id, appSession).catch(() => null) : Promise.resolve(null)]);
+        appSession = null;
         const after = await oauth.read(fixed.id, valid, owner.expires), current = pendingReader(), unchanged = current.status === "AVAILABLE" ? current.operations.find(item => item.id === operation.id) : undefined;
         if (!valid() || !unchanged || JSON.stringify(unchanged) !== JSON.stringify(operation)) return send(res, 409, "EVIDENCE_SUPERSEDED");
         const report = reconcileDevtestWebOnly(operation.sha, operation.baseline.apiSha, operation.baseline.apiDeploymentId, before, null, { connected: true, expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, afterRailwayProof: after, smoke, authenticatedSmoke });
-        const previous = owner.sharedOperation, baseline = { apiSha: operation.baseline.apiSha, apiDeploymentId: operation.baseline.apiDeploymentId, webSha: operation.baseline.webSha, webDeploymentId: operation.baseline.webDeploymentId };
-        const sessionBound = !!(previous && previous.targetId === fixed.id && previous.intentId === operation.id && previous.sha === operation.sha && previous.apiSha === baseline.apiSha && previous.apiId === baseline.apiDeploymentId && previous.webSha === baseline.webSha && previous.webId === baseline.webDeploymentId);
         owner.sharedReview = { intentId: operation.id, targetId: fixed.id, report, baseline, sessionBound };
-        return send(res, 200, JSON.stringify({ ...report, reviewId: operation.id, targetId: fixed.id, baselineProvenance: sessionBound ? "SESSION_BOUND" : "LOCAL_UNVERIFIED", reviewBlocker: sessionBound ? null : "PRE_DISPATCH_BASELINE_NOT_INDEPENDENTLY_AUTHENTICATED", executionMode: "OFFLINE_ONLY" }), "application/json; charset=utf-8");
+        return send(res, 200, JSON.stringify({ ...report, reviewId: operation.id, targetId: fixed.id, baselineProvenance: sessionBound ? "SESSION_BOUND" : "LOCAL_UNVERIFIED", reviewBlocker: sessionBound ? null : "PRE_DISPATCH_BASELINE_NOT_INDEPENDENTLY_AUTHENTICATED", executionMode: executionMode(fixed.id) }), "application/json; charset=utf-8");
       } catch { return send(res, 503, "RECONCILIATION_UNAVAILABLE"); }
     }
     if (req.url === "/devtest-pending" && req.method === "GET") { try { return send(res, 200, JSON.stringify(pendingReader()), "application/json; charset=utf-8"); } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", operations: [], authorizedToDeploy: false }), "application/json; charset=utf-8"); } }

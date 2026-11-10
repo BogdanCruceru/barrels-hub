@@ -36,7 +36,7 @@ describe("Railway OAuth transport", () => {
 });
 
 describe("DevTest Web service settings", () => {
-  const payload = () => ({ data: { service: { id: target.webServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.webServiceId, environmentId: target.environmentId, buildCommand: "pnpm --filter @barrels/web build", startCommand: "pnpm --filter @barrels/web dev", rootDirectory: null, healthcheckPath: null } } });
+  const payload = () => ({ data: { service: { id: target.webServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.webServiceId, environmentId: target.environmentId, buildCommand: "pnpm --filter @barrels/web build", startCommand: "pnpm --filter @barrels/web dev", rootDirectory: null, healthcheckPath: null, builder: "RAILPACK", dockerfilePath: null as string | null, railwayConfigFile: "/apps/web/railway.toml" as string | null } } });
   it("uses only the fixed Web identity and never treats a mock or setting as effective deployment config", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const request = JSON.parse(String(init?.body));
@@ -45,9 +45,15 @@ describe("DevTest Web service settings", () => {
       return response(payload());
     });
     const result = await readDevtestWebSettings("synthetic-token", fetcher);
-    expect(result).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", build: "EXPECTED_WEB_BUILD", start: "DEV_SERVER_SETTING", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+    expect(result).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", build: "EXPECTED_WEB_BUILD", start: "DEV_SERVER_SETTING", builder: "RAILPACK", dockerfile: "UNSET", configFile: "EXPECTED_SERVICE_FILE", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
     expect(isTrustedDevtestWebSettings(result)).toBe(false);
     expect(JSON.stringify(result)).not.toContain("synthetic-token"); expect(fetcher).toHaveBeenCalledOnce();
+  });
+  it("classifies service paths without claiming an effective future configuration or leaking arbitrary values", async () => {
+    const expected=payload();expected.data.serviceInstance.builder='DOCKERFILE';expected.data.serviceInstance.dockerfilePath='/Dockerfile.web';
+    expect(await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(expected)))).toMatchObject({builder:'DOCKERFILE',dockerfile:'EXPECTED_SERVICE_PATH',configFile:'EXPECTED_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN'});
+    const other=payload();other.data.serviceInstance.dockerfilePath='synthetic-private-path';other.data.serviceInstance.railwayConfigFile='synthetic-private-config';
+    const result=await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(other)));expect(result).toMatchObject({dockerfile:'OTHER_SERVICE_PATH',configFile:'OTHER_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN'});expect(JSON.stringify(result)).not.toContain('synthetic-private');
   });
   it("fails closed on wrong identities, missing fields, provider errors and network failures", async () => {
     const wrong = payload(); wrong.data.environment.projectId = "wrong";
