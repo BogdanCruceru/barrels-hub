@@ -19,6 +19,12 @@ export function validateApprovedTargets(input: readonly ApprovedTarget[]): boole
 }
 if (!validateApprovedTargets(entries)) throw new Error("INVALID_APPROVED_TARGETS");
 export const APPROVED_READ_ONLY_TARGETS: readonly ApprovedTarget[] = Object.freeze(entries.map(entry => Object.freeze(entry)));
+/** Only these two instances have a Web-only release path. Never accept raw IDs. */
+export type WebOnlyTargetId = "development-test" | "client-production";
+export function approvedWebOnlyTarget(id: unknown): ApprovedTarget | null {
+  if (id !== "development-test" && id !== "client-production") return null;
+  return APPROVED_READ_ONLY_TARGETS.find(value => value.id === id) ?? null;
+}
 /** A target without an explicit source approval cannot discover a release candidate. */
 export const APPROVED_GITHUB_SOURCE_REFS: Readonly<Record<string, string | null>> = Object.freeze({
   "development-test": "refs/heads/codex/approval-no-self-20261030",

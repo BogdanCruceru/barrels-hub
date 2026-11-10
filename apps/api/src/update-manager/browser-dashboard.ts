@@ -33,10 +33,9 @@ export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.st
   });
 }
 
-/** Fixed local-only reader; live execution is a separate, explicit process opt-in. */
+/** Fixed local-only reader; no live write credential is connected in this build. */
 export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
-  const enabled = process.env.UPDATE_MANAGER_ENABLE_DEVTEST_WEB_LIVE === "1" && process.platform === "win32" && !!process.stdin.isTTY && !!process.stderr.isTTY;
-  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin, undefined, undefined, enabled ? () => requestDevtestProjectToken() : undefined, enabled ? { enabled: true } : undefined);
+  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin);
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
   const server = createBrowserDashboard(passphrase, html, pin);

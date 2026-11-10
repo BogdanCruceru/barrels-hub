@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { request } from "node:https";
-import { APPROVED_GITHUB_SOURCE_REFS, approvedGitHubRef } from "./approved-read-only-targets";
-import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { APPROVED_GITHUB_SOURCE_REFS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { isTrustedBrowserObservation } from "./browser-oauth";
 
 const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/heads/codex/approval-no-self-20261030";
@@ -13,6 +12,7 @@ const verifiedCandidates = new WeakSet<object>();
 const verifiedWebDiffs = new WeakSet<object>();
 export const isTrustedGithubCandidate = (value: unknown) => !!value && typeof value === "object" && verifiedCandidates.has(value);
 export const isTrustedDevtestWebDiff = (value: unknown) => !!value && typeof value === "object" && verifiedWebDiffs.has(value);
+export const isTrustedWebOnlyDiff = isTrustedDevtestWebDiff;
 const unknown = (instanceId: string, ref: string | null, status: "UNKNOWN" | "CONFIGURATION_REQUIRED" = "UNKNOWN"): Evidence => ({ status, approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref, sha: null, observedAt: null, expiresAt: null, instanceId });
 
 /** Provider-shaped JSON alone cannot create authenticated evidence. */
@@ -103,9 +103,11 @@ export async function readVerifiedGitHubCandidate(instanceId: string = "developm
   } catch { return unknown(instanceId, ref); } finally { token = undefined; }
 }
 
-/** Fixed DevTest target, current Railway Web SHA and allowlisted ref; never accepts JSON as proof. */
-export async function readVerifiedDevtestWebDiff(candidateProof: unknown, railwayProof: unknown, selection: string, sessionExpiresAt: number, validSession: () => boolean) {
-  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, gh = candidateProof as Evidence | undefined, rail = railwayProof as Record<string, any> | undefined, ref = approvedGitHubRef(target.id, selection);
+/** Fixed target, current Railway Web SHA and allowlisted ref; never accepts JSON as proof. */
+export async function readVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unknown, railwayProof: unknown, selection: string, sessionExpiresAt: number, validSession: () => boolean) {
+  const target = approvedWebOnlyTarget(targetId), gh = candidateProof as Evidence | undefined, rail = railwayProof as Record<string, any> | undefined;
+  if (!target) return { status: "UNKNOWN" as const, authorizedToDeploy: false as const };
+  const ref = approvedGitHubRef(target.id, selection);
   const now = Date.now(), fresh = (start: unknown, end: unknown) => typeof start === "string" && typeof end === "string" && Number.isFinite(Date.parse(start)) && Number.isFinite(Date.parse(end)) && Date.parse(start) <= now && Date.parse(end) > now && Date.parse(end) - Date.parse(start) <= 30000 && Date.parse(end) <= sessionExpiresAt;
   const unknown = () => ({ status: "UNKNOWN" as const, authorizedToDeploy: false as const });
   if (!ref || !Number.isSafeInteger(sessionExpiresAt) || sessionExpiresAt <= now || !validSession() || !gh || !isTrustedGithubCandidate(gh) || gh.instanceId !== target.id || gh.repository !== REPO || gh.ref !== ref || gh.status !== "VERIFIED_SOURCE" || !sha(gh.sha) || gh.authorizedToDeploy !== false || gh.approvedForRelease !== false || !fresh(gh.observedAt, gh.expiresAt) || !rail || !isTrustedBrowserObservation(rail, target.id) || rail.instanceId !== target.id || rail.projectId !== target.projectId || rail.environmentId !== target.environmentId || rail.source !== "RAILWAY_OAUTH" || rail.provenance !== "VERIFIED" || rail.authorizedToDeploy !== false || rail.services?.web?.serviceId !== target.webServiceId || rail.services?.web?.state !== "SUCCESS" || !sha(rail.services?.web?.sha) || !fresh(rail.observedAt, rail.expiresAt)) return unknown();
@@ -123,4 +125,9 @@ export async function readVerifiedDevtestWebDiff(candidateProof: unknown, railwa
     const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
+}
+
+/** Compatibility wrapper for the existing DevTest dashboard. */
+export function readVerifiedDevtestWebDiff(candidateProof: unknown, railwayProof: unknown, selection: string, sessionExpiresAt: number, validSession: () => boolean) {
+  return readVerifiedWebOnlyDiff("development-test", candidateProof, railwayProof, selection, sessionExpiresAt, validSession);
 }

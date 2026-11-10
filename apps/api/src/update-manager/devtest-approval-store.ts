@@ -2,13 +2,14 @@ import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, lstatSync, existsSync, accessSync, constants } from "node:fs";
 import { join, parse } from "node:path";
-import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { consumeDevtestReconciliationReview } from "./devtest-execution-coordinator";
 
 const target = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!;
 const clientTarget = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "client-production")!;
 const clientWebAction = "PREPARE_CLIENT_WEB_ONLY";
 const devtestWebAction = "PREPARE_DEVTEST_WEB_ONLY";
+const sharedWebAction = "EXECUTE_WEB_ONLY";
 const shaPattern = /^[a-f0-9]{40}$/;
 const uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const iso = (n: number) => new Date(n).toISOString();
@@ -18,14 +19,14 @@ const validBaseline = (b: WebBaseline) => !!b && shaPattern.test(b.apiSha) && sh
 /** Local operator declarations only: never supplies release authority. */
 export class DevtestApprovalStore {
   private db: DatabaseSync;
-  private version: 1 | 2 | 3 | 4 = 1;
+  private version: 1 | 2 | 3 | 4 | 5 = 1;
   /** Any unresolved DevTest Web-affecting intent blocks another candidate or scope. */
   private assertNoPendingDevtestWeb() {
     const query = this.version === 4 ? "SELECT attempts.id FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id WHERE approvals.id IS NULL OR ((approvals.project_id=? OR approvals.environment_id=? OR approvals.web_service_id=?) AND (attempts.state NOT IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=attempts.id AND e.outcome=attempts.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=attempts.id AND x.outcome IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE'))=1))) LIMIT 1" : "SELECT attempts.id FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id WHERE approvals.id IS NULL OR approvals.project_id=? OR approvals.environment_id=? OR approvals.web_service_id=? LIMIT 1";
     const pending = this.db.prepare(query).get(target.projectId, target.environmentId, target.webServiceId);
     if (pending) throw Error("INTENT_BLOCKED");
   }
-  constructor(path: string) {
+  constructor(path: string, options?: { newVersion?: 4 | 5 }) {
     const existed = existsSync(path);
     this.db = new DatabaseSync(path, { timeout: 0 });
     try {
@@ -35,20 +36,24 @@ export class DevtestApprovalStore {
       const check = this.db.prepare("PRAGMA quick_check").all();
       if (check.length !== 1 || check[0]?.quick_check !== "ok") throw Error("STORE_CORRUPT");
       const version = this.db.prepare("PRAGMA user_version").get()?.user_version;
-      // Only a new file receives v4. Existing v1/v2/v3 journals are never migrated.
-      if (!existed && version === 0) this.db.exec("BEGIN IMMEDIATE; CREATE TABLE approvals (id TEXT PRIMARY KEY, repository TEXT NOT NULL, sha TEXT NOT NULL, project_id TEXT NOT NULL, environment_id TEXT NOT NULL, api_service_id TEXT NOT NULL, web_service_id TEXT NOT NULL, action TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, evidence_hash TEXT NOT NULL); CREATE TABLE attempts (id TEXT PRIMARY KEY, approval_id TEXT NOT NULL, scope_key TEXT NOT NULL UNIQUE, state TEXT NOT NULL CHECK(state IN ('PREPARED_NOT_EXECUTED','RECONCILIATION_REQUIRED','RECONCILED_SUCCESS','RECONCILED_FAILURE')), created_at TEXT NOT NULL, FOREIGN KEY(approval_id) REFERENCES approvals(id)); CREATE TABLE web_dispatches (attempt_id TEXT NOT NULL PRIMARY KEY, dispatch_at TEXT NOT NULL, provider_deployment_id TEXT, FOREIGN KEY(attempt_id) REFERENCES attempts(id)); CREATE TABLE web_baselines (attempt_id TEXT NOT NULL PRIMARY KEY, api_sha TEXT NOT NULL, api_deployment_id TEXT NOT NULL, web_sha TEXT NOT NULL, web_deployment_id TEXT NOT NULL, FOREIGN KEY(attempt_id) REFERENCES attempts(id)); CREATE TABLE web_reconciliation_events (id TEXT NOT NULL PRIMARY KEY, attempt_id TEXT NOT NULL, observed_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN ('OBSERVED_UNCERTAIN','RECONCILED_SUCCESS','RECONCILED_FAILURE')), provider_deployment_id TEXT, evidence_hash TEXT NOT NULL, FOREIGN KEY(attempt_id) REFERENCES attempts(id), UNIQUE(attempt_id,evidence_hash)); PRAGMA user_version=4; COMMIT;");
+      // A new file may use v5; existing journals are never migrated implicitly.
+      if (!existed && version === 0) {
+        const states = options?.newVersion === 5 ? "'PREPARED_NOT_EXECUTED','DISPATCH_RECORDED','RECONCILIATION_REQUIRED','VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE'" : "'PREPARED_NOT_EXECUTED','RECONCILIATION_REQUIRED','RECONCILED_SUCCESS','RECONCILED_FAILURE'";
+        const outcomes = options?.newVersion === 5 ? "'OBSERVED_UNCERTAIN','VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE'" : "'OBSERVED_UNCERTAIN','RECONCILED_SUCCESS','RECONCILED_FAILURE'";
+        this.db.exec(`BEGIN IMMEDIATE; CREATE TABLE approvals (id TEXT PRIMARY KEY, repository TEXT NOT NULL, sha TEXT NOT NULL, project_id TEXT NOT NULL, environment_id TEXT NOT NULL, api_service_id TEXT NOT NULL, web_service_id TEXT NOT NULL, action TEXT NOT NULL, created_at TEXT NOT NULL, expires_at TEXT NOT NULL, evidence_hash TEXT NOT NULL); CREATE TABLE attempts (id TEXT PRIMARY KEY, approval_id TEXT NOT NULL, scope_key TEXT NOT NULL UNIQUE, state TEXT NOT NULL CHECK(state IN (${states})), created_at TEXT NOT NULL, FOREIGN KEY(approval_id) REFERENCES approvals(id)); CREATE TABLE web_dispatches (attempt_id TEXT NOT NULL PRIMARY KEY, dispatch_at TEXT NOT NULL, provider_deployment_id TEXT, FOREIGN KEY(attempt_id) REFERENCES attempts(id)); CREATE TABLE web_baselines (attempt_id TEXT NOT NULL PRIMARY KEY, api_sha TEXT NOT NULL, api_deployment_id TEXT NOT NULL, web_sha TEXT NOT NULL, web_deployment_id TEXT NOT NULL, FOREIGN KEY(attempt_id) REFERENCES attempts(id)); CREATE TABLE web_reconciliation_events (id TEXT NOT NULL PRIMARY KEY, attempt_id TEXT NOT NULL, observed_at TEXT NOT NULL, outcome TEXT NOT NULL CHECK(outcome IN (${outcomes})), provider_deployment_id TEXT, evidence_hash TEXT NOT NULL, FOREIGN KEY(attempt_id) REFERENCES attempts(id), UNIQUE(attempt_id,evidence_hash)); PRAGMA user_version=${options?.newVersion === 5 ? 5 : 4}; COMMIT;`);
+      }
       const approvals = this.db.prepare("PRAGMA table_info(approvals)").all(), attempts = this.db.prepare("PRAGMA table_info(attempts)").all();
       const index = this.db.prepare("PRAGMA index_list(attempts)").all().find(i => i.unique === 1 && i.origin === "u");
       const indexColumns = typeof index?.name === "string" ? this.db.prepare("SELECT name FROM pragma_index_info(?)").all(index.name) : [];
       const currentVersion = this.db.prepare("PRAGMA user_version").get()?.user_version;
-      const dispatches = currentVersion === 2 || currentVersion === 3 || currentVersion === 4 ? this.db.prepare("PRAGMA table_info(web_dispatches)").all() : [];
-      const dispatchForeignKeys = currentVersion === 2 || currentVersion === 3 || currentVersion === 4 ? this.db.prepare("PRAGMA foreign_key_list(web_dispatches)").all() : [];
-      const baselines = currentVersion === 3 || currentVersion === 4 ? this.db.prepare("PRAGMA table_info(web_baselines)").all() : [];
-      const baselineForeignKeys = currentVersion === 3 || currentVersion === 4 ? this.db.prepare("PRAGMA foreign_key_list(web_baselines)").all() : [];
-      const events = currentVersion === 4 ? this.db.prepare("PRAGMA table_info(web_reconciliation_events)").all() : [];
-      const eventForeignKeys = currentVersion === 4 ? this.db.prepare("PRAGMA foreign_key_list(web_reconciliation_events)").all() : [];
-      const eventUnique = currentVersion === 4 && this.db.prepare("PRAGMA index_list(web_reconciliation_events)").all().some(i=>i.unique===1 && i.origin==="u" && typeof i.name==="string" && this.db.prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno").all(i.name).map(c=>c.name).join(",")==="attempt_id,evidence_hash");
-      if ((currentVersion !== 1 && currentVersion !== 2 && currentVersion !== 3 && currentVersion !== 4) || approvals.map(c => c.name).join(",") !== "id,repository,sha,project_id,environment_id,api_service_id,web_service_id,action,created_at,expires_at,evidence_hash" || attempts.map(c => c.name).join(",") !== "id,approval_id,scope_key,state,created_at" || indexColumns.length !== 1 || indexColumns[0]?.name !== "scope_key" || (currentVersion >= 2 && (dispatches.map(c => c.name).join(",") !== "attempt_id,dispatch_at,provider_deployment_id" || dispatches[0]?.pk !== 1 || dispatches[0]?.notnull !== 1 || dispatches[1]?.notnull !== 1 || dispatchForeignKeys.length !== 1 || dispatchForeignKeys[0]?.table !== "attempts" || dispatchForeignKeys[0]?.from !== "attempt_id" || dispatchForeignKeys[0]?.to !== "id" || this.db.prepare("PRAGMA foreign_key_check(web_dispatches)").all().length !== 0)) || (currentVersion >= 3 && (baselines.map(c => c.name).join(",") !== "attempt_id,api_sha,api_deployment_id,web_sha,web_deployment_id" || baselines[0]?.pk !== 1 || baselines.some(c => c.notnull !== 1) || baselineForeignKeys.length !== 1 || baselineForeignKeys[0]?.table !== "attempts" || baselineForeignKeys[0]?.from !== "attempt_id" || baselineForeignKeys[0]?.to !== "id" || this.db.prepare("PRAGMA foreign_key_check(web_baselines)").all().length !== 0)) || (currentVersion === 4 && (events.map(c=>c.name).join(",")!=="id,attempt_id,observed_at,outcome,provider_deployment_id,evidence_hash" || events[0]?.pk!==1 || [0,1,2,3,5].some(i=>events[i]?.notnull!==1) || !eventUnique || eventForeignKeys.length!==1 || eventForeignKeys[0]?.table!=="attempts" || eventForeignKeys[0]?.from!=="attempt_id" || eventForeignKeys[0]?.to!=="id" || this.db.prepare("PRAGMA foreign_key_check(web_reconciliation_events)").all().length!==0))) throw Error("STORE_SCHEMA_INVALID");
+      const dispatches = typeof currentVersion === "number" && currentVersion >= 2 ? this.db.prepare("PRAGMA table_info(web_dispatches)").all() : [];
+      const dispatchForeignKeys = typeof currentVersion === "number" && currentVersion >= 2 ? this.db.prepare("PRAGMA foreign_key_list(web_dispatches)").all() : [];
+      const baselines = typeof currentVersion === "number" && currentVersion >= 3 ? this.db.prepare("PRAGMA table_info(web_baselines)").all() : [];
+      const baselineForeignKeys = typeof currentVersion === "number" && currentVersion >= 3 ? this.db.prepare("PRAGMA foreign_key_list(web_baselines)").all() : [];
+      const events = currentVersion === 4 || currentVersion === 5 ? this.db.prepare("PRAGMA table_info(web_reconciliation_events)").all() : [];
+      const eventForeignKeys = currentVersion === 4 || currentVersion === 5 ? this.db.prepare("PRAGMA foreign_key_list(web_reconciliation_events)").all() : [];
+      const eventUnique = (currentVersion === 4 || currentVersion === 5) && this.db.prepare("PRAGMA index_list(web_reconciliation_events)").all().some(i=>i.unique===1 && i.origin==="u" && typeof i.name==="string" && this.db.prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno").all(i.name).map(c=>c.name).join(",")==="attempt_id,evidence_hash");
+      if ((currentVersion !== 1 && currentVersion !== 2 && currentVersion !== 3 && currentVersion !== 4 && currentVersion !== 5) || approvals.map(c => c.name).join(",") !== "id,repository,sha,project_id,environment_id,api_service_id,web_service_id,action,created_at,expires_at,evidence_hash" || attempts.map(c => c.name).join(",") !== "id,approval_id,scope_key,state,created_at" || indexColumns.length !== 1 || indexColumns[0]?.name !== "scope_key" || (currentVersion >= 2 && (dispatches.map(c => c.name).join(",") !== "attempt_id,dispatch_at,provider_deployment_id" || dispatches[0]?.pk !== 1 || dispatches[0]?.notnull !== 1 || dispatches[1]?.notnull !== 1 || dispatchForeignKeys.length !== 1 || dispatchForeignKeys[0]?.table !== "attempts" || dispatchForeignKeys[0]?.from !== "attempt_id" || dispatchForeignKeys[0]?.to !== "id" || this.db.prepare("PRAGMA foreign_key_check(web_dispatches)").all().length !== 0)) || (currentVersion >= 3 && (baselines.map(c => c.name).join(",") !== "attempt_id,api_sha,api_deployment_id,web_sha,web_deployment_id" || baselines[0]?.pk !== 1 || baselines.some(c => c.notnull !== 1) || baselineForeignKeys.length !== 1 || baselineForeignKeys[0]?.table !== "attempts" || baselineForeignKeys[0]?.from !== "attempt_id" || baselineForeignKeys[0]?.to !== "id" || this.db.prepare("PRAGMA foreign_key_check(web_baselines)").all().length !== 0)) || ((currentVersion === 4 || currentVersion === 5) && (events.map(c=>c.name).join(",")!=="id,attempt_id,observed_at,outcome,provider_deployment_id,evidence_hash" || events[0]?.pk!==1 || [0,1,2,3,5].some(i=>events[i]?.notnull!==1) || !eventUnique || eventForeignKeys.length!==1 || eventForeignKeys[0]?.table!=="attempts" || eventForeignKeys[0]?.from!=="attempt_id" || eventForeignKeys[0]?.to!=="id" || this.db.prepare("PRAGMA foreign_key_check(web_reconciliation_events)").all().length!==0))) throw Error("STORE_SCHEMA_INVALID");
       this.version = currentVersion;
       this.db.exec("PRAGMA foreign_keys=ON;");
     } catch { this.db.close(); throw Error("STORE_UNAVAILABLE"); }
@@ -152,6 +157,77 @@ export class DevtestApprovalStore {
       return { eventId:id, state:review.outcome==="OBSERVED_UNCERTAIN"?"RECONCILIATION_REQUIRED" as const:review.outcome, provenance:"LOCAL_AUDIT_ONLY" as const, authorizedToDeploy:false as const, retry:"NEVER_AUTOMATIC" as const };
     } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("RECONCILIATION_BLOCKED"); }
   }
+  /** The shared executor uses v5 only. Older journals remain unchanged and block it. */
+  supportsSharedWebOnly() { return this.version === 5; }
+  private assertNoPendingWeb(targetId: unknown) {
+    const fixed = approvedWebOnlyTarget(targetId);
+    if (!fixed || this.version !== 5) throw Error("JOURNAL_UPGRADE_REQUIRED");
+    const pending = this.db.prepare("SELECT a.id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id WHERE p.id IS NULL OR ((p.project_id=? OR p.environment_id=? OR p.web_service_id=?) AND (a.state NOT IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=a.id AND e.outcome=a.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=a.id AND x.outcome IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE'))=1))) LIMIT 1").get(fixed.projectId, fixed.environmentId, fixed.webServiceId);
+    if (pending) throw Error("INTENT_BLOCKED");
+  }
+  /** One transaction creates a target-bound approval and a new durable operation. */
+  recordWebOnlyOperation(targetId: unknown, sha: string, expiresAt: number, evidenceHash: string, baseline: WebBaseline, now = Date.now()) {
+    const fixed = approvedWebOnlyTarget(targetId);
+    if (!fixed || this.version !== 5 || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !validBaseline(baseline) || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 120000) throw Error("INVALID_APPROVAL");
+    const approvalId = randomUUID(), intentId = randomUUID(), scopeKey = `${fixed.id}:${sharedWebAction}:${sha}:${intentId}`;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.assertNoPendingWeb(fixed.id);
+      this.db.prepare("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(approvalId, "BogdanCruceru/barrels-hub", sha, fixed.projectId, fixed.environmentId, fixed.apiServiceId, fixed.webServiceId, sharedWebAction, iso(now), iso(expiresAt), evidenceHash);
+      this.db.prepare("INSERT INTO attempts VALUES (?,?,?,?,?)").run(intentId, approvalId, scopeKey, "PREPARED_NOT_EXECUTED", iso(now));
+      this.db.prepare("INSERT INTO web_baselines VALUES (?,?,?,?,?)").run(intentId, baseline.apiSha, baseline.apiDeploymentId, baseline.webSha, baseline.webDeploymentId);
+      this.db.exec("COMMIT");
+      return { approvalId, intentId, state: "PREPARED_NOT_EXECUTED" as const, targetId: fixed.id, scope: "WEB_ONLY" as const, api: "UNCHANGED" as const, authorizedToDeploy: false as const };
+    } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("INTENT_BLOCKED"); }
+  }
+  /** The durable dispatch fence precedes any request; it does not prove a request left. */
+  claimWebOnlyIntent(targetId: unknown, id: string, approvalId: string, sha: string, evidenceHash: string, expiresAt: number, now = Date.now()) {
+    const fixed = approvedWebOnlyTarget(targetId);
+    if (!fixed || this.version !== 5 || !uuidPattern.test(id) || !uuidPattern.test(approvalId) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(now) || expiresAt <= now) throw Error("INTENT_BLOCKED");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const intent = this.inspectIntent(id), row = this.db.prepare("SELECT scope_key FROM attempts WHERE id=?").get(id), baseline = this.inspectWebBaseline(id);
+      if (!intent || !baseline || row?.scope_key !== `${fixed.id}:${sharedWebAction}:${sha}:${id}` || intent.state !== "PREPARED_NOT_EXECUTED" || intent.approvalId !== approvalId || intent.sha !== sha || intent.repository !== "BogdanCruceru/barrels-hub" || intent.projectId !== fixed.projectId || intent.environmentId !== fixed.environmentId || intent.apiServiceId !== fixed.apiServiceId || intent.webServiceId !== fixed.webServiceId || intent.action !== sharedWebAction || intent.evidenceHash !== evidenceHash || intent.expiresAt !== iso(expiresAt)) throw Error("INTENT_BLOCKED");
+      if (this.db.prepare("UPDATE attempts SET state='DISPATCH_RECORDED' WHERE id=? AND state='PREPARED_NOT_EXECUTED'").run(id).changes !== 1) throw Error("INTENT_BLOCKED");
+      this.db.prepare("INSERT INTO web_dispatches VALUES (?,?,NULL)").run(id, iso(now));
+      this.db.exec("COMMIT");
+      return { state: "DISPATCH_RECORDED" as const, authorizedToDeploy: false as const };
+    } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("INTENT_BLOCKED"); }
+  }
+  recordWebOnlyReceipt(targetId: unknown, id: string, approvalId: string, sha: string, evidenceHash: string, deploymentId: string) {
+    const fixed = approvedWebOnlyTarget(targetId);
+    if (!fixed || this.version !== 5 || !uuidPattern.test(id) || !uuidPattern.test(approvalId) || !uuidPattern.test(deploymentId) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash)) throw Error("RECEIPT_BLOCKED");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const intent = this.inspectIntent(id), scope = this.db.prepare("SELECT scope_key FROM attempts WHERE id=?").get(id);
+      if (!intent || scope?.scope_key !== `${fixed.id}:${sharedWebAction}:${sha}:${id}` || intent.state !== "DISPATCH_RECORDED" || intent.approvalId !== approvalId || intent.sha !== sha || intent.evidenceHash !== evidenceHash || intent.action !== sharedWebAction || intent.repository !== "BogdanCruceru/barrels-hub" || intent.projectId !== fixed.projectId || intent.environmentId !== fixed.environmentId || intent.apiServiceId !== fixed.apiServiceId || intent.webServiceId !== fixed.webServiceId) throw Error("RECEIPT_BLOCKED");
+      if (this.db.prepare("UPDATE web_dispatches SET provider_deployment_id=? WHERE attempt_id=? AND provider_deployment_id IS NULL").run(deploymentId, id).changes !== 1) throw Error("RECEIPT_BLOCKED");
+      this.db.exec("COMMIT"); return { state: "DISPATCH_RECORDED" as const, provenance: "LOCAL_UNVERIFIED" as const, authorizedToDeploy: false as const };
+    } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("RECEIPT_BLOCKED"); }
+  }
+  markWebOnlyUncertain(targetId: unknown, id: string) {
+    const fixed = approvedWebOnlyTarget(targetId), intent = this.inspectIntent(id);
+    if (!fixed || this.version !== 5 || !intent || intent.action !== sharedWebAction || intent.projectId !== fixed.projectId || intent.environmentId !== fixed.environmentId || intent.apiServiceId !== fixed.apiServiceId || intent.webServiceId !== fixed.webServiceId || intent.state !== "DISPATCH_RECORDED" || this.db.prepare("UPDATE attempts SET state='RECONCILIATION_REQUIRED' WHERE id=? AND state='DISPATCH_RECORDED'").run(id).changes !== 1) throw Error("INTENT_BLOCKED");
+    return { state: "RECONCILIATION_REQUIRED" as const, authorizedToDeploy: false as const };
+  }
+  /** Only a fresh in-process review capability can close a shared operation. */
+  recordWebOnlyReconciliation(capability: unknown, now = Date.now()) {
+    if (this.version !== 5 || !Number.isSafeInteger(now)) throw Error("JOURNAL_UPGRADE_REQUIRED");
+    const review = consumeDevtestReconciliationReview(capability), fixed = approvedWebOnlyTarget(review?.targetId);
+    if (!fixed || !review || !uuidPattern.test(review.intentId) || !shaPattern.test(review.candidateSha) || !validBaseline(review.baseline) || !/^[a-f0-9]{64}$/.test(review.evidenceHash) || !["OBSERVED_UNCERTAIN", "VERIFIED_SUCCESS", "RECONCILED_FAILURE"].includes(review.outcome) || review.providerId !== null && !uuidPattern.test(review.providerId)) throw Error("RECONCILIATION_BLOCKED");
+    const observed = Date.parse(review.observedAt);
+    if (!Number.isFinite(observed) || new Date(observed).toISOString() !== review.observedAt || observed > now || now - observed > 30000) throw Error("RECONCILIATION_BLOCKED");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const intent = this.inspectIntent(review.intentId), baseline = this.inspectWebBaseline(review.intentId), dispatch = this.db.prepare("SELECT dispatch_at,provider_deployment_id FROM web_dispatches WHERE attempt_id=?").get(review.intentId);
+      if (!intent || !["DISPATCH_RECORDED", "RECONCILIATION_REQUIRED"].includes(String(intent.state)) || intent.action !== sharedWebAction || intent.repository !== "BogdanCruceru/barrels-hub" || intent.sha !== review.candidateSha || intent.projectId !== fixed.projectId || intent.environmentId !== fixed.environmentId || intent.apiServiceId !== fixed.apiServiceId || intent.webServiceId !== fixed.webServiceId || !baseline || JSON.stringify(baseline) !== JSON.stringify(review.baseline) || !dispatch || typeof dispatch.dispatch_at !== "string" || !Number.isFinite(Date.parse(dispatch.dispatch_at)) || Date.parse(dispatch.dispatch_at) > observed || dispatch.provider_deployment_id !== review.providerId || (review.outcome !== "OBSERVED_UNCERTAIN" && !review.providerId)) throw Error("RECONCILIATION_BLOCKED");
+      const id = randomUUID(), state = review.outcome === "OBSERVED_UNCERTAIN" ? "RECONCILIATION_REQUIRED" : review.outcome;
+      this.db.prepare("INSERT INTO web_reconciliation_events VALUES (?,?,?,?,?,?)").run(id, review.intentId, review.observedAt, review.outcome, review.providerId, review.evidenceHash);
+      if (this.db.prepare("UPDATE attempts SET state=? WHERE id=? AND state IN ('DISPATCH_RECORDED','RECONCILIATION_REQUIRED')").run(state, review.intentId).changes !== 1) throw Error("RECONCILIATION_BLOCKED");
+      this.db.exec("COMMIT");
+      return { eventId: id, state, targetId: fixed.id, provenance: "LOCAL_AUDIT_ONLY" as const, authorizedToDeploy: false as const, retry: "NEVER_AUTOMATIC" as const };
+    } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("RECONCILIATION_BLOCKED"); }
+  }
   /** Local preparation only. It is not release approval or deployment authority. */
   recordClientWebApproval(sha: string, expiresAt: number, evidenceHash: string, now = Date.now()) {
     if (!shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 15 * 60_000) throw Error("INVALID_APPROVAL");
@@ -197,12 +273,12 @@ export class DevtestApprovalStore {
   inspectIntent(id: string) {
     if (!/^[a-f0-9-]{36}$/.test(id)) return null;
     const row = this.db.prepare("SELECT attempts.id, attempts.state, approvals.id AS approval_id, approvals.evidence_hash, approvals.sha, approvals.repository, approvals.project_id, approvals.environment_id, approvals.api_service_id, approvals.web_service_id, approvals.action, approvals.expires_at FROM attempts JOIN approvals ON approvals.id=attempts.approval_id WHERE attempts.id=?").get(id);
-    if (!row || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(this.version === 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : [])].includes(String(row.state))) return null;
+    if (!row || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(this.version >= 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : []), ...(this.version === 5 ? ["DISPATCH_RECORDED", "VERIFIED_SUCCESS"] : [])].includes(String(row.state))) return null;
     return { id: row.id, state: row.state, approvalId: row.approval_id, evidenceHash: row.evidence_hash, sha: row.sha, repository: row.repository, projectId: row.project_id, environmentId: row.environment_id, apiServiceId: row.api_service_id, webServiceId: row.web_service_id, action: row.action, expiresAt: row.expires_at };
   }
   /** Local baseline is not independently authenticated after a restart. */
   inspectWebBaseline(id: string): WebBaseline | null {
-    if ((this.version !== 3 && this.version !== 4) || !uuidPattern.test(id)) return null;
+    if ((this.version !== 3 && this.version !== 4 && this.version !== 5) || !uuidPattern.test(id)) return null;
     const row = this.db.prepare("SELECT api_sha, api_deployment_id, web_sha, web_deployment_id FROM web_baselines WHERE attempt_id=?").get(id);
     const baseline = row && { apiSha: row.api_sha as string, apiDeploymentId: row.api_deployment_id as string, webSha: row.web_sha as string, webDeploymentId: row.web_deployment_id as string };
     return baseline && validBaseline(baseline) ? baseline : null;
@@ -236,7 +312,7 @@ export function openDefaultDevtestApprovalStore() {
   const base = process.env.LOCALAPPDATA;
   if (process.platform !== "win32" || !base || !parse(base).root) throw Error("STORE_UNAVAILABLE");
   const file = prepareDevtestJournalPath(base);
-  return new DevtestApprovalStore(file);
+  return new DevtestApprovalStore(file, { newVersion: 5 });
 }
 
 /** Reads an existing journal without creating, migrating or repairing it. */
@@ -249,45 +325,49 @@ export function readDevtestPendingOperations(file: string) {
     accessSync(file, constants.R_OK);
     db = new DatabaseSync(file, { readOnly: true, timeout: 0 });
     const version = db.prepare("PRAGMA user_version").get()?.user_version;
-    if ((version !== 1 && version !== 2 && version !== 3 && version !== 4) || db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") return result("UNKNOWN");
-    if (version === 2 || version === 3 || version === 4) {
+    if ((version !== 1 && version !== 2 && version !== 3 && version !== 4 && version !== 5) || db.prepare("PRAGMA quick_check").get()?.quick_check !== "ok") return result("UNKNOWN");
+    if (version === 2 || version === 3 || version === 4 || version === 5) {
       const columns = db.prepare("PRAGMA table_info(web_dispatches)").all();
       const foreignKeys = db.prepare("PRAGMA foreign_key_list(web_dispatches)").all();
       if (columns.map(c => c.name).join(",") !== "attempt_id,dispatch_at,provider_deployment_id" || columns[0]?.pk !== 1 || columns[0]?.notnull !== 1 || columns[1]?.notnull !== 1 || foreignKeys.length !== 1 || foreignKeys[0]?.table !== "attempts" || foreignKeys[0]?.from !== "attempt_id" || foreignKeys[0]?.to !== "id" || db.prepare("PRAGMA foreign_key_check(web_dispatches)").all().length !== 0) return result("UNKNOWN");
     }
-    if (version === 3 || version === 4) {
+    if (version === 3 || version === 4 || version === 5) {
       const columns = db.prepare("PRAGMA table_info(web_baselines)").all(), foreignKeys = db.prepare("PRAGMA foreign_key_list(web_baselines)").all();
       if (columns.map(c => c.name).join(",") !== "attempt_id,api_sha,api_deployment_id,web_sha,web_deployment_id" || columns[0]?.pk !== 1 || columns.some(c => c.notnull !== 1) || foreignKeys.length !== 1 || foreignKeys[0]?.table !== "attempts" || foreignKeys[0]?.from !== "attempt_id" || foreignKeys[0]?.to !== "id" || db.prepare("PRAGMA foreign_key_check(web_baselines)").all().length !== 0) return result("UNKNOWN");
     }
-    if (version === 4) {
+    if (version === 4 || version === 5) {
       const columns=db.prepare("PRAGMA table_info(web_reconciliation_events)").all(), foreignKeys=db.prepare("PRAGMA foreign_key_list(web_reconciliation_events)").all();
       const unique=db.prepare("PRAGMA index_list(web_reconciliation_events)").all().some(i=>i.unique===1 && i.origin==="u" && typeof i.name==="string" && db!.prepare("SELECT name FROM pragma_index_info(?) ORDER BY seqno").all(i.name).map(c=>c.name).join(",")==="attempt_id,evidence_hash");
       if(columns.map(c=>c.name).join(",")!=="id,attempt_id,observed_at,outcome,provider_deployment_id,evidence_hash" || columns[0]?.pk!==1 || [0,1,2,3,5].some(i=>columns[i]?.notnull!==1) || !unique || foreignKeys.length!==1 || foreignKeys[0]?.table!=="attempts" || foreignKeys[0]?.from!=="attempt_id" || foreignKeys[0]?.to!=="id" || db.prepare("PRAGMA foreign_key_check(web_reconciliation_events)").all().length!==0) return result("UNKNOWN");
     }
-    const dispatchFields = version === 2 || version === 3 || version === 4 ? "web_dispatches.dispatch_at, web_dispatches.provider_deployment_id" : "NULL AS dispatch_at, NULL AS provider_deployment_id";
-    const dispatchJoin = version === 2 || version === 3 || version === 4 ? "LEFT JOIN web_dispatches ON web_dispatches.attempt_id=attempts.id" : "";
-    const baselineFields = version === 3 || version === 4 ? "web_baselines.api_sha, web_baselines.api_deployment_id, web_baselines.web_sha, web_baselines.web_deployment_id" : "NULL AS api_sha, NULL AS api_deployment_id, NULL AS web_sha, NULL AS web_deployment_id";
-    const baselineJoin = version === 3 || version === 4 ? "LEFT JOIN web_baselines ON web_baselines.attempt_id=attempts.id" : "";
+    const dispatchFields = version >= 2 ? "web_dispatches.dispatch_at, web_dispatches.provider_deployment_id" : "NULL AS dispatch_at, NULL AS provider_deployment_id";
+    const dispatchJoin = version >= 2 ? "LEFT JOIN web_dispatches ON web_dispatches.attempt_id=attempts.id" : "";
+    const baselineFields = version >= 3 ? "web_baselines.api_sha, web_baselines.api_deployment_id, web_baselines.web_sha, web_baselines.web_deployment_id" : "NULL AS api_sha, NULL AS api_deployment_id, NULL AS web_sha, NULL AS web_deployment_id";
+    const baselineJoin = version >= 3 ? "LEFT JOIN web_baselines ON web_baselines.attempt_id=attempts.id" : "";
     const rows = db.prepare(`SELECT attempts.id, attempts.state, attempts.created_at, approvals.sha, approvals.repository, approvals.project_id, approvals.environment_id, approvals.api_service_id, approvals.web_service_id, approvals.action, approvals.expires_at, ${dispatchFields}, ${baselineFields} FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id ${dispatchJoin} ${baselineJoin} ORDER BY attempts.created_at, attempts.id LIMIT 101`).all();
     if (rows.length > 100) return result("UNKNOWN");
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
     const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
-    const operations: { id: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
+    const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
     for (const row of rows) {
-      if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(version === 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : [])].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
+      if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(version >= 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : []), ...(version === 5 ? ["DISPATCH_RECORDED", "VERIFIED_SUCCESS"] : [])].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
+      const sharedTarget = version === 5 && row.action === sharedWebAction ? [target, clientTarget].find(fixed => row.project_id === fixed.projectId && row.environment_id === fixed.environmentId && row.api_service_id === fixed.apiServiceId && row.web_service_id === fixed.webServiceId) : undefined;
+      if (version === 5 && row.action === sharedWebAction && !sharedTarget) return result("UNKNOWN");
       if (row.action === clientWebAction && row.project_id === clientTarget.projectId && row.environment_id === clientTarget.environmentId && row.api_service_id === clientTarget.apiServiceId && row.web_service_id === clientTarget.webServiceId) { if (row.dispatch_at !== null || row.provider_deployment_id !== null || row.api_sha !== null) return result("UNKNOWN"); continue; }
-      if (row.project_id !== target.projectId || row.environment_id !== target.environmentId || row.api_service_id !== target.apiServiceId || row.web_service_id !== target.webServiceId || !["DEPLOY_EXACT_SHA", devtestWebAction].includes(String(row.action))) return result("UNKNOWN");
-      if (row.dispatch_at !== null && (!date(row.dispatch_at) || Date.parse(row.dispatch_at) < Date.parse(row.created_at) || Date.parse(row.dispatch_at) > Date.now() || row.action !== devtestWebAction || !["RECONCILIATION_REQUIRED", "RECONCILED_SUCCESS", "RECONCILED_FAILURE"].includes(String(row.state)))) return result("UNKNOWN");
+      if (!sharedTarget && (row.project_id !== target.projectId || row.environment_id !== target.environmentId || row.api_service_id !== target.apiServiceId || row.web_service_id !== target.webServiceId || !["DEPLOY_EXACT_SHA", devtestWebAction].includes(String(row.action)))) return result("UNKNOWN");
+      if (row.dispatch_at !== null && (!date(row.dispatch_at) || Date.parse(row.dispatch_at) < Date.parse(row.created_at) || Date.parse(row.dispatch_at) > Date.now() || ![devtestWebAction, sharedWebAction].includes(String(row.action)) || !["DISPATCH_RECORDED", "RECONCILIATION_REQUIRED", "VERIFIED_SUCCESS", "RECONCILED_SUCCESS", "RECONCILED_FAILURE"].includes(String(row.state)))) return result("UNKNOWN");
       if (row.provider_deployment_id !== null && (row.dispatch_at === null || typeof row.provider_deployment_id !== "string" || !uuid.test(row.provider_deployment_id))) return result("UNKNOWN");
       const baseline = row.api_sha === null ? null : { apiSha: row.api_sha as string, apiDeploymentId: row.api_deployment_id as string, webSha: row.web_sha as string, webDeploymentId: row.web_deployment_id as string };
-      if (baseline && (row.action !== devtestWebAction || !validBaseline(baseline))) return result("UNKNOWN");
-      if (row.state === "RECONCILED_SUCCESS" || row.state === "RECONCILED_FAILURE") {
-        if (version !== 4 || row.action !== devtestWebAction || !baseline || !row.dispatch_at || !row.provider_deployment_id) return result("UNKNOWN");
-        const terminal=db.prepare("SELECT id,observed_at,outcome,provider_deployment_id,evidence_hash FROM web_reconciliation_events WHERE attempt_id=? AND outcome IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE') LIMIT 2").all(row.id);
+      if (baseline && (![devtestWebAction, sharedWebAction].includes(String(row.action)) || !validBaseline(baseline))) return result("UNKNOWN");
+      if (sharedTarget && !baseline) return result("UNKNOWN");
+      if (row.state === "VERIFIED_SUCCESS" || row.state === "RECONCILED_SUCCESS" || row.state === "RECONCILED_FAILURE") {
+        if ((version !== 4 && version !== 5) || ![devtestWebAction, sharedWebAction].includes(String(row.action)) || !baseline || !row.dispatch_at || !row.provider_deployment_id) return result("UNKNOWN");
+        const terminal=db.prepare("SELECT id,observed_at,outcome,provider_deployment_id,evidence_hash FROM web_reconciliation_events WHERE attempt_id=? AND outcome IN ('VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE') LIMIT 2").all(row.id);
         if(terminal.length!==1 || typeof terminal[0]?.id!=="string" || !uuid.test(terminal[0].id) || terminal[0].outcome!==row.state || terminal[0].provider_deployment_id!==row.provider_deployment_id || !date(terminal[0].observed_at) || Date.parse(terminal[0].observed_at)<Date.parse(row.dispatch_at as string) || Date.parse(terminal[0].observed_at)>Date.now() || typeof terminal[0].evidence_hash!=="string" || !/^[a-f0-9]{64}$/.test(terminal[0].evidence_hash)) return result("UNKNOWN");
         continue;
       }
-      operations.push({ id: row.id, state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
+      if (row.state === "DISPATCH_RECORDED" && (!sharedTarget || !row.dispatch_at)) return result("UNKNOWN");
+      operations.push({ id: row.id, ...(sharedTarget ? { targetId: sharedTarget.id } : {}), state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
     }
     return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const };
   } catch { return result("UNKNOWN"); } finally { db?.close(); }

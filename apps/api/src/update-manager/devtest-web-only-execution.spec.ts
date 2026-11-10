@@ -222,11 +222,12 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       expect(fake.calls()).toHaveLength(0);
     }finally{s.cleanup()}
   });
-  it("blocks live authorization when authenticated post-deployment health verification is unavailable",async()=>{
+  it("keeps authenticated post-deployment health pending rather than requiring a future result before dispatch",async()=>{
     const s=await scenario();try{
       fixture.recovery.checks.find((item:any)=>item.id==='health_verification').status='UNKNOWN';
-      const report=await inspectDevtestWebOnly(s.input,s.store);expect(report.stops).toContain('AUTHENTICATED_HEALTH_VERIFICATION_UNAVAILABLE');
-      expect(await confirmDevtestWebInstall(s.input,s.store,s.refresh)).toBeNull();expect(s.store.inspectIntent(s.intent.id)?.state).toBe('PREPARED_NOT_EXECUTED');
+      const report=await inspectDevtestWebOnly(s.input,s.store);expect(report.stops).not.toContain('AUTHENTICATED_HEALTH_VERIFICATION_UNAVAILABLE');
+      expect(report.postDeployment).toMatchObject({health:'PENDING',authenticatedSmoke:'PENDING',reconciliation:'PENDING'});
+      expect(await confirmDevtestWebInstall(s.input,s.store,s.refresh)).not.toBeNull();expect(s.store.inspectIntent(s.intent.id)?.state).toBe('PREPARED_NOT_EXECUTED');
     }finally{s.cleanup()}
   });
   it("prevents concurrent sends and keeps uncertainty after restart",async()=>{

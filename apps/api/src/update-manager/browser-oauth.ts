@@ -1,6 +1,6 @@
 import { createLocalOAuthSession } from "./railway-oauth-local";
-import { createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, isTrustedDevtestWebHistory, readTrustedDevtestWebHistory } from "./railway-oauth-transport";
-import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory } from "./railway-oauth-transport";
+import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import type { BrowserOAuthHooks } from "./local-status-server";
 
 const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
@@ -13,7 +13,7 @@ export const isTrustedBrowserObservation = (value: unknown, instanceId: string) 
 export const isTrustedBrowserWebSettings = (value: unknown) => !!value && typeof value === "object" && verifiedWebSettings.has(value);
 export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof value === "object" && verifiedWebHistory.has(value);
 
-export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory)): BrowserOAuthHooks {
+export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory)): BrowserOAuthHooks {
   let current: Session | undefined;
   let completed = false;
   let failed = false;
@@ -22,15 +22,15 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
   return {
     close,
     state() { if (!current) return failed ? "FAILED" : "DISCONNECTED"; if (!completed) return "PENDING"; if (!current.isAuthenticated()) { close(); return "DISCONNECTED"; } return "CONNECTED"; },
-    async readWebHistory(valid, operatorExpiresAt) {
+    async readWebHistory(valid, operatorExpiresAt, targetId = "development-test") {
       const candidate = current, seq = generation;
-      if (!candidate || !completed || !valid() || !candidate.isAuthenticated()) return null;
+      const target = approvedWebOnlyTarget(targetId);
+      if (!target || !candidate || !completed || !valid() || !candidate.isAuthenticated()) return null;
       try {
-        const history = await candidate.readHistory(), now = Date.now(), expiry = candidate.expiresAt();
-        if (candidate !== current || seq !== generation || !valid() || !candidate.isAuthenticated() || expiry === null || !history || !isTrustedDevtestWebHistory(history) || !history.observedAt || !history.current) return null;
+        const history = await candidate.readHistory(target.id), now = Date.now(), expiry = candidate.expiresAt();
+        if (candidate !== current || seq !== generation || !valid() || !candidate.isAuthenticated() || expiry === null || !history || !isTrustedWebOnlyHistory(history, target.id) || !history.observedAt || !history.current) return null;
         const observed = Date.parse(history.observedAt), expires = Math.min(observed + 30000, expiry, operatorExpiresAt);
         if (!Number.isFinite(observed) || observed > now || expires <= now) return null;
-        const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
         const projection = Object.freeze({ targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, source: "RAILWAY_OAUTH" as const, provenance: "VERIFIED" as const, observedAt: history.observedAt, expiresAt: new Date(expires).toISOString(), current: history.current, previous: history.previous, recent: history.recent, rollback: "PROVIDER_AVAILABILITY_ONLY" as const, authorizedToDeploy: false as const });
         verifiedWebHistory.add(projection); return projection;
       } catch { return null; }

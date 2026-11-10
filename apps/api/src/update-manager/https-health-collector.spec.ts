@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
-import { collectHttpsHealth, collectDevtestWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
+import { collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 
 function answer(status: number, body: string, contentType = "application/json") {
   mocks.request.mockImplementation((_options, cb) => {
@@ -61,6 +61,20 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
   it("does not claim smoke success for access restriction or an HTML asset response", async () => {
     answer(403,'not-disclosed','text/html');expect((await collectDevtestWebSmoke()).status).toBe('BLOCKED');
     answer(200,"<html><div id='root'></div><script src='/assets/x.js'></script></html>",'text/html');const proof=await collectDevtestWebSmoke();expect(proof.status).toBe('UNKNOWN');expect(isTrustedDevtestWebSmoke(proof)).toBe(false);
+  });
+  it("checks an existing app session through only the selected fixed Web origin", async () => {
+    const userId="11111111-1111-1111-1111-111111111111",credential={token:"synthetic.header.signature",userId};
+    answer(200,JSON.stringify({userId,displayName:"Synthetic",roles:["STAFF"],locationIds:[]}));
+    for(const id of ["development-test","client-production"]){const proof=await collectAuthenticatedWebSmoke(id,credential);expect(proof).toMatchObject({status:"AUTHENTICATED_SMOKE_OK",targetId:id,authorizedToDeploy:false});expect(isTrustedAuthenticatedWebSmoke(proof)).toBe(true);expect(JSON.stringify(proof)).not.toContain(credential.token);}
+    expect(mocks.request.mock.calls.map(call=>call[0].hostname)).toEqual(["barrelsweb-production.up.railway.app","romantic-respect-production-2bb8.up.railway.app"]);
+    expect(mocks.request.mock.calls.every(call=>call[0].path==="/api/v1/me" && call[0].method==="GET" && call[0].rejectUnauthorized===true)).toBe(true);
+    expect((await collectAuthenticatedWebSmoke("commercial",credential)).status).toBe("UNKNOWN");expect(mocks.request).toHaveBeenCalledTimes(2);
+  });
+  it("refuses invalid sessions, wrong principals and inaccessible authenticated endpoints", async () => {
+    const credential={token:"synthetic.header.signature",userId:"11111111-1111-1111-1111-111111111111"};
+    expect((await collectAuthenticatedWebSmoke("development-test",{...credential,token:"invalid token"})).status).toBe("UNKNOWN");expect(mocks.request).not.toHaveBeenCalled();
+    answer(401,"synthetic-private");expect((await collectAuthenticatedWebSmoke("development-test",credential)).status).toBe("BLOCKED");
+    answer(200,JSON.stringify({userId:"22222222-2222-2222-2222-222222222222",displayName:"Other",roles:["STAFF"],locationIds:[]}));const wrong=await collectAuthenticatedWebSmoke("development-test",credential);expect(wrong.status).toBe("UNKNOWN");expect(isTrustedAuthenticatedWebSmoke(wrong)).toBe(false);expect(JSON.stringify(wrong)).not.toContain("22222222");
   });
   it("reports 403 as a possible access restriction without attributing it to Edge", async () => {
     answer(403, "synthetic-sensitive-body");

@@ -1,12 +1,12 @@
-import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { createHash } from "node:crypto";
 import { createDevtestExecutionBoundary } from "./devtest-execution-boundary";
-import { createDevtestRecoveryPlan, isTrustedDevtestRecovery } from "./devtest-recovery-plan";
+import { createDevtestRecoveryPlan, isTrustedDevtestRecovery, createWebOnlyRecoveryPlan, isTrustedWebOnlyRecovery } from "./devtest-recovery-plan";
 import { inspectDisabledRailwayTransport } from "./railway-exact-sha-disabled";
-import { dispatchDevtestWebExactSha, exerciseExactShaHttp, isExactShaHttpTestDouble } from "./railway-exact-sha-http";
+import { dispatchDevtestWebExactSha, dispatchWebOnlyExactSha, exerciseExactShaHttp, exerciseWebOnlyExactSha, isExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { assessHealthObservation } from "./health-observation";
-import { isTrustedDevtestWebSmoke } from "./https-health-collector";
-import { isTrustedGithubCandidate } from "./github-candidate";
+import { isTrustedDevtestWebSmoke, isTrustedAuthenticatedWebSmoke } from "./https-health-collector";
+import { isTrustedGithubCandidate, isTrustedWebOnlyDiff } from "./github-candidate";
 import { isTrustedBrowserObservation, isTrustedBrowserWebHistory } from "./browser-oauth";
 import type { DevtestApprovalStore } from "./devtest-approval-store";
 
@@ -17,7 +17,7 @@ const operatorProofs = new WeakMap<object, { approval: OperatorApproval; isCurre
 export function bindDevtestOperatorApproval(approval: OperatorApproval, isCurrent: () => boolean): object {
   const proof = Object.freeze({}); operatorProofs.set(proof, { approval: { ...approval }, isCurrent }); return proof;
 }
-type Input = { candidateSha: unknown; projectId: unknown; environmentId: unknown; apiServiceId: unknown; webServiceId: unknown; intentId: unknown; claim: unknown; selection?: unknown; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: unknown; localObservation?: unknown; sessionExpiresAt?: number; sessionConnected?: boolean; operatorProof?: unknown };
+type Input = { candidateSha: unknown; projectId: unknown; environmentId: unknown; apiServiceId: unknown; webServiceId: unknown; intentId: unknown; claim: unknown; targetId?: unknown; shared?: boolean; selection?: unknown; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: unknown; localObservation?: unknown; sessionExpiresAt?: number; sessionConnected?: boolean; operatorProof?: unknown };
 
 /** Read-only preparation boundary. Never invokes a credential provider or HTTP transport. */
 export async function inspectDevtestExecution(input: Input, journal: DevtestApprovalStore | null, now = new Date()) {
@@ -65,8 +65,8 @@ export function reconcileDevtestResults(api: Awaited<ReturnType<typeof exerciseE
 type WebOnlyInput = Input & { expectedApiSha: unknown; expectedWebSha: unknown };
 const fullSha = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{40}$/.test(value);
 type ReconciliationBaseline = { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string };
-type ReconciliationSnapshot = { candidateSha: string; apiSha: string; apiId: string; webSha: string; webId: string; providerId: string | null; providerDisposition: string; smokeValid: boolean; stable: boolean; validUntil: number; observedAt: string };
-type ReconciliationCapability = { intentId: string; candidateSha: string; baseline: ReconciliationBaseline; providerId: string | null; outcome: "OBSERVED_UNCERTAIN" | "RECONCILED_SUCCESS" | "RECONCILED_FAILURE"; observedAt: string; evidenceHash: string; isCurrent: () => boolean };
+type ReconciliationSnapshot = { targetId: string; candidateSha: string; apiSha: string; apiId: string; webSha: string; webId: string; providerId: string | null; providerDisposition: string; smokeValid: boolean; authenticatedSmokeValid: boolean; stable: boolean; validUntil: number; observedAt: string };
+type ReconciliationCapability = { intentId: string; targetId: string; candidateSha: string; baseline: ReconciliationBaseline; providerId: string | null; outcome: "OBSERVED_UNCERTAIN" | "VERIFIED_SUCCESS" | "RECONCILED_SUCCESS" | "RECONCILED_FAILURE"; observedAt: string; evidenceHash: string; isCurrent: () => boolean };
 const reconciliationSnapshots = new WeakMap<object, ReconciliationSnapshot>();
 const reconciliationCapabilities = new WeakMap<object, ReconciliationCapability>();
 
@@ -78,11 +78,10 @@ export function bindDevtestReconciliationReview(report: unknown, intentId: strin
   try { if (!isCurrent() || Date.now()>=snapshot.validUntil) return null; } catch { return null; }
   const apiUnchanged=snapshot.apiId===baseline.apiDeploymentId && snapshot.apiSha===baseline.apiSha;
   const failed=allowTerminal && apiUnchanged && snapshot.stable && snapshot.smokeValid && snapshot.webId===baseline.webDeploymentId && snapshot.webSha===baseline.webSha && snapshot.providerDisposition==="PROVIDER_FAILED_LOCAL_RECEIPT_UNVERIFIED";
-  // A public shell and asset do not prove authenticated application behavior.
-  // A provider SUCCESS therefore remains uncertain until that separate check exists.
-  const outcome = failed ? "RECONCILED_FAILURE" as const : "OBSERVED_UNCERTAIN" as const;
-  const evidenceHash=createHash("sha256").update(JSON.stringify({intentId,candidateSha:snapshot.candidateSha,baseline,providerId:snapshot.providerId,outcome,observedAt:snapshot.observedAt})).digest("hex");
-  const cap=Object.freeze({});reconciliationCapabilities.set(cap,{intentId,candidateSha:snapshot.candidateSha,baseline:{...baseline},providerId:snapshot.providerId,outcome,observedAt:snapshot.observedAt,evidenceHash,isCurrent:()=>Date.now()<snapshot.validUntil && isCurrent()});return cap;
+  const success=allowTerminal && apiUnchanged && snapshot.stable && snapshot.smokeValid && snapshot.authenticatedSmokeValid && snapshot.providerId!==null && snapshot.webId===snapshot.providerId && snapshot.webSha===snapshot.candidateSha && snapshot.providerDisposition==="ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED";
+  const outcome = success ? "VERIFIED_SUCCESS" as const : failed ? "RECONCILED_FAILURE" as const : "OBSERVED_UNCERTAIN" as const;
+  const evidenceHash=createHash("sha256").update(JSON.stringify({intentId,targetId:snapshot.targetId,candidateSha:snapshot.candidateSha,baseline,providerId:snapshot.providerId,outcome,observedAt:snapshot.observedAt})).digest("hex");
+  const cap=Object.freeze({});reconciliationCapabilities.set(cap,{intentId,targetId:snapshot.targetId,candidateSha:snapshot.candidateSha,baseline:{...baseline},providerId:snapshot.providerId,outcome,observedAt:snapshot.observedAt,evidenceHash,isCurrent:()=>Date.now()<snapshot.validUntil && isCurrent()});return cap;
 }
 
 /** Only the journal consumes this capability; stale or replayed reviews fail closed. */
@@ -96,7 +95,7 @@ const requiredRecovery = [
   ["backup_coverage", "BACKUP_UNVERIFIED"], ["backup_integrity", "BACKUP_UNVERIFIED"],
   ["object_storage", "BACKUP_UNVERIFIED"], ["restore_test", "RESTORE_UNVERIFIED"],
   ["schema_compatibility", "SCHEMA_UNVERIFIED"], ["web_configuration", "WEB_CONFIGURATION_UNVERIFIED"],
-  ["recovery_and_rollback", "RECOVERY_UNVERIFIED"], ["health_verification", "AUTHENTICATED_HEALTH_VERIFICATION_UNAVAILABLE"],
+  ["recovery_and_rollback", "RECOVERY_UNVERIFIED"],
 ] as const;
 // This product-owner exception is limited to the identified DevTest checkpoint.
 // It never establishes that the database backup, restore or recovery is valid.
@@ -104,14 +103,18 @@ const devtestExcludedStorageBackupSha = "8278a553efbe6aa765500526c74cc96c76777f2
 
 /** Reuses the existing trust checks; no browser input is deployment authority. */
 export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore | null, now = new Date()) {
-  const base = await inspectDevtestExecution({ ...input, claim: null, intentId: undefined, operatorProof: undefined }, null, now);
+  const target = approvedWebOnlyTarget(input.targetId ?? "development-test");
+  if (!target) return { scope: "WEB_ONLY" as const, verdict: "BLOCKED" as const, authorizedToDeploy: false as const, api: "UNCHANGED" as const, target: null, candidateSha: null, currentApiSha: null, currentWebSha: null, webOnlyPolicy: null, evidence: { github: "UNKNOWN" as const, railway: "UNKNOWN" as const, recovery: "UNKNOWN" as const }, evidenceHash: null, approvalDeadline: null, intentState: "UNKNOWN", operatorApproval: "UNKNOWN" as const, stops: ["INVALID_TARGET_OR_SHA"], networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
+  const isDevtest = target.id === "development-test", shared = input.shared === true;
   const current = now instanceof Date ? now.getTime() : NaN, stops = new Set<string>(["REAL_EXECUTOR_DISABLED"]);
   const gh = input.githubProof as Record<string, any> | undefined, rail = input.railwayProof as Record<string, any> | undefined;
   const selection = input.selection === undefined ? "source" : typeof input.selection === "string" && /^[a-z0-9-]+$/.test(input.selection) ? input.selection : "";
   const approvedRef = selection ? approvedGitHubRef(target.id, selection) : null;
   const githubStart = Date.parse(gh?.observedAt), githubEnd = Date.parse(gh?.expiresAt);
   const githubValid = !!(input.projectId === target.projectId && input.environmentId === target.environmentId && input.apiServiceId === target.apiServiceId && input.webServiceId === target.webServiceId && fullSha(input.candidateSha) && approvedRef && gh && isTrustedGithubCandidate(gh) && gh.instanceId === target.id && gh.status === "VERIFIED_SOURCE" && gh.repository === "BogdanCruceru/barrels-hub" && gh.ref === approvedRef && gh.sha === input.candidateSha && gh.approvedForRelease === false && gh.authorizedToDeploy === false && Number.isSafeInteger(input.sessionExpiresAt) && input.sessionExpiresAt! > current && Number.isFinite(githubStart) && Number.isFinite(githubEnd) && githubStart <= current && githubEnd > current && githubEnd > githubStart && githubEnd - githubStart <= 30000 && githubEnd <= input.sessionExpiresAt!);
-  const railwayValid = base.evidence.railway === "VERIFIED";
+  const railStart = Date.parse(rail?.observedAt), railEnd = Date.parse(rail?.expiresAt), uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
+  const api = rail?.services?.api, web = rail?.services?.web;
+  const railwayValid = !!(input.sessionConnected === true && Number.isSafeInteger(input.sessionExpiresAt) && input.sessionExpiresAt! > current && rail && isTrustedBrowserObservation(rail, target.id) && rail.provenance === "VERIFIED" && rail.source === "RAILWAY_OAUTH" && rail.authorizedToDeploy === false && rail.instanceId === target.id && rail.projectId === target.projectId && rail.environmentId === target.environmentId && api?.serviceId === target.apiServiceId && web?.serviceId === target.webServiceId && uuid.test(api?.id ?? "") && uuid.test(web?.id ?? "") && api.id !== web.id && fullSha(api?.sha) && fullSha(web?.sha) && api.state === "SUCCESS" && web.state === "SUCCESS" && Number.isFinite(railStart) && Number.isFinite(railEnd) && railStart <= current && railEnd > current && railEnd > railStart && railEnd - railStart <= 30000 && railEnd <= input.sessionExpiresAt!);
   if (!githubValid) stops.add("GITHUB_EVIDENCE_REQUIRED");
   if (!railwayValid) stops.add("RAILWAY_EVIDENCE_REQUIRED");
   if (!fullSha(input.candidateSha) || input.projectId !== target.projectId || input.environmentId !== target.environmentId || input.apiServiceId !== target.apiServiceId || input.webServiceId !== target.webServiceId) stops.add("INVALID_TARGET_OR_SHA");
@@ -120,20 +123,23 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   if (railwayValid && rail?.services?.api?.sha !== input.expectedApiSha) stops.add("API_CHANGED");
   if (fullSha(input.candidateSha) && input.candidateSha === input.expectedWebSha) stops.add("CANDIDATE_ALREADY_ACTIVE");
 
-  // The existing recovery evaluator currently returns UNVERIFIED only. No declaration
-  // or browser JSON can manufacture independent backup/restore evidence here.
+  // DevTest can return a narrowly bound partial proof; Client currently remains
+  // unverified. Browser JSON cannot manufacture backup or restore evidence.
   const context = input.recoveryContext && typeof input.recoveryContext === "object" ? input.recoveryContext as Record<string, unknown> : null;
   const boundContext = context && context.github === input.githubProof && context.railway === input.railwayProof && context.selection === selection && context.sessionExpiresAt === input.sessionExpiresAt && context.sessionConnected === input.sessionConnected ? context : null;
-  const recovery = createDevtestRecoveryPlan(input.candidateSha, null, now, input.localObservation, boundContext) as unknown as Record<string, any>;
+  const diff = boundContext?.diff as Record<string, any> | undefined, diffStart=Date.parse(diff?.observedAt), diffEnd=Date.parse(diff?.expiresAt);
+  const diffValid = !shared || !!(diff && isTrustedWebOnlyDiff(diff) && diff.status === "WEB_FILES_ONLY" && diff.targetId === target.id && diff.projectId === target.projectId && diff.environmentId === target.environmentId && diff.apiServiceId === target.apiServiceId && diff.webServiceId === target.webServiceId && diff.baseSha === input.expectedWebSha && diff.candidateSha === input.candidateSha && diff.ref === approvedRef && diff.source === "GITHUB_API" && diff.authorizedToDeploy === false && Number.isFinite(diffStart) && Number.isFinite(diffEnd) && diffStart <= current && diffEnd > current && diffEnd > diffStart && diffEnd - diffStart <= 30000 && diffEnd <= input.sessionExpiresAt!);
+  if (!diffValid) stops.add("WEB_ONLY_CHANGE_SCOPE_UNVERIFIED");
+  const recovery = (isDevtest ? createDevtestRecoveryPlan(input.candidateSha, null, now, input.localObservation, boundContext) : createWebOnlyRecoveryPlan(target.id, input.candidateSha, now, input.localObservation, boundContext)) as unknown as Record<string, any>;
   const start = Date.parse(recovery?.observedAt), end = Date.parse(recovery?.expiresAt);
-  const recoveryVerified = !!(isTrustedDevtestRecovery(recovery) && ["VERIFIED", "VERIFIED_PARTIAL"].includes(recovery?.provenance) && recovery.targetId === target.id && recovery.projectId === target.projectId && recovery.environmentId === target.environmentId && recovery.candidateSha === input.candidateSha && /^[a-f0-9]{64}$/.test(recovery.evidenceDigest ?? "") && Number.isFinite(start) && Number.isFinite(end) && start <= current && end > current && end > start && Array.isArray(recovery.checks));
-  const acceptedStorageExclusion = !!(recoveryVerified && recovery.storageExclusion?.scope === "DEVTEST_17_DISPOSABLE_OBJECTS" && recovery.storageExclusion?.databaseSha256 === devtestExcludedStorageBackupSha);
+  const recoveryVerified = !!((isDevtest ? isTrustedDevtestRecovery(recovery) : isTrustedWebOnlyRecovery(recovery)) && (isDevtest ? ["VERIFIED", "VERIFIED_PARTIAL"].includes(recovery?.provenance) : recovery?.provenance === "VERIFIED") && recovery.targetId === target.id && recovery.projectId === target.projectId && recovery.environmentId === target.environmentId && recovery.candidateSha === input.candidateSha && /^[a-f0-9]{64}$/.test(recovery.evidenceDigest ?? "") && Number.isFinite(start) && Number.isFinite(end) && start <= current && end > current && end > start && Array.isArray(recovery.checks));
+  const acceptedStorageExclusion = !!(isDevtest && recoveryVerified && recovery.storageExclusion?.scope === "DEVTEST_17_DISPOSABLE_OBJECTS" && recovery.storageExclusion?.databaseSha256 === devtestExcludedStorageBackupSha);
   // The restricted policy is an additional guard, never a substitute for the
   // independent recovery checks below. Its proof must come from the existing
   // authenticated evaluator for the exact DevTest candidate and target.
   const policy = recovery.webOnlyPolicy;
-  const policyReady = !!(recoveryVerified && policy?.profile === "DEVTEST_WEB_ONLY" && policy.source === "PASS" && policy.files === "PASS" && policy.rollback === "PROVIDER_AVAILABLE");
-  if (!recoveryVerified || policy?.profile !== "DEVTEST_WEB_ONLY" || policy.source !== "PASS") stops.add("WEB_ONLY_SOURCE_UNVERIFIED");
+  const policyReady = !!(recoveryVerified && policy?.profile === (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") && policy.source === "PASS" && policy.files === "PASS" && policy.rollback === "PROVIDER_AVAILABLE");
+  if (!recoveryVerified || policy?.profile !== (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") || policy.source !== "PASS") stops.add("WEB_ONLY_SOURCE_UNVERIFIED");
   if (!recoveryVerified || policy?.files !== "PASS") stops.add(policy?.files === "BLOCKED" ? "WEB_ONLY_CHANGE_SCOPE_INVALID" : "WEB_ONLY_CHANGE_SCOPE_UNVERIFIED");
   if (!recoveryVerified || policy?.rollback !== "PROVIDER_AVAILABLE") stops.add("WEB_ROLLBACK_UNVERIFIED");
   const acceptedDevtestException = recoveryVerified && policyReady && acceptedStorageExclusion && policy?.restore === "NOT_TESTED" && policy?.restorePolicy === "DEVTEST_WEB_ONLY_EXCEPTION";
@@ -143,10 +149,10 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   if (!recoveryReady) stops.add("INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED");
 
   let evidenceHash: string | null = null;
-  if (githubValid && railwayValid && recoveryReady && fullSha(input.candidateSha) && fullSha(input.expectedApiSha) && fullSha(input.expectedWebSha) && rail?.services?.api?.sha === input.expectedApiSha && rail?.services?.web?.sha === input.expectedWebSha) {
+  if (githubValid && railwayValid && diffValid && recoveryReady && fullSha(input.candidateSha) && fullSha(input.expectedApiSha) && fullSha(input.expectedWebSha) && rail?.services?.api?.sha === input.expectedApiSha && rail?.services?.web?.sha === input.expectedWebSha) {
     // Re-observation times can change; the approved operation and recovery snapshot cannot.
     // Each provider proof is independently checked for freshness above on every call.
-    const bound = { action: "PREPARE_DEVTEST_WEB_ONLY", repository: "BogdanCruceru/barrels-hub", targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, candidateSha: input.candidateSha, expectedApiSha: input.expectedApiSha, expectedWebSha: input.expectedWebSha, selection, githubRef: gh!.ref, apiDeploymentId: rail!.services.api.id, webDeploymentId: rail!.services.web.id, recoveryDigest: recovery.evidenceDigest, storageExclusion: acceptedStorageExclusion ? { scope: "DEVTEST_17_DISPOSABLE_OBJECTS", databaseSha256: devtestExcludedStorageBackupSha } : null };
+    const bound = { action: shared ? "EXECUTE_WEB_ONLY" : "PREPARE_DEVTEST_WEB_ONLY", repository: "BogdanCruceru/barrels-hub", targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, candidateSha: input.candidateSha, expectedApiSha: input.expectedApiSha, expectedWebSha: input.expectedWebSha, selection, githubRef: gh!.ref, apiDeploymentId: rail!.services.api.id, webDeploymentId: rail!.services.web.id, recoveryDigest: recovery.evidenceDigest, storageExclusion: acceptedStorageExclusion ? { scope: "DEVTEST_17_DISPOSABLE_OBJECTS", databaseSha256: devtestExcludedStorageBackupSha } : null };
     evidenceHash = createHash("sha256").update(JSON.stringify(bound)).digest("hex");
   }
   const proof = input.operatorProof && typeof input.operatorProof === "object" ? operatorProofs.get(input.operatorProof) : undefined;
@@ -161,21 +167,25 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   if (!intent) stops.add("LOCAL_INTENT_MISSING");
   else {
     if (intent.state !== "PREPARED_NOT_EXECUTED") stops.add("RECONCILIATION_REQUIRED");
-    if (!proof || !Number.isSafeInteger(proof.approval.expiresAt) || !Number.isFinite(new Date(proof.approval.expiresAt).getTime()) || intent.approvalId !== proof.approval.id || intent.evidenceHash !== evidenceHash || intent.sha !== input.candidateSha || intent.repository !== "BogdanCruceru/barrels-hub" || intent.projectId !== target.projectId || intent.environmentId !== target.environmentId || intent.apiServiceId !== target.apiServiceId || intent.webServiceId !== target.webServiceId || intent.action !== "PREPARE_DEVTEST_WEB_ONLY" || intent.expiresAt !== new Date(proof.approval.expiresAt).toISOString()) stops.add("INTENT_BINDING_MISMATCH");
+    if (!proof || !Number.isSafeInteger(proof.approval.expiresAt) || !Number.isFinite(new Date(proof.approval.expiresAt).getTime()) || intent.approvalId !== proof.approval.id || intent.evidenceHash !== evidenceHash || intent.sha !== input.candidateSha || intent.repository !== "BogdanCruceru/barrels-hub" || intent.projectId !== target.projectId || intent.environmentId !== target.environmentId || intent.apiServiceId !== target.apiServiceId || intent.webServiceId !== target.webServiceId || intent.action !== (shared ? "EXECUTE_WEB_ONLY" : "PREPARE_DEVTEST_WEB_ONLY") || intent.expiresAt !== new Date(proof.approval.expiresAt).toISOString()) stops.add("INTENT_BINDING_MISMATCH");
   }
-  return { scope: "WEB_ONLY" as const, verdict: "BLOCKED" as const, authorizedToDeploy: false as const, api: "UNCHANGED" as const, target: { ...target }, candidateSha: fullSha(input.candidateSha) ? input.candidateSha : null, currentApiSha: railwayValid ? rail!.services.api.sha as string : null, currentWebSha: railwayValid ? rail!.services.web.sha as string : null, webOnlyPolicy: recovery.webOnlyPolicy ?? null, evidence: { github: githubValid ? "VERIFIED" as const : "UNKNOWN" as const, railway: railwayValid ? "VERIFIED" as const : "UNKNOWN" as const, recovery: recoveryReady ? "TEST_GATE_ONLY" as const : "UNKNOWN" as const }, evidenceHash, approvalDeadline: recoveryReady && Number.isFinite(evidenceExpiry) ? evidenceExpiry : null, intentState: intent?.state ?? "UNKNOWN", operatorApproval: operatorValid ? "SESSION_CONFIRMED" as const : "UNKNOWN" as const, stops: [...stops], networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
+  return { scope: "WEB_ONLY" as const, verdict: "BLOCKED" as const, authorizedToDeploy: false as const, api: "UNCHANGED" as const, target: { ...target }, candidateSha: fullSha(input.candidateSha) ? input.candidateSha : null, currentApiSha: railwayValid ? rail!.services.api.sha as string : null, currentWebSha: railwayValid ? rail!.services.web.sha as string : null, webOnlyPolicy: recovery.webOnlyPolicy ?? null, evidence: { github: githubValid ? "VERIFIED" as const : "UNKNOWN" as const, railway: railwayValid ? "VERIFIED" as const : "UNKNOWN" as const, recovery: recoveryReady ? "TEST_GATE_ONLY" as const : "UNKNOWN" as const }, evidenceHash, approvalDeadline: recoveryReady && Number.isFinite(evidenceExpiry) ? evidenceExpiry : null, intentState: intent?.state ?? "UNKNOWN", operatorApproval: operatorValid ? "SESSION_CONFIRMED" as const : "UNKNOWN" as const, stops: [...stops], postDeployment: { deployment: "PENDING", webSha: "PENDING", apiUnchanged: "PENDING", health: "PENDING", authenticatedSmoke: "PENDING", reconciliation: "PENDING" } as const, networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
 }
+
+/** The same coordinator serves both configured Web-only targets. */
+export const inspectWebOnly = inspectDevtestWebOnly;
 
 type WebRefresh = () => Promise<{ githubProof: unknown; railwayProof: unknown; recoveryContext?: unknown; localObservation?: unknown }>;
 type WebSend = (request: { projectId: string; environmentId: string; serviceId: string; sha: string }, revalidate: () => Promise<boolean>) => ReturnType<typeof dispatchDevtestWebExactSha>;
-type LiveConfirmation = { intentId: string; approvalId: string; sha: string; evidenceHash: string; apiSha: string; webSha: string; expiresAt: number; isCurrent: () => boolean; consumed: boolean };
+type LiveConfirmation = { intentId: string; targetId: string; approvalId: string; sha: string; evidenceHash: string; apiSha: string; webSha: string; expiresAt: number; isCurrent: () => boolean; consumed: boolean };
 const liveConfirmations = new WeakMap<object, LiveConfirmation>();
 const confirmedIntents = new Map<string, LiveConfirmation>();
 const blockedWeb = (reason: string, stops: string[] = []) => ({ scope: "WEB_ONLY" as const, outcome: "BLOCKED" as const, reason, stops, api: "UNCHANGED" as const, authorizedToDeploy: false as const, networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const });
 
 /** Separate explicit installation confirmation; never created from a journal or JSON alone. */
 export async function confirmDevtestWebInstall(input: WebOnlyInput, journal: DevtestApprovalStore | null, refresh: WebRefresh) {
-  if (!journal || !journal.supportsAuditedReconciliation() || typeof input.intentId !== "string") return null;
+  const fixed = approvedWebOnlyTarget(input.targetId ?? "development-test");
+  if (!fixed || !journal || !(input.shared ? journal.supportsSharedWebOnly() : journal.supportsAuditedReconciliation()) || typeof input.intentId !== "string") return null;
   try {
     const latest = await refresh();
     const check = await inspectDevtestWebOnly({ ...input, githubProof: latest.githubProof, railwayProof: latest.railwayProof, recoveryContext: latest.recoveryContext, localObservation: latest.localObservation }, journal);
@@ -184,7 +194,7 @@ export async function confirmDevtestWebInstall(input: WebOnlyInput, journal: Dev
     const previous = confirmedIntents.get(input.intentId);
     if (previous && previous.expiresAt > now) return null;
     if (!proof || !proof.isCurrent() || !fullSha(input.candidateSha) || !fullSha(input.expectedApiSha) || !fullSha(input.expectedWebSha) || !check.evidenceHash || check.evidenceHash !== proof.approval.evidenceHash || expiresAt <= now || check.stops.some(stop => stop !== "REAL_EXECUTOR_DISABLED")) return null;
-    const confirmation: LiveConfirmation = { intentId: input.intentId, approvalId: proof.approval.id, sha: input.candidateSha, evidenceHash: check.evidenceHash, apiSha: input.expectedApiSha, webSha: input.expectedWebSha, expiresAt, isCurrent: proof.isCurrent, consumed: false };
+    const confirmation: LiveConfirmation = { intentId: input.intentId, targetId: fixed.id, approvalId: proof.approval.id, sha: input.candidateSha, evidenceHash: check.evidenceHash, apiSha: input.expectedApiSha, webSha: input.expectedWebSha, expiresAt, isCurrent: proof.isCurrent, consumed: false };
     const capability = Object.freeze({}); liveConfirmations.set(capability, confirmation); confirmedIntents.set(input.intentId, confirmation);
     const intentId = input.intentId;
     const timer = setTimeout(() => { if (confirmedIntents.get(intentId) === confirmation) confirmedIntents.delete(intentId); }, expiresAt - now); timer.unref();
@@ -195,6 +205,8 @@ export async function confirmDevtestWebInstall(input: WebOnlyInput, journal: Dev
 /** Shared boundary: the durable fence is committed before either transport is called. */
 async function runDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore, refresh: WebRefresh, send: WebSend, simulated: boolean, live?: LiveConfirmation) {
   const blocked = blockedWeb;
+  const fixed = approvedWebOnlyTarget(input.targetId ?? "development-test");
+  if (!fixed) return blocked("INVALID_TARGET_OR_SHA");
   let latest: Awaited<ReturnType<WebRefresh>>;
   try { latest = await refresh(); } catch { return blocked("REFRESH_FAILED"); }
   if (!latest || typeof latest !== "object") return blocked("REFRESH_FAILED");
@@ -211,8 +223,9 @@ async function runDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalSt
       if (!baseline || baseline.apiSha !== input.expectedApiSha || baseline.webSha !== input.expectedWebSha || baseline.apiDeploymentId !== railway?.services?.api?.id || baseline.webDeploymentId !== railway?.services?.web?.id) return blocked("JOURNAL_BASELINE_REQUIRED");
     } catch { return blocked("JOURNAL_UNAVAILABLE"); }
   }
-  try { journal.claimDevtestWebIntent(input.intentId, proof.approval.id, input.candidateSha, check.evidenceHash, proof.approval.expiresAt); }
+  try { if (input.shared) journal.claimWebOnlyIntent(fixed.id, input.intentId, proof.approval.id, input.candidateSha, check.evidenceHash, proof.approval.expiresAt); else journal.claimDevtestWebIntent(input.intentId, proof.approval.id, input.candidateSha, check.evidenceHash, proof.approval.expiresAt); }
   catch { return blocked("INTENT_BLOCKED_RECONCILIATION_REQUIRED"); }
+  const uncertain = () => { if (input.shared && typeof input.intentId === "string") { try { journal.markWebOnlyUncertain(fixed.id, input.intentId); } catch {} } };
   // The claim is durable before transport; expiry or interruption leaves reconciliation required.
   const revalidate = async () => {
     // Recollect authenticated evidence, including immediately before the HTTP mutation.
@@ -221,20 +234,22 @@ async function runDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalSt
     return (!live || Date.now() < live.expiresAt && live.isCurrent()) && again.evidenceHash === check.evidenceHash && again.operatorApproval === "SESSION_CONFIRMED" && again.stops.every(stop => stop === "REAL_EXECUTOR_DISABLED" || stop === "LOCAL_INTENT_MISSING");
   };
   try {
-    if (!(await revalidate())) return { ...blocked("EVIDENCE_CHANGED_RECONCILIATION_REQUIRED"), state: "RECONCILIATION_REQUIRED" as const };
+    if (!(await revalidate())) { uncertain(); return { ...blocked("EVIDENCE_CHANGED_RECONCILIATION_REQUIRED"), state: "RECONCILIATION_REQUIRED" as const }; }
   } catch {
     // The fence is already durable. An inspection failure must not resume or leak raw errors.
-    return { ...blocked("EVIDENCE_CHANGED_RECONCILIATION_REQUIRED"), state: "RECONCILIATION_REQUIRED" as const };
+    uncertain(); return { ...blocked("EVIDENCE_CHANGED_RECONCILIATION_REQUIRED"), state: "RECONCILIATION_REQUIRED" as const };
   }
   let result: Awaited<ReturnType<WebSend>>;
-  try { result = await send({ projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, sha: input.candidateSha }, revalidate); }
+  try { result = await send({ projectId: fixed.projectId, environmentId: fixed.environmentId, serviceId: fixed.webServiceId, sha: input.candidateSha }, revalidate); }
   catch { result = { outcome: "UNKNOWN", reason: "DISPATCH_UNKNOWN", deploymentId: null, authorizedToDeploy: false, retry: false }; }
   let reason = result.reason;
   if (result.deploymentId) {
-    try { journal.recordDevtestWebReceipt(input.intentId, proof.approval.id, input.candidateSha, check.evidenceHash, result.deploymentId); }
-    catch { reason = "LOCAL_RECEIPT_UNRECORDED"; }
+    try { if (input.shared) journal.recordWebOnlyReceipt(fixed.id, input.intentId, proof.approval.id, input.candidateSha, check.evidenceHash, result.deploymentId); else journal.recordDevtestWebReceipt(input.intentId, proof.approval.id, input.candidateSha, check.evidenceHash, result.deploymentId); }
+    catch { reason = "LOCAL_RECEIPT_UNRECORDED"; uncertain(); }
   }
-  return { scope: "WEB_ONLY" as const, outcome: simulated ? "SIMULATED_UNVERIFIED" as const : "UNKNOWN" as const, reason, deploymentId: result.deploymentId, state: "RECONCILIATION_REQUIRED" as const, api: "UNCHANGED" as const, authorizedToDeploy: false as const, networkRequest: simulated ? "NOT_SENT" as const : "UNKNOWN" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
+  else uncertain();
+  const state = input.shared && result.deploymentId && reason !== "LOCAL_RECEIPT_UNRECORDED" ? "DISPATCH_RECORDED" as const : "RECONCILIATION_REQUIRED" as const;
+  return { scope: "WEB_ONLY" as const, outcome: simulated ? "SIMULATED_UNVERIFIED" as const : "UNKNOWN" as const, reason, deploymentId: result.deploymentId, state, api: "UNCHANGED" as const, authorizedToDeploy: false as const, networkRequest: simulated ? "NOT_SENT" as const : "UNKNOWN" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
 }
 
 /** Offline exercise only: the sealed fake cannot reach Railway or accept real credentials. */
@@ -250,16 +265,22 @@ export async function executeDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   const live = confirmation && typeof confirmation === "object" ? liveConfirmations.get(confirmation) : undefined;
   const proof = input.operatorProof && typeof input.operatorProof === "object" ? operatorProofs.get(input.operatorProof) : undefined;
   let valid = false;
-  try { valid = !!(live && !live.consumed && proof && live.isCurrent() && proof.isCurrent() && Date.now() < live.expiresAt && live.intentId === input.intentId && live.approvalId === proof.approval.id && live.evidenceHash === proof.approval.evidenceHash && live.sha === input.candidateSha && live.apiSha === input.expectedApiSha && live.webSha === input.expectedWebSha); } catch { valid = false; }
+  try { valid = !!(live && !live.consumed && proof && live.isCurrent() && proof.isCurrent() && Date.now() < live.expiresAt && live.targetId === (input.targetId ?? "development-test") && live.intentId === input.intentId && live.approvalId === proof.approval.id && live.evidenceHash === proof.approval.evidenceHash && live.sha === input.candidateSha && live.apiSha === input.expectedApiSha && live.webSha === input.expectedWebSha); } catch { valid = false; }
   if (!valid || !live) return blockedWeb("LIVE_INSTALL_AUTHORIZATION_REQUIRED");
   live.consumed = true;
   if (!journal) return blockedWeb("JOURNAL_UNAVAILABLE");
   const fake = options.fake;
-  return runDevtestWebOnly(input, journal, refresh, (request, revalidate) => dispatchDevtestWebExactSha(request, credentials, revalidate, fake as Parameters<typeof dispatchDevtestWebExactSha>[3]), !!fake, live);
+  // The browser injects only a sealed fake. A future server-side integration must
+  // separately opt in, supply scoped credentials, and satisfy the same one-shot
+  // confirmation, fresh evidence and durable journal fence before this path.
+  return runDevtestWebOnly(input, journal, refresh, (request, revalidate) => input.shared ? fake ? exerciseWebOnlyExactSha({ ...request, targetId: input.targetId }, fake, revalidate) : dispatchWebOnlyExactSha({ ...request, targetId: input.targetId }, credentials, revalidate) : dispatchDevtestWebExactSha(request, credentials, revalidate, fake as Parameters<typeof dispatchDevtestWebExactSha>[3]), !!fake, live);
 }
 
 /** Reconciliation reports observations only; it never clears an intent or retries. */
-export function reconcileDevtestWebOnly(candidateSha: unknown, expectedApiSha: unknown, expectedApiDeploymentId: unknown, railwayProof: unknown, healthObservation: unknown, session: { connected: boolean; expiresAt: number }, now = new Date(), evidence?: { history: unknown; providerDeploymentId: unknown; dispatchAt: unknown; afterRailwayProof?: unknown; smoke?: unknown }) {
+export function reconcileDevtestWebOnly(candidateSha: unknown, expectedApiSha: unknown, expectedApiDeploymentId: unknown, railwayProof: unknown, healthObservation: unknown, session: { connected: boolean; expiresAt: number }, now = new Date(), evidence?: { targetId?: unknown; history: unknown; providerDeploymentId: unknown; dispatchAt: unknown; afterRailwayProof?: unknown; smoke?: unknown; authenticatedSmoke?: unknown }) {
+  const fixed = approvedWebOnlyTarget(evidence?.targetId ?? "development-test");
+  if (!fixed) return Object.freeze({ state: "RECONCILIATION_REQUIRED" as const, providerDisposition: "UNKNOWN" as const, deploymentLinkedSmoke: "UNKNOWN" as const, web: "UNKNOWN" as const, api: "UNKNOWN" as const, health: "UNKNOWN" as const, healthReason: "INVALID_TARGET", smokeTests: "UNKNOWN" as const, authenticatedSmoke: "UNKNOWN" as const, authorizedToDeploy: false as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const });
+  const target = fixed;
   const rail = railwayProof as Record<string, any> | undefined, current = now instanceof Date ? now.getTime() : NaN;
   const start = Date.parse(rail?.observedAt), end = Date.parse(rail?.expiresAt), api = rail?.services?.api, web = rail?.services?.web;
   const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
@@ -273,9 +294,12 @@ export function reconcileDevtestWebOnly(candidateSha: unknown, expectedApiSha: u
   const afterStart=Date.parse(after?.observedAt), afterEnd=Date.parse(after?.expiresAt), smokeAt=Date.parse(smoke?.observedAt), smokeEnd=Date.parse(smoke?.expiresAt);
   const stable = !!(trusted && after && isTrustedBrowserObservation(after,target.id) && after.instanceId===target.id && after.projectId===target.projectId && after.environmentId===target.environmentId && after.source==="RAILWAY_OAUTH" && after.provenance==="VERIFIED" && after.authorizedToDeploy===false && Number.isFinite(afterStart) && Number.isFinite(afterEnd) && start<=afterStart && afterStart<=current && afterEnd>current && afterEnd>afterStart && afterEnd-afterStart<=30000 && afterEnd<=session.expiresAt && after.services?.api?.serviceId===target.apiServiceId && after.services?.web?.serviceId===target.webServiceId && after.services.api.id===api.id && after.services.api.sha===api.sha && after.services.api.state==="SUCCESS" && after.services.web.id===web.id && after.services.web.sha===web.sha && after.services.web.state==="SUCCESS");
   const smokeValid = !!(stable && smoke && isTrustedDevtestWebSmoke(smoke) && smoke.targetId===target.id && smoke.source==="FIXED_HTTPS_TLS" && smoke.status==="PUBLIC_WEB_SMOKE_OK" && smoke.authorizedToDeploy===false && Number.isFinite(smokeAt) && Number.isFinite(smokeEnd) && start<=smokeAt && smokeAt<=afterStart && smokeEnd>current && smokeEnd>smokeAt && smokeEnd-smokeAt<=30000);
+  const authenticated = evidence?.authenticatedSmoke as Record<string, any> | undefined, authenticatedAt=Date.parse(authenticated?.observedAt), authenticatedEnd=Date.parse(authenticated?.expiresAt);
+  const authenticatedSmokeValid=!!(stable && authenticated && isTrustedAuthenticatedWebSmoke(authenticated) && authenticated.targetId===target.id && authenticated.source==="FIXED_HTTPS_APP_SESSION" && authenticated.status==="AUTHENTICATED_SMOKE_OK" && authenticated.authorizedToDeploy===false && Number.isFinite(authenticatedAt) && Number.isFinite(authenticatedEnd) && start<=authenticatedAt && authenticatedAt<=afterStart && authenticatedEnd>current && authenticatedEnd>authenticatedAt && authenticatedEnd-authenticatedAt<=30000 && Number.isFinite(dispatch) && authenticatedAt>=dispatch);
   const deploymentLinkedSmoke = smokeValid && providerDisposition === "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED" ? "PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED" as const : "UNKNOWN" as const;
   const health = assessHealthObservation(target.id, "web", healthObservation, now, 60000);
-  const report=Object.freeze({ state: "RECONCILIATION_REQUIRED" as const, providerDisposition, deploymentLinkedSmoke, web: trusted && web.sha === candidateSha && web.state === "SUCCESS" ? "OBSERVED_MATCH_NOT_POST_VERIFIED" as const : "UNKNOWN" as const, api: trusted && api.id === expectedApiDeploymentId && api.sha === expectedApiSha && api.state === "SUCCESS" ? "MATCHES_DECLARED_BASELINE_UNVERIFIED" as const : "UNKNOWN" as const, health: health.status, healthReason: health.reason, smokeTests: "UNKNOWN" as const, authorizedToDeploy: false as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const });
-  if (trusted && fullSha(candidateSha)) reconciliationSnapshots.set(report,{candidateSha,apiSha:api.sha,apiId:api.id,webSha:web.sha,webId:web.id,providerId:typeof evidence?.providerDeploymentId==="string"&&uuid.test(evidence.providerDeploymentId)?evidence.providerDeploymentId:null,providerDisposition,smokeValid,stable,validUntil:Math.min(end,session.expiresAt,historyValid?hEnd:Infinity,smokeValid?smokeEnd:Infinity,stable?afterEnd:Infinity),observedAt:now.toISOString()});
+  const scopedHealthVerified = smokeValid && authenticatedSmokeValid && health.status !== "BLOCKED" && providerDisposition === "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED";
+  const report=Object.freeze({ state: "RECONCILIATION_REQUIRED" as const, providerDisposition, deploymentLinkedSmoke, web: trusted && web.sha === candidateSha && web.state === "SUCCESS" ? "OBSERVED_MATCH_NOT_POST_VERIFIED" as const : "UNKNOWN" as const, api: trusted && api.id === expectedApiDeploymentId && api.sha === expectedApiSha && api.state === "SUCCESS" ? "MATCHES_DECLARED_BASELINE_UNVERIFIED" as const : "UNKNOWN" as const, health: scopedHealthVerified ? "SCOPED_CHECKS_VERIFIED" as const : health.status, healthReason: scopedHealthVerified ? "PUBLIC_SHELL_ASSET_AND_AUTHENTICATED_SMOKE" : health.reason, smokeTests: "UNKNOWN" as const, authenticatedSmoke: authenticatedSmokeValid ? "VERIFIED" as const : "UNKNOWN" as const, authorizedToDeploy: false as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const });
+  if (trusted && fullSha(candidateSha)) reconciliationSnapshots.set(report,{targetId:target.id,candidateSha,apiSha:api.sha,apiId:api.id,webSha:web.sha,webId:web.id,providerId:typeof evidence?.providerDeploymentId==="string"&&uuid.test(evidence.providerDeploymentId)?evidence.providerDeploymentId:null,providerDisposition,smokeValid:smokeValid && health.status !== "BLOCKED",authenticatedSmokeValid:authenticatedSmokeValid && health.status !== "BLOCKED",stable,validUntil:Math.min(end,session.expiresAt,historyValid?hEnd:Infinity,smokeValid?smokeEnd:Infinity,authenticatedSmokeValid?authenticatedEnd:Infinity,stable?afterEnd:Infinity),observedAt:now.toISOString()});
   return report;
 }

@@ -18,6 +18,24 @@ vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (insta
 }, isTrustedGithubCandidate: (value: unknown) => value === githubFixture.trusted }));
 
 describe("isolated Chrome dashboard acceptance", () => {
+  it.each(['development-test','client-production'] as const)("shows a %s shared dispatch after restart without replay",async targetId=>{
+    const root=resolve(process.cwd()),temp=mkdtempSync(join(root,'.chrome-shared-restart-'));
+    if(!temp.startsWith(root+sep+'.chrome-shared-restart-'))throw Error('TEMP_INVALID');
+    const file=join(temp,'journal.sqlite'),profile=join(temp,'profile'),pass='synthetic-shared-restart-password',now=Date.now(),sha='a'.repeat(40),hash='b'.repeat(64),deploymentId='33333333-3333-3333-3333-333333333333';
+    const baseline={apiSha:'c'.repeat(40),apiDeploymentId:'11111111-1111-1111-1111-111111111111',webSha:'d'.repeat(40),webDeploymentId:'22222222-2222-2222-2222-222222222222'};
+    const journal=new DevtestApprovalStore(file,{newVersion:5}),operation=journal.recordWebOnlyOperation(targetId,sha,now+60000,hash,baseline,now);journal.claimWebOnlyIntent(targetId,operation.intentId,operation.approvalId,sha,hash,now+60000,now);journal.recordWebOnlyReceipt(targetId,operation.intentId,operation.approvalId,sha,hash,deploymentId);journal.close();
+    const html=readFileSync(resolve('../../tools/update-manager-browser/index.html'),'utf8');let server:ReturnType<typeof createLocalStatusServer>|undefined,browser:BrowserContext|undefined;
+    const start=async()=>{server=createLocalStatusServer(pass,html,undefined,undefined,undefined,undefined,()=>readDevtestPendingOperations(file));await new Promise<void>(ok=>server!.listen(0,'127.0.0.1',ok));const address=server.address();if(!address||typeof address==='string')throw Error('BIND_INVALID');return `http://127.0.0.1:${address.port}`};
+    try{
+      let origin=await start();browser=await chromium.launchPersistentContext(profile,{executablePath:'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',headless:true,chromiumSandbox:true,httpCredentials:{username:'operator',password:pass},timeout:15000});
+      await browser.route('**/*',async route=>{if(new URL(route.request().url()).origin===origin)await route.continue();else await route.abort()});
+      let page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await page.locator('#advanced > summary').click();await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain('DISPATCH_RECORDED');
+      expect(await page.locator('#pending-operations').innerText()).toContain(targetId);expect(await page.locator('#pending-operations').innerText()).toContain('Nu confirmă un deployment');
+      await page.close();await new Promise<void>(ok=>server!.close(()=>ok()));server=undefined;origin=await start();page=await browser.newPage();expect((await page.goto(origin+'/'))?.status()).toBe(200);await page.locator('#advanced > summary').click();await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(operation.intentId);
+      expect(await page.locator('#pending-operations').innerText()).toContain(deploymentId);expect(await page.evaluate(async()=> (await fetch('/web-only-install',{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status)).toBe(403);
+      const reopened=new DevtestApprovalStore(file);try{expect(()=>reopened.recordWebOnlyOperation(targetId,sha,Date.now()+30000,hash,baseline)).toThrow('INTENT_BLOCKED')}finally{reopened.close()}
+    }finally{if(browser)await browser.close();if(server)await new Promise<void>(ok=>server!.close(()=>ok()));rmSync(temp,{recursive:true,force:true})}
+  },30000);
   it("shows an unverified Web-only receipt after restart without resuming it", async () => {
     const root=resolve(process.cwd()), temp=mkdtempSync(join(root,'.chrome-web-receipt-'));
     if(!temp.startsWith(root+sep+'.chrome-web-receipt-'))throw Error('TEMP_INVALID');

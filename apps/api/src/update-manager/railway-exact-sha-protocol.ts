@@ -1,4 +1,4 @@
-import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 
 // Contract: https://docs.railway.com/integrations/api/manage-services
 const URL = "https://backboard.railway.com/graphql/v2";
@@ -8,9 +8,17 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 type FakeReply = { kind: "response"; status: number; body: string } | { kind: "timeout" | "network-error" };
 type Request = Readonly<{ url: string; method: "POST"; contentType: "application/json"; body: string }>;
+const serialize = (serviceId: string, environmentId: string, commitSha: string): Request => Object.freeze({ url: URL, method: "POST", contentType: "application/json", body: JSON.stringify({ query: MUTATION, variables: { serviceId, environmentId, commitSha } }) });
 export function buildExactShaRequest(input: { projectId: unknown; environmentId: unknown; serviceId: unknown; sha: unknown }): Request | null {
   if (input.projectId !== target.projectId || input.environmentId !== target.environmentId || (input.serviceId !== target.apiServiceId && input.serviceId !== target.webServiceId) || typeof input.sha !== "string" || !/^[a-f0-9]{40}$/.test(input.sha)) return null;
-  return Object.freeze({ url: URL, method: "POST", contentType: "application/json", body: JSON.stringify({ query: MUTATION, variables: { serviceId: input.serviceId, environmentId: target.environmentId, commitSha: input.sha } }) });
+  return serialize(input.serviceId as string, target.environmentId, input.sha);
+}
+
+/** Web-only path: registry identity is selected server-side and cannot name an API. */
+export function buildWebOnlyExactShaRequest(input: { targetId: unknown; projectId: unknown; environmentId: unknown; serviceId: unknown; sha: unknown }): Request | null {
+  const fixed = approvedWebOnlyTarget(input.targetId);
+  if (!fixed || input.projectId !== fixed.projectId || input.environmentId !== fixed.environmentId || input.serviceId !== fixed.webServiceId || typeof input.sha !== "string" || !/^[a-f0-9]{40}$/.test(input.sha)) return null;
+  return serialize(fixed.webServiceId, fixed.environmentId, input.sha);
 }
 
 export function parseExactShaReply(status: number, body: string): { reason: string; deploymentId: string | null } {

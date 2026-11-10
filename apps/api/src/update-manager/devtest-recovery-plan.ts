@@ -1,4 +1,4 @@
-import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { createHash } from "node:crypto";
 import { assessBackupRecovery, isKnownDevtestChecksum } from "./backup-recovery-evidence";
 import { isTrustedGithubCandidate, isTrustedDevtestWebDiff } from "./github-candidate";
@@ -14,6 +14,7 @@ const names = ["candidateSha", "instanceId", "projectId", "environmentId", "obse
 // declaration, complete backup, successful restore or deployment authority.
 const verifiedRecovery = new WeakSet<object>();
 export const isTrustedDevtestRecovery = (value: unknown) => !!value && typeof value === "object" && verifiedRecovery.has(value);
+export const isTrustedWebOnlyRecovery = isTrustedDevtestRecovery;
 
 /** Read-only plan: declarations never become evidence; trusted observations remain partial. */
 export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: unknown = null, now = new Date(), localObservation: unknown = null, context: unknown = null) {
@@ -73,4 +74,13 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
   const evidenceFreshness = evidenceObservedAt === null ? "UNKNOWN" : now.getTime() - Date.parse(evidenceObservedAt) > 60000 ? "STALE" : "WITHIN_WINDOW_UNVERIFIED";
   const result = { targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, candidateSha: candidate, observedAt: Number.isFinite(now.getTime()) ? now.toISOString() : null, expiresAt: verifiedPartial?.expiresAt ?? null, evidenceDigest: verifiedPartial?.digest ?? null, evidenceObservedAt, evidenceFreshness, localBackup, webOnlyPolicy: webOnlyPolicy ? Object.freeze(webOnlyPolicy) : null, storageExclusion: verifiedPartial ? Object.freeze({ scope: "DEVTEST_17_DISPOSABLE_OBJECTS", databaseSha256: "8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad" }) : null, provenance: verifiedPartial ? "VERIFIED_PARTIAL" as const : "UNVERIFIED" as const, declarationKind: data?.kind === "MANUAL" || data?.kind === "SIMULATED" ? data.kind : "NONE", checks: Object.freeze(checks.map(check => Object.freeze(check))), verdict: "BLOCKED" as const, authorizedToDeploy: false as const };
   Object.freeze(result); if (verifiedPartial) verifiedRecovery.add(result); return result;
+}
+
+/** Shared policy entry point. Client declarations never become verified recovery. */
+export function createWebOnlyRecoveryPlan(targetId: unknown, candidateSha: unknown, now = new Date(), localObservation: unknown = null, context: unknown = null) {
+  if (targetId === "development-test") return createDevtestRecoveryPlan(candidateSha, null, now, localObservation, context);
+  const fixed = approvedWebOnlyTarget(targetId);
+  const observedAt = now instanceof Date && Number.isFinite(now.getTime()) ? now.toISOString() : null;
+  const checks = ["backup_coverage", "backup_integrity", "object_storage", "restore_test", "schema_compatibility", "web_configuration", "recovery_and_rollback"].map(id => Object.freeze({ id, status: "UNKNOWN" as const, detail: "Client Production requires independently verified, target-bound evidence." }));
+  return Object.freeze({ targetId: fixed?.id ?? null, projectId: fixed?.projectId ?? null, environmentId: fixed?.environmentId ?? null, candidateSha: isFullGitSha(candidateSha) ? candidateSha : null, observedAt, expiresAt: null, evidenceDigest: null, provenance: "UNVERIFIED" as const, webOnlyPolicy: Object.freeze({ profile: "CLIENT_WEB_ONLY_STRICT", source: "UNKNOWN", files: "UNKNOWN", rollback: "UNKNOWN" }), checks: Object.freeze(checks), verdict: "BLOCKED" as const, authorizedToDeploy: false as const });
 }

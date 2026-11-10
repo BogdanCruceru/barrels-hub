@@ -2,7 +2,7 @@
 import { lookup } from "node:dns/promises";
 import { request } from "node:https";
 import { isIP } from "node:net";
-import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { assessHealthObservation } from "./health-observation";
 
 const HOSTS: Readonly<Record<string, Readonly<{ api: string; web: string }>>> = Object.freeze({
@@ -18,14 +18,14 @@ export function isPublicHealthAddress(ip: string): boolean {
   return !(a === 0 || a === 10 || a === 127 || a >= 224 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && (b === 168 || b === 0 || b === 88 && c === 99) || a === 198 && (b === 18 || b === 19 || b === 51 && c === 100) || a === 203 && b === 0 && c === 113);
 }
 type Raw = { status: number; contentType: string; body: string };
-async function read(host: string, path: string, signal: AbortSignal, prefixOnly = false): Promise<Raw> {
+async function read(host: string, path: string, signal: AbortSignal, prefixOnly = false, token?: string): Promise<Raw> {
   const addresses = await lookup(host, { all: true, family: 4 });
   if (signal.aborted) throw new Error("TIMEOUT");
   if (!addresses.length || addresses.some(x => x.family !== 4 || !isPublicHealthAddress(x.address))) throw new Error("UNSAFE_DNS");
   const address = addresses[0]!.address;
   return new Promise((resolve, reject) => {
     const req = request({ protocol: "https:", hostname: host, family: 4, port: 443, path, method: "GET", servername: host, rejectUnauthorized: true, minVersion: "TLSv1.2", agent: false, signal,
-      headers: { accept: path === "/" ? "text/html" : prefixOnly ? "application/javascript,text/javascript" : "application/json", "accept-encoding": "identity", "cache-control": "no-store", ...(prefixOnly ? { range: "bytes=0-4095" } : {}) },
+      headers: { accept: path === "/" ? "text/html" : prefixOnly ? "application/javascript,text/javascript" : "application/json", "accept-encoding": "identity", "cache-control": "no-store", ...(prefixOnly ? { range: "bytes=0-4095" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
       lookup: (_hostname, _options, callback) => callback(null, address, 4),
     }, res => {
       const status = res.statusCode ?? 0;
@@ -44,14 +44,41 @@ async function read(host: string, path: string, signal: AbortSignal, prefixOnly 
   });
 }
 
-type WebSmoke = Readonly<{ status: "PUBLIC_WEB_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; source: "FIXED_HTTPS_TLS"; targetId: "development-test"; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;
+type WebSmoke = Readonly<{ status: "PUBLIC_WEB_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; source: "FIXED_HTTPS_TLS"; targetId: string; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;
 const webSmokeProofs = new WeakSet<object>();
 export const isTrustedDevtestWebSmoke = (value: unknown): value is WebSmoke => !!value && typeof value === "object" && webSmokeProofs.has(value);
+export const isTrustedWebOnlySmoke = isTrustedDevtestWebSmoke;
 
-/** Fixed public DevTest origin, TLS and a bounded same-origin asset probe; no app login is claimed. */
-export async function collectDevtestWebSmoke(): Promise<WebSmoke> {
-  const host = HOSTS["development-test"]!.web, controller = new AbortController(), started = Date.now();
-  const result = (status: WebSmoke["status"]): WebSmoke => Object.freeze({ status, source: "FIXED_HTTPS_TLS", targetId: "development-test", observedAt: new Date(started).toISOString(), expiresAt: new Date(started + 30000).toISOString(), authorizedToDeploy: false });
+type AuthenticatedSmoke = Readonly<{ status: "AUTHENTICATED_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; source: "FIXED_HTTPS_APP_SESSION"; targetId: string; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;
+const authenticatedSmokeProofs = new WeakSet<object>();
+export const isTrustedAuthenticatedWebSmoke = (value: unknown): value is AuthenticatedSmoke => !!value && typeof value === "object" && authenticatedSmokeProofs.has(value);
+
+/** Existing app session only; no login, refresh, secret persistence or arbitrary origin. */
+export async function collectAuthenticatedWebSmoke(targetId: unknown, credential: { token: string; userId: string } | null): Promise<AuthenticatedSmoke> {
+  const fixed = approvedWebOnlyTarget(targetId), started = Date.now(), controller = new AbortController();
+  const result = (status: AuthenticatedSmoke["status"]): AuthenticatedSmoke => Object.freeze({ status, source: "FIXED_HTTPS_APP_SESSION", targetId: fixed?.id ?? "UNKNOWN", observedAt: new Date(started).toISOString(), expiresAt: new Date(started + 30000).toISOString(), authorizedToDeploy: false });
+  if (!fixed || !credential || typeof credential.token !== "string" || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(credential.token) || credential.token.length > 8192 || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(credential.userId)) return result("UNKNOWN");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(new Error("TIMEOUT")); }, TIMEOUT_MS); });
+    const raw = await Promise.race([read(HOSTS[fixed.id]!.web, "/api/v1/me", controller.signal, false, credential.token), timeout]);
+    if ([401, 403].includes(raw.status) || raw.status >= 500) return result("BLOCKED");
+    if (raw.status !== 200 || !/^application\/json(?:\s*;|$)/i.test(raw.contentType)) return result("UNKNOWN");
+    let principal: unknown; try { principal = JSON.parse(raw.body); } catch { return result("UNKNOWN"); }
+    if (!principal || typeof principal !== "object" || Array.isArray(principal)) return result("UNKNOWN");
+    const data = principal as Record<string, unknown>;
+    if (data.userId !== credential.userId || typeof data.displayName !== "string" || !Array.isArray(data.roles) || !data.roles.length || !data.roles.every(value => typeof value === "string") || !Array.isArray(data.locationIds) || Date.now() >= started + 30000) return result("UNKNOWN");
+    const proof = result("AUTHENTICATED_SMOKE_OK"); authenticatedSmokeProofs.add(proof); return proof;
+  } catch { return result("UNKNOWN"); }
+  finally { if (timer) clearTimeout(timer); controller.abort(); }
+}
+
+/** Fixed public Web origin, TLS and a bounded same-origin asset probe; no app login is claimed. */
+export async function collectWebOnlySmoke(targetId: unknown): Promise<WebSmoke> {
+  const fixed = approvedWebOnlyTarget(targetId), controller = new AbortController(), started = Date.now();
+  const result = (status: WebSmoke["status"]): WebSmoke => Object.freeze({ status, source: "FIXED_HTTPS_TLS", targetId: fixed?.id ?? "UNKNOWN", observedAt: new Date(started).toISOString(), expiresAt: new Date(started + 30000).toISOString(), authorizedToDeploy: false });
+  if (!fixed) return result("UNKNOWN");
+  const host = HOSTS[fixed.id]!.web;
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const timeout = new Promise<never>((_, reject) => { timer=setTimeout(()=>{controller.abort();reject(new Error("TIMEOUT"));}, TIMEOUT_MS); });
@@ -67,6 +94,7 @@ export async function collectDevtestWebSmoke(): Promise<WebSmoke> {
   } catch { return result("UNKNOWN"); }
   finally { if (timer) clearTimeout(timer); controller.abort(); }
 }
+export function collectDevtestWebSmoke() { return collectWebOnlySmoke("development-test"); }
 const safe = (reason: string) => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, source: "HTTPS_COLLECTION" as const, reason, httpStatus: null as number | null, smokeTests: "UNKNOWN" as const, authorizedToDeploy: false as const });
 
 /** Caller chooses only a registry ID and role, never a URL, address, method or transport. */

@@ -1,7 +1,7 @@
 import { request as httpsRequest } from "node:https";
 import { EventEmitter } from "node:events";
-import { buildExactShaRequest, parseExactShaReply } from "./railway-exact-sha-protocol";
-import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { buildExactShaRequest, buildWebOnlyExactShaRequest, parseExactShaReply } from "./railway-exact-sha-protocol";
+import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 
 type Input = Parameters<typeof buildExactShaRequest>[0];
 type CredentialProvider = () => Promise<string>;
@@ -37,12 +37,9 @@ async function fixedHttps(request: Request, token: string, requester: typeof htt
   });
 }
 
-/** Fixed DevTest Web transport; the caller must supply the separate live authorization boundary. */
-export async function dispatchDevtestWebExactSha(input: Input, credentials: CredentialProvider, revalidate: () => Promise<boolean>, http?: TestHttp) {
+/** Shared HTTP body; callers validate the exact Web target and execution boundary first. */
+async function dispatchValidated(request: Request, fixed: { projectId: string; environmentId: string }, credentials: CredentialProvider, revalidate: () => Promise<boolean>, http?: TestHttp) {
   const result = (reason: string, deploymentId: string | null = null) => ({ outcome: "UNKNOWN" as const, reason, deploymentId, authorizedToDeploy: false as const, retry: false as const });
-  if (input.serviceId !== devtest.webServiceId) return result("INVALID_TARGET_OR_SHA");
-  const request = buildExactShaRequest(input);
-  if (!request) return result("INVALID_TARGET_OR_SHA");
   const fake = http && fakes.get(http);
   if (http && !fake) return result("TRANSPORT_DISABLED");
   try {
@@ -52,13 +49,36 @@ export async function dispatchDevtestWebExactSha(input: Input, credentials: Cred
     const identity = await fixedHttps(projectQuery, token, requester, "project");
     if (identity.kind !== "response" || identity.status !== 200) return result("PROJECT_TOKEN_UNVERIFIED");
     let body: any; try { body = JSON.parse(identity.body); } catch { return result("PROJECT_TOKEN_UNVERIFIED"); }
-    if (!body || typeof body !== "object" || Object.hasOwn(body, "errors") || body.data?.projectToken?.projectId !== devtest.projectId || body.data?.projectToken?.environmentId !== devtest.environmentId) return result("PROJECT_TOKEN_WRONG_TARGET");
+    if (!body || typeof body !== "object" || Object.hasOwn(body, "errors") || body.data?.projectToken?.projectId !== fixed.projectId || body.data?.projectToken?.environmentId !== fixed.environmentId) return result("PROJECT_TOKEN_WRONG_TARGET");
     if (!(await revalidate())) return result("AUTHORIZATION_OR_EVIDENCE_EXPIRED");
     const reply = await fixedHttps(request, token, requester, "project");
     if (reply.kind !== "response") return result(reply.kind === "timeout" ? "TIMEOUT_UNKNOWN" : "NETWORK_UNKNOWN");
     const parsed = parseExactShaReply(reply.status, reply.body);
     return result(parsed.reason, parsed.deploymentId);
   } catch { return result("DISPATCH_UNKNOWN"); }
+}
+
+/** Existing DevTest entry point; production callers must enforce their own one-shot boundary. */
+export async function dispatchDevtestWebExactSha(input: Input, credentials: CredentialProvider, revalidate: () => Promise<boolean>, http?: TestHttp) {
+  const request = input.serviceId === devtest.webServiceId ? buildExactShaRequest(input) : null;
+  if (!request) return { outcome: "UNKNOWN" as const, reason: "INVALID_TARGET_OR_SHA", deploymentId: null, authorizedToDeploy: false as const, retry: false as const };
+  return dispatchValidated(request, devtest, credentials, revalidate, http);
+}
+
+/** Shared fixed-target transport. Only a server-side coordinator may supply credentials. */
+export async function dispatchWebOnlyExactSha(input: Input & { targetId: unknown }, credentials: CredentialProvider, revalidate: () => Promise<boolean>, http?: TestHttp) {
+  const fixed = approvedWebOnlyTarget(input.targetId), request = buildWebOnlyExactShaRequest(input);
+  if (!fixed || !request) return { outcome: "UNKNOWN" as const, reason: "INVALID_TARGET_OR_SHA", deploymentId: null, authorizedToDeploy: false as const, retry: false as const };
+  return dispatchValidated(request, fixed, credentials, revalidate, http);
+}
+
+/** Offline shared boundary. No real network or credential provider can be reached. */
+export async function exerciseWebOnlyExactSha(input: Input & { targetId: unknown }, http: unknown, revalidate: () => Promise<boolean>) {
+  const fixed = approvedWebOnlyTarget(input.targetId), request = buildWebOnlyExactShaRequest(input);
+  const fake = http && typeof http === "object" ? fakes.get(http as TestHttp) : undefined;
+  if (!fixed || !request) return { outcome: "UNKNOWN" as const, reason: "INVALID_TARGET_OR_SHA", deploymentId: null, authorizedToDeploy: false as const, retry: false as const };
+  if (!fake) return { outcome: "UNKNOWN" as const, reason: "REAL_EXECUTOR_DISABLED", deploymentId: null, authorizedToDeploy: false as const, retry: false as const };
+  return dispatchWebOnlyExactSha(input, async () => "synthetic-web-only", revalidate, http as TestHttp);
 }
 
 /** Sealed fake: no caller-supplied callback, network, credential capture or raw errors. */

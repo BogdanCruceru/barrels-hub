@@ -29,6 +29,19 @@ function read() {
   if (!exact(state, ['active','previous','revision']) || !idOk(state.active) || !(state.previous === null || idOk(state.previous)) || !Number.isSafeInteger(state.revision) || state.revision < 1) fail('INVALID_STATE');
   verify(state.active); return state;
 }
+// Windows may temporarily deny an atomic replacement while a concurrent reader
+// has the destination open. Keep the existing lock and staged file intact;
+// never fall back to a non-atomic write or retry other errors.
+async function replacePointer(temp, destination) {
+  const limit = 20;
+  for (let attempt = 0; ; attempt++) {
+    try { fs.renameSync(temp, destination); return; }
+    catch (error) {
+      if (process.platform !== 'win32' || error?.code !== 'EPERM' || error?.syscall !== 'rename' || attempt + 1 >= limit) throw error;
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+  }
+}
 async function main() {
   if (operation === 'read') { console.log(JSON.stringify(read())); return; }
   if (operation === 'recover') {
@@ -49,7 +62,7 @@ async function main() {
     temp = path.join(root, 'state-stage-' + crypto.randomBytes(12).toString('hex') + '.json');
     const out = fs.openSync(temp, 'wx'); try { fs.writeFileSync(out, JSON.stringify({active:target,previous:state.active,revision:state.revision+1})); fs.fsyncSync(out); } finally { fs.closeSync(out); }
     if (mode === 'crash-before-rename') process.exit(86);
-    fs.renameSync(temp, pointer); temp = null;
+    await replacePointer(temp, pointer); temp = null;
     if (mode === 'crash-after-rename') process.exit(87);
     console.log('ACTIVATED');
   } finally {
@@ -58,4 +71,10 @@ async function main() {
     if (fs.existsSync(lock) && file(lock) === `SYNTHETIC:${process.pid}:${lockToken}`) fs.unlinkSync(lock);
   }
 }
-main().catch(() => { console.error('SYNTHETIC_OPERATION_FAILED'); process.exitCode = 1; });
+main().catch(error => {
+  // Only fixed error categories from the synthetic fixture are emitted.
+  const code = ['EPERM','EACCES','EBUSY','ENOENT','EEXIST','EINVAL','EIO'].includes(error?.code) ? error.code : 'UNKNOWN';
+  const syscall = ['open','rename','lstat','unlink','read','write'].includes(error?.syscall) ? error.syscall : 'UNKNOWN';
+  const reason = ['INVALID_ROOT','INVALID_FILE','INVALID_PACKAGE','INVALID_STATE','INVALID_TARGET','INVALID_OPERATION','INVALID_LOCK','LOCK_OWNER_ALIVE','LOCK_CHANGED'].includes(error?.message) ? error.message : 'UNKNOWN';
+  console.error(`SYNTHETIC_OPERATION_FAILED:${code}:${syscall}:${reason}`); process.exitCode = 1;
+});

@@ -1,4 +1,4 @@
-import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { request as httpsRequest } from "node:https";
 
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
@@ -39,9 +39,10 @@ const trustedReports = new WeakMap<ActiveReport, string>();
 type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
 type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string; status: string; createdAt: string }[]; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
-const trustedHistory = new WeakSet<object>();
+const trustedHistory = new WeakMap<object, string>();
 export const isTrustedDevtestWebSettings = (value: unknown): value is WebSettings => !!value && typeof value === "object" && trustedSettings.has(value);
-export const isTrustedDevtestWebHistory = (value: unknown): value is WebHistory => !!value && typeof value === "object" && trustedHistory.has(value);
+export const isTrustedWebOnlyHistory = (value: unknown, targetId: unknown): value is WebHistory => !!value && typeof value === "object" && typeof targetId === "string" && trustedHistory.get(value) === targetId;
+export const isTrustedDevtestWebHistory = (value: unknown): value is WebHistory => isTrustedWebOnlyHistory(value, "development-test");
 const fixedHttpsRequest = httpsRequest;
 export const isTrustedRailwayReport = (value: ActiveReport, instanceId: string): boolean => trustedReports.get(value) === instanceId;
 
@@ -154,10 +155,10 @@ export async function readTrustedDevtestWebSettings(token: string): Promise<WebS
 }
 
 /** Provider-reported rollback availability, not a tested rollback or recovery approval. */
-export async function readDevtestWebHistory(token: string, fetcher: Fetcher = fetch): Promise<WebHistory> {
+export async function readWebOnlyHistory(token: string, targetId: unknown, fetcher: Fetcher = fetch): Promise<WebHistory> {
   const unknown = (): WebHistory => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, current: null, previous: null, recent: [], authorizedToDeploy: false });
-  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
-  if (typeof token !== "string" || !token || token.length > 8192) return unknown();
+  const target = approvedWebOnlyTarget(targetId);
+  if (!target || typeof token !== "string" || !token || token.length > 8192) return unknown();
   const observedAt = new Date().toISOString(), observed = Date.parse(observedAt);
   try {
     const variables = { serviceId: target.webServiceId, environmentId: target.environmentId, input: { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId } };
@@ -185,8 +186,11 @@ export async function readDevtestWebHistory(token: string, fetcher: Fetcher = fe
   } catch { return unknown(); }
 }
 
-export async function readTrustedDevtestWebHistory(token: string): Promise<WebHistory> {
-  const report = await readDevtestWebHistory(token, fixedFetch), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
-  if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { if (report.current) Object.freeze(report.current); if (report.previous) Object.freeze(report.previous); report.recent.forEach(Object.freeze); Object.freeze(report.recent); Object.freeze(report); trustedHistory.add(report); }
+export function readDevtestWebHistory(token: string, fetcher: Fetcher = fetch) { return readWebOnlyHistory(token, "development-test", fetcher); }
+
+export async function readTrustedWebOnlyHistory(token: string, targetId: unknown): Promise<WebHistory> {
+  const fixed = approvedWebOnlyTarget(targetId), report = await readWebOnlyHistory(token, targetId, fixedFetch), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
+  if (fixed && report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { if (report.current) Object.freeze(report.current); if (report.previous) Object.freeze(report.previous); report.recent.forEach(Object.freeze); Object.freeze(report.recent); Object.freeze(report); trustedHistory.set(report, fixed.id); }
   return report;
 }
+export function readTrustedDevtestWebHistory(token: string) { return readTrustedWebOnlyHistory(token, "development-test"); }
