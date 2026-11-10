@@ -56,6 +56,21 @@ export class DevtestApprovalStore {
     this.db.prepare("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(id, "BogdanCruceru/barrels-hub", sha, target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, devtestWebAction, iso(now), iso(expiresAt), evidenceHash);
     return { id, sha, expiresAt: iso(expiresAt), action: devtestWebAction, approvedForRelease: false as const, authorizedToDeploy: false as const };
   }
+  /** Atomically record the local confirmation and its single-use preparation intent. */
+  recordDevtestWebOperation(sha: string, expiresAt: number, evidenceHash: string, now = Date.now()) {
+    if (!shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 15 * 60_000) throw Error("INVALID_APPROVAL");
+    // Existing journals are never upgraded implicitly. v1 cannot record a dispatch fence.
+    if (this.version !== 2) throw Error("JOURNAL_UPGRADE_REQUIRED");
+    const approvalId = randomUUID(), intentId = randomUUID(), scopeKey = `development-test:${devtestWebAction}:${sha}`;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.assertNoPendingDevtestWeb();
+      this.db.prepare("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(approvalId, "BogdanCruceru/barrels-hub", sha, target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, devtestWebAction, iso(now), iso(expiresAt), evidenceHash);
+      this.db.prepare("INSERT INTO attempts VALUES (?,?,?,?,?)").run(intentId, approvalId, scopeKey, "PREPARED_NOT_EXECUTED", iso(now));
+      this.db.exec("COMMIT");
+      return { approvalId, intentId, state: "PREPARED_NOT_EXECUTED" as const, scope: "WEB_ONLY" as const, api: "UNCHANGED" as const, authorizedToDeploy: false as const };
+    } catch { try { this.db.exec("ROLLBACK"); } catch { /* preserve original failure */ } throw Error("INTENT_BLOCKED"); }
+  }
   /** A separate durable key prevents a second Web-only preparation of the same SHA. */
   recordDevtestWebIntent(approvalId: string, sha: string, evidenceHash: string, expiresAt: number, now = Date.now()) {
     if (!shaPattern.test(sha) || !/^[a-f0-9-]{36}$/.test(approvalId) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !Number.isSafeInteger(expiresAt) || !Number.isSafeInteger(now)) throw Error("INVALID_INTENT");

@@ -267,8 +267,11 @@
     add(result,'p','Sursă GitHub: '+(g?short(last.candidateSha)+' (verificată, neaprobată)':'necunoscută')+' · Web curent: '+(r?short(last.webSha):'necunoscută'));
     add(result,'p','API curent: '+(r?short(last.apiSha):'necunoscută')+'; API nu este inclus în actualizarea Web-only.');
     add(result,'p',g&&r&&last.updateStatus==='NO_UPDATE_NECESSARY'?'Nu există o actualizare nouă pe sursa verificată: Web rulează deja această versiune.':g&&r?'Versiunile diferă; ordinea, compatibilitatea și aprobarea nu sunt stabilite.':'Sursa sau versiunea curentă nu poate fi verificată.');
-    add(result,'p',approved?'Aprobare locală doar în această sesiune, până la '+last.approvalExpiresAt+'. Nu autorizează deployment.':'Nu există o aprobare locală activă.');
+    add(result,'p',approved?'Pregătire locală înregistrată în jurnal; aprobarea sesiunii expiră la '+last.approvalExpiresAt+'. Nu autorizează deployment.':'Nu există o aprobare locală activă.');
+    add(result,'p','DevTest: excluderea obiectelor de test a fost acceptată de operator; verificarea restaurării și celelalte condiții rămân obligatorii. Client Production nu este inclus.');
     add(result,'p','Execuția reală este dezactivată. Nu s-a instalat nimic.');
+    const install=add(result,'button','Instalează Web — dezactivat');install.type='button';install.disabled=true;
+    if(approved){const check=add(result,'button','Verifică rezultatul');check.type='button';check.addEventListener('click',async()=>{try{const r=await fetch('/devtest-web-result',{credentials:'same-origin',cache:'no-store'});const d=r.ok?await r.json():null;if(!d || d.authorizedToDeploy!==false)throw Error();add(result,'p','Stare: '+d.state+'; Web: '+d.web+'; API: '+d.api+'; sănătate: '+d.health+'; smoke: '+d.smokeTests+'.');}catch{add(result,'p','Rezultatul nu poate fi verificat; este necesară revizuirea operației.');}});}
     if(g && r && !approved && last.confirmationAvailable && Date.parse(last.safetyEvidenceExpiresAt)>Date.now() && last.updateStatus==='DIFFERENT_ORDER_UNKNOWN') {
       const button=add(result,'button','Confirmă pregătirea Web în această sesiune');button.type='button';
       button.addEventListener('click',async()=>{
@@ -277,8 +280,8 @@
         if(!window.confirm(message))return;
         const n=generation;button.disabled=true;
         try { const response=await fetch('/devtest-web-approval?candidate='+last.candidateSha,{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'});const data=response.ok?await response.json():null;if(n!==generation)return;
-          if(!data || data.state!=='SESSION_APPROVAL_ONLY' || data.scope!=='WEB_ONLY' || data.candidateSha!==last.candidateSha || data.persisted!==false || data.authorizedToDeploy!==false || !Number.isFinite(Date.parse(data.expiresAt)))throw Error();
-          last.operatorApproval='SESSION_CONFIRMED';last.approvalExpiresAt=data.expiresAt;last.confirmationAvailable=false;last.stops=(last.stops||[]).filter(code=>code!=='OPERATOR_APPROVAL_REQUIRED');render();setTimeout(render,Math.max(0,Date.parse(data.expiresAt)-Date.now())+1);
+          if(!data || data.state!=='PREPARED_NOT_EXECUTED' || data.scope!=='WEB_ONLY' || data.candidateSha!==last.candidateSha || data.persisted!==true || data.api!=='UNCHANGED' || data.authorizedToDeploy!==false || !Number.isFinite(Date.parse(data.expiresAt)))throw Error();
+          last.operatorApproval='SESSION_CONFIRMED';last.intentState='PREPARED_NOT_EXECUTED';last.approvalExpiresAt=data.expiresAt;last.confirmationAvailable=false;last.stops=(last.stops||[]).filter(code=>code!=='OPERATOR_APPROVAL_REQUIRED' && code!=='LOCAL_INTENT_MISSING');render();setTimeout(render,Math.max(0,Date.parse(data.expiresAt)-Date.now())+1);
         } catch {if(n===generation){last.confirmationAvailable=false;render();add(result,'p','Aprobarea nu a fost înregistrată; reînnoiește dovezile.');}}
       });
     }

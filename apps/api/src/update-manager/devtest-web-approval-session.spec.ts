@@ -1,35 +1,44 @@
 import { request } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createLocalStatusServer } from "./local-status-server";
+import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 
-const fixture=vi.hoisted(()=>({github:null as any,railway:null as any,recovery:null as any,connected:true,storeCalls:0,trustRecovery:true}));
-vi.mock("./github-candidate",()=>({readVerifiedGitHubCandidate:async()=>fixture.github,isTrustedGithubCandidate:(value:unknown)=>value===fixture.github}));
+const fixture=vi.hoisted(()=>({github:null as any,railway:null as any,recovery:null as any,connected:true,storeCalls:0,githubReads:0,railwayReads:0,credentialReads:0,trustRecovery:true}));
+vi.mock("./github-candidate",()=>({readVerifiedGitHubCandidate:async()=>{fixture.githubReads++;return fixture.github},isTrustedGithubCandidate:(value:unknown)=>value===fixture.github}));
 vi.mock("./browser-oauth",()=>({isTrustedBrowserObservation:(value:unknown)=>value===fixture.railway}));
 // Only this test supplies a synthetic independent-recovery capability.
 vi.mock("./devtest-recovery-plan",()=>({createDevtestRecoveryPlan:()=>fixture.recovery,isTrustedDevtestRecovery:(value:unknown)=>fixture.trustRecovery&&value===fixture.recovery}));
 const servers:ReturnType<typeof createLocalStatusServer>[]=[],pass="synthetic-local-password-12345";
-afterEach(async()=>{await Promise.all(servers.splice(0).map(server=>new Promise<void>(done=>server.close(()=>done()))));vi.useRealTimers()});
+const dirs:string[]=[];
+afterEach(async()=>{await Promise.all(servers.splice(0).map(server=>new Promise<void>(done=>server.close(()=>done()))));vi.useRealTimers();for(const dir of dirs.splice(0))if(dir.startsWith(resolve(process.cwd())+sep+'.web-approval-session-'))rmSync(dir,{recursive:true,force:true})});
 
 async function setup(){
   const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==="development-test")!,now=Date.now(),observedAt=new Date(now).toISOString(),expiresAt=new Date(now+25000).toISOString(),candidate="a".repeat(40);
-  fixture.connected=true;fixture.storeCalls=0;fixture.trustRecovery=true;
+  fixture.connected=true;fixture.storeCalls=0;fixture.githubReads=0;fixture.railwayReads=0;fixture.credentialReads=0;fixture.trustRecovery=true;
   fixture.github={instanceId:target.id,status:"VERIFIED_SOURCE",repository:"BogdanCruceru/barrels-hub",ref:"refs/heads/codex/approval-no-self-20261030",sha:candidate,observedAt,expiresAt,approvedForRelease:false,authorizedToDeploy:false};
   fixture.railway={instanceId:target.id,projectId:target.projectId,environmentId:target.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:target.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:"b".repeat(40),state:"SUCCESS"},web:{serviceId:target.webServiceId,id:"22222222-2222-2222-2222-222222222222",sha:"c".repeat(40),state:"SUCCESS"}}};
   fixture.recovery={provenance:"VERIFIED",targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,candidateSha:candidate,observedAt,expiresAt:new Date(now+120000).toISOString(),evidenceDigest:"d".repeat(64),checks:["backup_coverage","backup_integrity","object_storage","restore_test","schema_compatibility","web_configuration","recovery_and_rollback"].map(id=>({id,status:"PASS"}))};
-  const oauth={begin:async()=>"",close:()=>{fixture.connected=false},state:()=>fixture.connected?"CONNECTED" as const:"DISCONNECTED" as const,read:async()=>fixture.railway};
-  const server=createLocalStatusServer(pass,"synthetic",undefined,oauth,undefined,()=>{fixture.storeCalls++;throw Error("REAL_JOURNAL_NOT_ALLOWED")},()=>({status:"NO_JOURNAL",operations:[],authorizedToDeploy:false}));servers.push(server);await new Promise<void>(done=>server.listen(0,"127.0.0.1",done));
+  const dir=mkdtempSync(join(resolve(process.cwd()),'.web-approval-session-'));dirs.push(dir);const file=join(dir,'synthetic.sqlite');
+  const oauth={begin:async()=>"",close:()=>{fixture.connected=false},state:()=>fixture.connected?"CONNECTED" as const:"DISCONNECTED" as const,read:async()=>{fixture.railwayReads++;return fixture.railway}};
+  const server=createLocalStatusServer(pass,"synthetic",undefined,oauth,undefined,()=>{fixture.storeCalls++;return new DevtestApprovalStore(file)},()=>readDevtestPendingOperations(file),async()=>{fixture.credentialReads++;return "synthetic"});servers.push(server);await new Promise<void>(done=>server.listen(0,"127.0.0.1",done));
   const address=server.address();if(!address||typeof address==="string")throw Error("BIND_INVALID");const host=`127.0.0.1:${address.port}`;
   const send=(path:string,method="GET",headers:Record<string,string>={})=>new Promise<{status:number;body:string;cookie:string}>((done,fail)=>{const req=request({hostname:"127.0.0.1",port:address.port,path,method,headers:{host,...headers}},res=>{let body="";res.on("data",chunk=>body+=chunk);res.on("end",()=>done({status:res.statusCode!,body,cookie:res.headers["set-cookie"]?.[0]?.split(";")[0]??""}))});req.on("error",fail);req.end()});
   const nav={"sec-fetch-site":"none","sec-fetch-mode":"navigate","sec-fetch-dest":"document",authorization:"Basic "+Buffer.from("operator:"+pass).toString("base64")};const cookie=(await send("/","GET",nav)).cookie;fixture.connected=true;
   const headers={"sec-fetch-site":"same-origin","sec-fetch-mode":"cors","sec-fetch-dest":"empty",cookie},postHeaders={...headers,origin:`http://${host}`,"x-update-manager-request":"1","content-length":"0"};
-  return {candidate,now,send,get:(path:string)=>send(path,"GET",headers),post:(path:string)=>send(path,"POST",postHeaders),headers,postHeaders};
+  return {candidate,now,file,send,get:(path:string)=>send(path,"GET",headers),post:(path:string)=>send(path,"POST",postHeaders),headers,postHeaders};
 }
 
 describe("DevTest Web-only approval in one authenticated synthetic operator session",()=>{
   it("requires authenticated session, CSRF and independent recovery evidence",async()=>{
     const s=await setup(),path='/devtest-web-approval?candidate='+s.candidate;
     const {cookie: _cookie, ...anonymous}=s.postHeaders;expect((await s.send(path,'POST',anonymous)).status).toBe(401);
+    expect((await s.send('/devtest-web-install','POST',anonymous)).status).toBe(401);
+    expect((await s.send('/devtest-web-install','POST',{...s.postHeaders,origin:'http://evil.invalid'})).status).toBe(403);
+    expect((await s.post('/devtest-web-install')).status).toBe(403);
     await s.get('/github-candidate');await s.get('/live-status/development-test');
     expect((await s.send(path,'POST',{...s.postHeaders,origin:'http://evil.invalid'})).status).toBe(403);
     fixture.trustRecovery=false;expect((await s.post(path)).status).toBe(403);expect(fixture.storeCalls).toBe(0);
@@ -45,26 +54,39 @@ describe("DevTest Web-only approval in one authenticated synthetic operator sess
     vi.useFakeTimers({toFake:['Date']});const s=await setup(),path='/devtest-web-approval?candidate='+s.candidate;
     await s.get('/github-candidate');await s.get('/live-status/development-test');let report=JSON.parse((await s.get('/devtest-web-preflight')).body);
     expect(report).toMatchObject({confirmationAvailable:true,operatorApproval:'UNKNOWN',authorizedToDeploy:false,api:'UNCHANGED'});
-    const accepted=await s.post(path);expect(accepted.status).toBe(200);expect(JSON.parse(accepted.body)).toMatchObject({state:'SESSION_APPROVAL_ONLY',persisted:false,authorizedToDeploy:false});expect((await s.post(path)).status).toBe(409);
+    const accepted=await s.post(path);expect(accepted.status).toBe(200);expect(JSON.parse(accepted.body)).toMatchObject({state:'PREPARED_NOT_EXECUTED',persisted:true,api:'UNCHANGED',authorizedToDeploy:false});expect((await s.post(path)).status).toBe(409);
+    expect(readDevtestPendingOperations(s.file)).toMatchObject({status:'AVAILABLE',operations:[{state:'PREPARED_NOT_EXECUTED',sha:s.candidate}],authorizedToDeploy:false});
     report=JSON.parse((await s.get('/devtest-web-preflight')).body);expect(report.operatorApproval).toBe('SESSION_CONFIRMED');
     vi.setSystemTime(s.now+31000);report=JSON.parse((await s.get('/devtest-web-preflight')).body);expect(report.operatorApproval).toBe('UNKNOWN');
     for(const proof of [fixture.github,fixture.railway]){proof.observedAt=new Date(s.now+31000).toISOString();proof.expiresAt=new Date(s.now+56000).toISOString()}
     await s.get('/github-candidate');await s.get('/live-status/development-test');report=JSON.parse((await s.get('/devtest-web-preflight')).body);expect(report).toMatchObject({operatorApproval:'SESSION_CONFIRMED',authorizedToDeploy:false});
-    fixture.railway.services.web.id='44444444-4444-4444-4444-444444444444';await s.get('/live-status/development-test');report=JSON.parse((await s.get('/devtest-web-preflight')).body);expect(report.operatorApproval).toBe('UNKNOWN');expect(fixture.storeCalls).toBe(0);
+    fixture.railway.services.web.id='44444444-4444-4444-4444-444444444444';await s.get('/live-status/development-test');report=JSON.parse((await s.get('/devtest-web-preflight')).body);expect(report.operatorApproval).toBe('UNKNOWN');expect(fixture.storeCalls).toBe(1);
   });
-  it("revokes on target change or logout and does not expose a Web execution route",async()=>{
+  it("keeps installation disabled, then revokes approval on target change or logout",async()=>{
     const s=await setup(),path='/devtest-web-approval?candidate='+s.candidate;await s.get('/github-candidate');await s.get('/live-status/development-test');expect((await s.post(path)).status).toBe(200);
+    const reads=[fixture.githubReads,fixture.railwayReads],disabled=await s.post('/devtest-web-install');expect(disabled.status).toBe(403);expect(JSON.parse(disabled.body)).toMatchObject({reason:'REAL_EXECUTOR_DISABLED',networkRequest:'NOT_SENT',authorizedToDeploy:false});expect([fixture.githubReads,fixture.railwayReads]).toEqual(reads);expect(fixture.credentialReads).toBe(0);
+    expect(JSON.parse((await s.get('/devtest-web-result')).body)).toMatchObject({state:'PREPARED_NOT_EXECUTED',web:'UNKNOWN',api:'UNKNOWN',authorizedToDeploy:false});
     await s.get('/release-candidate-refs/client-production');expect(JSON.parse((await s.get('/devtest-web-preflight')).body).operatorApproval).toBe('UNKNOWN');
-    expect((await s.post('/devtest-web-execute')).status).toBe(405);expect((await s.post('/logout')).status).toBe(200);expect((await s.get('/devtest-web-preflight')).status).toBe(401);expect(fixture.storeCalls).toBe(0);
+    expect((await s.post('/devtest-web-install')).status).toBe(403);expect((await s.post('/devtest-web-execute')).status).toBe(405);expect((await s.post('/logout')).status).toBe(200);expect((await s.get('/devtest-web-preflight')).status).toBe(401);expect(fixture.storeCalls).toBe(1);
   });
   it("revokes when another candidate is selected through the existing release view",async()=>{
     const s=await setup(),path='/devtest-web-approval?candidate='+s.candidate;await s.get('/github-candidate');await s.get('/live-status/development-test');expect((await s.post(path)).status).toBe(200);
     await s.get('/release-candidate-view?target=development-test&scope=WEB_ONLY&candidate='+'f'.repeat(40));
-    expect(JSON.parse((await s.get('/devtest-web-preflight')).body).operatorApproval).toBe('UNKNOWN');expect(fixture.storeCalls).toBe(0);
+    expect(JSON.parse((await s.get('/devtest-web-preflight')).body).operatorApproval).toBe('UNKNOWN');expect(fixture.storeCalls).toBe(1);
+  });
+  it("rechecks authenticated Web and API observations without resolving an uncertain operation",async()=>{
+    const s=await setup(),path='/devtest-web-approval?candidate='+s.candidate;await s.get('/github-candidate');await s.get('/live-status/development-test');expect((await s.post(path)).status).toBe(200);
+    const db=new DatabaseSync(s.file,{readOnly:true});let row:any;try{row=db.prepare('SELECT attempts.id, approvals.id AS approval_id, approvals.evidence_hash, approvals.expires_at FROM attempts JOIN approvals ON approvals.id=attempts.approval_id').get()}finally{db.close()}
+    const writer=new DevtestApprovalStore(s.file);try{writer.claimDevtestWebIntent(row.id,row.approval_id,s.candidate,row.evidence_hash,Date.parse(row.expires_at))}finally{writer.close()}
+    fixture.railway.services.web.sha=s.candidate;fixture.railway.services.web.id='33333333-3333-3333-3333-333333333333';
+    let report=JSON.parse((await s.get('/devtest-web-result')).body);expect(report).toMatchObject({state:'RECONCILIATION_REQUIRED',web:'OBSERVED_MATCH_NOT_POST_VERIFIED',api:'MATCHES_SESSION_APPROVED_BASELINE',health:'UNKNOWN',smokeTests:'UNKNOWN',authorizedToDeploy:false});
+    fixture.railway.services.api.sha='e'.repeat(40);report=JSON.parse((await s.get('/devtest-web-result')).body);expect(report.api).toBe('UNKNOWN');
+    expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:row.id,state:'RECONCILIATION_REQUIRED'})]));
+    await s.post('/logout');expect((await s.get('/devtest-web-result')).status).toBe(401);
   });
   it("expires approval with recovery evidence and rejects an expired operator session",async()=>{
     vi.useFakeTimers({toFake:['Date']});const s=await setup(),path='/devtest-web-approval?candidate='+s.candidate;await s.get('/github-candidate');await s.get('/live-status/development-test');expect((await s.post(path)).status).toBe(200);
     vi.setSystemTime(s.now+120001);expect(JSON.parse((await s.get('/devtest-web-preflight')).body).operatorApproval).toBe('UNKNOWN');expect((await s.post(path)).status).toBe(403);
-    vi.setSystemTime(s.now+15*60000+1);expect((await s.get('/devtest-web-preflight')).status).toBe(401);expect(fixture.storeCalls).toBe(0);
+    vi.setSystemTime(s.now+15*60000+1);expect((await s.get('/devtest-web-preflight')).status).toBe(401);expect(fixture.storeCalls).toBe(1);
   });
 });

@@ -1,5 +1,11 @@
 # Database and object backup / isolated restore
 
+## Development/Test v20 checkpoint — 2026-11-10
+
+The earlier authorized read-only backup produced a local PostgreSQL archive under `C:\Users\barte\AppData\Local\BarrelHub-DevTest-Checkpoint-20261110-125125-b26692c9186f450abea89d16178da68a`. Its SHA-256 was rechecked as `8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad`; this confirms the file matches the previously recorded checksum, not that restoration works. No restore test was performed and no independent backup copy is established here.
+
+The operator accepted excluding the 17 disposable Development/Test Storage objects from this checkpoint. This decision applies only to this DevTest checkpoint, not Client Production or Commercial, and does not establish a complete instance recovery or waive the remaining backup, restore, schema and configuration gates. Current authenticated evidence and separate authorization are still required before a real deployment or recovery.
+
 ## Client Production v20 checkpoint and restore — 2026-11-06
 
 The protected checkpoint is `C:\Backups\BarrelHub\Client-Production\client-prod-v20-20261105-164730`. Its PostgreSQL custom archive was verified readable and decoded; Storage contains 20/20 objects, including 19 photos whose SHA-256 matches restored application attachment hashes and one empty placeholder. Paths and sizes match the restored database metadata. The 17 earlier copies and three later dashboard downloads were taken at different times, without a global write freeze; this is a snapshot-aligned comparison, not a provider-wide atomic snapshot. Code snapshots are separately retained under `C:\Backups\BarrelHub\Code-20261105-postrelease`.

@@ -1,6 +1,7 @@
 import { request as httpsRequest } from "node:https";
 import { EventEmitter } from "node:events";
 import { buildExactShaRequest, parseExactShaReply } from "./railway-exact-sha-protocol";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 
 type Input = Parameters<typeof buildExactShaRequest>[0];
 type CredentialProvider = () => Promise<string>;
@@ -8,6 +9,11 @@ type Reply = { kind: "response"; status: number; body: string } | { kind: "timeo
 type Request = NonNullable<ReturnType<typeof buildExactShaRequest>>;
 type TestHttp = Readonly<{ calls: () => readonly Request[] }>;
 const fakes = new WeakMap<TestHttp, { reply: Reply; calls: Request[] }>();
+const devtest = APPROVED_READ_ONLY_TARGETS.find(target => target.id === "development-test")!;
+// Enabling writes requires a separately reviewed code change and explicit live authorization.
+// Neither the browser, an environment variable nor a supplied credential can change this.
+const REAL_RAILWAY_WRITES_ENABLED: boolean = false;
+export const isRealRailwayWebDispatchEnabled = () => REAL_RAILWAY_WRITES_ENABLED;
 /** A forged object or ordinary HTTP client cannot act as this in-memory test transport. */
 export function isExactShaHttpTestDouble(value: unknown): value is TestHttp {
   return !!value && typeof value === "object" && fakes.has(value as TestHttp);
@@ -32,6 +38,24 @@ async function fixedHttps(request: Request, token: string, requester: typeof htt
     req.on("error", () => finish({ kind: "network-error" }));
     req.end(request.body);
   });
+}
+
+/** Fixed DevTest Web transport. Disabled before credentials or network are accessed. */
+export async function dispatchDevtestWebExactSha(input: Input, credentials: CredentialProvider, revalidate: () => Promise<boolean>) {
+  const result = (reason: string, deploymentId: string | null = null) => ({ outcome: "UNKNOWN" as const, reason, deploymentId, authorizedToDeploy: false as const, retry: false as const });
+  if (!REAL_RAILWAY_WRITES_ENABLED) return result("REAL_EXECUTOR_DISABLED");
+  if (input.serviceId !== devtest.webServiceId) return result("INVALID_TARGET_OR_SHA");
+  const request = buildExactShaRequest(input);
+  if (!request) return result("INVALID_TARGET_OR_SHA");
+  try {
+    const token = await credentials();
+    if (typeof token !== "string" || !/^[^\s\x00-\x1f\x7f]{1,8192}$/.test(token)) return result("CREDENTIAL_UNAVAILABLE");
+    if (!(await revalidate())) return result("AUTHORIZATION_OR_EVIDENCE_EXPIRED");
+    const reply = await fixedHttps(request, token);
+    if (reply.kind !== "response") return result(reply.kind === "timeout" ? "TIMEOUT_UNKNOWN" : "NETWORK_UNKNOWN");
+    const parsed = parseExactShaReply(reply.status, reply.body);
+    return result(parsed.reason, parsed.deploymentId);
+  } catch { return result("DISPATCH_UNKNOWN"); }
 }
 
 /** Sealed fake: no caller-supplied callback, network, credential capture or raw errors. */

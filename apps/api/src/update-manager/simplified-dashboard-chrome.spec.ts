@@ -4,6 +4,7 @@ import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createLocalStatusServer } from "./local-status-server";
+import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 
 const fixture = vi.hoisted(() => ({
   connected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000,
@@ -33,7 +34,7 @@ vi.mock("./devtest-recovery-plan", async importOriginal => {
   return {createDevtestRecoveryPlan:(...args:Parameters<typeof actual.createDevtestRecoveryPlan>)=>fixture.recovery ?? actual.createDevtestRecoveryPlan(...args),isTrustedDevtestRecovery:(value:unknown)=>!!fixture.recovery&&value===fixture.recovery};
 });
 
-async function exercise(viewport: { width: number; height: number }, test: (page: Page) => Promise<void>) {
+async function exercise(viewport: { width: number; height: number }, test: (page: Page) => Promise<void>, allowSyntheticJournal = false) {
   const root=resolve(process.cwd()), temp=mkdtempSync(join(root,".simplified-chrome-"));
   if(!temp.startsWith(root+sep+".simplified-chrome-"))throw Error("TEMP_INVALID");
   const pass="synthetic-dashboard-password-123456", html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");
@@ -45,7 +46,8 @@ async function exercise(viewport: { width: number; height: number }, test: (page
     const proof={instanceId:id,projectId:fixture.railwayMode==="wrong-target"?"wrong":t.projectId,environmentId:t.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt:new Date(start).toISOString(),expiresAt:new Date(start+fixture.ttl).toISOString(),services:{api:{serviceId:t.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:id==="development-test"?devApi:baseline,state:"SUCCESS"},web:{serviceId:t.webServiceId,id:fixture.railwayMode==="contradictory"?"11111111-1111-1111-1111-111111111111":"22222222-2222-2222-2222-222222222222",sha:id==="development-test"?(fixture.railwayMode==="different"?"d".repeat(40):devSource):baseline,state:"SUCCESS"}}};
     fixture.railwayProofs.add(proof);return proof;
   }};
-  const server=createLocalStatusServer(pass,html,undefined,oauth,undefined,()=>{fixture.journalCalls++;throw Error("JOURNAL_NOT_ALLOWED")},()=>({status:"NO_JOURNAL",operations:[],authorizedToDeploy:false}));
+  const journal=join(temp,"synthetic-journal.sqlite");
+  const server=createLocalStatusServer(pass,html,undefined,oauth,undefined,()=>{fixture.journalCalls++;if(!allowSyntheticJournal)throw Error("JOURNAL_NOT_ALLOWED");return new DevtestApprovalStore(journal)},()=>readDevtestPendingOperations(journal));
   server.on("request",req=>fixture.requests.push(req.url??""));
   let browser:BrowserContext|undefined;
   try {
@@ -55,7 +57,7 @@ async function exercise(viewport: { width: number; height: number }, test: (page
     await browser.route("**/*",async route=>{if(new URL(route.request().url()).origin===origin)await route.continue();else await route.abort()});
     const page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+"/"))?.status()).toBe(200);fixture.connected=true;
     await test(page);
-    expect(fixture.journalCalls).toBe(0);
+    expect(fixture.journalCalls).toBe(allowSyntheticJournal?1:0);
     expect(fixture.requests.some(path=>/^\/(?:client-web-approval|client-web-intent|devtest-approval|devtest-intent)/.test(path))).toBe(false);
   } finally {
     (fixture.release as (() => void) | null)?.();if(browser)await browser.close();server.closeAllConnections();if(server.listening)await new Promise<void>(done=>server.close(()=>done()));rmSync(temp,{recursive:true,force:true});
@@ -73,7 +75,7 @@ async function verify(page: Page) {
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
-  it("confirms a session-only DevTest Web preparation with synthetic safety evidence",async()=>{
+  it("records a durable DevTest Web preparation with synthetic safety evidence",async()=>{
     await exercise({width:1440,height:900},async page=>{
       const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.railwayMode='different';
       fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
@@ -82,13 +84,15 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       const button=page.getByRole('button',{name:'Confirmă pregătirea Web în această sesiune'});await expect.poll(async()=>await button.count()).toBe(1);
       page.once('dialog',dialog=>dialog.dismiss());await button.click();expect(fixture.requests.some(path=>path.startsWith('/devtest-web-approval?'))).toBe(false);
       let confirmation='';page.once('dialog',async dialog=>{confirmation=dialog.message();await dialog.accept()});await button.click();
-      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('Aprobare locală doar în această sesiune');
+      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('Pregătire locală înregistrată în jurnal');
       for(const value of [devSource,t.projectId,t.environmentId,t.apiServiceId,t.webServiceId,'11111111-1111-1111-1111-111111111111','22222222-2222-2222-2222-222222222222','refs/heads/codex/approval-no-self-20261030','WEB_ONLY'])expect(confirmation).toContain(value);
       expect(await page.locator('#primary-result').innerText()).toContain('Nu autorizează deployment');
+      expect(await page.getByRole('button',{name:'Instalează Web — dezactivat'}).isDisabled()).toBe(true);
+      await page.getByRole('button',{name:'Verifică rezultatul'}).click();await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('PREPARED_NOT_EXECUTED');
       await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
-      expect(await page.locator('#primary-result').innerText()).toContain('Aprobare locală doar în această sesiune');
+      expect(await page.locator('#primary-result').innerText()).toContain('Pregătire locală înregistrată în jurnal');
       expect(fixture.requests.some(path=>path.startsWith('/devtest-web-execute'))).toBe(false);
-    });
+    },true);
   },30000);
   it("checks DevTest Web readiness without approving or executing a deployment",async()=>{
     await exercise({width:1440,height:900},async page=>{

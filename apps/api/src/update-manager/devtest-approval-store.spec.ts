@@ -9,6 +9,18 @@ import { isTrustedGithubCandidate } from "./github-candidate";
 const root = () => mkdtempSync(join(process.cwd(), ".approval-sqlite-test-"));
 const sha = "a".repeat(40), start = Date.parse("2026-11-09T12:00:00.000Z");
 describe("DevTest local durable intent journal", () => {
+  it("atomically binds one Web-only approval and intent and rejects a duplicate after reopen", () => {
+    const file=join(root(),"journal.sqlite"), one=new DevtestApprovalStore(file), two=new DevtestApprovalStore(file);
+    try {
+      const operation=one.recordDevtestWebOperation(sha,start+60000,"b".repeat(64),start);
+      expect(operation).toMatchObject({state:"PREPARED_NOT_EXECUTED",scope:"WEB_ONLY",api:"UNCHANGED",authorizedToDeploy:false});
+      expect(one.inspectIntent(operation.intentId)).toMatchObject({approvalId:operation.approvalId,sha,action:"PREPARE_DEVTEST_WEB_ONLY",evidenceHash:"b".repeat(64)});
+      expect(()=>two.recordDevtestWebOperation(sha,start+60000,"b".repeat(64),start)).toThrow("INTENT_BLOCKED");
+      const inspect=new DatabaseSync(file,{readOnly:true});try{expect(inspect.prepare("SELECT count(*) AS n FROM approvals").get()?.n).toBe(1);expect(inspect.prepare("SELECT count(*) AS n FROM attempts").get()?.n).toBe(1)}finally{inspect.close()}
+      expect(()=>one.recordDevtestWebOperation("wrong",start+60000,"b".repeat(64),start)).toThrow("INVALID_APPROVAL");
+    } finally {one.close();two.close()}
+    const reopened=new DevtestApprovalStore(file);try{expect(()=>reopened.recordDevtestWebOperation(sha,start+60000,"b".repeat(64),start)).toThrow("INTENT_BLOCKED")}finally{reopened.close()}
+  });
   it("reads no-journal, rejects corruption and fails closed under an exclusive writer", () => {
     const dir=root(), absent=join(dir,'missing.sqlite'); expect(readDevtestPendingOperations(absent)).toMatchObject({status:'NO_JOURNAL',authorizedToDeploy:false});
     const bad=join(dir,'bad.sqlite'); writeFileSync(bad,'synthetic-corrupt'); expect(readDevtestPendingOperations(bad)).toMatchObject({status:'UNKNOWN',authorizedToDeploy:false}); expect(readFileSync(bad,'utf8')).toBe('synthetic-corrupt');

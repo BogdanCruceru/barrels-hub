@@ -4,27 +4,29 @@ import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
-import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
+import { createExactShaHttpTestDouble, dispatchDevtestWebExactSha } from "./railway-exact-sha-http";
+import * as railwayHttp from "./railway-exact-sha-http";
 
 const fixture = vi.hoisted(() => ({ github: null as any, railway: null as any, recovery: null as any }));
 vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (value: unknown) => value === fixture.github }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway }));
 // This fixture tests the guarded branch only. Production has no authenticated recovery source.
 vi.mock("./devtest-recovery-plan", () => ({ createDevtestRecoveryPlan: () => fixture.recovery, isTrustedDevtestRecovery: (value: unknown) => value === fixture.recovery }));
-import { bindDevtestOperatorApproval, exerciseDevtestWebOnly, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
+import { bindDevtestOperatorApproval, executeDevtestWebOnly, exerciseDevtestWebOnly, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
 
 const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==="development-test")!;
 const candidate="a".repeat(40), currentWeb="b".repeat(40), currentApi="c".repeat(40);
 const checks=["backup_coverage","backup_integrity","object_storage","restore_test","schema_compatibility","web_configuration","recovery_and_rollback"];
 const accepted=()=>createExactShaHttpTestDouble({kind:"response",status:200,body:JSON.stringify({data:{serviceInstanceDeployV2:"33333333-3333-3333-3333-333333333333"}})});
 
-async function scenario(longApproval=false) {
+async function scenario(longApproval=false, storageExcluded=false) {
   const root=resolve(process.cwd()), dir=mkdtempSync(join(root,".web-only-synthetic-"));
   if(!dir.startsWith(root+sep+".web-only-synthetic-"))throw Error("TEMP_INVALID");
   const file=join(dir,"journal.sqlite"), now=Date.now(), observedAt=new Date(now).toISOString(), expiresAt=new Date(now+25000).toISOString();
   fixture.github={instanceId:target.id,status:"VERIFIED_SOURCE",repository:"BogdanCruceru/barrels-hub",ref:"refs/heads/codex/approval-no-self-20261030",sha:candidate,observedAt,expiresAt,approvedForRelease:false,authorizedToDeploy:false};
   fixture.railway={instanceId:target.id,projectId:target.projectId,environmentId:target.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:target.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:currentApi,state:"SUCCESS"},web:{serviceId:target.webServiceId,id:"22222222-2222-2222-2222-222222222222",sha:currentWeb,state:"SUCCESS"}}};
   fixture.recovery={provenance:"VERIFIED",targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,candidateSha:candidate,observedAt,expiresAt:new Date(now+(longApproval?120000:25000)).toISOString(),evidenceDigest:"d".repeat(64),checks:checks.map(id=>({id,status:"PASS"}))};
+  if(storageExcluded){fixture.recovery.storageExclusion={scope:"DEVTEST_17_DISPOSABLE_OBJECTS",databaseSha256:"8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad"};fixture.recovery.checks.find((v:any)=>v.id==="object_storage").status="EXCLUDED_DEVTEST_ACCEPTED";}
   let active=true;
   const store=new DevtestApprovalStore(file), base={candidateSha:candidate,projectId:target.projectId,environmentId:target.environmentId,apiServiceId:target.apiServiceId,webServiceId:target.webServiceId,expectedApiSha:currentApi,expectedWebSha:currentWeb,intentId:undefined,claim:null,githubProof:fixture.github,railwayProof:fixture.railway,sessionConnected:true,sessionExpiresAt:now+(longApproval?120000:30000)};
   const preflight=await inspectDevtestWebOnly(base,store,new Date(now));if(!preflight.evidenceHash)throw Error("SYNTHETIC_PREFLIGHT_INVALID");
@@ -36,6 +38,33 @@ async function scenario(longApproval=false) {
 }
 
 describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake",()=>{
+  it("limits the accepted Storage exclusion to trusted evidence for the specified DevTest checkpoint",async()=>{
+    const s=await scenario(false,true),fake=accepted();try{
+      expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({outcome:"SIMULATED_UNVERIFIED",api:"UNCHANGED",authorizedToDeploy:false});
+      expect(fake.calls()).toHaveLength(1);
+    }finally{s.cleanup()}
+    const other=await scenario(false,true),second=accepted();try{
+      fixture.recovery.storageExclusion.databaseSha256="0".repeat(64);
+      expect(await exerciseDevtestWebOnly(other.input,other.store,second,other.refresh)).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["BACKUP_UNVERIFIED"])});
+      expect(second.calls()).toHaveLength(0);
+    }finally{other.cleanup()}
+  });
+  it("keeps the connected live path disabled before refresh, credentials, journal claim or network",async()=>{
+    const s=await scenario();try{
+      const refresh=vi.fn(s.refresh), credentials=vi.fn(async()=>"synthetic-only"), revalidate=vi.fn(async()=>true);
+      expect(await executeDevtestWebOnly(s.input,s.store,refresh,credentials)).toMatchObject({reason:"REAL_EXECUTOR_DISABLED",networkRequest:"NOT_SENT",authorizedToDeploy:false});
+      expect(await dispatchDevtestWebExactSha({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.apiServiceId,sha:candidate},credentials,revalidate)).toMatchObject({reason:"REAL_EXECUTOR_DISABLED",authorizedToDeploy:false});
+      expect(refresh).not.toHaveBeenCalled();expect(credentials).not.toHaveBeenCalled();expect(revalidate).not.toHaveBeenCalled();expect(s.store.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");
+    }finally{s.cleanup()}
+  });
+  it("does not treat local preparation as live installation consent even if the first gate is mocked open",async()=>{
+    const s=await scenario();try{
+      vi.spyOn(railwayHttp,"isRealRailwayWebDispatchEnabled").mockReturnValue(true);
+      const refresh=vi.fn(s.refresh),credentials=vi.fn(async()=>"synthetic-only");
+      expect(await executeDevtestWebOnly(s.input,s.store,refresh,credentials)).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED",networkRequest:"NOT_SENT",authorizedToDeploy:false});
+      expect(refresh).not.toHaveBeenCalled();expect(credentials).not.toHaveBeenCalled();expect(s.store.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");
+    }finally{vi.restoreAllMocks();s.cleanup()}
+  });
   it("sends exactly one simulated Web request and never an API request",async()=>{
     const s=await scenario(),fake=accepted();try{
       const result=await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh);
@@ -151,6 +180,15 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       try{expect(reopened.inspectIntent(s.intent.id)?.state).toBe("RECONCILIATION_REQUIRED");expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,dispatchAt:expect.any(String),providerDeploymentId:null})]));expect((await exerciseDevtestWebOnly(s.input,reopened,fake,s.refresh)).outcome).toBe("BLOCKED");expect(fake.calls()).toHaveLength(0)}finally{reopened.close()}
     }finally{s.cleanup()}
   });
+  it("fails closed and retains the fence if revalidation throws after the claim",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      const claim=s.store.claimDevtestWebIntent.bind(s.store);
+      vi.spyOn(s.store,"claimDevtestWebIntent").mockImplementation((...args)=>{const result=claim(...args);Object.defineProperty(fixture.recovery,"observedAt",{get(){throw Error("synthetic-private-error")}});return result});
+      const result=await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh);
+      expect(result).toMatchObject({outcome:"BLOCKED",reason:"EVIDENCE_CHANGED_RECONCILIATION_REQUIRED",state:"RECONCILIATION_REQUIRED",networkRequest:"NOT_SENT"});
+      expect(JSON.stringify(result)).not.toContain("synthetic-private-error");expect(fake.calls()).toHaveLength(0);expect(s.store.inspectIntent(s.intent.id)?.state).toBe("RECONCILIATION_REQUIRED");
+    }finally{s.cleanup()}
+  });
   it("keeps timeout, bad health and disconnected reconciliation uncertain without retry",async()=>{
     const s=await scenario(),fake=createExactShaHttpTestDouble({kind:"timeout"});try{
       expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({reason:"TIMEOUT_UNKNOWN",state:"RECONCILIATION_REQUIRED",retry:"NEVER_AUTOMATIC"});expect(fake.calls()).toHaveLength(1);
@@ -180,6 +218,7 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       s.store.close();const synthetic=new DatabaseSync(s.file);try{synthetic.exec("DROP TABLE web_dispatches; PRAGMA user_version=1;")}finally{synthetic.close()}
       const old=new DevtestApprovalStore(s.file);try{
         expect(()=>old.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires)).toThrow("JOURNAL_UPGRADE_REQUIRED");
+        expect(()=>old.recordDevtestWebOperation(candidate,s.expires,s.hash)).toThrow("JOURNAL_UPGRADE_REQUIRED");
         expect(old.inspectIntent(s.intent.id)?.state).toBe("PREPARED_NOT_EXECUTED");
       }finally{old.close()}
       const check=new DatabaseSync(s.file,{readOnly:true});try{expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(1);expect(check.prepare("SELECT name FROM sqlite_master WHERE name='web_dispatches'").get()).toBeUndefined()}finally{check.close()}

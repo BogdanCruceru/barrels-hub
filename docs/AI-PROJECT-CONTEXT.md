@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Development/Test recovery boundary — 2026-11-10
+
+A PostgreSQL v20 archive exists and its SHA-256 was checked, but restoration remains untested. The operator accepted excluding disposable Storage objects from this specific DevTest checkpoint only; Client Production requirements are unchanged. This is not evidence of full recovery or release readiness. See [DevTest checkpoint limits](BACKUP-RESTORE.md#developmenttest-v20-checkpoint--2026-11-10).
+
 ## Client Production restore evidence — 2026-11-06
 
 A PostgreSQL v20 archive and 20/20 Storage objects have been checked; an isolated PostgreSQL 17 restore succeeded with Vault excluded. Original ownership, app login and full Supabase recovery remain unverified. See [backup evidence](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06).
