@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
-import { readActiveDeployments, type OAuthDiagnostic } from "./railway-oauth-transport";
+import { readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, type OAuthDiagnostic } from "./railway-oauth-transport";
 
 // The desktop child supplies its exchange and reader; test injections cannot create trusted reports.
 // No function in this module reads or changes Railway CLI credentials.
@@ -9,7 +9,7 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
   let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined, diagnostic: OAuthDiagnostic | null = null;
   let closing: Promise<void> = Promise.resolve();
@@ -63,7 +63,17 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
   }
   const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed || !sessionValid()) { clear(); return false; } return true; };
-  return Object.freeze({ begin, close, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, read: async (instanceId: unknown) => {
+  return Object.freeze({ begin, close, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, readHistory: async () => {
+    if (!isAuthenticated() || !session || !historyReader) return null;
+    const current = session;
+    try { const result = await historyReader(current.token); return session === current && isAuthenticated() ? result : null; }
+    catch { return null; }
+  }, readSettings: async () => {
+    if (!isAuthenticated() || !session || !settingsReader) return null;
+    const current = session;
+    try { const result = await settingsReader(current.token); return session === current && isAuthenticated() ? result : null; }
+    catch { return null; }
+  }, read: async (instanceId: unknown) => {
     const empty = { status: "UNKNOWN" as const, authorizedToDeploy: false as const, observedAt: null, services: { api: null, web: null } };
     if (!isAuthenticated() || !session) return empty;
     const current = session;

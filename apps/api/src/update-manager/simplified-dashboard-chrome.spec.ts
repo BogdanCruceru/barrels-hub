@@ -10,8 +10,8 @@ import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
 const fixture = vi.hoisted(() => ({
   connected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000,
   githubCalls: 0, journalCalls: 0, requests: [] as string[],
-  githubProofs: new WeakSet<object>(), railwayProofs: new WeakSet<object>(),
-  recovery: null as any, liveFake: null as any,
+  githubProofs: new WeakSet<object>(), railwayProofs: new WeakSet<object>(), settingsProofs: new WeakSet<object>(), historyProofs: new WeakSet<object>(),
+  recovery: null as any, localBackup: null as any, settingsMode: "none", historyMode: "none", liveFake: null as any,
   wait: null as Promise<void> | null, release: null as (() => void) | null,
 }));
 const candidate = "2bdd69898676d6129fb0fd9cca08e9769fcc5f91";
@@ -29,23 +29,33 @@ vi.mock("./github-candidate", () => ({
   },
   isTrustedGithubCandidate: (value: unknown) => !!value && typeof value === "object" && fixture.githubProofs.has(value),
 }));
-vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => !!value && typeof value === "object" && fixture.railwayProofs.has(value) }));
+vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => !!value && typeof value === "object" && fixture.railwayProofs.has(value), isTrustedBrowserWebSettings: (value: unknown) => !!value && typeof value === "object" && fixture.settingsProofs.has(value), isTrustedBrowserWebHistory: (value: unknown) => !!value && typeof value === "object" && fixture.historyProofs.has(value) }));
 vi.mock("./devtest-recovery-plan", async importOriginal => {
   const actual=await importOriginal<typeof import("./devtest-recovery-plan")>();
-  return {createDevtestRecoveryPlan:(...args:Parameters<typeof actual.createDevtestRecoveryPlan>)=>fixture.recovery ?? actual.createDevtestRecoveryPlan(...args),isTrustedDevtestRecovery:(value:unknown)=>!!fixture.recovery&&value===fixture.recovery};
+  return {createDevtestRecoveryPlan:(...args:Parameters<typeof actual.createDevtestRecoveryPlan>)=>fixture.recovery ?? { ...actual.createDevtestRecoveryPlan(...args), ...(fixture.localBackup ? { localBackup: fixture.localBackup } : {}) },isTrustedDevtestRecovery:(value:unknown)=>!!fixture.recovery&&value===fixture.recovery};
 });
 
 async function exercise(viewport: { width: number; height: number }, test: (page: Page) => Promise<void>, allowSyntheticJournal = false, allowFakeLive = false) {
   const root=resolve(process.cwd()), temp=mkdtempSync(join(root,".simplified-chrome-"));
   if(!temp.startsWith(root+sep+".simplified-chrome-"))throw Error("TEMP_INVALID");
   const pass="synthetic-dashboard-password-123456", html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");
-  fixture.connected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.githubCalls=0;fixture.journalCalls=0;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();
+  fixture.connected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.githubCalls=0;fixture.journalCalls=0;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();
   const oauth={begin:async()=>"",close:()=>{fixture.connected=false},state:()=>fixture.connected?"CONNECTED" as const:"DISCONNECTED" as const,read:async(id:string)=>{
     if(!fixture.connected)return {instanceId:id,provenance:"UNVERIFIED",status:"UNKNOWN",authorizedToDeploy:false};
     if(fixture.railwayMode==="network")throw Error("SYNTHETIC_NETWORK_FAILURE");
     const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id===id)!, now=Date.now(), start=fixture.railwayMode==="stale"?now-60000:now;
     const proof={instanceId:id,projectId:fixture.railwayMode==="wrong-target"?"wrong":t.projectId,environmentId:t.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt:new Date(start).toISOString(),expiresAt:new Date(start+fixture.ttl).toISOString(),services:{api:{serviceId:t.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:id==="development-test"?devApi:baseline,state:"SUCCESS"},web:{serviceId:t.webServiceId,id:fixture.railwayMode==="contradictory"?"11111111-1111-1111-1111-111111111111":"22222222-2222-2222-2222-222222222222",sha:id==="development-test"?(fixture.railwayMode==="different"?"d".repeat(40):devSource):baseline,state:"SUCCESS"}}};
     fixture.railwayProofs.add(proof);return proof;
+  },readWebSettings:async()=>{
+    if(!fixture.connected || fixture.settingsMode==='none')return null;
+    const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=fixture.settingsMode==='stale'?now-60000:now;
+    const proof={targetId:t.id,projectId:fixture.settingsMode==='wrong-target'?'wrong':t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),build:'EXPECTED_WEB_BUILD',start:'DEV_SERVER_SETTING',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false};
+    if(fixture.settingsMode!=='forged')fixture.settingsProofs.add(proof);return proof;
+  },readWebHistory:async()=>{
+    if(!fixture.connected || fixture.historyMode==='none')return null;
+    const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=fixture.historyMode==='stale'?now-60000:now;
+    const proof={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),current:{id:'22222222-2222-2222-2222-222222222222',sha:fixture.historyMode==='wrong-current'?'c'.repeat(40):devSource},previous:{id:'33333333-3333-3333-3333-333333333333',sha:'a'.repeat(40),createdAt:new Date(start-10000).toISOString()},rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false};
+    if(fixture.historyMode!=='forged')fixture.historyProofs.add(proof);return proof;
   }};
   const journal=join(temp,"synthetic-journal.sqlite");
   fixture.liveFake=createExactShaHttpTestDouble({kind:"response",status:200,body:JSON.stringify({data:{serviceInstanceDeployV2:"33333333-3333-3333-3333-333333333333"}})});
@@ -77,6 +87,19 @@ async function verify(page: Page) {
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it("shows partial local checksum and service settings without clearing release STOPs",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      fixture.localBackup={status:'MATCH',source:'LOCAL_FILE_BYTES_ONLY',observedAt:new Date().toISOString(),authorizedToDeploy:false};fixture.settingsMode='valid';fixture.historyMode='valid';
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+      await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+      let text=await page.locator('#primary-result').innerText();
+      for(const value of ['Dump local: checksum identic','restaurarea rămân neverificate','Setări Railway Web observate','Configurația efectivă a deploymentului rămâne UNKNOWN','Railway raportează rollback disponibil','recuperarea nu a fost testată','Execuția reală este dezactivată'])expect(text).toContain(value);
+      expect(await page.getByRole('button',{name:'Confirmă pregătirea Web în această sesiune'}).count()).toBe(0);
+      for(const mode of ['forged','wrong-target','stale']){fixture.settingsMode=mode;await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);text=await page.locator('#primary-result').innerText();expect(text).toContain('Setări Railway Web: UNKNOWN');expect(text).not.toContain('Setări Railway Web observate');}
+      for(const mode of ['forged','wrong-current','stale']){fixture.historyMode=mode;await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);text=await page.locator('#primary-result').innerText();expect(text).toContain('Rollback Web anterior: UNKNOWN');}
+      expect(fixture.requests.some(path=>path==='/devtest-web-install')).toBe(false);
+    });
+  },30000);
   it("requires separate preparation and one-shot live confirmation before the sealed fake transport",async()=>{
     await exercise({width:1440,height:900},async page=>{
       const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.railwayMode='different';

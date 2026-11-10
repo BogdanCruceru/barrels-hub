@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createHash } from "node:crypto";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-import { assessBackupRecovery, checkSuppliedArtifactDigest } from "./backup-recovery-evidence";
+import { assessBackupRecovery, checkSuppliedArtifactDigest, inspectLocalBackupBytes, isKnownDevtestChecksum, collectKnownDevtestChecksum } from "./backup-recovery-evidence";
 
 const target = APPROVED_READ_ONLY_TARGETS[0]!;
 const now = new Date("2026-01-02T12:00:00.000Z"), policy = { maxBackupAgeMs: 48 * 3600000, maxRestoreAgeMs: 48 * 3600000 };
@@ -54,5 +57,24 @@ describe("untrusted backup and recovery declarations", () => {
     expect(checkSuppliedArtifactDigest([bytes], sum, 2).reason).toBe("BYTE_LIMIT_EXCEEDED");
     expect(checkSuppliedArtifactDigest(null, sum, 100).reason).toBe("BYTES_OR_CHECKSUM_MISSING");
     expect(JSON.stringify(checkSuppliedArtifactDigest([bytes], sum, 100))).not.toContain("synthetic-only");
+  });
+  it("inspects only synthetic local bytes and does not elevate arbitrary file evidence", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "um-local-checksum-")), file = join(dir, "fixture.dump"), content = Buffer.from("synthetic-backup-only"), expected = createHash("sha256").update(content).digest("hex");
+    try {
+      writeFileSync(file, content, { flag: "wx" });
+      const match = await inspectLocalBackupBytes(file, expected);
+      expect(match).toMatchObject({ status: "MATCH", source: "LOCAL_FILE_BYTES_ONLY", authorizedToDeploy: false });
+      expect(isKnownDevtestChecksum(match)).toBe(false);
+      expect(JSON.stringify(match)).not.toContain("synthetic-backup-only");
+      expect((await inspectLocalBackupBytes(file, "a".repeat(64))).status).toBe("MISMATCH");
+      expect((await inspectLocalBackupBytes(join(dir, "missing"), expected)).status).toBe("UNKNOWN");
+      expect((await inspectLocalBackupBytes(dir, expected)).status).toBe("UNKNOWN");
+      expect((await inspectLocalBackupBytes(file, "invalid")).status).toBe("UNKNOWN");
+      mkdirSync(join(dir, "real")); writeFileSync(join(dir, "real", "fixture.dump"), content, { flag: "wx" });
+      symlinkSync(join(dir, "real"), join(dir, "redirect"), process.platform === "win32" ? "junction" : "dir");
+      expect((await inspectLocalBackupBytes(join(dir, "redirect", "fixture.dump"), expected)).status).toBe("UNKNOWN");
+      const disabledInTest = await collectKnownDevtestChecksum();
+      expect(disabledInTest).toMatchObject({ status: "UNKNOWN", authorizedToDeploy: false });
+    } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 });

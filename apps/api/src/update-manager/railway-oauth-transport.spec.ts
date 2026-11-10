@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-import { createRailwayOAuthTransport, isTrustedRailwayReport, readActiveDeployments } from "./railway-oauth-transport";
+import { createRailwayOAuthTransport, isTrustedRailwayReport, readActiveDeployments, readDevtestWebSettings, isTrustedDevtestWebSettings, readDevtestWebHistory, isTrustedDevtestWebHistory } from "./railway-oauth-transport";
 
 const target = APPROVED_READ_ONLY_TARGETS[0]!;
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -32,6 +32,57 @@ describe("Railway OAuth transport", () => {
     const value = await createRailwayOAuthTransport(fetcher)({ endpoint: "https://backboard.railway.com/oauth/token", body: postBody });
     expect(value).toEqual({ access_token: "synthetic-access", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 });
     expect(JSON.stringify(value)).not.toContain("synthetic-private"); expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("DevTest Web service settings", () => {
+  const payload = () => ({ data: { service: { id: target.webServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.webServiceId, environmentId: target.environmentId, buildCommand: "pnpm --filter @barrels/web build", startCommand: "pnpm --filter @barrels/web dev", rootDirectory: null, healthcheckPath: null } } });
+  it("uses only the fixed Web identity and never treats a mock or setting as effective deployment config", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body));
+      expect(request.variables).toEqual({ serviceId: target.webServiceId, environmentId: target.environmentId });
+      expect(request.query).not.toMatch(/\bmutation\b/i);
+      return response(payload());
+    });
+    const result = await readDevtestWebSettings("synthetic-token", fetcher);
+    expect(result).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", build: "EXPECTED_WEB_BUILD", start: "DEV_SERVER_SETTING", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+    expect(isTrustedDevtestWebSettings(result)).toBe(false);
+    expect(JSON.stringify(result)).not.toContain("synthetic-token"); expect(fetcher).toHaveBeenCalledOnce();
+  });
+  it("fails closed on wrong identities, missing fields, provider errors and network failures", async () => {
+    const wrong = payload(); wrong.data.environment.projectId = "wrong";
+    const missing = payload(); delete (missing.data.serviceInstance as Partial<typeof missing.data.serviceInstance>).buildCommand;
+    for (const fetcher of [vi.fn(async () => response(wrong)), vi.fn(async () => response(missing)), vi.fn(async () => response({ errors: [{ message: "synthetic-secret" }] })), vi.fn(async () => { throw Error("synthetic-secret"); })]) {
+      const result = await readDevtestWebSettings("synthetic-token", fetcher);
+      expect(result).toMatchObject({ status: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+      expect(JSON.stringify(result)).not.toMatch(/synthetic-secret|synthetic-token/);
+    }
+  });
+});
+
+describe("DevTest Web provider rollback availability", () => {
+  const current = "11111111-1111-1111-1111-111111111111", previous = "22222222-2222-2222-2222-222222222222";
+  const payload = () => ({ data: { service: { id: target.webServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.webServiceId, environmentId: target.environmentId, activeDeployments: [{ id: current, status: "SUCCESS", meta: { commitHash: "a".repeat(40) } }] }, deployments: { edges: [{ node: { id: current, status: "SUCCESS", createdAt: "2026-01-02T00:00:00.000Z", meta: { commitHash: "a".repeat(40) }, canRollback: true } }, { node: { id: previous, status: "REMOVED", createdAt: "2026-01-01T00:00:00.000Z", meta: { commitHash: "b".repeat(40) }, canRollback: true } }] } } });
+  it("checks the fixed target, current deployment and previous provider flag without making recovery claims", async () => {
+    const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
+      const request = JSON.parse(String(init?.body));
+      expect(request.variables).toEqual({ serviceId: target.webServiceId, environmentId: target.environmentId, input: { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId } });
+      expect(request.query).not.toMatch(/\bmutation\b/i); return response(payload());
+    });
+    const report = await readDevtestWebHistory("synthetic-token", fetcher);
+    expect(report).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", current: { id: current, sha: "a".repeat(40) }, previous: { id: previous, sha: "b".repeat(40) }, authorizedToDeploy: false });
+    expect(isTrustedDevtestWebHistory(report)).toBe(false); expect(fetcher).toHaveBeenCalledOnce(); expect(JSON.stringify(report)).not.toContain("synthetic-token");
+  });
+  it("keeps wrong targets, duplicate deployments and contradictory current SHA unknown", async () => {
+    const wrong = payload(); wrong.data.service.projectId = "wrong";
+    const duplicate = payload(); duplicate.data.deployments.edges.push(duplicate.data.deployments.edges[0]!);
+    const conflict = payload(); conflict.data.deployments.edges[0]!.node.meta.commitHash = "c".repeat(40);
+    const statusConflict = payload(); statusConflict.data.deployments.edges[0]!.node.status = "FAILED";
+    for (const value of [wrong, duplicate, conflict, statusConflict]) expect((await readDevtestWebHistory("synthetic-token", vi.fn(async () => response(value)))).status).toBe("UNKNOWN");
+    const unavailable = payload(); unavailable.data.deployments.edges[1]!.node.canRollback = false;
+    expect((await readDevtestWebHistory("synthetic-token", vi.fn(async () => response(unavailable)))).previous).toBeNull();
+    const failed = payload(); failed.data.deployments.edges[1]!.node.status = "FAILED";
+    expect((await readDevtestWebHistory("synthetic-token", vi.fn(async () => response(failed)))).previous).toBeNull();
   });
 });
 

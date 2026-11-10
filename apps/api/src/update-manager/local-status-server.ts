@@ -5,10 +5,11 @@ import { resolve } from "node:path";
 import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
 import { readVerifiedGitHubCandidate, isTrustedGithubCandidate } from "./github-candidate";
-import { isTrustedBrowserObservation } from "./browser-oauth";
+import { isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory } from "./browser-oauth";
 import { APPROVED_GITHUB_CANDIDATE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, namedReleaseCandidates } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
 import { createDevtestRecoveryPlan } from "./devtest-recovery-plan";
+import { collectKnownDevtestChecksum } from "./backup-recovery-evidence";
 import { createDevtestWorkflow } from "./devtest-workflow";
 import { previewWebOnlyRelease } from "./release-plan";
 import { assessPreReleaseSafety } from "./pre-release-safety";
@@ -20,7 +21,7 @@ const lifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
 type WebApproval = { id: string; intentId: string; sha: string; expiresAt: number; evidenceHash: string; apiSha: string; webSha: string; apiId: string; webId: string; ref: string };
 type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; githubProof?: unknown; railwayProof?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; devtestWebApproval?: WebApproval; devtestLive?: { capability: object; expiresAt: number; approval: WebApproval }; clientWebApproval?: { id: string; sha: string; source: string; selection: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubCandidates?: Record<string, Record<string, unknown>>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
-export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
+export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
 export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: () => Promise<string>, liveOptions?: { enabled: boolean; fake?: unknown }) {
@@ -188,7 +189,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const report = reconcileDevtestWebOnly(operation.sha, operation.baseline.apiSha, operation.baseline.apiDeploymentId, railwayProof, null, { connected: true, expiresAt: owner.expires });
         const rail = railwayProof as Record<string, any> | undefined;
         const web = report.web === "OBSERVED_MATCH_NOT_POST_VERIFIED" && operation.providerDeploymentId && rail?.services?.web?.id === operation.providerDeploymentId ? "OBSERVED_RECEIPT_MATCH_LOCAL_UNVERIFIED" : "UNKNOWN";
-        return send(res, 200, JSON.stringify({ ...report, web, baselineProvenance: "LOCAL_UNVERIFIED", health: webHealth.status, healthReason: webHealth.reason, healthProvenance: webHealth.provenance, healthSource: webHealth.source }), "application/json; charset=utf-8");
+        return send(res, 200, JSON.stringify({ ...report, web, baselineProvenance: "LOCAL_UNVERIFIED", health: webHealth.status, healthReason: webHealth.reason, healthProvenance: webHealth.provenance, healthSource: webHealth.source, httpStatus: Number.isInteger(webHealth.httpStatus) && webHealth.httpStatus! >= 100 && webHealth.httpStatus! <= 599 ? webHealth.httpStatus : null, smokeTests: webHealth.smokeTests === "SHELL_MARKERS_ONLY_UNVERIFIED" ? webHealth.smokeTests : "UNKNOWN" }), "application/json; charset=utf-8");
       } catch { return send(res, 503, "RECONCILIATION_UNAVAILABLE"); }
     }
     const versionComparison = /^\/devtest-version-comparison\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
@@ -207,6 +208,12 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const owner = session, gh = owner.github, railway = owner.railway, githubGeneration = owner.githubGeneration, railwayGeneration = owner.railwayGeneration;
       const approval = owner.devtestWebApproval;
       const { evidenceHash: privateHash, approvalDeadline, ...report } = await inspectDevtestWebOnly(webCoordinatorInput(owner, gh?.sha ?? ""), store ?? null);
+      const validSettings = () => session === owner && Date.now() < owner.expires && oauth?.state() === "CONNECTED";
+      const [localObservation, webSettingsResult, webHistoryResult] = await Promise.all([collectKnownDevtestChecksum(), validSettings() && oauth?.readWebSettings ? oauth.readWebSettings(validSettings, owner.expires).catch(() => null) : Promise.resolve(null), validSettings() && oauth?.readWebHistory ? oauth.readWebHistory(validSettings, owner.expires).catch(() => null) : Promise.resolve(null)]);
+      const localBackup = createDevtestRecoveryPlan(gh?.sha ?? "", null, new Date(), localObservation).localBackup;
+      const webSettings = validSettings() && webSettingsResult && isTrustedBrowserWebSettings(webSettingsResult) ? webSettingsResult : null;
+      const history = webHistoryResult as Record<string, any> | null;
+      const webHistory = validSettings() && history && isTrustedBrowserWebHistory(history) && railway && history.current?.id === railway.webId && history.current?.sha === railway.webSha && Date.parse(railway.expiresAt) > Date.now() ? history : null;
       if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
       if (githubGeneration !== owner.githubGeneration || railwayGeneration !== owner.railwayGeneration || approval !== owner.devtestWebApproval || report.evidence.github === "VERIFIED" && (!gh || Date.parse(gh.expiresAt) <= Date.now()) || report.evidence.railway === "VERIFIED" && (!railway || oauth?.state() !== "CONNECTED" || Date.parse(railway.expiresAt) <= Date.now())) return send(res, 409, "EVIDENCE_SUPERSEDED");
       if (approval && (approval.expiresAt <= Date.now() || oauth?.state() !== "CONNECTED" || report.evidence.recovery !== "TEST_GATE_ONLY" || report.evidence.github === "VERIFIED" && report.evidence.railway === "VERIFIED" && privateHash !== approval.evidenceHash)) owner.devtestWebApproval = undefined;
@@ -215,7 +222,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const allowed = new Set(["REAL_EXECUTOR_DISABLED", "OPERATOR_APPROVAL_REQUIRED", "LOCAL_INTENT_MISSING"]);
       const confirmationAvailable = !owner.devtestWebApproval && !!privateHash && typeof approvalDeadline === "number" && approvalDeadline > Date.now() && report.stops.every(stop => allowed.has(stop));
       const liveConfigured = liveOptions?.enabled === true && typeof writeCredentialProvider === "function";
-      return send(res, 200, JSON.stringify({ ...report, stops: liveConfigured ? report.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : report.stops, liveConfigured, liveConfirmationExpiresAt: owner.devtestLive && owner.devtestLive.approval === owner.devtestWebApproval && owner.devtestLive.expiresAt > Date.now() ? new Date(owner.devtestLive.expiresAt).toISOString() : null, operatorApproval: owner.devtestWebApproval ? report.operatorApproval : "UNKNOWN", confirmationAvailable, safetyEvidenceExpiresAt: typeof approvalDeadline === "number" && Number.isFinite(approvalDeadline) ? new Date(approvalDeadline).toISOString() : null, approvalExpiresAt: owner.devtestWebApproval ? new Date(owner.devtestWebApproval.expiresAt).toISOString() : null, updateStatus, observations }), "application/json; charset=utf-8");
+      return send(res, 200, JSON.stringify({ ...report, localBackup, webSettings, webHistory, stops: liveConfigured ? report.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : report.stops, liveConfigured, liveConfirmationExpiresAt: owner.devtestLive && owner.devtestLive.approval === owner.devtestWebApproval && owner.devtestLive.expiresAt > Date.now() ? new Date(owner.devtestLive.expiresAt).toISOString() : null, operatorApproval: owner.devtestWebApproval ? report.operatorApproval : "UNKNOWN", confirmationAvailable, safetyEvidenceExpiresAt: typeof approvalDeadline === "number" && Number.isFinite(approvalDeadline) ? new Date(approvalDeadline).toISOString() : null, approvalExpiresAt: owner.devtestWebApproval ? new Date(owner.devtestWebApproval.expiresAt).toISOString() : null, updateStatus, observations }), "application/json; charset=utf-8");
     }
     if (req.url === "/devtest-web-result" && req.method === "GET") {
       const owner = session, approval = owner.devtestWebApproval;
@@ -238,7 +245,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const report = reconcileDevtestWebOnly(approval.sha, approval.apiSha, approval.apiId, railwayProof, null, { connected: true, expiresAt: owner.expires });
         const rail = railwayProof as Record<string, any> | undefined;
         const web = report.web === "OBSERVED_MATCH_NOT_POST_VERIFIED" && operation.providerDeploymentId && rail?.services?.web?.id === operation.providerDeploymentId ? "OBSERVED_RECEIPT_MATCH_LOCAL_UNVERIFIED" : "UNKNOWN";
-        return send(res, 200, JSON.stringify({ ...report, web, api: report.api === "MATCHES_DECLARED_BASELINE_UNVERIFIED" ? "MATCHES_SESSION_APPROVED_BASELINE" : "UNKNOWN", health: webHealth.status, healthReason: webHealth.reason, healthProvenance: webHealth.provenance, healthSource: webHealth.source }), "application/json; charset=utf-8");
+        return send(res, 200, JSON.stringify({ ...report, web, api: report.api === "MATCHES_DECLARED_BASELINE_UNVERIFIED" ? "MATCHES_SESSION_APPROVED_BASELINE" : "UNKNOWN", health: webHealth.status, healthReason: webHealth.reason, healthProvenance: webHealth.provenance, healthSource: webHealth.source, httpStatus: Number.isInteger(webHealth.httpStatus) && webHealth.httpStatus! >= 100 && webHealth.httpStatus! <= 599 ? webHealth.httpStatus : null, smokeTests: webHealth.smokeTests === "SHELL_MARKERS_ONLY_UNVERIFIED" ? webHealth.smokeTests : "UNKNOWN" }), "application/json; charset=utf-8");
       } catch { return send(res, 503, "JOURNAL_UNAVAILABLE"); }
     }
     const workflow = /^\/devtest-workflow\?candidate=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)&intent=([01])$/.exec(req.url ?? "");
@@ -249,14 +256,19 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const evidence = fresh ? { status: "VERIFIED_SESSION_OBSERVATIONS", candidateSha: gh.sha, apiSha: railway.apiSha, webSha: railway.webSha, githubObservedAt: gh.observedAt, railwayObservedAt: railway.observedAt, expiresAt: new Date(Math.min(Date.parse(gh.expiresAt), Date.parse(railway.expiresAt), owner.expires)).toISOString(), authorizedToDeploy: false } : { status: "UNKNOWN", authorizedToDeploy: false };
       const githubGeneration = owner.githubGeneration, railwayGeneration = owner.railwayGeneration, approvalAtStart = owner.approval;
       const coordinator = await inspectDevtestExecution(coordinatorInput(owner, workflow[1]!), store ?? null);
+      const localObservation = await collectKnownDevtestChecksum();
       if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
       if (githubGeneration !== owner.githubGeneration || railwayGeneration !== owner.railwayGeneration || coordinator.operatorApproval === "SESSION_CONFIRMED" && (owner.approval !== approvalAtStart || !approvalAtStart || Date.now() >= approvalAtStart.expiresAt) || fresh && (oauth?.state() !== "CONNECTED" || Date.parse(gh.expiresAt) <= Date.now() || Date.parse(railway.expiresAt) <= Date.now())) return send(res, 409, "EVIDENCE_SUPERSEDED");
       const verified = coordinator.evidence.github === "VERIFIED" && coordinator.evidence.railway === "VERIFIED";
-      return send(res, 200, JSON.stringify({ ...createDevtestWorkflow(workflow[1]!, workflow[2]!, workflow[3] === "1"), sourceEvidence: verified ? evidence : { status: "UNKNOWN", authorizedToDeploy: false }, coordinator }), "application/json; charset=utf-8");
+      return send(res, 200, JSON.stringify({ ...createDevtestWorkflow(workflow[1]!, workflow[2]!, workflow[3] === "1", new Date(), localObservation), sourceEvidence: verified ? evidence : { status: "UNKNOWN", authorizedToDeploy: false }, coordinator }), "application/json; charset=utf-8");
     }
     const recovery = /^\/devtest-recovery\?candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     if (recovery && session.approval && session.approval.sha !== recovery[1]) session.approval = undefined;
-    if (recovery && req.method === "GET") return send(res, 200, JSON.stringify(createDevtestRecoveryPlan(recovery[1])), "application/json; charset=utf-8");
+    if (recovery && req.method === "GET") {
+      const owner = session, localObservation = await collectKnownDevtestChecksum();
+      if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+      return send(res, 200, JSON.stringify(createDevtestRecoveryPlan(recovery[1], null, new Date(), localObservation)), "application/json; charset=utf-8");
+    }
     const simulation = /^\/devtest-simulation\?sha=([a-f0-9]{40})&scenario=(success|web-fails|api-fails|timeout|contradictory)$/.exec(req.url ?? "");
     if (simulation && session.approval && session.approval.sha !== simulation[1]) session.approval = undefined;
     if (simulation && req.method === "GET") {

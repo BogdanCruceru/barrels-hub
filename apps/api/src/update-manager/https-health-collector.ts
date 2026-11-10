@@ -42,7 +42,7 @@ async function read(host: string, path: string, signal: AbortSignal): Promise<Ra
     req.end();
   });
 }
-const safe = (reason: string) => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, source: "HTTPS_COLLECTION" as const, reason, authorizedToDeploy: false as const });
+const safe = (reason: string) => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, source: "HTTPS_COLLECTION" as const, reason, httpStatus: null as number | null, smokeTests: "UNKNOWN" as const, authorizedToDeploy: false as const });
 
 /** Caller chooses only a registry ID and role, never a URL, address, method or transport. */
 export async function collectHttpsHealth(targetId: unknown, role: unknown) {
@@ -57,7 +57,10 @@ export async function collectHttpsHealth(targetId: unknown, role: unknown) {
     if (role === "api" && /^application\/json(?:\s*;|$)/i.test(raw.contentType)) { try { response = JSON.parse(raw.body); } catch { /* invalid evidence remains unknown */ } }
     if (role === "web") response = { contentType: raw.contentType, htmlDocument: /<html(?:\s|>)/i.test(raw.body), scriptReference: /<script(?:\s|>)/i.test(raw.body) };
     const now = new Date(), assessment = assessHealthObservation(target.id, role, { kind: "SIMULATED", projectId: target.projectId, environmentId: target.environmentId, serviceId: role === "api" ? target.apiServiceId : target.webServiceId, observedAt: now.toISOString(), httpStatus: raw.status, response }, now, 60000);
-    return { ...assessment, source: "HTTPS_COLLECTION" as const, observedAt: now.toISOString() };
+    // This inspects the existing response only. HTML markers do not execute JavaScript,
+    // authenticate the application or identify the deployment that served the page.
+    const shellMarkers = role === "web" && raw.status === 200 && /^text\/html(?:\s*;.*)?$/i.test(raw.contentType) && /<html(?:\s|>)/i.test(raw.body) && /<script(?:\s|>)/i.test(raw.body) && /<div\b[^>]*\bid\s*=\s*(["'])root\1/i.test(raw.body);
+    return { ...assessment, source: "HTTPS_COLLECTION" as const, observedAt: now.toISOString(), httpStatus: raw.status, smokeTests: shellMarkers ? "SHELL_MARKERS_ONLY_UNVERIFIED" as const : "UNKNOWN" as const };
   } catch (error) {
     const code = error instanceof Error && ["TIMEOUT", "UNSAFE_DNS", "REDIRECT", "ENCODING", "TOO_LARGE"].includes(error.message) ? error.message : "NETWORK";
     return safe(code);

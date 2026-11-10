@@ -11,6 +11,20 @@ const QUERY = `query ActiveDeployments($serviceId: String!, $environmentId: Stri
     serviceId environmentId activeDeployments { id status meta }
   }
 }`;
+// These are service settings, not the deployment's effective config-as-code snapshot.
+const WEB_SETTINGS_QUERY = `query DevtestWebSettings($serviceId: String!, $environmentId: String!) {
+  service(id: $serviceId) { id projectId }
+  environment(id: $environmentId) { id projectId }
+  serviceInstance(serviceId: $serviceId, environmentId: $environmentId) {
+    serviceId environmentId buildCommand startCommand rootDirectory healthcheckPath
+  }
+}`;
+const WEB_HISTORY_QUERY = `query DevtestWebHistory($serviceId: String!, $environmentId: String!, $input: DeploymentListInput!) {
+  service(id: $serviceId) { id projectId }
+  environment(id: $environmentId) { id projectId }
+  serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { serviceId environmentId activeDeployments { id status meta } }
+  deployments(input: $input, first: 10) { edges { node { id status createdAt meta canRollback } } }
+}`;
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{40}$/;
@@ -22,6 +36,12 @@ export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIF
 class PermissionDenied extends Error {}
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
+type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
+type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string } | null; previous: { id: string; sha: string; createdAt: string } | null; authorizedToDeploy: false };
+const trustedSettings = new WeakSet<object>();
+const trustedHistory = new WeakSet<object>();
+export const isTrustedDevtestWebSettings = (value: unknown): value is WebSettings => !!value && typeof value === "object" && trustedSettings.has(value);
+export const isTrustedDevtestWebHistory = (value: unknown): value is WebHistory => !!value && typeof value === "object" && trustedHistory.has(value);
 const fixedHttpsRequest = httpsRequest;
 export const isTrustedRailwayReport = (value: ActiveReport, instanceId: string): boolean => trustedReports.get(value) === instanceId;
 
@@ -107,5 +127,65 @@ export async function readTrustedActiveDeployments(token: string, instanceId: un
     Object.freeze(report.services.api); Object.freeze(report.services.web); Object.freeze(report.services); Object.freeze(report.diagnostics); Object.freeze(report);
     trustedReports.set(report, instanceId as string);
   }
+  return report;
+}
+
+/** Fixed DevTest Web service settings only. Injected JSON cannot create provider provenance. */
+export async function readDevtestWebSettings(token: string, fetcher: Fetcher = fetch): Promise<WebSettings> {
+  const unknown = (): WebSettings => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, build: "UNKNOWN", start: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+  if (typeof token !== "string" || !token || token.length > 8192) return unknown();
+  const observedAt = new Date().toISOString();
+  try {
+    const raw = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_SETTINGS_QUERY, variables: { serviceId: target.webServiceId, environmentId: target.environmentId } }) });
+    if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return unknown();
+    const { service, environment, serviceInstance: instance } = raw.data;
+    if (!object(service) || !object(environment) || !object(instance) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId) return unknown();
+    for (const key of ["buildCommand", "startCommand", "rootDirectory", "healthcheckPath"]) if (!Object.hasOwn(instance, key) || !(instance[key] === null || typeof instance[key] === "string" && (instance[key] as string).length <= 8192)) return unknown();
+    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, build: instance.buildCommand === "pnpm --filter @barrels/web build" ? "EXPECTED_WEB_BUILD" : "OTHER_OR_MISSING", start: instance.startCommand === "pnpm --filter @barrels/web dev" ? "DEV_SERVER_SETTING" : "OTHER_OR_MISSING", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false };
+  } catch { return unknown(); }
+}
+
+/** Only the fixed HTTPS transport may attest the service-settings response. */
+export async function readTrustedDevtestWebSettings(token: string): Promise<WebSettings> {
+  const report = await readDevtestWebSettings(token, fixedFetch), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
+  if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { Object.freeze(report); trustedSettings.add(report); }
+  return report;
+}
+
+/** Provider-reported rollback availability, not a tested rollback or recovery approval. */
+export async function readDevtestWebHistory(token: string, fetcher: Fetcher = fetch): Promise<WebHistory> {
+  const unknown = (): WebHistory => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, current: null, previous: null, authorizedToDeploy: false });
+  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+  if (typeof token !== "string" || !token || token.length > 8192) return unknown();
+  const observedAt = new Date().toISOString(), observed = Date.parse(observedAt);
+  try {
+    const variables = { serviceId: target.webServiceId, environmentId: target.environmentId, input: { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId } };
+    const raw = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_HISTORY_QUERY, variables }) });
+    if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return unknown();
+    const { service, environment, serviceInstance: instance, deployments } = raw.data;
+    if (!object(service) || !object(environment) || !object(instance) || !object(deployments) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1 || !Array.isArray(deployments.edges) || deployments.edges.length < 1 || deployments.edges.length > 10) return unknown();
+    const active = instance.activeDeployments[0];
+    if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || active.status !== "SUCCESS" || !object(active.meta) || typeof active.meta.commitHash !== "string" || !sha.test(active.meta.commitHash)) return unknown();
+    const nodes: { id: string; sha: string | null; status: string; createdAt: string; time: number; canRollback: boolean }[] = [];
+    for (const edge of deployments.edges) {
+      if (!object(edge) || !object(edge.node)) return unknown();
+      const node = edge.node;
+      if (typeof node.id !== "string" || !uuid.test(node.id) || typeof node.status !== "string" || typeof node.createdAt !== "string" || node.createdAt.length > 40 || typeof node.canRollback !== "boolean") return unknown();
+      const time = Date.parse(node.createdAt);
+      if (!Number.isFinite(time) || time > observed || nodes.some(item => item.id === node.id)) return unknown();
+      const commit = object(node.meta) && typeof node.meta.commitHash === "string" && sha.test(node.meta.commitHash) ? node.meta.commitHash : null;
+      nodes.push({ id: node.id, sha: commit, status: node.status, createdAt: new Date(time).toISOString(), time, canRollback: node.canRollback });
+    }
+    const current = nodes.find(node => node.id === active.id);
+    if (!current || current.status !== "SUCCESS" || current.sha !== active.meta.commitHash) return unknown();
+    const prior = nodes.filter(node => node.id !== current.id && node.time < current.time && ["SUCCESS", "REMOVED"].includes(node.status) && node.canRollback && node.sha).sort((a, b) => b.time - a.time)[0];
+    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, current: { id: active.id, sha: active.meta.commitHash }, previous: prior ? { id: prior.id, sha: prior.sha!, createdAt: prior.createdAt } : null, authorizedToDeploy: false };
+  } catch { return unknown(); }
+}
+
+export async function readTrustedDevtestWebHistory(token: string): Promise<WebHistory> {
+  const report = await readDevtestWebHistory(token, fixedFetch), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
+  if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { if (report.current) Object.freeze(report.current); if (report.previous) Object.freeze(report.previous); Object.freeze(report); trustedHistory.add(report); }
   return report;
 }

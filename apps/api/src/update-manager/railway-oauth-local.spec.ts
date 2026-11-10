@@ -15,6 +15,21 @@ afterEach(async () => {
 });
 
 describe("local OAuth callback with synthetic transport", () => {
+  it("binds settings reads to the current session and discards a result after logout", async () => {
+    let active = true, finish!: (value: any) => void;
+    const fakeResult = { status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, observedAt: new Date().toISOString(), build: "EXPECTED_WEB_BUILD" as const, start: "DEV_SERVER_SETTING" as const, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const };
+    const settings = vi.fn(async () => fakeResult).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const session = createLocalOAuthSession(clientId, async () => ({ access_token: "synthetic-private", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 }), Date.now, undefined, () => active, settings);
+    try {
+      expect(await session.readSettings()).toBeNull();
+      const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
+      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);
+      expect(await flow.completed).toBe(true);
+      const pending = session.readSettings(); active = false; finish(fakeResult);
+      expect(await pending).toBeNull(); expect(await session.readSettings()).toBeNull(); expect(settings).toHaveBeenCalledTimes(1);
+      expect(JSON.stringify(fakeResult)).not.toContain("synthetic-private");
+    } finally { await session.close(); }
+  });
   it("binds loopback and exchanges once without exposing token", async () => {
     let now = 1_800_000_000_000;
     const exchange = vi.fn(async (_request: Readonly<{ endpoint: string; body: string }>) => ({ access_token: "synthetic-private", token_type: "Bearer", scope: "openid project:viewer", expires_in: 2, refresh_token: "synthetic-private-refresh" }));

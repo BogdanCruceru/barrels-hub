@@ -1,6 +1,8 @@
 /** Offline metadata assessment only. Caller assertions are not authenticated evidence. */
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createHash } from "node:crypto";
+import { lstat, open } from "node:fs/promises";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { Check } from "./validator";
 
 type Status = "UNKNOWN" | "BLOCKED";
@@ -15,6 +17,55 @@ const artifactNames = ["database", "files", "objectStorage", "auth", "manifest"]
 const coverageNames = ["database", "files", "objectStorage", "auth", "vault"] as const;
 const artifact = (v: unknown): boolean => v === null || exact(v, ["present", "expectedSha256", "observedSha256"]) && tri(v.present) && digest(v.expectedSha256) && digest(v.observedSha256);
 const restoreShape = (v: unknown): boolean => v === null || exact(v, ["instanceId", "backupId", "manifestSha256", "completedAt", "isolated", "outcome", "coverage"]) && typeof v.instanceId === "string" && v.instanceId.length <= 80 && typeof v.backupId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(v.backupId) && digest(v.manifestSha256) && (v.completedAt === null || timestamp(v.completedAt)) && tri(v.isolated) && typeof v.outcome === "string" && ["SUCCESS", "FAILED", "UNKNOWN"].includes(v.outcome) && exact(v.coverage, coverageNames) && coverageNames.every(k => tri((v.coverage as O)[k]) || k === "vault" && (v.coverage as O)[k] === "NOT_APPLICABLE");
+
+type LocalChecksum = Readonly<{ status: "MATCH" | "MISMATCH" | "UNKNOWN"; source: "LOCAL_FILE_BYTES_ONLY"; observedAt: string; authorizedToDeploy: false }>;
+const checkpointDir = "BarrelHub-DevTest-Checkpoint-20261110-125125-b26692c9186f450abea89d16178da68a";
+const checkpointFile = "devtest-v20-2026-11-10T11-39-26-973Z-f13972db-991d-4ce2-b0c9-1b422b573868.dump";
+const checkpointDigest = "8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad";
+const localProofs = new WeakSet<object>();
+const checksumResult = (status: LocalChecksum["status"]): LocalChecksum => Object.freeze({ status, source: "LOCAL_FILE_BYTES_ONLY", observedAt: new Date().toISOString(), authorizedToDeploy: false });
+export const isKnownDevtestChecksum = (value: unknown): value is LocalChecksum => !!value && typeof value === "object" && localProofs.has(value);
+
+/** Local bytes only; arbitrary paths or checksums do not make this a DevTest recovery proof. */
+export async function inspectLocalBackupBytes(file: string, expected: string): Promise<LocalChecksum> {
+  if (typeof file !== "string" || !isAbsolute(file) || !/^[a-f0-9]{64}$/.test(expected)) return checksumResult("UNKNOWN");
+  let handle: Awaited<ReturnType<typeof open>> | undefined;
+  try {
+    const absolute = resolve(file), root = parse(absolute).root;
+    const parts = relative(root, absolute).split(sep);
+    let current = root;
+    for (let i = 0; i < parts.length; i++) {
+      current = join(current, parts[i]!);
+      const info = await lstat(current);
+      if (info.isSymbolicLink() || (i < parts.length - 1 ? !info.isDirectory() : !info.isFile())) return checksumResult("UNKNOWN");
+    }
+    const before = await lstat(absolute);
+    handle = await open(absolute, "r");
+    const opened = await handle.stat();
+    const same = (a: typeof opened, b: typeof opened) => a.isFile() && b.isFile() && a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs;
+    if (!same(before, opened) || opened.size < 1 || opened.size > 32 * 1024 * 1024) return checksumResult("UNKNOWN");
+    const hash = createHash("sha256"), buffer = Buffer.allocUnsafe(64 * 1024);
+    let size = 0;
+    while (size < opened.size) {
+      const { bytesRead } = await handle.read(buffer, 0, Math.min(buffer.length, opened.size - size), size);
+      if (!bytesRead) return checksumResult("UNKNOWN");
+      hash.update(buffer.subarray(0, bytesRead)); size += bytesRead;
+    }
+    const after = await handle.stat(), pathAfter = await lstat(absolute);
+    if (!same(opened, after) || !same(opened, pathAfter) || pathAfter.isSymbolicLink()) return checksumResult("UNKNOWN");
+    return checksumResult(hash.digest("hex") === expected ? "MATCH" : "MISMATCH");
+  } catch { return checksumResult("UNKNOWN"); }
+  finally { await handle?.close().catch(() => undefined); }
+}
+
+/** Fixed local checkpoint; this evidence never proves target, freshness or restore. */
+export async function collectKnownDevtestChecksum(): Promise<LocalChecksum> {
+  const base = process.env.LOCALAPPDATA;
+  // Offline tests use synthetic files through inspectLocalBackupBytes, never the operator's checkpoint.
+  const value = !base || !isAbsolute(base) || process.env.VITEST ? checksumResult("UNKNOWN") : await inspectLocalBackupBytes(join(base, checkpointDir, checkpointFile), checkpointDigest);
+  localProofs.add(value);
+  return value;
+}
 
 /** Hashes only caller-supplied in-memory chunks. It cannot authenticate a manifest or file. */
 export function checkSuppliedArtifactDigest(chunks: unknown, expectedSha256: unknown, maxBytes: unknown): { status: Status; authorizedToDeploy: false; reason: string } {

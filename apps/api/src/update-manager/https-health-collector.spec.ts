@@ -36,6 +36,14 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
     for (const id of ["development-test", "client-production", "commercial"]) await collectHttpsHealth(id, "api");
     expect(mocks.request.mock.calls.slice(3).map(c => c[0].hostname)).toEqual(["barrelsapi-production.up.railway.app", "balanced-solace-production-8717.up.railway.app", "report-track-api-production.up.railway.app"]);
   });
+  it("reports shell markers separately without claiming authenticated health or running the app", async () => {
+    answer(200, "<html><div id='root'></div><script src='app.js'></script></html>", "text/html; charset=utf-8");
+    const r = await collectHttpsHealth("development-test", "web");
+    expect(r).toMatchObject({ status: "UNKNOWN", reason: "WEB_CONTENT_UNAUTHENTICATED", httpStatus: 200, smokeTests: "SHELL_MARKERS_ONLY_UNVERIFIED", provenance: "UNVERIFIED", authorizedToDeploy: false });
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    answer(200, "<html><script src='app.js'></script></html>", "text/html");
+    expect((await collectHttpsHealth("development-test", "web")).smokeTests).toBe("UNKNOWN");
+  });
   it("reports 403 as a possible access restriction without attributing it to Edge", async () => {
     answer(403, "synthetic-sensitive-body");
     for (const role of ["api", "web"] as const) {
