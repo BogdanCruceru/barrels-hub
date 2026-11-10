@@ -2,7 +2,7 @@
 
 ## Update Manager DevTest Web-only boundary — 2026-11-10
 
-The browser executor is disabled by default and restricted to the fixed Development/Test Web target. A separate session-bound one-shot confirmation and scoped project token are required after explicit process opt-in; Client Production and API are not deployment targets. Recovery evidence, Web configuration and authenticated application-health checks remain incomplete, so live release is BLOCKED. Older local journals are not migrated automatically. See [operator and safety details](../tools/update-manager-browser/README.md#developmenttest-web-only-preparation).
+The browser executor is disabled by default and restricted to the fixed Development/Test Web target. A separate session-bound one-shot confirmation and scoped project token are required after explicit process opt-in; Client Production and API are not deployment targets. The narrow static-marker Web-only profile accepts verified partial checkpoint evidence and the DevTest-only Storage exclusion without claiming a restore test. Effective Web configuration and authenticated application-health checks remain UNKNOWN, so live release is BLOCKED. New journals use v4 audited reconciliation; older journals are not migrated automatically. See [operator and safety details](../tools/update-manager-browser/README.md#developmenttest-web-only-preparation).
 
 ## Development/Test recovery boundary — 2026-11-10
 

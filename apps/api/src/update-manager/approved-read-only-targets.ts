@@ -27,6 +27,7 @@ export const APPROVED_GITHUB_SOURCE_REFS: Readonly<Record<string, string | null>
 });
 /** Candidate keys are fixed identifiers, never browser-supplied branch names. */
 export const APPROVED_GITHUB_CANDIDATE_REFS: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
+  "development-test": Object.freeze({ "devtest-web-readiness-b11f5ff": "refs/heads/candidate/devtest-web-readiness-b11f5ff" }),
   "client-production": Object.freeze({ "client-web-ios-2bdd6989": "refs/heads/candidate/client-web-ios-2bdd6989" }),
 });
 export function approvedGitHubRef(instanceId: string, selection = "source"): string | null {

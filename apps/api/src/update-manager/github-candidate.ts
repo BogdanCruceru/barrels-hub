@@ -35,6 +35,15 @@ export function assessDevtestWebDiff(raw: unknown, base: string, candidate: stri
   return "WEB_FILES_ONLY";
 }
 
+/** Only the already reviewed one-line diagnostic candidate can prove this narrow scope. */
+export function assessDevtestReadinessMarker(raw: unknown, base: string, candidate: string): boolean {
+  if (base !== "f2b73e6992f38c5693dbb401bc4f339f3b630551" || candidate !== "b11f5ff60486771beafc87734e4f55bef94d020d" || assessDevtestWebDiff(raw, base, candidate) !== "WEB_FILES_ONLY" || !obj(raw) || !Array.isArray(raw.files) || raw.files.length !== 1) return false;
+  const file=raw.files[0];
+  if (!obj(file) || file.filename!=="apps/web/index.html" || file.status!=="modified" || file.additions!==1 || file.deletions!==0 || file.changes!==1 || typeof file.patch!=="string" || file.patch.length>4096) return false;
+  const lines=file.patch.split("\n"), added=lines.filter(line=>line.startsWith("+")&&!line.startsWith("+++")), removed=lines.filter(line=>line.startsWith("-")&&!line.startsWith("---"));
+  return added.length===1 && removed.length===0 && added[0]!.slice(1).trim()==='<meta name="barrelhub-release-probe" content="web-only-candidate-20261110" />';
+}
+
 /** Fixed GCM invocation. Credential output is bounded, parsed in memory, never logged or persisted. */
 function credential(): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -111,7 +120,7 @@ export async function readVerifiedDevtestWebDiff(candidateProof: unknown, railwa
     if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
     const status = assessDevtestWebDiff(compare, base, candidate);
     if (status === "UNKNOWN") return unknown();
-    const proof = Object.freeze({ status, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
+    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
 }

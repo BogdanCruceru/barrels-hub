@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
-import { collectHttpsHealth, isPublicHealthAddress } from "./https-health-collector";
+import { collectHttpsHealth, collectDevtestWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 
 function answer(status: number, body: string, contentType = "application/json") {
   mocks.request.mockImplementation((_options, cb) => {
@@ -43,6 +43,24 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
     expect(mocks.request).toHaveBeenCalledTimes(1);
     answer(200, "<html><script src='app.js'></script></html>", "text/html");
     expect((await collectHttpsHealth("development-test", "web")).smokeTests).toBe("UNKNOWN");
+  });
+  it("checks only the fixed DevTest TLS origin and a bounded same-origin JavaScript asset", async () => {
+    mocks.request.mockImplementation((options, cb) => {
+      const req=new EventEmitter() as any; req.end=()=>{const res=new EventEmitter() as any;res.statusCode=200;res.headers={'content-type':options.path==='/'?'text/html':'application/javascript'};res.destroy=()=>{};cb(res);res.emit('data',Buffer.from(options.path==='/'?'<html><div id="root"></div><script type="module" src="/assets/index-abc123.js"></script></html>':'const synthetic = true;'));res.emit('end')};return req;
+    });
+    const proof=await collectDevtestWebSmoke();expect(proof).toMatchObject({status:'PUBLIC_WEB_SMOKE_OK',source:'FIXED_HTTPS_TLS',targetId:'development-test',authorizedToDeploy:false});expect(isTrustedDevtestWebSmoke(proof)).toBe(true);
+    expect(mocks.request.mock.calls.map(c=>c[0].path)).toEqual(['/','/assets/index-abc123.js']);expect(mocks.request.mock.calls[1]![0]).toMatchObject({hostname:'barrelsweb-production.up.railway.app',method:'GET',rejectUnauthorized:true,headers:{range:'bytes=0-4095'}});
+    expect(isTrustedDevtestWebSmoke({...proof})).toBe(false);
+  });
+  it("refuses cross-origin or malformed shell assets without contacting them", async () => {
+    for(const src of ['https://evil.invalid/x.js','/assets/../private.js','/api/data.js','/assets/x.js?secret=1']) {
+      answer(200,`<html><div id='root'></div><script src='${src}'></script></html>`,'text/html');
+      const before=mocks.request.mock.calls.length;const result=await collectDevtestWebSmoke();expect(result.status).toBe('UNKNOWN');expect(isTrustedDevtestWebSmoke(result)).toBe(false);expect(mocks.request.mock.calls.length-before).toBe(1);
+    }
+  });
+  it("does not claim smoke success for access restriction or an HTML asset response", async () => {
+    answer(403,'not-disclosed','text/html');expect((await collectDevtestWebSmoke()).status).toBe('BLOCKED');
+    answer(200,"<html><div id='root'></div><script src='/assets/x.js'></script></html>",'text/html');const proof=await collectDevtestWebSmoke();expect(proof.status).toBe('UNKNOWN');expect(isTrustedDevtestWebSmoke(proof)).toBe(false);
   });
   it("reports 403 as a possible access restriction without attributing it to Edge", async () => {
     answer(403, "synthetic-sensitive-body");

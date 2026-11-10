@@ -6,6 +6,7 @@ import { createLocalStatusServer } from "./local-status-server";
 const f=vi.hoisted(()=>({github:null as any,railway:null as any,connected:true,storeCalls:0}));
 vi.mock("./github-candidate",()=>({readVerifiedGitHubCandidate:async()=>f.github,isTrustedGithubCandidate:(value:unknown)=>value===f.github}));
 vi.mock("./browser-oauth",()=>({isTrustedBrowserObservation:(value:unknown)=>value===f.railway}));
+vi.mock("./https-health-collector",()=>({collectDevtestWebSmoke:async()=>null,isTrustedDevtestWebSmoke:()=>false,collectHttpsHealth:async()=>({status:'UNKNOWN',authorizedToDeploy:false})}));
 const servers:ReturnType<typeof createLocalStatusServer>[]=[], pass="synthetic-read-only-password";
 afterEach(async()=>{await Promise.all(servers.splice(0).map(server=>new Promise<void>(done=>server.close(()=>done()))))});
 async function setup(){

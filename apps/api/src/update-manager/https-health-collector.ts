@@ -18,14 +18,14 @@ export function isPublicHealthAddress(ip: string): boolean {
   return !(a === 0 || a === 10 || a === 127 || a >= 224 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && (b === 168 || b === 0 || b === 88 && c === 99) || a === 198 && (b === 18 || b === 19 || b === 51 && c === 100) || a === 203 && b === 0 && c === 113);
 }
 type Raw = { status: number; contentType: string; body: string };
-async function read(host: string, path: string, signal: AbortSignal): Promise<Raw> {
+async function read(host: string, path: string, signal: AbortSignal, prefixOnly = false): Promise<Raw> {
   const addresses = await lookup(host, { all: true, family: 4 });
   if (signal.aborted) throw new Error("TIMEOUT");
   if (!addresses.length || addresses.some(x => x.family !== 4 || !isPublicHealthAddress(x.address))) throw new Error("UNSAFE_DNS");
   const address = addresses[0]!.address;
   return new Promise((resolve, reject) => {
     const req = request({ protocol: "https:", hostname: host, family: 4, port: 443, path, method: "GET", servername: host, rejectUnauthorized: true, minVersion: "TLSv1.2", agent: false, signal,
-      headers: { accept: path === "/" ? "text/html" : "application/json", "accept-encoding": "identity", "cache-control": "no-store" },
+      headers: { accept: path === "/" ? "text/html" : prefixOnly ? "application/javascript,text/javascript" : "application/json", "accept-encoding": "identity", "cache-control": "no-store", ...(prefixOnly ? { range: "bytes=0-4095" } : {}) },
       lookup: (_hostname, _options, callback) => callback(null, address, 4),
     }, res => {
       const status = res.statusCode ?? 0;
@@ -33,14 +33,39 @@ async function read(host: string, path: string, signal: AbortSignal): Promise<Ra
       // A 403 is sufficient for a neutral access diagnostic; do not read its body.
       if (status === 403) { res.destroy(); resolve({ status, contentType: "", body: "" }); return; }
       if (res.headers["content-encoding"] && res.headers["content-encoding"] !== "identity") { res.destroy(); reject(new Error("ENCODING")); return; }
-      const chunks: Buffer[] = []; let size = 0;
-      res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > MAX_BYTES) { res.destroy(); reject(new Error("TOO_LARGE")); } else chunks.push(chunk); });
+      if (prefixOnly && status === 206 && !/^bytes 0-\d+\/\d+$/i.test(String(res.headers["content-range"] ?? ""))) { res.destroy(); reject(new Error("INVALID_RANGE")); return; }
+      const chunks: Buffer[] = []; let size = 0, finished = false;
+      res.on("data", (chunk: Buffer) => { if (finished) return; size += chunk.length; if (prefixOnly && size >= 4096) { chunks.push(chunk.subarray(0, Math.max(0,4096-(size-chunk.length)))); finished=true; res.destroy(); resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8") }); } else if (size > MAX_BYTES) { finished=true; res.destroy(); reject(new Error("TOO_LARGE")); } else chunks.push(chunk); });
       res.on("error", () => reject(new Error("RESPONSE_ERROR")));
-      res.on("end", () => resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8") }));
+      res.on("end", () => { if (!finished) { finished=true; resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8") }); } });
     });
     req.on("error", () => reject(new Error(signal.aborted ? "TIMEOUT" : "NETWORK")));
     req.end();
   });
+}
+
+type WebSmoke = Readonly<{ status: "PUBLIC_WEB_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; source: "FIXED_HTTPS_TLS"; targetId: "development-test"; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;
+const webSmokeProofs = new WeakSet<object>();
+export const isTrustedDevtestWebSmoke = (value: unknown): value is WebSmoke => !!value && typeof value === "object" && webSmokeProofs.has(value);
+
+/** Fixed public DevTest origin, TLS and a bounded same-origin asset probe; no app login is claimed. */
+export async function collectDevtestWebSmoke(): Promise<WebSmoke> {
+  const host = HOSTS["development-test"]!.web, controller = new AbortController(), started = Date.now();
+  const result = (status: WebSmoke["status"]): WebSmoke => Object.freeze({ status, source: "FIXED_HTTPS_TLS", targetId: "development-test", observedAt: new Date(started).toISOString(), expiresAt: new Date(started + 30000).toISOString(), authorizedToDeploy: false });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const timeout = new Promise<never>((_, reject) => { timer=setTimeout(()=>{controller.abort();reject(new Error("TIMEOUT"));}, TIMEOUT_MS); });
+    const page = await Promise.race([read(host,"/",controller.signal),timeout]);
+    if (page.status === 403 || page.status === 401 || page.status >= 500) return result("BLOCKED");
+    if (page.status !== 200 || !/^text\/html(?:\s*;.*)?$/i.test(page.contentType) || !/<html(?:\s|>)/i.test(page.body) || !/<div\b[^>]*\bid\s*=\s*(["'])root\1/i.test(page.body)) return result("UNKNOWN");
+    const matches = [...page.body.matchAll(/<script\b[^>]*\bsrc\s*=\s*(["'])([^"']+)\1[^>]*>/gi)];
+    if (matches.length !== 1 || !/^\/assets\/[A-Za-z0-9_-][A-Za-z0-9._-]{0,179}\.js$/.test(matches[0]![2]!) || matches[0]![2]!.includes("..")) return result("UNKNOWN");
+    const asset = await Promise.race([read(host,matches[0]![2]!,controller.signal,true),timeout]);
+    if (asset.status === 403 || asset.status === 401 || asset.status >= 500) return result("BLOCKED");
+    if (![200,206].includes(asset.status) || !/^(?:application|text)\/(?:javascript|ecmascript)(?:\s*;.*)?$/i.test(asset.contentType) || !asset.body.trim() || /^\s*(?:<!doctype|<html)/i.test(asset.body) || Date.now() >= started+30000) return result("UNKNOWN");
+    const proof=result("PUBLIC_WEB_SMOKE_OK"); webSmokeProofs.add(proof); return proof;
+  } catch { return result("UNKNOWN"); }
+  finally { if (timer) clearTimeout(timer); controller.abort(); }
 }
 const safe = (reason: string) => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, source: "HTTPS_COLLECTION" as const, reason, httpStatus: null as number | null, smokeTests: "UNKNOWN" as const, authorizedToDeploy: false as const });
 

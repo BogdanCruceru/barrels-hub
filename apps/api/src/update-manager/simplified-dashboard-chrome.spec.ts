@@ -28,13 +28,14 @@ vi.mock("./github-candidate", () => ({
     fixture.githubCalls++; if (fixture.wait) await fixture.wait;
     if (fixture.githubMode === "network") throw Error("SYNTHETIC_NETWORK_FAILURE");
     const now=Date.now(), start=fixture.githubMode === "stale" ? now-60000 : now;
-    const instanceId=id??"development-test",ref=instanceId==="development-test"?(selected==="test-web-candidate"?"refs/heads/candidate/synthetic-devtest-web":"refs/heads/codex/approval-no-self-20261030"):"refs/heads/candidate/client-web-ios-2bdd6989";
-    const proof={instanceId,repository:"BogdanCruceru/barrels-hub",ref,status:fixture.githubMode === "missing" ? "NOT_PUBLISHED" : "VERIFIED_SOURCE",sha:fixture.githubMode === "missing" ? null : fixture.githubMode === "mismatch" ? "b".repeat(40) : instanceId==="development-test"?devSource:candidate,observedAt:new Date(start).toISOString(),expiresAt:new Date(start+fixture.ttl).toISOString(),approvedForRelease:false,authorizedToDeploy:false};
+    const instanceId=id??"development-test",ref=instanceId==="development-test"?(selected==="test-web-candidate"?"refs/heads/candidate/synthetic-devtest-web":selected==='devtest-web-readiness-b11f5ff'?'refs/heads/candidate/devtest-web-readiness-b11f5ff':"refs/heads/codex/approval-no-self-20261030"):"refs/heads/candidate/client-web-ios-2bdd6989";
+    const proof={instanceId,repository:"BogdanCruceru/barrels-hub",ref,status:fixture.githubMode === "missing" ? "NOT_PUBLISHED" : "VERIFIED_SOURCE",sha:fixture.githubMode === "missing" ? null : fixture.githubMode === "mismatch" ? "b".repeat(40) : instanceId==="development-test"?(selected==='devtest-web-readiness-b11f5ff'?'b11f5ff60486771beafc87734e4f55bef94d020d':devSource):candidate,observedAt:new Date(start).toISOString(),expiresAt:new Date(start+fixture.ttl).toISOString(),approvedForRelease:false,authorizedToDeploy:false};
     fixture.githubProofs.add(proof); return proof;
   },
   isTrustedGithubCandidate: (value: unknown) => !!value && typeof value === "object" && fixture.githubProofs.has(value),
 }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => !!value && typeof value === "object" && fixture.railwayProofs.has(value), isTrustedBrowserWebSettings: (value: unknown) => !!value && typeof value === "object" && fixture.settingsProofs.has(value), isTrustedBrowserWebHistory: (value: unknown) => !!value && typeof value === "object" && fixture.historyProofs.has(value) }));
+vi.mock("./https-health-collector",()=>({collectHttpsHealth:async()=>({status:'UNKNOWN',reason:'SYNTHETIC',provenance:'UNVERIFIED',source:'HTTPS_COLLECTION',authorizedToDeploy:false}),collectDevtestWebSmoke:async()=>null,isTrustedDevtestWebSmoke:()=>false}));
 vi.mock("./devtest-recovery-plan", async importOriginal => {
   const actual=await importOriginal<typeof import("./devtest-recovery-plan")>();
   return {createDevtestRecoveryPlan:(...args:Parameters<typeof actual.createDevtestRecoveryPlan>)=>fixture.recovery ?? { ...actual.createDevtestRecoveryPlan(...args), ...(fixture.localBackup ? { localBackup: fixture.localBackup } : {}) },isTrustedDevtestRecovery:(value:unknown)=>!!fixture.recovery&&value===fixture.recovery};
@@ -92,6 +93,15 @@ async function verify(page: Page) {
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it('shows the fixed DevTest candidate as not published without treating it as verified or approved',async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      fixture.githubMode='missing';await page.locator('#primary-target').selectOption('development-test');
+      await expect.poll(async()=>await page.locator('#primary-update option[value="devtest-web-readiness-b11f5ff"]').count()).toBe(1);
+      await page.locator('#primary-update').selectOption('devtest-web-readiness-b11f5ff');await page.locator('#primary-devtest-check').click();
+      await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled(),{timeout:10000}).toBe(true);
+      const result=await page.locator('#primary-result').innerText();expect(result).toContain('NOT_PUBLISHED');expect(result).not.toContain('(verificată, neaprobată)');expect(await page.getByRole('button',{name:'Confirmă pregătirea Web în această sesiune'}).count()).toBe(0);
+    });
+  },30000);
   it("binds an approved synthetic DevTest candidate ref through Web-only preparation and dispatch",async()=>{
     await exercise({width:1440,height:900},async page=>{
       const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';
@@ -142,6 +152,11 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       for(const value of [devSource,t.projectId,t.environmentId,t.webServiceId,t.apiServiceId])expect(prompt).toContain(value);
       page.once('dialog',dialog=>dialog.accept());await install.click();await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('SIMULAT — NU S-A EXECUTAT DEPLOYMENT');
       expect(fixture.liveFake.calls()).toHaveLength(1);expect(JSON.parse(fixture.liveFake.calls()[0].body).variables.serviceId).toBe(t.webServiceId);expect(await page.locator('#primary-result').innerText()).not.toContain('synthetic-project-token');
+      await page.getByRole('button',{name:'Verifică rezultatul'}).click();
+      const audit=page.locator('#primary-result').getByRole('button',{name:'Înregistrează revizuirea'});await expect.poll(async()=>await audit.count()).toBe(1);
+      page.once('dialog',dialog=>dialog.accept());await audit.click();
+      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('Revizuire locală: RECONCILIATION_REQUIRED; fără retry automat.');
+      expect(fixture.liveFake.calls()).toHaveLength(1);
     },true,true);
   },30000);
   it("records a durable DevTest Web preparation with synthetic safety evidence",async()=>{
@@ -180,7 +195,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(await page.locator("#advanced").getAttribute("open")).toBeNull();
       expect(await page.locator('#primary-target option[value="commercial"]').getAttribute("hidden")).not.toBeNull();
       await page.locator("#primary-target").selectOption("development-test");
-      await expect.poll(async()=>await page.locator("#primary-empty").innerText()).toContain("Nu există actualizări");
+      await expect.poll(async()=>await page.locator('#primary-update option[value="devtest-web-readiness-b11f5ff"]').count()).toBe(1);
       expect(await page.locator("#primary-verify").isDisabled()).toBe(true);
       await selectClient(page);await verify(page);
       const text=await page.locator("#primary-result").innerText();
@@ -226,7 +241,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await page.evaluate(()=>{const button=document.getElementById("primary-verify") as HTMLButtonElement;button.click();button.click()});
       await expect.poll(()=>fixture.githubCalls).toBe(1);expect(await page.locator("#primary-verify").isDisabled()).toBe(true);
       await page.locator("#primary-target").selectOption("development-test");fixture.release?.();fixture.wait=null;
-      await expect.poll(async()=>await page.locator("#primary-empty").innerText()).toContain("Nu există actualizări");
+      await expect.poll(async()=>await page.locator('#primary-update option[value="devtest-web-readiness-b11f5ff"]').count()).toBe(1);
       await page.waitForTimeout(300);expect(await page.locator("#primary-result").innerText()).not.toContain(candidate.slice(0,8));expect(fixture.githubCalls).toBe(1);
     });
   },30000);

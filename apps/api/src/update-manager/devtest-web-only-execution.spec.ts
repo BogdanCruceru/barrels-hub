@@ -6,12 +6,13 @@ import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 import { createExactShaHttpTestDouble, dispatchDevtestWebExactSha } from "./railway-exact-sha-http";
 
-const fixture = vi.hoisted(() => ({ github: null as any, railway: null as any, recovery: null as any, history: null as any }));
+const fixture = vi.hoisted(() => ({ github: null as any, railway: null as any, railwayAfter: null as any, recovery: null as any, history: null as any, smoke: null as any }));
 vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (value: unknown) => value === fixture.github }));
-vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway, isTrustedBrowserWebHistory: (value: unknown) => value === fixture.history }));
+vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway || value === fixture.railwayAfter, isTrustedBrowserWebHistory: (value: unknown) => value === fixture.history }));
+vi.mock("./https-health-collector", () => ({ isTrustedDevtestWebSmoke: (value: unknown) => value === fixture.smoke }));
 // This fixture tests the guarded branch only. Production has no authenticated recovery source.
 vi.mock("./devtest-recovery-plan", () => ({ createDevtestRecoveryPlan: () => fixture.recovery, isTrustedDevtestRecovery: (value: unknown) => value === fixture.recovery }));
-import { bindDevtestOperatorApproval, confirmDevtestWebInstall, executeDevtestWebOnly, exerciseDevtestWebOnly, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
+import { bindDevtestOperatorApproval, bindDevtestReconciliationReview, confirmDevtestWebInstall, executeDevtestWebOnly, exerciseDevtestWebOnly, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
 
 const target=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==="development-test")!;
 const candidate="a".repeat(40), currentWeb="b".repeat(40), currentApi="c".repeat(40);
@@ -259,10 +260,17 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       s.store.close();const synthetic=new DatabaseSync(s.file);try{synthetic.exec("DROP TABLE web_baselines; PRAGMA user_version=2;")}finally{synthetic.close()}
       const old=new DevtestApprovalStore(s.file);try{
         expect(old.inspectWebBaseline(s.intent.id)).toBeNull();expect(()=>old.recordDevtestWebOperation(candidate,s.expires,s.hash)).toThrow("JOURNAL_UPGRADE_REQUIRED");
-        const confirmation=await confirmDevtestWebInstall(s.input,old,s.refresh);expect(confirmation).not.toBeNull();
-        expect(await executeDevtestWebOnly(s.input,old,s.refresh,async()=>"synthetic",confirmation!.capability,{enabled:true,fake})).toMatchObject({reason:"JOURNAL_BASELINE_REQUIRED",networkRequest:"NOT_SENT"});expect(fake.calls()).toHaveLength(0);
+        const confirmation=await confirmDevtestWebInstall(s.input,old,s.refresh);expect(confirmation).toBeNull();
+        expect(await executeDevtestWebOnly(s.input,old,s.refresh,async()=>"synthetic",undefined,{enabled:true,fake})).toMatchObject({reason:"LIVE_INSTALL_AUTHORIZATION_REQUIRED",networkRequest:"NOT_SENT"});expect(fake.calls()).toHaveLength(0);
         const verify=new DatabaseSync(s.file,{readOnly:true});try{expect(verify.prepare("PRAGMA user_version").get()?.user_version).toBe(2)}finally{verify.close()}
       }finally{old.close()}
+    }finally{s.cleanup()}
+  });
+  it("does not migrate an existing v3 journal or permit live confirmation without audited reconciliation",async()=>{
+    const s=await scenario();try{
+      s.store.close();const synthetic=new DatabaseSync(s.file);try{synthetic.exec('DROP TABLE web_reconciliation_events; PRAGMA user_version=3;')}finally{synthetic.close()}
+      const old=new DevtestApprovalStore(s.file);try{expect(old.supportsAuditedReconciliation()).toBe(false);expect(await confirmDevtestWebInstall(s.input,old,s.refresh)).toBeNull();expect(readDevtestPendingOperations(s.file)).toMatchObject({status:'AVAILABLE'});}finally{old.close()}
+      const verify=new DatabaseSync(s.file,{readOnly:true});try{expect(verify.prepare('PRAGMA user_version').get()?.user_version).toBe(3);expect(verify.prepare("SELECT name FROM sqlite_master WHERE name='web_reconciliation_events'").get()).toBeUndefined()}finally{verify.close()}
     }finally{s.cleanup()}
   });
   it("fails closed and retains the fence if revalidation throws after the claim",async()=>{
@@ -301,6 +309,50 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       fixture.history.recent[0].sha="d".repeat(40);expect(check().providerDisposition).toBe("UNKNOWN");
       fixture.history.recent[0].sha=candidate;fixture.history.environmentId="wrong";expect(check().providerDisposition).toBe("UNKNOWN");
       expect(reconcileDevtestWebOnly(candidate,currentApi,fixture.railway.services.api.id,fixture.railway,null,{...session,connected:false},new Date(now),evidence).providerDisposition).toBe("UNKNOWN");
+    }finally{s.cleanup()}
+  });
+  it("binds a TLS shell-and-asset smoke to stable authenticated Web and API observations",async()=>{
+    const s=await scenario();try{
+      const id='33333333-3333-3333-3333-333333333333',now=Date.now(),beforeAt=new Date(now-3000).toISOString(),afterAt=new Date(now-500).toISOString(),smokeAt=new Date(now-1000).toISOString(),expiresAt=new Date(now+20000).toISOString(),session={connected:true,expiresAt:now+30000};
+      fixture.railway.observedAt=beforeAt;fixture.railway.expiresAt=expiresAt;fixture.railway.services.web={...fixture.railway.services.web,id,sha:candidate};
+      fixture.railwayAfter={...fixture.railway,observedAt:afterAt,services:{api:{...fixture.railway.services.api},web:{...fixture.railway.services.web}}};
+      fixture.history={targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt:afterAt,expiresAt,current:{id,sha:candidate},recent:[{id,sha:candidate,status:'SUCCESS',createdAt:beforeAt}]};
+      fixture.smoke={status:'PUBLIC_WEB_SMOKE_OK',source:'FIXED_HTTPS_TLS',targetId:target.id,observedAt:smokeAt,expiresAt,authorizedToDeploy:false};
+      const evidence={history:fixture.history,providerDeploymentId:id,dispatchAt:new Date(now-4000).toISOString(),afterRailwayProof:fixture.railwayAfter,smoke:fixture.smoke};
+      const check=()=>reconcileDevtestWebOnly(candidate,currentApi,fixture.railway.services.api.id,fixture.railway,null,session,new Date(now),evidence);
+      expect(check()).toMatchObject({deploymentLinkedSmoke:'PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED',state:'RECONCILIATION_REQUIRED',authorizedToDeploy:false});
+      fixture.railwayAfter.services.api.sha='d'.repeat(40);expect(check().deploymentLinkedSmoke).toBe('UNKNOWN');fixture.railwayAfter.services.api.sha=currentApi;
+      fixture.smoke={...fixture.smoke};expect(check().deploymentLinkedSmoke).toBe('UNKNOWN');expect(reconcileDevtestWebOnly(candidate,currentApi,fixture.railway.services.api.id,fixture.railway,null,{...session,connected:false},new Date(now),evidence).deploymentLinkedSmoke).toBe('UNKNOWN');
+    }finally{s.cleanup()}
+  });
+  it.each(['SUCCESS','FAILED'] as const)("durably audits a session-reviewed %s result and prevents replay",async outcome=>{
+    const s=await scenario();try{
+      const providerId='33333333-3333-3333-3333-333333333333';s.store.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires);s.store.recordDevtestWebReceipt(s.intent.id,s.approval.id,candidate,s.hash,providerId);
+      const now=Date.now(),observedAt=new Date(now).toISOString(),expiresAt=new Date(now+20000).toISOString(),session={connected:true,expiresAt:now+30000};
+      fixture.railway.observedAt=observedAt;fixture.railway.expiresAt=expiresAt;
+      if(outcome==='SUCCESS')fixture.railway.services.web={...fixture.railway.services.web,id:providerId,sha:candidate};
+      fixture.railwayAfter={...fixture.railway,services:{api:{...fixture.railway.services.api},web:{...fixture.railway.services.web}}};
+      fixture.history={targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt,expiresAt,current:{id:fixture.railway.services.web.id,sha:fixture.railway.services.web.sha},recent:[{id:providerId,sha:candidate,status:outcome,createdAt:observedAt}]};
+      fixture.smoke={status:'PUBLIC_WEB_SMOKE_OK',source:'FIXED_HTTPS_TLS',targetId:target.id,observedAt,expiresAt,authorizedToDeploy:false};
+      const report=reconcileDevtestWebOnly(candidate,currentApi,fixture.railway.services.api.id,fixture.railway,null,session,new Date(now),{history:fixture.history,providerDeploymentId:providerId,dispatchAt:observedAt,afterRailwayProof:fixture.railwayAfter,smoke:fixture.smoke});
+      const baseline={apiSha:currentApi,apiDeploymentId:fixture.railway.services.api.id,webSha:currentWeb,webDeploymentId:'22222222-2222-2222-2222-222222222222'};
+      expect(bindDevtestReconciliationReview({...report},s.intent.id,baseline,()=>true,true)).toBeNull();
+      const capability=bindDevtestReconciliationReview(report,s.intent.id,baseline,()=>true,true);expect(capability).not.toBeNull();
+      const expected=outcome==='SUCCESS'?'RECONCILIATION_REQUIRED':'RECONCILED_FAILURE',event=outcome==='SUCCESS'?'OBSERVED_UNCERTAIN':'RECONCILED_FAILURE';expect(s.store.recordDevtestWebReconciliation(capability)).toMatchObject({state:expected,provenance:'LOCAL_AUDIT_ONLY',authorizedToDeploy:false,retry:'NEVER_AUTOMATIC'});
+      expect(()=>s.store.recordDevtestWebReconciliation(capability)).toThrow('RECONCILIATION_BLOCKED');const pending=readDevtestPendingOperations(s.file);expect(pending.status).toBe('AVAILABLE');expect(pending.operations.length).toBe(outcome==='SUCCESS'?1:0);
+      s.store.close();const reopened=new DevtestApprovalStore(s.file);try{expect(reopened.inspectIntent(s.intent.id)?.state).toBe(expected);const db=new DatabaseSync(s.file,{readOnly:true});try{expect(db.prepare('SELECT outcome FROM web_reconciliation_events WHERE attempt_id=?').get(s.intent.id)?.outcome).toBe(event)}finally{db.close()}}finally{reopened.close()}
+    }finally{s.cleanup()}
+  });
+  it('audits uncertain or post-restart observations without clearing the durable fence',async()=>{
+    const s=await scenario();try{
+      s.store.claimDevtestWebIntent(s.intent.id,s.approval.id,candidate,s.hash,s.expires);
+      const now=Date.now(),observedAt=new Date(now).toISOString(),expiresAt=new Date(now+20000).toISOString();fixture.railway.observedAt=observedAt;fixture.railway.expiresAt=expiresAt;
+      const report=reconcileDevtestWebOnly(candidate,currentApi,fixture.railway.services.api.id,fixture.railway,null,{connected:true,expiresAt:now+30000},new Date(now));
+      const baseline={apiSha:currentApi,apiDeploymentId:fixture.railway.services.api.id,webSha:currentWeb,webDeploymentId:fixture.railway.services.web.id};
+      expect(bindDevtestReconciliationReview(report,s.intent.id,baseline,()=>false,true)).toBeNull();
+      const cap=bindDevtestReconciliationReview(report,s.intent.id,baseline,()=>true,false);expect(s.store.recordDevtestWebReconciliation(cap)).toMatchObject({state:'RECONCILIATION_REQUIRED',authorizedToDeploy:false});
+      expect(readDevtestPendingOperations(s.file).operations).toEqual(expect.arrayContaining([expect.objectContaining({id:s.intent.id,state:'RECONCILIATION_REQUIRED'})]));
+      expect(()=>s.store.recordDevtestWebOperation('e'.repeat(40),s.expires,'f'.repeat(64))).toThrow('INTENT_BLOCKED');
     }finally{s.cleanup()}
   });
   it("does not accept an ordinary HTTP object or call a credential provider",async()=>{
