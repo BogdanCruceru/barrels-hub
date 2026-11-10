@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-const fixture = vi.hoisted(() => ({ mode: "valid", requests: 0, spawns: 0, paths: [] as string[] }));
+const fixture = vi.hoisted(() => ({ mode: "valid", requests: 0, spawns: 0, paths: [] as string[], railway: null as any }));
+vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway }));
 vi.mock("node:child_process", async () => {
   const { EventEmitter } = await import("node:events"); const { PassThrough } = await import("node:stream");
   return { spawn: () => { fixture.spawns++; const child = new EventEmitter() as any; child.stdout = new PassThrough(); child.stdin = new PassThrough(); child.kill = () => {}; child.stdin.on("finish", () => { child.stdout.write("protocol=https\nhost=github.com\nusername=synthetic\npassword=synthetic-secret\n\n"); child.stdout.end(); setImmediate(() => child.emit("close", 0)); }); return child; } };
@@ -11,12 +12,13 @@ vi.mock("node:https", async () => {
     const candidate = options.path.includes('/heads/candidate/'), client = options.path.includes('/heads/client/');
     const missing = candidate && ['not-published','source-denied','source-moved','wrong-repo-missing'].includes(fixture.mode) || candidate && fixture.mode === 'appears' && fixture.requests === 2 || client && fixture.mode === 'source-denied';
     const res = new EventEmitter() as any; res.statusCode = fixture.mode === "expired" ? 401 : fixture.mode === 'forbidden' ? 403 : missing ? 404 : 200; callback(res);
-    const body = options.path.endsWith("barrels-hub") ? { id: ['wrong-repo','wrong-repo-missing'].includes(fixture.mode) ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : options.path.includes('/git/commits/') ? { sha: fixture.mode === 'wrong-commit' ? 'b'.repeat(40) : 'a'.repeat(40) } : { ref: options.path.includes('/heads/commercial/') ? 'refs/heads/commercial/v20-tls-release-20261105' : candidate ? 'refs/heads/candidate/client-web-ios-2bdd6989' : client ? 'refs/heads/client/approval-safety-20261030' : 'refs/heads/codex/approval-no-self-20261030', object: { type: "commit", sha: fixture.mode === "moved" && fixture.requests === 4 || fixture.mode === 'source-moved' && client && fixture.requests === 5 ? "b".repeat(40) : "a".repeat(40) } };
+    const body = options.path.endsWith("barrels-hub") ? { id: ['wrong-repo','wrong-repo-missing'].includes(fixture.mode) ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : options.path.includes('/compare/') ? { base_commit:{sha:'b'.repeat(40)},merge_base_commit:{sha:'b'.repeat(40)},status:'ahead',total_commits:1,ahead_by:1,behind_by:0,commits:[{sha:'a'.repeat(40)}],files:[{filename:fixture.mode==='diff-api'?'apps/api/src/main.ts':'apps/web/index.html',status:'modified'}] } : options.path.includes('/git/commits/') ? { sha: fixture.mode === 'wrong-commit' ? 'b'.repeat(40) : 'a'.repeat(40) } : { ref: options.path.includes('/heads/commercial/') ? 'refs/heads/commercial/v20-tls-release-20261105' : candidate ? 'refs/heads/candidate/client-web-ios-2bdd6989' : client ? 'refs/heads/client/approval-safety-20261030' : 'refs/heads/codex/approval-no-self-20261030', object: { type: "commit", sha: fixture.mode === "moved" && fixture.requests === 4 || fixture.mode === 'source-moved' && client && fixture.requests === 5 || fixture.mode === 'diff-moved' && fixture.paths.some(path=>path.includes('/compare/')) ? "b".repeat(40) : "a".repeat(40) } };
     res.emit("data", Buffer.from(fixture.mode === "incomplete" ? "{}" : JSON.stringify(body))); res.emit("end");
   }); return req; } };
 });
-import { readVerifiedGitHubCandidate } from "./github-candidate";
-beforeEach(() => { fixture.mode = "valid"; fixture.requests = 0; fixture.spawns = 0; fixture.paths = []; });
+import { readVerifiedGitHubCandidate, readVerifiedDevtestWebDiff, isTrustedDevtestWebDiff } from "./github-candidate";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+beforeEach(() => { fixture.mode = "valid"; fixture.requests = 0; fixture.spawns = 0; fixture.paths = []; fixture.railway = null; });
 describe("fixed GitHub transport with mocks only", () => {
   it("verifies a stable private repository ref and never returns the credential", async () => {
     const r = await readVerifiedGitHubCandidate(); expect(r).toMatchObject({ status: "VERIFIED_SOURCE", sha: "a".repeat(40), approvedForRelease: false, authorizedToDeploy: false });
@@ -55,5 +57,20 @@ describe("fixed GitHub transport with mocks only", () => {
   it('rejects arbitrary ref selectors and wrong instance before reading credentials', async () => {
     for(const [id,key] of [['client-production','refs/heads/other'],['client-production','__proto__'],['commercial','client-web-ios-2bdd6989']]) expect((await readVerifiedGitHubCandidate(id,key)).status).toBe('CONFIGURATION_REQUIRED');
     expect(fixture.spawns).toBe(0);expect(fixture.requests).toBe(0);
+  });
+  it('binds an authenticated Web-only comparison to the fresh DevTest observation and stable ref', async () => {
+    const github=await readVerifiedGitHubCandidate(),t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='development-test')!,now=Date.now();
+    fixture.railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),services:{web:{serviceId:t.webServiceId,state:'SUCCESS',sha:'b'.repeat(40)}}};
+    const result=await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true);
+    expect(result).toMatchObject({status:'WEB_FILES_ONLY',candidateSha:'a'.repeat(40),baseSha:'b'.repeat(40),webServiceId:t.webServiceId,apiServiceId:t.apiServiceId,authorizedToDeploy:false});
+    expect(isTrustedDevtestWebDiff(result)).toBe(true);expect(fixture.paths).toContain('/repos/BogdanCruceru/barrels-hub/compare/'+'b'.repeat(40)+'...'+'a'.repeat(40)+'?per_page=100');expect(JSON.stringify(result)).not.toContain('synthetic-secret');
+  });
+  it('fails closed for a moved ref, an API change and invalid session or target', async () => {
+    const github=await readVerifiedGitHubCandidate(),t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='development-test')!,now=Date.now();
+    fixture.railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),services:{web:{serviceId:t.webServiceId,state:'SUCCESS',sha:'b'.repeat(40)}}};
+    fixture.mode='diff-api';expect((await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true)).status).toBe('BLOCKED');
+    fixture.mode='diff-moved';fixture.paths=[];expect((await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true)).status).toBe('UNKNOWN');
+    fixture.mode='valid';const count=fixture.requests;expect((await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>false)).status).toBe('UNKNOWN');
+    fixture.railway.environmentId='wrong';expect((await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true)).status).toBe('UNKNOWN');expect(fixture.requests).toBe(count);
   });
 });

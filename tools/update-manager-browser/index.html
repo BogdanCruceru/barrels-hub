@@ -184,7 +184,7 @@
   const result = $('primary-result'), diagnostics = $('primary-diagnostics'), empty = $('primary-empty'), githubBadge = $('primary-github-connection'), railwayBadge = $('primary-railway-connection');
   const advancedTarget = $('web-target'), advancedRef = $('release-ref');
   let generation = 0, choicesGeneration = 0, controller = null, syncing = false, syncPending = false, localEnded = false, configuration = null, selected = null, last = null;
-  let githubTimer, railwayTimer, backupTimer, settingsTimer, historyTimer, connectionGeneration = 0;
+  let githubTimer, railwayTimer, backupTimer, settingsTimer, historyTimer, connectionGeneration = 0, devtestInvalidation = Promise.resolve(true);
   const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   const fresh = (start, end) => { const a=Date.parse(start), b=Date.parse(end), now=Date.now(); return Number.isFinite(a)&&Number.isFinite(b)&&a<=now&&b>now&&b>a&&b-a<=30000; };
   const short = value => sha(value) ? value.slice(0,8) : 'necunoscută';
@@ -239,10 +239,12 @@
     if(n!==choicesGeneration || target.value!==id)return;
     if(!data || data.authorizedToDeploy!==false || data.instanceId!==id || data.target?.id!==id || !Array.isArray(data.refs) || !Array.isArray(data.candidates)) { empty.textContent='Lista actualizărilor nu este disponibilă. Reîncearcă selectarea instanței.'; return; }
     const valid=data.candidates.filter(c=>c.instanceId===id && /^[a-z0-9-]+$/.test(c.selection) && typeof c.label==='string' && c.label.length<=100 && c.scope==='WEB_ONLY' && sha(c.sha) && sha(c.sourcePatchSha) && data.refs.some(r=>r.selection===c.selection && r.ref===c.ref && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')));
-    configuration={target:data.target,candidates:valid,refs:data.refs};setButton();
+    const devRefs=id==='development-test'?data.refs.filter(r=>r.selection!=='source' && /^[a-z0-9-]+$/.test(r.selection) && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')):[];
+    configuration={target:data.target,candidates:valid,refs:data.refs,devRefs};setButton();
     for(const item of valid){const option=add(updates,'option',item.label);option.value=item.selection;}
-    updates.disabled=valid.length===0;
-    empty.textContent=valid.length ? 'Actualizarea este configurată. Proveniența se verifică la apăsarea butonului.' : id==='development-test' ? 'Nu există actualizări aprobate configurate. Poți verifica sursa și starea pregătirii Web.' : 'Nu există actualizări configurate pentru această instanță.';
+    for(const item of devRefs){const option=add(updates,'option','Ref candidat permis: '+item.ref);option.value=item.selection;}
+    updates.disabled=valid.length===0 && devRefs.length===0;
+    empty.textContent=devRefs.length ? 'Alege un ref candidat aprobat sau verifică ramura sursă implicită.' : valid.length ? 'Actualizarea este configurată. Proveniența se verifică la apăsarea butonului.' : id==='development-test' ? 'Nu există actualizări aprobate configurate. Poți verifica sursa și starea pregătirii Web.' : 'Nu există actualizări configurate pentru această instanță.';
   }
   target.addEventListener('change',()=>void loadChoices(target.value));
   advancedTarget.addEventListener('input',()=>{if(syncing)return;target.value=advancedTarget.value;void loadChoices(target.value,true)});
@@ -252,6 +254,7 @@
   });
   updates.addEventListener('change',async()=>{
     if(localEnded)return;
+    if(target.value==='development-test'){reset();selected=null;devtestInvalidation=fetch('/devtest-web-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}).then(r=>r.ok,()=>false);empty.textContent=updates.value?'Ref candidat configurat; proveniența și release-ul nu sunt încă aprobate.':'Se va verifica ramura sursă implicită.';return;}
     reset();const n=generation;selected=configuration?.candidates.find(item=>item.selection===updates.value) || null;syncPending=!!selected;setButton();
     if(!selected)return;
     const item=selected;if(!await waitForRef(item.selection) || n!==generation || selected!==item){if(n===generation){selected=null;setButton();empty.textContent='Ref-ul aprobat nu este disponibil. Reîncearcă.';}return;}
@@ -276,7 +279,10 @@
     add(result,'p',sValid?'Setări Railway Web observate la '+s.observedAt+': build '+s.build+'; start '+s.start+'. Configurația efectivă a deploymentului rămâne UNKNOWN.':'Setări Railway Web: UNKNOWN; configurația efectivă a deploymentului rămâne neverificată.');
     const h=last.webHistory, previous=h?.previous, uuid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
     const hValid=r && fresh(h?.observedAt,h?.expiresAt) && h?.targetId==='development-test' && h.projectId===last.expected.projectId && h.environmentId===last.expected.environmentId && h.serviceId===last.expected.webServiceId && h.provenance==='VERIFIED' && h.source==='RAILWAY_OAUTH' && h.rollback==='PROVIDER_AVAILABILITY_ONLY' && h.authorizedToDeploy===false && h.current?.id===last.railway.services.web.id && h.current?.sha===last.webSha;
+    add(result,'p',hValid && h.current.canRollback===true?'Railway raportează rollback disponibil pentru deploymentul Web curent; recuperarea nu a fost testată.':'Disponibilitatea rollbackului Web curent: UNKNOWN.');
     add(result,'p',hValid && previous && uuid.test(previous.id) && previous.id!==h.current.id && sha(previous.sha) && Number.isFinite(Date.parse(previous.createdAt))?'Railway raportează rollback disponibil pentru Web '+short(previous.sha)+' / '+previous.id+'; recuperarea nu a fost testată.':'Rollback Web anterior: UNKNOWN; recuperarea nu a fost testată.');
+    const p=last.webOnlyPolicy, pValid=p?.profile==='DEVTEST_WEB_ONLY' && p.verdict==='BLOCKED' && p.authorizedToDeploy===false && ['PASS','UNKNOWN'].includes(p.source) && ['PASS','BLOCKED','UNKNOWN'].includes(p.files) && ['PROVIDER_AVAILABLE','UNKNOWN'].includes(p.rollback) && ['EXCLUDED_DEVTEST_ACCEPTED','UNKNOWN'].includes(p.storage) && p.restore==='NOT_TESTED' && p.schema==='UNKNOWN' && p.configuration==='UNKNOWN' && p.postChecks==='UNKNOWN';
+    add(result,'p',pValid && g && r?'Politică DevTest WEB_ONLY: sursă '+p.source+'; fișiere '+p.files+'; rollback '+p.rollback+'; Storage '+p.storage+'; restore '+p.restore+'; schemă, configurație și verificări post-deployment UNKNOWN. Release BLOCKED.':'Politică DevTest WEB_ONLY: UNKNOWN/BLOCKED — dovezi insuficiente.');
     const liveReady=approved && g && r && last.liveConfigured===true && last.intentState==='PREPARED_NOT_EXECUTED' && !last.stops?.includes('RECONCILIATION_REQUIRED') && !last.installAttempted;
     const liveConfirmed=liveReady && Number.isFinite(Date.parse(last.liveExpires)) && Date.parse(last.liveExpires)>Date.now();
     add(result,'p',last.installAttempted?'Cererea necesită verificarea rezultatului; nu reîncerca automat.':last.liveConfigured?'Modul live DevTest este configurat separat; nu s-a instalat nimic.':'Execuția reală este dezactivată. Nu s-a instalat nimic.');
@@ -293,7 +299,7 @@
       const n=generation;last.installAttempted=true;last.liveExpires=null;render();
       try{const r=await fetch('/devtest-web-install',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'});const d=await r.json();if(n!==generation)return;if(!d || d.authorizedToDeploy!==false)throw Error();add(result,'p',d.outcome==='SIMULATED_UNVERIFIED'?'SIMULAT — NU S-A EXECUTAT DEPLOYMENT.':'Rezultatul trebuie reconciliat: '+(d.reason || 'UNKNOWN')+'.');}catch{if(n===generation)add(result,'p','Rezultat necunoscut; verifică operația înaintea oricărei alte încercări.');}
     });}
-    if(approved){const check=add(result,'button','Verifică rezultatul');check.type='button';check.addEventListener('click',async()=>{try{const r=await fetch('/devtest-web-result',{credentials:'same-origin',cache:'no-store'});const d=r.ok?await r.json():null;if(!d || d.authorizedToDeploy!==false)throw Error();add(result,'p','Stare: '+d.state+'; Web: '+d.web+'; API: '+d.api+'; sănătate: '+d.health+'; smoke: '+d.smokeTests+'.');}catch{add(result,'p','Rezultatul nu poate fi verificat; este necesară revizuirea operației.');}});}
+    if(approved){const check=add(result,'button','Verifică rezultatul');check.type='button';check.addEventListener('click',async()=>{try{const r=await fetch('/devtest-web-result',{credentials:'same-origin',cache:'no-store'});const d=r.ok?await r.json():null;if(!d || d.authorizedToDeploy!==false)throw Error();add(result,'p','Stare: '+d.state+'; provider: '+(d.providerDisposition||'UNKNOWN')+'; Web: '+d.web+'; API: '+d.api+'; sănătate: '+d.health+'; smoke: '+d.smokeTests+'.');}catch{add(result,'p','Rezultatul nu poate fi verificat; este necesară revizuirea operației.');}});}
     if(g && r && !approved && last.confirmationAvailable && Date.parse(last.safetyEvidenceExpiresAt)>Date.now() && last.updateStatus==='DIFFERENT_ORDER_UNKNOWN') {
       const button=add(result,'button','Confirmă pregătirea Web în această sesiune');button.type='button';
       button.addEventListener('click',async()=>{
@@ -380,20 +386,23 @@
   });
   devtestCheck.addEventListener('click',async()=>{
     if(localEnded || controller || target.value!=='development-test' || !configuration)return;
-    const expected=configuration.target, ref=configuration.refs.find(item=>item.selection==='source')?.ref, n=++generation;
+    const selection=updates.value || 'source', expected=configuration.target, ref=configuration.refs.find(item=>item.selection===selection)?.ref, n=++generation;
+    if(!ref){result.textContent='Ref candidat neaprobat: UNKNOWN.';return;}
     last=null;clearTimeout(githubTimer);clearTimeout(railwayTimer);controller=new AbortController();const own=controller, timeout=setTimeout(()=>own.abort(),25000);setButton();
     result.textContent='Se verifică sursa și serviciile Development/Test…';diagnostics.textContent='Verificare în curs.';githubBadge.textContent='GitHub: se verifică';
     try {
-      const [gh,rail]=await Promise.all([read('/github-candidate',own.signal),read('/live-status/development-test',own.signal)]);
+      if(!await devtestInvalidation)throw Error();if(n!==generation)return;
+      const candidatePath=selection==='source'?'/github-candidate':'/release-candidate-source/development-test?selection='+encodeURIComponent(selection);
+      const [gh,rail]=await Promise.all([read(candidatePath,own.signal),read('/live-status/development-test',own.signal)]);
       if(n!==generation)return;
       const [report,status]=await Promise.all([read('/devtest-web-preflight',own.signal),read('/oauth/status',own.signal)]);
       if(n!==generation)return;
       const sessionValid=status?.authorizedToDeploy===false && ['CONNECTED','DISCONNECTED','PENDING','FAILED'].includes(status.state);updateRailwayBadge(sessionValid?status.state:'UNKNOWN');
       const validReport=report && sameTarget(report.target,expected) && report.scope==='WEB_ONLY' && report.api==='UNCHANGED' && report.verdict==='BLOCKED' && report.authorizedToDeploy===false && Array.isArray(report.stops) && (report.liveConfigured===true || report.stops.includes('REAL_EXECUTOR_DISABLED')) && typeof report.confirmationAvailable==='boolean' && ['UNKNOWN','SESSION_CONFIRMED'].includes(report.operatorApproval);
-      const github=validReport && report.evidence?.github==='VERIFIED' && gh?.instanceId==='development-test' && gh.status==='VERIFIED_SOURCE' && gh.repository==='BogdanCruceru/barrels-hub' && gh.ref===ref && gh.sha===report.candidateSha && gh.approvedForRelease===false && gh.authorizedToDeploy===false && report.observations?.github?.observedAt===gh.observedAt && report.observations.github.expiresAt===gh.expiresAt && fresh(gh.observedAt,gh.expiresAt) ? gh : null;
+      const github=validReport && report.evidence?.github==='VERIFIED' && gh?.instanceId==='development-test' && gh.status==='VERIFIED_SOURCE' && gh.repository==='BogdanCruceru/barrels-hub' && gh.ref===ref && (selection==='source' || gh.selection===selection) && gh.sha===report.candidateSha && gh.approvedForRelease===false && gh.authorizedToDeploy===false && report.observations?.github?.observedAt===gh.observedAt && report.observations.github.expiresAt===gh.expiresAt && fresh(gh.observedAt,gh.expiresAt) ? gh : null;
       const railway=validReport && sessionValid && status.state==='CONNECTED' && report.evidence?.railway==='VERIFIED' && rail?.instanceId==='development-test' && rail.projectId===expected.projectId && rail.environmentId===expected.environmentId && rail.provenance==='VERIFIED' && rail.source==='RAILWAY_OAUTH' && rail.authorizedToDeploy===false && rail.services?.api?.serviceId===expected.apiServiceId && rail.services?.web?.serviceId===expected.webServiceId && rail.services.api.sha===report.currentApiSha && rail.services.web.sha===report.currentWebSha && sha(report.currentApiSha) && sha(report.currentWebSha) && report.observations?.railway?.observedAt===rail.observedAt && report.observations.railway.expiresAt===rail.expiresAt && fresh(rail.observedAt,rail.expiresAt) ? rail : null;
       const updateStatus=github && railway && report.updateStatus===(report.candidateSha===report.currentWebSha?'NO_UPDATE_NECESSARY':'DIFFERENT_ORDER_UNKNOWN') && (report.candidateSha!==report.currentWebSha || report.stops.includes('CANDIDATE_ALREADY_ACTIVE')) ? report.updateStatus : 'UNKNOWN';
-      last={kind:'devtest',expected,github,railway,candidateSha:github?report.candidateSha:null,apiSha:railway?report.currentApiSha:null,webSha:railway?report.currentWebSha:null,localBackup:validReport?report.localBackup:null,webSettings:validReport?report.webSettings:null,webHistory:validReport?report.webHistory:null,updateStatus,stops:validReport?report.stops:null,intentState:validReport?report.intentState:'UNKNOWN',liveConfigured:validReport&&report.liveConfigured===true,liveExpires:validReport?report.liveConfirmationExpiresAt:null,confirmationAvailable:!!(validReport&&github&&railway&&report.confirmationAvailable),safetyEvidenceExpiresAt:validReport?report.safetyEvidenceExpiresAt:null,operatorApproval:validReport?report.operatorApproval:'UNKNOWN',approvalExpiresAt:validReport?report.approvalExpiresAt:null,railwayError:sessionValid&&status.state!=='CONNECTED'?'Conectează Railway și reîncearcă.':null};render();
+      last={kind:'devtest',expected,github,railway,candidateSha:github?report.candidateSha:null,apiSha:railway?report.currentApiSha:null,webSha:railway?report.currentWebSha:null,localBackup:validReport?report.localBackup:null,webSettings:validReport?report.webSettings:null,webHistory:validReport?report.webHistory:null,webOnlyPolicy:validReport?report.webOnlyPolicy:null,updateStatus,stops:validReport?report.stops:null,intentState:validReport?report.intentState:'UNKNOWN',liveConfigured:validReport&&report.liveConfigured===true,liveExpires:validReport?report.liveConfirmationExpiresAt:null,confirmationAvailable:!!(validReport&&github&&railway&&report.confirmationAvailable),safetyEvidenceExpiresAt:validReport?report.safetyEvidenceExpiresAt:null,operatorApproval:validReport?report.operatorApproval:'UNKNOWN',approvalExpiresAt:validReport?report.approvalExpiresAt:null,railwayError:sessionValid&&status.state!=='CONNECTED'?'Conectează Railway și reîncearcă.':null};render();
       if(last.github)githubTimer=setTimeout(render,Math.max(0,Date.parse(last.github.expiresAt)-Date.now())+1);
       if(last.railway)railwayTimer=setTimeout(render,Math.max(0,Date.parse(last.railway.expiresAt)-Date.now())+1);
       if(last.localBackup && Number.isFinite(Date.parse(last.localBackup.observedAt)))backupTimer=setTimeout(render,Math.max(0,Date.parse(last.localBackup.observedAt)+30000-Date.now())+1);

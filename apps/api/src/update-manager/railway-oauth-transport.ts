@@ -37,7 +37,7 @@ class PermissionDenied extends Error {}
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
 type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
-type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string } | null; previous: { id: string; sha: string; createdAt: string } | null; authorizedToDeploy: false };
+type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string; status: string; createdAt: string }[]; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
 const trustedHistory = new WeakSet<object>();
 export const isTrustedDevtestWebSettings = (value: unknown): value is WebSettings => !!value && typeof value === "object" && trustedSettings.has(value);
@@ -155,7 +155,7 @@ export async function readTrustedDevtestWebSettings(token: string): Promise<WebS
 
 /** Provider-reported rollback availability, not a tested rollback or recovery approval. */
 export async function readDevtestWebHistory(token: string, fetcher: Fetcher = fetch): Promise<WebHistory> {
-  const unknown = (): WebHistory => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, current: null, previous: null, authorizedToDeploy: false });
+  const unknown = (): WebHistory => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, current: null, previous: null, recent: [], authorizedToDeploy: false });
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
   if (typeof token !== "string" || !token || token.length > 8192) return unknown();
   const observedAt = new Date().toISOString(), observed = Date.parse(observedAt);
@@ -180,12 +180,13 @@ export async function readDevtestWebHistory(token: string, fetcher: Fetcher = fe
     const current = nodes.find(node => node.id === active.id);
     if (!current || current.status !== "SUCCESS" || current.sha !== active.meta.commitHash) return unknown();
     const prior = nodes.filter(node => node.id !== current.id && node.time < current.time && ["SUCCESS", "REMOVED"].includes(node.status) && node.canRollback && node.sha).sort((a, b) => b.time - a.time)[0];
-    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, current: { id: active.id, sha: active.meta.commitHash }, previous: prior ? { id: prior.id, sha: prior.sha!, createdAt: prior.createdAt } : null, authorizedToDeploy: false };
+    const recent = nodes.filter(node => node.sha && ["WAITING", "NEEDS_APPROVAL", "QUEUED", "INITIALIZING", "SKIPPED", "BUILDING", "DEPLOYING", "SUCCESS", "FAILED", "REMOVED", "CRASHED", "REMOVING", "SLEEPING"].includes(node.status)).map(node => ({ id: node.id, sha: node.sha!, status: node.status, createdAt: node.createdAt }));
+    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, current: { id: active.id, sha: active.meta.commitHash, canRollback: current.canRollback }, previous: prior ? { id: prior.id, sha: prior.sha!, createdAt: prior.createdAt } : null, recent, authorizedToDeploy: false };
   } catch { return unknown(); }
 }
 
 export async function readTrustedDevtestWebHistory(token: string): Promise<WebHistory> {
   const report = await readDevtestWebHistory(token, fixedFetch), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
-  if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { if (report.current) Object.freeze(report.current); if (report.previous) Object.freeze(report.previous); Object.freeze(report); trustedHistory.add(report); }
+  if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { if (report.current) Object.freeze(report.current); if (report.previous) Object.freeze(report.previous); report.recent.forEach(Object.freeze); Object.freeze(report.recent); Object.freeze(report); trustedHistory.add(report); }
   return report;
 }

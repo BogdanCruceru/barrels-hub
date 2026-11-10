@@ -31,7 +31,7 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
         const observed = Date.parse(history.observedAt), expires = Math.min(observed + 30000, expiry, operatorExpiresAt);
         if (!Number.isFinite(observed) || observed > now || expires <= now) return null;
         const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
-        const projection = Object.freeze({ targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, source: "RAILWAY_OAUTH" as const, provenance: "VERIFIED" as const, observedAt: history.observedAt, expiresAt: new Date(expires).toISOString(), current: history.current, previous: history.previous, rollback: "PROVIDER_AVAILABILITY_ONLY" as const, authorizedToDeploy: false as const });
+        const projection = Object.freeze({ targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, source: "RAILWAY_OAUTH" as const, provenance: "VERIFIED" as const, observedAt: history.observedAt, expiresAt: new Date(expires).toISOString(), current: history.current, previous: history.previous, recent: history.recent, rollback: "PROVIDER_AVAILABILITY_ONLY" as const, authorizedToDeploy: false as const });
         verifiedWebHistory.add(projection); return projection;
       } catch { return null; }
     },

@@ -70,7 +70,7 @@ describe("DevTest Web provider rollback availability", () => {
       expect(request.query).not.toMatch(/\bmutation\b/i); return response(payload());
     });
     const report = await readDevtestWebHistory("synthetic-token", fetcher);
-    expect(report).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", current: { id: current, sha: "a".repeat(40) }, previous: { id: previous, sha: "b".repeat(40) }, authorizedToDeploy: false });
+    expect(report).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", current: { id: current, sha: "a".repeat(40), canRollback: true }, previous: { id: previous, sha: "b".repeat(40) }, authorizedToDeploy: false });
     expect(isTrustedDevtestWebHistory(report)).toBe(false); expect(fetcher).toHaveBeenCalledOnce(); expect(JSON.stringify(report)).not.toContain("synthetic-token");
   });
   it("keeps wrong targets, duplicate deployments and contradictory current SHA unknown", async () => {

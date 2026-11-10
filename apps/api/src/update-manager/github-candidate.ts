@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { request } from "node:https";
 import { APPROVED_GITHUB_SOURCE_REFS, approvedGitHubRef } from "./approved-read-only-targets";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { isTrustedBrowserObservation } from "./browser-oauth";
 
 const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/heads/codex/approval-no-self-20261030";
 const REPO_PATH = "/repos/BogdanCruceru/barrels-hub";
@@ -8,7 +10,9 @@ const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" 
 const sha = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
 type Evidence = { status: "VERIFIED_SOURCE" | "NOT_PUBLISHED" | "UNKNOWN" | "CONFIGURATION_REQUIRED"; approvedForRelease: false; authorizedToDeploy: false; repository: string; ref: string | null; sha: string | null; observedAt: string | null; expiresAt: string | null; instanceId: string };
 const verifiedCandidates = new WeakSet<object>();
+const verifiedWebDiffs = new WeakSet<object>();
 export const isTrustedGithubCandidate = (value: unknown) => !!value && typeof value === "object" && verifiedCandidates.has(value);
+export const isTrustedDevtestWebDiff = (value: unknown) => !!value && typeof value === "object" && verifiedWebDiffs.has(value);
 const unknown = (instanceId: string, ref: string | null, status: "UNKNOWN" | "CONFIGURATION_REQUIRED" = "UNKNOWN"): Evidence => ({ status, approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref, sha: null, observedAt: null, expiresAt: null, instanceId });
 
 /** Provider-shaped JSON alone cannot create authenticated evidence. */
@@ -16,6 +20,19 @@ export function assessGitHubResponses(repository: unknown, before: unknown, afte
   if (!obj(repository) || repository.id !== REPO_ID || repository.full_name !== REPO || repository.private !== true) return null;
   const check = (v: unknown) => obj(v) && v.ref === expectedRef && obj(v.object) && v.object.type === "commit" && sha(v.object.sha) ? v.object.sha : null;
   const first = check(before), second = check(after); return first && first === second ? first : null;
+}
+
+/** GitHub compare is capped at 300 files. A full path inventory is required. */
+export function assessDevtestWebDiff(raw: unknown, base: string, candidate: string): "WEB_FILES_ONLY" | "BLOCKED" | "UNKNOWN" {
+  if (!sha(base) || !sha(candidate) || base === candidate || !obj(raw) || !obj(raw.base_commit) || !obj(raw.merge_base_commit) || raw.base_commit.sha !== base || raw.merge_base_commit.sha !== base || raw.status !== "ahead" || !Number.isSafeInteger(raw.total_commits) || (raw.total_commits as number) < 1 || (raw.total_commits as number) > 100 || raw.ahead_by !== raw.total_commits || raw.behind_by !== 0 || !Array.isArray(raw.commits) || raw.commits.length !== raw.total_commits || !obj(raw.commits.at(-1)) || raw.commits.at(-1).sha !== candidate || !Array.isArray(raw.files) || raw.files.length >= 300) return "UNKNOWN";
+  if (!raw.files.length) return "BLOCKED";
+  const names = new Set<string>();
+  for (const file of raw.files) {
+    if (!obj(file) || typeof file.filename !== "string" || file.filename.length > 1024 || /[\\\x00-\x1f\x7f]/.test(file.filename) || file.filename.split("/").some(part => !part || part === "." || part === "..") || !["added", "modified", "removed"].includes(String(file.status)) || names.has(file.filename)) return "UNKNOWN";
+    names.add(file.filename);
+    if (!(file.filename === "apps/web/index.html" || file.filename.startsWith("apps/web/src/") || file.filename.startsWith("apps/web/public/")) || /(?:^|\/)(?:migrations?|schema|infra|config)(?:[.\/_-]|$)|\.(?:sql|prisma)$/i.test(file.filename)) return "BLOCKED";
+  }
+  return "WEB_FILES_ONLY";
 }
 
 /** Fixed GCM invocation. Credential output is bounded, parsed in memory, never logged or persisted. */
@@ -75,4 +92,26 @@ export async function readVerifiedGitHubCandidate(instanceId: string = "developm
     if (!commit || !obj(object) || object.sha !== commit || end < start || end - start >= 30_000) return unknown(instanceId, ref);
     const result: Evidence = { status: "VERIFIED_SOURCE", approvedForRelease: false, authorizedToDeploy: false, repository: REPO, ref, sha: commit, observedAt: new Date(start).toISOString(), expiresAt: new Date(start + 30_000).toISOString(), instanceId }; verifiedCandidates.add(result); return result;
   } catch { return unknown(instanceId, ref); } finally { token = undefined; }
+}
+
+/** Fixed DevTest target, current Railway Web SHA and allowlisted ref; never accepts JSON as proof. */
+export async function readVerifiedDevtestWebDiff(candidateProof: unknown, railwayProof: unknown, selection: string, sessionExpiresAt: number, validSession: () => boolean) {
+  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, gh = candidateProof as Evidence | undefined, rail = railwayProof as Record<string, any> | undefined, ref = approvedGitHubRef(target.id, selection);
+  const now = Date.now(), fresh = (start: unknown, end: unknown) => typeof start === "string" && typeof end === "string" && Number.isFinite(Date.parse(start)) && Number.isFinite(Date.parse(end)) && Date.parse(start) <= now && Date.parse(end) > now && Date.parse(end) - Date.parse(start) <= 30000 && Date.parse(end) <= sessionExpiresAt;
+  const unknown = () => ({ status: "UNKNOWN" as const, authorizedToDeploy: false as const });
+  if (!ref || !Number.isSafeInteger(sessionExpiresAt) || sessionExpiresAt <= now || !validSession() || !gh || !isTrustedGithubCandidate(gh) || gh.instanceId !== target.id || gh.repository !== REPO || gh.ref !== ref || gh.status !== "VERIFIED_SOURCE" || !sha(gh.sha) || gh.authorizedToDeploy !== false || gh.approvedForRelease !== false || !fresh(gh.observedAt, gh.expiresAt) || !rail || !isTrustedBrowserObservation(rail, target.id) || rail.instanceId !== target.id || rail.projectId !== target.projectId || rail.environmentId !== target.environmentId || rail.source !== "RAILWAY_OAUTH" || rail.provenance !== "VERIFIED" || rail.authorizedToDeploy !== false || rail.services?.web?.serviceId !== target.webServiceId || rail.services?.web?.state !== "SUCCESS" || !sha(rail.services?.web?.sha) || !fresh(rail.observedAt, rail.expiresAt)) return unknown();
+  const base = rail.services.web.sha as string, candidate = gh.sha, started = now;
+  if (base === candidate) return unknown();
+  let token: string | undefined;
+  try {
+    token = await credential();
+    const repository = await api(REPO_PATH, token), path = `${REPO_PATH}/git/ref/${ref.slice("refs/".length)}`;
+    const before = await api(path, token), compare = await api(`${REPO_PATH}/compare/${base}...${candidate}?per_page=100`, token), after = await api(path, token);
+    const end = Date.now(), expires = Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
+    if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
+    const status = assessDevtestWebDiff(compare, base, candidate);
+    if (status === "UNKNOWN") return unknown();
+    const proof = Object.freeze({ status, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
+    verifiedWebDiffs.add(proof); return proof;
+  } catch { return unknown(); } finally { token = undefined; }
 }

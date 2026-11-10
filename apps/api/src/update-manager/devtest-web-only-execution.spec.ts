@@ -6,9 +6,9 @@ import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 import { createExactShaHttpTestDouble, dispatchDevtestWebExactSha } from "./railway-exact-sha-http";
 
-const fixture = vi.hoisted(() => ({ github: null as any, railway: null as any, recovery: null as any }));
+const fixture = vi.hoisted(() => ({ github: null as any, railway: null as any, recovery: null as any, history: null as any }));
 vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (value: unknown) => value === fixture.github }));
-vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway }));
+vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown) => value === fixture.railway, isTrustedBrowserWebHistory: (value: unknown) => value === fixture.history }));
 // This fixture tests the guarded branch only. Production has no authenticated recovery source.
 vi.mock("./devtest-recovery-plan", () => ({ createDevtestRecoveryPlan: () => fixture.recovery, isTrustedDevtestRecovery: (value: unknown) => value === fixture.recovery }));
 import { bindDevtestOperatorApproval, confirmDevtestWebInstall, executeDevtestWebOnly, exerciseDevtestWebOnly, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
@@ -24,7 +24,7 @@ async function scenario(longApproval=false, storageExcluded=false) {
   const file=join(dir,"journal.sqlite"), now=Date.now(), observedAt=new Date(now).toISOString(), expiresAt=new Date(now+25000).toISOString();
   fixture.github={instanceId:target.id,status:"VERIFIED_SOURCE",repository:"BogdanCruceru/barrels-hub",ref:"refs/heads/codex/approval-no-self-20261030",sha:candidate,observedAt,expiresAt,approvedForRelease:false,authorizedToDeploy:false};
   fixture.railway={instanceId:target.id,projectId:target.projectId,environmentId:target.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:target.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:currentApi,state:"SUCCESS"},web:{serviceId:target.webServiceId,id:"22222222-2222-2222-2222-222222222222",sha:currentWeb,state:"SUCCESS"}}};
-  fixture.recovery={provenance:"VERIFIED",targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,candidateSha:candidate,observedAt,expiresAt:new Date(now+(longApproval?120000:25000)).toISOString(),evidenceDigest:"d".repeat(64),checks:checks.map(id=>({id,status:"PASS"}))};
+  fixture.recovery={provenance:"VERIFIED",targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,candidateSha:candidate,observedAt,expiresAt:new Date(now+(longApproval?120000:25000)).toISOString(),evidenceDigest:"d".repeat(64),webOnlyPolicy:{profile:"DEVTEST_WEB_ONLY",source:"PASS",files:"PASS",rollback:"PROVIDER_AVAILABLE"},checks:checks.map(id=>({id,status:"PASS"}))};
   if(storageExcluded){fixture.recovery.storageExclusion={scope:"DEVTEST_17_DISPOSABLE_OBJECTS",databaseSha256:"8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad"};fixture.recovery.checks.find((v:any)=>v.id==="object_storage").status="EXCLUDED_DEVTEST_ACCEPTED";}
   let active=true;
   const store=new DevtestApprovalStore(file), base={candidateSha:candidate,projectId:target.projectId,environmentId:target.environmentId,apiServiceId:target.apiServiceId,webServiceId:target.webServiceId,expectedApiSha:currentApi,expectedWebSha:currentWeb,intentId:undefined,claim:null,githubProof:fixture.github,railwayProof:fixture.railway,sessionConnected:true,sessionExpiresAt:now+(longApproval?120000:30000)};
@@ -208,6 +208,19 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       expect((await inspectDevtestWebOnly({...s.input,expectedWebSha:candidate},s.store)).stops).toContain("CANDIDATE_ALREADY_ACTIVE");expect(fake.calls()).toHaveLength(0);
     }finally{s.cleanup()}
   });
+  it("requires the DevTest-only authenticated source, Web-only diff and provider rollback evidence",async()=>{
+    const s=await scenario(),fake=accepted();try{
+      fixture.recovery.webOnlyPolicy.files="BLOCKED";
+      expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["WEB_ONLY_CHANGE_SCOPE_INVALID"])});
+      fixture.recovery.webOnlyPolicy.files="UNKNOWN";
+      expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["WEB_ONLY_CHANGE_SCOPE_UNVERIFIED"])});
+      fixture.recovery.webOnlyPolicy.files="PASS";fixture.recovery.webOnlyPolicy.source="UNKNOWN";
+      expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["WEB_ONLY_SOURCE_UNVERIFIED"])});
+      fixture.recovery.webOnlyPolicy.source="PASS";fixture.recovery.webOnlyPolicy.rollback="UNKNOWN";
+      expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["WEB_ROLLBACK_UNVERIFIED"])});
+      expect(fake.calls()).toHaveLength(0);
+    }finally{s.cleanup()}
+  });
   it("blocks live authorization when authenticated post-deployment health verification is unavailable",async()=>{
     const s=await scenario();try{
       fixture.recovery.checks.find((item:any)=>item.id==='health_verification').status='UNKNOWN';
@@ -273,6 +286,21 @@ describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake
       const available={...health,httpStatus:200,response:{contentType:"text/html",htmlDocument:true,scriptReference:true}};expect(reconcileDevtestWebOnly(candidate,currentApi,apiDeploymentId,fixture.railway,available,session)).toMatchObject({state:"RECONCILIATION_REQUIRED",health:"UNKNOWN",smokeTests:"UNKNOWN"});
       fixture.railway.services.api.id="44444444-4444-4444-4444-444444444444";expect(reconcileDevtestWebOnly(candidate,currentApi,apiDeploymentId,fixture.railway,health,session).api).toBe("UNKNOWN");
       expect(reconcileDevtestWebOnly(candidate,currentApi,apiDeploymentId,fixture.railway,health,{...session,connected:false}).web).toBe("UNKNOWN");
+    }finally{s.cleanup()}
+  });
+  it("correlates provider status with the exact local receipt while preserving the reconciliation fence",async()=>{
+    const s=await scenario();try{
+      const id="33333333-3333-3333-3333-333333333333",now=Date.now(),observedAt=new Date(now).toISOString(),expiresAt=new Date(now+20000).toISOString(),session={connected:true,expiresAt:now+30000};
+      fixture.railway.services.web={...fixture.railway.services.web,id,sha:candidate};
+      fixture.history={targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,current:{id,sha:candidate},recent:[{id,sha:candidate,status:"SUCCESS",createdAt:observedAt}]};
+      const evidence={history:fixture.history,providerDeploymentId:id,dispatchAt:new Date(now-1000).toISOString()};
+      const check=()=>reconcileDevtestWebOnly(candidate,currentApi,fixture.railway.services.api.id,fixture.railway,null,session,new Date(now),evidence);
+      expect(check()).toMatchObject({providerDisposition:"ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED",state:"RECONCILIATION_REQUIRED",health:"UNKNOWN",authorizedToDeploy:false,retry:"NEVER_AUTOMATIC"});
+      fixture.history.recent[0].status="FAILED";expect(check().providerDisposition).toBe("PROVIDER_FAILED_LOCAL_RECEIPT_UNVERIFIED");
+      fixture.history.recent[0].status="DEPLOYING";expect(check().providerDisposition).toBe("IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED");
+      fixture.history.recent[0].sha="d".repeat(40);expect(check().providerDisposition).toBe("UNKNOWN");
+      fixture.history.recent[0].sha=candidate;fixture.history.environmentId="wrong";expect(check().providerDisposition).toBe("UNKNOWN");
+      expect(reconcileDevtestWebOnly(candidate,currentApi,fixture.railway.services.api.id,fixture.railway,null,{...session,connected:false},new Date(now),evidence).providerDisposition).toBe("UNKNOWN");
     }finally{s.cleanup()}
   });
   it("does not accept an ordinary HTTP object or call a credential provider",async()=>{
