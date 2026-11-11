@@ -50,6 +50,29 @@ describe("browser live observation trust boundary", () => {
     const untrusted=setup(sample(),{settings:async()=>({...settings})});await untrusted.oauth.begin(untrusted.valid);await Promise.resolve();
     expect(await untrusted.oauth.readWebSettings!(untrusted.valid,Date.now()+10_000)).toBeNull();untrusted.oauth.close();
   });
+  it("keeps five-minute review separate from the 30-second provider proof and session expiry", async () => {
+    const settings={status:'OBSERVED',observedAt:new Date().toISOString(),dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:'b'.repeat(40),dockerfile:'UNSET',builder:'RAILPACK',preDeploy:'NONE',root:'ROOT',configFile:'EXPECTED_SERVICE_FILE',build:'UNKNOWN',start:'UNKNOWN'};settingsProof.add(settings);
+    const {oauth,valid}=setup(sample(),{expiry:Date.now()+600000,settings:async()=>settings});await oauth.begin(valid);await Promise.resolve();
+    const result=await oauth.readWebSettings!(valid,Date.now()+600000) as {expiresAt:string;reviewExpiresAt:string},observed=Date.parse(settings.observedAt);
+    expect(Date.parse(result.expiresAt)-observed).toBe(30000);expect(Date.parse(result.reviewExpiresAt)-observed).toBe(300000);
+    const shortEnd=Date.now()+45000,short=await oauth.readWebSettings!(valid,shortEnd) as {expiresAt:string;reviewExpiresAt:string};
+    expect(Date.parse(short.reviewExpiresAt)).toBeLessThanOrEqual(shortEnd);expect(Date.parse(short.expiresAt)).toBeLessThanOrEqual(observed+30000);oauth.close();
+  });
+  it("never displays a configuration review past the privileged provider token lifetime", async () => {
+    const observedAt=new Date().toISOString(),privilegedEnd=Date.now()+45000,settings={status:'OBSERVED',observedAt,dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:'b'.repeat(40),dockerfile:'UNSET',builder:'RAILPACK',preDeploy:'NONE',root:'ROOT',configFile:'EXPECTED_SERVICE_FILE',build:'UNKNOWN',start:'UNKNOWN'};settingsProof.add(settings);
+    const session=(expires:number)=>({begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:()=>Date.now()<expires,expiresAt:()=>Date.now()<expires?expires:null,readSettings:async()=>settings}) as unknown as ReturnType<typeof createLocalOAuthSession>;
+    const oauth=createBrowserOAuth(()=>session(Date.now()+600000),()=>session(privilegedEnd)),valid=()=>true;await oauth.begin(valid);await Promise.resolve();await oauth.beginDevtestConfig!(valid);await Promise.resolve();
+    const result=await oauth.readWebSettings!(valid,Date.now()+600000) as {expiresAt:string;reviewExpiresAt:string};
+    expect(Date.parse(result.reviewExpiresAt)).toBe(privilegedEnd);expect(Date.parse(result.expiresAt)-Date.parse(observedAt)).toBe(30000);oauth.close();
+  });
+  it("never reuses privileged review evidence after the configuration session is revoked", async () => {
+    let privileged=true;const observedAt=new Date().toISOString(),common={status:'OBSERVED',observedAt,overrideDeploymentId:'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:'b'.repeat(40),dockerfile:'UNSET',builder:'RAILPACK',preDeploy:'NONE',root:'ROOT',configFile:'EXPECTED_SERVICE_FILE',build:'UNKNOWN',start:'UNKNOWN'};
+    const marked={...common,dockerfileOverride:'VERIFIED_EXPECTED'},viewerSettings={...common,dockerfileOverride:'UNKNOWN'};settingsProof.add(marked);settingsProof.add(viewerSettings);
+    const viewerRead=vi.fn(async()=>viewerSettings),configRead=vi.fn(async()=>marked),session=(readSettings:unknown,active:()=>boolean)=>({begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:active,expiresAt:()=>active()?Date.now()+600000:null,readSettings}) as unknown as ReturnType<typeof createLocalOAuthSession>;
+    const oauth=createBrowserOAuth(()=>session(viewerRead,()=>true),()=>session(configRead,()=>privileged)),valid=()=>true;await oauth.begin(valid);await Promise.resolve();await oauth.beginDevtestConfig!(valid);await Promise.resolve();
+    expect(await oauth.readWebSettings!(valid,Date.now()+600000)).toMatchObject({dockerfileOverride:'VERIFIED_EXPECTED'});privileged=false;
+    expect(await oauth.readWebSettings!(valid,Date.now()+600000)).toMatchObject({scope:'SERVICE_SETTINGS_ONLY',dockerfileOverride:'UNKNOWN'});expect(configRead).toHaveBeenCalledOnce();expect(viewerRead).toHaveBeenCalledOnce();oauth.close();
+  });
   it("discards settings when the operator session changes during the provider request", async () => {
     let validNow=true,finish!:(v:unknown)=>void;const valid=()=>validNow;
     const pending=setup(sample(),{valid,settings:()=>new Promise(resolve=>{finish=resolve})});await pending.oauth.begin(valid);await Promise.resolve();

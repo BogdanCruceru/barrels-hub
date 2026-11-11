@@ -69,10 +69,14 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
       try {
         const settings = await candidate.readSettings(), now = Date.now(), expiry = candidate.expiresAt();
         if ((useConfig ? candidate !== config || seq !== configGeneration : candidate !== current || seq !== generation) || !current || !current.isAuthenticated() || !valid() || !candidate.isAuthenticated() || expiry === null || !settings || !isTrustedDevtestWebSettings(settings) || !settings.observedAt) return null;
-        const observed = Date.parse(settings.observedAt), expires = Math.min(observed + 30000, expiry, operatorExpiresAt);
-        if (!Number.isFinite(observed) || observed > now || expires <= now) return null;
+        const viewerExpiry = current.expiresAt();
+        if (viewerExpiry === null) return null;
+        const observed = Date.parse(settings.observedAt), expires = Math.min(observed + 30000, expiry, viewerExpiry, operatorExpiresAt), reviewExpires = Math.min(observed + 300000, expiry, viewerExpiry, operatorExpiresAt);
+        if (!Number.isFinite(observed) || observed > now || !Number.isFinite(expires) || !Number.isFinite(reviewExpires) || expires <= now || reviewExpires < expires) return null;
         const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
-        const projection = Object.freeze({ targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, source: "RAILWAY_OAUTH" as const, scope: settings.dockerfileOverride === "VERIFIED_EXPECTED" ? "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" as const : "SERVICE_SETTINGS_ONLY" as const, provenance: "VERIFIED" as const, observedAt: settings.observedAt, expiresAt: new Date(expires).toISOString(), build: settings.build, start: settings.start, preDeploy: settings.preDeploy, root: settings.root, builder: settings.builder, dockerfile: settings.dockerfile, dockerfileOverride: settings.dockerfileOverride, overrideDeploymentId: settings.overrideDeploymentId, overrideDeploymentSha: settings.overrideDeploymentSha, configFile: settings.configFile, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
+        // Only expiresAt is release evidence. reviewExpiresAt is a display-only
+        // bound for a past observation, never an authorization or fresh proof.
+        const projection = Object.freeze({ targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId, source: "RAILWAY_OAUTH" as const, scope: settings.dockerfileOverride === "VERIFIED_EXPECTED" ? "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" as const : "SERVICE_SETTINGS_ONLY" as const, provenance: "VERIFIED" as const, observedAt: settings.observedAt, expiresAt: new Date(expires).toISOString(), reviewExpiresAt: new Date(reviewExpires).toISOString(), build: settings.build, start: settings.start, preDeploy: settings.preDeploy, root: settings.root, builder: settings.builder, dockerfile: settings.dockerfile, dockerfileOverride: settings.dockerfileOverride, overrideDeploymentId: settings.overrideDeploymentId, overrideDeploymentSha: settings.overrideDeploymentSha, configFile: settings.configFile, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
         verifiedWebSettings.add(projection); return projection;
       } catch { return null; }
     },

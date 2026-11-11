@@ -24,7 +24,15 @@ describe("local OAuth callback with synthetic transport", () => {
       expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);expect(await flow.completed).toBe(true);
       expect(await session.read('development-test')).toMatchObject({status:'UNKNOWN',authorizedToDeploy:false});expect(await session.readHistory()).toBeNull();expect(reader).not.toHaveBeenCalled();
       expect(await session.readSettings()).not.toBeNull();expect(session.grantStatus()).toBe('DEVTEST_GRANTED');expect(grant).toHaveBeenCalledTimes(2);expect(settings).toHaveBeenCalledOnce();expect(JSON.stringify(session)).not.toContain('synthetic-private');
-      now+=120000;expect(session.isAuthenticated()).toBe(false);expect(await session.readSettings()).toBeNull();expect(grant).toHaveBeenCalledTimes(2);expect(settings).toHaveBeenCalledOnce();
+      now+=120000;expect(session.isAuthenticated()).toBe(true);now+=480000;expect(session.isAuthenticated()).toBe(false);expect(await session.readSettings()).toBeNull();expect(grant).toHaveBeenCalledTimes(2);expect(settings).toHaveBeenCalledOnce();
+    } finally {await session.close();}
+  });
+  it.each([90,600,3600])("caps a %s-second provider token without adding exchange latency", async providerSeconds => {
+    let now=1_800_000_000_000;const started=now,settings=vi.fn(async()=>null as never);
+    const session=createLocalOAuthSession(clientId,async()=>{now+=5000;return {access_token:'synthetic-private',token_type:'Bearer',scope:'openid project:member',expires_in:providerSeconds}},()=>now,undefined,()=>true,settings,undefined,undefined,{verifyGrant:async()=>'DEVTEST_GRANTED'});
+    try {
+      const flow=await session.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);expect(await flow.completed).toBe(true);
+      const expected=started+Math.min(providerSeconds*1000,600000);expect(session.expiresAt()).toBe(expected);now=expected-1;expect(session.isAuthenticated()).toBe(true);now=expected;expect(session.isAuthenticated()).toBe(false);expect(await session.readSettings()).toBeNull();expect(settings).not.toHaveBeenCalled();
     } finally {await session.close();}
   });
   it("rejects denied consent and a wrong-project configuration grant", async () => {

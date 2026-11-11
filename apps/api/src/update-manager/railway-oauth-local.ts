@@ -55,6 +55,9 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
       if (!valid || !code || !verifier) { res.writeHead(400); res.end("Authentication failed"); finish(false); return; }
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); res.end("You may return to Update Manager.");
       const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }).toString();
+      // Start the privileged token lifetime no later than the token request,
+      // so network and grant-check latency cannot lengthen expires_in.
+      const requestedAt = clock();
       void Promise.resolve().then(() => exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body }))).then(async raw => {
         if (disposed || settled || !sessionValid()) { finish(false); return; }
         if (typeof raw !== "object" || raw === null || Array.isArray(raw)) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
@@ -63,7 +66,9 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
         if (r.token_type !== "Bearer") { diagnostic = "TOKEN_TYPE_INVALID"; finish(false); return; }
         if (typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== (configOnly ? "openid project:member" : "openid project:viewer")) { diagnostic = "TOKEN_SCOPE_INVALID"; finish(false); return; }
         if (!Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
-        const expiresAt = clock() + Math.min((r.expires_in as number) * 1000, configOnly ? 120_000 : 3_600_000);
+        const receivedAt = clock();
+        if (configOnly && (!Number.isSafeInteger(requestedAt) || receivedAt < requestedAt)) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
+        const expiresAt = (configOnly ? requestedAt : receivedAt) + Math.min((r.expires_in as number) * 1000, configOnly ? 600_000 : 3_600_000);
         if (configOnly && !await verifyGrant(r.access_token)) { finish(false); return; }
         if (disposed || settled || !sessionValid() || clock() >= expiresAt) { finish(false); return; }
         session = { token: r.access_token, expiresAt };

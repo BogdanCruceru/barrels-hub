@@ -53,7 +53,7 @@
   let dryGeneration=0, dryTimer; const clearDry=()=>{dryGeneration++;clearTimeout(dryTimer);document.getElementById('devtest-dry-results').textContent='BLOCKED — simularea lipsește sau dovezile au expirat.'};
   const clearLive=()=>{clearWeb();clearVersion();clearApproval();clearCandidate();liveGeneration++; currentDev=null; clearTimeout(liveTimer); liveArea.textContent='UNKNOWN — nu există observații verificate.';clearDry()};
   const channel=typeof BroadcastChannel==='function' ? new BroadcastChannel('update-manager-local-logout') : null;
-  if(channel) channel.onmessage=()=>{clearPending();clearLive();clearRelease();clearGithub();clearSource()};
+  if(channel) channel.onmessage=()=>{clearPending();clearLive();clearRelease();clearGithub();clearSource();clearDevtestConfig()};
   document.getElementById('candidate').addEventListener('input',()=>{if(approvalId)void fetch('/devtest-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}).catch(()=>{});clearGithub();clearDry()});
   document.getElementById('devtest-scenario').addEventListener('change',clearDry);
   document.getElementById('devtest-intent').addEventListener('change',clearDry);
@@ -172,6 +172,8 @@
     catch { if(popup) popup.close(); document.getElementById('oauth-status').textContent='UNKNOWN — autentificarea nu a putut fi inițiată.'; }
   });
   let devtestConfigPoll=0;
+  function clearDevtestConfig(){devtestConfigPoll++;document.getElementById('devtest-config-status').textContent='Sesiunea de verificare DevTest a fost închisă.';}
+  window.addEventListener('update-manager-session-ended',clearDevtestConfig);
   document.getElementById('connect-devtest-config').addEventListener('click',async()=>{
     const status=document.getElementById('devtest-config-status'),popup=window.open('about:blank','_blank'),generation=++devtestConfigPoll;
     if(!popup){status.textContent='UNKNOWN — browserul a blocat fereastra de consimțământ.';return;}popup.opener=null;
@@ -182,13 +184,21 @@
       let remaining=180;const poll=async()=>{if(generation!==devtestConfigPoll)return;try{
         const r=await fetch('/oauth/devtest-config/status',{credentials:'same-origin',cache:'no-store'}),d=r.ok?await r.json():null;
         if(!d||d.authorizedToDeploy!==false||!['DISCONNECTED','PENDING','CONNECTED','FAILED'].includes(d.state))throw Error();
-        if(d.state==='CONNECTED'){const c=await fetch('/oauth/devtest-config/check',{credentials:'same-origin',cache:'no-store'}),v=c.ok?await c.json():null;if(generation!==devtestConfigPoll)return;if(!v||v.authorizedToDeploy!==false||!['MATCH','UNKNOWN'].includes(v.status))throw Error();const expires=Date.parse(v.expiresAt),match=v.status==='MATCH'&&Number.isFinite(expires)&&expires>Date.now()&&expires<=Date.now()+30000;status.textContent=match?'Valoarea Dockerfile DevTest: MATCH. Compatibilitatea completă se verifică separat. Nu autorizează instalarea.':'Valoarea Dockerfile DevTest: UNKNOWN.';if(match)setTimeout(()=>{if(generation===devtestConfigPoll)status.textContent='Valoarea Dockerfile DevTest: UNKNOWN — verificarea a expirat.';},Math.max(0,expires-Date.now())+1);return;}
+        if(d.state==='CONNECTED'){
+          const c=await fetch('/oauth/devtest-config/check',{credentials:'same-origin',cache:'no-store'}),v=c.ok?await c.json():null;if(generation!==devtestConfigPoll)return;
+          if(!v||v.authorizedToDeploy!==false||!['MATCH','UNKNOWN'].includes(v.status))throw Error();
+          const observed=Date.parse(v.observedAt),freshUntil=Date.parse(v.expiresAt),reviewUntil=Date.parse(v.reviewExpiresAt),now=Date.now();
+          const match=v.status==='MATCH'&&Number.isFinite(observed)&&Number.isFinite(freshUntil)&&Number.isFinite(reviewUntil)&&observed<=now&&freshUntil>now&&freshUntil>observed&&freshUntil-observed<=30000&&reviewUntil>=freshUntil&&reviewUntil-observed<=300000;
+          if(!match){status.textContent='Valoarea Dockerfile DevTest: UNKNOWN.';return;}
+          const showReview=()=>{if(generation!==devtestConfigPoll)return;const current=Date.now();if(current>=reviewUntil){status.textContent='Valoarea Dockerfile DevTest: UNKNOWN — perioada de revizuire a expirat.';return;}status.textContent='Ultima verificare Dockerfile DevTest: MATCH la '+new Date(observed).toLocaleString('ro-RO')+' (păstrat pentru revizuire; poate fi depășit). '+(current>=freshUntil?'Dovada proaspătă a expirat. ':'')+'Înainte de instalare se colectează și verifică dovezi noi. Nu autorizează instalarea.';};
+          showReview();setTimeout(showReview,Math.max(0,freshUntil-Date.now())+1);setTimeout(showReview,Math.max(0,reviewUntil-Date.now())+1);return;
+        }
         if(d.state==='FAILED'||d.state==='DISCONNECTED'){const messages={DEVTEST_NOT_GRANTED:'Proiectul DevTest nu apare în lista acordată.',INSUFFICIENT_PERMISSION:'Railway a refuzat permisiunea pentru verificarea proiectului.',TOKEN_UNAUTHENTICATED:'Sesiunea Railway nu mai este autentificată.',API_ERROR:'API-ul Railway sau conexiunea nu a putut fi verificată.',INVALID_RESPONSE:'Răspunsul Railway este incomplet sau invalid.'};status.textContent='UNKNOWN — '+(Object.prototype.hasOwnProperty.call(messages,d.diagnostic)?messages[d.diagnostic]:'autorizarea sau sesiunea nu a putut fi confirmată.');return;}
         if(remaining-->0)setTimeout(poll,1000);else status.textContent='UNKNOWN — verificarea a expirat.';
       }catch{if(generation===devtestConfigPoll)status.textContent='UNKNOWN — verificarea configurației nu a putut fi finalizată.';}};setTimeout(poll,500);
     }catch{popup.close();status.textContent='UNKNOWN — conectează mai întâi sesiunea Railway obișnuită.';}
   });
-  document.getElementById('logout').addEventListener('click',()=>{devtestConfigPoll++;document.getElementById('devtest-config-status').textContent='Sesiunea de verificare DevTest a fost închisă.';});
+  document.getElementById('logout').addEventListener('click',clearDevtestConfig);
   document.getElementById('logout').addEventListener('click',async()=>{ clearPending(); clearLive(); clearRelease(); clearGithub(); clearSource(); if(channel)channel.postMessage('logout'); try { const response=await post('/logout'); if(!response.ok) throw new Error(); document.getElementById('oauth-status').textContent='Sesiunea a fost închisă.'; display(new Map()); } catch { document.getElementById('oauth-status').textContent='UNKNOWN — închiderea sesiunii nu a fost confirmată.'; } });
   document.getElementById('refresh-pending').addEventListener('click',refreshPending);void refreshPending();
   document.getElementById('pending-check').addEventListener('click',async()=>{const area=document.getElementById('pending-review'),id=document.getElementById('pending-id').value.trim(),generation=pendingGeneration;area.textContent='UNKNOWN — verificare indisponibilă.';if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id))return;try{const r=await fetch((pendingShared.has(id)?'/web-only-result?id=':'/devtest-pending-result?id=')+id,{credentials:'same-origin',cache:'no-store'});const d=r.ok?await r.json():null;if(generation!==pendingGeneration)return;if(!d||d.state!=='RECONCILIATION_REQUIRED'||!['LOCAL_UNVERIFIED','PROVIDER_CORROBORATED','SESSION_BOUND'].includes(d.baselineProvenance)||d.authorizedToDeploy!==false)throw Error();const baseline=d.baselineProvenance==='PROVIDER_CORROBORATED'?'Referința locală a fost coroborată cu istoricul Railway.':d.baselineProvenance==='SESSION_BOUND'?'Referința este legată de sesiunea curentă.':'Referința locală este neverificată.';area.textContent='RECONCILIATION_REQUIRED — Web: '+d.web+'; API: '+d.api+'; health: '+d.health+' ('+(d.healthProvenance||'UNKNOWN')+'); smoke corelat: '+(d.deploymentLinkedSmoke||'UNKNOWN')+'; smoke autentificat: '+(d.authenticatedSmoke||'UNKNOWN')+'. '+baseline+' Nu are loc nicio reluare.'+(d.reviewBlocker==='PRE_DISPATCH_BASELINE_NOT_INDEPENDENTLY_AUTHENTICATED'?' Starea dinaintea dispatchului nu este autentificată independent.':'');}catch{if(generation===pendingGeneration)area.textContent='UNKNOWN — sunt necesare sesiune Railway și dovezi valide.'}});
@@ -214,7 +224,7 @@
     githubBadge.textContent='GitHub: neverificat'; result.textContent='Nicio verificare efectuată.';diagnostics.textContent='UNKNOWN — nicio verificare curentă.';setButton();
   };
   const endLocalSession = () => {
-    localEnded=true;connectionGeneration++;choicesGeneration++;reset();selected=null;target.disabled=true;updates.value='';updates.disabled=true;setButton();$('connect').disabled=true;
+    localEnded=true;window.dispatchEvent(new Event('update-manager-session-ended'));connectionGeneration++;choicesGeneration++;reset();selected=null;target.disabled=true;updates.value='';updates.disabled=true;setButton();$('connect').disabled=true;
     railwayBadge.textContent='Railway: neconectat';result.textContent='Sesiunea locală s-a închis. Repornește aplicația pentru a te autentifica.';
   };
   const read = async (path, signal) => {

@@ -74,9 +74,9 @@ async function exercise(viewport: { width: number; height: number }, test: (page
     fixture.railwayProofs.add(proof);return proof;
   },readWebSettings:async()=>{
     if(!fixture.connected || fixture.settingsMode==='none')return null;
-    const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=fixture.settingsMode==='stale'?now-60000:now;
+    const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=['stale','override-stale'].includes(fixture.settingsMode)?now-60000:now;
     const override=fixture.settingsMode.startsWith('override-');
-    const proof={targetId:t.id,projectId:fixture.settingsMode==='wrong-target'?'wrong':t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:override?'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE':'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),build:'EXPECTED_WEB_BUILD',start:'DEV_SERVER_SETTING',preDeploy:fixture.settingsMode==='override-predeploy'?'PRESENT':'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'UNSET',dockerfileOverride:override?'VERIFIED_EXPECTED':'PRESENT',overrideDeploymentId:fixture.settingsMode==='override-wrong-deployment'?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:devSource,configFile:'EXPECTED_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false};
+    const proof={targetId:t.id,projectId:['wrong-target','override-wrong-target'].includes(fixture.settingsMode)?'wrong':t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:override?'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE':'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),reviewExpiresAt:new Date(start+(fixture.settingsMode==='override-overlong-review'?300001:300000)).toISOString(),build:'EXPECTED_WEB_BUILD',start:'DEV_SERVER_SETTING',preDeploy:fixture.settingsMode==='override-predeploy'?'PRESENT':'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'UNSET',dockerfileOverride:override?'VERIFIED_EXPECTED':'PRESENT',overrideDeploymentId:fixture.settingsMode==='override-wrong-deployment'?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:devSource,configFile:'EXPECTED_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false};
     if(fixture.settingsMode!=='forged')fixture.settingsProofs.add(proof);return proof;
   },readWebHistory:async()=>{
     if(!fixture.connected || fixture.historyMode==='none')return null;
@@ -119,10 +119,11 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
     await exercise({width:1280,height:800},async page=>{
       fixture.settingsMode='override-valid';
       await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
-      await page.locator('#connect-devtest-config').click();
+      const checked=page.waitForResponse(response=>new URL(response.url()).pathname==='/oauth/devtest-config/check');await page.locator('#connect-devtest-config').click();
       await expect.poll(async()=>await page.locator('#devtest-config-status').innerText(),{timeout:5000}).toContain('MATCH');
+      const summary=await (await checked).json();expect(Date.parse(summary.reviewExpiresAt)-Date.parse(summary.observedAt)).toBe(300000);expect(Date.parse(summary.expiresAt)-Date.parse(summary.observedAt)).toBe(25000);
       expect(fixture.requests).toContain('/oauth/devtest-config/start');expect(fixture.requests).toContain('/oauth/devtest-config/check');expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
-      expect(await page.locator('#devtest-config-status').innerText()).toContain('Nu autorizează instalarea');
+      expect(await page.locator('#devtest-config-status').innerText()).toContain('păstrat pentru revizuire');expect(await page.locator('#devtest-config-status').innerText()).toContain('Nu autorizează instalarea');
     });
   },30000);
   it("propagates the verified Dockerfile to DevTest compatibility while keeping recovery blocked",async()=>{
@@ -148,11 +149,55 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   },30000);
   it("expires the standalone Dockerfile indicator without inferring release compatibility",async()=>{
     await exercise({width:1280,height:800},async page=>{
-      await page.route('**/oauth/devtest-config/check',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'MATCH',expiresAt:new Date(Date.now()+1200).toISOString(),authorizedToDeploy:false})}));
+      await page.route('**/oauth/devtest-config/check',route=>{const now=Date.now();return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'MATCH',observedAt:new Date(now).toISOString(),expiresAt:new Date(now+600).toISOString(),reviewExpiresAt:new Date(now+1800).toISOString(),authorizedToDeploy:false})})});
       await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
       await page.locator('#connect-devtest-config').click();
       await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
-      await expect.poll(async()=>await page.locator('#devtest-config-status').innerText(),{timeout:5000}).toContain('verificarea a expirat');
+      await expect.poll(async()=>await page.locator('#devtest-config-status').innerText(),{timeout:5000}).toContain('Dovada proaspătă a expirat');
+      expect(await page.locator('#devtest-config-status').innerText()).toContain('MATCH');expect(await page.locator('#devtest-config-status').innerText()).toContain('păstrat pentru revizuire');
+      await expect.poll(async()=>await page.locator('#devtest-config-status').innerText(),{timeout:5000}).toContain('perioada de revizuire a expirat');
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+    });
+  },30000);
+  it("keeps the historical review for five minutes but expires live freshness after thirty seconds",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      await page.clock.install();fixture.settingsMode='override-valid';await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      await page.locator('#connect-devtest-config').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
+      await page.clock.fastForward(31000);let text=await page.locator('#devtest-config-status').innerText();expect(text).toContain('MATCH');expect(text).toContain('Dovada proaspătă a expirat');expect(text).toContain('Nu autorizează instalarea');
+      await page.clock.fastForward(268000);text=await page.locator('#devtest-config-status').innerText();expect(text).toContain('MATCH');expect(text).toContain('păstrat pentru revizuire');
+      await page.clock.fastForward(2000);expect(await page.locator('#devtest-config-status').innerText()).toContain('perioada de revizuire a expirat');
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+    });
+  },30000);
+  it("never promotes a displayed review after the target or deployment changes",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      fixture.settingsMode='override-valid';await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      await page.locator('#connect-devtest-config').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
+      await page.locator('#primary-target').selectOption('development-test');
+      await expect.poll(async()=>await page.locator('#primary-update option[value="devtest-web-readiness-b11f5ff"]').count()).toBe(1);await page.locator('#primary-update').selectOption('devtest-web-readiness-b11f5ff');
+      for(const [mode,reason] of [['override-wrong-deployment','Dovada Dockerfile nu corespunde deploymentului Web activ.'],['wrong-target','Setările Railway pentru ținta Web sunt absente, expirate sau neverificate.']] as const){
+        fixture.settingsMode=mode;await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+        const text=await page.locator('#primary-result').innerText();expect(text).toContain(reason);expect(text).not.toContain('configurație PASS');expect(text).toContain('Release BLOCKED');
+      }
+      expect(await page.locator('#devtest-config-status').innerText()).toContain('păstrat pentru revizuire');expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+    });
+  },30000);
+  it("does not issue a review for stale, wrong-target or overlong evidence",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      fixture.settingsMode='override-valid';await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      await page.locator('#connect-devtest-config').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
+      for(const mode of ['override-stale','override-wrong-target','override-overlong-review']){
+        fixture.settingsMode=mode;const result=await page.evaluate(async()=>{const r=await fetch('/oauth/devtest-config/check',{credentials:'same-origin',cache:'no-store'});return r.json()});
+        expect(result).toEqual({status:'UNKNOWN',observedAt:null,expiresAt:null,reviewExpiresAt:null,authorizedToDeploy:false});
+      }
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+    });
+  },30000);
+  it("clears the review display on local logout",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      fixture.settingsMode='override-valid';await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      await page.locator('#connect-devtest-config').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
+      await page.locator('#logout').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('Sesiunea de verificare DevTest a fost închisă');
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
     });
   },30000);

@@ -1,4 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 const trusted = vi.hoisted(() => ({ github: new WeakSet<object>(), railway: new WeakSet<object>(), diff: new WeakSet<object>(), history: new WeakSet<object>(), settings: new WeakSet<object>(), local: new WeakSet<object>(), smoke: new WeakSet<object>() }));
 vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (v: unknown) => !!v && typeof v === "object" && trusted.github.has(v), isTrustedDevtestWebDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v), isTrustedWebOnlyDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v) }));
@@ -6,7 +8,9 @@ vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (v: unknown) =>
 vi.mock("./backup-recovery-evidence", async importOriginal => { const original=await importOriginal<typeof import("./backup-recovery-evidence")>(); return {...original,isKnownDevtestChecksum:(v:unknown)=>!!v&&typeof v==='object'&&trusted.local.has(v)}; });
 vi.mock("./https-health-collector",()=>({isTrustedDevtestWebSmoke:(v:unknown)=>!!v&&typeof v==='object'&&trusted.smoke.has(v)}));
 import { createDevtestRecoveryPlan, isTrustedDevtestRecovery } from "./devtest-recovery-plan";
-import { inspectDevtestWebOnly } from "./devtest-execution-coordinator";
+import { bindDevtestOperatorApproval, confirmDevtestWebInstall, executeDevtestWebOnly, inspectDevtestWebOnly } from "./devtest-execution-coordinator";
+import { DevtestApprovalStore } from "./devtest-approval-store";
+import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
 const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!;
 const now = new Date("2026-11-09T10:00:00.000Z"), sha = "a".repeat(40), digest = "b".repeat(64);
 const item = () => ({ present: true as boolean | null, expectedSha256: digest as string | null, observedSha256: digest as string | null });
@@ -93,7 +97,7 @@ describe("DevTest integrated recovery release plan", () => {
     const noBackupInput={shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:{...context,diff:marked,settings:verifiedOverride},localObservation:null,sessionExpiresAt,sessionConnected:true};
     const noBackupInspection=await inspectDevtestWebOnly(noBackupInput,null,time);
     expect(noBackupInspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(noBackupInspection.stops).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(noBackupInspection).toMatchObject({evidenceHash:null,approvalDeadline:null,authorizedToDeploy:false,networkRequest:'NOT_SENT'});
-    const staleSettings={...verifiedOverride,expiresAt:new Date(time.getTime()-1).toISOString()}, wrongTarget={...verifiedOverride,projectId:'wrong'}, wrongBaseline={...verifiedOverride,overrideDeploymentSha:'d'.repeat(40)};
+    const staleSettings={...verifiedOverride,observedAt:new Date(time.getTime()-31000).toISOString(),expiresAt:new Date(time.getTime()-1).toISOString(),reviewExpiresAt:new Date(time.getTime()+240000).toISOString()}, wrongTarget={...verifiedOverride,projectId:'wrong'}, wrongBaseline={...verifiedOverride,overrideDeploymentSha:'d'.repeat(40)};
     for(const proof of [staleSettings,wrongTarget,wrongBaseline])trusted.settings.add(proof);
     for(const proof of [staleSettings,wrongTarget,wrongBaseline,{...verifiedOverride}]) {
       const invalid=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,settings:proof}},null,time);
@@ -119,6 +123,29 @@ describe("DevTest integrated recovery release plan", () => {
     const bound={...context,diff:marked,settings};
     const inspection=await inspectDevtestWebOnly({shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:bound,localObservation:local,sessionExpiresAt,sessionConnected:true},null,time);
     expect(inspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(inspection.stops).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(inspection.stops).toContain('REAL_EXECUTOR_DISABLED');expect(inspection.authorizedToDeploy).toBe(false);expect(inspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
+    // A still-visible five-minute review cannot be used for an actual dispatch:
+    // exercise the real evaluator and coordinator with an isolated fake journal.
+    const root=resolve(process.cwd()),dir=mkdtempSync(join(root,'.um-review-proof-'));if(!resolve(dir).startsWith(root+sep+'.um-review-proof-'))throw Error('TEMP_INVALID');
+    let store:DevtestApprovalStore|undefined;vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(time);
+    try {
+      store=new DevtestApprovalStore(join(dir,'synthetic.sqlite'));
+      const initial={targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:undefined,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:{...context,diff:marked,settings:verifiedOverride},localObservation:local,sessionExpiresAt,sessionConnected:true};
+      const fresh=await inspectDevtestWebOnly(initial,store,time);expect(fresh.evidenceHash).toBeTruthy();const approvalEnd=time.getTime()+15000;
+      const record=store.recordDevtestWebOperation(sha,approvalEnd,fresh.evidenceHash!,time.getTime(),{apiSha:railway.services.api.sha,apiDeploymentId:railway.services.api.id,webSha:base,webDeploymentId:railway.services.web.id});
+      const operatorProof=bindDevtestOperatorApproval({id:record.approvalId,sha,expiresAt:approvalEnd,evidenceHash:fresh.evidenceHash!},()=>true),input={...initial,intentId:record.intentId,operatorProof};
+      const refresh=(evidence:unknown)=>async()=>({githubProof:github,railwayProof:railway,localObservation:local,recoveryContext:{...context,diff:marked,settings:evidence}});
+      const confirmed=await confirmDevtestWebInstall(input,store,refresh(verifiedOverride));expect(confirmed).not.toBeNull();
+      const fake=createExactShaHttpTestDouble({kind:'response',status:200,body:'{}'}),credentials=vi.fn(async()=>'synthetic-only');
+      const result=await executeDevtestWebOnly(input,store,refresh(staleSettings),credentials,confirmed!.capability,{enabled:true,fake});
+      expect(result).toMatchObject({outcome:'BLOCKED',reason:'PREFLIGHT_BLOCKED',authorizedToDeploy:false,networkRequest:'NOT_SENT'});if(result.outcome!=='BLOCKED')throw Error('EXPECTED_BLOCKED');expect(result.stops).toContain('WEB_CONFIGURATION_UNVERIFIED');expect(fake.calls()).toHaveLength(0);expect(credentials).not.toHaveBeenCalled();expect(store.inspectIntent(record.intentId)?.state).toBe('PREPARED_NOT_EXECUTED');
+      store.close();store=new DevtestApprovalStore(join(dir,'synthetic-revalidation.sqlite'));
+      const another=store.recordDevtestWebOperation(sha,approvalEnd,fresh.evidenceHash!,time.getTime(),{apiSha:railway.services.api.sha,apiDeploymentId:railway.services.api.id,webSha:base,webDeploymentId:railway.services.web.id});
+      const anotherProof=bindDevtestOperatorApproval({id:another.approvalId,sha,expiresAt:approvalEnd,evidenceHash:fresh.evidenceHash!},()=>true),anotherInput={...initial,intentId:another.intentId,operatorProof:anotherProof};
+      const anotherConfirmation=await confirmDevtestWebInstall(anotherInput,store,refresh(verifiedOverride));expect(anotherConfirmation).not.toBeNull();
+      let reads=0;const sequence=async()=>refresh(++reads===3?staleSettings:verifiedOverride)(),fakeAtDispatch=createExactShaHttpTestDouble({kind:'response',status:200,body:'{}'}),localCredential=vi.fn(async()=>'synthetic-only');
+      const rejected=await executeDevtestWebOnly(anotherInput,store,sequence,localCredential,anotherConfirmation!.capability,{enabled:true,fake:fakeAtDispatch});
+      expect(rejected).toMatchObject({reason:'AUTHORIZATION_OR_EVIDENCE_EXPIRED',state:'RECONCILIATION_REQUIRED',authorizedToDeploy:false});expect(reads).toBe(3);expect(fakeAtDispatch.calls()).toHaveLength(0);expect(localCredential).toHaveBeenCalledOnce();expect(store.inspectIntent(another.intentId)?.state).toBe('RECONCILIATION_REQUIRED');
+    } finally {store?.close();vi.useRealTimers();rmSync(dir,{recursive:true,force:true});}
     for(const changed of [{preDeploy:'PRESENT'},{preDeploy:'UNKNOWN'},{dockerfileOverride:'PRESENT'},{dockerfileOverride:'UNKNOWN'},{dockerfile:'UNSET'},{builder:'OTHER'},{root:'OTHER'},{serviceId:t.apiServiceId},{configFile:'OTHER_SERVICE_FILE'},{expiresAt:new Date(time.getTime()-1).toISOString()}]) { const different={...settings,...changed};trusted.settings.add(different);expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:different}),'web_configuration')).toBe('UNKNOWN'); }
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:{...settings}}),'web_configuration')).toBe('UNKNOWN');
     const smoke={status:'PUBLIC_WEB_SMOKE_OK',source:'FIXED_HTTPS_TLS',targetId:t.id,observedAt,expiresAt,authorizedToDeploy:false};trusted.smoke.add(smoke);
