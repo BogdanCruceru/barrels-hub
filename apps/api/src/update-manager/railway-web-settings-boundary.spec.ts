@@ -21,9 +21,21 @@ vi.mock("node:https", async () => {
 });
 
 import { createBrowserOAuth, isTrustedBrowserWebSettings } from "./browser-oauth";
-import { isTrustedDevtestWebSettings, readTrustedDevtestWebSettings } from "./railway-oauth-transport";
+import { isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings } from "./railway-oauth-transport";
 
 describe("DevTest Railway configuration evidence boundary", () => {
+  it("uses only the fixed DevTest Web service for the configuration credential", async () => {
+    const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==="development-test")!,id="22222222-2222-2222-2222-222222222222",sha="b".repeat(40);
+    const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:null,preDeployCommand:null,rootDirectory:null,healthcheckPath:null,builder:"RAILPACK",dockerfilePath:null,railwayConfigFile:"/apps/web/railway.toml"};
+    const service={id:target.webServiceId,projectId:target.projectId},environment={id:target.environmentId,projectId:target.projectId};
+    for(const expected of [true,false]) {
+      provider.requests=[];provider.responses=[{data:{service,environment,serviceInstance:instance}},{data:{service,environment,serviceInstance:{...instance,activeDeployments:[{id,status:"SUCCESS",meta:{commitHash:sha}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:expected?"Dockerfile.web":"[REDACTED]",OTHER:"synthetic-private"}}}];
+      const proof=await readTrustedDevtestConfigSettings("synthetic-private-token");
+      expect(proof.dockerfileOverride).toBe(expected?"VERIFIED_EXPECTED":"UNKNOWN");expect(isTrustedDevtestWebSettings(proof)).toBe(true);
+      expect(provider.requests).toHaveLength(2);expect(provider.requests.every(r=>!r.query.includes("DevtestWebVariableNames")&&!/\bmutation\b/i.test(r.query))).toBe(true);
+      expect(provider.requests[1]?.variables).toEqual({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId});expect(JSON.stringify(proof)).not.toContain("synthetic-private");
+    }
+  });
   it("binds the fixed provider response to the active browser session without exposing the variables map", async () => {
     const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==="development-test")!;
     const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:"pnpm --filter @barrels/web build",startCommand:"pnpm --filter @barrels/web dev",preDeployCommand:null,rootDirectory:null,healthcheckPath:null,builder:"RAILPACK",dockerfilePath:null,railwayConfigFile:"/apps/web/railway.toml"};

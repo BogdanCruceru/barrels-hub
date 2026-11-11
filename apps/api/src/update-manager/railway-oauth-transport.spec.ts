@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-import { createRailwayOAuthTransport, isTrustedRailwayReport, readActiveDeployments, readDevtestWebSettings, isTrustedDevtestWebSettings, readDevtestWebHistory, isTrustedDevtestWebHistory } from "./railway-oauth-transport";
+import { checkDevtestProjectGrant, createRailwayOAuthTransport, isTrustedRailwayReport, readActiveDeployments, readDevtestWebSettings, isTrustedDevtestWebSettings, readDevtestWebHistory, isTrustedDevtestWebHistory } from "./railway-oauth-transport";
 
 const target = APPROVED_READ_ONLY_TARGETS[0]!;
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -14,6 +14,14 @@ function provider() {
 }
 
 describe("Railway OAuth transport", () => {
+  it("accepts only an exact single DevTest project grant and sanitizes failures", async () => {
+    const run=async(projects:unknown)=>checkDevtestProjectGrant('synthetic-private-token',vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{
+      const body=JSON.parse(String(init?.body));expect(body.query).toContain('externalWorkspaces');expect(body.query).not.toMatch(/\bmutation\b|variablesForServiceDeployment/i);return response({data:{externalWorkspaces:projects}});
+    }));
+    expect(await run([{projects:[{id:target.projectId}]}])).toBe(true);
+    for(const projects of [[],[{projects:[]}],[{projects:[{id:'wrong'}]}],[{projects:[{id:target.projectId},{id:'wrong'}]}],[{projects:[{id:target.projectId},{id:target.projectId}]}],[{}],null])expect(await run(projects)).toBe(false);
+    expect(await checkDevtestProjectGrant('synthetic-private-token',vi.fn(async()=>{throw Error('synthetic-private-error')}))).toBe(false);
+  });
   it("posts only to the official token endpoint without client secret", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => response({ access_token: "synthetic", token_type: "Bearer", expires_in: 10 }));
     await createRailwayOAuthTransport(fetcher)({ endpoint: "https://backboard.railway.com/oauth/token", body: postBody });

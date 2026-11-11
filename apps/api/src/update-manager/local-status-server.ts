@@ -25,7 +25,7 @@ type ReviewDraft = { intentId: string; report: ReturnType<typeof reconcileDevtes
 type SharedWebApproval = WebApproval & { targetId: string; generation: number };
 type SharedSnapshot = { targetId: string; selection: string; sha: string; githubProof: unknown; railwayProof: unknown; recoveryContext: Record<string, unknown>; localObservation: unknown };
 type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; sharedGeneration?: number; sharedSnapshot?: SharedSnapshot; sharedApproval?: SharedWebApproval; sharedOperation?: SharedWebApproval; sharedLive?: { capability: object; expiresAt: number; approval: SharedWebApproval }; sharedReview?: { intentId: string; targetId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean }; githubSelection?: string; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: Record<string, unknown>; localObservation?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; devtestWebApproval?: WebApproval; devtestOperation?: WebApproval; devtestReview?: ReviewDraft; devtestLive?: { capability: object; expiresAt: number; approval: WebApproval }; clientWebApproval?: { id: string; sha: string; source: string; selection: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubCandidates?: Record<string, Record<string, unknown>>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
-export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
+export type BrowserOAuthHooks = { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
 export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: () => Promise<string>, liveOptions?: { enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: () => Promise<{ token: string; userId: string }> }) {
@@ -119,7 +119,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const sharedPreflight = /^\/web-only-preflight\?target=(development-test|client-production)&selection=([a-z0-9-]+)&candidate=([a-f0-9]{40})$/.exec(req.url ?? "");
     const sharedResult = /^\/web-only-result\?id=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(req.url ?? "");
     const sharedReview = /^\/web-only-reconcile\?id=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(req.url ?? "");
-    if (req.method !== "GET" && !(req.method === "POST" && ((oauth && (req.url === "/oauth/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
+    if (req.method !== "GET" && !(req.method === "POST" && ((oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
@@ -395,6 +395,14 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (req.method === "POST") {
       if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
       if (req.url === "/logout") { invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
+      if (req.url === "/oauth/devtest-config/start") {
+        const owner = session, valid = () => session === owner && Date.now() < owner.expires && oauth?.state() === "CONNECTED";
+        if (!valid() || !oauth?.beginDevtestConfig) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
+        owner.devtestWebApproval = undefined; owner.recoveryContext = undefined;
+        if (owner.sharedApproval?.targetId === "development-test") invalidateShared(owner);
+        try { const url = await oauth.beginDevtestConfig(valid); if (!valid()) return send(res, 401, "SESSION_REQUIRED_OR_INVALID"); const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!; return send(res, 200, JSON.stringify({ authorizationUrl: url, projectId: target.projectId, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
+        catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
+      }
       if (req.url === "/web-only-approval") {
         const owner = session, snapshot = owner.sharedSnapshot, generation = owner.sharedGeneration;
         if (!snapshot || owner.sharedApproval || !oauth || oauth.state() !== "CONNECTED") return send(res, 403, "FRESH_REVIEW_REQUIRED");
@@ -548,6 +556,16 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       catch { return send(res, 503, "OAUTH_UNAVAILABLE"); }
     }
     if (req.url === "/oauth/status" && oauth) return send(res, 200, JSON.stringify({ state: oauth.state(), authorizedToDeploy: false }), "application/json; charset=utf-8");
+    if (req.url === "/oauth/devtest-config/status" && oauth?.devtestConfigState) return send(res, 200, JSON.stringify({ state: oauth.devtestConfigState(), authorizedToDeploy: false }), "application/json; charset=utf-8");
+    if (req.url === "/oauth/devtest-config/check" && oauth?.devtestConfigState && oauth.readWebSettings) {
+      const owner = session, valid = () => session === owner && Date.now() < owner.expires && oauth.state() === "CONNECTED" && oauth.devtestConfigState!() === "CONNECTED";
+      if (!valid()) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
+      const evidence = await oauth.readWebSettings(valid, owner.expires).catch(() => null) as Record<string, unknown> | null;
+      if (!valid()) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
+      const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, start = Date.parse(String(evidence?.observedAt)), end = Date.parse(String(evidence?.expiresAt));
+      const match = !!(evidence && isTrustedBrowserWebSettings(evidence) && evidence.targetId === target.id && evidence.projectId === target.projectId && evidence.environmentId === target.environmentId && evidence.serviceId === target.webServiceId && evidence.scope === "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" && evidence.dockerfileOverride === "VERIFIED_EXPECTED" && typeof evidence.overrideDeploymentId === "string" && typeof evidence.overrideDeploymentSha === "string" && Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now() && end <= owner.expires);
+      return send(res, 200, JSON.stringify({ status: match ? "MATCH" : "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8");
+    }
     if (req.url === "/github-candidate" && oauth) {
       const owner = session, generation = ++owner.githubGeneration; owner.githubSelection = "source"; owner.approval = undefined; owner.intentId = undefined; owner.github = undefined; owner.githubProof = undefined;
       invalidateSharedSelection(owner, "development-test", "source");

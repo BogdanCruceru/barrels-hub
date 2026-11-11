@@ -9,8 +9,9 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<boolean> }) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
+  if (configOnly && (typeof configOnly.verifyGrant !== "function" || !settingsReader)) throw new Error("INVALID_CONFIGURATION");
   let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined, diagnostic: OAuthDiagnostic | null = null;
   let closing: Promise<void> = Promise.resolve();
   let expireTimer: ReturnType<typeof setTimeout> | undefined;
@@ -20,7 +21,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     if (disposed || server || !sessionValid()) throw new Error("SESSION_UNAVAILABLE");
     clear(); diagnostic = null;
     const flow = createSimulatedOAuth(clock());
-    const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256" });
+    const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: configOnly ? "openid project:member" : "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256", ...(configOnly ? { prompt: "consent" } : {}) });
     let resolveDone!: (value: boolean) => void;
     let settled = false;
     const completed = new Promise<boolean>(resolve => { resolveDone = resolve; });
@@ -44,17 +45,19 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
       if (!valid || !code || !verifier) { res.writeHead(400); res.end("Authentication failed"); finish(false); return; }
       res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); res.end("You may return to Update Manager.");
       const body = new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: REDIRECT, client_id: clientId, code_verifier: verifier }).toString();
-      void Promise.resolve().then(() => exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body }))).then(raw => {
+      void Promise.resolve().then(() => exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body }))).then(async raw => {
         if (disposed || settled || !sessionValid()) { finish(false); return; }
         if (typeof raw !== "object" || raw === null || Array.isArray(raw)) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
         const r = raw as Record<string, unknown>;
         if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192) { diagnostic = "TOKEN_MISSING"; finish(false); return; }
         if (r.token_type !== "Bearer") { diagnostic = "TOKEN_TYPE_INVALID"; finish(false); return; }
-        if (typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== "openid project:viewer") { diagnostic = "TOKEN_SCOPE_INVALID"; finish(false); return; }
+        if (typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== (configOnly ? "openid project:member" : "openid project:viewer")) { diagnostic = "TOKEN_SCOPE_INVALID"; finish(false); return; }
         if (!Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
-        const expiresAt = clock() + (r.expires_in as number) * 1000;
+        const expiresAt = clock() + Math.min((r.expires_in as number) * 1000, configOnly ? 120_000 : 3_600_000);
+        if (configOnly && !await configOnly.verifyGrant(r.access_token)) { diagnostic = "PERMISSION_DENIED"; finish(false); return; }
+        if (disposed || settled || !sessionValid() || clock() >= expiresAt) { finish(false); return; }
         session = { token: r.access_token, expiresAt };
-        expireTimer = setTimeout(clear, (r.expires_in as number) * 1000);
+        expireTimer = setTimeout(clear, expiresAt - clock());
         finish(true);
       }).catch(() => { if (!disposed && !settled) diagnostic = "TOKEN_EXCHANGE_FAILED"; finish(false); });
     });
@@ -64,18 +67,22 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
   }
   const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed || !sessionValid()) { clear(); return false; } return true; };
   return Object.freeze({ begin, close, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, readHistory: async (targetId: unknown = "development-test") => {
-    if (!isAuthenticated() || !session || (targetId === "development-test" ? !historyReader : !sharedHistoryReader)) return null;
+    if (configOnly || !isAuthenticated() || !session || (targetId === "development-test" ? !historyReader : !sharedHistoryReader)) return null;
     const current = session;
     try { const result = targetId === "development-test" ? await historyReader!(current.token) : await sharedHistoryReader!(current.token, targetId); return session === current && isAuthenticated() ? result : null; }
     catch { return null; }
   }, readSettings: async () => {
     if (!isAuthenticated() || !session || !settingsReader) return null;
     const current = session;
-    try { const result = await settingsReader(current.token); return session === current && isAuthenticated() ? result : null; }
+    try {
+      if (configOnly && !await configOnly.verifyGrant(current.token)) { clear(); return null; }
+      if (session !== current || !isAuthenticated()) return null;
+      const result = await settingsReader(current.token); return session === current && isAuthenticated() ? result : null;
+    }
     catch { return null; }
   }, read: async (instanceId: unknown) => {
     const empty = { status: "UNKNOWN" as const, authorizedToDeploy: false as const, observedAt: null, services: { api: null, web: null } };
-    if (!isAuthenticated() || !session) return empty;
+    if (configOnly || !isAuthenticated() || !session) return empty;
     const current = session;
     try { const result = await reader(current.token, instanceId); return session === current && isAuthenticated() ? result : empty; }
     catch { return empty; }

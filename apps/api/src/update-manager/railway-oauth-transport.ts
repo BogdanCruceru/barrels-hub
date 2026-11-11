@@ -34,6 +34,9 @@ const WEB_VARIABLE_VALUE_QUERY = `query DevtestWebDockerfileValue($projectId: St
   }
   variablesForServiceDeployment(projectId: $projectId, environmentId: $environmentId, serviceId: $serviceId)
 }`;
+// Railway documents this as the project-scoped OAuth grant inventory. No
+// project data or variable values are requested when checking consent scope.
+const DEVTEST_GRANT_QUERY = `query DevtestProjectGrant { externalWorkspaces { projects { id } } }`;
 const WEB_HISTORY_QUERY = `query DevtestWebHistory($serviceId: String!, $environmentId: String!, $input: DeploymentListInput!) {
   service(id: $serviceId) { id projectId }
   environment(id: $environmentId) { id projectId }
@@ -89,6 +92,24 @@ async function projectedJson<T>(fetcher: Fetcher, url: string, init: RequestInit
   return project(JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown);
 }
 async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> { return projectedJson(fetcher, url, init, value => value); }
+
+/** Fail closed unless Railway reports precisely the approved DevTest project. */
+export async function checkDevtestProjectGrant(token: string, fetcher: Fetcher = fetch): Promise<boolean> {
+  if (typeof token !== "string" || !token || token.length > 8192) return false;
+  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+  try {
+    return await projectedJson(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: DEVTEST_GRANT_QUERY }) }, raw => {
+      if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data) || !Array.isArray(raw.data.externalWorkspaces) || raw.data.externalWorkspaces.length > 100) return false;
+      let count = 0;
+      for (const workspace of raw.data.externalWorkspaces) {
+        if (!object(workspace) || !Array.isArray(workspace.projects) || workspace.projects.length > 100) return false;
+        for (const project of workspace.projects) { if (!object(project) || project.id !== target.projectId || ++count > 1) return false; }
+      }
+      return count === 1;
+    });
+  } catch { return false; }
+}
+export const checkTrustedDevtestProjectGrant = (token: string): Promise<boolean> => checkDevtestProjectGrant(token, fixedFetch);
 
 /** Fixed endpoint and format; network errors never escape as raw provider errors. */
 export function createRailwayOAuthTransport(fetcher: Fetcher = fetch) {
@@ -149,7 +170,7 @@ export async function readTrustedActiveDeployments(token: string, instanceId: un
 }
 
 /** Fixed DevTest Web service settings only. Injected JSON cannot create provider provenance. */
-export async function readDevtestWebSettings(token: string, fetcher: Fetcher = fetch): Promise<WebSettings> {
+async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, configOnly: boolean): Promise<WebSettings> {
   const unknown = (): WebSettings => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, build: "UNKNOWN", start: "UNKNOWN", preDeploy: "UNKNOWN", root: "UNKNOWN", builder: "UNKNOWN", dockerfile: "UNKNOWN", dockerfileOverride: "UNKNOWN", overrideDeploymentId: null, overrideDeploymentSha: null, configFile: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
   if (typeof token !== "string" || !token || token.length > 8192) return unknown();
@@ -164,7 +185,7 @@ export async function readDevtestWebSettings(token: string, fetcher: Fetcher = f
     const path = instance.dockerfilePath, config = instance.railwayConfigFile;
     let dockerfileOverride: WebSettings["dockerfileOverride"] = "UNKNOWN";
     let overrideDeploymentId: string | null = null, overrideDeploymentSha: string | null = null;
-    try {
+    if (!configOnly) try {
       const names = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_VARIABLE_NAMES_QUERY, variables: { environmentId: target.environmentId } }) });
       if (object(names) && !Object.hasOwn(names,"errors") && object(names.data) && object(names.data.environment)) {
         const env=names.data.environment, vars=env.variables;
@@ -173,7 +194,7 @@ export async function readDevtestWebSettings(token: string, fetcher: Fetcher = f
         }
       }
     } catch { /* Names unavailable: do not infer a value or absence. */ }
-    if (dockerfileOverride === "PRESENT") {
+    if (configOnly || dockerfileOverride === "PRESENT") {
       try {
         const variables = { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.webServiceId };
         const evidence = await projectedJson(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_VARIABLE_VALUE_QUERY, variables }) }, value => {
@@ -195,9 +216,18 @@ export async function readDevtestWebSettings(token: string, fetcher: Fetcher = f
   } catch { return unknown(); }
 }
 
+export const readDevtestWebSettings = (token: string, fetcher: Fetcher = fetch): Promise<WebSettings> => readDevtestWebSettingsInternal(token, fetcher, false);
+
 /** Only the fixed HTTPS transport may attest the service-settings response. */
 export async function readTrustedDevtestWebSettings(token: string): Promise<WebSettings> {
   const report = await readDevtestWebSettings(token, fixedFetch), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
+  if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { Object.freeze(report); trustedSettings.add(report); }
+  return report;
+}
+
+/** The elevated DevTest session never enumerates other services' variable names. */
+export async function readTrustedDevtestConfigSettings(token: string): Promise<WebSettings> {
+  const report = await readDevtestWebSettingsInternal(token, fixedFetch, true), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
   if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { Object.freeze(report); trustedSettings.add(report); }
   return report;
 }

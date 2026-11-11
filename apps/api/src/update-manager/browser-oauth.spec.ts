@@ -11,9 +11,10 @@ afterEach(async () => { vi.restoreAllMocks(); await Promise.all(servers.splice(0
 describe("operator-bound browser OAuth", () => {
   it("enforces session, CSRF, expiry, concurrent flow and logout without leaking tokens", async () => {
     const exchange = vi.fn(async () => ({ access_token: "synthetic-secret-value", token_type: "Bearer", scope: "openid project:viewer", expires_in: 60 }));
-    let railway: ReturnType<typeof createLocalOAuthSession> | undefined;
+    let railway: ReturnType<typeof createLocalOAuthSession> | undefined, configRailway: ReturnType<typeof createLocalOAuthSession> | undefined;
     const mockedReader = vi.fn(async () => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, authorizedToDeploy: false as const, observedAt: new Date().toISOString(), diagnostics: [], services: { api: { id: "11111111-1111-1111-1111-111111111111", sha: "a".repeat(40), state: "SUCCESS" }, web: { id: "22222222-2222-2222-2222-222222222222", sha: "b".repeat(40), state: "SUCCESS" } } }));
-    const oauth = createBrowserOAuth(valid => railway = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, mockedReader, valid));
+    const configSettings=vi.fn(async()=>({status:'OBSERVED' as const,provenance:'UNVERIFIED' as const,observedAt:new Date().toISOString(),build:'UNKNOWN' as const,start:'UNKNOWN' as const,preDeploy:'UNKNOWN' as const,root:'UNKNOWN' as const,builder:'UNKNOWN' as const,dockerfile:'UNKNOWN' as const,dockerfileOverride:'UNKNOWN' as const,overrideDeploymentId:null,overrideDeploymentSha:null,configFile:'UNKNOWN' as const,effectiveDeploymentConfiguration:'UNKNOWN' as const,authorizedToDeploy:false as const}));
+    const oauth = createBrowserOAuth(valid => railway = createLocalOAuthSession("rlwy_oaci_synthetic", exchange, Date.now, mockedReader, valid),valid => configRailway = createLocalOAuthSession("rlwy_oaci_synthetic", async()=>({access_token:'synthetic-config-secret',token_type:'Bearer',scope:'openid project:member',expires_in:60}),Date.now,mockedReader,valid,configSettings,undefined,undefined,{verifyGrant:async()=>true}));
     const reader = vi.fn(async () => ({ instanceId: "development-test", status: "UNKNOWN" as const, authorizedToDeploy: false as const, source: "SIMULATED_UNVERIFIED" as const, observedAt: new Date().toISOString(), reasons: [], services: { api: { serviceId: "synthetic-api", active: null, latest: null }, web: { serviceId: "synthetic-web", active: null, latest: null } } }));
     const server = createLocalStatusServer(pass, "synthetic page", reader, oauth); servers.push(server);
     const output = vi.spyOn(console, "log"); const errors = vi.spyOn(console, "error");
@@ -44,6 +45,15 @@ describe("operator-bound browser OAuth", () => {
     const live = await send("/live-status/development-test", "GET", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie });
     expect(live.status).toBe(200); expect(JSON.parse(live.body)).toMatchObject({ provenance: "UNVERIFIED", status: "UNKNOWN", authorizedToDeploy: false, services: { api: null, web: null } }); expect(mockedReader).toHaveBeenCalledOnce();
     expect(live.body).not.toContain("synthetic-secret-value");
+    expect((await send('/oauth/devtest-config/check','GET',fetchHeaders)).status).toBe(403);
+    expect((await send('/oauth/devtest-config/start','POST',{...same,cookie,origin:'https://attacker.invalid'})).status).toBe(403);
+    const configStart=await send('/oauth/devtest-config/start','POST',{...same,cookie});expect(configStart.status).toBe(200);
+    const configUrl=new URL(JSON.parse(configStart.body).authorizationUrl);expect(configUrl.searchParams.get('scope')).toBe('openid project:member');expect(configUrl.searchParams.get('prompt')).toBe('consent');
+    await new Promise<void>((done,fail)=>get({hostname:'127.0.0.1',port:43187,path:`/oauth/callback?code=synthetic&state=${configUrl.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`,agent:false,headers:{host:'127.0.0.1:43187'}},res=>{res.resume();res.on('end',done)}).on('error',fail));
+    await vi.waitFor(()=>expect(configRailway?.isAuthenticated()).toBe(true));
+    await vi.waitFor(async()=>expect(JSON.parse((await send('/oauth/devtest-config/status','GET',fetchHeaders)).body)).toMatchObject({state:'CONNECTED',authorizedToDeploy:false}));
+    const configCheck=await send('/oauth/devtest-config/check','GET',fetchHeaders);expect(JSON.parse(configCheck.body)).toEqual({status:'UNKNOWN',authorizedToDeploy:false});expect(configCheck.body).not.toContain('synthetic-config-secret');
+    expect((await send('/oauth/devtest-config/check','POST',{...same,cookie})).status).toBe(405);
     expect((await send("/live-status/not-approved", "GET", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie })).status).toBe(404);
     const status = await send("/status/development-test", "GET", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie });
     expect(status.status).toBe(200); expect(JSON.parse(status.body)).toMatchObject({ source: "SIMULATED_UNVERIFIED", authorizedToDeploy: false });
@@ -52,11 +62,12 @@ describe("operator-bound browser OAuth", () => {
     expect((await send("/oauth/status", "GET", fetchHeaders)).status).toBe(401);
     expect((await send("/live-status/development-test", "GET", { "sec-fetch-site": "same-origin", "sec-fetch-mode": "cors", "sec-fetch-dest": "empty", cookie })).status).toBe(401);
     expect(railway?.isAuthenticated()).toBe(false);
+    expect(configRailway?.isAuthenticated()).toBe(false);
     expect((await send("/oauth/start", "POST", { ...same, cookie })).status).toBe(401);
     const next = (await login()).cookie; const now = Date.now(); vi.spyOn(Date, "now").mockReturnValue(now + 900001);
     expect((await send("/oauth/start", "POST", { ...same, cookie: next })).status).toBe(401);
     const logs = JSON.stringify([output.mock.calls, errors.mock.calls]);
-    for (const value of [pass, cookie, "synthetic-secret-value", "code=synthetic"]) expect(logs).not.toContain(value);
+    for (const value of [pass, cookie, "synthetic-secret-value", "synthetic-config-secret", "code=synthetic"]) expect(logs).not.toContain(value);
   });
   it("does not exchange a callback after its owner becomes invalid", async () => {
     let valid = true; const exchange = vi.fn(async () => ({}));

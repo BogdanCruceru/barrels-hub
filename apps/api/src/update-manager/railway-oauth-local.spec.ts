@@ -15,6 +15,32 @@ afterEach(async () => {
 });
 
 describe("local OAuth callback with synthetic transport", () => {
+  it("isolates the DevTest configuration scope, forces consent and expires it", async () => {
+    let now=1_800_000_000_000;const grant=vi.fn(async()=>true),reader=vi.fn(async()=>{throw Error('NOT_ALLOWED')}),settings=vi.fn(async()=>({status:'OBSERVED' as const,provenance:'UNVERIFIED' as const,observedAt:new Date().toISOString(),build:'UNKNOWN' as const,start:'UNKNOWN' as const,preDeploy:'UNKNOWN' as const,root:'UNKNOWN' as const,builder:'UNKNOWN' as const,dockerfile:'UNKNOWN' as const,dockerfileOverride:'UNKNOWN' as const,overrideDeploymentId:null,overrideDeploymentSha:null,configFile:'UNKNOWN' as const,effectiveDeploymentConfiguration:'UNKNOWN' as const,authorizedToDeploy:false as const}));
+    const session=createLocalOAuthSession(clientId,async()=>({access_token:'synthetic-private',token_type:'Bearer',scope:'openid project:member',expires_in:3600}),()=>now,reader,()=>true,settings,undefined,undefined,{verifyGrant:grant});
+    try {
+      const flow=await session.begin(),auth=new URL(flow.authorizationUrl);expect(auth.searchParams.get('scope')).toBe('openid project:member');expect(auth.searchParams.get('prompt')).toBe('consent');expect(auth.searchParams.get('code_challenge_method')).toBe('S256');
+      expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);expect(await flow.completed).toBe(true);
+      expect(await session.read('development-test')).toMatchObject({status:'UNKNOWN',authorizedToDeploy:false});expect(await session.readHistory()).toBeNull();expect(reader).not.toHaveBeenCalled();
+      expect(await session.readSettings()).not.toBeNull();expect(grant).toHaveBeenCalledTimes(2);expect(settings).toHaveBeenCalledOnce();expect(JSON.stringify(session)).not.toContain('synthetic-private');
+      now+=120000;expect(session.isAuthenticated()).toBe(false);expect(await session.readSettings()).toBeNull();
+    } finally {await session.close();}
+  });
+  it("rejects denied consent and a wrong-project configuration grant", async () => {
+    const exchange=vi.fn(async()=>({access_token:'synthetic',token_type:'Bearer',scope:'openid project:member',expires_in:60})),settings=vi.fn(async()=>null as never),grant=vi.fn(async()=>false);
+    const denied=createLocalOAuthSession(clientId,exchange,Date.now,undefined,()=>true,settings,undefined,undefined,{verifyGrant:grant});
+    try {const flow=await denied.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?error=access_denied&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(400);expect(await flow.completed).toBe(false);expect(exchange).not.toHaveBeenCalled();}
+    finally {await denied.close();}
+    const wrong=createLocalOAuthSession(clientId,exchange,Date.now,undefined,()=>true,settings,undefined,undefined,{verifyGrant:grant});
+    try {const flow=await wrong.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);expect(await flow.completed).toBe(false);expect(wrong.isAuthenticated()).toBe(false);expect(await wrong.readSettings()).toBeNull();expect(settings).not.toHaveBeenCalled();}
+    finally {await wrong.close();}
+  });
+  it("drops the configuration session if the provider grant changes after consent", async () => {
+    let granted=true;const grant=vi.fn(async()=>granted),settings=vi.fn(async()=>null as never);
+    const session=createLocalOAuthSession(clientId,async()=>({access_token:'synthetic',token_type:'Bearer',scope:'openid project:member',expires_in:60}),Date.now,undefined,()=>true,settings,undefined,undefined,{verifyGrant:grant});
+    try {const flow=await session.begin(),auth=new URL(flow.authorizationUrl);expect(await callback(`/oauth/callback?code=synthetic&state=${auth.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`)).toBe(200);expect(await flow.completed).toBe(true);granted=false;expect(await session.readSettings()).toBeNull();expect(session.isAuthenticated()).toBe(false);expect(settings).not.toHaveBeenCalled();}
+    finally {await session.close();}
+  });
   it("binds settings reads to the current session and discards a result after logout", async () => {
     let active = true, finish!: (value: any) => void;
     const fakeResult = { status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, observedAt: new Date().toISOString(), build: "EXPECTED_WEB_BUILD" as const, start: "DEV_SERVER_SETTING" as const, preDeploy: "NONE" as const, root: "ROOT" as const, builder: "RAILPACK" as const, dockerfile: "UNSET" as const, dockerfileOverride: "UNKNOWN" as const, overrideDeploymentId: null, overrideDeploymentSha: null, configFile: "EXPECTED_SERVICE_FILE" as const, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const };
