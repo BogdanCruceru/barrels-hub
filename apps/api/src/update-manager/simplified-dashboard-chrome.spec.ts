@@ -12,13 +12,14 @@ const fixture = vi.hoisted(() => ({
   connected: false, configConnected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000,
   githubCalls: 0, journalCalls: 0, journalPath: '', journalUnavailable: false, requests: [] as string[],
   githubProofs: new WeakSet<object>(), railwayProofs: new WeakSet<object>(), settingsProofs: new WeakSet<object>(), historyProofs: new WeakSet<object>(), diffProofs: new WeakSet<object>(),
-  recovery: null as any, localBackup: null as any, settingsMode: "none", historyMode: "none", smokeMode: "none", appSessionMode: "valid", devtestRefEnabled: false, liveFake: null as any, liveCalls: [] as any[], credentialReads: 0, appSessionReads: 0, appSmokeReads: 0, smokeProofs: new WeakSet<object>(), authProofs: new WeakSet<object>(),
-  wait: null as Promise<void> | null, release: null as (() => void) | null,
+  recovery: null as any, localBackup: null as any, settingsMode: "none", historyMode: "none", smokeMode: "none", appSessionMode: "valid", projectCredentialMode: "valid", devtestRefEnabled: false, liveFake: null as any, liveCalls: [] as any[], credentialReads: 0, appSessionReads: 0, appSmokeReads: 0, smokeProofs: new WeakSet<object>(), authProofs: new WeakSet<object>(),
+  wait: null as Promise<void> | null, release: null as (() => void) | null, autoDeploy: false, delayedDeploy: false, exactDevtest: false, dispatchMode: 'accepted',
 }));
 const candidate = "2bdd69898676d6129fb0fd9cca08e9769fcc5f91";
 const baseline = "155039f0f8dc0459cdfb87ae109901376e760b7f";
 const selection = "client-web-ios-2bdd6989";
 const devSource = "e".repeat(40), devApi = "f".repeat(40);
+const readinessSha = 'b11f5ff60486771beafc87734e4f55bef94d020d', readinessWeb = 'f2b73e6992f38c5693dbb401bc4f339f3b630551', readinessApi = 'ef323e859a961782b859a0b871447852e2a8b648';
 vi.mock("./approved-read-only-targets", async importOriginal => {
   const actual=await importOriginal<typeof import("./approved-read-only-targets")>();
   const ref="refs/heads/candidate/synthetic-devtest-web";
@@ -58,6 +59,9 @@ vi.mock("./railway-exact-sha-http", async importOriginal => {
     fixture.credentialReads++; const credential=await credentials();
     if (credential!=="synthetic-project-token" || !await revalidate()) throw Error("SYNTHETIC_DISPATCH_REJECTED");
     fixture.liveCalls.push(input);
+    if(fixture.dispatchMode==='timeout')return {outcome:'UNKNOWN' as const,reason:'TIMEOUT_UNKNOWN',deploymentId:null,authorizedToDeploy:false as const,retry:false as const};
+    if(fixture.delayedDeploy){fixture.railwayMode='different';fixture.historyMode='building';fixture.smokeMode='valid';}
+    else if(fixture.autoDeploy){fixture.railwayMode='deployed';fixture.historyMode='deployed';fixture.smokeMode='valid';}
     return {outcome:"UNKNOWN" as const,reason:"SYNTHETIC_ACCEPTED",deploymentId:"33333333-3333-3333-3333-333333333333",authorizedToDeploy:false as const,retry:false as const};
   }};
 });
@@ -66,12 +70,12 @@ async function exercise(viewport: { width: number; height: number }, test: (page
   const root=resolve(process.cwd()), temp=mkdtempSync(join(root,".simplified-chrome-"));
   if(!temp.startsWith(root+sep+".simplified-chrome-"))throw Error("TEMP_INVALID");
   const pass="synthetic-dashboard-password-123456", html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");
-  fixture.connected=false;fixture.configConnected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.githubCalls=0;fixture.journalCalls=0;fixture.journalUnavailable=false;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.smokeMode="none";fixture.appSessionMode="valid";fixture.devtestRefEnabled=false;fixture.liveCalls=[];fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();fixture.smokeProofs=new WeakSet();fixture.authProofs=new WeakSet();
+  fixture.connected=false;fixture.configConnected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.githubCalls=0;fixture.journalCalls=0;fixture.journalUnavailable=false;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.smokeMode="none";fixture.appSessionMode="valid";fixture.projectCredentialMode='valid';fixture.devtestRefEnabled=false;fixture.liveCalls=[];fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.autoDeploy=false;fixture.delayedDeploy=false;fixture.exactDevtest=false;fixture.dispatchMode='accepted';fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();fixture.smokeProofs=new WeakSet();fixture.authProofs=new WeakSet();
   const oauth={begin:async()=>"",beginDevtestConfig:async()=>{fixture.configConnected=true;return 'https://backboard.railway.com/oauth/auth?scope=openid%20project%3Amember&prompt=consent&code_challenge_method=S256&redirect_uri=http%3A%2F%2F127.0.0.1%3A43187%2Foauth%2Fcallback'},devtestConfigState:()=>fixture.configConnected?'CONNECTED' as const:'DISCONNECTED' as const,close:()=>{fixture.connected=false;fixture.configConnected=false},state:()=>fixture.connected?"CONNECTED" as const:"DISCONNECTED" as const,read:async(id:string)=>{
     if(!fixture.connected)return {instanceId:id,provenance:"UNVERIFIED",status:"UNKNOWN",authorizedToDeploy:false};
     if(fixture.railwayMode==="network")throw Error("SYNTHETIC_NETWORK_FAILURE");
     const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id===id)!, now=Date.now(), start=fixture.railwayMode==="stale"?now-60000:now;
-    const proof={instanceId:id,projectId:fixture.railwayMode==="wrong-target"?"wrong":t.projectId,environmentId:t.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt:new Date(start).toISOString(),expiresAt:new Date(start+fixture.ttl).toISOString(),services:{api:{serviceId:t.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:id==="development-test"?devApi:baseline,state:"SUCCESS"},web:{serviceId:t.webServiceId,id:fixture.railwayMode==="contradictory"?"11111111-1111-1111-1111-111111111111":fixture.railwayMode==="deployed"?"33333333-3333-3333-3333-333333333333":"22222222-2222-2222-2222-222222222222",sha:id==="development-test"?(fixture.railwayMode==="different"?"d".repeat(40):fixture.railwayMode==="different-again"?"9".repeat(40):devSource):baseline,state:"SUCCESS"}}};
+    const proof={instanceId:id,projectId:fixture.railwayMode==="wrong-target"?"wrong":t.projectId,environmentId:t.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt:new Date(start).toISOString(),expiresAt:new Date(start+fixture.ttl).toISOString(),services:{api:{serviceId:t.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:id==="development-test"?(fixture.exactDevtest?readinessApi:devApi):baseline,state:"SUCCESS"},web:{serviceId:t.webServiceId,id:fixture.railwayMode==="contradictory"?"11111111-1111-1111-1111-111111111111":fixture.railwayMode==="deployed"?"33333333-3333-3333-3333-333333333333":"22222222-2222-2222-2222-222222222222",sha:id==="development-test"?(fixture.exactDevtest?(fixture.railwayMode==='deployed'?readinessSha:readinessWeb):fixture.railwayMode==="different"?"d".repeat(40):fixture.railwayMode==="different-again"?"9".repeat(40):devSource):baseline,state:"SUCCESS"}}};
     fixture.railwayProofs.add(proof);return proof;
   },readWebSettings:async()=>{
     if(!fixture.connected || fixture.settingsMode==='none')return null;
@@ -82,14 +86,15 @@ async function exercise(viewport: { width: number; height: number }, test: (page
   },readWebHistory:async()=>{
     if(!fixture.connected || fixture.historyMode==='none')return null;
     const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=fixture.historyMode==='stale'?now-60000:now;
-    const deployed=fixture.historyMode==='deployed',proof={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),current:{id:deployed?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',sha:fixture.historyMode==='wrong-current'?'c'.repeat(40):devSource,canRollback:true},previous:{id:fixture.historyMode==='different-previous'?'44444444-4444-4444-4444-444444444444':'33333333-3333-3333-3333-333333333333',sha:'a'.repeat(40),createdAt:new Date(start-10000).toISOString()},recent:deployed?[{id:'33333333-3333-3333-3333-333333333333',sha:devSource,status:'SUCCESS',createdAt:new Date(start).toISOString()}]:[],rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false};
+    const deployed=fixture.historyMode==='deployed',building=fixture.historyMode==='building',proof={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),current:{id:deployed?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',sha:fixture.exactDevtest?(deployed?readinessSha:readinessWeb):building?'d'.repeat(40):fixture.historyMode==='wrong-current'?'c'.repeat(40):devSource,canRollback:true},previous:{id:fixture.historyMode==='different-previous'?'44444444-4444-4444-4444-444444444444':'33333333-3333-3333-3333-333333333333',sha:'a'.repeat(40),createdAt:new Date(start-10000).toISOString()},recent:deployed||building?[{id:'33333333-3333-3333-3333-333333333333',sha:fixture.exactDevtest?readinessSha:devSource,status:deployed?'SUCCESS':'BUILDING',createdAt:new Date(start).toISOString()}]:[],rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false};
+    if(building){fixture.historyMode='deployed';fixture.railwayMode='deployed';}
     if(fixture.historyMode!=='forged')fixture.historyProofs.add(proof);return proof;
   }};
   const journal=join(temp,"synthetic-journal.sqlite");
   fixture.journalPath=journal;
   const fakeTarget=APPROVED_READ_ONLY_TARGETS.find(value=>value.id===(sharedTarget??'development-test'))!;
   fixture.liveFake=createExactShaHttpTestDouble({kind:"response",status:200,body:JSON.stringify({data:{serviceInstanceDeployV2:"33333333-3333-3333-3333-333333333333"}})},{kind:'response',status:200,body:JSON.stringify({data:{projectToken:{projectId:fakeTarget.projectId,environmentId:fakeTarget.environmentId}}})});
-  const server=createLocalStatusServer(pass,html,undefined,oauth,undefined,()=>{fixture.journalCalls++;if(!allowSyntheticJournal||fixture.journalUnavailable)throw Error("SYNTHETIC_PRIVATE_JOURNAL_ERROR");return new DevtestApprovalStore(journal,sharedTarget?{newVersion:5}:undefined)},()=>readDevtestPendingOperations(journal),allowConfiguredLive||allowFakeLive&&!sharedTarget?async()=>"synthetic-project-token":undefined,allowConfiguredLive?{enabled:true,appSession:async()=>{fixture.appSessionReads++;if(fixture.appSessionMode==='fail')throw Error('synthetic-private-error');return {token:'synthetic-app-token',userId:'11111111-1111-1111-1111-111111111111'}}}:allowFakeLive?{enabled:true,fake:fixture.liveFake}:undefined);
+  const server=createLocalStatusServer(pass,html,undefined,oauth,undefined,()=>{fixture.journalCalls++;if(!allowSyntheticJournal||fixture.journalUnavailable)throw Error("SYNTHETIC_PRIVATE_JOURNAL_ERROR");return new DevtestApprovalStore(journal,sharedTarget?{newVersion:5}:undefined)},()=>readDevtestPendingOperations(journal),allowConfiguredLive||allowFakeLive&&!sharedTarget?async()=>{if(fixture.projectCredentialMode==='fail')throw Error('synthetic-private-error');return 'synthetic-project-token'}:undefined,allowConfiguredLive?{enabled:true,appSession:async()=>{fixture.appSessionReads++;if(fixture.appSessionMode==='fail')throw Error('synthetic-private-error');return {token:'synthetic-app-token',userId:'11111111-1111-1111-1111-111111111111'}}}:allowFakeLive?{enabled:true,fake:fixture.liveFake}:undefined);
   server.on("request",req=>fixture.requests.push(req.url??""));
   let browser:BrowserContext|undefined;
   try {
@@ -97,7 +102,7 @@ async function exercise(viewport: { width: number; height: number }, test: (page
     const origin=`http://127.0.0.1:${address.port}`;
     browser=await chromium.launchPersistentContext(join(temp,"profile"),{executablePath:"C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",headless:true,chromiumSandbox:true,viewport,httpCredentials:{username:"operator",password:pass,origin},timeout:15000});
     await browser.route("**/*",async route=>{if(new URL(route.request().url()).origin===origin)await route.continue();else await route.abort()});
-    const page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+"/"))?.status()).toBe(200);fixture.connected=true;
+    const page=browser.pages()[0]??await browser.newPage();expect((await page.goto(origin+"/"))?.status()).toBe(200);await page.locator('#workflow-details').evaluate(element=>{(element as HTMLDetailsElement).open=true});fixture.connected=true;
     await test(page);
     expect(fixture.journalCalls).toBe(allowSyntheticJournal?1:0);
     expect(fixture.requests.some(path=>/^\/(?:client-web-approval|client-web-intent|devtest-approval|devtest-intent)/.test(path))).toBe(false);
@@ -117,6 +122,150 @@ async function verify(page: Page) {
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it("verifies, confirms once, dispatches and checks the simulated DevTest result automatically",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.autoDeploy=true;
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#workflow-details').evaluate(element=>{(element as HTMLDetailsElement).open=false});
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
+      const button=page.getByRole('button',{name:'Verifică și instalează'});await expect.poll(async()=>await button.isEnabled()).toBe(true);
+      let dialogs=0,summary='';page.on('dialog',async dialog=>{dialogs++;summary=dialog.message();await dialog.accept()});await button.click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText(),{timeout:10000}).toContain('Web verificat');
+      expect(dialogs).toBe(1);for(const value of [t.projectId,t.environmentId,t.webServiceId,t.apiServiceId,devSource,'Recuperare','NOT_TESTED'])expect(summary).toContain(value);
+      expect(fixture.liveCalls).toHaveLength(1);expect(fixture.liveCalls[0]).toMatchObject({targetId:'development-test',projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,sha:devSource});expect(fixture.liveCalls[0].serviceId).not.toBe(t.apiServiceId);
+      expect(fixture.appSessionReads).toBe(1);expect(fixture.appSmokeReads).toBe(1);expect(readDevtestPendingOperations(fixture.journalPath).operations).toHaveLength(0);expect(await button.isDisabled()).toBe(true);
+      expect(fixture.requests.some(path=>path==='/oauth/start'||path==='/oauth/devtest-config/start')).toBe(false);
+      expect(await page.locator('#oneclick-result').innerText()).not.toContain('synthetic-app-token');
+    },true,false,'development-test',true);
+  },30000);
+  it("cancels the one-click confirmation without opening a journal or dispatching",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
+      page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('Operație anulată');
+      expect(fixture.liveFake.calls()).toHaveLength(0);expect(fixture.credentialReads).toBe(0);
+      const attack=await page.request.post(new URL('/web-only-oneclick',page.url()).href,{headers:{Origin:'https://unauthorized.invalid','X-Update-Manager-Request':'1'},data:''});expect(attack.status()).toBe(403);
+    },false,true,'development-test');
+  },30000);
+  it("blocks a changed candidate after one-click confirmation before journal or transport",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
+      page.once('dialog',async dialog=>{fixture.githubMode='mismatch';await dialog.accept()});await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('BLOCKED');expect(fixture.liveFake.calls()).toHaveLength(0);expect(fixture.credentialReads).toBe(0);
+    },false,true,'development-test');
+  },30000);
+  it("reuses an already prepared DevTest operation from the same session without creating a duplicate",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.autoDeploy=true;
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
+      await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await prepare.click();await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('PREPARED_NOT_EXECUTED');
+      const old=readDevtestPendingOperations(fixture.journalPath).operations[0]!;await page.locator('#workflow-details').evaluate(element=>{(element as HTMLDetailsElement).open=false});
+      page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('Web verificat');
+      const db=new DatabaseSync(fixture.journalPath,{readOnly:true});try{expect(db.prepare('SELECT id,state FROM attempts').all()).toEqual([{id:old.id,state:'VERIFIED_SUCCESS'}]);expect(db.prepare('SELECT count(*) AS count FROM approvals').get()?.count).toBe(1)}finally{db.close()}expect(fixture.liveCalls).toHaveLength(1);
+    },true,false,'development-test',true);
+  },30000);
+  it("reuses the exact published DevTest candidate and baselines with synthetic provider responses",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.exactDevtest=true;fixture.railwayMode='different';fixture.autoDeploy=true;
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:readinessSha,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="devtest-web-readiness-b11f5ff"]').count()).toBe(1);await page.locator('#primary-update').selectOption('devtest-web-readiness-b11f5ff');
+      await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await prepare.click();await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('PREPARED_NOT_EXECUTED');
+      const old=readDevtestPendingOperations(fixture.journalPath).operations[0]!;expect(old).toMatchObject({sha:readinessSha,baseline:{webSha:readinessWeb,apiSha:readinessApi}});let summary='';page.once('dialog',async dialog=>{summary=dialog.message();await dialog.accept()});await page.getByRole('button',{name:'Verifică și instalează'}).click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('Web verificat');for(const value of [readinessSha,readinessWeb,readinessApi,t.projectId,t.environmentId,t.webServiceId,t.apiServiceId])expect(summary).toContain(value);expect(fixture.liveCalls).toHaveLength(1);expect(fixture.liveCalls[0].serviceId).toBe(t.webServiceId);
+      const db=new DatabaseSync(fixture.journalPath,{readOnly:true});try{expect(db.prepare('SELECT id,state FROM attempts').all()).toEqual([{id:old.id,state:'VERIFIED_SUCCESS'}])}finally{db.close()}
+    },true,false,'development-test',true);
+  },30000);
+  it("stops an uncertain one-click dispatch and offers only reconciliation",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.dispatchMode='timeout';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Verifică și instalează'}).click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('RECONCILIATION_REQUIRED');expect(await page.getByRole('button',{name:'Verifică și instalează'}).isDisabled()).toBe(true);expect(await page.locator('#oneclick-result').getByRole('button',{name:'Verifică rezultatul'}).count()).toBe(1);
+      expect(fixture.liveCalls).toHaveLength(1);expect(readDevtestPendingOperations(fixture.journalPath).operations[0]).toMatchObject({state:'RECONCILIATION_REQUIRED'});
+      fixture.connected=false;await page.locator('#primary-target').selectOption('client-production');await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');await page.getByRole('button',{name:'Verifică și instalează'}).click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('operație anterioară de verificat');expect(await page.locator('#oneclick-result').getByRole('button',{name:'Verifică rezultatul'}).count()).toBe(1);expect(fixture.liveCalls).toHaveLength(1);
+    },true,false,'development-test',true);
+  },30000);
+  it("does not fence a dispatch when the local project credential is unavailable",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.autoDeploy=true;fixture.projectCredentialMode='fail';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Verifică și instalează'}).click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('nu a fost furnizată');const old=readDevtestPendingOperations(fixture.journalPath).operations[0]!;expect(old.state).toBe('PREPARED_NOT_EXECUTED');expect(old.dispatchAt).toBeUndefined();expect(fixture.liveCalls).toHaveLength(0);
+      fixture.projectCredentialMode='valid';page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('Web verificat');expect(fixture.liveCalls).toHaveLength(1);const db=new DatabaseSync(fixture.journalPath,{readOnly:true});try{expect(db.prepare('SELECT id FROM attempts').all()).toEqual([{id:old.id}])}finally{db.close()}
+    },true,false,'development-test',true);
+  },30000);
+  it("polls a running synthetic deployment without retrying the mutation",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.delayedDeploy=true;
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Verifică și instalează'}).click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText(),{timeout:12000}).toContain('Web verificat');expect(fixture.liveCalls).toHaveLength(1);expect(fixture.requests.filter(path=>path.startsWith('/web-only-result?')).length).toBeGreaterThan(1);
+    },true,false,'development-test',true);
+  },30000);
+  it("keeps success unverified if the authenticated smoke is unavailable and reconciles without redispatch",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.autoDeploy=true;fixture.appSessionMode='fail';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Verifică și instalează'}).click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('RECONCILIATION_REQUIRED');expect(fixture.liveCalls).toHaveLength(1);expect(readDevtestPendingOperations(fixture.journalPath).operations[0]).toMatchObject({state:'DISPATCH_RECORDED'});
+      fixture.appSessionMode='valid';await page.locator('#oneclick-result').getByRole('button',{name:'Verifică rezultatul'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('Web verificat');expect(fixture.liveCalls).toHaveLength(1);
+    },true,false,'development-test',true);
+  },30000);
+  it("keeps Client Production installation unavailable under the DevTest live opt-in",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='client-production')!,now=Date.now();fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:candidate,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await selectClient(page);await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('Instalarea reală este dezactivată');expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+      const wrong=await page.evaluate(async()=>(await fetch('/web-only-oneclick?target=commercial&selection=source')).status);expect(wrong).toBe(404);
+    },false,false,'client-production',true);
+  },30000);
+  it("waits automatically for an earlier session approval to expire and reuses its prepared operation",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.autoDeploy=true;
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      const choose=async()=>{await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate')};
+      await choose();await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await prepare.click();await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('PREPARED_NOT_EXECUTED');
+      const old=readDevtestPendingOperations(fixture.journalPath).operations[0]!;const db=new DatabaseSync(fixture.journalPath);try{const start=new Date(Date.now()-10000).toISOString(),end=new Date(Date.now()+2500).toISOString();db.prepare('UPDATE approvals SET created_at=?, expires_at=? WHERE id=(SELECT approval_id FROM attempts WHERE id=?)').run(start,end,old.id);db.prepare('UPDATE attempts SET created_at=? WHERE id=?').run(start,old.id)}finally{db.close()}
+      const invalidated=await page.evaluate(async()=>(await fetch('/devtest-web-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status);expect(invalidated).toBe(200);await page.reload();fixture.connected=true;await choose();
+      let dialogs=0;page.on('dialog',async dialog=>{dialogs++;await dialog.accept()});await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('așteaptă expirarea aprobării');await expect.poll(async()=>await page.locator('#oneclick-result').innerText(),{timeout:12000}).toContain('Web verificat');
+      expect(dialogs).toBe(1);expect(fixture.liveCalls).toHaveLength(1);const audit=new DatabaseSync(fixture.journalPath,{readOnly:true});try{expect(audit.prepare('SELECT id,state FROM attempts').all()).toEqual([{id:old.id,state:'VERIFIED_SUCCESS'}]);expect(audit.prepare('SELECT count(*) AS count FROM approvals').get()?.count).toBe(2)}finally{audit.close()}
+    },true,false,'development-test',true);
+  },30000);
+  it("refreshes short-lived evidence after the operator reviews the final one-click confirmation",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.autoDeploy=true;fixture.ttl=1200;
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
+      page.once('dialog',async dialog=>{await new Promise(done=>setTimeout(done,1500));await dialog.accept()});await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText(),{timeout:10000}).toContain('Web verificat');expect(fixture.liveCalls).toHaveLength(1);
+    },true,false,'development-test',true);
+  },30000);
+  it("rejects replaced, missing and replayed review capabilities and fences concurrent dispatch",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      const statuses=await page.evaluate(async()=>{
+        const url='/web-only-oneclick?target=development-test&selection=test-web-candidate';
+        const post=async(id?:string,path='/web-only-oneclick')=>(await fetch(path,{method:'POST',headers:{'X-Update-Manager-Request':'1',...(id?{'X-Update-Manager-Review':id}:{})}})).status;
+        const cancelled=await(await fetch(url)).json(),cancel=await post(cancelled.reviewId,'/web-only-oneclick/cancel'),afterCancel=await post(cancelled.reviewId),first=await(await fetch(url)).json(),second=await(await fetch(url)).json();
+        const missing=await post(),replaced=await post(first.reviewId),concurrent=await Promise.all([post(second.reviewId),post(second.reviewId)]),replay=await post(second.reviewId);
+        return {cancel,afterCancel,missing,replaced,concurrent,replay};
+      });
+      expect(statuses.cancel).toBe(200);expect(statuses.afterCancel).toBe(403);expect(statuses.missing).toBe(403);expect(statuses.replaced).toBe(403);expect(statuses.concurrent.filter(value=>value===202)).toHaveLength(1);expect(statuses.concurrent.filter(value=>[403,409].includes(value))).toHaveLength(1);expect(statuses.replay).toBe(403);expect(fixture.liveFake.calls()).toHaveLength(1);
+      expect(readDevtestPendingOperations(fixture.journalPath).operations[0]).toMatchObject({state:'DISPATCH_RECORDED'});
+    },true,true,'development-test');
+  },30000);
+  it("does not present a final confirmation for stale GitHub evidence or an unapproved ref",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.githubMode='stale';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+90000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      const wrong=await page.evaluate(async()=>(await fetch('/web-only-oneclick?target=development-test&selection=unapproved')).status);expect(wrong).toBe(404);
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
+      let dialogs=0;page.on('dialog',async dialog=>{dialogs++;await dialog.dismiss()});await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('BLOCKED');expect(dialogs).toBe(0);expect(fixture.liveFake.calls()).toHaveLength(0);
+    },false,true,'development-test');
+  },30000);
   it("checks the DevTest configuration through a separate consent action without enabling deployment",async()=>{
     await exercise({width:1280,height:800},async page=>{
       fixture.settingsMode='override-valid';
@@ -374,7 +523,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       const old=readDevtestPendingOperations(fixture.journalPath).operations[0]!;
       const db=new DatabaseSync(fixture.journalPath);try{const start=new Date(Date.now()-120000).toISOString(),end=new Date(Date.now()-1000).toISOString();db.prepare('UPDATE approvals SET created_at=?, expires_at=? WHERE id=(SELECT approval_id FROM attempts WHERE id=?)').run(start,end,old.id);db.prepare('UPDATE attempts SET created_at=? WHERE id=?').run(start,old.id)}finally{db.close()}
       const invalidate=await page.evaluate(async()=>(await fetch('/devtest-web-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status);expect(invalidate).toBe(200);
-      await page.reload();fixture.connected=true;await prepare();expect(await page.locator('#primary-result').innerText()).toContain('pregătire locală anterioară');
+      await page.reload();await page.locator('#workflow-details').evaluate(element=>{(element as HTMLDetailsElement).open=true});fixture.connected=true;await prepare();expect(await page.locator('#primary-result').innerText()).toContain('pregătire locală anterioară');
       const withoutNewApproval=await page.evaluate(async()=>(await fetch('/web-only-confirm',{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status);expect(withoutNewApproval).toBe(403);expect(fixture.liveFake.calls()).toHaveLength(0);
       page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).click();
       await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('PREPARED_NOT_EXECUTED');

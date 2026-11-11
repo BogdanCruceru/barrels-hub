@@ -383,7 +383,7 @@ export function readDevtestPendingOperations(file: string) {
     if (rows.length > 100) return result("UNKNOWN");
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
     const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
-    const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
+    const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; reapprovalAvailableAt?: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
     for (const row of rows) {
       if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(version >= 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : []), ...(version === 5 ? ["DISPATCH_RECORDED", "VERIFIED_SUCCESS"] : [])].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
       const sharedTarget = version === 5 && row.action === sharedWebAction ? [target, clientTarget].find(fixed => row.project_id === fixed.projectId && row.environment_id === fixed.environmentId && row.api_service_id === fixed.apiServiceId && row.web_service_id === fixed.webServiceId) : undefined;
@@ -402,7 +402,13 @@ export function readDevtestPendingOperations(file: string) {
         continue;
       }
       if (row.state === "DISPATCH_RECORDED" && (!sharedTarget || !row.dispatch_at)) return result("UNKNOWN");
-      operations.push({ id: row.id, ...(sharedTarget ? { targetId: sharedTarget.id } : {}), state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
+      let reapprovalAvailableAt: string | undefined;
+      if (sharedTarget?.id === "development-test" && row.state === "PREPARED_NOT_EXECUTED") {
+        const approvals = db.prepare("SELECT created_at,expires_at FROM approvals WHERE action=? LIMIT 101").all(renewalAction(row.id));
+        if (approvals.length > 100 || approvals.some(a => !date(a.created_at) || !date(a.expires_at) || Date.parse(a.created_at as string) > Date.now() || Date.parse(a.expires_at as string) <= Date.parse(a.created_at as string) || Date.parse(a.expires_at as string) - Date.parse(a.created_at as string) > 120000)) return result("UNKNOWN");
+        reapprovalAvailableAt = new Date(Math.max(Date.parse(row.expires_at), ...approvals.map(a => Date.parse(a.expires_at as string)))).toISOString();
+      }
+      operations.push({ id: row.id, ...(sharedTarget ? { targetId: sharedTarget.id } : {}), state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(reapprovalAvailableAt ? { reapprovalAvailableAt } : {}), ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
     }
     return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const };
   } catch { return result("UNKNOWN"); } finally { db?.close(); }
