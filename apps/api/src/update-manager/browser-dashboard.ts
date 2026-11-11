@@ -1,10 +1,14 @@
-/** Separate browser candidate: synthetic fixtures only; no provider access. */
+/** Local browser dashboard; provider observations and live execution have separate gates. */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { createLocalStatusServer } from "./local-status-server";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import type { readRailwayStatus } from "./railway-read-only";
-import { createBrowserOAuth } from "./browser-oauth";
+import { createBrowserOAuth, createPersistentBrowserOAuth } from "./browser-oauth";
+import { authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession } from "./https-health-collector";
+import { createWindowsDevtestCredentialVault, createWindowsDevtestProjectCredentialVault, createWindowsViewerCredentialVault } from "./windows-credential-vault";
+import { requestWindowsDevtestCredentials, requestWindowsDevtestProjectToken } from "./windows-devtest-prompt";
+import { createDevtestProjectCredentialControl, requireValidDevtestProjectCredential } from "./devtest-project-credential";
 
 const fixtureReader: typeof readRailwayStatus = async input => {
   const id = typeof input === "object" && input !== null && "instanceId" in input ? input.instanceId : null;
@@ -40,26 +44,29 @@ export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.st
   return requestTerminalSecret("Token de proiect Railway DevTest (nu este afișat; Esc anulează): ", input, output, 120_000, signal);
 }
 
-/** The user identity in a JWT is only a hint; the target API must authenticate it. */
-export async function requestDevtestApplicationSession(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr): Promise<{ token: string; userId: string }> {
-  const token = await requestTerminalSecret("Tokenul sesiunii existente a aplicației DevTest (nu este afișat; Esc anulează): ", input, output);
+/** Read the existing application credentials privately, then authenticate only to fixed DevTest. */
+export async function requestDevtestApplicationSession(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr, signal?: AbortSignal, authenticate = authenticateDevtestApplication): Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }> {
+  let username = "", pin = "";
   try {
-    if (token.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(token)) throw Error();
-    const claims: unknown = JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"));
-    if (!claims || typeof claims !== "object" || Array.isArray(claims)) throw Error();
-    const value = claims as Record<string, unknown>, userId = value.userId ?? value.sub;
-    if (value.userId !== undefined && value.sub !== undefined && value.userId !== value.sub || typeof userId !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(userId)) throw Error();
-    return { token, userId };
+    username = await requestTerminalSecret("Utilizatorul aplicației DevTest (ascuns; Esc anulează): ", input, output, 120_000, signal);
+    pin = await requestTerminalSecret("PIN-ul aplicației DevTest (ascuns; Esc anulează): ", input, output, 120_000, signal);
+    return await authenticate({ username, pin }, signal);
   } catch { throw Error("APPLICATION_SESSION_UNAVAILABLE"); }
+  finally { username = ""; pin = ""; }
 }
 
 /** Live mode is explicit process opt-in; the credential is requested lazily. */
-export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
-  const live = process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1" && !process.env.VITEST;
-  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin, undefined, undefined, live ? signal => requestDevtestProjectToken(process.stdin, process.stderr, signal) : undefined, live ? { enabled: true, appSession: requestDevtestApplicationSession } : undefined);
+export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: { persistentViewer?: boolean; persistentDevtestSession?: boolean; persistentDevtestProjectCredential?: boolean }) {
+  const live = !process.env.VITEST && (options?.persistentDevtestProjectCredential === true || process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1");
+  const oauth = options?.persistentViewer ? createPersistentBrowserOAuth(createWindowsViewerCredentialVault()) : createBrowserOAuth();
+  const vault = options?.persistentDevtestSession ? createWindowsDevtestCredentialVault() : undefined;
+  const appSession = vault ? (signal?: AbortSignal) => persistentDevtestApplicationSession(vault, requestWindowsDevtestCredentials, signal) : (signal?: AbortSignal) => requestDevtestApplicationSession(process.stdin, process.stderr, signal);
+  const projectCredentials = live && options?.persistentDevtestProjectCredential ? createDevtestProjectCredentialControl(createWindowsDevtestProjectCredentialVault(), requestWindowsDevtestProjectToken) : undefined;
+  const projectProvider = projectCredentials ? projectCredentials.acquire : async (signal?: AbortSignal) => { const credential = await requestDevtestProjectToken(process.stdin, process.stderr, signal); await requireValidDevtestProjectCredential(credential, signal); return credential; };
+  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, pin, undefined, undefined, live ? projectProvider : undefined, { enabled: live, appSession, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) });
 }
-export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
-  const server = createBrowserDashboard(passphrase, html, pin);
+export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: { persistentViewer?: boolean; persistentDevtestSession?: boolean; persistentDevtestProjectCredential?: boolean }) {
+  const server = createBrowserDashboard(passphrase, html, pin, options);
   await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", () => { server.removeListener("error", fail); ok(); }); });
   return server;
 }

@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
-import { collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
+import { authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
+import type { ViewerCredentialVault } from "./windows-credential-vault";
 
 function answer(status: number, body: string, contentType = "application/json") {
   mocks.request.mockImplementation((_options, cb) => {
@@ -12,9 +13,113 @@ function answer(status: number, body: string, contentType = "application/json") 
     return req;
   });
 }
+function answerAuth(replies: { status:number; body:string; cookie?:string; cacheControl?:string }[]) {
+  mocks.request.mockImplementation((_options, cb) => {
+    const req = new EventEmitter() as any;
+    req.end = () => {
+      const next = replies.shift(); if (!next) throw Error('UNEXPECTED_SYNTHETIC_REQUEST');
+      const res = new EventEmitter() as any; res.statusCode=next.status; res.headers={ 'content-type':'application/json', 'cache-control':next.cacheControl ?? 'no-store', ...(next.cookie ? { 'set-cookie':[next.cookie] } : {}) }; res.destroy=()=>{};
+      cb(res); res.emit('data',Buffer.from(next.body)); res.emit('end');
+    };
+    return req;
+  });
+}
+function memoryVault() {
+  let stored:string|null=null,locked=false;
+  const vault:ViewerCredentialVault={load:async()=>stored,save:async value=>{stored=value},markPending:async value=>{stored=value},clear:async()=>{stored=null},withLock:async action=>{if(locked)throw Error('BUSY');locked=true;try{return await action()}finally{locked=false}}};
+  return {vault,stored:()=>stored};
+}
 describe("HTTPS health collector with mocked DNS and HTTPS", () => {
   beforeEach(() => { mocks.lookup.mockReset().mockResolvedValue([{ address: "8.8.8.8", family: 4 }]); mocks.request.mockReset(); });
   afterEach(() => vi.useRealTimers());
+  it('uses a disposable renewable DevTest login and revokes its synthetic session',async()=>{
+    const userId='11111111-1111-1111-1111-111111111111',token=`e30.${Buffer.from(JSON.stringify({userId})).toString('base64url')}.c2ln`;
+    answerAuth([{status:401,body:'{"error":"auth_invalid"}'},{status:200,body:JSON.stringify({accessToken:token,principal:{userId}}),cookie:'__Host-barrels_refresh=rt1.k1.SYNTHETIC; Path=/; HttpOnly; Secure; SameSite=Lax'},{status:204,body:''}]);
+    const session=await authenticateDevtestApplication({username:'Synthetic.Operator',pin:'2468'});
+    expect(session).toMatchObject({token,userId});expect(await session.dispose?.()).toBe(true);expect(await session.dispose?.()).toBe(true);
+    const options=mocks.request.mock.calls.map(call=>call[0]);
+    expect(options.map(option=>option.path)).toEqual(['/api/v1/auth/refresh','/api/v1/auth/login','/api/v1/auth/logout']);
+    expect(options.every(option=>option.hostname==='barrelsweb-production.up.railway.app'&&option.method==='POST'&&option.rejectUnauthorized===true)).toBe(true);
+    expect(options[1].headers).toMatchObject({origin:'https://barrelsweb-production.up.railway.app','x-barrels-session':'renewable-v1'});
+    expect(options[2].headers.cookie).toBe('__Host-barrels_refresh=rt1.k1.SYNTHETIC');
+  });
+  it('uses legacy login only after the API explicitly reports renewable sessions disabled',async()=>{
+    const userId='11111111-1111-1111-1111-111111111111',token=`e30.${Buffer.from(JSON.stringify({userId})).toString('base64url')}.c2ln`;
+    answerAuth([{status:404,body:'{"error":"renewable_sessions_unavailable"}'},{status:201,body:JSON.stringify({accessToken:token,principal:{userId}})}]);
+    const session=await authenticateDevtestApplication({username:'synthetic.operator',pin:'2468'});expect(await session.dispose?.()).toBe(true);
+    expect(mocks.request).toHaveBeenCalledTimes(2);expect(mocks.request.mock.calls[1]![0].headers['x-barrels-session']).toBeUndefined();
+  });
+  it('does not fall back to legacy after a renewable login rejection or an ambiguous probe',async()=>{
+    answerAuth([{status:401,body:'{"error":"auth_invalid"}'},{status:404,body:'{"error":"renewable_sessions_unavailable"}'}]);
+    await expect(authenticateDevtestApplication({username:'synthetic.operator',pin:'2468'})).rejects.toThrow('APPLICATION_AUTH_UNAVAILABLE');expect(mocks.request).toHaveBeenCalledTimes(2);
+    mocks.request.mockClear();answerAuth([{status:401,body:'{"error":"auth_invalid"}',cacheControl:'public'}]);
+    await expect(authenticateDevtestApplication({username:'synthetic.operator',pin:'2468'})).rejects.toThrow('APPLICATION_AUTH_UNAVAILABLE');expect(mocks.request).toHaveBeenCalledTimes(1);
+  });
+  it('stores a renewable DevTest session and rotates it after a synthetic restart without retaining the PIN',async()=>{
+    const userId='11111111-1111-1111-1111-111111111111',token=`e30.${Buffer.from(JSON.stringify({sub:userId})).toString('base64url')}.c2ln`,memory=memoryVault(),credentials=vi.fn(async()=>({username:'synthetic.operator',pin:'2468'}));
+    const cookie=(value:string)=>`__Host-barrels_refresh=${value}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+    answerAuth([{status:401,body:'{"error":"auth_invalid"}'},{status:200,body:JSON.stringify({accessToken:token,principal:{userId}}),cookie:cookie('rt1.k1.SYNTHETIC1')},{status:200,body:JSON.stringify({accessToken:token}),cookie:cookie('rt1.k1.SYNTHETIC2')}]);
+    expect(await persistentDevtestApplicationSession(memory.vault,credentials)).toEqual({token,userId});expect(credentials).toHaveBeenCalledOnce();expect(memory.stored()).toBe('devtest-v1:ready:__Host-barrels_refresh=rt1.k1.SYNTHETIC1');expect(memory.stored()).not.toContain('2468');
+    expect(await persistentDevtestApplicationSession(memory.vault,credentials)).toEqual({token,userId});expect(credentials).toHaveBeenCalledOnce();expect(memory.stored()).toBe('devtest-v1:ready:__Host-barrels_refresh=rt1.k1.SYNTHETIC2');
+    expect(mocks.request.mock.calls.map(call=>call[0].path)).toEqual(['/api/v1/auth/refresh','/api/v1/auth/login','/api/v1/auth/refresh']);
+    expect(mocks.request.mock.calls[2]![0].headers.cookie).toBe('__Host-barrels_refresh=rt1.k1.SYNTHETIC1');
+  });
+  it('requires fresh credentials after a revoked renewable DevTest session',async()=>{
+    const userId='11111111-1111-1111-1111-111111111111',token=`e30.${Buffer.from(JSON.stringify({sub:userId})).toString('base64url')}.c2ln`,memory=memoryVault(),credentials=vi.fn(async()=>({username:'synthetic.operator',pin:'2468'}));
+    await memory.vault.save('devtest-v1:ready:__Host-barrels_refresh=rt1.k1.OLD');
+    answerAuth([{status:401,body:'{"error":"auth_invalid"}'},{status:401,body:'{"error":"auth_invalid"}'},{status:200,body:JSON.stringify({accessToken:token,principal:{userId}}),cookie:'__Host-barrels_refresh=rt1.k1.NEW; Path=/; HttpOnly; Secure; SameSite=Lax'}]);
+    expect(await persistentDevtestApplicationSession(memory.vault,credentials)).toEqual({token,userId});expect(credentials).toHaveBeenCalledOnce();expect(memory.stored()).toBe('devtest-v1:ready:__Host-barrels_refresh=rt1.k1.NEW');
+  });
+  it('rejects a renewable login if its cookie is missing required security attributes',async()=>{
+    const userId='11111111-1111-1111-1111-111111111111',token=`e30.${Buffer.from(JSON.stringify({sub:userId})).toString('base64url')}.c2ln`;
+    answerAuth([{status:401,body:'{"error":"auth_invalid"}'},{status:200,body:JSON.stringify({accessToken:token,principal:{userId}}),cookie:'__Host-barrels_refresh=rt1.k1.INSECURE; Path=/; HttpOnly'}]);
+    await expect(authenticateDevtestApplication({username:'synthetic.operator',pin:'2468'})).rejects.toThrow('APPLICATION_AUTH_UNAVAILABLE');
+  });
+  it('does not reuse a DevTest refresh credential after an ambiguous response',async()=>{
+    const memory=memoryVault(),credentials=vi.fn(async()=>({username:'synthetic.operator',pin:'2468'}));await memory.vault.save('devtest-v1:ready:__Host-barrels_refresh=rt1.k1.OLD');
+    answerAuth([{status:500,body:'{}'}]);await expect(persistentDevtestApplicationSession(memory.vault,credentials)).rejects.toThrow('APPLICATION_AUTH_UNAVAILABLE');
+    expect(memory.stored()).toBe('devtest-v1:pending');expect(credentials).not.toHaveBeenCalled();expect(mocks.request).toHaveBeenCalledOnce();
+  });
+  it('reports fixed session diagnostics without exposing vault, dialog or authentication failures',async()=>{
+    const secretMarker='SYNTHETIC_PRIVATE_FAILURE',memory=memoryVault(),credentials=vi.fn(async()=>({username:'synthetic.operator',pin:'2468'}));
+    const locked={...memory.vault,withLock:async()=>{throw Error(secretMarker)}};
+    const vaultError=await persistentDevtestApplicationSession(locked,credentials).catch(error=>error);
+    expect(vaultError).toMatchObject({message:'APPLICATION_AUTH_UNAVAILABLE',diagnostic:'SESSION_VAULT_UNAVAILABLE'});expect(credentials).not.toHaveBeenCalled();expect(JSON.stringify(vaultError)).not.toContain(secretMarker);
+    const dialogError=await persistentDevtestApplicationSession(memory.vault,async()=>{throw Error(secretMarker)}).catch(error=>error);
+    expect(dialogError).toMatchObject({message:'APPLICATION_AUTH_UNAVAILABLE',diagnostic:'SESSION_DIALOG_UNAVAILABLE'});expect(JSON.stringify(dialogError)).not.toContain(secretMarker);
+    answerAuth([{status:500,body:'{}'}]);const authError=await persistentDevtestApplicationSession(memory.vault,credentials).catch(error=>error);
+    expect(authError).toMatchObject({message:'APPLICATION_AUTH_UNAVAILABLE',diagnostic:'SESSION_AUTH_UNAVAILABLE'});expect(JSON.stringify(authError)).not.toContain(secretMarker);
+    const controller=new AbortController();controller.abort();const cancelled=await persistentDevtestApplicationSession(memory.vault,credentials,controller.signal).catch(error=>error);
+    expect(cancelled).toMatchObject({message:'APPLICATION_AUTH_UNAVAILABLE',diagnostic:'SESSION_CANCELLED'});
+  });
+  it.each([
+    ['APPLICATION_DIALOG_START_FAILED','SESSION_DIALOG_START_FAILED'],
+    ['APPLICATION_DIALOG_PROCESS_FAILED','SESSION_DIALOG_PROCESS_FAILED'],
+    ['APPLICATION_DIALOG_CANCELLED','SESSION_DIALOG_CANCELLED'],
+    ['APPLICATION_DIALOG_TIMEOUT','SESSION_DIALOG_TIMEOUT'],
+    ['APPLICATION_DIALOG_INVALID_RESPONSE','SESSION_DIALOG_INVALID_RESPONSE'],
+  ])('preserves the fixed dialog diagnostic %s',async(code,diagnostic)=>{
+    const memory=memoryVault(),error=await persistentDevtestApplicationSession(memory.vault,async()=>{throw Error(code)}).catch(value=>value);
+    expect(error).toMatchObject({message:'APPLICATION_AUTH_UNAVAILABLE',diagnostic});expect(memory.stored()).toBeNull();expect(mocks.request).not.toHaveBeenCalled();
+  });
+  it('classifies failures reading or writing the session vault without changing the rotation fence',async()=>{
+    const memory=memoryVault(),credentials=vi.fn(async()=>({username:'synthetic.operator',pin:'2468'}));
+    const readFailure={...memory.vault,load:async()=>{throw Error('SYNTHETIC_PRIVATE_FAILURE')}};
+    await expect(persistentDevtestApplicationSession(readFailure,credentials)).rejects.toMatchObject({diagnostic:'SESSION_VAULT_UNAVAILABLE'});expect(credentials).not.toHaveBeenCalled();
+    await memory.vault.save('devtest-v1:ready:__Host-barrels_refresh=rt1.k1.OLD');
+    const writeFailure={...memory.vault,save:async()=>{throw Error('SYNTHETIC_PRIVATE_FAILURE')}};
+    const userId='11111111-1111-1111-1111-111111111111',token=`e30.${Buffer.from(JSON.stringify({sub:userId})).toString('base64url')}.c2ln`;
+    answerAuth([{status:200,body:JSON.stringify({accessToken:token}),cookie:'__Host-barrels_refresh=rt1.k1.NEW; Path=/; HttpOnly; Secure; SameSite=Lax'}]);
+    await expect(persistentDevtestApplicationSession(writeFailure,credentials)).rejects.toMatchObject({diagnostic:'SESSION_VAULT_UNAVAILABLE'});expect(memory.stored()).toBe('devtest-v1:pending');expect(credentials).not.toHaveBeenCalled();
+  });
+  it('only reports DevTest revocation after the fixed logout succeeds',async()=>{
+    const memory=memoryVault();expect(await revokePersistentDevtestApplicationSession(memory.vault)).toBe('NOT_CONFIGURED');
+    await memory.vault.save('devtest-v1:ready:__Host-barrels_refresh=rt1.k1.SYNTHETIC');answerAuth([{status:204,body:''}]);
+    expect(await revokePersistentDevtestApplicationSession(memory.vault)).toBe('REVOKED');expect(memory.stored()).toBeNull();expect(mocks.request.mock.calls[0]![0].path).toBe('/api/v1/auth/logout');
+    await memory.vault.save('devtest-v1:ready:__Host-barrels_refresh=rt1.k1.OTHER');answerAuth([{status:500,body:'{}'}]);
+    expect(await revokePersistentDevtestApplicationSession(memory.vault)).toBe('UNKNOWN');expect(memory.stored()).toBe('devtest-v1:pending');
+    expect(await revokePersistentDevtestApplicationSession(memory.vault)).toBe('UNKNOWN');expect(mocks.request).toHaveBeenCalledTimes(2);
+  });
   it("accepts only approved targets and pins public DNS to a fixed GET with TLS validation", async () => {
     answer(200, JSON.stringify({ status: "ready", protocols: { reassignment: "a", reconciliation: "b" } }));
     const r = await collectHttpsHealth("development-test", "api");

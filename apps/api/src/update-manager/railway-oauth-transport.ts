@@ -82,6 +82,24 @@ const fixedFetch: Fetcher = async (input, init) => {
   });
 };
 
+// The persistent viewer flow uses a fixed TLS endpoint and never follows a
+// redirect. It is separate from the privileged, short-lived configuration flow.
+const fixedTokenFetch: Fetcher = async (input, init) => {
+  if (input !== TOKEN_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new Error("INVALID_REQUEST");
+  const headers = init.headers as Record<string, string>;
+  if (Object.keys(headers).join(",") !== "content-type" || headers["content-type"] !== "application/x-www-form-urlencoded") throw new Error("INVALID_REQUEST");
+  return await new Promise<Response>((resolve, reject) => {
+    const req = fixedHttpsRequest(TOKEN_URL, { method: "POST", headers, signal: init.signal ?? undefined, timeout: 10_000, rejectUnauthorized: true, minVersion: "TLSv1.2" }, res => {
+      const chunks: Buffer[] = []; let size = 0;
+      res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 131_072) req.destroy(); else chunks.push(chunk); });
+      res.on("error", () => reject(new Error("PROVIDER_UNAVAILABLE")));
+      res.on("end", () => { try { resolve(new Response(Buffer.concat(chunks), { status: res.statusCode ?? 500 })); } catch { reject(new Error("PROVIDER_UNAVAILABLE")); } });
+    });
+    req.on("timeout", () => req.destroy()); req.on("error", () => reject(new Error("PROVIDER_UNAVAILABLE")));
+    req.end(init.body as string);
+  });
+};
+
 async function projectedJson<T>(fetcher: Fetcher, url: string, init: RequestInit, project: (value: unknown) => T): Promise<T> {
   const response = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10_000) });
   if (response.status === 401 || response.status === 403) throw new PermissionDenied(response.status);
@@ -135,6 +153,23 @@ export function createRailwayOAuthTransport(fetcher: Fetcher = fetch) {
       return { access_token: raw.access_token, token_type: raw.token_type, scope: raw.scope, expires_in: raw.expires_in };
     }
     catch { throw new Error("TOKEN_EXCHANGE_FAILED"); }
+  };
+}
+
+/** Viewer-only token exchange; refresh credentials stay inside the backend. */
+export function createPersistentViewerOAuthTransport(fetcher: Fetcher = fixedTokenFetch) {
+  return async (request: Readonly<{ endpoint: string; body: string }>): Promise<unknown> => {
+    if (request.endpoint !== TOKEN_URL || typeof request.body !== "string" || request.body.length > 24000) throw new Error("INVALID_REQUEST");
+    const body = new URLSearchParams(request.body), keys = [...body.keys()].sort().join(","), grant = body.get("grant_type"), client = body.get("client_id") ?? "";
+    const code = grant === "authorization_code" && keys === "client_id,code,code_verifier,grant_type,redirect_uri" && body.get("redirect_uri") === "http://127.0.0.1:43187/oauth/callback" && /^[A-Za-z0-9_-]{1,256}$/.test(body.get("code") ?? "") && /^[A-Za-z0-9_-]{43,128}$/.test(body.get("code_verifier") ?? "");
+    const refresh = body.get("refresh_token") ?? "";
+    const renewal = grant === "refresh_token" && keys === "client_id,grant_type,refresh_token" && refresh.length > 0 && refresh.length <= 8000 && /^[\x21-\x7e]+$/.test(refresh);
+    if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(client) || (!code && !renewal)) throw new Error("INVALID_REQUEST");
+    try {
+      const raw = await json(fetcher, TOKEN_URL, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: body.toString() });
+      if (!object(raw)) return null;
+      return { access_token: raw.access_token, token_type: raw.token_type, scope: raw.scope, expires_in: raw.expires_in, refresh_token: raw.refresh_token };
+    } catch { throw new Error("TOKEN_EXCHANGE_FAILED"); }
   };
 }
 

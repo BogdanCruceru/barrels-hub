@@ -1,7 +1,8 @@
 import { createLocalOAuthSession } from "./railway-oauth-local";
-import { createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, type DevtestGrantStatus } from "./railway-oauth-transport";
+import { createPersistentViewerOAuthTransport, createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, type DevtestGrantStatus } from "./railway-oauth-transport";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import type { BrowserOAuthHooks } from "./local-status-server";
+import type { ViewerCredentialVault } from "./windows-credential-vault";
 
 const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
 type Session = ReturnType<typeof createLocalOAuthSession>;
@@ -13,11 +14,12 @@ export const isTrustedBrowserObservation = (value: unknown, instanceId: string) 
 export const isTrustedBrowserWebSettings = (value: unknown) => !!value && typeof value === "object" && verifiedWebSettings.has(value);
 export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof value === "object" && verifiedWebHistory.has(value);
 
-export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestConfigSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant })): BrowserOAuthHooks {
+export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestConfigSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant }), restoreViewer = false): BrowserOAuthHooks {
   let current: Session | undefined;
   let completed = false;
   let failed = false;
   let generation = 0;
+  let restoreAttempted = false, restoring: Promise<void> | undefined;
   let config: Session | undefined, configCompleted = false, configFailed = false, configGeneration = 0;
   let configDiagnostic: DevtestGrantStatus | null = null;
   const closeConfig = () => { configGeneration++; const old = config; config = undefined; configCompleted = false; configFailed = false; configDiagnostic = null; if (old) void old.close(); };
@@ -35,6 +37,21 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
   };
   return {
     close,
+    async ensure(valid) {
+      if (!restoreViewer) return;
+      if (restoring) return restoring;
+      if (restoreAttempted || current || !valid()) return;
+      restoreAttempted = true; const seq = ++generation, candidate = factory(valid); current = candidate;
+      restoring = (async () => {
+        try {
+          const ok = await candidate.refresh();
+          if (current !== candidate || seq !== generation || !valid()) return;
+          if (ok && candidate.isAuthenticated()) completed = true;
+          else { current = undefined; await candidate.close(); }
+        } catch { if (current === candidate) { current = undefined; await candidate.close(); } }
+      })().finally(() => { restoring = undefined; });
+      return restoring;
+    },
     state() { if (!current) return failed ? "FAILED" : "DISCONNECTED"; if (!completed) return "PENDING"; if (!current.isAuthenticated()) { close(); return "DISCONNECTED"; } return "CONNECTED"; },
     devtestConfigState: configState,
     devtestConfigDiagnostic: () => config?.grantStatus?.() ?? configDiagnostic,
@@ -110,4 +127,10 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
       } catch { if (current === candidate) close(); else void candidate.close(); throw new Error("OAUTH_UNAVAILABLE"); }
     },
   };
+}
+
+/** Persistent access is viewer-only; the separate member grant is never saved. */
+export function createPersistentBrowserOAuth(vault: ViewerCredentialVault): BrowserOAuthHooks {
+  const viewer = (valid: () => boolean) => createLocalOAuthSession(CLIENT_ID, createPersistentViewerOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, undefined, vault);
+  return createBrowserOAuth(viewer, undefined, true);
 }

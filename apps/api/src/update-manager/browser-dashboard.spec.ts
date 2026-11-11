@@ -35,14 +35,18 @@ describe("isolated browser dashboard", () => {
     try { const next = stream(), pending = requestDevtestProjectToken(next.input, next.output); const rejected = expect(pending).rejects.toThrow("CREDENTIAL_TIMEOUT"); await vi.advanceTimersByTimeAsync(120_000); await rejected; expect(next.input.setRawMode).toHaveBeenLastCalledWith(false); expect(next.input.listenerCount("data")).toBe(0); }
     finally { vi.useRealTimers(); }
   });
-  it("reads an existing synthetic application session without echo and rejects conflicting identities", async () => {
+  it("reads synthetic application credentials without echo and delegates authentication", async () => {
     const stream = () => { const input = new PassThrough() as unknown as NodeJS.ReadStream, output = new PassThrough() as unknown as NodeJS.WriteStream; Object.defineProperty(input, "isTTY", { value: true }); Object.defineProperty(output, "isTTY", { value: true }); Object.defineProperty(input, "isRaw", { value: false }); input.setRawMode = vi.fn(() => input); return { input, output }; };
-    const userId="11111111-1111-1111-1111-111111111111", token=`eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({userId})).toString("base64url")}.c2ln`;
+    const userId="11111111-1111-1111-1111-111111111111", token="synthetic.header.signature";
     const first=stream();let displayed="";first.output.on("data",chunk=>{displayed+=chunk.toString()});
-    const pending=requestDevtestApplicationSession(first.input,first.output);first.input.write(token+"\r");
-    expect(await pending).toEqual({token,userId});expect(displayed).not.toContain(token);expect(displayed).not.toContain(userId);
-    const next=stream(),bad=`eyJhbGciOiJub25lIn0.${Buffer.from(JSON.stringify({userId,sub:"22222222-2222-2222-2222-222222222222"})).toString("base64url")}.c2ln`;
-    const invalid=requestDevtestApplicationSession(next.input,next.output);next.input.write(bad+"\r");await expect(invalid).rejects.toThrow("APPLICATION_SESSION_UNAVAILABLE");
+    const authenticate=vi.fn(async (_credentials:{username:string;pin:string}, _signal?:AbortSignal)=>({token,userId}));
+    const pending=requestDevtestApplicationSession(first.input,first.output,undefined,authenticate);first.input.write("synthetic.operator\r");
+    await vi.waitFor(()=>expect(first.input.setRawMode).toHaveBeenCalledTimes(3));first.input.write("2468\r");
+    expect(await pending).toEqual({token,userId});expect(authenticate).toHaveBeenCalledWith({username:"synthetic.operator",pin:"2468"},undefined);
+    expect(displayed).not.toContain("synthetic.operator");expect(displayed).not.toContain("2468");expect(displayed).not.toContain(token);
+    const next=stream(),invalid=requestDevtestApplicationSession(next.input,next.output,undefined,async()=>{throw Error("private diagnostic")});
+    next.input.write("synthetic.operator\r");await vi.waitFor(()=>expect(next.input.setRawMode).toHaveBeenCalledTimes(3));next.input.write("2468\r");
+    await expect(invalid).rejects.toThrow("APPLICATION_SESSION_UNAVAILABLE");
   });
   it("binds loopback, authenticates and serves only synthetic data", async () => {
     const html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");

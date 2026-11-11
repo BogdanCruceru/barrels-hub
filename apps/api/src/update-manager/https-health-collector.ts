@@ -4,6 +4,7 @@ import { request } from "node:https";
 import { isIP } from "node:net";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { assessHealthObservation } from "./health-observation";
+import type { ViewerCredentialVault } from "./windows-credential-vault";
 
 const HOSTS: Readonly<Record<string, Readonly<{ api: string; web: string }>>> = Object.freeze({
   "development-test": Object.freeze({ api: "barrelsapi-production.up.railway.app", web: "barrelsweb-production.up.railway.app" }),
@@ -17,15 +18,16 @@ export function isPublicHealthAddress(ip: string): boolean {
   const [a, b, c] = ip.split(".").map(Number) as [number, number, number, number];
   return !(a === 0 || a === 10 || a === 127 || a >= 224 || a === 100 && b >= 64 && b <= 127 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && (b === 168 || b === 0 || b === 88 && c === 99) || a === 198 && (b === 18 || b === 19 || b === 51 && c === 100) || a === 203 && b === 0 && c === 113);
 }
-type Raw = { status: number; contentType: string; body: string };
-async function read(host: string, path: string, signal: AbortSignal, prefixOnly = false, token?: string): Promise<Raw> {
+type Raw = { status: number; contentType: string; body: string; cacheControl?: string; refreshCookie?: string };
+type AuthPost = { body: string; renewable: boolean; cookie?: string };
+async function read(host: string, path: string, signal: AbortSignal, prefixOnly = false, token?: string, post?: AuthPost): Promise<Raw> {
   const addresses = await lookup(host, { all: true, family: 4 });
   if (signal.aborted) throw new Error("TIMEOUT");
   if (!addresses.length || addresses.some(x => x.family !== 4 || !isPublicHealthAddress(x.address))) throw new Error("UNSAFE_DNS");
   const address = addresses[0]!.address;
   return new Promise((resolve, reject) => {
-    const req = request({ protocol: "https:", hostname: host, family: 4, port: 443, path, method: "GET", servername: host, rejectUnauthorized: true, minVersion: "TLSv1.2", agent: false, signal,
-      headers: { accept: path === "/" ? "text/html" : prefixOnly ? "application/javascript,text/javascript" : "application/json", "accept-encoding": "identity", "cache-control": "no-store", ...(prefixOnly ? { range: "bytes=0-4095" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    const req = request({ protocol: "https:", hostname: host, family: 4, port: 443, path, method: post ? "POST" : "GET", servername: host, rejectUnauthorized: true, minVersion: "TLSv1.2", agent: false, signal,
+      headers: { accept: path === "/" ? "text/html" : prefixOnly ? "application/javascript,text/javascript" : "application/json", "accept-encoding": "identity", "cache-control": "no-store", ...(prefixOnly ? { range: "bytes=0-4095" } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(post ? { "content-type": "application/json", "content-length": Buffer.byteLength(post.body) } : {}), ...(post?.renewable ? { origin: `https://${host}`, "x-barrels-session": "renewable-v1" } : {}), ...(post?.cookie ? { cookie: post.cookie } : {}) },
       lookup: (_hostname, _options, callback) => callback(null, address, 4),
     }, res => {
       const status = res.statusCode ?? 0;
@@ -34,14 +36,141 @@ async function read(host: string, path: string, signal: AbortSignal, prefixOnly 
       if (status === 403) { res.destroy(); resolve({ status, contentType: "", body: "" }); return; }
       if (res.headers["content-encoding"] && res.headers["content-encoding"] !== "identity") { res.destroy(); reject(new Error("ENCODING")); return; }
       if (prefixOnly && status === 206 && !/^bytes 0-\d+\/\d+$/i.test(String(res.headers["content-range"] ?? ""))) { res.destroy(); reject(new Error("INVALID_RANGE")); return; }
+      const cookies = post?.renewable && (path === "/api/v1/auth/login" || path === "/api/v1/auth/refresh") ? (res.headers["set-cookie"] ?? []).filter(value => value.length <= 8192 && /^__Host-barrels_refresh=[\x21-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+;/u.test(value) && /(?:^|;)\s*Path=\/(?:;|$)/i.test(value) && /(?:^|;)\s*HttpOnly(?:;|$)/i.test(value) && /(?:^|;)\s*Secure(?:;|$)/i.test(value)) : [];
+      const refreshCookie = cookies.length === 1 ? cookies[0]!.split(";", 1)[0] : undefined;
+      const cacheControl = typeof res.headers["cache-control"] === "string" ? res.headers["cache-control"] : "";
       const chunks: Buffer[] = []; let size = 0, finished = false;
       res.on("data", (chunk: Buffer) => { if (finished) return; size += chunk.length; if (prefixOnly && size >= 4096) { chunks.push(chunk.subarray(0, Math.max(0,4096-(size-chunk.length)))); finished=true; res.destroy(); resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8") }); } else if (size > MAX_BYTES) { finished=true; res.destroy(); reject(new Error("TOO_LARGE")); } else chunks.push(chunk); });
       res.on("error", () => reject(new Error("RESPONSE_ERROR")));
-      res.on("end", () => { if (!finished) { finished=true; resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8") }); } });
+      res.on("end", () => { if (!finished) { finished=true; resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8"), ...(post ? { cacheControl, refreshCookie } : {}) }); } });
     });
     req.on("error", () => reject(new Error(signal.aborted ? "TIMEOUT" : "NETWORK")));
-    req.end();
+    req.end(post?.body);
   });
+}
+
+type DevtestAppSession = { token: string; userId: string; dispose?: () => Promise<boolean> };
+type DevtestCredentials = { username: string; pin: string };
+async function postDevtestAuth(path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string, signal?: AbortSignal): Promise<Raw> {
+  const controller = new AbortController(), abort = () => controller.abort();
+  if (signal?.aborted && path !== "/api/v1/auth/logout") throw Error("APPLICATION_AUTH_UNAVAILABLE");
+  if (path !== "/api/v1/auth/logout") signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, TIMEOUT_MS);
+  try { return await read(HOSTS["development-test"]!.web, path, controller.signal, false, undefined, { body, renewable, cookie }); }
+  finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); controller.abort(); }
+}
+function authJson(raw: Raw): Record<string, unknown> | null {
+  if (!/^application\/json(?:\s*;|$)/i.test(raw.contentType)) return null;
+  try { const value: unknown = JSON.parse(raw.body); return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null; } catch { return null; }
+}
+function tokenIdentity(value: unknown): { token: string; userId: string } | null {
+  if (typeof value !== "string" || value.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
+  try {
+    const claims: unknown = JSON.parse(Buffer.from(value.split(".")[1]!, "base64url").toString("utf8"));
+    if (!claims || typeof claims !== "object" || Array.isArray(claims)) return null;
+    const hint = claims as Record<string, unknown>, userId = hint.userId ?? hint.sub;
+    if (typeof userId !== "string" || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(userId) || hint.userId !== undefined && hint.sub !== undefined && hint.userId !== hint.sub) return null;
+    // The unverified identity is only a hint. /me must authenticate it later.
+    return { token: value, userId };
+  } catch { return null; }
+}
+/** Fixed DevTest login contract; a trusted caller may protect a renewable cookie. */
+export async function authenticateDevtestApplication(credentials: DevtestCredentials, signal?: AbortSignal, persistCookie?: (cookie: string) => Promise<void>): Promise<DevtestAppSession> {
+  const username = credentials.username.toLowerCase();
+  if (username.length < 3 || username.length > 50 || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(username) || !/^\d{4}$/.test(credentials.pin) || signal?.aborted) throw Error("APPLICATION_AUTH_UNAVAILABLE");
+  const post = (path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string) => postDevtestAuth(path, body, renewable, cookie, signal);
+  let refreshCookie: string | undefined;
+  const dispose = async () => {
+    const cookie = refreshCookie; refreshCookie = undefined;
+    if (!cookie) return true;
+    try { return (await post("/api/v1/auth/logout", "{}", true, cookie)).status === 204; } catch { return false; }
+  };
+  try {
+    // A credential-free probe distinguishes the API's disabled and active modes.
+    // Never fall back to legacy when an active renewable login is rejected.
+    const probe = await post("/api/v1/auth/refresh", "{}", true), probeBody = authJson(probe);
+    if (!/\bno-store\b/i.test(probe.cacheControl ?? "")) throw Error();
+    const renewable = probe.status === 401 && probeBody?.error === "auth_invalid";
+    if (!renewable && !(probe.status === 404 && probeBody?.error === "renewable_sessions_unavailable")) throw Error();
+    const login = await post("/api/v1/auth/login", JSON.stringify({ username, pin: credentials.pin }), renewable);
+    refreshCookie = login.refreshCookie;
+    const value = authJson(login), principal = value?.principal as Record<string, unknown> | undefined, identity = tokenIdentity(value?.accessToken);
+    if (![200, 201].includes(login.status) || !identity || principal?.userId !== identity.userId || renewable && (!refreshCookie || !/\bno-store\b/i.test(login.cacheControl ?? "")) || signal?.aborted) throw Error();
+    if (renewable && persistCookie) { await persistCookie(refreshCookie!); refreshCookie = undefined; return identity; }
+    return { ...identity, dispose };
+  } catch {
+    await dispose();
+    throw Error("APPLICATION_AUTH_UNAVAILABLE");
+  }
+}
+
+/** A renewable session is stored only in the supplied protected Windows vault. */
+export async function persistentDevtestApplicationSession(vault: ViewerCredentialVault, credentialsProvider: (signal?: AbortSignal) => Promise<DevtestCredentials>, signal?: AbortSignal): Promise<DevtestAppSession> {
+  const ready = "devtest-v1:ready:", pending = "devtest-v1:pending";
+  let diagnostic: "SESSION_VAULT_UNAVAILABLE" | "SESSION_DIALOG_UNAVAILABLE" | "SESSION_DIALOG_START_FAILED" | "SESSION_DIALOG_PROCESS_FAILED" | "SESSION_DIALOG_CANCELLED" | "SESSION_DIALOG_TIMEOUT" | "SESSION_DIALOG_INVALID_RESPONSE" | "SESSION_AUTH_UNAVAILABLE" = "SESSION_VAULT_UNAVAILABLE";
+  try {
+    return await vault.withLock(async () => {
+      if (signal?.aborted) throw Error();
+      const stored = await vault.load();
+      if (stored?.startsWith(ready)) {
+        const cookie = stored.slice(ready.length);
+        if (cookie.length > 8000 || !/^__Host-barrels_refresh=[\x21-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/u.test(cookie)) throw Error();
+        // Never reuse a credential if a refresh response might have been lost.
+        await vault.markPending(pending);
+        diagnostic = "SESSION_AUTH_UNAVAILABLE";
+        const result = await postDevtestAuth("/api/v1/auth/refresh", "{}", true, cookie, signal);
+        if (result.status !== 401) {
+          const identity = tokenIdentity(authJson(result)?.accessToken);
+          if (result.status !== 200 || !/\bno-store\b/i.test(result.cacheControl ?? "") || !result.refreshCookie || !identity) throw Error();
+          diagnostic = "SESSION_VAULT_UNAVAILABLE";
+          await vault.save(ready + result.refreshCookie);
+          if (signal?.aborted) throw Error();
+          return identity;
+        }
+      }
+      if (signal?.aborted) throw Error();
+      diagnostic = "SESSION_DIALOG_UNAVAILABLE";
+      let credentials: DevtestCredentials;
+      try { credentials = await credentialsProvider(signal); }
+      catch (error) {
+        if (error instanceof Error) {
+          if (error.message === "APPLICATION_DIALOG_START_FAILED") diagnostic = "SESSION_DIALOG_START_FAILED";
+          else if (error.message === "APPLICATION_DIALOG_PROCESS_FAILED") diagnostic = "SESSION_DIALOG_PROCESS_FAILED";
+          else if (error.message === "APPLICATION_DIALOG_CANCELLED") diagnostic = "SESSION_DIALOG_CANCELLED";
+          else if (error.message === "APPLICATION_DIALOG_TIMEOUT") diagnostic = "SESSION_DIALOG_TIMEOUT";
+          else if (error.message === "APPLICATION_DIALOG_INVALID_RESPONSE") diagnostic = "SESSION_DIALOG_INVALID_RESPONSE";
+        }
+        throw error;
+      }
+      if (signal?.aborted) throw Error();
+      diagnostic = "SESSION_VAULT_UNAVAILABLE";
+      await vault.markPending(pending);
+      diagnostic = "SESSION_AUTH_UNAVAILABLE";
+      return await authenticateDevtestApplication(credentials, signal, async cookie => {
+        diagnostic = "SESSION_VAULT_UNAVAILABLE";
+        await vault.save(ready + cookie);
+        diagnostic = "SESSION_AUTH_UNAVAILABLE";
+      });
+    });
+  } catch { throw Object.assign(Error("APPLICATION_AUTH_UNAVAILABLE"), { diagnostic: signal?.aborted ? "SESSION_CANCELLED" : diagnostic }); }
+}
+
+/** Explicit operator action; an uncertain logout is never reported as revoked. */
+export async function revokePersistentDevtestApplicationSession(vault: ViewerCredentialVault): Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN"> {
+  const ready = "devtest-v1:ready:", pending = "devtest-v1:pending";
+  try {
+    return await vault.withLock(async () => {
+      const stored = await vault.load();
+      if (stored === null) return "NOT_CONFIGURED";
+      if (!stored.startsWith(ready)) return "UNKNOWN";
+      const cookie = stored.slice(ready.length);
+      if (cookie.length > 8000 || !/^__Host-barrels_refresh=[\x21-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/u.test(cookie)) return "UNKNOWN";
+      await vault.markPending(pending);
+      const result = await postDevtestAuth("/api/v1/auth/logout", "{}", true, cookie);
+      if (result.status !== 204) return "UNKNOWN";
+      await vault.clear(); return "REVOKED";
+    });
+  } catch { return "UNKNOWN"; }
 }
 
 type WebSmoke = Readonly<{ status: "PUBLIC_WEB_SMOKE_OK" | "BLOCKED" | "UNKNOWN"; source: "FIXED_HTTPS_TLS"; targetId: string; observedAt: string; expiresAt: string; authorizedToDeploy: false }>;

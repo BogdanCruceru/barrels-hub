@@ -1,6 +1,7 @@
 import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
 import { DEVTEST_GRANT_STATUSES, readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type DevtestGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
+import type { ViewerCredentialVault } from "./windows-credential-vault";
 
 // The desktop child supplies its exchange and reader; test injections cannot create trusted reports.
 // No function in this module reads or changes Railway CLI credentials.
@@ -9,14 +10,53 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<DevtestGrantStatus> }) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<DevtestGrantStatus> }, persistentViewer?: ViewerCredentialVault) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
   if (configOnly && (typeof configOnly.verifyGrant !== "function" || !settingsReader)) throw new Error("INVALID_CONFIGURATION");
+  if (configOnly && persistentViewer) throw new Error("INVALID_CONFIGURATION");
   let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined, diagnostic: OAuthDiagnostic | null = null;
   let grantStatus: DevtestGrantStatus | null = null;
   let closing: Promise<void> = Promise.resolve();
   let expireTimer: ReturnType<typeof setTimeout> | undefined;
   const clear = () => { session = undefined; if (expireTimer) clearTimeout(expireTimer); expireTimer = undefined; };
+  const ready = "viewer-v1:ready:", pending = "viewer-v1:pending";
+  const validRefresh = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 8000 && /^[\x21-\x7e]+$/.test(value);
+  let refreshTask: Promise<boolean> | undefined;
+  const install = (token: string, expiresAt: number) => {
+    clear(); session = { token, expiresAt };
+    const ttl = expiresAt - clock(), delay = persistentViewer && ttl > 10000 ? Math.max(1000, ttl - Math.min(60000, Math.floor(ttl / 10))) : ttl;
+    expireTimer = setTimeout(() => {
+      if (!persistentViewer || clock() >= expiresAt) { clear(); return; }
+      void refresh().then(ok => { if (!ok && session && !disposed) { const remaining = session.expiresAt - clock(); if (remaining <= 0) clear(); else { expireTimer = setTimeout(clear, remaining); expireTimer.unref(); } } });
+    }, delay);
+    expireTimer.unref();
+  };
+  const refresh = (): Promise<boolean> => {
+    if (!persistentViewer || disposed || !sessionValid()) return Promise.resolve(false);
+    if (refreshTask) return refreshTask;
+    const work = persistentViewer.withLock(async () => {
+      if (disposed || !sessionValid()) return false;
+      const stored = await persistentViewer.load();
+      if (!stored?.startsWith(ready)) return false;
+      const credential = stored.slice(ready.length);
+      if (!validRefresh(credential)) return false;
+      // A lost response may mean Railway rotated the credential. Mark it spent
+      // before sending so a restart never reuses a possibly rotated token.
+      await persistentViewer.markPending(pending);
+      if (disposed || !sessionValid()) return false;
+      const requestedAt = clock(), body = new URLSearchParams({ grant_type: "refresh_token", client_id: clientId, refresh_token: credential }).toString();
+      const raw = await exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body }));
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return false;
+      const r = raw as Record<string, unknown>, receivedAt = clock();
+      if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192 || !/^[\x21-\x7e]+$/.test(r.access_token) || r.token_type !== "Bearer" || typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== "offline_access openid project:viewer" || !Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600 || !validRefresh(r.refresh_token) || !Number.isSafeInteger(requestedAt) || receivedAt < requestedAt) return false;
+      await persistentViewer.save(ready + r.refresh_token);
+      const expiresAt = requestedAt + (r.expires_in as number) * 1000;
+      if (disposed || !sessionValid() || clock() >= expiresAt) return false;
+      install(r.access_token, expiresAt); diagnostic = null; return true;
+    }).catch(() => false);
+    refreshTask = work.finally(() => { refreshTask = undefined; });
+    return refreshTask;
+  };
   const verifyGrant = async (token: string) => {
     try {
       const result = await configOnly!.verifyGrant(token);
@@ -31,7 +71,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     if (disposed || server || !sessionValid()) throw new Error("SESSION_UNAVAILABLE");
     clear(); diagnostic = null; grantStatus = null;
     const flow = createSimulatedOAuth(clock());
-    const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: configOnly ? "openid project:member" : "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256", ...(configOnly ? { prompt: "consent" } : {}) });
+    const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: configOnly ? "openid project:member" : persistentViewer ? "openid project:viewer offline_access" : "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256", ...(configOnly || persistentViewer ? { prompt: "consent" } : {}) });
     let resolveDone!: (value: boolean) => void;
     let settled = false;
     const completed = new Promise<boolean>(resolve => { resolveDone = resolve; });
@@ -58,30 +98,38 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
       // Start the privileged token lifetime no later than the token request,
       // so network and grant-check latency cannot lengthen expires_in.
       const requestedAt = clock();
-      void Promise.resolve().then(() => exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body }))).then(async raw => {
+      const processResponse = async (raw: unknown) => {
         if (disposed || settled || !sessionValid()) { finish(false); return; }
         if (typeof raw !== "object" || raw === null || Array.isArray(raw)) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
         const r = raw as Record<string, unknown>;
         if (typeof r.access_token !== "string" || r.access_token.length < 1 || r.access_token.length > 8192) { diagnostic = "TOKEN_MISSING"; finish(false); return; }
         if (r.token_type !== "Bearer") { diagnostic = "TOKEN_TYPE_INVALID"; finish(false); return; }
-        if (typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== (configOnly ? "openid project:member" : "openid project:viewer")) { diagnostic = "TOKEN_SCOPE_INVALID"; finish(false); return; }
+        if (typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== (configOnly ? "openid project:member" : persistentViewer ? "offline_access openid project:viewer" : "openid project:viewer")) { diagnostic = "TOKEN_SCOPE_INVALID"; finish(false); return; }
         if (!Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
         const receivedAt = clock();
-        if (configOnly && (!Number.isSafeInteger(requestedAt) || receivedAt < requestedAt)) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
-        const expiresAt = (configOnly ? requestedAt : receivedAt) + Math.min((r.expires_in as number) * 1000, configOnly ? 600_000 : 3_600_000);
+        if ((configOnly || persistentViewer) && (!Number.isSafeInteger(requestedAt) || receivedAt < requestedAt)) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
+        const expiresAt = (configOnly || persistentViewer ? requestedAt : receivedAt) + Math.min((r.expires_in as number) * 1000, configOnly ? 600_000 : 3_600_000);
         if (configOnly && !await verifyGrant(r.access_token)) { finish(false); return; }
+        if (persistentViewer) {
+          if (!validRefresh(r.refresh_token) || !/^[\x21-\x7e]+$/.test(r.access_token)) { diagnostic = "TOKEN_VALIDATION_FAILED"; finish(false); return; }
+          await persistentViewer.save(ready + r.refresh_token);
+        }
         if (disposed || settled || !sessionValid() || clock() >= expiresAt) { finish(false); return; }
-        session = { token: r.access_token, expiresAt };
-        expireTimer = setTimeout(clear, expiresAt - clock());
+        install(r.access_token, expiresAt);
         finish(true);
-      }).catch(() => { if (!disposed && !settled) diagnostic = "TOKEN_EXCHANGE_FAILED"; finish(false); });
+      };
+      const exchangeCode = async () => {
+        if (persistentViewer) { await persistentViewer.markPending(pending); if (disposed || settled || !sessionValid()) { finish(false); return; } }
+        const raw = await exchange(Object.freeze({ endpoint: TOKEN_ENDPOINT, body })); await processResponse(raw);
+      };
+      void Promise.resolve().then(() => persistentViewer ? persistentViewer.withLock(exchangeCode) : exchangeCode()).catch(() => { if (!disposed && !settled) diagnostic = "TOKEN_EXCHANGE_FAILED"; finish(false); });
     });
     try { await new Promise<void>((resolve, reject) => { server!.once("error", reject); server!.listen(43187, "127.0.0.1", () => { server!.removeListener("error", reject); resolve(); }); }); }
     catch { finish(false); throw new Error("CALLBACK_UNAVAILABLE"); }
     return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
   }
   const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed || !sessionValid()) { clear(); return false; } return true; };
-  return Object.freeze({ begin, close, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, grantStatus: () => grantStatus, readHistory: async (targetId: unknown = "development-test") => {
+  return Object.freeze({ begin, close, refresh, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, grantStatus: () => grantStatus, readHistory: async (targetId: unknown = "development-test") => {
     if (configOnly || !isAuthenticated() || !session || (targetId === "development-test" ? !historyReader : !sharedHistoryReader)) return null;
     const current = session;
     try { const result = targetId === "development-test" ? await historyReader!(current.token) : await sharedHistoryReader!(current.token, targetId); return session === current && isAuthenticated() ? result : null; }
