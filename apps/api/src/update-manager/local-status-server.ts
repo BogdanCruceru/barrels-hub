@@ -569,7 +569,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (!valid()) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, start = Date.parse(String(evidence?.observedAt)), end = Date.parse(String(evidence?.expiresAt));
       const match = !!(evidence && isTrustedBrowserWebSettings(evidence) && evidence.targetId === target.id && evidence.projectId === target.projectId && evidence.environmentId === target.environmentId && evidence.serviceId === target.webServiceId && evidence.scope === "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" && evidence.dockerfileOverride === "VERIFIED_EXPECTED" && typeof evidence.overrideDeploymentId === "string" && typeof evidence.overrideDeploymentSha === "string" && Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now() && end <= owner.expires);
-      return send(res, 200, JSON.stringify({ status: match ? "MATCH" : "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8");
+      return send(res, 200, JSON.stringify({ status: match ? "MATCH" : "UNKNOWN", expiresAt: match ? evidence!.expiresAt : null, authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
     if (req.url === "/github-candidate" && oauth) {
       const owner = session, generation = ++owner.githubGeneration; owner.githubSelection = "source"; owner.approval = undefined; owner.intentId = undefined; owner.github = undefined; owner.githubProof = undefined;

@@ -149,12 +149,15 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   if (!recoveryVerified || policy?.rollback !== "PROVIDER_AVAILABLE") stops.add("WEB_ROLLBACK_UNVERIFIED");
   const acceptedDevtestException = recoveryVerified && policyReady && acceptedStorageExclusion && policy?.restore === "NOT_TESTED" && policy?.restorePolicy === "DEVTEST_WEB_ONLY_EXCEPTION";
   const passesRecoveryCheck = (id: string, check: Record<string, unknown>) => check.status === "PASS" || (id === "object_storage" && check.status === "EXCLUDED_DEVTEST_ACCEPTED" && acceptedStorageExclusion) || (acceptedDevtestException && ((id === "backup_coverage" && check.status === "PARTIAL_DEVTEST_ACCEPTED") || (id === "backup_integrity" && check.status === "LOCAL_CHECKSUM_MATCH") || (id === "restore_test" && check.status === "EXEMPT_DEVTEST_WEB_ONLY") || (id === "schema_compatibility" && check.status === "NO_SCHEMA_CHANGE_STATIC_MARKER" && policy?.schema === "UNCHANGED_STATIC_MARKER") || (id === "recovery_and_rollback" && check.status === "PROVIDER_ROLLBACK_REPORTED" && policy?.rollback === "PROVIDER_AVAILABLE")));
-  for (const [id, reason] of requiredRecovery) if (!recoveryVerified || !recovery.checks.some((check: Record<string, unknown>) => check.id === id && passesRecoveryCheck(id, check))) stops.add(reason);
   // Configuration compatibility is a separate mandatory pre-dispatch gate. Its
-  // absence must not erase independently verified partial recovery evidence.
+  // authenticated evaluation must not depend on the separate recovery proof.
+  // This locally-created plan is never accepted from the browser; its DevTest
+  // configuration check independently validates provider and candidate proofs.
   const allChecksPass = (ids: readonly (typeof requiredRecovery)[number][]) => ids.every(([id]) => { const matches = recovery.checks.filter((check: Record<string, unknown>) => check.id === id); return matches.length === 1 && passesRecoveryCheck(id, matches[0]); });
   const recoveryReady = recoveryVerified && policyReady && allChecksPass(requiredRecovery.filter(([id]) => id !== "web_configuration"));
-  const configurationReady = recoveryVerified && allChecksPass(requiredRecovery.filter(([id]) => id === "web_configuration"));
+  const independentDevtestConfiguration = isDevtest && githubValid && railwayValid && diffValid && policy?.profile === "DEVTEST_WEB_ONLY" && policy.configuration === "PASS";
+  const configurationReady = (recoveryVerified || independentDevtestConfiguration) && allChecksPass(requiredRecovery.filter(([id]) => id === "web_configuration"));
+  for (const [id, reason] of requiredRecovery) if (id === "web_configuration" ? !configurationReady : !recoveryVerified || !recovery.checks.some((check: Record<string, unknown>) => check.id === id && passesRecoveryCheck(id, check))) stops.add(reason);
   if (!recoveryReady) stops.add("INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED");
 
   let evidenceHash: string | null = null;

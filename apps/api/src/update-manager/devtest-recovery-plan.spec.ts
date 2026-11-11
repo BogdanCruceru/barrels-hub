@@ -84,15 +84,38 @@ describe("DevTest integrated recovery release plan", () => {
     const verifiedOverride={...settings,scope:'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE',dockerfile:'UNSET',dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:railway.services.web.id,overrideDeploymentSha:railway.services.web.sha};trusted.settings.add(verifiedOverride);
     const overridePlan=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:verifiedOverride});
     expect(check(overridePlan,'web_configuration')).toBe('PASS');expect(overridePlan.evidenceDigest).not.toBe(compatible.evidenceDigest);
+    expect(overridePlan.webOnlyPolicy?.configurationReasons).toEqual([]);
+    // Configuration provenance is independent of the backup. Missing recovery
+    // must still prevent approval and execution, even when this check passes.
+    const noBackup=createDevtestRecoveryPlan(sha,null,time,null,{...context,diff:marked,settings:verifiedOverride});
+    expect(noBackup).toMatchObject({provenance:'UNVERIFIED',webOnlyPolicy:{configuration:'PASS',restore:'NOT_TESTED'},authorizedToDeploy:false});
+    expect(check(noBackup,'web_configuration')).toBe('PASS');expect(isTrustedDevtestRecovery(noBackup)).toBe(false);
+    const noBackupInput={shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:{...context,diff:marked,settings:verifiedOverride},localObservation:null,sessionExpiresAt,sessionConnected:true};
+    const noBackupInspection=await inspectDevtestWebOnly(noBackupInput,null,time);
+    expect(noBackupInspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(noBackupInspection.stops).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(noBackupInspection).toMatchObject({evidenceHash:null,approvalDeadline:null,authorizedToDeploy:false,networkRequest:'NOT_SENT'});
+    const staleSettings={...verifiedOverride,expiresAt:new Date(time.getTime()-1).toISOString()}, wrongTarget={...verifiedOverride,projectId:'wrong'}, wrongBaseline={...verifiedOverride,overrideDeploymentSha:'d'.repeat(40)};
+    for(const proof of [staleSettings,wrongTarget,wrongBaseline])trusted.settings.add(proof);
+    for(const proof of [staleSettings,wrongTarget,wrongBaseline,{...verifiedOverride}]) {
+      const invalid=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,settings:proof}},null,time);
+      expect(invalid.stops).toContain('WEB_CONFIGURATION_UNVERIFIED');expect(invalid.evidenceHash).toBeNull();expect(invalid.authorizedToDeploy).toBe(false);
+    }
+    const loggedOut=await inspectDevtestWebOnly({...noBackupInput,sessionConnected:false},null,time);
+    expect(loggedOut.stops).toContain('WEB_CONFIGURATION_UNVERIFIED');expect(loggedOut.authorizedToDeploy).toBe(false);
     const matchingPaths={...verifiedOverride,dockerfile:'EXPECTED_SERVICE_PATH'};trusted.settings.add(matchingPaths);
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:matchingPaths}),'web_configuration')).toBe('PASS');
     const conflict={...verifiedOverride,dockerfile:'OTHER_SERVICE_PATH'};trusted.settings.add(conflict);
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:conflict}),'web_configuration')).toBe('UNKNOWN');
+    expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:conflict}).webOnlyPolicy?.configurationReasons).toContain('DOCKERFILE_PATH_CONFLICT');
+    const absentConfig={...verifiedOverride,configFile:'UNSET',preDeploy:'UNKNOWN'};trusted.settings.add(absentConfig);
+    expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:absentConfig}).webOnlyPolicy?.configurationReasons).toEqual(expect.arrayContaining(['CONFIG_AS_CODE_UNVERIFIED_OR_UNSUPPORTED','PREDEPLOY_UNVERIFIED_OR_PRESENT']));
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:{...verifiedOverride}}),'web_configuration')).toBe('UNKNOWN');
     for (const change of [{scope:'SERVICE_SETTINGS_ONLY'},{serviceId:t.apiServiceId},{overrideDeploymentId:'33333333-3333-3333-3333-333333333333'},{overrideDeploymentSha:'d'.repeat(40)},{expiresAt:new Date(time.getTime()-1).toISOString()}]) {
       const invalidOverride={...verifiedOverride,...change};trusted.settings.add(invalidOverride);
       expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:invalidOverride}),'web_configuration')).toBe('UNKNOWN');
     }
+    const wrongDeployment={...verifiedOverride,overrideDeploymentId:'33333333-3333-3333-3333-333333333333'};trusted.settings.add(wrongDeployment);
+    expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:wrongDeployment}).webOnlyPolicy?.configurationReasons).toContain('DOCKERFILE_DEPLOYMENT_MISMATCH');
+    expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:{...verifiedOverride}}).webOnlyPolicy?.configurationReasons).toContain('WEB_SETTINGS_UNVERIFIED_OR_STALE');
     const bound={...context,diff:marked,settings};
     const inspection=await inspectDevtestWebOnly({shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:bound,localObservation:local,sessionExpiresAt,sessionConnected:true},null,time);
     expect(inspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(inspection.stops).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(inspection.stops).toContain('REAL_EXECUTOR_DISABLED');expect(inspection.authorizedToDeploy).toBe(false);expect(inspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
