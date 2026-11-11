@@ -22,7 +22,18 @@ describe("isolated browser dashboard", () => {
     const input = new PassThrough() as unknown as NodeJS.ReadStream, output = new PassThrough() as unknown as NodeJS.WriteStream;
     await expect(requestDevtestProjectToken(input, output)).rejects.toThrow("TERMINAL_UNAVAILABLE");
     Object.defineProperty(input, "isTTY", { value: true }); Object.defineProperty(output, "isTTY", { value: true }); Object.defineProperty(input, "isRaw", { value: false }); input.setRawMode = vi.fn(() => input);
-    const pending = requestDevtestProjectToken(input, output); input.write("\u001b"); await expect(pending).rejects.toThrow("CREDENTIAL_UNAVAILABLE");
+    const pending = requestDevtestProjectToken(input, output); input.write("\u001b"); await expect(pending).rejects.toThrow("CREDENTIAL_CANCELLED");
+    input.setRawMode = vi.fn(() => { throw Error("synthetic-private-terminal-error"); });
+    await expect(requestDevtestProjectToken(input, output)).rejects.toThrow("TERMINAL_UNAVAILABLE");
+  });
+  it("cleans up a private prompt if its request is aborted or times out", async () => {
+    const stream = () => { const input = new PassThrough() as unknown as NodeJS.ReadStream, output = new PassThrough() as unknown as NodeJS.WriteStream; Object.defineProperty(input, "isTTY", { value: true }); Object.defineProperty(output, "isTTY", { value: true }); Object.defineProperty(input, "isRaw", { value: false }); input.setRawMode = vi.fn(() => input); return { input, output }; };
+    const first = stream(), controller = new AbortController(); let displayed = ""; first.output.on("data", chunk => { displayed += chunk.toString(); });
+    const aborted = requestDevtestProjectToken(first.input, first.output, controller.signal); first.input.write("synthetic-private-part"); controller.abort();
+    await expect(aborted).rejects.toThrow("CREDENTIAL_CANCELLED"); expect(displayed).not.toContain("synthetic-private-part"); expect(first.input.setRawMode).toHaveBeenLastCalledWith(false); expect(first.input.listenerCount("data")).toBe(0);
+    vi.useFakeTimers();
+    try { const next = stream(), pending = requestDevtestProjectToken(next.input, next.output); const rejected = expect(pending).rejects.toThrow("CREDENTIAL_TIMEOUT"); await vi.advanceTimersByTimeAsync(120_000); await rejected; expect(next.input.setRawMode).toHaveBeenLastCalledWith(false); expect(next.input.listenerCount("data")).toBe(0); }
+    finally { vi.useRealTimers(); }
   });
   it("reads an existing synthetic application session without echo and rejects conflicting identities", async () => {
     const stream = () => { const input = new PassThrough() as unknown as NodeJS.ReadStream, output = new PassThrough() as unknown as NodeJS.WriteStream; Object.defineProperty(input, "isTTY", { value: true }); Object.defineProperty(output, "isTTY", { value: true }); Object.defineProperty(input, "isRaw", { value: false }); input.setRawMode = vi.fn(() => input); return { input, output }; };

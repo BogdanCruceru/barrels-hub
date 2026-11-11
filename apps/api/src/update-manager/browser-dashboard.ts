@@ -16,26 +16,28 @@ const fixtureReader: typeof readRailwayStatus = async input => {
 };
 
 /** Read a transient secret only from the local terminal, without echo or persistence. */
-function requestTerminalSecret(prompt: string, input: NodeJS.ReadStream, output: NodeJS.WriteStream): Promise<string> {
+function requestTerminalSecret(prompt: string, input: NodeJS.ReadStream, output: NodeJS.WriteStream, timeoutMs = 25_000, signal?: AbortSignal): Promise<string> {
   if (!input.isTTY || !input.setRawMode || !output.isTTY || input.isRaw) return Promise.reject(Error("TERMINAL_UNAVAILABLE"));
+  if (signal?.aborted) return Promise.reject(Error("CREDENTIAL_CANCELLED"));
   return new Promise((resolveToken, reject) => {
     let value = "", complete = false;
-    const finish = (ok: boolean) => {
-      if (complete) return; complete = true; clearTimeout(timer); input.removeListener("data", onData); input.removeListener("error", onError); input.removeListener("end", onError);
-      try { input.setRawMode(false); input.pause(); output.write("\n"); } catch { ok = false; }
-      if (ok && value.length > 0) { const token = value; value = ""; resolveToken(token); } else { value = ""; reject(Error("CREDENTIAL_UNAVAILABLE")); }
+    const finish = (ok: boolean, reason = "CREDENTIAL_UNAVAILABLE") => {
+      if (complete) return; complete = true; clearTimeout(timer); input.removeListener("data", onData); input.removeListener("error", onError); input.removeListener("end", onError); signal?.removeEventListener("abort", onAbort);
+      try { input.setRawMode(false); input.pause(); output.write("\n"); } catch { ok = false; reason = "TERMINAL_UNAVAILABLE"; }
+      if (ok && value.length > 0) { const token = value; value = ""; resolveToken(token); } else { value = ""; reject(Error(reason)); }
     };
-    const onError = () => finish(false);
-    const onData = (data: Buffer | string) => { for (const ch of data.toString("utf8")) { if (ch === "\u0003" || ch === "\u001b") return finish(false); if (ch === "\r" || ch === "\n") return finish(true); if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1); else if (ch >= "!" && ch <= "~" && value.length < 8192) value += ch; else return finish(false); } };
-    const timer = setTimeout(() => finish(false), 25_000); timer.unref();
-    try { output.write(prompt); input.setRawMode(true); input.on("data", onData); input.once("error", onError); input.once("end", onError); input.resume(); }
-    catch { finish(false); }
+    const onError = () => finish(false, "TERMINAL_UNAVAILABLE");
+    const onAbort = () => finish(false, "CREDENTIAL_CANCELLED");
+    const onData = (data: Buffer | string) => { for (const ch of data.toString("utf8")) { if (ch === "\u0003" || ch === "\u001b") return finish(false, "CREDENTIAL_CANCELLED"); if (ch === "\r" || ch === "\n") return finish(true); if (ch === "\u007f" || ch === "\b") value = value.slice(0, -1); else if (ch >= "!" && ch <= "~" && value.length < 8192) value += ch; else return finish(false); } };
+    const timer = setTimeout(() => finish(false, "CREDENTIAL_TIMEOUT"), timeoutMs); timer.unref();
+    try { input.setRawMode(true); output.write(prompt); input.on("data", onData); input.once("error", onError); input.once("end", onError); signal?.addEventListener("abort", onAbort, { once: true }); if (signal?.aborted) return onAbort(); input.resume(); }
+    catch { finish(false, "TERMINAL_UNAVAILABLE"); }
   });
 }
 
 /** Read a project token only on the local terminal, without echo or persistence. */
-export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr): Promise<string> {
-  return requestTerminalSecret("Token de proiect Railway DevTest (nu este afișat; Esc anulează): ", input, output);
+export function requestDevtestProjectToken(input: NodeJS.ReadStream = process.stdin, output: NodeJS.WriteStream = process.stderr, signal?: AbortSignal): Promise<string> {
+  return requestTerminalSecret("Token de proiect Railway DevTest (nu este afișat; Esc anulează): ", input, output, 120_000, signal);
 }
 
 /** The user identity in a JWT is only a hint; the target API must authenticate it. */
@@ -54,7 +56,7 @@ export async function requestDevtestApplicationSession(input: NodeJS.ReadStream 
 /** Live mode is explicit process opt-in; the credential is requested lazily. */
 export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
   const live = process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1" && !process.env.VITEST;
-  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin, undefined, undefined, live ? requestDevtestProjectToken : undefined, live ? { enabled: true, appSession: requestDevtestApplicationSession } : undefined);
+  return createLocalStatusServer(passphrase, html, fixtureReader, createBrowserOAuth(), pin, undefined, undefined, live ? signal => requestDevtestProjectToken(process.stdin, process.stderr, signal) : undefined, live ? { enabled: true, appSession: requestDevtestApplicationSession } : undefined);
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number }) {
   const server = createBrowserDashboard(passphrase, html, pin);
