@@ -81,7 +81,7 @@ async function exercise(viewport: { width: number; height: number }, test: (page
   },readWebHistory:async()=>{
     if(!fixture.connected || fixture.historyMode==='none')return null;
     const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=fixture.historyMode==='stale'?now-60000:now;
-    const deployed=fixture.historyMode==='deployed',proof={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),current:{id:deployed?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',sha:fixture.historyMode==='wrong-current'?'c'.repeat(40):devSource},previous:{id:'33333333-3333-3333-3333-333333333333',sha:'a'.repeat(40),createdAt:new Date(start-10000).toISOString()},recent:deployed?[{id:'33333333-3333-3333-3333-333333333333',sha:devSource,status:'SUCCESS',createdAt:new Date(start).toISOString()}]:[],rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false};
+    const deployed=fixture.historyMode==='deployed',proof={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),current:{id:deployed?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',sha:fixture.historyMode==='wrong-current'?'c'.repeat(40):devSource,canRollback:true},previous:{id:'33333333-3333-3333-3333-333333333333',sha:'a'.repeat(40),createdAt:new Date(start-10000).toISOString()},recent:deployed?[{id:'33333333-3333-3333-3333-333333333333',sha:devSource,status:'SUCCESS',createdAt:new Date(start).toISOString()}]:[],rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false};
     if(fixture.historyMode!=='forged')fixture.historyProofs.add(proof);return proof;
   }};
   const journal=join(temp,"synthetic-journal.sqlite");
@@ -128,7 +128,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   },30000);
   it("propagates the verified Dockerfile to DevTest compatibility while keeping recovery blocked",async()=>{
     await exercise({width:1280,height:800},async page=>{
-      fixture.settingsMode='override-valid';
+      fixture.settingsMode='override-valid';fixture.historyMode='valid';
       await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
       await page.locator('#connect-devtest-config').click();
       await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
@@ -142,6 +142,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
       await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');
       text=await page.locator('#primary-result').innerText();expect(text).not.toContain('WEB_CONFIGURATION_UNVERIFIED');
+      for(const stop of ['WEB_ONLY_SOURCE_UNVERIFIED','WEB_ONLY_CHANGE_SCOPE_UNVERIFIED','WEB_ROLLBACK_UNVERIFIED'])expect(text).not.toContain(stop);
       fixture.settingsMode='override-predeploy';await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
       text=await page.locator('#primary-result').innerText();expect(text).toContain('Valoarea Dockerfile: MATCH');expect(text).toContain('configurație UNKNOWN');expect(text).toContain('Comanda pre-deploy este prezentă sau neverificată.');
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.requests).not.toContain('/devtest-web-install');

@@ -144,9 +144,14 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   // authenticated evaluator for the exact DevTest candidate and target.
   const policy = recovery.webOnlyPolicy;
   const policyReady = !!(recoveryVerified && policy?.profile === (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") && policy.source === "PASS" && policy.files === "PASS" && policy.rollback === "PROVIDER_AVAILABLE");
-  if (!recoveryVerified || policy?.profile !== (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") || policy.source !== "PASS") stops.add("WEB_ONLY_SOURCE_UNVERIFIED");
-  if (!recoveryVerified || policy?.files !== "PASS") stops.add(policy?.files === "BLOCKED" ? "WEB_ONLY_CHANGE_SCOPE_INVALID" : "WEB_ONLY_CHANGE_SCOPE_UNVERIFIED");
-  if (!recoveryVerified || policy?.rollback !== "PROVIDER_AVAILABLE") stops.add("WEB_ROLLBACK_UNVERIFIED");
+  // The local DevTest evaluator separately authenticates source, diff and
+  // provider history even when it cannot attest the backup. Use those values
+  // only for their own diagnostic STOPs; recoveryReady below is unchanged.
+  const independentDevtestPolicy = !!(isDevtest && githubValid && railwayValid && boundContext && recovery.targetId === target.id && recovery.projectId === target.projectId && recovery.environmentId === target.environmentId && recovery.candidateSha === input.candidateSha && policy?.profile === "DEVTEST_WEB_ONLY");
+  const policyEvidenceAvailable = recoveryVerified || independentDevtestPolicy;
+  if (!policyEvidenceAvailable || policy?.profile !== (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") || policy.source !== "PASS") stops.add("WEB_ONLY_SOURCE_UNVERIFIED");
+  if (!policyEvidenceAvailable || policy?.files !== "PASS") stops.add(policy?.files === "BLOCKED" ? "WEB_ONLY_CHANGE_SCOPE_INVALID" : "WEB_ONLY_CHANGE_SCOPE_UNVERIFIED");
+  if (!policyEvidenceAvailable || policy?.rollback !== "PROVIDER_AVAILABLE") stops.add("WEB_ROLLBACK_UNVERIFIED");
   const acceptedDevtestException = recoveryVerified && policyReady && acceptedStorageExclusion && policy?.restore === "NOT_TESTED" && policy?.restorePolicy === "DEVTEST_WEB_ONLY_EXCEPTION";
   const passesRecoveryCheck = (id: string, check: Record<string, unknown>) => check.status === "PASS" || (id === "object_storage" && check.status === "EXCLUDED_DEVTEST_ACCEPTED" && acceptedStorageExclusion) || (acceptedDevtestException && ((id === "backup_coverage" && check.status === "PARTIAL_DEVTEST_ACCEPTED") || (id === "backup_integrity" && check.status === "LOCAL_CHECKSUM_MATCH") || (id === "restore_test" && check.status === "EXEMPT_DEVTEST_WEB_ONLY") || (id === "schema_compatibility" && check.status === "NO_SCHEMA_CHANGE_STATIC_MARKER" && policy?.schema === "UNCHANGED_STATIC_MARKER") || (id === "recovery_and_rollback" && check.status === "PROVIDER_ROLLBACK_REPORTED" && policy?.rollback === "PROVIDER_AVAILABLE")));
   // Configuration compatibility is a separate mandatory pre-dispatch gate. Its

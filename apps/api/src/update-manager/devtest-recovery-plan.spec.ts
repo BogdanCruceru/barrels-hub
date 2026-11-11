@@ -97,6 +97,30 @@ describe("DevTest integrated recovery release plan", () => {
     const noBackupInput={shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:{...context,diff:marked,settings:verifiedOverride},localObservation:null,sessionExpiresAt,sessionConnected:true};
     const noBackupInspection=await inspectDevtestWebOnly(noBackupInput,null,time);
     expect(noBackupInspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(noBackupInspection.stops).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(noBackupInspection).toMatchObject({evidenceHash:null,approvalDeadline:null,authorizedToDeploy:false,networkRequest:'NOT_SENT'});
+    for(const stop of ['WEB_ONLY_SOURCE_UNVERIFIED','WEB_ONLY_CHANGE_SCOPE_UNVERIFIED','WEB_ROLLBACK_UNVERIFIED'])expect(noBackupInspection.stops).not.toContain(stop);
+    const missingHistory=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,history:null}},null,time);
+    expect(missingHistory.stops).toContain('WEB_ROLLBACK_UNVERIFIED');expect(missingHistory.stops).not.toContain('WEB_ONLY_SOURCE_UNVERIFIED');expect(missingHistory.stops).not.toContain('WEB_ONLY_CHANGE_SCOPE_UNVERIFIED');expect(missingHistory.authorizedToDeploy).toBe(false);
+    const missingDiff=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,diff:null}},null,time);
+    expect(missingDiff.stops).toContain('WEB_ONLY_CHANGE_SCOPE_UNVERIFIED');expect(missingDiff.stops).not.toContain('WEB_ONLY_SOURCE_UNVERIFIED');expect(missingDiff.stops).not.toContain('WEB_ROLLBACK_UNVERIFIED');expect(missingDiff.evidenceHash).toBeNull();
+    const wrongHistory={...history,current:{...history.current,id:'33333333-3333-3333-3333-333333333333'}};trusted.history.add(wrongHistory);
+    const wrongHistoryInspection=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,history:wrongHistory}},null,time);
+    expect(wrongHistoryInspection.stops).toContain('WEB_ROLLBACK_UNVERIFIED');expect(wrongHistoryInspection.authorizedToDeploy).toBe(false);
+    const movedGithub={...github,sha:'d'.repeat(40)};trusted.github.add(movedGithub);
+    const movedInspection=await inspectDevtestWebOnly({...noBackupInput,githubProof:movedGithub,recoveryContext:{...noBackupInput.recoveryContext,github:movedGithub}},null,time);
+    expect(movedInspection.stops).toContain('WEB_ONLY_SOURCE_UNVERIFIED');expect(movedInspection.evidenceHash).toBeNull();
+    const expiredSession=time.getTime()-1;
+    const expiredInspection=await inspectDevtestWebOnly({...noBackupInput,sessionExpiresAt:expiredSession,recoveryContext:{...noBackupInput.recoveryContext,sessionExpiresAt:expiredSession}},null,time);
+    expect(expiredInspection.stops).toContain('WEB_ONLY_SOURCE_UNVERIFIED');expect(expiredInspection.authorizedToDeploy).toBe(false);
+    const wrongTargetInspection=await inspectDevtestWebOnly({...noBackupInput,projectId:'wrong'},null,time);
+    expect(wrongTargetInspection.stops).toEqual(expect.arrayContaining(['INVALID_TARGET_OR_SHA','WEB_ONLY_SOURCE_UNVERIFIED']));expect(wrongTargetInspection.evidenceHash).toBeNull();
+    // Fresh provider observations do not refresh the captured time of the known dump.
+    const later=new Date(time.getTime()+24*60*60_000),laterStart=new Date(later.getTime()-1000).toISOString(),laterEnd=new Date(later.getTime()+20000).toISOString(),laterSession=later.getTime()+25000;
+    const laterGithub={...github,observedAt:laterStart,expiresAt:laterEnd},laterRailway={...railway,observedAt:laterStart,expiresAt:laterEnd},laterDiff={...marked,observedAt:laterStart,expiresAt:laterEnd},laterHistory={...history,observedAt:laterStart,expiresAt:laterEnd},laterSettings={...verifiedOverride,observedAt:laterStart,expiresAt:laterEnd},laterLocal={...local,observedAt:laterStart};
+    trusted.github.add(laterGithub);trusted.railway.add(laterRailway);trusted.diff.add(laterDiff);trusted.history.add(laterHistory);trusted.settings.add(laterSettings);trusted.local.add(laterLocal);
+    const laterContext={...noBackupInput.recoveryContext,github:laterGithub,railway:laterRailway,diff:laterDiff,history:laterHistory,settings:laterSettings,sessionExpiresAt:laterSession};
+    const staleBackupInspection=await inspectDevtestWebOnly({...noBackupInput,githubProof:laterGithub,railwayProof:laterRailway,recoveryContext:laterContext,localObservation:laterLocal,sessionExpiresAt:laterSession},null,later);
+    for(const stop of ['WEB_ONLY_SOURCE_UNVERIFIED','WEB_ONLY_CHANGE_SCOPE_UNVERIFIED','WEB_ROLLBACK_UNVERIFIED'])expect(staleBackupInspection.stops).not.toContain(stop);
+    expect(staleBackupInspection.stops).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(staleBackupInspection).toMatchObject({evidenceHash:null,approvalDeadline:null,authorizedToDeploy:false,networkRequest:'NOT_SENT'});
     const staleSettings={...verifiedOverride,observedAt:new Date(time.getTime()-31000).toISOString(),expiresAt:new Date(time.getTime()-1).toISOString(),reviewExpiresAt:new Date(time.getTime()+240000).toISOString()}, wrongTarget={...verifiedOverride,projectId:'wrong'}, wrongBaseline={...verifiedOverride,overrideDeploymentSha:'d'.repeat(40)};
     for(const proof of [staleSettings,wrongTarget,wrongBaseline])trusted.settings.add(proof);
     for(const proof of [staleSettings,wrongTarget,wrongBaseline,{...verifiedOverride}]) {
