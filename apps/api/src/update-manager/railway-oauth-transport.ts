@@ -50,7 +50,7 @@ type Fetcher = typeof fetch;
 type Active = { id: string; sha: string; state: string };
 export const OAUTH_DIAGNOSTICS = ["TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAILED", "TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED", "PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const;
 export type OAuthDiagnostic = typeof OAUTH_DIAGNOSTICS[number];
-export const DEVTEST_GRANT_STATUSES = ["DEVTEST_ONLY", "DEVTEST_ONLY_DUPLICATES", "ADDITIONAL_PROJECTS", "DEVTEST_NOT_GRANTED", "INSUFFICIENT_PERMISSION", "TOKEN_UNAUTHENTICATED", "API_ERROR", "INVALID_RESPONSE"] as const;
+export const DEVTEST_GRANT_STATUSES = ["DEVTEST_GRANTED", "DEVTEST_NOT_GRANTED", "INSUFFICIENT_PERMISSION", "TOKEN_UNAUTHENTICATED", "API_ERROR", "INVALID_RESPONSE"] as const;
 export type DevtestGrantStatus = typeof DEVTEST_GRANT_STATUSES[number];
 export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIFIED"; authorizedToDeploy: false; observedAt: string | null; diagnostics: OAuthDiagnostic[]; services: { api: Active | null; web: Active | null } };
 class PermissionDenied extends Error { constructor(readonly statusCode: 401 | 403) { super("PROVIDER_ACCESS_DENIED"); } }
@@ -108,17 +108,15 @@ export async function checkDevtestProjectGrant(token: string, fetcher: Fetcher =
         return "API_ERROR";
       }
       if (!object(raw.data) || !Array.isArray(raw.data.externalWorkspaces) || raw.data.externalWorkspaces.length > 100) return "INVALID_RESPONSE";
-      const ids = new Set<string>(); let count = 0;
+      let foundDevtest = false, count = 0;
       for (const workspace of raw.data.externalWorkspaces) {
         if (!object(workspace) || !Array.isArray(workspace.projects) || workspace.projects.length > 100) return "INVALID_RESPONSE";
         for (const project of workspace.projects) {
           if (!object(project) || typeof project.id !== "string" || !uuid.test(project.id.toLowerCase()) || ++count > 10000) return "INVALID_RESPONSE";
-          ids.add(project.id.toLowerCase());
+          if (project.id.toLowerCase() === target.projectId.toLowerCase()) foundDevtest = true;
         }
       }
-      if (!ids.has(target.projectId.toLowerCase())) return "DEVTEST_NOT_GRANTED";
-      if (ids.size !== 1) return "ADDITIONAL_PROJECTS";
-      return count > 1 ? "DEVTEST_ONLY_DUPLICATES" : "DEVTEST_ONLY";
+      return foundDevtest ? "DEVTEST_GRANTED" : "DEVTEST_NOT_GRANTED";
     });
   } catch (error) { return error instanceof PermissionDenied ? error.statusCode === 401 ? "TOKEN_UNAUTHENTICATED" : "INSUFFICIENT_PERMISSION" : "API_ERROR"; }
 }

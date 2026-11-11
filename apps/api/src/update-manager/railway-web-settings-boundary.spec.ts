@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
+import { get } from "node:http";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-import type { createLocalOAuthSession } from "./railway-oauth-local";
+import { createLocalOAuthSession } from "./railway-oauth-local";
 
 const provider = vi.hoisted(() => ({ responses: [] as unknown[], requests: [] as {query:string;variables:unknown}[] }));
 vi.mock("node:https", async () => {
@@ -21,9 +22,40 @@ vi.mock("node:https", async () => {
 });
 
 import { createBrowserOAuth, isTrustedBrowserWebSettings } from "./browser-oauth";
-import { isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings } from "./railway-oauth-transport";
+import { checkTrustedDevtestProjectGrant, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings } from "./railway-oauth-transport";
 
 describe("DevTest Railway configuration evidence boundary", () => {
+  it("uses a multi-project grant only to inspect the fixed DevTest Web target", async () => {
+    const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==="development-test")!,other='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222',sha='b'.repeat(40);
+    const grant={data:{externalWorkspaces:[{projects:[{id:other}]},{projects:[{id:target.projectId},{id:target.projectId}]}]}};
+    const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:null,preDeployCommand:null,rootDirectory:null,healthcheckPath:null,builder:'RAILPACK',dockerfilePath:null,railwayConfigFile:'/apps/web/railway.toml'};
+    const service={id:target.webServiceId,projectId:target.projectId},environment={id:target.environmentId,projectId:target.projectId};
+    provider.requests=[];provider.responses=[grant,grant,{data:{service,environment,serviceInstance:instance}},{data:{service,environment,serviceInstance:{...instance,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:sha}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:'Dockerfile.web',DATABASE_URL:'synthetic-private-value'}}}];
+    const session=createLocalOAuthSession('rlwy_oaci_synthetic',async()=>({access_token:'synthetic-private-token',token_type:'Bearer',scope:'openid project:member',expires_in:60}),Date.now,undefined,()=>true,readTrustedDevtestConfigSettings,undefined,undefined,{verifyGrant:checkTrustedDevtestProjectGrant});
+    const log=vi.spyOn(console,'log'),error=vi.spyOn(console,'error');
+    try {
+      const flow=await session.begin(),url=new URL(flow.authorizationUrl);
+      const status=await new Promise<number>((done,fail)=>get({hostname:'127.0.0.1',port:43187,path:`/oauth/callback?code=synthetic&state=${url.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`,agent:false,headers:{host:'127.0.0.1:43187'}},r=>{r.resume();r.on('end',()=>done(r.statusCode??0))}).on('error',fail));
+      expect(status).toBe(200);expect(await flow.completed).toBe(true);expect(session.grantStatus()).toBe('DEVTEST_GRANTED');
+      for(const instance of ['development-test','client-production','commercial']){expect(await session.read(instance)).toMatchObject({status:'UNKNOWN',authorizedToDeploy:false});expect(await session.readHistory(instance)).toBeNull();}expect(provider.requests).toHaveLength(1);
+      const proof=await session.readSettings();expect(proof).toMatchObject({dockerfileOverride:'VERIFIED_EXPECTED',authorizedToDeploy:false});expect(isTrustedDevtestWebSettings(proof)).toBe(true);
+      expect(provider.requests).toHaveLength(4);expect(provider.requests.slice(0,2).every(r=>r.query.includes('externalWorkspaces')&&r.variables===undefined)).toBe(true);
+      expect(provider.requests[2]?.variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId});
+      expect(provider.requests[3]?.variables).toEqual({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId});
+      expect(provider.requests.every(r=>!(/\bmutation\b|DevtestWebVariableNames/i.test(r.query)))).toBe(true);
+      expect(JSON.stringify([proof,session.grantStatus(),provider.requests,log.mock.calls,error.mock.calls])).not.toMatch(/synthetic-private|DATABASE_URL|11111111-1111-4111-8111-111111111111/);
+    } finally {await session.close();log.mockRestore();error.mockRestore();}
+  });
+  it("does not read service configuration when DevTest is absent from the grant", async () => {
+    provider.requests=[];provider.responses=[{data:{externalWorkspaces:[{projects:[{id:'11111111-1111-4111-8111-111111111111'}]}]}}];
+    const session=createLocalOAuthSession('rlwy_oaci_synthetic',async()=>({access_token:'synthetic-private-token',token_type:'Bearer',scope:'openid project:member',expires_in:60}),Date.now,undefined,()=>true,readTrustedDevtestConfigSettings,undefined,undefined,{verifyGrant:checkTrustedDevtestProjectGrant});
+    try {
+      const flow=await session.begin(),url=new URL(flow.authorizationUrl);
+      await new Promise<void>((done,fail)=>get({hostname:'127.0.0.1',port:43187,path:`/oauth/callback?code=synthetic&state=${url.searchParams.get('state')}&iss=https%3A%2F%2Fbackboard.railway.com`,agent:false,headers:{host:'127.0.0.1:43187'}},r=>{r.resume();r.on('end',done)}).on('error',fail));
+      expect(await flow.completed).toBe(false);expect(session.grantStatus()).toBe('DEVTEST_NOT_GRANTED');expect(await session.readSettings()).toBeNull();
+      expect(provider.requests).toHaveLength(1);expect(provider.requests[0]?.query).toContain('externalWorkspaces');expect(JSON.stringify(provider.requests)).not.toContain('11111111-1111-4111-8111-111111111111');
+    } finally {await session.close();}
+  });
   it("uses only the fixed DevTest Web service for the configuration credential", async () => {
     const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==="development-test")!,id="22222222-2222-2222-2222-222222222222",sha="b".repeat(40);
     const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:null,preDeployCommand:null,rootDirectory:null,healthcheckPath:null,builder:"RAILPACK",dockerfilePath:null,railwayConfigFile:"/apps/web/railway.toml"};

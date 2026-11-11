@@ -14,14 +14,14 @@ function provider() {
 }
 
 describe("Railway OAuth transport", () => {
-  it("normalizes duplicate DevTest IDs but rejects distinct projects and incomplete grants", async () => {
+  it("checks the DevTest grant without exposing or rejecting unrelated grants", async () => {
     const run=async(projects:unknown)=>checkDevtestProjectGrant('synthetic-private-token',vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{
       const body=JSON.parse(String(init?.body));expect(body.query).toContain('externalWorkspaces');expect(body.query).not.toMatch(/\bmutation\b|variablesForServiceDeployment/i);return response({data:{externalWorkspaces:projects}});
     }));
     const other='11111111-1111-4111-8111-111111111111';
-    expect(await run([{projects:[{id:target.projectId}]}])).toBe('DEVTEST_ONLY');
-    expect(await run([{projects:[{id:target.projectId},{id:target.projectId.toUpperCase()}]},{projects:[{id:target.projectId}]}])).toBe('DEVTEST_ONLY_DUPLICATES');
-    expect(await run([{projects:[{id:target.projectId},{id:target.projectId},{id:other}]}])).toBe('ADDITIONAL_PROJECTS');
+    expect(await run([{projects:[{id:target.projectId}]}])).toBe('DEVTEST_GRANTED');
+    expect(await run([{projects:[{id:target.projectId},{id:target.projectId.toUpperCase()}]},{projects:[{id:target.projectId}]}])).toBe('DEVTEST_GRANTED');
+    const multi=await run([{projects:[{id:target.projectId},{id:target.projectId},{id:other}]}]);expect(multi).toBe('DEVTEST_GRANTED');expect(JSON.stringify(multi)).not.toContain(other);
     for(const projects of [[],[{projects:[]}],[{projects:[{id:other}]}]])expect(await run(projects)).toBe('DEVTEST_NOT_GRANTED');
     for(const projects of [[{}],null,[{projects:[{id:'not-a-uuid'}]}],[{projects:[{id:target.projectId},{id:null}]}]])expect(await run(projects)).toBe('INVALID_RESPONSE');
   });

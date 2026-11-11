@@ -22,8 +22,8 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
       const result = await configOnly!.verifyGrant(token);
       grantStatus = DEVTEST_GRANT_STATUSES.includes(result) ? result : "INVALID_RESPONSE";
     } catch { grantStatus = "API_ERROR"; }
-    if (grantStatus === "DEVTEST_ONLY" || grantStatus === "DEVTEST_ONLY_DUPLICATES") return true;
-    diagnostic = grantStatus === "INSUFFICIENT_PERMISSION" ? "PERMISSION_DENIED" : grantStatus === "TOKEN_UNAUTHENTICATED" ? "TOKEN_VALIDATION_FAILED" : grantStatus === "ADDITIONAL_PROJECTS" || grantStatus === "DEVTEST_NOT_GRANTED" ? "IDENTITY_MISMATCH" : grantStatus === "INVALID_RESPONSE" ? "INCOMPLETE_RESPONSE" : "GRAPHQL_FAILED";
+    if (grantStatus === "DEVTEST_GRANTED") return true;
+    diagnostic = grantStatus === "INSUFFICIENT_PERMISSION" ? "PERMISSION_DENIED" : grantStatus === "TOKEN_UNAUTHENTICATED" ? "TOKEN_VALIDATION_FAILED" : grantStatus === "DEVTEST_NOT_GRANTED" ? "IDENTITY_MISMATCH" : grantStatus === "INVALID_RESPONSE" ? "INCOMPLETE_RESPONSE" : "GRAPHQL_FAILED";
     return false;
   };
   const close = async () => { disposed = true; clear(); const current = server; cancelPending?.(); current?.closeAllConnections(); await closing; };

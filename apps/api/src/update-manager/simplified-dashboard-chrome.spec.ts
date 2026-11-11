@@ -120,14 +120,14 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(await page.locator('#devtest-config-status').innerText()).toContain('Nu autorizează instalarea');
     });
   },30000);
-  it("shows normalized duplicate IDs and distinct sanitized grant failures",async()=>{
+  it("shows the DevTest check and sanitized grant failures",async()=>{
     await exercise({width:1280,height:800},async page=>{
-      fixture.settingsMode='override-valid';let state='CONNECTED',diagnostic='DEVTEST_ONLY_DUPLICATES';
+      fixture.settingsMode='override-valid';let state='CONNECTED',diagnostic='DEVTEST_GRANTED';
       await page.route('**/oauth/devtest-config/status',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({state,diagnostic,authorizedToDeploy:false})}));
       await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
       await page.locator('#connect-devtest-config').click();
-      await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('duplicate');
-      for(const [reason,text] of [['ADDITIONAL_PROJECTS','alte proiecte distincte'],['INSUFFICIENT_PERMISSION','a refuzat permisiunea'],['API_ERROR','API-ul Railway sau conexiunea']] as const){
+      await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
+      for(const [reason,text] of [['DEVTEST_NOT_GRANTED','DevTest nu apare'],['INSUFFICIENT_PERMISSION','a refuzat permisiunea'],['API_ERROR','API-ul Railway sau conexiunea']] as const){
         state='FAILED';diagnostic=reason;await page.locator('#connect-devtest-config').click();
         await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain(text);
       }

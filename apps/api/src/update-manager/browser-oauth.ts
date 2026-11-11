@@ -28,7 +28,7 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
     if (!configCompleted) return "PENDING" as const;
     if (!config.isAuthenticated()) {
       const reason = config.grantStatus?.() ?? null; closeConfig();
-      if (reason && reason !== "DEVTEST_ONLY" && reason !== "DEVTEST_ONLY_DUPLICATES") { configFailed = true; configDiagnostic = reason; return "FAILED" as const; }
+      if (reason && reason !== "DEVTEST_GRANTED") { configFailed = true; configDiagnostic = reason; return "FAILED" as const; }
       return "DISCONNECTED" as const;
     }
     return "CONNECTED" as const;

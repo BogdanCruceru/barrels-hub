@@ -25,21 +25,21 @@ function setup(value: ReturnType<typeof sample>, options: { valid?: () => boolea
 
 describe("browser live observation trust boundary", () => {
   it("keeps the DevTest configuration session separate from ordinary Railway reads", async () => {
-    const row=sample();proof.set(row,id);const settings={status:'OBSERVED',observedAt:new Date().toISOString(),dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:'b'.repeat(40),dockerfile:'UNSET',builder:'RAILPACK',preDeploy:'NONE',root:'ROOT',configFile:'EXPECTED_SERVICE_FILE',build:'UNKNOWN',start:'UNKNOWN'};settingsProof.add(settings);
-    const viewerRead=vi.fn(async()=>row),configRead=vi.fn(async()=>settings),viewerClose=vi.fn(),configClose=vi.fn();
+    const rows=new Map(APPROVED_READ_ONLY_TARGETS.map(target=>{const row=sample();proof.set(row,target.id);return [target.id,row] as const}));const settings={status:'OBSERVED',observedAt:new Date().toISOString(),dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:'b'.repeat(40),dockerfile:'UNSET',builder:'RAILPACK',preDeploy:'NONE',root:'ROOT',configFile:'EXPECTED_SERVICE_FILE',build:'UNKNOWN',start:'UNKNOWN'};settingsProof.add(settings);
+    const viewerRead=vi.fn(async(targetId:string)=>rows.get(targetId)),configProjectRead=vi.fn(),configRead=vi.fn(async()=>settings),viewerClose=vi.fn(),configClose=vi.fn();
     const session=(read:unknown,readSettings:unknown,close:unknown)=>({begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close,isAuthenticated:()=>true,expiresAt:()=>Date.now()+60000,read,readSettings}) as unknown as ReturnType<typeof createLocalOAuthSession>;
-    const oauth=createBrowserOAuth(()=>session(viewerRead,async()=>null,viewerClose),()=>session(vi.fn(),configRead,configClose)),valid=()=>true;
+    const oauth=createBrowserOAuth(()=>session(viewerRead,async()=>null,viewerClose),()=>session(configProjectRead,configRead,configClose)),valid=()=>true;
     await oauth.begin(valid);await Promise.resolve();await oauth.beginDevtestConfig!(valid);await Promise.resolve();
     expect(oauth.state()).toBe('CONNECTED');expect(oauth.devtestConfigState!()).toBe('CONNECTED');
-    expect(await oauth.read(id,valid,Date.now()+10000)).toMatchObject({provenance:'VERIFIED'});expect(viewerRead).toHaveBeenCalledOnce();
+    for(const target of APPROVED_READ_ONLY_TARGETS)expect(await oauth.read(target.id,valid,Date.now()+10000)).toMatchObject({instanceId:target.id,provenance:'VERIFIED',authorizedToDeploy:false});expect(viewerRead).toHaveBeenCalledTimes(APPROVED_READ_ONLY_TARGETS.length);expect(configProjectRead).not.toHaveBeenCalled();
     expect(await oauth.readWebSettings!(valid,Date.now()+10000)).toMatchObject({scope:'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE',authorizedToDeploy:false});expect(configRead).toHaveBeenCalledOnce();
     oauth.close();expect(viewerClose).toHaveBeenCalledOnce();expect(configClose).toHaveBeenCalledOnce();
   });
   it("keeps the viewer session active when configuration consent is denied", async () => {
     const row=sample();proof.set(row,id);const viewer={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:()=>true,expiresAt:()=>Date.now()+60000,read:async()=>row} as unknown as ReturnType<typeof createLocalOAuthSession>;
-    const config={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(false)}),close:async()=>{},isAuthenticated:()=>false,grantStatus:()=>'ADDITIONAL_PROJECTS'} as unknown as ReturnType<typeof createLocalOAuthSession>;
+    const config={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(false)}),close:async()=>{},isAuthenticated:()=>false,grantStatus:()=>'DEVTEST_NOT_GRANTED'} as unknown as ReturnType<typeof createLocalOAuthSession>;
     const oauth=createBrowserOAuth(()=>viewer,()=>config),valid=()=>true;await oauth.begin(valid);await Promise.resolve();await oauth.beginDevtestConfig!(valid);await Promise.resolve();
-    expect(oauth.devtestConfigState!()).toBe('FAILED');expect(oauth.devtestConfigDiagnostic!()).toBe('ADDITIONAL_PROJECTS');expect(oauth.state()).toBe('CONNECTED');expect(await oauth.read(id,valid,Date.now()+10000)).toMatchObject({provenance:'VERIFIED'});oauth.close();expect(oauth.devtestConfigDiagnostic!()).toBeNull();
+    expect(oauth.devtestConfigState!()).toBe('FAILED');expect(oauth.devtestConfigDiagnostic!()).toBe('DEVTEST_NOT_GRANTED');expect(oauth.state()).toBe('CONNECTED');expect(await oauth.read(id,valid,Date.now()+10000)).toMatchObject({provenance:'VERIFIED'});oauth.close();expect(oauth.devtestConfigDiagnostic!()).toBeNull();
   });
   it("projects only trusted session-bound override evidence, with capped freshness", async () => {
     const settings={status:'OBSERVED',observedAt:new Date().toISOString(),dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:'b'.repeat(40),dockerfile:'UNSET',builder:'RAILPACK',preDeploy:'NONE',root:'ROOT',configFile:'EXPECTED_SERVICE_FILE',build:'UNKNOWN',start:'UNKNOWN'};
