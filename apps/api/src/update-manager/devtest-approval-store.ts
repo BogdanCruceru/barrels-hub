@@ -10,6 +10,9 @@ const clientTarget = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "client-produ
 const clientWebAction = "PREPARE_CLIENT_WEB_ONLY";
 const devtestWebAction = "PREPARE_DEVTEST_WEB_ONLY";
 const sharedWebAction = "EXECUTE_WEB_ONLY";
+// Appended to the existing approvals table; the operation id preserves the
+// link to the original approval without replacing any journal history.
+const renewalAction = (intentId: string) => `REAUTHORIZE_WEB_ONLY:${intentId}`;
 const shaPattern = /^[a-f0-9]{40}$/;
 const uuidPattern = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const iso = (n: number) => new Date(n).toISOString();
@@ -159,10 +162,10 @@ export class DevtestApprovalStore {
   }
   /** The shared executor uses v5 only. Older journals remain unchanged and block it. */
   supportsSharedWebOnly() { return this.version === 5; }
-  private assertNoPendingWeb(targetId: unknown) {
+  private assertNoPendingWeb(targetId: unknown, exceptId = "") {
     const fixed = approvedWebOnlyTarget(targetId);
     if (!fixed || this.version !== 5) throw Error("JOURNAL_UPGRADE_REQUIRED");
-    const pending = this.db.prepare("SELECT a.id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id WHERE p.id IS NULL OR ((p.project_id=? OR p.environment_id=? OR p.web_service_id=?) AND (a.state NOT IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=a.id AND e.outcome=a.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=a.id AND x.outcome IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE'))=1))) LIMIT 1").get(fixed.projectId, fixed.environmentId, fixed.webServiceId);
+    const pending = this.db.prepare("SELECT a.id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id WHERE p.id IS NULL OR ((p.project_id=? OR p.environment_id=? OR p.web_service_id=?) AND a.id<>? AND (a.state NOT IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=a.id AND e.outcome=a.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=a.id AND x.outcome IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE'))=1))) LIMIT 1").get(fixed.projectId, fixed.environmentId, fixed.webServiceId, exceptId);
     if (pending) throw Error("INTENT_BLOCKED");
   }
   /** One transaction creates a target-bound approval and a new durable operation. */
@@ -180,6 +183,38 @@ export class DevtestApprovalStore {
       return { approvalId, intentId, state: "PREPARED_NOT_EXECUTED" as const, targetId: fixed.id, scope: "WEB_ONLY" as const, api: "UNCHANGED" as const, authorizedToDeploy: false as const };
     } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("INTENT_BLOCKED"); }
   }
+  /** Append a fresh local approval for the same expired DevTest preparation. */
+  renewPreparedWebOnlyOperation(sha: string, expiresAt: number, evidenceHash: string, baseline: WebBaseline, now = Date.now()) {
+    const fixed = approvedWebOnlyTarget("development-test")!;
+    if (this.version !== 5 || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !validBaseline(baseline) || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 120000) throw Error("INVALID_APPROVAL");
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      const candidates = this.db.prepare("SELECT a.id FROM attempts a JOIN approvals p ON p.id=a.approval_id WHERE a.state='PREPARED_NOT_EXECUTED' AND p.project_id=? AND p.environment_id=? AND p.web_service_id=? LIMIT 2").all(fixed.projectId, fixed.environmentId, fixed.webServiceId);
+      if (candidates.length !== 1 || typeof candidates[0]?.id !== "string" || !uuidPattern.test(candidates[0].id)) throw Error("INTENT_BLOCKED");
+      const intentId = candidates[0].id, intent = this.inspectIntent(intentId), existingBaseline = this.inspectWebBaseline(intentId);
+      this.assertNoPendingWeb(fixed.id, intentId);
+      const scope = this.db.prepare("SELECT scope_key FROM attempts WHERE id=?").get(intentId);
+      const dispatch = this.db.prepare("SELECT attempt_id FROM web_dispatches WHERE attempt_id=?").get(intentId);
+      const oldExpiry = Date.parse(String(intent?.expiresAt));
+      if (!intent || intent.state !== "PREPARED_NOT_EXECUTED" || intent.action !== sharedWebAction || intent.repository !== "BogdanCruceru/barrels-hub" || intent.sha !== sha || intent.projectId !== fixed.projectId || intent.environmentId !== fixed.environmentId || intent.apiServiceId !== fixed.apiServiceId || intent.webServiceId !== fixed.webServiceId || intent.evidenceHash !== evidenceHash || scope?.scope_key !== `${fixed.id}:${sharedWebAction}:${sha}:${intentId}` || !existingBaseline || JSON.stringify(existingBaseline) !== JSON.stringify(baseline) || dispatch || typeof intent.expiresAt !== "string" || !Number.isFinite(oldExpiry) || iso(oldExpiry) !== intent.expiresAt || oldExpiry > now) throw Error("INTENT_BLOCKED");
+      const previous = this.db.prepare("SELECT created_at,expires_at FROM approvals WHERE action=?").all(renewalAction(intentId));
+      if (previous.some(row => { const start = Date.parse(String(row.created_at)), end = Date.parse(String(row.expires_at)); return typeof row.created_at !== "string" || typeof row.expires_at !== "string" || !Number.isFinite(start) || !Number.isFinite(end) || iso(start) !== row.created_at || iso(end) !== row.expires_at || start > now || end <= start || end > now; })) throw Error("INTENT_BLOCKED");
+      const approvalId = randomUUID();
+      this.db.prepare("INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)").run(approvalId, "BogdanCruceru/barrels-hub", sha, fixed.projectId, fixed.environmentId, fixed.apiServiceId, fixed.webServiceId, renewalAction(intentId), iso(now), iso(expiresAt), evidenceHash);
+      this.db.exec("COMMIT");
+      return { approvalId, intentId, state: "PREPARED_NOT_EXECUTED" as const, targetId: fixed.id, scope: "WEB_ONLY" as const, api: "UNCHANGED" as const, authorizedToDeploy: false as const };
+    } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("INTENT_BLOCKED"); }
+  }
+  /** A renewal is valid only for the unchanged original intent and DevTest. */
+  matchesWebOnlyApproval(targetId: unknown, intentId: string, approvalId: string, sha: string, evidenceHash: string, expiresAt?: number) {
+    const fixed = approvedWebOnlyTarget(targetId), intent = this.inspectIntent(intentId);
+    if (!fixed || this.version !== 5 || !uuidPattern.test(intentId) || !uuidPattern.test(approvalId) || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !intent || intent.action !== sharedWebAction || intent.repository !== "BogdanCruceru/barrels-hub" || intent.sha !== sha || intent.projectId !== fixed.projectId || intent.environmentId !== fixed.environmentId || intent.apiServiceId !== fixed.apiServiceId || intent.webServiceId !== fixed.webServiceId || intent.evidenceHash !== evidenceHash) return false;
+    if (intent.approvalId === approvalId) return expiresAt === undefined || Number.isSafeInteger(expiresAt) && intent.expiresAt === iso(expiresAt);
+    if (fixed.id !== "development-test") return false;
+    const row = this.db.prepare("SELECT * FROM approvals WHERE id=?").get(approvalId);
+    const start = Date.parse(String(row?.created_at)), end = Date.parse(String(row?.expires_at));
+    return !!row && row.action === renewalAction(intentId) && row.repository === "BogdanCruceru/barrels-hub" && row.sha === sha && row.project_id === fixed.projectId && row.environment_id === fixed.environmentId && row.api_service_id === fixed.apiServiceId && row.web_service_id === fixed.webServiceId && row.evidence_hash === evidenceHash && Number.isFinite(start) && Number.isFinite(end) && end > start && end - start <= 120000 && (expiresAt === undefined || Number.isSafeInteger(expiresAt) && row.expires_at === iso(expiresAt));
+  }
   /** The durable dispatch fence precedes any request; it does not prove a request left. */
   claimWebOnlyIntent(targetId: unknown, id: string, approvalId: string, sha: string, evidenceHash: string, expiresAt: number, now = Date.now()) {
     const fixed = approvedWebOnlyTarget(targetId);
@@ -187,7 +222,7 @@ export class DevtestApprovalStore {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const intent = this.inspectIntent(id), row = this.db.prepare("SELECT scope_key FROM attempts WHERE id=?").get(id), baseline = this.inspectWebBaseline(id);
-      if (!intent || !baseline || row?.scope_key !== `${fixed.id}:${sharedWebAction}:${sha}:${id}` || intent.state !== "PREPARED_NOT_EXECUTED" || intent.approvalId !== approvalId || intent.sha !== sha || intent.repository !== "BogdanCruceru/barrels-hub" || intent.projectId !== fixed.projectId || intent.environmentId !== fixed.environmentId || intent.apiServiceId !== fixed.apiServiceId || intent.webServiceId !== fixed.webServiceId || intent.action !== sharedWebAction || intent.evidenceHash !== evidenceHash || intent.expiresAt !== iso(expiresAt)) throw Error("INTENT_BLOCKED");
+      if (!intent || !baseline || row?.scope_key !== `${fixed.id}:${sharedWebAction}:${sha}:${id}` || intent.state !== "PREPARED_NOT_EXECUTED" || !this.matchesWebOnlyApproval(fixed.id, id, approvalId, sha, evidenceHash, expiresAt)) throw Error("INTENT_BLOCKED");
       if (this.db.prepare("UPDATE attempts SET state='DISPATCH_RECORDED' WHERE id=? AND state='PREPARED_NOT_EXECUTED'").run(id).changes !== 1) throw Error("INTENT_BLOCKED");
       this.db.prepare("INSERT INTO web_dispatches VALUES (?,?,NULL)").run(id, iso(now));
       this.db.exec("COMMIT");
@@ -200,7 +235,7 @@ export class DevtestApprovalStore {
     this.db.exec("BEGIN IMMEDIATE");
     try {
       const intent = this.inspectIntent(id), scope = this.db.prepare("SELECT scope_key FROM attempts WHERE id=?").get(id);
-      if (!intent || scope?.scope_key !== `${fixed.id}:${sharedWebAction}:${sha}:${id}` || intent.state !== "DISPATCH_RECORDED" || intent.approvalId !== approvalId || intent.sha !== sha || intent.evidenceHash !== evidenceHash || intent.action !== sharedWebAction || intent.repository !== "BogdanCruceru/barrels-hub" || intent.projectId !== fixed.projectId || intent.environmentId !== fixed.environmentId || intent.apiServiceId !== fixed.apiServiceId || intent.webServiceId !== fixed.webServiceId) throw Error("RECEIPT_BLOCKED");
+      if (!intent || scope?.scope_key !== `${fixed.id}:${sharedWebAction}:${sha}:${id}` || intent.state !== "DISPATCH_RECORDED" || !this.matchesWebOnlyApproval(fixed.id, id, approvalId, sha, evidenceHash)) throw Error("RECEIPT_BLOCKED");
       if (this.db.prepare("UPDATE web_dispatches SET provider_deployment_id=? WHERE attempt_id=? AND provider_deployment_id IS NULL").run(deploymentId, id).changes !== 1) throw Error("RECEIPT_BLOCKED");
       this.db.exec("COMMIT"); return { state: "DISPATCH_RECORDED" as const, provenance: "LOCAL_UNVERIFIED" as const, authorizedToDeploy: false as const };
     } catch { try { this.db.exec("ROLLBACK"); } catch {} throw Error("RECEIPT_BLOCKED"); }

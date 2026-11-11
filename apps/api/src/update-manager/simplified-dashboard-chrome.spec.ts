@@ -263,7 +263,6 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await page.locator('#primary-update').selectOption('test-web-candidate');await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
       const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);
       let text='';const confirmed=new Promise<void>(resolve=>page.once('dialog',async dialog=>{text=dialog.message();await dialog.accept();resolve()}));await prepare.click();await confirmed;expect(text).toContain('refs/heads/candidate/synthetic-devtest-web');
-      const authorize=page.getByRole('button',{name:'Autorizează instalarea — SIMULAT'});await expect.poll(async()=>await authorize.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await authorize.click();
       const install=page.getByRole('button',{name:'Instalează Web — SIMULAT'});await expect.poll(async()=>await install.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await install.click();
       await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('SIMULAT — NU S-A EXECUTAT DEPLOYMENT');
       expect(fixture.liveFake.calls()).toHaveLength(1);expect(JSON.parse(fixture.liveFake.calls()[0].body).variables.serviceId).toBe(t.webServiceId);
@@ -278,9 +277,9 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       const withoutApproval=await page.evaluate(async()=>{const r=await fetch('/web-only-install',{method:'POST',headers:{'X-Update-Manager-Request':'1'}});return r.status});expect(withoutApproval).toBe(403);
       const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await prepare.click();
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
-      const authorize=page.getByRole('button',{name:'Autorizează instalarea Web DevTest — REAL'});await expect.poll(async()=>await authorize.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await authorize.click();
+      const install=page.getByRole('button',{name:'Instalează Web DevTest — REAL'});await expect.poll(async()=>await install.count()).toBe(1);page.once('dialog',dialog=>dialog.dismiss());await install.click();
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
-      const install=page.getByRole('button',{name:'Instalează Web DevTest — REAL'});await expect.poll(async()=>await install.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await install.click();
+      page.once('dialog',dialog=>dialog.accept());await install.click();
       await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('Rezultat real neconfirmat');
       expect(fixture.credentialReads).toBe(1);expect(fixture.liveCalls).toHaveLength(1);
       expect(fixture.liveCalls[0]).toMatchObject({targetId:'development-test',projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,sha:devSource});expect(fixture.liveCalls[0].serviceId).not.toBe(t.apiServiceId);
@@ -317,7 +316,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);
       await page.locator('#primary-update').selectOption('test-web-candidate');await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
       const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await prepare.click();
-      const authorize=page.getByRole('button',{name:'Autorizează instalarea — SIMULAT'});await expect.poll(async()=>await authorize.count()).toBe(1);fixture.githubMode='mismatch';page.once('dialog',dialog=>dialog.accept());await authorize.click();
+      const install=page.getByRole('button',{name:'Instalează Web — SIMULAT'});await expect.poll(async()=>await install.count()).toBe(1);fixture.githubMode='mismatch';page.once('dialog',dialog=>dialog.accept());await install.click();
       await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('BLOCKED — confirmarea sau execuția simulată a eșuat');expect(fixture.liveFake.calls()).toHaveLength(0);
     },true,true,'development-test');
   },30000);
@@ -350,16 +349,40 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback','health_verification'].map(id=>({id,status:'PASS'}))};
       await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
       const prepare=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await prepare.count()).toBe(1);page.once('dialog',dialog=>dialog.accept());await prepare.click();
-      const authorize=page.getByRole('button',{name:'Autorizează instalarea — SIMULAT'});await expect.poll(async()=>await authorize.count()).toBe(1);expect(fixture.liveFake.calls()).toHaveLength(0);
-      let prompt='';page.once('dialog',async dialog=>{prompt=dialog.message();await dialog.accept()});await authorize.click();const install=page.getByRole('button',{name:'Instalează Web — SIMULAT'});await expect.poll(async()=>await install.count()).toBe(1);
-      for(const value of [devSource,t.projectId,t.environmentId,t.webServiceId,t.apiServiceId])expect(prompt).toContain(value);
-      page.once('dialog',dialog=>dialog.accept());await install.click();await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('SIMULAT — NU S-A EXECUTAT DEPLOYMENT');
+      const install=page.getByRole('button',{name:'Instalează Web — SIMULAT'});await expect.poll(async()=>await install.count()).toBe(1);expect(fixture.liveFake.calls()).toHaveLength(0);
+      let prompt='';page.once('dialog',async dialog=>{prompt=dialog.message();await dialog.accept()});await install.click();await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('SIMULAT — NU S-A EXECUTAT DEPLOYMENT');
+      for(const value of [devSource,t.projectId,t.environmentId,t.webServiceId,t.apiServiceId,'Recuperare','NOT_TESTED'])expect(prompt).toContain(value);
       expect(fixture.liveFake.calls()).toHaveLength(1);expect(JSON.parse(fixture.liveFake.calls()[0].body).variables.serviceId).toBe(t.webServiceId);expect(await page.locator('#primary-result').innerText()).not.toContain('synthetic-project-token');
       await page.getByRole('button',{name:'Verifică rezultatul comun'}).click();
       const audit=page.locator('#primary-result').getByRole('button',{name:'Înregistrează revizuirea comună'});await expect.poll(async()=>await audit.count()).toBe(1);
       page.once('dialog',dialog=>dialog.accept());await audit.click();
       await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('Revizuire locală: RECONCILIATION_REQUIRED; fără retry automat.');
       expect(fixture.liveFake.calls()).toHaveLength(1);
+    },true,true,'development-test');
+  },30000);
+  it("renews an expired synthetic DevTest preparation without changing its operation or dispatching automatically",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      page.setDefaultTimeout(5000);
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.railwayMode='different';
+      fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
+      const prepare=async()=>{
+        await page.locator('#primary-target').selectOption('development-test');await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+        const check=page.getByRole('button',{name:'Verifică pregătirea comună Web-only'});if(!await check.isEnabled())throw Error('SYNTHETIC_REVIEW_UNAVAILABLE '+await page.locator('#primary-result').innerText());await check.click();const button=page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'});await expect.poll(async()=>await button.count()).toBe(1);
+      };
+      await prepare();page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).click();
+      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('PREPARED_NOT_EXECUTED');
+      const old=readDevtestPendingOperations(fixture.journalPath).operations[0]!;
+      const db=new DatabaseSync(fixture.journalPath);try{const start=new Date(Date.now()-120000).toISOString(),end=new Date(Date.now()-1000).toISOString();db.prepare('UPDATE approvals SET created_at=?, expires_at=? WHERE id=(SELECT approval_id FROM attempts WHERE id=?)').run(start,end,old.id);db.prepare('UPDATE attempts SET created_at=? WHERE id=?').run(start,old.id)}finally{db.close()}
+      const invalidate=await page.evaluate(async()=>(await fetch('/devtest-web-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status);expect(invalidate).toBe(200);
+      await page.reload();fixture.connected=true;await prepare();expect(await page.locator('#primary-result').innerText()).toContain('pregătire locală anterioară');
+      const withoutNewApproval=await page.evaluate(async()=>(await fetch('/web-only-confirm',{method:'POST',headers:{'X-Update-Manager-Request':'1'}})).status);expect(withoutNewApproval).toBe(403);expect(fixture.liveFake.calls()).toHaveLength(0);
+      page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).click();
+      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('PREPARED_NOT_EXECUTED');
+      expect(readDevtestPendingOperations(fixture.journalPath).operations[0]!.id).toBe(old.id);
+      const audit=new DatabaseSync(fixture.journalPath,{readOnly:true});try{expect(audit.prepare('SELECT action FROM approvals ORDER BY created_at').all().map(row=>row.action)).toEqual(['EXECUTE_WEB_ONLY','REAUTHORIZE_WEB_ONLY:'+old.id])}finally{audit.close()}
+      const install=page.getByRole('button',{name:'Instalează Web — SIMULAT'});await expect.poll(async()=>await install.count()).toBe(1);expect(fixture.liveFake.calls()).toHaveLength(0);
+      page.once('dialog',dialog=>dialog.dismiss());await install.click();expect(fixture.liveFake.calls()).toHaveLength(0);
+      page.once('dialog',dialog=>dialog.accept());await install.click();await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('SIMULAT — NU S-A EXECUTAT DEPLOYMENT');expect(fixture.liveFake.calls()).toHaveLength(1);
     },true,true,'development-test');
   },30000);
   it("records a durable DevTest Web preparation with synthetic safety evidence",async()=>{
@@ -559,7 +582,6 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('PREPARED_NOT_EXECUTED');
       for(const value of [id,candidateSha,t.projectId,t.environmentId,t.apiServiceId,t.webServiceId])expect(confirmation).toContain(value);
       const duplicate=await page.evaluate(async()=>{const r=await fetch('/web-only-approval',{method:'POST',headers:{'X-Update-Manager-Request':'1'}});return r.status});expect(duplicate).toBe(403);
-      page.once('dialog',dialog=>void dialog.accept());await page.getByRole('button',{name:'Autorizează instalarea — SIMULAT'}).click();
       const install=page.getByRole('button',{name:'Instalează Web — SIMULAT'});await expect.poll(async()=>await install.count()).toBe(1);
       page.once('dialog',dialog=>void dialog.accept());await install.click();
       await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('SIMULAT — NU S-A EXECUTAT DEPLOYMENT');

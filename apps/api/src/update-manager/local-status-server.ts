@@ -221,7 +221,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     }
     if (sharedPreflight && req.method === "GET") {
       const owner = session, targetId = sharedPreflight[1]!, selection = sharedPreflight[2]!, candidateSha = sharedPreflight[3]!;
-      const prior = owner.sharedApproval;
+      let prior = owner.sharedApproval;
+      // An expired session approval cannot be replayed. A fresh review may
+      // explicitly approve the unchanged pending operation again instead.
+      if (prior && Date.now() >= prior.expiresAt) { invalidateShared(owner); prior = undefined; }
       const review = sharedPreflight[4] === "review", reviewed = review ? owner.sharedSnapshot : undefined;
       if (review && (targetId !== "development-test" || prior || !reviewed || reviewed.targetId !== targetId || reviewed.selection !== selection || reviewed.sha !== candidateSha || !reviewed.reviewedEvidenceHash)) return send(res, 409, "FRESH_REVIEW_REQUIRED");
       // Refreshing the same preparation preserves its in-memory approval; the
@@ -247,7 +250,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const rail = snapshot.railwayProof as Record<string, any> | undefined;
         const deployments = check.evidence.railway === "VERIFIED" ? { api: rail?.services?.api?.id, web: rail?.services?.web?.id } : null;
         const mode = executionMode(targetId), liveConfigured = mode === "LIVE_DEVTEST_CONFIGURED";
-        return send(res, 200, JSON.stringify({ ...report, stops: liveConfigured ? report.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : report.stops, selection, deployments, confirmationAvailable, safetyEvidenceExpiresAt: typeof approvalDeadline === "number" ? new Date(approvalDeadline).toISOString() : null, executionMode: mode, liveConfigured }), "application/json; charset=utf-8");
+        const pending = pendingReader();
+        const existingPreparation = pending.status === "AVAILABLE" && pending.operations.some(operation => operation.targetId === targetId && operation.state === "PREPARED_NOT_EXECUTED" && operation.sha === candidateSha && !operation.dispatchAt);
+        const validUntil = Math.min(Date.parse((snapshot.githubProof as Record<string, any>)?.expiresAt), Date.parse(rail?.expiresAt), Date.parse((snapshot.recoveryContext.diff as Record<string, any>)?.expiresAt), Date.parse(check.recoveryEvidenceExpiresAt ?? ""));
+        return send(res, 200, JSON.stringify({ ...report, stops: liveConfigured ? report.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : report.stops, selection, deployments, confirmationAvailable, existingPreparation, approvalExpiresAt: prior ? new Date(prior.expiresAt).toISOString() : null, verificationExpiresAt: Number.isFinite(validUntil) && validUntil > Date.now() ? new Date(validUntil).toISOString() : null, safetyEvidenceExpiresAt: typeof approvalDeadline === "number" ? new Date(approvalDeadline).toISOString() : null, executionMode: mode, liveConfigured }), "application/json; charset=utf-8");
       } catch { if (review) return send(res, 503, "EVIDENCE_UNAVAILABLE"); return send(res, 200, JSON.stringify({ scope: "WEB_ONLY", targetId, candidateSha, evidence: { github: "UNKNOWN", railway: "UNKNOWN", recovery: "UNKNOWN" }, stops: ["EVIDENCE_UNAVAILABLE"], confirmationAvailable: false, executionMode: "OFFLINE_ONLY", liveConfigured: false, authorizedToDeploy: false }), "application/json; charset=utf-8"); }
     }
     if (sharedResult && req.method === "GET") {
@@ -435,11 +441,17 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         } catch { return send(res, 503, "JOURNAL_UNAVAILABLE"); }
         try {
           const baseline = { apiSha: rail.services.api.sha as string, apiDeploymentId: rail.services.api.id as string, webSha: rail.services.web.sha as string, webDeploymentId: rail.services.web.id as string };
-          const operation = store!.recordWebOnlyOperation(fixed.id, snapshot.sha, expiresAt, check.evidenceHash, baseline);
+          let renewed = false;
+          let operation: ReturnType<DevtestApprovalStore["recordWebOnlyOperation"]> | ReturnType<DevtestApprovalStore["renewPreparedWebOnlyOperation"]>;
+          try { operation = store!.recordWebOnlyOperation(fixed.id, snapshot.sha, expiresAt, check.evidenceHash, baseline); }
+          catch (error) {
+            if (fixed.id !== "development-test") throw error;
+            operation = store!.renewPreparedWebOnlyOperation(snapshot.sha, expiresAt, check.evidenceHash, baseline); renewed = true;
+          }
           if (session !== owner || owner.sharedSnapshot !== reviewed || owner.sharedGeneration !== generation || Date.now() >= expiresAt || oauth.state() !== "CONNECTED") return send(res, 409, "PREPARATION_RECORDED_REVIEW_REQUIRED");
           snapshot.reviewedEvidenceHash = check.evidenceHash; owner.sharedSnapshot = snapshot;
           owner.sharedApproval = { id: operation.approvalId, intentId: operation.intentId, sha: snapshot.sha, expiresAt, evidenceHash: check.evidenceHash, apiSha: baseline.apiSha, webSha: baseline.webSha, apiId: baseline.apiDeploymentId, webId: baseline.webDeploymentId, ref, selection: snapshot.selection, targetId: fixed.id, generation: generation ?? 0 };
-          return send(res, 200, JSON.stringify({ state: operation.state, scope: "WEB_ONLY", targetId: fixed.id, candidateSha: snapshot.sha, api: "UNCHANGED", authorizedToDeploy: false }), "application/json; charset=utf-8");
+          return send(res, 200, JSON.stringify({ state: operation.state, scope: "WEB_ONLY", targetId: fixed.id, candidateSha: snapshot.sha, api: "UNCHANGED", renewedExistingPreparation: renewed, authorizedToDeploy: false }), "application/json; charset=utf-8");
         } catch { return send(res, 409, "INTENT_BLOCKED_RECONCILIATION_REQUIRED"); }
       }
       if (req.url === "/web-only-confirm" || req.url === "/web-only-install") {

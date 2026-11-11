@@ -167,6 +167,44 @@ describe("shared Web-only executor with synthetic provider evidence",()=>{
   it("does not replay an old preparation or approval after restart",async()=>{
     const s=await scenario("development-test");try{s.store.close();s.expire();const reopened=new DevtestApprovalStore(s.file);try{expect(readDevtestPendingOperations(s.file).operations[0]).toMatchObject({targetId:"development-test",state:"PREPARED_NOT_EXECUTED"});expect(await confirmDevtestWebInstall(s.input,reopened,s.refresh)).toBeNull();expect(()=>reopened.recordWebOnlyOperation("development-test",sha,Date.now()+30000,"e".repeat(64),s.baseline)).toThrow("INTENT_BLOCKED");expect(s.fake.calls()).toHaveLength(0)}finally{reopened.close()}}finally{s.cleanup()}
   });
+  it("renews an expired DevTest preparation only after a new session-bound approval and preserves its operation",async()=>{
+    vi.useFakeTimers();const s=await scenario("development-test");
+    try{
+      const original=s.store.inspectIntent(s.operation.intentId)!, hash=String(original.evidenceHash);
+      expect(()=>s.store.renewPreparedWebOnlyOperation(sha,s.now+90000,hash,s.baseline,s.now)).toThrow("INTENT_BLOCKED");
+      s.store.close();s.expire();
+      vi.setSystemTime(s.expires+1);
+      const now=Date.now(),at=new Date(now).toISOString(),until=new Date(now+20000).toISOString();
+      for(const proof of [fixture.github,fixture.railway,fixture.diff]){proof.observedAt=at;proof.expiresAt=until;}
+      const reopened=new DevtestApprovalStore(s.file);
+      try{
+        expect(await confirmDevtestWebInstall(s.input,reopened,s.refresh)).toBeNull();
+        expect(()=>reopened.renewPreparedWebOnlyOperation("f".repeat(40),now+15000,hash,s.baseline,now)).toThrow("INTENT_BLOCKED");
+        expect(()=>reopened.renewPreparedWebOnlyOperation(sha,now+15000,"f".repeat(64),s.baseline,now)).toThrow("INTENT_BLOCKED");
+        expect(()=>reopened.renewPreparedWebOnlyOperation(sha,now+15000,hash,{...s.baseline,apiSha:"f".repeat(40)},now)).toThrow("INTENT_BLOCKED");
+        const renewal=reopened.renewPreparedWebOnlyOperation(sha,now+15000,hash,s.baseline,now);
+        expect(renewal.intentId).toBe(s.operation.intentId);expect(renewal.approvalId).not.toBe(s.operation.approvalId);
+        expect(reopened.inspectIntent(renewal.intentId)).toEqual(original);
+        expect(()=>reopened.renewPreparedWebOnlyOperation(sha,now+15000,hash,s.baseline,now)).toThrow("INTENT_BLOCKED");
+        let active=true;
+        const operatorProof=bindDevtestOperatorApproval({id:renewal.approvalId,sha,expiresAt:now+15000,evidenceHash:hash},()=>active);
+        const input={...s.input,operatorProof};
+        expect(reopened.matchesWebOnlyApproval("client-production",renewal.intentId,renewal.approvalId,sha,hash,now+15000)).toBe(false);
+        active=false;expect(await confirmDevtestWebInstall(input,reopened,s.refresh)).toBeNull();expect(s.fake.calls()).toHaveLength(0);active=true;
+        expect((await inspectWebOnly(input,reopened)).stops).toEqual(["REAL_EXECUTOR_DISABLED"]);
+        const confirmation=await confirmDevtestWebInstall(input,reopened,s.refresh);expect(confirmation).not.toBeNull();
+        const result=await executeDevtestWebOnly(input,reopened,s.refresh,async()=>"unused",confirmation!.capability,{enabled:true,fake:s.fake});
+        expect(result).toMatchObject({state:"DISPATCH_RECORDED",api:"UNCHANGED",authorizedToDeploy:false});
+        expect(JSON.parse(s.fake.calls()[0]!.body).variables).toEqual({serviceId:s.target.webServiceId,environmentId:s.target.environmentId,commitSha:sha});
+        expect(()=>reopened.renewPreparedWebOnlyOperation(sha,now+15000,hash,s.baseline,now)).toThrow("INTENT_BLOCKED");
+        active=false;expect(await confirmDevtestWebInstall(input,reopened,s.refresh)).toBeNull();expect(s.fake.calls()).toHaveLength(1);
+      }finally{reopened.close()}
+    }finally{vi.useRealTimers();s.cleanup()}
+  });
+  it("never renews a Client Production preparation under the DevTest exception",async()=>{
+    vi.useFakeTimers();const s=await scenario("client-production");
+    try{const original=s.store.inspectIntent(s.operation.intentId)!;vi.setSystemTime(s.expires+1);expect(()=>s.store.renewPreparedWebOnlyOperation(sha,Date.now()+10000,String(original.evidenceHash),s.baseline)).toThrow("INTENT_BLOCKED");expect(s.store.inspectIntent(s.operation.intentId)).toEqual(original);expect(s.fake.calls()).toHaveLength(0)}finally{vi.useRealTimers();s.cleanup()}
+  });
   it.each(["development-test","client-production"] as const)("fences a %s timeout and never retries",async id=>{
     const s=await scenario(id);try{
       const fake=createExactShaHttpTestDouble({kind:"timeout"},{kind:"response",status:200,body:JSON.stringify({data:{projectToken:{projectId:s.target.projectId,environmentId:s.target.environmentId}}})});

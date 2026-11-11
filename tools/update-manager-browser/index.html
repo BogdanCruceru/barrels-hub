@@ -213,14 +213,14 @@
   const result = $('primary-result'), diagnostics = $('primary-diagnostics'), empty = $('primary-empty'), githubBadge = $('primary-github-connection'), railwayBadge = $('primary-railway-connection');
   const advancedTarget = $('web-target'), advancedRef = $('release-ref');
   let generation = 0, choicesGeneration = 0, controller = null, syncing = false, syncPending = false, localEnded = false, configuration = null, selected = null, last = null;
-  let githubTimer, railwayTimer, backupTimer, settingsTimer, historyTimer, sharedRecoveryTimer, connectionGeneration = 0, devtestInvalidation = Promise.resolve(true);
+  let githubTimer, railwayTimer, backupTimer, settingsTimer, historyTimer, sharedRecoveryTimer, sharedApprovalTimer, connectionGeneration = 0, devtestInvalidation = Promise.resolve(true);
   const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
   const fresh = (start, end) => { const a=Date.parse(start), b=Date.parse(end), now=Date.now(); return Number.isFinite(a)&&Number.isFinite(b)&&a<=now&&b>now&&b>a&&b-a<=30000; };
   const short = value => sha(value) ? value.slice(0,8) : 'necunoscută';
   const add = (parent, tag, value) => { const item=document.createElement(tag); item.textContent=value; parent.appendChild(item); return item; };
   const setButton = () => { verify.disabled = localEnded || !selected || !!controller || syncPending;devtestCheck.disabled=localEnded || target.value!=='development-test' || !configuration || !!controller; };
   const reset = () => {
-    generation++; if(controller)controller.abort(); controller=null; syncPending=false; last=null; clearTimeout(githubTimer);clearTimeout(railwayTimer);clearTimeout(backupTimer);clearTimeout(settingsTimer);clearTimeout(historyTimer);clearTimeout(sharedRecoveryTimer);
+    generation++; if(controller)controller.abort(); controller=null; syncPending=false; last=null; clearTimeout(githubTimer);clearTimeout(railwayTimer);clearTimeout(backupTimer);clearTimeout(settingsTimer);clearTimeout(historyTimer);clearTimeout(sharedRecoveryTimer);clearTimeout(sharedApprovalTimer);
     githubBadge.textContent='GitHub: neverificat'; result.textContent='Nicio verificare efectuată.';diagnostics.textContent='UNKNOWN — nicio verificare curentă.';setButton();
   };
   const endLocalSession = () => {
@@ -297,16 +297,17 @@
     if(!last || !['development-test','client-production'].includes(last.expected?.id))return;
     const context=last, id=context.expected.id, candidate=context.kind==='devtest'?context.candidateSha:context.update?.sha, selection=context.kind==='devtest'?(updates.value||'source'):context.update?.selection;
     const area=add(result,'section','');add(area,'h4','Verifică → Revizuiește → Aprobă → Instalează → Verifică rezultatul');
-    const check=add(area,'button','Verifică pregătirea comună Web-only');check.type='button';check.disabled=!sha(candidate)||!selection||!context.github||!context.railway||!!context.shared?.approved;
+    const check=add(area,'button','Verifică pregătirea comună Web-only');check.type='button';check.disabled=!sha(candidate)||!selection||!context.github||!context.railway||!!(context.shared?.approved&&Date.parse(context.shared.approvalExpiresAt)>Date.now()&&Date.parse(context.shared.verificationExpiresAt)>Date.now());
     check.addEventListener('click',async()=>{
       const n=generation;check.disabled=true;
       const d=await read('/web-only-preflight?target='+encodeURIComponent(id)+'&selection='+encodeURIComponent(selection)+'&candidate='+candidate);
       if(n!==generation||last!==context)return;
       context.shared=d&&d.scope==='WEB_ONLY'&&sameTarget(d.target,context.expected)&&d.candidateSha===candidate&&d.api==='UNCHANGED'&&d.authorizedToDeploy===false&&Array.isArray(d.stops)?d:null;if(context.shared&&d.operatorApproval==='SESSION_CONFIRMED'&&d.intentState==='PREPARED_NOT_EXECUTED')context.shared.approved=true;render();
     });
-    clearTimeout(sharedRecoveryTimer);
+    clearTimeout(sharedRecoveryTimer);clearTimeout(sharedApprovalTimer);
     const s=context.shared;if(!s){add(area,'p','Pregătirea comună: UNKNOWN. Execuția reală este dezactivată.');const disabled=add(area,'button','Instalează Web — dezactivat');disabled.type='button';disabled.disabled=true;return;}
     add(area,'p','Țintă: '+id+'; candidat: '+candidate+'; Web curent: '+(s.currentWebSha||'UNKNOWN')+'; API curent: '+(s.currentApiSha||'UNKNOWN')+' — UNCHANGED.');
+    if(s.existingPreparation&&!s.approved)add(area,'p','Există o pregătire locală anterioară; o nouă aprobare explicită necesită aceleași identități și dovezi verificate.');
     if(id==='development-test'){
       const expiry=Date.parse(s.recoveryEvidenceExpiresAt), policy=s.webOnlyPolicy;
       const current=policy?.profile==='DEVTEST_WEB_ONLY' && policy.recoveryStatus==='SATISFIED' && s.evidence?.recovery==='TEST_GATE_ONLY' && Number.isFinite(expiry) && expiry>Date.now();
@@ -332,14 +333,22 @@
         const message='Confirmi numai pregătirea locală?\nRepository: BogdanCruceru/barrels-hub\nRef: '+(context.github?.ref||'UNKNOWN')+'\nȚintă: '+id+'\nProiect: '+context.expected.projectId+'\nMediu: '+context.expected.environmentId+'\nWeb: '+context.expected.webServiceId+' / '+reviewed.currentWebSha+' / deployment '+(reviewed.deployments?.web||'UNKNOWN')+'\nCandidat: '+candidate+'\nAPI neschimbat: '+context.expected.apiServiceId+' / '+reviewed.currentApiSha+' / deployment '+(reviewed.deployments?.api||'UNKNOWN')+'\nOperație: WEB_ONLY. Nu autorizează deployment.';
         if(!confirm(message)){render();return;}
         const response=await fetch('/web-only-approval',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'});if(last!==context)return;if(!response.ok)throw Error(await failure(response));
-        const d=await response.json();if(last!==context)return;if(!d||d.state!=='PREPARED_NOT_EXECUTED'||d.targetId!==id||d.candidateSha!==candidate||d.api!=='UNCHANGED'||d.authorizedToDeploy!==false)throw Error('UNKNOWN');reviewed.approved=true;render();
+        const d=await response.json();if(last!==context)return;if(!d||d.state!=='PREPARED_NOT_EXECUTED'||d.targetId!==id||d.candidateSha!==candidate||d.api!=='UNCHANGED'||d.authorizedToDeploy!==false)throw Error('UNKNOWN');
+        const fresh=await read('/web-only-preflight?target='+encodeURIComponent(id)+'&selection='+encodeURIComponent(selection)+'&candidate='+candidate);
+        if(last!==context)return;if(!fresh||fresh.scope!=='WEB_ONLY'||!sameTarget(fresh.target,context.expected)||fresh.candidateSha!==candidate||fresh.operatorApproval!=='SESSION_CONFIRMED'||fresh.intentState!=='PREPARED_NOT_EXECUTED'||fresh.api!=='UNCHANGED'||fresh.authorizedToDeploy!==false)throw Error('PREPARATION_RECORDED_REVIEW_REQUIRED');
+        fresh.approved=true;context.shared=fresh;render();
       }catch(error){if(last!==context)return;const code=Object.prototype.hasOwnProperty.call(labels,error?.message)?error.message:'UNKNOWN';context.shared=null;render();add(result,'p','BLOCKED — '+(labels[code]||'Pregătirea nu a putut fi înregistrată.')+' ('+code+').');}
     });}
-    if(s.approved&&!s.operationId){add(area,'p','PREPARED_NOT_EXECUTED — aprobare locală în sesiune. Nu autorizează deployment.');
-      if(simulated||live){const action=add(area,'button',s.confirmed?(simulated?'Instalează Web — SIMULAT':'Instalează Web DevTest — REAL'):(simulated?'Autorizează instalarea — SIMULAT':'Autorizează instalarea Web DevTest — REAL'));action.type='button';action.addEventListener('click',async()=>{
+    if(s.approved&&!s.operationId){
+      const approvalExpiry=Date.parse(s.approvalExpiresAt), approvalCurrent=Number.isFinite(approvalExpiry)&&approvalExpiry>Date.now(), verificationExpiry=Date.parse(s.verificationExpiresAt), verificationCurrent=Number.isFinite(verificationExpiry)&&verificationExpiry>Date.now();
+      if(approvalCurrent&&verificationCurrent)sharedApprovalTimer=setTimeout(()=>{if(last===context&&context.shared===s)render();},Math.max(0,Math.min(approvalExpiry,verificationExpiry)-Date.now())+1);
+      add(area,'p',approvalCurrent?'PREPARED_NOT_EXECUTED — aprobare locală în sesiune. Nu autorizează deployment.':'Aprobarea locală a expirat; este necesară o nouă verificare și aprobare explicită.');
+      if(approvalCurrent&&!verificationCurrent)add(area,'p','Dovezile pentru instalare au expirat; reîmprospătează verificarea înainte de instalare.');
+      const gatesReady=approvalCurrent&&verificationCurrent&&s.operatorApproval==='SESSION_CONFIRMED'&&s.intentState==='PREPARED_NOT_EXECUTED'&&s.stops.every(stop=>simulated&&stop==='REAL_EXECUTOR_DISABLED');
+      if((simulated||live)&&gatesReady){const action=add(area,'button',simulated?'Instalează Web — SIMULAT':'Instalează Web DevTest — REAL');action.type='button';action.addEventListener('click',async()=>{
         const kind=simulated?'SIMULATĂ':'REALĂ';
-        if(!confirm('Confirmi o singură operație '+kind+' WEB_ONLY?\nȚintă: '+id+'\nProiect: '+context.expected.projectId+'\nMediu: '+context.expected.environmentId+'\nWeb: '+context.expected.webServiceId+' / '+s.currentWebSha+'\nCandidat: '+candidate+'\nAPI neschimbat: '+context.expected.apiServiceId+' / '+s.currentApiSha+(simulated?'\nNu se trimite un deployment real.':'\nAceastă operație poate trimite un deployment real către Railway.')))return;action.disabled=true;
-        try{const d=await post(s.confirmed?'/web-only-install':'/web-only-confirm');if(last!==context)return;if(!d||d.authorizedToDeploy!==false||d.executionMode!==s.executionMode)throw Error();if(s.confirmed){if(d.outcome!==(simulated?'SIMULATED_UNVERIFIED':'UNKNOWN')||!d.operationId)throw Error();s.operationId=d.operationId;}else{if(d.state!==(simulated?'OFFLINE_INSTALL_CONFIRMED':'LIVE_INSTALL_CONFIRMED'))throw Error();s.confirmed=true;}render();}catch{add(area,'p',simulated?'BLOCKED — confirmarea sau execuția simulată a eșuat; fără retry automat.':'BLOCKED sau UNKNOWN — verifică jurnalul și reconcilierea; nu se reîncearcă automat.');}
+        if(!confirm('Confirmi o singură operație '+kind+' WEB_ONLY?\nȚintă: '+id+'\nProiect: '+context.expected.projectId+'\nMediu: '+context.expected.environmentId+'\nWeb: '+context.expected.webServiceId+' / '+s.currentWebSha+'\nCandidat: '+candidate+'\nAPI neschimbat: '+context.expected.apiServiceId+' / '+s.currentApiSha+'\nRecuperare: deploymentul Web anterior verificat; orice revenire necesită aprobare separată.'+(id==='development-test'?' Restore baza de date: NOT_TESTED; obiectele de test excluse.':'')+(simulated?'\nNu se trimite un deployment real.':'\nAceastă operație poate trimite un deployment real către Railway.')))return;action.disabled=true;
+        try{const confirmed=await post('/web-only-confirm');if(last!==context)return;if(!confirmed||confirmed.authorizedToDeploy!==false||confirmed.executionMode!==s.executionMode||confirmed.state!==(simulated?'OFFLINE_INSTALL_CONFIRMED':'LIVE_INSTALL_CONFIRMED'))throw Error();const d=await post('/web-only-install');if(last!==context)return;if(!d||d.authorizedToDeploy!==false||d.executionMode!==s.executionMode||d.outcome!==(simulated?'SIMULATED_UNVERIFIED':'UNKNOWN')||!d.operationId)throw Error();s.operationId=d.operationId;render();}catch{add(area,'p',simulated?'BLOCKED — confirmarea sau execuția simulată a eșuat; fără retry automat.':'BLOCKED sau UNKNOWN — verifică jurnalul și reconcilierea; nu se reîncearcă automat.');}
       });} else {const disabled=add(area,'button','Instalează Web — dezactivat');disabled.type='button';disabled.disabled=true;}
     }
     if(s.operationId){add(area,'p',(simulated?'SIMULAT — NU S-A EXECUTAT DEPLOYMENT.':'Rezultat real neconfirmat — verificarea este obligatorie.')+' Operație '+s.operationId+'; reconciliere necesară.');const view=add(area,'button','Verifică rezultatul comun');view.type='button';view.addEventListener('click',async()=>{if(live&&!confirm('Verifici rezultatul DevTest? Dacă Railway confirmă deploymentul, în terminal se poate solicita tokenul sesiunii existente a aplicației. Nu îl trimite în chat.'))return;const d=await read('/web-only-result?id='+encodeURIComponent(s.operationId));if(last!==context)return;if(!d||d.authorizedToDeploy!==false){add(area,'p','UNKNOWN — rezultatul necesită reconciliere.');return;}add(area,'p','Rezultat: '+d.state+'; Web '+d.web+'; API '+d.api+'; smoke autentificat '+d.authenticatedSmoke+'.');const audit=add(area,'button','Înregistrează revizuirea comună');audit.type='button';audit.addEventListener('click',async()=>{if(!confirm('Înregistrezi revizuirea locală fără retry sau rollback?'))return;const r=await post('/web-only-reconcile?id='+encodeURIComponent(s.operationId));add(area,'p',r&&r.authorizedToDeploy===false?'Revizuire locală: '+r.state+'; fără retry automat.':'BLOCKED — revizuire indisponibilă.');audit.disabled=true;});});}
