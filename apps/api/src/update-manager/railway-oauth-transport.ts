@@ -40,7 +40,9 @@ export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIF
 class PermissionDenied extends Error {}
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
-type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "DOCKERFILE" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "UNKNOWN"; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
+// VERIFIED_EXPECTED is reserved for an authenticated observation of the value,
+// not its name. The current OAuth collector cannot produce this classification.
+type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "DOCKERFILE" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "VERIFIED_EXPECTED" | "UNKNOWN"; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
 type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string | null; status: string; createdAt: string }[]; historyCoverage: "ORDERED_PREFIX" | "UNKNOWN"; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
 const trustedHistory = new WeakMap<object, string>();
@@ -150,17 +152,15 @@ export async function readDevtestWebSettings(token: string, fetcher: Fetcher = f
     if (typeof instance.builder !== "string" || instance.builder.length > 80) return unknown();
     const path = instance.dockerfilePath, config = instance.railwayConfigFile;
     let dockerfileOverride: WebSettings["dockerfileOverride"] = "UNKNOWN";
-    if ((instance.builder === "RAILPACK" || instance.builder === "DOCKERFILE") && (path === "Dockerfile.web" || path === "/Dockerfile.web")) {
-      try {
-        const names = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_VARIABLE_NAMES_QUERY, variables: { environmentId: target.environmentId } }) });
-        if (object(names) && !Object.hasOwn(names,"errors") && object(names.data) && object(names.data.environment)) {
-          const env=names.data.environment, vars=env.variables;
-          if (env.id===target.environmentId && env.projectId===target.projectId && object(vars) && object(vars.pageInfo) && vars.pageInfo.hasNextPage===false && Array.isArray(vars.edges) && vars.edges.length<=100 && vars.edges.every(edge=>object(edge) && object(edge.node) && typeof edge.node.name==="string" && edge.node.name.length<=256 && (edge.node.serviceId===null || typeof edge.node.serviceId==="string"))) {
-            dockerfileOverride=vars.edges.some(edge=>edge.node.name==="RAILWAY_DOCKERFILE_PATH" && (edge.node.serviceId===null || edge.node.serviceId===target.webServiceId)) ? "PRESENT" : "ABSENT";
-          }
+    try {
+      const names = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_VARIABLE_NAMES_QUERY, variables: { environmentId: target.environmentId } }) });
+      if (object(names) && !Object.hasOwn(names,"errors") && object(names.data) && object(names.data.environment)) {
+        const env=names.data.environment, vars=env.variables;
+        if (env.id===target.environmentId && env.projectId===target.projectId && object(vars) && object(vars.pageInfo) && vars.pageInfo.hasNextPage===false && Array.isArray(vars.edges) && vars.edges.length<=100 && vars.edges.every(edge=>object(edge) && object(edge.node) && typeof edge.node.name==="string" && edge.node.name.length<=256 && (edge.node.serviceId===null || typeof edge.node.serviceId==="string"))) {
+          dockerfileOverride=vars.edges.some(edge=>edge.node.name==="RAILWAY_DOCKERFILE_PATH" && (edge.node.serviceId===null || edge.node.serviceId===target.webServiceId)) ? "PRESENT" : "ABSENT";
         }
-      } catch { /* Names unavailable: do not infer a value or absence. */ }
-    }
+      }
+    } catch { /* Names unavailable: do not infer a value or absence. */ }
     const preDeploy = !Object.hasOwn(instance,"preDeployCommand") ? "UNKNOWN" as const : instance.preDeployCommand === null || Array.isArray(instance.preDeployCommand) && instance.preDeployCommand.length === 0 ? "NONE" as const : "PRESENT" as const;
     return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, build: instance.buildCommand === "pnpm --filter @barrels/web build" ? "EXPECTED_WEB_BUILD" : "OTHER_OR_MISSING", start: instance.startCommand === "pnpm --filter @barrels/web dev" ? "DEV_SERVER_SETTING" : "OTHER_OR_MISSING", preDeploy, root: instance.rootDirectory === null || instance.rootDirectory === "/" ? "ROOT" : "OTHER", builder: instance.builder === "RAILPACK" || instance.builder === "DOCKERFILE" ? instance.builder : "OTHER", dockerfile: path === null ? "UNSET" : path === "Dockerfile.web" || path === "/Dockerfile.web" ? "EXPECTED_SERVICE_PATH" : "OTHER_SERVICE_PATH", dockerfileOverride, configFile: config === null ? "UNSET" : config === "apps/web/railway.toml" || config === "/apps/web/railway.toml" ? "EXPECTED_SERVICE_FILE" : "OTHER_SERVICE_FILE", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false };
   } catch { return unknown(); }

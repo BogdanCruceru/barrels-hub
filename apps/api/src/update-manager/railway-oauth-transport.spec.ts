@@ -40,14 +40,19 @@ describe("DevTest Web service settings", () => {
   it("uses only the fixed Web identity and never treats a mock or setting as effective deployment config", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const request = JSON.parse(String(init?.body));
-      expect(request.variables).toEqual({ serviceId: target.webServiceId, environmentId: target.environmentId });
       expect(request.query).not.toMatch(/\bmutation\b/i);
-      return response(payload());
+      if (request.query.includes("DevtestWebSettings")) {
+        expect(request.variables).toEqual({ serviceId: target.webServiceId, environmentId: target.environmentId });
+        return response(payload());
+      }
+      expect(request.variables).toEqual({ environmentId: target.environmentId });
+      expect(request.query).not.toMatch(/\bvalue\b/i);
+      return response({data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges:[{node:{name:"RAILWAY_DOCKERFILE_PATH",serviceId:target.webServiceId}}],pageInfo:{hasNextPage:false}}}}});
     });
     const result = await readDevtestWebSettings("synthetic-token", fetcher);
-    expect(result).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", build: "EXPECTED_WEB_BUILD", start: "DEV_SERVER_SETTING", builder: "RAILPACK", dockerfile: "UNSET", configFile: "EXPECTED_SERVICE_FILE", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+    expect(result).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", build: "EXPECTED_WEB_BUILD", start: "DEV_SERVER_SETTING", builder: "RAILPACK", dockerfile: "UNSET", dockerfileOverride: "PRESENT", configFile: "EXPECTED_SERVICE_FILE", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
     expect(isTrustedDevtestWebSettings(result)).toBe(false);
-    expect(JSON.stringify(result)).not.toContain("synthetic-token"); expect(fetcher).toHaveBeenCalledOnce();
+    expect(JSON.stringify(result)).not.toContain("synthetic-token"); expect(fetcher).toHaveBeenCalledTimes(2);
   });
   it("classifies service paths without claiming an effective future configuration or leaking arbitrary values", async () => {
     const expected=payload();expected.data.serviceInstance.builder='DOCKERFILE';expected.data.serviceInstance.dockerfilePath='/Dockerfile.web';
@@ -63,8 +68,11 @@ describe("DevTest Web service settings", () => {
     const run=async(value:unknown)=>{let calls=0;const fetcher=vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{calls++;const request=JSON.parse(String(init?.body));if(calls===1)return response(configured);expect(request.query).toContain('node { name serviceId }');expect(request.query).not.toMatch(/\bvalue\b|\bmutation\b/i);return response(value)});const result=await readDevtestWebSettings('synthetic-token',fetcher);expect(calls).toBe(2);return result;};
     expect((await run(names([{node:{name:'OTHER',serviceId:target.webServiceId}}]))).dockerfileOverride).toBe('ABSENT');
     expect((await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.webServiceId}}]))).dockerfileOverride).toBe('PRESENT');
+    const unexpectedValue=await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.webServiceId,value:'synthetic-private-value'}}]));
+    expect(unexpectedValue.dockerfileOverride).toBe('PRESENT');expect(JSON.stringify(unexpectedValue)).not.toContain('synthetic-private-value');
     expect((await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:null}}]))).dockerfileOverride).toBe('PRESENT');
     expect((await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.apiServiceId}}]))).dockerfileOverride).toBe('ABSENT');
+    const wrongEnv=names([]);wrongEnv.data.environment.id='wrong';expect((await run(wrongEnv)).dockerfileOverride).toBe('UNKNOWN');
     expect((await run(names([],true))).dockerfileOverride).toBe('UNKNOWN');
     expect((await run({errors:[{message:'synthetic-secret'}]})).dockerfileOverride).toBe('UNKNOWN');
   });
