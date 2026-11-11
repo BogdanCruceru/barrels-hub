@@ -14,13 +14,27 @@ function provider() {
 }
 
 describe("Railway OAuth transport", () => {
-  it("accepts only an exact single DevTest project grant and sanitizes failures", async () => {
+  it("normalizes duplicate DevTest IDs but rejects distinct projects and incomplete grants", async () => {
     const run=async(projects:unknown)=>checkDevtestProjectGrant('synthetic-private-token',vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{
       const body=JSON.parse(String(init?.body));expect(body.query).toContain('externalWorkspaces');expect(body.query).not.toMatch(/\bmutation\b|variablesForServiceDeployment/i);return response({data:{externalWorkspaces:projects}});
     }));
-    expect(await run([{projects:[{id:target.projectId}]}])).toBe(true);
-    for(const projects of [[],[{projects:[]}],[{projects:[{id:'wrong'}]}],[{projects:[{id:target.projectId},{id:'wrong'}]}],[{projects:[{id:target.projectId},{id:target.projectId}]}],[{}],null])expect(await run(projects)).toBe(false);
-    expect(await checkDevtestProjectGrant('synthetic-private-token',vi.fn(async()=>{throw Error('synthetic-private-error')}))).toBe(false);
+    const other='11111111-1111-4111-8111-111111111111';
+    expect(await run([{projects:[{id:target.projectId}]}])).toBe('DEVTEST_ONLY');
+    expect(await run([{projects:[{id:target.projectId},{id:target.projectId.toUpperCase()}]},{projects:[{id:target.projectId}]}])).toBe('DEVTEST_ONLY_DUPLICATES');
+    expect(await run([{projects:[{id:target.projectId},{id:target.projectId},{id:other}]}])).toBe('ADDITIONAL_PROJECTS');
+    for(const projects of [[],[{projects:[]}],[{projects:[{id:other}]}]])expect(await run(projects)).toBe('DEVTEST_NOT_GRANTED');
+    for(const projects of [[{}],null,[{projects:[{id:'not-a-uuid'}]}],[{projects:[{id:target.projectId},{id:null}]}]])expect(await run(projects)).toBe('INVALID_RESPONSE');
+  });
+  it("distinguishes permission, authentication and API errors without returning provider details", async () => {
+    const run=async(value:unknown,status=200)=>checkDevtestProjectGrant('synthetic-private-token',vi.fn(async()=>response(value,status)));
+    expect(await run({},401)).toBe('TOKEN_UNAUTHENTICATED');
+    expect(await run({},403)).toBe('INSUFFICIENT_PERMISSION');
+    expect(await run({errors:[{message:'synthetic-private-message',extensions:{code:'FORBIDDEN'}}]})).toBe('INSUFFICIENT_PERMISSION');
+    expect(await run({errors:[{message:'synthetic-private-message',extensions:{code:'UNAUTHENTICATED'}}]})).toBe('TOKEN_UNAUTHENTICATED');
+    for(const value of [{errors:[{message:'synthetic-private-message'}]},{errors:[]},{errors:[{extensions:{code:'FORBIDDEN'}},{extensions:{code:'OTHER'}}]}])expect(await run(value)).toBe('API_ERROR');
+    expect(await run({},500)).toBe('API_ERROR');
+    expect(await checkDevtestProjectGrant('synthetic-private-token',vi.fn(async()=>{throw Error('synthetic-private-error')}))).toBe('API_ERROR');
+    expect(await checkDevtestProjectGrant('',vi.fn())).toBe('TOKEN_UNAUTHENTICATED');
   });
   it("posts only to the official token endpoint without client secret", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, _init?: RequestInit) => response({ access_token: "synthetic", token_type: "Bearer", expires_in: 10 }));

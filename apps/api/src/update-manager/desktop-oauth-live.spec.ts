@@ -5,7 +5,7 @@ import { createLocalOAuthSession } from "./railway-oauth-local";
 type Session = ReturnType<typeof createLocalOAuthSession>;
 const fake = (ok: boolean): Session => ({
   begin: vi.fn(async () => ({ authorizationUrl: "synthetic-only", completed: Promise.resolve(ok) })),
-  close: vi.fn(async () => {}), isAuthenticated: () => ok, expiresAt: () => ok ? Date.now() + 60_000 : null, diagnostic: () => null,
+  close: vi.fn(async () => {}), isAuthenticated: () => ok, expiresAt: () => ok ? Date.now() + 60_000 : null, diagnostic: () => null, grantStatus: () => null,
   readSettings: vi.fn(async () => null),
   readHistory: vi.fn(async () => null),
   read: vi.fn(async () => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, authorizedToDeploy: false as const, observedAt: "2026-01-01T00:00:00.000Z", diagnostics: [], services: { api: { id: "11111111-1111-1111-1111-111111111111", sha: "a".repeat(40), state: "SUCCESS" }, web: null } })),

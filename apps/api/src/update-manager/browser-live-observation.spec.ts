@@ -37,9 +37,9 @@ describe("browser live observation trust boundary", () => {
   });
   it("keeps the viewer session active when configuration consent is denied", async () => {
     const row=sample();proof.set(row,id);const viewer={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:()=>true,expiresAt:()=>Date.now()+60000,read:async()=>row} as unknown as ReturnType<typeof createLocalOAuthSession>;
-    const config={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(false)}),close:async()=>{},isAuthenticated:()=>false} as unknown as ReturnType<typeof createLocalOAuthSession>;
+    const config={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(false)}),close:async()=>{},isAuthenticated:()=>false,grantStatus:()=>'ADDITIONAL_PROJECTS'} as unknown as ReturnType<typeof createLocalOAuthSession>;
     const oauth=createBrowserOAuth(()=>viewer,()=>config),valid=()=>true;await oauth.begin(valid);await Promise.resolve();await oauth.beginDevtestConfig!(valid);await Promise.resolve();
-    expect(oauth.devtestConfigState!()).toBe('FAILED');expect(oauth.state()).toBe('CONNECTED');expect(await oauth.read(id,valid,Date.now()+10000)).toMatchObject({provenance:'VERIFIED'});oauth.close();
+    expect(oauth.devtestConfigState!()).toBe('FAILED');expect(oauth.devtestConfigDiagnostic!()).toBe('ADDITIONAL_PROJECTS');expect(oauth.state()).toBe('CONNECTED');expect(await oauth.read(id,valid,Date.now()+10000)).toMatchObject({provenance:'VERIFIED'});oauth.close();expect(oauth.devtestConfigDiagnostic!()).toBeNull();
   });
   it("projects only trusted session-bound override evidence, with capped freshness", async () => {
     const settings={status:'OBSERVED',observedAt:new Date().toISOString(),dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:'b'.repeat(40),dockerfile:'UNSET',builder:'RAILPACK',preDeploy:'NONE',root:'ROOT',configFile:'EXPECTED_SERVICE_FILE',build:'UNKNOWN',start:'UNKNOWN'};

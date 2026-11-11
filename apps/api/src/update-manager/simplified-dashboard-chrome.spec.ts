@@ -120,6 +120,20 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(await page.locator('#devtest-config-status').innerText()).toContain('Nu autorizează instalarea');
     });
   },30000);
+  it("shows normalized duplicate IDs and distinct sanitized grant failures",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      fixture.settingsMode='override-valid';let state='CONNECTED',diagnostic='DEVTEST_ONLY_DUPLICATES';
+      await page.route('**/oauth/devtest-config/status',route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({state,diagnostic,authorizedToDeploy:false})}));
+      await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      await page.locator('#connect-devtest-config').click();
+      await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('duplicate');
+      for(const [reason,text] of [['ADDITIONAL_PROJECTS','alte proiecte distincte'],['INSUFFICIENT_PERMISSION','a refuzat permisiunea'],['API_ERROR','API-ul Railway sau conexiunea']] as const){
+        state='FAILED';diagnostic=reason;await page.locator('#connect-devtest-config').click();
+        await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain(text);
+      }
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+    });
+  },30000);
   it('displays corroborated restart evidence and preserves the explicit review result',async()=>{
     await exercise({width:1280,height:800},async page=>{
       const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',now=Date.now();let complete=false,provenance='FORGED';

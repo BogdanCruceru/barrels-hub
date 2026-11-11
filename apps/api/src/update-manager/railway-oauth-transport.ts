@@ -50,8 +50,10 @@ type Fetcher = typeof fetch;
 type Active = { id: string; sha: string; state: string };
 export const OAUTH_DIAGNOSTICS = ["TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAILED", "TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED", "PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const;
 export type OAuthDiagnostic = typeof OAUTH_DIAGNOSTICS[number];
+export const DEVTEST_GRANT_STATUSES = ["DEVTEST_ONLY", "DEVTEST_ONLY_DUPLICATES", "ADDITIONAL_PROJECTS", "DEVTEST_NOT_GRANTED", "INSUFFICIENT_PERMISSION", "TOKEN_UNAUTHENTICATED", "API_ERROR", "INVALID_RESPONSE"] as const;
+export type DevtestGrantStatus = typeof DEVTEST_GRANT_STATUSES[number];
 export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIFIED"; authorizedToDeploy: false; observedAt: string | null; diagnostics: OAuthDiagnostic[]; services: { api: Active | null; web: Active | null } };
-class PermissionDenied extends Error {}
+class PermissionDenied extends Error { constructor(readonly statusCode: 401 | 403) { super("PROVIDER_ACCESS_DENIED"); } }
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
 type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "DOCKERFILE" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "VERIFIED_EXPECTED" | "UNKNOWN"; overrideDeploymentId: string | null; overrideDeploymentSha: string | null; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
@@ -82,7 +84,7 @@ const fixedFetch: Fetcher = async (input, init) => {
 
 async function projectedJson<T>(fetcher: Fetcher, url: string, init: RequestInit, project: (value: unknown) => T): Promise<T> {
   const response = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10_000) });
-  if (response.status === 401 || response.status === 403) throw new PermissionDenied();
+  if (response.status === 401 || response.status === 403) throw new PermissionDenied(response.status);
   if (!response.ok || !response.body) throw new Error("PROVIDER_UNAVAILABLE");
   const reader = response.body.getReader(); let size = 0; const parts: Uint8Array[] = [];
   try {
@@ -93,23 +95,34 @@ async function projectedJson<T>(fetcher: Fetcher, url: string, init: RequestInit
 }
 async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> { return projectedJson(fetcher, url, init, value => value); }
 
-/** Fail closed unless Railway reports precisely the approved DevTest project. */
-export async function checkDevtestProjectGrant(token: string, fetcher: Fetcher = fetch): Promise<boolean> {
-  if (typeof token !== "string" || !token || token.length > 8192) return false;
+/** Project only fixed diagnostic categories; never return provider identities. */
+export async function checkDevtestProjectGrant(token: string, fetcher: Fetcher = fetch): Promise<DevtestGrantStatus> {
+  if (typeof token !== "string" || !token || token.length > 8192) return "TOKEN_UNAUTHENTICATED";
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
   try {
-    return await projectedJson(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: DEVTEST_GRANT_QUERY }) }, raw => {
-      if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data) || !Array.isArray(raw.data.externalWorkspaces) || raw.data.externalWorkspaces.length > 100) return false;
-      let count = 0;
-      for (const workspace of raw.data.externalWorkspaces) {
-        if (!object(workspace) || !Array.isArray(workspace.projects) || workspace.projects.length > 100) return false;
-        for (const project of workspace.projects) { if (!object(project) || project.id !== target.projectId || ++count > 1) return false; }
+    return await projectedJson<DevtestGrantStatus>(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: DEVTEST_GRANT_QUERY }) }, raw => {
+      if (!object(raw)) return "INVALID_RESPONSE";
+      if (Object.hasOwn(raw, "errors")) {
+        if (Array.isArray(raw.errors) && raw.errors.length > 0 && raw.errors.every(error => object(error) && object(error.extensions) && error.extensions.code === "FORBIDDEN")) return "INSUFFICIENT_PERMISSION";
+        if (Array.isArray(raw.errors) && raw.errors.length > 0 && raw.errors.every(error => object(error) && object(error.extensions) && error.extensions.code === "UNAUTHENTICATED")) return "TOKEN_UNAUTHENTICATED";
+        return "API_ERROR";
       }
-      return count === 1;
+      if (!object(raw.data) || !Array.isArray(raw.data.externalWorkspaces) || raw.data.externalWorkspaces.length > 100) return "INVALID_RESPONSE";
+      const ids = new Set<string>(); let count = 0;
+      for (const workspace of raw.data.externalWorkspaces) {
+        if (!object(workspace) || !Array.isArray(workspace.projects) || workspace.projects.length > 100) return "INVALID_RESPONSE";
+        for (const project of workspace.projects) {
+          if (!object(project) || typeof project.id !== "string" || !uuid.test(project.id.toLowerCase()) || ++count > 10000) return "INVALID_RESPONSE";
+          ids.add(project.id.toLowerCase());
+        }
+      }
+      if (!ids.has(target.projectId.toLowerCase())) return "DEVTEST_NOT_GRANTED";
+      if (ids.size !== 1) return "ADDITIONAL_PROJECTS";
+      return count > 1 ? "DEVTEST_ONLY_DUPLICATES" : "DEVTEST_ONLY";
     });
-  } catch { return false; }
+  } catch (error) { return error instanceof PermissionDenied ? error.statusCode === 401 ? "TOKEN_UNAUTHENTICATED" : "INSUFFICIENT_PERMISSION" : "API_ERROR"; }
 }
-export const checkTrustedDevtestProjectGrant = (token: string): Promise<boolean> => checkDevtestProjectGrant(token, fixedFetch);
+export const checkTrustedDevtestProjectGrant = (token: string): Promise<DevtestGrantStatus> => checkDevtestProjectGrant(token, fixedFetch);
 
 /** Fixed endpoint and format; network errors never escape as raw provider errors. */
 export function createRailwayOAuthTransport(fetcher: Fetcher = fetch) {

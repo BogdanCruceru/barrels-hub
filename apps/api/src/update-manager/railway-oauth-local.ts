@@ -1,6 +1,6 @@
 import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
-import { readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type OAuthDiagnostic } from "./railway-oauth-transport";
+import { DEVTEST_GRANT_STATUSES, readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type DevtestGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
 
 // The desktop child supplies its exchange and reader; test injections cannot create trusted reports.
 // No function in this module reads or changes Railway CLI credentials.
@@ -9,17 +9,27 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<boolean> }) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<DevtestGrantStatus> }) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
   if (configOnly && (typeof configOnly.verifyGrant !== "function" || !settingsReader)) throw new Error("INVALID_CONFIGURATION");
   let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined, diagnostic: OAuthDiagnostic | null = null;
+  let grantStatus: DevtestGrantStatus | null = null;
   let closing: Promise<void> = Promise.resolve();
   let expireTimer: ReturnType<typeof setTimeout> | undefined;
   const clear = () => { session = undefined; if (expireTimer) clearTimeout(expireTimer); expireTimer = undefined; };
+  const verifyGrant = async (token: string) => {
+    try {
+      const result = await configOnly!.verifyGrant(token);
+      grantStatus = DEVTEST_GRANT_STATUSES.includes(result) ? result : "INVALID_RESPONSE";
+    } catch { grantStatus = "API_ERROR"; }
+    if (grantStatus === "DEVTEST_ONLY" || grantStatus === "DEVTEST_ONLY_DUPLICATES") return true;
+    diagnostic = grantStatus === "INSUFFICIENT_PERMISSION" ? "PERMISSION_DENIED" : grantStatus === "TOKEN_UNAUTHENTICATED" ? "TOKEN_VALIDATION_FAILED" : grantStatus === "ADDITIONAL_PROJECTS" || grantStatus === "DEVTEST_NOT_GRANTED" ? "IDENTITY_MISMATCH" : grantStatus === "INVALID_RESPONSE" ? "INCOMPLETE_RESPONSE" : "GRAPHQL_FAILED";
+    return false;
+  };
   const close = async () => { disposed = true; clear(); const current = server; cancelPending?.(); current?.closeAllConnections(); await closing; };
   async function begin(): Promise<{ authorizationUrl: string; completed: Promise<boolean> }> {
     if (disposed || server || !sessionValid()) throw new Error("SESSION_UNAVAILABLE");
-    clear(); diagnostic = null;
+    clear(); diagnostic = null; grantStatus = null;
     const flow = createSimulatedOAuth(clock());
     const params = new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: REDIRECT, scope: configOnly ? "openid project:member" : "openid project:viewer", state: flow.request.state, code_challenge: flow.request.codeChallenge, code_challenge_method: "S256", ...(configOnly ? { prompt: "consent" } : {}) });
     let resolveDone!: (value: boolean) => void;
@@ -54,7 +64,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
         if (typeof r.scope !== "string" || r.scope.split(" ").sort().join(" ") !== (configOnly ? "openid project:member" : "openid project:viewer")) { diagnostic = "TOKEN_SCOPE_INVALID"; finish(false); return; }
         if (!Number.isSafeInteger(r.expires_in) || (r.expires_in as number) < 1 || (r.expires_in as number) > 3600) { diagnostic = "TOKEN_EXPIRATION_INVALID"; finish(false); return; }
         const expiresAt = clock() + Math.min((r.expires_in as number) * 1000, configOnly ? 120_000 : 3_600_000);
-        if (configOnly && !await configOnly.verifyGrant(r.access_token)) { diagnostic = "PERMISSION_DENIED"; finish(false); return; }
+        if (configOnly && !await verifyGrant(r.access_token)) { finish(false); return; }
         if (disposed || settled || !sessionValid() || clock() >= expiresAt) { finish(false); return; }
         session = { token: r.access_token, expiresAt };
         expireTimer = setTimeout(clear, expiresAt - clock());
@@ -66,7 +76,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
   }
   const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed || !sessionValid()) { clear(); return false; } return true; };
-  return Object.freeze({ begin, close, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, readHistory: async (targetId: unknown = "development-test") => {
+  return Object.freeze({ begin, close, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, grantStatus: () => grantStatus, readHistory: async (targetId: unknown = "development-test") => {
     if (configOnly || !isAuthenticated() || !session || (targetId === "development-test" ? !historyReader : !sharedHistoryReader)) return null;
     const current = session;
     try { const result = targetId === "development-test" ? await historyReader!(current.token) : await sharedHistoryReader!(current.token, targetId); return session === current && isAuthenticated() ? result : null; }
@@ -75,7 +85,7 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     if (!isAuthenticated() || !session || !settingsReader) return null;
     const current = session;
     try {
-      if (configOnly && !await configOnly.verifyGrant(current.token)) { clear(); return null; }
+      if (configOnly && !await verifyGrant(current.token)) { clear(); return null; }
       if (session !== current || !isAuthenticated()) return null;
       const result = await settingsReader(current.token); return session === current && isAuthenticated() ? result : null;
     }

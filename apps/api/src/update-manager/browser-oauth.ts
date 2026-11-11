@@ -1,5 +1,5 @@
 import { createLocalOAuthSession } from "./railway-oauth-local";
-import { createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory } from "./railway-oauth-transport";
+import { createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, type DevtestGrantStatus } from "./railway-oauth-transport";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import type { BrowserOAuthHooks } from "./local-status-server";
 
@@ -19,27 +19,33 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
   let failed = false;
   let generation = 0;
   let config: Session | undefined, configCompleted = false, configFailed = false, configGeneration = 0;
-  const closeConfig = () => { configGeneration++; const old = config; config = undefined; configCompleted = false; configFailed = false; if (old) void old.close(); };
+  let configDiagnostic: DevtestGrantStatus | null = null;
+  const closeConfig = () => { configGeneration++; const old = config; config = undefined; configCompleted = false; configFailed = false; configDiagnostic = null; if (old) void old.close(); };
   const close = () => { closeConfig(); generation++; const old = current; current = undefined; completed = false; failed = false; if (old) void old.close(); };
   const configState = () => {
     if (!current || !completed || !current.isAuthenticated()) { closeConfig(); return "DISCONNECTED" as const; }
     if (!config) return configFailed ? "FAILED" as const : "DISCONNECTED" as const;
     if (!configCompleted) return "PENDING" as const;
-    if (!config.isAuthenticated()) { closeConfig(); return "DISCONNECTED" as const; }
+    if (!config.isAuthenticated()) {
+      const reason = config.grantStatus?.() ?? null; closeConfig();
+      if (reason && reason !== "DEVTEST_ONLY" && reason !== "DEVTEST_ONLY_DUPLICATES") { configFailed = true; configDiagnostic = reason; return "FAILED" as const; }
+      return "DISCONNECTED" as const;
+    }
     return "CONNECTED" as const;
   };
   return {
     close,
     state() { if (!current) return failed ? "FAILED" : "DISCONNECTED"; if (!completed) return "PENDING"; if (!current.isAuthenticated()) { close(); return "DISCONNECTED"; } return "CONNECTED"; },
     devtestConfigState: configState,
+    devtestConfigDiagnostic: () => config?.grantStatus?.() ?? configDiagnostic,
     async beginDevtestConfig(valid) {
       if (configState() === "CONNECTED" || config || !valid() || !current || !completed || !current.isAuthenticated()) throw new Error("OAUTH_UNAVAILABLE");
-      const seq = ++configGeneration; configFailed = false;
+      const seq = ++configGeneration; configFailed = false; configDiagnostic = null;
       const candidate = configFactory(valid); config = candidate;
       try {
         const flow = await candidate.begin();
         if (seq !== configGeneration || !valid() || !current || !current.isAuthenticated()) throw new Error("OAUTH_UNAVAILABLE");
-        void flow.completed.then(ok => { if (config !== candidate) return; if (!ok || !valid() || !current || !current.isAuthenticated()) { closeConfig(); configFailed = true; } else configCompleted = true; }).catch(() => { if (config === candidate) { closeConfig(); configFailed = true; } });
+        void flow.completed.then(ok => { if (config !== candidate) return; if (!ok || !valid() || !current || !current.isAuthenticated()) { const reason = candidate.grantStatus?.() ?? null; closeConfig(); configFailed = true; configDiagnostic = reason; } else configCompleted = true; }).catch(() => { if (config === candidate) { closeConfig(); configFailed = true; } });
         return flow.authorizationUrl;
       } catch { if (config === candidate) closeConfig(); else void candidate.close(); throw new Error("OAUTH_UNAVAILABLE"); }
     },
