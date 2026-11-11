@@ -36,7 +36,7 @@ describe("Railway OAuth transport", () => {
 });
 
 describe("DevTest Web service settings", () => {
-  const payload = () => ({ data: { service: { id: target.webServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.webServiceId, environmentId: target.environmentId, buildCommand: "pnpm --filter @barrels/web build", startCommand: "pnpm --filter @barrels/web dev", rootDirectory: null, healthcheckPath: null, builder: "RAILPACK", dockerfilePath: null as string | null, railwayConfigFile: "/apps/web/railway.toml" as string | null } } });
+  const payload = () => ({ data: { service: { id: target.webServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.webServiceId, environmentId: target.environmentId, buildCommand: "pnpm --filter @barrels/web build", startCommand: "pnpm --filter @barrels/web dev", preDeployCommand: null as null | string[], rootDirectory: null, healthcheckPath: null, builder: "RAILPACK", dockerfilePath: null as string | null, railwayConfigFile: "/apps/web/railway.toml" as string | null } } });
   it("uses only the fixed Web identity and never treats a mock or setting as effective deployment config", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const request = JSON.parse(String(init?.body));
@@ -54,6 +54,19 @@ describe("DevTest Web service settings", () => {
     expect(await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(expected)))).toMatchObject({builder:'DOCKERFILE',dockerfile:'EXPECTED_SERVICE_PATH',configFile:'EXPECTED_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN'});
     const other=payload();other.data.serviceInstance.dockerfilePath='synthetic-private-path';other.data.serviceInstance.railwayConfigFile='synthetic-private-config';
     const result=await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(other)));expect(result).toMatchObject({dockerfile:'OTHER_SERVICE_PATH',configFile:'OTHER_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN'});expect(JSON.stringify(result)).not.toContain('synthetic-private');
+    const predeploy=payload();predeploy.data.serviceInstance.preDeployCommand=['synthetic-private-command'];const unsafe=await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(predeploy)));expect(unsafe.preDeploy).toBe('PRESENT');expect(JSON.stringify(unsafe)).not.toContain('synthetic-private-command');
+    const missing=payload();delete (missing.data.serviceInstance as Partial<typeof missing.data.serviceInstance>).preDeployCommand;expect((await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(missing)))).preDeploy).toBe('UNKNOWN');
+  });
+  it("reads only variable names and rejects missing, paginated or present Dockerfile overrides", async () => {
+    const configured=payload();configured.data.serviceInstance.builder="RAILPACK";configured.data.serviceInstance.dockerfilePath="Dockerfile.web";
+    const names=(edges:unknown[],hasNextPage=false)=>({data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges,pageInfo:{hasNextPage}}}}});
+    const run=async(value:unknown)=>{let calls=0;const fetcher=vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{calls++;const request=JSON.parse(String(init?.body));if(calls===1)return response(configured);expect(request.query).toContain('node { name serviceId }');expect(request.query).not.toMatch(/\bvalue\b|\bmutation\b/i);return response(value)});const result=await readDevtestWebSettings('synthetic-token',fetcher);expect(calls).toBe(2);return result;};
+    expect((await run(names([{node:{name:'OTHER',serviceId:target.webServiceId}}]))).dockerfileOverride).toBe('ABSENT');
+    expect((await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.webServiceId}}]))).dockerfileOverride).toBe('PRESENT');
+    expect((await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:null}}]))).dockerfileOverride).toBe('PRESENT');
+    expect((await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.apiServiceId}}]))).dockerfileOverride).toBe('ABSENT');
+    expect((await run(names([],true))).dockerfileOverride).toBe('UNKNOWN');
+    expect((await run({errors:[{message:'synthetic-secret'}]})).dockerfileOverride).toBe('UNKNOWN');
   });
   it("fails closed on wrong identities, missing fields, provider errors and network failures", async () => {
     const wrong = payload(); wrong.data.environment.projectId = "wrong";
@@ -68,7 +81,7 @@ describe("DevTest Web service settings", () => {
 
 describe("DevTest Web provider rollback availability", () => {
   const current = "11111111-1111-1111-1111-111111111111", previous = "22222222-2222-2222-2222-222222222222";
-  const payload = () => ({ data: { service: { id: target.webServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.webServiceId, environmentId: target.environmentId, activeDeployments: [{ id: current, status: "SUCCESS", meta: { commitHash: "a".repeat(40) } }] }, deployments: { edges: [{ node: { id: current, status: "SUCCESS", createdAt: "2026-01-02T00:00:00.000Z", meta: { commitHash: "a".repeat(40) }, canRollback: true } }, { node: { id: previous, status: "REMOVED", createdAt: "2026-01-01T00:00:00.000Z", meta: { commitHash: "b".repeat(40) }, canRollback: true } }] } } });
+  const payload = () => ({ data: { service: { id: target.webServiceId, projectId: target.projectId }, environment: { id: target.environmentId, projectId: target.projectId }, serviceInstance: { serviceId: target.webServiceId, environmentId: target.environmentId, activeDeployments: [{ id: current, status: "SUCCESS", meta: { commitHash: "a".repeat(40) } }] }, deployments: { edges: [{ node: { id: current, status: "SUCCESS", createdAt: "2026-01-02T00:00:00.000Z", meta: { commitHash: "a".repeat(40) }, canRollback: true } }, { node: { id: previous, status: "REMOVED", createdAt: "2026-01-01T00:00:00.000Z", meta: { commitHash: "b".repeat(40) }, canRollback: true } }], pageInfo: {hasNextPage:false} } } });
   it("checks the fixed target, current deployment and previous provider flag without making recovery claims", async () => {
     const fetcher = vi.fn(async (_url: string | URL | Request, init?: RequestInit) => {
       const request = JSON.parse(String(init?.body));
@@ -76,7 +89,7 @@ describe("DevTest Web provider rollback availability", () => {
       expect(request.query).not.toMatch(/\bmutation\b/i); return response(payload());
     });
     const report = await readDevtestWebHistory("synthetic-token", fetcher);
-    expect(report).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", current: { id: current, sha: "a".repeat(40), canRollback: true }, previous: { id: previous, sha: "b".repeat(40) }, authorizedToDeploy: false });
+    expect(report).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", current: { id: current, sha: "a".repeat(40), canRollback: true }, previous: { id: previous, sha: "b".repeat(40) }, historyCoverage:"ORDERED_PREFIX", authorizedToDeploy: false });
     expect(isTrustedDevtestWebHistory(report)).toBe(false); expect(fetcher).toHaveBeenCalledOnce(); expect(JSON.stringify(report)).not.toContain("synthetic-token");
   });
   it("keeps wrong targets, duplicate deployments and contradictory current SHA unknown", async () => {
@@ -89,6 +102,9 @@ describe("DevTest Web provider rollback availability", () => {
     expect((await readDevtestWebHistory("synthetic-token", vi.fn(async () => response(unavailable)))).previous).toBeNull();
     const failed = payload(); failed.data.deployments.edges[1]!.node.status = "FAILED";
     expect((await readDevtestWebHistory("synthetic-token", vi.fn(async () => response(failed)))).previous).toBeNull();
+    const unordered=payload();unordered.data.deployments.edges.reverse();expect((await readDevtestWebHistory('synthetic-token',vi.fn(async()=>response(unordered)))).historyCoverage).toBe('UNKNOWN');
+    const missingSha=payload();missingSha.data.deployments.edges[1]!.node.meta.commitHash='';const withUnknown=await readDevtestWebHistory('synthetic-token',vi.fn(async()=>response(missingSha)));expect(withUnknown.historyCoverage).toBe('ORDERED_PREFIX');expect(withUnknown.recent[1]?.sha).toBeNull();
+    const truncated=payload();truncated.data.deployments.pageInfo.hasNextPage=true;expect((await readDevtestWebHistory('synthetic-token',vi.fn(async()=>response(truncated)))).historyCoverage).toBe('ORDERED_PREFIX');
   });
 });
 

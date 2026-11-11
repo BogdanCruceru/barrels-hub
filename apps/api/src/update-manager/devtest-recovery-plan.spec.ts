@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-const trusted = vi.hoisted(() => ({ github: new WeakSet<object>(), railway: new WeakSet<object>(), diff: new WeakSet<object>(), history: new WeakSet<object>(), local: new WeakSet<object>(), smoke: new WeakSet<object>() }));
-vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (v: unknown) => !!v && typeof v === "object" && trusted.github.has(v), isTrustedDevtestWebDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v) }));
-vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (v: unknown) => !!v && typeof v === "object" && trusted.railway.has(v), isTrustedBrowserWebHistory: (v: unknown) => !!v && typeof v === "object" && trusted.history.has(v) }));
+const trusted = vi.hoisted(() => ({ github: new WeakSet<object>(), railway: new WeakSet<object>(), diff: new WeakSet<object>(), history: new WeakSet<object>(), settings: new WeakSet<object>(), local: new WeakSet<object>(), smoke: new WeakSet<object>() }));
+vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (v: unknown) => !!v && typeof v === "object" && trusted.github.has(v), isTrustedDevtestWebDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v), isTrustedWebOnlyDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v) }));
+vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (v: unknown) => !!v && typeof v === "object" && trusted.railway.has(v), isTrustedBrowserWebHistory: (v: unknown) => !!v && typeof v === "object" && trusted.history.has(v), isTrustedBrowserWebSettings: (v: unknown) => !!v && typeof v === "object" && trusted.settings.has(v) }));
 vi.mock("./backup-recovery-evidence", async importOriginal => { const original=await importOriginal<typeof import("./backup-recovery-evidence")>(); return {...original,isKnownDevtestChecksum:(v:unknown)=>!!v&&typeof v==='object'&&trusted.local.has(v)}; });
 vi.mock("./https-health-collector",()=>({isTrustedDevtestWebSmoke:(v:unknown)=>!!v&&typeof v==='object'&&trusted.smoke.has(v)}));
 import { createDevtestRecoveryPlan, isTrustedDevtestRecovery } from "./devtest-recovery-plan";
+import { inspectDevtestWebOnly } from "./devtest-execution-coordinator";
 const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!;
 const now = new Date("2026-11-09T10:00:00.000Z"), sha = "a".repeat(40), digest = "b".repeat(64);
 const item = () => ({ present: true as boolean | null, expectedSha256: digest as string | null, observedSha256: digest as string | null });
@@ -54,7 +55,7 @@ describe("DevTest integrated recovery release plan", () => {
     const unsafe={...diff,status:"BLOCKED"};trusted.diff.add(unsafe);
     expect(createDevtestRecoveryPlan(sha,null,now,null,{...context,diff:unsafe}).webOnlyPolicy?.files).toBe("BLOCKED");
   });
-  it("applies the explicit partial-backup and restore exception only to current trusted DevTest Web-only evidence", () => {
+  it("applies the explicit partial-backup and restore exception only to current trusted DevTest Web-only evidence", async () => {
     const time=new Date('2026-11-10T12:00:00.000Z'),observedAt=new Date(time.getTime()-1000).toISOString(),expiresAt=new Date(time.getTime()+20000).toISOString(),sessionExpiresAt=time.getTime()+25000,ref='refs/heads/codex/approval-no-self-20261030',base='b'.repeat(40);
     const github={instanceId:t.id,repository:'BogdanCruceru/barrels-hub',ref,sha,status:'VERIFIED_SOURCE',approvedForRelease:false,authorizedToDeploy:false,observedAt,expiresAt};
     const railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:t.apiServiceId,id:'11111111-1111-1111-1111-111111111111',sha:'c'.repeat(40),state:'SUCCESS'},web:{serviceId:t.webServiceId,id:'22222222-2222-2222-2222-222222222222',sha:base,state:'SUCCESS'}}};
@@ -72,6 +73,14 @@ describe("DevTest integrated recovery release plan", () => {
     expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,null,new Date(time.getTime()+31_000),local,context))).toBe(false);
     expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,wrap(backup()),time,local,context))).toBe(false);
     const marked={...diff,staticReadinessMarkerOnly:true};trusted.diff.add(marked);
+    const settings={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt,expiresAt,preDeploy:'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'ABSENT',configFile:'EXPECTED_SERVICE_FILE',authorizedToDeploy:false};trusted.settings.add(settings);
+    const compatible=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings});
+    expect(check(compatible,'web_configuration')).toBe('PASS');expect(compatible.webOnlyPolicy).toMatchObject({configuration:'PASS',postChecks:'UNKNOWN',restore:'NOT_TESTED'});expect(compatible.authorizedToDeploy).toBe(false);
+    const bound={...context,diff:marked,settings};
+    const inspection=await inspectDevtestWebOnly({shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:bound,localObservation:local,sessionExpiresAt,sessionConnected:true},null,time);
+    expect(inspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(inspection.stops).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(inspection.stops).toContain('REAL_EXECUTOR_DISABLED');expect(inspection.authorizedToDeploy).toBe(false);expect(inspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
+    for(const changed of [{preDeploy:'PRESENT'},{preDeploy:'UNKNOWN'},{dockerfileOverride:'PRESENT'},{dockerfileOverride:'UNKNOWN'},{dockerfile:'UNSET'},{builder:'OTHER'},{root:'OTHER'},{serviceId:t.apiServiceId},{configFile:'OTHER_SERVICE_FILE'},{expiresAt:new Date(time.getTime()-1).toISOString()}]) { const different={...settings,...changed};trusted.settings.add(different);expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:different}),'web_configuration')).toBe('UNKNOWN'); }
+    expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:{...settings}}),'web_configuration')).toBe('UNKNOWN');
     const smoke={status:'PUBLIC_WEB_SMOKE_OK',source:'FIXED_HTTPS_TLS',targetId:t.id,observedAt,expiresAt,authorizedToDeploy:false};trusted.smoke.add(smoke);
     const afterRailway={...railway,services:{api:{...railway.services.api},web:{...railway.services.web}}};trusted.railway.add(afterRailway);
     const checked=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,smoke,afterRailway});

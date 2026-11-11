@@ -109,6 +109,19 @@ async function verify(page: Page) {
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it('displays corroborated restart evidence and preserves the explicit review result',async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',now=Date.now();let complete=false,provenance='FORGED';
+      await page.route('**/devtest-pending',async route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'AVAILABLE',authorizedToDeploy:false,operations:complete?[]:[{id,targetId:'development-test',state:'RECONCILIATION_REQUIRED',sha:'a'.repeat(40),createdAt:new Date(now-2000).toISOString(),approvalExpiresAt:new Date(now+20000).toISOString(),dispatchAt:new Date(now-1000).toISOString(),dispatchProvenance:'LOCAL_UNVERIFIED',providerDeploymentId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}]})}));
+      await page.route('**/web-only-result?*',async route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({state:'RECONCILIATION_REQUIRED',baselineProvenance:provenance,authorizedToDeploy:false,web:'OBSERVED_MATCH_NOT_POST_VERIFIED',api:'MATCHES_DECLARED_BASELINE_UNVERIFIED',health:'SCOPED_CHECKS_VERIFIED',deploymentLinkedSmoke:'PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED',authenticatedSmoke:'VERIFIED'})}));
+      await page.route('**/web-only-reconcile?*',async route=>{complete=true;await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({state:'VERIFIED_SUCCESS',provenance:'LOCAL_AUDIT_ONLY',authorizedToDeploy:false})})});
+      await page.locator('#advanced > summary').click();await page.locator('#refresh-pending').click();await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain(id);await page.locator('#pending-id').fill(id);
+      const first=page.waitForResponse(r=>r.url().includes('/web-only-result?id='));await page.locator('#pending-check').click();await first;await expect.poll(async()=>await page.locator('#pending-review').innerText()).toContain('UNKNOWN — sunt necesare sesiune Railway');
+      provenance='PROVIDER_CORROBORATED';await page.locator('#pending-check').click();await expect.poll(async()=>await page.locator('#pending-review').innerText()).toContain('coroborată cu istoricul Railway');
+      page.once('dialog',dialog=>void dialog.accept());await page.locator('#pending-audit').click();await expect.poll(async()=>await page.locator('#pending-review').innerText()).toContain('Revizuire locală: VERIFIED_SUCCESS');
+      await expect.poll(async()=>await page.locator('#pending-operations').innerText()).toContain('Nu există operații nereconciliate');
+    });
+  },30000);
   it('shows the fixed DevTest candidate as not published without treating it as verified or approved',async()=>{
     await exercise({width:1440,height:900},async page=>{
       fixture.githubMode='missing';await page.locator('#primary-target').selectOption('development-test');

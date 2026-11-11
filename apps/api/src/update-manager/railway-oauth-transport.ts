@@ -16,14 +16,18 @@ const WEB_SETTINGS_QUERY = `query DevtestWebSettings($serviceId: String!, $envir
   service(id: $serviceId) { id projectId }
   environment(id: $environmentId) { id projectId }
   serviceInstance(serviceId: $serviceId, environmentId: $environmentId) {
-    serviceId environmentId buildCommand startCommand rootDirectory healthcheckPath builder dockerfilePath railwayConfigFile
+    serviceId environmentId buildCommand startCommand preDeployCommand rootDirectory healthcheckPath builder dockerfilePath railwayConfigFile
   }
+}`;
+// Names and scope only: never request rendered variable values or credentials.
+const WEB_VARIABLE_NAMES_QUERY = `query DevtestWebVariableNames($environmentId: String!) {
+  environment(id: $environmentId) { id projectId variables(first: 100) { edges { node { name serviceId } } pageInfo { hasNextPage } } }
 }`;
 const WEB_HISTORY_QUERY = `query DevtestWebHistory($serviceId: String!, $environmentId: String!, $input: DeploymentListInput!) {
   service(id: $serviceId) { id projectId }
   environment(id: $environmentId) { id projectId }
   serviceInstance(serviceId: $serviceId, environmentId: $environmentId) { serviceId environmentId activeDeployments { id status meta } }
-  deployments(input: $input, first: 10) { edges { node { id status createdAt meta canRollback } } }
+  deployments(input: $input, first: 50) { edges { node { id status createdAt meta canRollback } } pageInfo { hasNextPage } }
 }`;
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
@@ -36,8 +40,8 @@ export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIF
 class PermissionDenied extends Error {}
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
-type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; builder: "RAILPACK" | "DOCKERFILE" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
-type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string; status: string; createdAt: string }[]; authorizedToDeploy: false };
+type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "DOCKERFILE" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "UNKNOWN"; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
+type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string | null; status: string; createdAt: string }[]; historyCoverage: "ORDERED_PREFIX" | "UNKNOWN"; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
 const trustedHistory = new WeakMap<object, string>();
 export const isTrustedDevtestWebSettings = (value: unknown): value is WebSettings => !!value && typeof value === "object" && trustedSettings.has(value);
@@ -133,7 +137,7 @@ export async function readTrustedActiveDeployments(token: string, instanceId: un
 
 /** Fixed DevTest Web service settings only. Injected JSON cannot create provider provenance. */
 export async function readDevtestWebSettings(token: string, fetcher: Fetcher = fetch): Promise<WebSettings> {
-  const unknown = (): WebSettings => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, build: "UNKNOWN", start: "UNKNOWN", builder: "UNKNOWN", dockerfile: "UNKNOWN", configFile: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+  const unknown = (): WebSettings => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, build: "UNKNOWN", start: "UNKNOWN", preDeploy: "UNKNOWN", root: "UNKNOWN", builder: "UNKNOWN", dockerfile: "UNKNOWN", dockerfileOverride: "UNKNOWN", configFile: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
   if (typeof token !== "string" || !token || token.length > 8192) return unknown();
   const observedAt = new Date().toISOString();
@@ -145,7 +149,20 @@ export async function readDevtestWebSettings(token: string, fetcher: Fetcher = f
     for (const key of ["buildCommand", "startCommand", "rootDirectory", "healthcheckPath", "dockerfilePath", "railwayConfigFile"]) if (!Object.hasOwn(instance, key) || !(instance[key] === null || typeof instance[key] === "string" && (instance[key] as string).length <= 8192)) return unknown();
     if (typeof instance.builder !== "string" || instance.builder.length > 80) return unknown();
     const path = instance.dockerfilePath, config = instance.railwayConfigFile;
-    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, build: instance.buildCommand === "pnpm --filter @barrels/web build" ? "EXPECTED_WEB_BUILD" : "OTHER_OR_MISSING", start: instance.startCommand === "pnpm --filter @barrels/web dev" ? "DEV_SERVER_SETTING" : "OTHER_OR_MISSING", builder: instance.builder === "RAILPACK" || instance.builder === "DOCKERFILE" ? instance.builder : "OTHER", dockerfile: path === null ? "UNSET" : path === "Dockerfile.web" || path === "/Dockerfile.web" ? "EXPECTED_SERVICE_PATH" : "OTHER_SERVICE_PATH", configFile: config === null ? "UNSET" : config === "apps/web/railway.toml" || config === "/apps/web/railway.toml" ? "EXPECTED_SERVICE_FILE" : "OTHER_SERVICE_FILE", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false };
+    let dockerfileOverride: WebSettings["dockerfileOverride"] = "UNKNOWN";
+    if ((instance.builder === "RAILPACK" || instance.builder === "DOCKERFILE") && (path === "Dockerfile.web" || path === "/Dockerfile.web")) {
+      try {
+        const names = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_VARIABLE_NAMES_QUERY, variables: { environmentId: target.environmentId } }) });
+        if (object(names) && !Object.hasOwn(names,"errors") && object(names.data) && object(names.data.environment)) {
+          const env=names.data.environment, vars=env.variables;
+          if (env.id===target.environmentId && env.projectId===target.projectId && object(vars) && object(vars.pageInfo) && vars.pageInfo.hasNextPage===false && Array.isArray(vars.edges) && vars.edges.length<=100 && vars.edges.every(edge=>object(edge) && object(edge.node) && typeof edge.node.name==="string" && edge.node.name.length<=256 && (edge.node.serviceId===null || typeof edge.node.serviceId==="string"))) {
+            dockerfileOverride=vars.edges.some(edge=>edge.node.name==="RAILWAY_DOCKERFILE_PATH" && (edge.node.serviceId===null || edge.node.serviceId===target.webServiceId)) ? "PRESENT" : "ABSENT";
+          }
+        }
+      } catch { /* Names unavailable: do not infer a value or absence. */ }
+    }
+    const preDeploy = !Object.hasOwn(instance,"preDeployCommand") ? "UNKNOWN" as const : instance.preDeployCommand === null || Array.isArray(instance.preDeployCommand) && instance.preDeployCommand.length === 0 ? "NONE" as const : "PRESENT" as const;
+    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, build: instance.buildCommand === "pnpm --filter @barrels/web build" ? "EXPECTED_WEB_BUILD" : "OTHER_OR_MISSING", start: instance.startCommand === "pnpm --filter @barrels/web dev" ? "DEV_SERVER_SETTING" : "OTHER_OR_MISSING", preDeploy, root: instance.rootDirectory === null || instance.rootDirectory === "/" ? "ROOT" : "OTHER", builder: instance.builder === "RAILPACK" || instance.builder === "DOCKERFILE" ? instance.builder : "OTHER", dockerfile: path === null ? "UNSET" : path === "Dockerfile.web" || path === "/Dockerfile.web" ? "EXPECTED_SERVICE_PATH" : "OTHER_SERVICE_PATH", dockerfileOverride, configFile: config === null ? "UNSET" : config === "apps/web/railway.toml" || config === "/apps/web/railway.toml" ? "EXPECTED_SERVICE_FILE" : "OTHER_SERVICE_FILE", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false };
   } catch { return unknown(); }
 }
 
@@ -158,7 +175,7 @@ export async function readTrustedDevtestWebSettings(token: string): Promise<WebS
 
 /** Provider-reported rollback availability, not a tested rollback or recovery approval. */
 export async function readWebOnlyHistory(token: string, targetId: unknown, fetcher: Fetcher = fetch): Promise<WebHistory> {
-  const unknown = (): WebHistory => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, current: null, previous: null, recent: [], authorizedToDeploy: false });
+  const unknown = (): WebHistory => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, current: null, previous: null, recent: [], historyCoverage: "UNKNOWN", authorizedToDeploy: false });
   const target = approvedWebOnlyTarget(targetId);
   if (!target || typeof token !== "string" || !token || token.length > 8192) return unknown();
   const observedAt = new Date().toISOString(), observed = Date.parse(observedAt);
@@ -167,7 +184,7 @@ export async function readWebOnlyHistory(token: string, targetId: unknown, fetch
     const raw = await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_HISTORY_QUERY, variables }) });
     if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return unknown();
     const { service, environment, serviceInstance: instance, deployments } = raw.data;
-    if (!object(service) || !object(environment) || !object(instance) || !object(deployments) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1 || !Array.isArray(deployments.edges) || deployments.edges.length < 1 || deployments.edges.length > 10) return unknown();
+    if (!object(service) || !object(environment) || !object(instance) || !object(deployments) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1 || !Array.isArray(deployments.edges) || deployments.edges.length < 1 || deployments.edges.length > 50) return unknown();
     const active = instance.activeDeployments[0];
     if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || active.status !== "SUCCESS" || !object(active.meta) || typeof active.meta.commitHash !== "string" || !sha.test(active.meta.commitHash)) return unknown();
     const nodes: { id: string; sha: string | null; status: string; createdAt: string; time: number; canRollback: boolean }[] = [];
@@ -183,8 +200,14 @@ export async function readWebOnlyHistory(token: string, targetId: unknown, fetch
     const current = nodes.find(node => node.id === active.id);
     if (!current || current.status !== "SUCCESS" || current.sha !== active.meta.commitHash) return unknown();
     const prior = nodes.filter(node => node.id !== current.id && node.time < current.time && ["SUCCESS", "REMOVED"].includes(node.status) && node.canRollback && node.sha).sort((a, b) => b.time - a.time)[0];
-    const recent = nodes.filter(node => node.sha && ["WAITING", "NEEDS_APPROVAL", "QUEUED", "INITIALIZING", "SKIPPED", "BUILDING", "DEPLOYING", "SUCCESS", "FAILED", "REMOVED", "CRASHED", "REMOVING", "SLEEPING"].includes(node.status)).map(node => ({ id: node.id, sha: node.sha!, status: node.status, createdAt: node.createdAt }));
-    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, current: { id: active.id, sha: active.meta.commitHash, canRollback: current.canRollback }, previous: prior ? { id: prior.id, sha: prior.sha!, createdAt: prior.createdAt } : null, recent, authorizedToDeploy: false };
+    const knownStatuses = ["WAITING", "NEEDS_APPROVAL", "QUEUED", "INITIALIZING", "SKIPPED", "BUILDING", "DEPLOYING", "SUCCESS", "FAILED", "REMOVED", "CRASHED", "REMOVING", "SLEEPING"];
+    // Keep every returned deployment, including unidentified ones, so a
+    // competing newer deployment cannot disappear during reconciliation.
+    const recent = nodes.map(node => ({ id: node.id, sha: node.sha, status: knownStatuses.includes(node.status) ? node.status : "UNKNOWN", createdAt: node.createdAt }));
+    // Railway documents first:N as its recent-deployment list. A truncated
+    // prefix is usable only through a baseline actually present in that prefix.
+    const historyCoverage = object(deployments.pageInfo) && typeof deployments.pageInfo.hasNextPage === "boolean" && nodes.every((node,index) => index === 0 || nodes[index-1]!.time > node.time) ? "ORDERED_PREFIX" as const : "UNKNOWN" as const;
+    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, current: { id: active.id, sha: active.meta.commitHash, canRollback: current.canRollback }, previous: prior ? { id: prior.id, sha: prior.sha!, createdAt: prior.createdAt } : null, recent, historyCoverage, authorizedToDeploy: false };
   } catch { return unknown(); }
 }
 
