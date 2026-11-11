@@ -80,9 +80,8 @@ describe("DevTest integrated recovery release plan", () => {
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:explicitBuilder}),'web_configuration')).toBe('PASS');
     const redactedOverride={...settings,dockerfile:'UNSET',dockerfileOverride:'PRESENT'};trusted.settings.add(redactedOverride);
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:redactedOverride}),'web_configuration')).toBe('UNKNOWN');
-    // The evaluator contract accepts a provider-attested value, not mere name
-    // presence. The current OAuth collector does not produce this observation.
-    const verifiedOverride={...settings,scope:'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE',dockerfile:'UNSET',dockerfileOverride:'VERIFIED_EXPECTED'};trusted.settings.add(verifiedOverride);
+    // A provider-attested value is bound to the active Web deployment.
+    const verifiedOverride={...settings,scope:'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE',dockerfile:'UNSET',dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:railway.services.web.id,overrideDeploymentSha:railway.services.web.sha};trusted.settings.add(verifiedOverride);
     const overridePlan=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:verifiedOverride});
     expect(check(overridePlan,'web_configuration')).toBe('PASS');expect(overridePlan.evidenceDigest).not.toBe(compatible.evidenceDigest);
     const matchingPaths={...verifiedOverride,dockerfile:'EXPECTED_SERVICE_PATH'};trusted.settings.add(matchingPaths);
@@ -90,7 +89,7 @@ describe("DevTest integrated recovery release plan", () => {
     const conflict={...verifiedOverride,dockerfile:'OTHER_SERVICE_PATH'};trusted.settings.add(conflict);
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:conflict}),'web_configuration')).toBe('UNKNOWN');
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:{...verifiedOverride}}),'web_configuration')).toBe('UNKNOWN');
-    for (const change of [{scope:'SERVICE_SETTINGS_ONLY'},{serviceId:t.apiServiceId},{expiresAt:new Date(time.getTime()-1).toISOString()}]) {
+    for (const change of [{scope:'SERVICE_SETTINGS_ONLY'},{serviceId:t.apiServiceId},{overrideDeploymentId:'33333333-3333-3333-3333-333333333333'},{overrideDeploymentSha:'d'.repeat(40)},{expiresAt:new Date(time.getTime()-1).toISOString()}]) {
       const invalidOverride={...verifiedOverride,...change};trusted.settings.add(invalidOverride);
       expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:invalidOverride}),'web_configuration')).toBe('UNKNOWN');
     }

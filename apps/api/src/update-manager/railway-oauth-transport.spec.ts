@@ -45,14 +45,18 @@ describe("DevTest Web service settings", () => {
         expect(request.variables).toEqual({ serviceId: target.webServiceId, environmentId: target.environmentId });
         return response(payload());
       }
-      expect(request.variables).toEqual({ environmentId: target.environmentId });
-      expect(request.query).not.toMatch(/\bvalue\b/i);
-      return response({data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges:[{node:{name:"RAILWAY_DOCKERFILE_PATH",serviceId:target.webServiceId}}],pageInfo:{hasNextPage:false}}}}});
+      if (request.query.includes("DevtestWebVariableNames")) {
+        expect(request.variables).toEqual({ environmentId: target.environmentId });
+        expect(request.query).not.toMatch(/\bvalue\b/i);
+        return response({data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges:[{node:{name:"RAILWAY_DOCKERFILE_PATH",serviceId:target.webServiceId}}],pageInfo:{hasNextPage:false}}}}});
+      }
+      expect(request.variables).toEqual({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId});
+      return response({errors:[{message:"redacted"}]});
     });
     const result = await readDevtestWebSettings("synthetic-token", fetcher);
     expect(result).toMatchObject({ status: "OBSERVED", provenance: "UNVERIFIED", build: "EXPECTED_WEB_BUILD", start: "DEV_SERVER_SETTING", builder: "RAILPACK", dockerfile: "UNSET", dockerfileOverride: "PRESENT", configFile: "EXPECTED_SERVICE_FILE", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
     expect(isTrustedDevtestWebSettings(result)).toBe(false);
-    expect(JSON.stringify(result)).not.toContain("synthetic-token"); expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(JSON.stringify(result)).not.toContain("synthetic-token"); expect(fetcher).toHaveBeenCalledTimes(3);
   });
   it("classifies service paths without claiming an effective future configuration or leaking arbitrary values", async () => {
     const expected=payload();expected.data.serviceInstance.builder='DOCKERFILE';expected.data.serviceInstance.dockerfilePath='/Dockerfile.web';
@@ -62,10 +66,10 @@ describe("DevTest Web service settings", () => {
     const predeploy=payload();predeploy.data.serviceInstance.preDeployCommand=['synthetic-private-command'];const unsafe=await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(predeploy)));expect(unsafe.preDeploy).toBe('PRESENT');expect(JSON.stringify(unsafe)).not.toContain('synthetic-private-command');
     const missing=payload();delete (missing.data.serviceInstance as Partial<typeof missing.data.serviceInstance>).preDeployCommand;expect((await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(missing)))).preDeploy).toBe('UNKNOWN');
   });
-  it("reads only variable names and rejects missing, paginated or present Dockerfile overrides", async () => {
+  it("requires complete variable-name metadata and does not infer a value from a name", async () => {
     const configured=payload();configured.data.serviceInstance.builder="RAILPACK";configured.data.serviceInstance.dockerfilePath="Dockerfile.web";
     const names=(edges:unknown[],hasNextPage=false)=>({data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges,pageInfo:{hasNextPage}}}}});
-    const run=async(value:unknown)=>{let calls=0;const fetcher=vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{calls++;const request=JSON.parse(String(init?.body));if(calls===1)return response(configured);expect(request.query).toContain('node { name serviceId }');expect(request.query).not.toMatch(/\bvalue\b|\bmutation\b/i);return response(value)});const result=await readDevtestWebSettings('synthetic-token',fetcher);expect(calls).toBe(2);return result;};
+    const run=async(value:unknown)=>{let calls=0;const fetcher=vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{calls++;const request=JSON.parse(String(init?.body));if(calls===1)return response(configured);if(calls===2){expect(request.query).toContain('node { name serviceId }');expect(request.query).not.toMatch(/\bvalue\b|\bmutation\b/i);return response(value)}expect(request.variables).toEqual({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId});return response({errors:[{message:'synthetic-private'}]})});const result=await readDevtestWebSettings('synthetic-token',fetcher);expect(calls).toBe(result.dockerfileOverride==='PRESENT'?3:2);return result;};
     expect((await run(names([{node:{name:'OTHER',serviceId:target.webServiceId}}]))).dockerfileOverride).toBe('ABSENT');
     expect((await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.webServiceId}}]))).dockerfileOverride).toBe('PRESENT');
     const unexpectedValue=await run(names([{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.webServiceId,value:'synthetic-private-value'}}]));
@@ -75,6 +79,51 @@ describe("DevTest Web service settings", () => {
     const wrongEnv=names([]);wrongEnv.data.environment.id='wrong';expect((await run(wrongEnv)).dockerfileOverride).toBe('UNKNOWN');
     expect((await run(names([],true))).dockerfileOverride).toBe('UNKNOWN');
     expect((await run({errors:[{message:'synthetic-secret'}]})).dockerfileOverride).toBe('UNKNOWN');
+  });
+  it("projects only the exact authenticated candidate setting and its active deployment", async () => {
+    const configured=payload(), deployment={id:'22222222-2222-2222-2222-222222222222',status:'SUCCESS',meta:{commitHash:'b'.repeat(40)}};
+    const names={data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges:[{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.webServiceId}}],pageInfo:{hasNextPage:false}}}}};
+    const value={data:{...configured.data,serviceInstance:{...configured.data.serviceInstance,activeDeployments:[deployment]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:'Dockerfile.web',DATABASE_URL:'synthetic-private-database',OTHER_SECRET:'synthetic-private-value'}}};
+    const fetcher=vi.fn(async (_url:string|URL|Request,init?:RequestInit)=>{
+      const request=JSON.parse(String(init?.body));
+      if(request.query.includes('DevtestWebSettings'))return response(configured);
+      if(request.query.includes('DevtestWebVariableNames'))return response(names);
+      expect(request.variables).toEqual({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId});
+      expect(request.query).toContain('variablesForServiceDeployment');expect(request.query).not.toMatch(/\bmutation\b/i);
+      return response(value);
+    });
+    const output=vi.spyOn(console,'log'), errors=vi.spyOn(console,'error');
+    try {
+      const result=await readDevtestWebSettings('synthetic-private-token',fetcher);
+      expect(result).toMatchObject({dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentId:deployment.id,overrideDeploymentSha:deployment.meta.commitHash,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+      expect(isTrustedDevtestWebSettings(result)).toBe(false);expect(fetcher).toHaveBeenCalledTimes(3);
+      const exposed=JSON.stringify([result,output.mock.calls,errors.mock.calls]);
+      for(const secret of ['synthetic-private-token','synthetic-private-database','synthetic-private-value','DATABASE_URL','OTHER_SECRET'])expect(exposed).not.toContain(secret);
+    } finally {output.mockRestore();errors.mockRestore();}
+  });
+  it("does not promote redacted, inconsistent, wrong-target or failed override observations", async () => {
+    const configured=payload(), deployment={id:'22222222-2222-2222-2222-222222222222',status:'SUCCESS',meta:{commitHash:'b'.repeat(40)}};
+    const names={data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges:[{node:{name:'RAILWAY_DOCKERFILE_PATH',serviceId:target.webServiceId}}],pageInfo:{hasNextPage:false}}}}};
+    const good=()=>({data:{...structuredClone(configured.data),serviceInstance:{...structuredClone(configured.data.serviceInstance),activeDeployments:[{...deployment}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:'Dockerfile.web'}}});
+    const scenarios:unknown[]=[];
+    for(const path of [null,'[REDACTED]','other',undefined]) {const v=good();(v.data.variablesForServiceDeployment as {RAILWAY_DOCKERFILE_PATH:unknown}).RAILWAY_DOCKERFILE_PATH=path;scenarios.push(v);}
+    const wrongService=good();wrongService.data.service.id=target.apiServiceId;scenarios.push(wrongService);
+    const wrongEnvironment=good();wrongEnvironment.data.environment.id='wrong';scenarios.push(wrongEnvironment);
+    const changed=good();changed.data.serviceInstance.rootDirectory='/different' as never;scenarios.push(changed);
+    const noDeployment=good();noDeployment.data.serviceInstance.activeDeployments=[];scenarios.push(noDeployment);
+    const duplicate=good();duplicate.data.serviceInstance.activeDeployments.push({...deployment});scenarios.push(duplicate);
+    const failed=good();failed.data.serviceInstance.activeDeployments[0]!.status='FAILED';scenarios.push(failed);
+    scenarios.push({errors:[{message:'synthetic-private-error'}]});
+    for(const v of scenarios) {
+      let count=0;const fetcher=vi.fn(async()=>response(++count===1?configured:count===2?names:v));
+      const result=await readDevtestWebSettings('synthetic-private-token',fetcher);
+      expect(result).toMatchObject({dockerfileOverride:'PRESENT',overrideDeploymentId:null,overrideDeploymentSha:null,authorizedToDeploy:false});
+      expect(JSON.stringify(result)).not.toMatch(/synthetic-private/);
+    }
+    let count=0;const denied=vi.fn(async()=>++count===1?response(configured):count===2?response(names):response({},403));
+    expect(await readDevtestWebSettings('synthetic-token',denied)).toMatchObject({dockerfileOverride:'PRESENT',overrideDeploymentId:null});
+    count=0;const offline=vi.fn(async()=>{if(++count===1)return response(configured);if(count===2)return response(names);throw Error('synthetic-private-network-error')});
+    const unavailable=await readDevtestWebSettings('synthetic-token',offline);expect(unavailable).toMatchObject({dockerfileOverride:'PRESENT',overrideDeploymentId:null});expect(JSON.stringify(unavailable)).not.toContain('synthetic-private-network-error');
   });
   it("fails closed on wrong identities, missing fields, provider errors and network failures", async () => {
     const wrong = payload(); wrong.data.environment.projectId = "wrong";

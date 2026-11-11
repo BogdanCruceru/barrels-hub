@@ -70,7 +70,8 @@ async function exercise(viewport: { width: number; height: number }, test: (page
   },readWebSettings:async()=>{
     if(!fixture.connected || fixture.settingsMode==='none')return null;
     const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=fixture.settingsMode==='stale'?now-60000:now;
-    const proof={targetId:t.id,projectId:fixture.settingsMode==='wrong-target'?'wrong':t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),build:'EXPECTED_WEB_BUILD',start:'DEV_SERVER_SETTING',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false};
+    const override=fixture.settingsMode.startsWith('override-');
+    const proof={targetId:t.id,projectId:fixture.settingsMode==='wrong-target'?'wrong':t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:override?'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE':'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),build:'EXPECTED_WEB_BUILD',start:'DEV_SERVER_SETTING',builder:'RAILPACK',dockerfile:'UNSET',dockerfileOverride:override?'VERIFIED_EXPECTED':'PRESENT',overrideDeploymentId:fixture.settingsMode==='override-wrong-deployment'?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:devSource,configFile:'EXPECTED_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false};
     if(fixture.settingsMode!=='forged')fixture.settingsProofs.add(proof);return proof;
   },readWebHistory:async()=>{
     if(!fixture.connected || fixture.historyMode==='none')return null;
@@ -208,6 +209,16 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       for(const mode of ['forged','wrong-target','stale']){fixture.settingsMode=mode;await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);text=await page.locator('#primary-result').innerText();expect(text).toContain('Setări Railway Web: UNKNOWN');expect(text).not.toContain('Setări Railway Web observate');}
       for(const mode of ['forged','wrong-current','stale']){fixture.historyMode=mode;await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);text=await page.locator('#primary-result').innerText();expect(text).toContain('Rollback Web anterior: UNKNOWN');}
       expect(fixture.requests.some(path=>path==='/devtest-web-install')).toBe(false);
+    });
+  },30000);
+  it("shows verified override configuration only for the matching current Web deployment",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.settingsMode='override-valid';
+      fixture.recovery={provenance:'VERIFIED_PARTIAL',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+20000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',sourceConfiguration:'UNCHANGED_AUTHENTICATED_DIFF',rollback:'PROVIDER_AVAILABLE',storage:'EXCLUDED_DEVTEST_ACCEPTED',restore:'NOT_TESTED',restorePolicy:'DEVTEST_WEB_ONLY_EXCEPTION',schema:'UNCHANGED_STATIC_MARKER',configuration:'PASS',healthMechanism:'UNKNOWN',postChecks:'UNKNOWN',verdict:'BLOCKED',authorizedToDeploy:false},checks:[]};
+      await page.locator('#primary-target').selectOption('development-test');await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+      let text=await page.locator('#primary-result').innerText();expect(text).toContain('configurație PASS');expect(text).toContain('verificări post-deployment UNKNOWN');expect(text).toContain('Release BLOCKED');
+      fixture.settingsMode='override-wrong-deployment';await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+      text=await page.locator('#primary-result').innerText();expect(text).not.toContain('configurație PASS');expect(text).toContain('Setări Railway Web: UNKNOWN');
     });
   },30000);
   it("requires separate preparation and one-shot live confirmation before the sealed fake transport",async()=>{
