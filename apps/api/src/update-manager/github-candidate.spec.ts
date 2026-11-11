@@ -22,8 +22,8 @@ describe("GitHub Web-only comparison validation (untrusted fixtures)", () => {
   it("recognizes a bounded Web-only file inventory without treating JSON as trusted", () => {
     const value = compare(); expect(assessDevtestWebDiff(value, base, candidate)).toBe("WEB_FILES_ONLY"); expect(isTrustedDevtestWebDiff(value)).toBe(false);
   });
-  it("blocks API, migration and configuration changes", () => {
-    for (const filename of ["apps/api/src/main.ts", "apps/web/src/migrations/001.sql", "apps/web/railway.toml", "Dockerfile.web"]) {
+  it("blocks API, database, migration, contract and configuration changes", () => {
+    for (const filename of ["apps/api/src/main.ts", "apps/api/src/database/schema.ts", "apps/web/src/migrations/001.sql", "packages/contracts/src/index.ts", "apps/web/railway.toml", "Dockerfile.web"]) {
       const value = compare(); value.files[0]!.filename = filename; expect(assessDevtestWebDiff(value, base, candidate)).toBe("BLOCKED");
     }
   });

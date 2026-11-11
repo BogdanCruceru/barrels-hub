@@ -33,19 +33,19 @@ async function scenario(id: "development-test" | "client-production") {
 }
 
 describe("shared Web-only executor with synthetic provider evidence",()=>{
-  it("reports recovery separately while unverified Web configuration still blocks approval",async()=>{
+  it("blocks the DevTest recovery policy and approval when Web configuration is unverified",async()=>{
     const s=await scenario("development-test");try{
-      fixture.recovery.provenance="VERIFIED_PARTIAL";
-      fixture.recovery.storageExclusion={scope:"DEVTEST_17_DISPOSABLE_OBJECTS",databaseSha256:"8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad"};
-      Object.assign(fixture.recovery.webOnlyPolicy,{storage:"EXCLUDED_DEVTEST_ACCEPTED",restore:"NOT_TESTED",restorePolicy:"DEVTEST_WEB_ONLY_EXCEPTION",schema:"UNCHANGED_STATIC_MARKER"});
-      const partial:Record<string,string>={backup_coverage:"PARTIAL_DEVTEST_ACCEPTED",backup_integrity:"LOCAL_CHECKSUM_MATCH",object_storage:"EXCLUDED_DEVTEST_ACCEPTED",restore_test:"EXEMPT_DEVTEST_WEB_ONLY",schema_compatibility:"NO_SCHEMA_CHANGE_STATIC_MARKER",recovery_and_rollback:"PROVIDER_ROLLBACK_REPORTED"};
+      fixture.recovery.provenance="UNVERIFIED";
+      fixture.recovery.storageExclusion=null;
+      Object.assign(fixture.recovery.webOnlyPolicy,{recoveryStatus:"BLOCKED",storage:"UNKNOWN",restore:"NOT_TESTED",restorePolicy:"UNKNOWN",schema:"UNKNOWN"});
+      const partial:Record<string,string>={backup_coverage:"UNKNOWN",backup_integrity:"UNKNOWN",object_storage:"UNKNOWN",restore_test:"UNKNOWN",schema_compatibility:"UNKNOWN",recovery_and_rollback:"UNKNOWN"};
       for(const item of fixture.recovery.checks)if(partial[item.id])item.status=partial[item.id];
       fixture.recovery.checks.find((item:any)=>item.id==="web_configuration").status="UNKNOWN";
       const result=await inspectWebOnly(s.input,s.store);
-      expect(result.evidence.recovery).toBe("TEST_GATE_ONLY");
-      expect(result.webOnlyPolicy).toMatchObject({restore:"NOT_TESTED",storage:"EXCLUDED_DEVTEST_ACCEPTED"});
+      expect(result.evidence.recovery).toBe("UNKNOWN");
+      expect(result.webOnlyPolicy).toMatchObject({recoveryStatus:"BLOCKED",restore:"NOT_TESTED",storage:"UNKNOWN"});
       expect(result.stops).toContain("WEB_CONFIGURATION_UNVERIFIED");
-      expect(result.stops).not.toContain("INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED");
+      expect(result.stops).toContain("INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED");
       expect(result.evidenceHash).toBeNull();expect(result.approvalDeadline).toBeNull();
       expect(await confirmDevtestWebInstall(s.input,s.store,s.refresh)).toBeNull();
       expect(s.fake.calls()).toHaveLength(0);

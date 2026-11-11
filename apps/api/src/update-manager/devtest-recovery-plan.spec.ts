@@ -7,7 +7,7 @@ vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (v: unknown) =>
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (v: unknown) => !!v && typeof v === "object" && trusted.railway.has(v), isTrustedBrowserWebHistory: (v: unknown) => !!v && typeof v === "object" && trusted.history.has(v), isTrustedBrowserWebSettings: (v: unknown) => !!v && typeof v === "object" && trusted.settings.has(v) }));
 vi.mock("./backup-recovery-evidence", async importOriginal => { const original=await importOriginal<typeof import("./backup-recovery-evidence")>(); return {...original,isKnownDevtestChecksum:(v:unknown)=>!!v&&typeof v==='object'&&trusted.local.has(v)}; });
 vi.mock("./https-health-collector",()=>({isTrustedDevtestWebSmoke:(v:unknown)=>!!v&&typeof v==='object'&&trusted.smoke.has(v)}));
-import { createDevtestRecoveryPlan, isTrustedDevtestRecovery } from "./devtest-recovery-plan";
+import { createDevtestRecoveryPlan, createWebOnlyRecoveryPlan, isTrustedDevtestRecovery } from "./devtest-recovery-plan";
 import { bindDevtestOperatorApproval, confirmDevtestWebInstall, executeDevtestWebOnly, inspectDevtestWebOnly } from "./devtest-execution-coordinator";
 import { DevtestApprovalStore } from "./devtest-approval-store";
 import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
@@ -41,12 +41,74 @@ describe("DevTest integrated recovery release plan", () => {
     expect(check(r, "restore_test")).toBe("UNKNOWN"); expect(r.evidenceFreshness).toBe("STALE"); expect(r.provenance).toBe("UNVERIFIED"); expect(r.authorizedToDeploy).toBe(false);
     expect(createDevtestRecoveryPlan(sha, null, now).checks.every(c => c.status === "UNKNOWN")).toBe(true);
   });
+  it("uses a fresh DevTest static-Web rollback policy without requiring the historical dump", async () => {
+    const time=new Date('2026-11-12T12:00:00.000Z'), observedAt=new Date(time.getTime()-1000).toISOString(), expiresAt=new Date(time.getTime()+20000).toISOString(), sessionExpiresAt=time.getTime()+120000, ref='refs/heads/codex/approval-no-self-20261030', base='b'.repeat(40);
+    const github={instanceId:t.id,repository:'BogdanCruceru/barrels-hub',ref,sha,status:'VERIFIED_SOURCE',approvedForRelease:false,authorizedToDeploy:false,observedAt,expiresAt};
+    const railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:t.apiServiceId,id:'11111111-1111-1111-1111-111111111111',sha:'c'.repeat(40),state:'SUCCESS'},web:{serviceId:t.webServiceId,id:'22222222-2222-2222-2222-222222222222',sha:base,state:'SUCCESS'}}};
+    const diff={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,baseSha:base,candidateSha:sha,ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:true,source:'GITHUB_API',authorizedToDeploy:false,observedAt,expiresAt};
+    const history={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false,observedAt,expiresAt,current:{id:railway.services.web.id,sha:base,canRollback:true},previous:{id:'33333333-3333-3333-3333-333333333333',sha:'d'.repeat(40),createdAt:'2026-11-10T12:00:00.000Z'}};
+    const settings={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt,expiresAt,preDeploy:'NONE',root:'ROOT',builder:'DOCKERFILE',dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'ABSENT',configFile:'EXPECTED_SERVICE_FILE',authorizedToDeploy:false};
+    const local={status:'MATCH',source:'LOCAL_FILE_BYTES_ONLY',observedAt,authorizedToDeploy:false};
+    trusted.github.add(github);trusted.railway.add(railway);trusted.diff.add(diff);trusted.history.add(history);trusted.settings.add(settings);trusted.local.add(local);
+    const context={github,railway,diff,history,settings,selection:'source',sessionConnected:true,sessionExpiresAt};
+    const plan=createDevtestRecoveryPlan(sha,null,time,local,context), noDump=createDevtestRecoveryPlan(sha,null,time,null,context);
+    expect(isTrustedDevtestRecovery(plan)).toBe(true);expect(isTrustedDevtestRecovery(noDump)).toBe(true);
+    expect(plan).toMatchObject({provenance:'VERIFIED_DEVTEST_WEB_POLICY',authorizedToDeploy:false,webOnlyPolicy:{recoveryStatus:'SATISFIED',restore:'NOT_TESTED',storage:'EXCLUDED_DEVTEST_ACCEPTED',schema:'UNCHANGED_STATIC_MARKER',configuration:'PASS',postChecks:'UNKNOWN'}});
+    expect(check(plan,'backup_coverage')).toBe('EXEMPT_DEVTEST_WEB_ONLY');expect(check(plan,'backup_integrity')).toBe('HISTORICAL_LOCAL_CHECKSUM_MATCH');expect(check(plan,'restore_test')).toBe('EXEMPT_DEVTEST_WEB_ONLY');expect(check(noDump,'backup_integrity')).toBe('UNKNOWN');
+    expect(noDump.evidenceDigest).toBe(plan.evidenceDigest);
+    const mismatch={...local,status:'MISMATCH'};trusted.local.add(mismatch);
+    const mismatchedDump=createDevtestRecoveryPlan(sha,null,time,mismatch,context);
+    expect(check(mismatchedDump,'backup_integrity')).toBe('HISTORICAL_LOCAL_CHECKSUM_MISMATCH');expect(mismatchedDump.evidenceDigest).toBe(plan.evidenceDigest);
+    const input={shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:context,localObservation:null,sessionExpiresAt,sessionConnected:true};
+    const inspection=await inspectDevtestWebOnly(input,null,time);
+    expect(inspection.stops).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(inspection.stops).toContain('OPERATOR_APPROVAL_REQUIRED');expect(inspection).toMatchObject({authorizedToDeploy:false,networkRequest:'NOT_SENT'});expect(inspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
+    const root=resolve(process.cwd()),dir=mkdtempSync(join(root,'.um-static-policy-'));if(!dir.startsWith(root+sep+'.um-static-policy-'))throw Error('TEMP_INVALID');
+    let store:DevtestApprovalStore|undefined;vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(time);
+    try {
+      store=new DevtestApprovalStore(join(dir,'synthetic.sqlite'),{newVersion:5});
+      const baseline={apiSha:railway.services.api.sha,apiDeploymentId:railway.services.api.id,webSha:base,webDeploymentId:railway.services.web.id},approvalEnd=time.getTime()+60000;
+      const operation=store.recordWebOnlyOperation(t.id,sha,approvalEnd,inspection.evidenceHash!,baseline,time.getTime());
+      const operatorProof=bindDevtestOperatorApproval({id:operation.approvalId,sha,expiresAt:approvalEnd,evidenceHash:inspection.evidenceHash!},()=>true),approved={...input,intentId:operation.intentId,operatorProof};
+      const credentials=vi.fn(async()=>'synthetic-only');
+      const fake=createExactShaHttpTestDouble({kind:'response',status:200,body:JSON.stringify({data:{serviceInstanceDeployV2:'44444444-4444-4444-4444-444444444444'}})});
+      expect(await executeDevtestWebOnly(approved,store,async()=>({githubProof:github,railwayProof:railway,recoveryContext:context,localObservation:null}),credentials,undefined,{enabled:true,fake})).toMatchObject({reason:'LIVE_INSTALL_AUTHORIZATION_REQUIRED',networkRequest:'NOT_SENT'});
+      // The approval survives only an equivalent, newly authenticated snapshot;
+      // a displayed old observation is never reused after its 30-second limit.
+      const renewedTime=time.getTime()+31000,renewedAt=new Date(renewedTime-1000).toISOString(),renewedExpiry=new Date(renewedTime+20000).toISOString();vi.setSystemTime(renewedTime);
+      const renewedGithub={...github,observedAt:renewedAt,expiresAt:renewedExpiry},renewedRailway={...railway,observedAt:renewedAt,expiresAt:renewedExpiry},renewedDiff={...diff,observedAt:renewedAt,expiresAt:renewedExpiry},renewedHistory={...history,observedAt:renewedAt,expiresAt:renewedExpiry},renewedSettings={...settings,observedAt:renewedAt,expiresAt:renewedExpiry};
+      trusted.github.add(renewedGithub);trusted.railway.add(renewedRailway);trusted.diff.add(renewedDiff);trusted.history.add(renewedHistory);trusted.settings.add(renewedSettings);
+      const renewedContext={...context,github:renewedGithub,railway:renewedRailway,diff:renewedDiff,history:renewedHistory,settings:renewedSettings},renewedInput={...approved,githubProof:renewedGithub,railwayProof:renewedRailway,recoveryContext:renewedContext};
+      const renewed=await inspectDevtestWebOnly(renewedInput,store,new Date(renewedTime));expect(renewed.evidenceHash).toBe(inspection.evidenceHash);expect(renewed.operatorApproval).toBe('SESSION_CONFIRMED');
+      const refresh=async()=>({githubProof:renewedGithub,railwayProof:renewedRailway,recoveryContext:renewedContext,localObservation:null});
+      const confirmation=await confirmDevtestWebInstall(renewedInput,store,refresh);expect(confirmation).not.toBeNull();
+      const sent=await executeDevtestWebOnly(renewedInput,store,refresh,credentials,confirmation!.capability,{enabled:true,fake});
+      expect(sent).toMatchObject({outcome:'SIMULATED_UNVERIFIED',state:'DISPATCH_RECORDED',api:'UNCHANGED',authorizedToDeploy:false});
+      expect(fake.calls()).toHaveLength(1);expect(JSON.parse(fake.calls()[0]!.body).variables).toEqual({serviceId:t.webServiceId,environmentId:t.environmentId,commitSha:sha});expect(credentials).not.toHaveBeenCalled();
+      expect(await executeDevtestWebOnly(renewedInput,store,refresh,credentials,confirmation!.capability,{enabled:true,fake})).toMatchObject({reason:'LIVE_INSTALL_AUTHORIZATION_REQUIRED'});expect(fake.calls()).toHaveLength(1);
+    } finally {store?.close();vi.useRealTimers();rmSync(dir,{recursive:true,force:true});}
+    const noPrior={...history,previous:null};trusted.history.add(noPrior);
+    const wrongPrior={...history,previous:{...history.previous,id:history.current.id}};trusted.history.add(wrongPrior);
+    const changedPrior={...history,previous:{...history.previous,id:'44444444-4444-4444-4444-444444444444'}};trusted.history.add(changedPrior);
+    expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,history:changedPrior}).evidenceDigest).not.toBe(plan.evidenceDigest);
+    const noRollback={...history,current:{...history.current,canRollback:false}};trusted.history.add(noRollback);
+    const staleHistory={...history,expiresAt:new Date(time.getTime()-1).toISOString()};trusted.history.add(staleHistory);
+    const badConfig={...settings,dockerfile:'OTHER_SERVICE_PATH'};trusted.settings.add(badConfig);
+    const staleConfig={...settings,expiresAt:new Date(time.getTime()-1).toISOString()};trusted.settings.add(staleConfig);
+    const unsafeDiff={...diff,staticReadinessMarkerOnly:false};trusted.diff.add(unsafeDiff);
+    const blockedDiff={...diff,status:'BLOCKED'};trusted.diff.add(blockedDiff);
+    const expiredGithub={...github,expiresAt:new Date(time.getTime()-1).toISOString()};trusted.github.add(expiredGithub);
+    const expiredRailway={...railway,expiresAt:new Date(time.getTime()-1).toISOString()};trusted.railway.add(expiredRailway);
+    const wrongRailway={...railway,projectId:'wrong'};trusted.railway.add(wrongRailway);
+    for(const bad of [{history:noPrior},{history:wrongPrior},{history:noRollback},{history:staleHistory},{settings:badConfig},{settings:staleConfig},{diff:unsafeDiff},{diff:blockedDiff},{diff:{...diff}},{github:expiredGithub},{railway:expiredRailway},{railway:wrongRailway}])expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,null,time,local,{...context,...bad}))).toBe(false);
+    expect(createWebOnlyRecoveryPlan('client-production',sha,time,local,context)).toMatchObject({provenance:'UNVERIFIED',webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT'},authorizedToDeploy:false});
+    expect(createWebOnlyRecoveryPlan('commercial',sha,time,local,context)).toMatchObject({provenance:'UNVERIFIED',targetId:null,authorizedToDeploy:false});
+  });
   it("projects only fresh authenticated DevTest Web-only evidence and never invents restore or configuration proof", () => {
     const observedAt="2026-11-09T09:59:59.000Z", expiresAt="2026-11-09T10:00:20.000Z", sessionExpiresAt=Date.parse(expiresAt), ref="refs/heads/codex/approval-no-self-20261030", base="b".repeat(40);
     const github={instanceId:t.id,repository:"BogdanCruceru/barrels-hub",ref,sha,status:"VERIFIED_SOURCE",approvedForRelease:false,authorizedToDeploy:false,observedAt,expiresAt};
     const railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:t.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:"c".repeat(40),state:"SUCCESS"},web:{serviceId:t.webServiceId,id:"22222222-2222-2222-2222-222222222222",sha:base,state:"SUCCESS"}}};
     const diff={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,baseSha:base,candidateSha:sha,ref,status:"WEB_FILES_ONLY",source:"GITHUB_API",authorizedToDeploy:false,observedAt,expiresAt};
-    const history={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",rollback:"PROVIDER_AVAILABILITY_ONLY",authorizedToDeploy:false,observedAt,expiresAt,current:{id:railway.services.web.id,sha:base,canRollback:true}};
+    const history={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",rollback:"PROVIDER_AVAILABILITY_ONLY",authorizedToDeploy:false,observedAt,expiresAt,current:{id:railway.services.web.id,sha:base,canRollback:true},previous:{id:"33333333-3333-3333-3333-333333333333",sha:"d".repeat(40),createdAt:"2026-11-08T09:00:00.000Z"}};
     trusted.github.add(github);trusted.railway.add(railway);trusted.diff.add(diff);trusted.history.add(history);
     const context={github,railway,diff,history,selection:"source",sessionConnected:true,sessionExpiresAt};
     const plan=createDevtestRecoveryPlan(sha,null,now,null,context);
@@ -59,25 +121,25 @@ describe("DevTest integrated recovery release plan", () => {
     const unsafe={...diff,status:"BLOCKED"};trusted.diff.add(unsafe);
     expect(createDevtestRecoveryPlan(sha,null,now,null,{...context,diff:unsafe}).webOnlyPolicy?.files).toBe("BLOCKED");
   });
-  it("applies the explicit partial-backup and restore exception only to current trusted DevTest Web-only evidence", async () => {
+  it("binds the DevTest static-Web exception to fresh provider evidence and revalidates before dispatch", async () => {
     const time=new Date('2026-11-10T12:00:00.000Z'),observedAt=new Date(time.getTime()-1000).toISOString(),expiresAt=new Date(time.getTime()+20000).toISOString(),sessionExpiresAt=time.getTime()+25000,ref='refs/heads/codex/approval-no-self-20261030',base='b'.repeat(40);
     const github={instanceId:t.id,repository:'BogdanCruceru/barrels-hub',ref,sha,status:'VERIFIED_SOURCE',approvedForRelease:false,authorizedToDeploy:false,observedAt,expiresAt};
     const railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:t.apiServiceId,id:'11111111-1111-1111-1111-111111111111',sha:'c'.repeat(40),state:'SUCCESS'},web:{serviceId:t.webServiceId,id:'22222222-2222-2222-2222-222222222222',sha:base,state:'SUCCESS'}}};
-    const diff={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,baseSha:base,candidateSha:sha,ref,status:'WEB_FILES_ONLY',source:'GITHUB_API',authorizedToDeploy:false,observedAt,expiresAt};
-    const history={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false,observedAt,expiresAt,current:{id:railway.services.web.id,sha:base,canRollback:true}};
+    const diff={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,baseSha:base,candidateSha:sha,ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:true,source:'GITHUB_API',authorizedToDeploy:false,observedAt,expiresAt};
+    const history={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false,observedAt,expiresAt,current:{id:railway.services.web.id,sha:base,canRollback:true},previous:{id:'33333333-3333-3333-3333-333333333333',sha:'d'.repeat(40),createdAt:'2026-11-09T09:00:00.000Z'}};
     const local={status:'MATCH',source:'LOCAL_FILE_BYTES_ONLY',observedAt,authorizedToDeploy:false};
-    trusted.github.add(github);trusted.railway.add(railway);trusted.diff.add(diff);trusted.history.add(history);trusted.local.add(local);
-    const context={github,railway,diff,history,selection:'source',sessionConnected:true,sessionExpiresAt};
+    const settings={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt,expiresAt,preDeploy:'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'ABSENT',configFile:'EXPECTED_SERVICE_FILE',authorizedToDeploy:false};
+    trusted.github.add(github);trusted.railway.add(railway);trusted.diff.add(diff);trusted.history.add(history);trusted.local.add(local);trusted.settings.add(settings);
+    const context={github,railway,diff,history,settings,selection:'source',sessionConnected:true,sessionExpiresAt};
     const plan=createDevtestRecoveryPlan(sha,null,time,local,context);
     expect(isTrustedDevtestRecovery(plan)).toBe(true);expect(Object.isFrozen(plan)).toBe(true);expect(Object.isFrozen(plan.checks)).toBe(true);
-    expect(plan).toMatchObject({provenance:'VERIFIED_PARTIAL',verdict:'BLOCKED',authorizedToDeploy:false,webOnlyPolicy:{restore:'NOT_TESTED',restorePolicy:'DEVTEST_WEB_ONLY_EXCEPTION',storage:'EXCLUDED_DEVTEST_ACCEPTED',schema:'UNKNOWN',configuration:'UNKNOWN',postChecks:'UNKNOWN'}});
-    expect(check(plan,'backup_coverage')).toBe('PARTIAL_DEVTEST_ACCEPTED');expect(check(plan,'backup_integrity')).toBe('LOCAL_CHECKSUM_MATCH');expect(check(plan,'restore_test')).toBe('EXEMPT_DEVTEST_WEB_ONLY');
-    expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,null,time,{...local},context))).toBe(false);
+    expect(plan).toMatchObject({provenance:'VERIFIED_DEVTEST_WEB_POLICY',verdict:'BLOCKED',authorizedToDeploy:false,webOnlyPolicy:{recoveryStatus:'SATISFIED',restore:'NOT_TESTED',restorePolicy:'DEVTEST_WEB_ONLY_EXCEPTION',storage:'EXCLUDED_DEVTEST_ACCEPTED',schema:'UNCHANGED_STATIC_MARKER',configuration:'PASS',postChecks:'UNKNOWN'}});
+    expect(check(plan,'backup_coverage')).toBe('EXEMPT_DEVTEST_WEB_ONLY');expect(check(plan,'backup_integrity')).toBe('HISTORICAL_LOCAL_CHECKSUM_MATCH');expect(check(plan,'restore_test')).toBe('EXEMPT_DEVTEST_WEB_ONLY');
+    const forgedLocal=createDevtestRecoveryPlan(sha,null,time,{...local},context);expect(forgedLocal.localBackup).toBeNull();expect(check(forgedLocal,'backup_integrity')).toBe('UNKNOWN');
     expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,null,time,local,{...context,railway:{...railway,instanceId:'client-production'}}))).toBe(false);
     expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,null,new Date(time.getTime()+31_000),local,context))).toBe(false);
     expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,wrap(backup()),time,local,context))).toBe(false);
     const marked={...diff,staticReadinessMarkerOnly:true};trusted.diff.add(marked);
-    const settings={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt,expiresAt,preDeploy:'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'ABSENT',configFile:'EXPECTED_SERVICE_FILE',authorizedToDeploy:false};trusted.settings.add(settings);
     const compatible=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings});
     expect(check(compatible,'web_configuration')).toBe('PASS');expect(compatible.webOnlyPolicy).toMatchObject({configuration:'PASS',postChecks:'UNKNOWN',restore:'NOT_TESTED'});expect(compatible.authorizedToDeploy).toBe(false);
     const explicitBuilder={...settings,builder:'DOCKERFILE'};trusted.settings.add(explicitBuilder);
@@ -89,14 +151,14 @@ describe("DevTest integrated recovery release plan", () => {
     const overridePlan=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:verifiedOverride});
     expect(check(overridePlan,'web_configuration')).toBe('PASS');expect(overridePlan.evidenceDigest).not.toBe(compatible.evidenceDigest);
     expect(overridePlan.webOnlyPolicy?.configurationReasons).toEqual([]);
-    // Configuration provenance is independent of the backup. Missing recovery
-    // must still prevent approval and execution, even when this check passes.
+    // A historical dump is informational; the current static-Web policy still
+    // requires authenticated source, history and configuration independently.
     const noBackup=createDevtestRecoveryPlan(sha,null,time,null,{...context,diff:marked,settings:verifiedOverride});
-    expect(noBackup).toMatchObject({provenance:'UNVERIFIED',webOnlyPolicy:{configuration:'PASS',restore:'NOT_TESTED'},authorizedToDeploy:false});
-    expect(check(noBackup,'web_configuration')).toBe('PASS');expect(isTrustedDevtestRecovery(noBackup)).toBe(false);
+    expect(noBackup).toMatchObject({provenance:'VERIFIED_DEVTEST_WEB_POLICY',webOnlyPolicy:{recoveryStatus:'SATISFIED',configuration:'PASS',restore:'NOT_TESTED'},authorizedToDeploy:false});
+    expect(check(noBackup,'web_configuration')).toBe('PASS');expect(isTrustedDevtestRecovery(noBackup)).toBe(true);expect(check(noBackup,'backup_integrity')).toBe('UNKNOWN');
     const noBackupInput={shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:{...context,diff:marked,settings:verifiedOverride},localObservation:null,sessionExpiresAt,sessionConnected:true};
     const noBackupInspection=await inspectDevtestWebOnly(noBackupInput,null,time);
-    expect(noBackupInspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(noBackupInspection.stops).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(noBackupInspection).toMatchObject({evidenceHash:null,approvalDeadline:null,authorizedToDeploy:false,networkRequest:'NOT_SENT'});
+    expect(noBackupInspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(noBackupInspection.stops).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(noBackupInspection.stops).toContain('OPERATOR_APPROVAL_REQUIRED');expect(noBackupInspection).toMatchObject({authorizedToDeploy:false,networkRequest:'NOT_SENT'});expect(noBackupInspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
     for(const stop of ['WEB_ONLY_SOURCE_UNVERIFIED','WEB_ONLY_CHANGE_SCOPE_UNVERIFIED','WEB_ROLLBACK_UNVERIFIED'])expect(noBackupInspection.stops).not.toContain(stop);
     const missingHistory=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,history:null}},null,time);
     expect(missingHistory.stops).toContain('WEB_ROLLBACK_UNVERIFIED');expect(missingHistory.stops).not.toContain('WEB_ONLY_SOURCE_UNVERIFIED');expect(missingHistory.stops).not.toContain('WEB_ONLY_CHANGE_SCOPE_UNVERIFIED');expect(missingHistory.authorizedToDeploy).toBe(false);
@@ -120,7 +182,7 @@ describe("DevTest integrated recovery release plan", () => {
     const laterContext={...noBackupInput.recoveryContext,github:laterGithub,railway:laterRailway,diff:laterDiff,history:laterHistory,settings:laterSettings,sessionExpiresAt:laterSession};
     const staleBackupInspection=await inspectDevtestWebOnly({...noBackupInput,githubProof:laterGithub,railwayProof:laterRailway,recoveryContext:laterContext,localObservation:laterLocal,sessionExpiresAt:laterSession},null,later);
     for(const stop of ['WEB_ONLY_SOURCE_UNVERIFIED','WEB_ONLY_CHANGE_SCOPE_UNVERIFIED','WEB_ROLLBACK_UNVERIFIED'])expect(staleBackupInspection.stops).not.toContain(stop);
-    expect(staleBackupInspection.stops).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(staleBackupInspection).toMatchObject({evidenceHash:null,approvalDeadline:null,authorizedToDeploy:false,networkRequest:'NOT_SENT'});
+    expect(staleBackupInspection.stops).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(staleBackupInspection.stops).toContain('OPERATOR_APPROVAL_REQUIRED');expect(staleBackupInspection).toMatchObject({authorizedToDeploy:false,networkRequest:'NOT_SENT'});expect(staleBackupInspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
     const staleSettings={...verifiedOverride,observedAt:new Date(time.getTime()-31000).toISOString(),expiresAt:new Date(time.getTime()-1).toISOString(),reviewExpiresAt:new Date(time.getTime()+240000).toISOString()}, wrongTarget={...verifiedOverride,projectId:'wrong'}, wrongBaseline={...verifiedOverride,overrideDeploymentSha:'d'.repeat(40)};
     for(const proof of [staleSettings,wrongTarget,wrongBaseline])trusted.settings.add(proof);
     for(const proof of [staleSettings,wrongTarget,wrongBaseline,{...verifiedOverride}]) {
@@ -175,7 +237,7 @@ describe("DevTest integrated recovery release plan", () => {
     const smoke={status:'PUBLIC_WEB_SMOKE_OK',source:'FIXED_HTTPS_TLS',targetId:t.id,observedAt,expiresAt,authorizedToDeploy:false};trusted.smoke.add(smoke);
     const afterRailway={...railway,services:{api:{...railway.services.api},web:{...railway.services.web}}};trusted.railway.add(afterRailway);
     const checked=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,smoke,afterRailway});
-    expect(checked.webOnlyPolicy).toMatchObject({schema:'UNCHANGED_STATIC_MARKER',sourceConfiguration:'UNCHANGED_AUTHENTICATED_DIFF',healthMechanism:'PUBLIC_TLS_SHELL_ASSET',postChecks:'UNKNOWN',configuration:'UNKNOWN',verdict:'BLOCKED'});
+    expect(checked.webOnlyPolicy).toMatchObject({schema:'UNCHANGED_STATIC_MARKER',sourceConfiguration:'UNCHANGED_AUTHENTICATED_DIFF',healthMechanism:'PUBLIC_TLS_SHELL_ASSET',postChecks:'UNKNOWN',configuration:'PASS',verdict:'BLOCKED'});
     expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:{...marked}}).webOnlyPolicy?.sourceConfiguration).toBe('UNKNOWN');
     expect(createDevtestRecoveryPlan(sha,null,new Date(sessionExpiresAt+1),local,{...context,diff:marked}).webOnlyPolicy?.sourceConfiguration).toBe('UNKNOWN');
     expect(check(checked,'schema_compatibility')).toBe('NO_SCHEMA_CHANGE_STATIC_MARKER');expect(check(checked,'health_verification')).toBe('UNKNOWN');

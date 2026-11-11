@@ -26,7 +26,7 @@ async function scenario(longApproval=false, storageExcluded=false) {
   fixture.github={instanceId:target.id,status:"VERIFIED_SOURCE",repository:"BogdanCruceru/barrels-hub",ref:"refs/heads/codex/approval-no-self-20261030",sha:candidate,observedAt,expiresAt,approvedForRelease:false,authorizedToDeploy:false};
   fixture.railway={instanceId:target.id,projectId:target.projectId,environmentId:target.environmentId,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:target.apiServiceId,id:"11111111-1111-1111-1111-111111111111",sha:currentApi,state:"SUCCESS"},web:{serviceId:target.webServiceId,id:"22222222-2222-2222-2222-222222222222",sha:currentWeb,state:"SUCCESS"}}};
   fixture.recovery={provenance:"VERIFIED",targetId:target.id,projectId:target.projectId,environmentId:target.environmentId,candidateSha:candidate,observedAt,expiresAt:new Date(now+(longApproval?120000:25000)).toISOString(),evidenceDigest:"d".repeat(64),webOnlyPolicy:{profile:"DEVTEST_WEB_ONLY",source:"PASS",files:"PASS",rollback:"PROVIDER_AVAILABLE"},checks:checks.map(id=>({id,status:"PASS"}))};
-  if(storageExcluded){fixture.recovery.storageExclusion={scope:"DEVTEST_17_DISPOSABLE_OBJECTS",databaseSha256:"8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad"};fixture.recovery.checks.find((v:any)=>v.id==="object_storage").status="EXCLUDED_DEVTEST_ACCEPTED";}
+  if(storageExcluded){fixture.recovery.provenance="VERIFIED_DEVTEST_WEB_POLICY";fixture.recovery.storageExclusion={scope:"DEVTEST_17_DISPOSABLE_OBJECTS"};Object.assign(fixture.recovery.webOnlyPolicy,{recoveryStatus:"SATISFIED",restore:"NOT_TESTED",restorePolicy:"DEVTEST_WEB_ONLY_EXCEPTION"});fixture.recovery.checks.find((v:any)=>v.id==="object_storage").status="EXCLUDED_DEVTEST_ACCEPTED";}
   let active=true;
   const store=new DevtestApprovalStore(file), base={candidateSha:candidate,projectId:target.projectId,environmentId:target.environmentId,apiServiceId:target.apiServiceId,webServiceId:target.webServiceId,expectedApiSha:currentApi,expectedWebSha:currentWeb,intentId:undefined,claim:null,githubProof:fixture.github,railwayProof:fixture.railway,sessionConnected:true,sessionExpiresAt:now+(longApproval?120000:30000)};
   const preflight=await inspectDevtestWebOnly(base,store,new Date(now));if(!preflight.evidenceHash)throw Error("SYNTHETIC_PREFLIGHT_INVALID");
@@ -38,13 +38,13 @@ async function scenario(longApproval=false, storageExcluded=false) {
 }
 
 describe("DevTest Web-only boundary with synthetic recovery and sealed HTTP fake",()=>{
-  it("limits the accepted Storage exclusion to trusted evidence for the specified DevTest checkpoint",async()=>{
+  it("limits the accepted Storage exclusion to trusted DevTest policy evidence",async()=>{
     const s=await scenario(false,true),fake=accepted();try{
       expect(await exerciseDevtestWebOnly(s.input,s.store,fake,s.refresh)).toMatchObject({outcome:"SIMULATED_UNVERIFIED",api:"UNCHANGED",authorizedToDeploy:false});
       expect(fake.calls()).toHaveLength(1);
     }finally{s.cleanup()}
     const other=await scenario(false,true),second=accepted();try{
-      fixture.recovery.storageExclusion.databaseSha256="0".repeat(64);
+      fixture.recovery.storageExclusion.scope="OTHER_TARGET";
       expect(await exerciseDevtestWebOnly(other.input,other.store,second,other.refresh)).toMatchObject({outcome:"BLOCKED",stops:expect.arrayContaining(["BACKUP_UNVERIFIED"])});
       expect(second.calls()).toHaveLength(0);
     }finally{other.cleanup()}

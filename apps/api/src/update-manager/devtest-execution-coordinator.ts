@@ -102,10 +102,6 @@ const requiredRecovery = [
   ["schema_compatibility", "SCHEMA_UNVERIFIED"], ["web_configuration", "WEB_CONFIGURATION_UNVERIFIED"],
   ["recovery_and_rollback", "RECOVERY_UNVERIFIED"],
 ] as const;
-// This product-owner exception is limited to the identified DevTest checkpoint.
-// It never establishes that the database backup, restore or recovery is valid.
-const devtestExcludedStorageBackupSha = "8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad";
-
 /** Reuses the existing trust checks; no browser input is deployment authority. */
 export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: DevtestApprovalStore | null, now = new Date()) {
   const target = approvedWebOnlyTarget(input.targetId ?? "development-test");
@@ -128,8 +124,8 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   if (railwayValid && rail?.services?.api?.sha !== input.expectedApiSha) stops.add("API_CHANGED");
   if (fullSha(input.candidateSha) && input.candidateSha === input.expectedWebSha) stops.add("CANDIDATE_ALREADY_ACTIVE");
 
-  // DevTest can return a narrowly bound partial proof; Client currently remains
-  // unverified. Browser JSON cannot manufacture backup or restore evidence.
+  // DevTest can return a narrowly bound Web recovery-policy proof; Client
+  // remains unverified. Browser JSON cannot manufacture provider evidence.
   const context = input.recoveryContext && typeof input.recoveryContext === "object" ? input.recoveryContext as Record<string, unknown> : null;
   const boundContext = context && context.github === input.githubProof && context.railway === input.railwayProof && context.selection === selection && context.sessionExpiresAt === input.sessionExpiresAt && context.sessionConnected === input.sessionConnected ? context : null;
   const diff = boundContext?.diff as Record<string, any> | undefined, diffStart=Date.parse(diff?.observedAt), diffEnd=Date.parse(diff?.expiresAt);
@@ -137,23 +133,23 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   if (!diffValid) stops.add("WEB_ONLY_CHANGE_SCOPE_UNVERIFIED");
   const recovery = (isDevtest ? createDevtestRecoveryPlan(input.candidateSha, null, now, input.localObservation, boundContext) : createWebOnlyRecoveryPlan(target.id, input.candidateSha, now, input.localObservation, boundContext)) as unknown as Record<string, any>;
   const start = Date.parse(recovery?.observedAt), end = Date.parse(recovery?.expiresAt);
-  const recoveryVerified = !!((isDevtest ? isTrustedDevtestRecovery(recovery) : isTrustedWebOnlyRecovery(recovery)) && (isDevtest ? ["VERIFIED", "VERIFIED_PARTIAL"].includes(recovery?.provenance) : recovery?.provenance === "VERIFIED") && recovery.targetId === target.id && recovery.projectId === target.projectId && recovery.environmentId === target.environmentId && recovery.candidateSha === input.candidateSha && /^[a-f0-9]{64}$/.test(recovery.evidenceDigest ?? "") && Number.isFinite(start) && Number.isFinite(end) && start <= current && end > current && end > start && Array.isArray(recovery.checks));
-  const acceptedStorageExclusion = !!(isDevtest && recoveryVerified && recovery.storageExclusion?.scope === "DEVTEST_17_DISPOSABLE_OBJECTS" && recovery.storageExclusion?.databaseSha256 === devtestExcludedStorageBackupSha);
+  const recoveryVerified = !!((isDevtest ? isTrustedDevtestRecovery(recovery) : isTrustedWebOnlyRecovery(recovery)) && (isDevtest ? ["VERIFIED", "VERIFIED_DEVTEST_WEB_POLICY"].includes(recovery?.provenance) : recovery?.provenance === "VERIFIED") && recovery.targetId === target.id && recovery.projectId === target.projectId && recovery.environmentId === target.environmentId && recovery.candidateSha === input.candidateSha && /^[a-f0-9]{64}$/.test(recovery.evidenceDigest ?? "") && Number.isFinite(start) && Number.isFinite(end) && start <= current && end > current && end > start && Array.isArray(recovery.checks));
   // The restricted policy is an additional guard, never a substitute for the
   // independent recovery checks below. Its proof must come from the existing
   // authenticated evaluator for the exact DevTest candidate and target.
   const policy = recovery.webOnlyPolicy;
-  const policyReady = !!(recoveryVerified && policy?.profile === (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") && policy.source === "PASS" && policy.files === "PASS" && policy.rollback === "PROVIDER_AVAILABLE");
+  const acceptedStorageExclusion = !!(isDevtest && recoveryVerified && recovery.provenance === "VERIFIED_DEVTEST_WEB_POLICY" && policy?.recoveryStatus === "SATISFIED" && recovery.storageExclusion?.scope === "DEVTEST_17_DISPOSABLE_OBJECTS");
+  const policyReady = !!(recoveryVerified && policy?.profile === (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") && (recovery.provenance !== "VERIFIED_DEVTEST_WEB_POLICY" || policy.recoveryStatus === "SATISFIED") && policy.source === "PASS" && policy.files === "PASS" && policy.rollback === "PROVIDER_AVAILABLE");
   // The local DevTest evaluator separately authenticates source, diff and
   // provider history even when it cannot attest the backup. Use those values
   // only for their own diagnostic STOPs; recoveryReady below is unchanged.
   const independentDevtestPolicy = !!(isDevtest && githubValid && railwayValid && boundContext && recovery.targetId === target.id && recovery.projectId === target.projectId && recovery.environmentId === target.environmentId && recovery.candidateSha === input.candidateSha && policy?.profile === "DEVTEST_WEB_ONLY");
-  const policyEvidenceAvailable = recoveryVerified || independentDevtestPolicy;
+  const policyEvidenceAvailable = isDevtest ? independentDevtestPolicy || (recoveryVerified && githubValid && railwayValid) : recoveryVerified;
   if (!policyEvidenceAvailable || policy?.profile !== (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") || policy.source !== "PASS") stops.add("WEB_ONLY_SOURCE_UNVERIFIED");
   if (!policyEvidenceAvailable || policy?.files !== "PASS") stops.add(policy?.files === "BLOCKED" ? "WEB_ONLY_CHANGE_SCOPE_INVALID" : "WEB_ONLY_CHANGE_SCOPE_UNVERIFIED");
   if (!policyEvidenceAvailable || policy?.rollback !== "PROVIDER_AVAILABLE") stops.add("WEB_ROLLBACK_UNVERIFIED");
   const acceptedDevtestException = recoveryVerified && policyReady && acceptedStorageExclusion && policy?.restore === "NOT_TESTED" && policy?.restorePolicy === "DEVTEST_WEB_ONLY_EXCEPTION";
-  const passesRecoveryCheck = (id: string, check: Record<string, unknown>) => check.status === "PASS" || (id === "object_storage" && check.status === "EXCLUDED_DEVTEST_ACCEPTED" && acceptedStorageExclusion) || (acceptedDevtestException && ((id === "backup_coverage" && check.status === "PARTIAL_DEVTEST_ACCEPTED") || (id === "backup_integrity" && check.status === "LOCAL_CHECKSUM_MATCH") || (id === "restore_test" && check.status === "EXEMPT_DEVTEST_WEB_ONLY") || (id === "schema_compatibility" && check.status === "NO_SCHEMA_CHANGE_STATIC_MARKER" && policy?.schema === "UNCHANGED_STATIC_MARKER") || (id === "recovery_and_rollback" && check.status === "PROVIDER_ROLLBACK_REPORTED" && policy?.rollback === "PROVIDER_AVAILABLE")));
+  const passesRecoveryCheck = (id: string, check: Record<string, unknown>) => check.status === "PASS" || (id === "object_storage" && check.status === "EXCLUDED_DEVTEST_ACCEPTED" && acceptedStorageExclusion) || (acceptedDevtestException && ((id === "backup_coverage" && check.status === "EXEMPT_DEVTEST_WEB_ONLY") || (id === "backup_integrity" && ["HISTORICAL_LOCAL_CHECKSUM_MATCH", "HISTORICAL_LOCAL_CHECKSUM_MISMATCH", "UNKNOWN"].includes(String(check.status))) || (id === "restore_test" && check.status === "EXEMPT_DEVTEST_WEB_ONLY") || (id === "schema_compatibility" && check.status === "NO_SCHEMA_CHANGE_STATIC_MARKER" && policy?.schema === "UNCHANGED_STATIC_MARKER") || (id === "recovery_and_rollback" && check.status === "PROVIDER_ROLLBACK_REPORTED" && policy?.rollback === "PROVIDER_AVAILABLE")));
   // Configuration compatibility is a separate mandatory pre-dispatch gate. Its
   // authenticated evaluation must not depend on the separate recovery proof.
   // This locally-created plan is never accepted from the browser; its DevTest
@@ -169,13 +165,13 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   if (githubValid && railwayValid && diffValid && recoveryReady && configurationReady && fullSha(input.candidateSha) && fullSha(input.expectedApiSha) && fullSha(input.expectedWebSha) && rail?.services?.api?.sha === input.expectedApiSha && rail?.services?.web?.sha === input.expectedWebSha) {
     // Re-observation times can change; the approved operation and recovery snapshot cannot.
     // Each provider proof is independently checked for freshness above on every call.
-    const bound = { action: shared ? "EXECUTE_WEB_ONLY" : "PREPARE_DEVTEST_WEB_ONLY", repository: "BogdanCruceru/barrels-hub", targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, candidateSha: input.candidateSha, expectedApiSha: input.expectedApiSha, expectedWebSha: input.expectedWebSha, selection, githubRef: gh!.ref, apiDeploymentId: rail!.services.api.id, webDeploymentId: rail!.services.web.id, recoveryDigest: recovery.evidenceDigest, storageExclusion: acceptedStorageExclusion ? { scope: "DEVTEST_17_DISPOSABLE_OBJECTS", databaseSha256: devtestExcludedStorageBackupSha } : null };
+    const bound = { action: shared ? "EXECUTE_WEB_ONLY" : "PREPARE_DEVTEST_WEB_ONLY", repository: "BogdanCruceru/barrels-hub", targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, candidateSha: input.candidateSha, expectedApiSha: input.expectedApiSha, expectedWebSha: input.expectedWebSha, selection, githubRef: gh!.ref, apiDeploymentId: rail!.services.api.id, webDeploymentId: rail!.services.web.id, recoveryDigest: recovery.evidenceDigest, storageExclusion: acceptedStorageExclusion ? { scope: "DEVTEST_17_DISPOSABLE_OBJECTS" } : null };
     evidenceHash = createHash("sha256").update(JSON.stringify(bound)).digest("hex");
   }
   const proof = input.operatorProof && typeof input.operatorProof === "object" ? operatorProofs.get(input.operatorProof) : undefined;
   // The approved identity can outlive one observation only because every call
-  // revalidates the same recovery digest and all fresh provider/file proofs.
-  const evidenceExpiry = recovery.provenance === "VERIFIED_PARTIAL" ? Math.min(input.sessionExpiresAt ?? NaN, current + 120000, Date.parse("2026-11-10T11:39:26.973Z") + 24 * 60 * 60_000) : Math.min(end, input.sessionExpiresAt ?? NaN);
+  // revalidates the same recovery digest and all required fresh provider proofs.
+  const evidenceExpiry = recovery.provenance === "VERIFIED_DEVTEST_WEB_POLICY" ? Math.min(input.sessionExpiresAt ?? NaN, current + 120000) : Math.min(end, input.sessionExpiresAt ?? NaN);
   let operatorValid = false;
   try { operatorValid = !!(proof && evidenceHash && proof.approval.sha === input.candidateSha && proof.approval.evidenceHash === evidenceHash && Number.isSafeInteger(proof.approval.expiresAt) && proof.approval.expiresAt > current && proof.approval.expiresAt <= evidenceExpiry && proof.isCurrent()); } catch { operatorValid = false; }
   if (!operatorValid) stops.add("OPERATOR_APPROVAL_REQUIRED");
@@ -186,7 +182,7 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
     if (intent.state !== "PREPARED_NOT_EXECUTED") stops.add("RECONCILIATION_REQUIRED");
     if (!proof || !Number.isSafeInteger(proof.approval.expiresAt) || !Number.isFinite(new Date(proof.approval.expiresAt).getTime()) || intent.approvalId !== proof.approval.id || intent.evidenceHash !== evidenceHash || intent.sha !== input.candidateSha || intent.repository !== "BogdanCruceru/barrels-hub" || intent.projectId !== target.projectId || intent.environmentId !== target.environmentId || intent.apiServiceId !== target.apiServiceId || intent.webServiceId !== target.webServiceId || intent.action !== (shared ? "EXECUTE_WEB_ONLY" : "PREPARE_DEVTEST_WEB_ONLY") || intent.expiresAt !== new Date(proof.approval.expiresAt).toISOString()) stops.add("INTENT_BINDING_MISMATCH");
   }
-  return { scope: "WEB_ONLY" as const, verdict: "BLOCKED" as const, authorizedToDeploy: false as const, api: "UNCHANGED" as const, target: { ...target }, candidateSha: fullSha(input.candidateSha) ? input.candidateSha : null, currentApiSha: railwayValid ? rail!.services.api.sha as string : null, currentWebSha: railwayValid ? rail!.services.web.sha as string : null, webOnlyPolicy: recovery.webOnlyPolicy ?? null, evidence: { github: githubValid ? "VERIFIED" as const : "UNKNOWN" as const, railway: railwayValid ? "VERIFIED" as const : "UNKNOWN" as const, recovery: recoveryReady ? "TEST_GATE_ONLY" as const : "UNKNOWN" as const }, evidenceHash, approvalDeadline: recoveryReady && configurationReady && Number.isFinite(evidenceExpiry) ? evidenceExpiry : null, intentState: intent?.state ?? "UNKNOWN", operatorApproval: operatorValid ? "SESSION_CONFIRMED" as const : "UNKNOWN" as const, stops: [...stops], postDeployment: { deployment: "PENDING", webSha: "PENDING", apiUnchanged: "PENDING", health: "PENDING", authenticatedSmoke: "PENDING", reconciliation: "PENDING" } as const, networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
+  return { scope: "WEB_ONLY" as const, verdict: "BLOCKED" as const, authorizedToDeploy: false as const, api: "UNCHANGED" as const, target: { ...target }, candidateSha: fullSha(input.candidateSha) ? input.candidateSha : null, currentApiSha: railwayValid ? rail!.services.api.sha as string : null, currentWebSha: railwayValid ? rail!.services.web.sha as string : null, webOnlyPolicy: recovery.webOnlyPolicy ?? null, recoveryEvidenceExpiresAt: recoveryReady ? recovery.expiresAt : null, evidence: { github: githubValid ? "VERIFIED" as const : "UNKNOWN" as const, railway: railwayValid ? "VERIFIED" as const : "UNKNOWN" as const, recovery: recoveryReady ? "TEST_GATE_ONLY" as const : "UNKNOWN" as const }, evidenceHash, approvalDeadline: recoveryReady && configurationReady && Number.isFinite(evidenceExpiry) ? evidenceExpiry : null, intentState: intent?.state ?? "UNKNOWN", operatorApproval: operatorValid ? "SESSION_CONFIRMED" as const : "UNKNOWN" as const, stops: [...stops], postDeployment: { deployment: "PENDING", webSha: "PENDING", apiUnchanged: "PENDING", health: "PENDING", authenticatedSmoke: "PENDING", reconciliation: "PENDING" } as const, networkRequest: "NOT_SENT" as const, retry: "NEVER_AUTOMATIC" as const, rollback: "REQUIRES_SEPARATE_AUTHORIZATION" as const };
 }
 
 /** The same coordinator serves both configured Web-only targets. */

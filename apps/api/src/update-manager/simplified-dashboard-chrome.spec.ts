@@ -48,7 +48,7 @@ vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (value: unknown
 vi.mock("./https-health-collector",()=>({collectHttpsHealth:async()=>({status:'UNKNOWN',reason:'SYNTHETIC',provenance:'UNVERIFIED',source:'HTTPS_COLLECTION',authorizedToDeploy:false}),collectDevtestWebSmoke:async()=>null,collectWebOnlySmoke:async(id:string)=>{if(fixture.smokeMode!=='valid')return null;const now=Date.now(),proof={targetId:id,source:'FIXED_HTTPS_TLS',status:'PUBLIC_WEB_SMOKE_OK',observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),authorizedToDeploy:false};fixture.smokeProofs.add(proof);return proof},collectAuthenticatedWebSmoke:async(id:string,credential:{token:string;userId:string})=>{fixture.appSmokeReads++;if(id!=='development-test'||credential.token!=='synthetic-app-token')throw Error('INVALID_SYNTHETIC_SESSION');const now=Date.now(),proof={targetId:id,source:'FIXED_HTTPS_APP_SESSION',status:'AUTHENTICATED_SMOKE_OK',observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),authorizedToDeploy:false};fixture.authProofs.add(proof);return proof},isTrustedDevtestWebSmoke:(value:unknown)=>!!value&&typeof value==='object'&&fixture.smokeProofs.has(value),isTrustedAuthenticatedWebSmoke:(value:unknown)=>!!value&&typeof value==='object'&&fixture.authProofs.has(value)}));
 vi.mock("./devtest-recovery-plan", async importOriginal => {
   const actual=await importOriginal<typeof import("./devtest-recovery-plan")>();
-  return {...actual,createDevtestRecoveryPlan:(...args:Parameters<typeof actual.createDevtestRecoveryPlan>)=>fixture.recovery ?? { ...actual.createDevtestRecoveryPlan(...args), ...(fixture.localBackup ? { localBackup: fixture.localBackup } : {}) },isTrustedDevtestRecovery:(value:unknown)=>!!fixture.recovery&&value===fixture.recovery,createWebOnlyRecoveryPlan:(...args:Parameters<typeof actual.createWebOnlyRecoveryPlan>)=>fixture.recovery??actual.createWebOnlyRecoveryPlan(...args),isTrustedWebOnlyRecovery:(value:unknown)=>!!fixture.recovery&&value===fixture.recovery};
+  return {...actual,createDevtestRecoveryPlan:(...args:Parameters<typeof actual.createDevtestRecoveryPlan>)=>{if(fixture.recovery)return fixture.recovery;const plan=actual.createDevtestRecoveryPlan(...args);return fixture.localBackup?{...plan,localBackup:fixture.localBackup}:plan;},isTrustedDevtestRecovery:(value:unknown)=>fixture.recovery?value===fixture.recovery:actual.isTrustedDevtestRecovery(value),createWebOnlyRecoveryPlan:(...args:Parameters<typeof actual.createWebOnlyRecoveryPlan>)=>fixture.recovery??actual.createWebOnlyRecoveryPlan(...args),isTrustedWebOnlyRecovery:(value:unknown)=>fixture.recovery?value===fixture.recovery:actual.isTrustedWebOnlyRecovery(value)};
 });
 // Exercise the live coordinator branch without permitting any network mutation.
 vi.mock("./railway-exact-sha-http", async importOriginal => {
@@ -126,7 +126,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(await page.locator('#devtest-config-status').innerText()).toContain('păstrat pentru revizuire');expect(await page.locator('#devtest-config-status').innerText()).toContain('Nu autorizează instalarea');
     });
   },30000);
-  it("propagates the verified Dockerfile to DevTest compatibility while keeping recovery blocked",async()=>{
+  it("shows satisfied DevTest static-Web recovery with authenticated synthetic evidence and separate approval",async()=>{
     await exercise({width:1280,height:800},async page=>{
       fixture.settingsMode='override-valid';fixture.historyMode='valid';
       await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
@@ -137,15 +137,30 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await page.locator('#primary-update').selectOption('devtest-web-readiness-b11f5ff');
       await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
       let text=await page.locator('#primary-result').innerText();
-      expect(text).toContain('Valoarea Dockerfile: MATCH');expect(text).toContain('configurație PASS');expect(text).toContain('recuperarea rămâne un STOP obligatoriu');expect(text).toContain('Release BLOCKED');
+      expect(text).toContain('Valoarea Dockerfile: MATCH');expect(text).toContain('configurație PASS');expect(text).toContain('Politică de recuperare DevTest WEB_ONLY: ÎNDEPLINITĂ');expect(text).toContain('restore NOT_TESTED');expect(text).toContain('verificări post-deployment UNKNOWN (PENDING până după instalare)');expect(text).toContain('Dump istoric DevTest: verificare checksum UNKNOWN');
       expect(await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).count()).toBe(0);
       await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
-      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');
-      text=await page.locator('#primary-result').innerText();expect(text).not.toContain('WEB_CONFIGURATION_UNVERIFIED');
+      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('Politica de recuperare DevTest Web-only: ÎNDEPLINITĂ');
+      text=await page.locator('#primary-result').innerText();expect(text).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(text).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(text).toContain('OPERATOR_APPROVAL_REQUIRED');
       for(const stop of ['WEB_ONLY_SOURCE_UNVERIFIED','WEB_ONLY_CHANGE_SCOPE_UNVERIFIED','WEB_ROLLBACK_UNVERIFIED'])expect(text).not.toContain(stop);
+      expect(await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).count()).toBe(1);
       fixture.settingsMode='override-predeploy';await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
-      text=await page.locator('#primary-result').innerText();expect(text).toContain('Valoarea Dockerfile: MATCH');expect(text).toContain('configurație UNKNOWN');expect(text).toContain('Comanda pre-deploy este prezentă sau neverificată.');
+      text=await page.locator('#primary-result').innerText();expect(text).toContain('Valoarea Dockerfile: MATCH');expect(text).toContain('configurație UNKNOWN');expect(text).toContain('Politică de recuperare DevTest WEB_ONLY: BLOCATĂ');expect(text).toContain('Comanda pre-deploy este prezentă sau neverificată.');
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.requests).not.toContain('/devtest-web-install');
+    });
+  },30000);
+  it("expires the displayed shared recovery status when its evidence expires",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      fixture.settingsMode='override-valid';fixture.historyMode='valid';
+      await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      await page.locator('#connect-devtest-config').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
+      await page.locator('#primary-target').selectOption('development-test');await page.locator('#primary-update').selectOption('devtest-web-readiness-b11f5ff');
+      await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+      await page.evaluate(()=>{const original=window.fetch.bind(window);window.fetch=async(input,init)=>{const response=await original(input,init),url=typeof input==='string'?input:input instanceof Request?input.url:input.toString();if(!url.startsWith('/web-only-preflight?')||!response.ok)return response;const body=await response.json();body.recoveryEvidenceExpiresAt=new Date(Date.now()+1500).toISOString();return new Response(JSON.stringify(body),{status:response.status,headers:{'Content-Type':'application/json'}});};});
+      await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
+      await expect.poll(async()=>await page.locator('#primary-result').innerText()).toContain('Politica de recuperare DevTest Web-only: ÎNDEPLINITĂ');
+      await expect.poll(async()=>await page.locator('#primary-result').innerText(),{timeout:5000}).toContain('Politica de recuperare DevTest Web-only: BLOCATĂ sau dovezi expirate');
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
     });
   },30000);
   it("expires the standalone Dockerfile indicator without inferring release compatibility",async()=>{
@@ -310,7 +325,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
       await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
       let text=await page.locator('#primary-result').innerText();
-      for(const value of ['Dump local: checksum identic','restaurarea rămân neverificate','Setări Railway Web observate','Configurația efectivă a viitorului deployment rămâne UNKNOWN','Railway raportează rollback disponibil','recuperarea nu a fost testată','Execuția reală este dezactivată'])expect(text).toContain(value);
+      for(const value of ['Dump istoric DevTest: checksum identic','Nu este dovadă de backup curent sau restaurare','Setări Railway Web observate','Configurația efectivă a viitorului deployment rămâne UNKNOWN','Railway raportează rollback disponibil','recuperarea nu a fost testată','Execuția reală este dezactivată'])expect(text).toContain(value);
       expect(await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).count()).toBe(0);
       for(const mode of ['forged','wrong-target','stale']){fixture.settingsMode=mode;await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);text=await page.locator('#primary-result').innerText();expect(text).toContain('Setări Railway Web: UNKNOWN');expect(text).not.toContain('Setări Railway Web observate');}
       for(const mode of ['forged','wrong-current','stale']){fixture.historyMode=mode;await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);text=await page.locator('#primary-result').innerText();expect(text).toContain('Rollback Web anterior: UNKNOWN');}
@@ -320,7 +335,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   it("shows verified override configuration only for the matching current Web deployment",async()=>{
     await exercise({width:1280,height:800},async page=>{
       const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.settingsMode='override-valid';
-      fixture.recovery={provenance:'VERIFIED_PARTIAL',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+20000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',sourceConfiguration:'UNCHANGED_AUTHENTICATED_DIFF',rollback:'PROVIDER_AVAILABLE',storage:'EXCLUDED_DEVTEST_ACCEPTED',restore:'NOT_TESTED',restorePolicy:'DEVTEST_WEB_ONLY_EXCEPTION',schema:'UNCHANGED_STATIC_MARKER',configuration:'PASS',healthMechanism:'UNKNOWN',postChecks:'UNKNOWN',verdict:'BLOCKED',authorizedToDeploy:false},checks:[]};
+      fixture.recovery={provenance:'VERIFIED_DEVTEST_WEB_POLICY',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+20000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',recoveryStatus:'SATISFIED',source:'PASS',files:'PASS',sourceConfiguration:'UNCHANGED_AUTHENTICATED_DIFF',rollback:'PROVIDER_AVAILABLE',storage:'EXCLUDED_DEVTEST_ACCEPTED',restore:'NOT_TESTED',restorePolicy:'DEVTEST_WEB_ONLY_EXCEPTION',schema:'UNCHANGED_STATIC_MARKER',configuration:'PASS',healthMechanism:'UNKNOWN',postChecks:'UNKNOWN',verdict:'BLOCKED',authorizedToDeploy:false},checks:[]};
       await page.locator('#primary-target').selectOption('development-test');await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
       let text=await page.locator('#primary-result').innerText();expect(text).toContain('configurație PASS');expect(text).toContain('verificări post-deployment UNKNOWN');expect(text).toContain('Release BLOCKED');
       fixture.settingsMode='override-wrong-deployment';await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
