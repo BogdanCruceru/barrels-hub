@@ -103,6 +103,21 @@ function normalizeClears(config: Record<string, any>, webRestartPolicy: Snapshot
   if (object(w.deploy) && [undefined, null].includes(w.deploy.restartPolicyType) && webRestartPolicy === "ON_FAILURE") w.deploy.restartPolicyType = "ON_FAILURE";
   return c;
 }
+function savedConfigurationMatches(expected: Record<string, any>, after: Snapshot): boolean {
+  const actual = normalizeClears(after.config, after.webRestartPolicy), wanted = clone(expected);
+  const id = DEVTEST_MIGRATION_TARGET.webServiceId, web = actual.services[id], approved = wanted.services[id];
+  // Only the post-save environment configuration may promote the reviewed
+  // RAILPACK setting to Railway's persisted DOCKERFILE representation. This is
+  // not an equivalence for ServiceInstance.builder, precommit reads or the API.
+  if (approved.build?.builder === "RAILPACK" && web.build?.builder === "DOCKERFILE") {
+    if (web.source?.rootDirectory !== "/" || web.build.dockerfilePath !== "Dockerfile.web"
+      || web.build.buildCommand !== null || web.configFile !== null || after.webRestartPolicy !== "ON_FAILURE"
+      || !object(web.deploy) || !Object.entries(DEVTEST_MIGRATION_ADDITIONS.deploy).every(([key, value]) => same(web.deploy[key], value))) return false;
+    approved.build.builder = "DOCKERFILE";
+  }
+  // Every other field/resource/value must still match the reviewed merge.
+  return same(actual, wanted);
+}
 function unchanged(a: Snapshot, b: Snapshot, includePatch = true) {
   if (!same(a.api, b.api) || !same(a.web, b.web) || !same(a.deployments, b.deployments)) return fail("DEPLOYMENT_CHANGED");
   if (a.webRestartPolicy !== b.webRestartPolicy) return fail("CHANGESET_CHANGED");
@@ -176,7 +191,7 @@ export function createDevtestConfigMigration(provider: MigrationProvider, valid:
         if (!valid()) return fail("RESULT_UNCERTAIN");
         if (!same(before.api, after.api) || !same(before.web, after.web) || !same(before.deployments, after.deployments)) return fail("DEPLOYMENT_CHANGED");
         if (after.webRestartPolicy !== "ON_FAILURE") return fail("RESULT_UNCERTAIN");
-        if (!after.patchId && !Object.keys(after.patch).length && same(normalizeClears(after.config, after.webRestartPolicy), expected)) {
+        if (!after.patchId && !Object.keys(after.patch).length && savedConfigurationMatches(expected, after)) {
           uncertain = false; finished = true;
           return Object.freeze({ state: "SAVED_WITHOUT_DEPLOYMENT", webDeploymentId: after.web.id, webSha: after.web.sha, api: "UNCHANGED", newDeployments: 0, staged: "EMPTY", authorizedToDeploy: false });
         }

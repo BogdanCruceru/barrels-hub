@@ -40,6 +40,15 @@ function setup() {
   const control = createDevtestConfigMigration(provider, () => valid, () => now);
   return { provider, control, get state() { return state; }, set state(v: any) { state = v; }, set valid(v: boolean) { valid = v; }, set now(v: number) { now = v; } };
 }
+function persistDockerfile(x: ReturnType<typeof setup>, change: (state: any) => void = () => {}) {
+  const apply = x.provider.commit.getMockImplementation()!;
+  x.provider.commit.mockImplementationOnce(async () => {
+    const receipt = await apply();
+    x.state.data.environment.config.services[t.webServiceId].build.builder = "DOCKERFILE";
+    change(x.state);
+    return receipt;
+  });
+}
 
 describe("fixed DevTest configuration migration", () => {
   it("preserves the three changes, reviews again, saves without a deployment and consumes confirmations", async () => {
@@ -182,6 +191,77 @@ describe("fixed DevTest configuration migration", () => {
     const x = setup(), review = await x.control.inspect(), stage = x.provider.stage.getMockImplementation()!;
     x.provider.stage.mockImplementationOnce(async () => { const receipt = await stage(); delete x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType; return receipt; });
     expect((await x.control.stage(review.reviewId)).action).toBe("SAVE"); expect(x.provider.stage).toHaveBeenCalledOnce();
+  });
+  it.each([false, true])("recognizes the migrated Dockerfile configuration after save (default restart omitted: %s)", async omitDefault => {
+    const x = setup(); await x.provider.stage(); x.provider.stage.mockClear();
+    if (omitDefault) delete x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType;
+    const review = await x.control.inspect(); expect(review.action).toBe("SAVE"); persistDockerfile(x);
+    const saved = await x.control.save(review.reviewId);
+    expect(saved).toMatchObject({ state: "SAVED_WITHOUT_DEPLOYMENT", webDeploymentId: webId, webSha, api: "UNCHANGED", newDeployments: 0, staged: "EMPTY", authorizedToDeploy: false });
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "ALREADY_SAVED" });
+    expect(x.provider.stage).not.toHaveBeenCalled(); expect(x.provider.commit).toHaveBeenCalledOnce();
+    expect(JSON.stringify(saved)).not.toContain("synthetic-opaque-provider-value");
+  });
+  it.each([
+    ["wrong Dockerfile", (w: any) => { w.build.dockerfilePath = "Dockerfile.other"; }],
+    ["missing Dockerfile", (w: any) => { delete w.build.dockerfilePath; }],
+    ["wrong root", (w: any) => { w.source.rootDirectory = "/apps/web"; }],
+    ["missing root", (w: any) => { delete w.source.rootDirectory; }],
+    ["extra build command", (w: any) => { w.build.buildCommand = "synthetic-build"; }],
+    ["legacy file", (w: any) => { w.configFile = "/apps/web/railway.toml"; }],
+    ["wrong start", (w: any) => { w.deploy.startCommand = "synthetic-start"; }],
+    ["wrong healthcheck", (w: any) => { w.deploy.healthcheckPath = "/other"; }],
+    ["missing healthcheck", (w: any) => { delete w.deploy.healthcheckPath; }],
+    ["wrong health timeout", (w: any) => { w.deploy.healthcheckTimeout = 61; }],
+    ["missing health timeout", (w: any) => { delete w.deploy.healthcheckTimeout; }],
+    ["wrong restart policy", (w: any) => { w.deploy.restartPolicyType = "NEVER"; }],
+    ["wrong retry count", (w: any) => { w.deploy.restartPolicyMaxRetries = 4; }],
+    ["missing retry count", (w: any) => { delete w.deploy.restartPolicyMaxRetries; }],
+    ["pre-deploy command", (w: any) => { w.deploy.preDeployCommand = ["synthetic-predeploy"]; }],
+  ] as const)("rejects Dockerfile normalization with %s", async (_name, change) => {
+    const x = setup(), review = await x.control.stage((await x.control.inspect()).reviewId);
+    persistDockerfile(x, s => change(s.data.environment.config.services[t.webServiceId]));
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" });
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" }); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ["API settings", (s: any) => { s.data.environment.config.services[t.apiServiceId].deploy.startCommand = "other-synthetic-api"; }],
+    ["Web protected value", (s: any) => { s.data.environment.config.services[t.webServiceId].variables.PRIVATE.value = "other-synthetic-value"; }],
+    ["shared variables", (s: any) => { s.data.environment.config.sharedVariables = { PRIVATE: "synthetic-private-value" }; }],
+    ["watch patterns", (s: any) => { s.data.environment.config.services[t.webServiceId].build.watchPatterns.push("/other/**"); }],
+    ["source branch", (s: any) => { s.data.environment.config.services[t.webServiceId].source.branch = "other-synthetic-branch"; }],
+    ["replicas", (s: any) => { s.data.environment.config.services[t.webServiceId].deploy.multiRegionConfig.ams.numReplicas = 2; }],
+    ["unresolved restart", (s: any) => { s.data.web.restartPolicyType = null; }],
+    ["wrong identity", (s: any) => { s.data.service.projectId = apiId; }],
+  ] as const)("does not hide changed %s alongside Dockerfile normalization", async (_name, change) => {
+    const x = setup(), review = await x.control.stage((await x.control.inspect()).reviewId); persistDockerfile(x, change);
+    await expect(x.control.save(review.reviewId)).rejects.toBeInstanceOf(MigrationFailure); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it.each(["NIXPACKS", null])("does not normalize an unapproved expected builder %s to DOCKERFILE", async builder => {
+    const x = setup(); x.state.data.environment.config.services[t.webServiceId].build.builder = builder;
+    const review = await x.control.stage((await x.control.inspect()).reviewId); persistDockerfile(x);
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" });
+  });
+  it("does not accept RAILPACK in place of an expected DOCKERFILE builder", async () => {
+    const x = setup(); x.state.data.environment.config.services[t.webServiceId].build.builder = "DOCKERFILE";
+    const review = await x.control.stage((await x.control.inspect()).reviewId);
+    persistDockerfile(x, s => { s.data.environment.config.services[t.webServiceId].build.builder = "RAILPACK"; });
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" });
+  });
+  it("does not normalize precommit builder drift", async () => {
+    const x = setup(), review = await x.control.stage((await x.control.inspect()).reviewId);
+    x.state.data.environment.config.services[t.webServiceId].build.builder = "DOCKERFILE";
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "CHANGESET_CHANGED" }); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("still requires an empty patch after saving Dockerfile settings", async () => {
+    const x = setup(), review = await x.control.stage((await x.control.inspect()).reviewId), patch = copy(x.state.data.environmentStagedChanges);
+    persistDockerfile(x, s => { s.data.environmentStagedChanges = patch; });
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" }); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it("still rejects a new deployment when the saved Dockerfile settings match", async () => {
+    const x = setup(), review = await x.control.stage((await x.control.inspect()).reviewId);
+    persistDockerfile(x, s => { s.data.deployments.edges.unshift({ node: { ...s.data.deployments.edges[0].node, id: patchId, createdAt: new Date(Date.UTC(2026, 10, 13)).toISOString() } }); });
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "DEPLOYMENT_CHANGED" }); expect(x.provider.commit).toHaveBeenCalledOnce();
   });
   it("waits for an applying commit using reads only", async () => {
     const x = setup(), staged = await x.control.stage((await x.control.inspect()).reviewId), apply = x.provider.commit.getMockImplementation()!;
