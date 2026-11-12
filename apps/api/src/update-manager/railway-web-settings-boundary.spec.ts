@@ -13,8 +13,13 @@ vi.mock("node:https", async () => {
       provider.requests.push(JSON.parse(body));
       const value = provider.responses.shift();
       queueMicrotask(() => {
-        const response = new EventEmitter() as any; response.statusCode = 200;
-        callback(response); response.emit("data", Buffer.from(JSON.stringify(value))); response.emit("end");
+        const mode=value && typeof value==='object' && '__test' in value ? value.__test : null;
+        if(mode==='timeout'){request.emit('timeout');return;}
+        if(mode==='network'){request.emit('error',new Error('synthetic-private-network'));return;}
+        const response = new EventEmitter() as any; response.statusCode = mode==='http' ? 503 : mode==='denied' ? 403 : mode==='no-content' ? 204 : mode==='not-modified' ? 304 : 200;
+        callback(response);
+        if(mode!=='no-content'&&mode!=='not-modified')response.emit("data", mode==='oversized' ? Buffer.alloc(131073,120) : Buffer.from(mode==='invalid-json' ? '{synthetic-private-json' : mode==='http' ? '{"error":"synthetic-private-http"}' : JSON.stringify(value)));
+        response.emit("end");
       });
     };
     request.destroy = () => request.emit("error", new Error("SYNTHETIC_NETWORK"));
@@ -51,6 +56,12 @@ describe("DevTest Railway configuration evidence boundary", () => {
       expect(JSON.stringify([result.body,log.mock.calls,error.mock.calls])).not.toMatch(/synthetic-private|DOCKERFILE|synthetic-private-manifest/);
       provider.requests=[];provider.responses=[settings,override,{errors:[{message:'synthetic-private-provider-error'}]}];
       const failed=JSON.parse((await send('/oauth/devtest-config/check','GET',read)).body);expect(failed).toMatchObject({status:'MATCH',diagnostic:{readStatus:'INVALID_RESPONSE',metadataPresence:'UNREADABLE',manifestFields:{builder:'UNREADABLE'},fileEvidence:'UNREADABLE',sufficiency:'UNREADABLE',effectiveDeploymentConfiguration:'UNKNOWN'}});expect(JSON.stringify(failed)).not.toContain('synthetic-private');
+      for(const [mode,readStatus,httpStatus] of [['timeout','TIMEOUT',null],['http','HTTP_ERROR',503],['denied','ACCESS_DENIED',null],['not-modified','HTTP_ERROR',304],['oversized','RESPONSE_TOO_LARGE',null],['invalid-json','INVALID_JSON',null],['no-content','INVALID_JSON',null],['network','READ_FAILED',null]] as const){
+        provider.requests=[];provider.responses=[settings,override,{__test:mode}];
+        const diagnosis=JSON.parse((await send('/oauth/devtest-config/check','GET',read)).body);
+        expect(diagnosis).toMatchObject({status:'MATCH',diagnostic:{readStatus,httpStatus,metadataPresence:'UNREADABLE',fileEvidence:'UNREADABLE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false},authorizedToDeploy:false});
+        expect(provider.requests).toHaveLength(3);expect(JSON.stringify(diagnosis)).not.toContain('synthetic-private');
+      }
     } finally {oauth.close();server.closeAllConnections();if(server.listening)await new Promise<void>(done=>server.close(()=>done()));log.mockRestore();error.mockRestore();}
   });
   it("uses a multi-project grant only to inspect the fixed DevTest Web target", async () => {

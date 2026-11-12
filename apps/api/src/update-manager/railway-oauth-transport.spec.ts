@@ -238,6 +238,25 @@ describe("DevTest authenticated deployment metadata diagnostics", () => {
     expect(invalid).toMatchObject({readStatus:'INVALID_RESPONSE',metadataPresence:'UNREADABLE',manifestFields:{builder:'UNREADABLE'},fileEvidence:'UNREADABLE',sufficiency:'UNREADABLE'});
     expect(JSON.stringify([denied,offline,invalid])).not.toContain('synthetic-private');
   });
+  it('separates timeout, HTTP status, oversized response and invalid JSON without exposing provider data',async()=>{
+    const timedOut=vi.fn(async()=>{const error=new Error('synthetic-private-timeout');error.name='TimeoutError';throw error});
+    const timedOutStream=vi.fn(async()=>new Response(new ReadableStream({start(controller){controller.error(new DOMException('synthetic-private-stream','TimeoutError'))}})));
+    const cases:[string,typeof fetch,number|null][]=[
+      ['TIMEOUT',timedOut,null],
+      ['TIMEOUT',timedOutStream,null],
+      ['HTTP_ERROR',vi.fn(async()=>new Response('synthetic-private-http',{status:503})),503],
+      ['RESPONSE_TOO_LARGE',vi.fn(async()=>new Response('x'.repeat(131073))),null],
+      ['INVALID_JSON',vi.fn(async()=>new Response('{synthetic-private-json')),null],
+      ['INVALID_JSON',vi.fn(async()=>new Response(null,{status:204})),null],
+    ];
+    for(const [readStatus,fetcher,httpStatus] of cases){
+      const result=await readDevtestWebDeploymentEvidence('synthetic-private-token',fetcher);
+      expect(result).toMatchObject({status:'UNKNOWN',readStatus,httpStatus,metadataPresence:'UNREADABLE',fileEvidence:'UNREADABLE',sufficiency:'UNREADABLE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+      expect(JSON.stringify(result)).not.toContain('synthetic-private');
+    }
+    const prefix='{"data":{},"padding":"',suffix='"}',atLimit=prefix+'x'.repeat(131072-Buffer.byteLength(prefix+suffix))+suffix;
+    expect((await readDevtestWebDeploymentEvidence('synthetic-token',vi.fn(async()=>new Response(atLimit)))).readStatus).toBe('TARGET_UNVERIFIED');
+  });
   it('rejects wrong target, ambiguous deployment, invalid metadata and provider errors',async()=>{
     const samples:unknown[]=[];
     const wrongProject=payload();wrongProject.data.service.projectId='wrong';samples.push(wrongProject);

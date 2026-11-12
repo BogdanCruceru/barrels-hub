@@ -826,7 +826,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const diagnostic = trusted ? {
         source: "RAILWAY_OAUTH", targetId: target.id,
         observedAt: new Date(start).toISOString(), expiresAt: new Date(end).toISOString(), reviewExpiresAt: new Date(reviewEnd).toISOString(),
-        readStatus: raw ? category(raw.readStatus, ["OBSERVED", "ACCESS_DENIED", "READ_FAILED", "INVALID_RESPONSE", "TARGET_UNVERIFIED"], "READ_FAILED") : "NOT_ATTEMPTED",
+        readStatus: raw ? category(raw.readStatus, ["OBSERVED", "ACCESS_DENIED", "READ_FAILED", "INVALID_RESPONSE", "TARGET_UNVERIFIED", "TIMEOUT", "HTTP_ERROR", "RESPONSE_TOO_LARGE", "INVALID_JSON"], "READ_FAILED") : "NOT_ATTEMPTED",
+        httpStatus: raw?.readStatus === "HTTP_ERROR" && Number.isInteger(raw?.httpStatus) && raw.httpStatus >= 300 && raw.httpStatus <= 599 ? raw.httpStatus : null,
         deploymentBound: bound, deploymentId: bound ? raw!.deploymentId : null, deploymentSha: bound ? raw!.deploymentSha : null,
         metadataPresence: category(raw?.metadataPresence, ["PRESENT", "NOT_PROVIDED", "UNREADABLE"], "UNREADABLE"),
         manifestPresence: category(raw?.manifestPresence, ["PRESENT", "NOT_PROVIDED", "UNREADABLE"], "UNREADABLE"), manifestFields,

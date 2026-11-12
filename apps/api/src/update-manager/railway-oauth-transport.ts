@@ -78,6 +78,8 @@ export const DEVTEST_GRANT_STATUSES = ["DEVTEST_GRANTED", "DEVTEST_NOT_GRANTED",
 export type DevtestGrantStatus = typeof DEVTEST_GRANT_STATUSES[number];
 export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIFIED"; authorizedToDeploy: false; observedAt: string | null; diagnostics: OAuthDiagnostic[]; services: { api: Active | null; web: Active | null } };
 class PermissionDenied extends Error { constructor(readonly statusCode: 401 | 403) { super("PROVIDER_ACCESS_DENIED"); } }
+type ProviderReadReason = "TIMEOUT" | "HTTP_ERROR" | "RESPONSE_TOO_LARGE" | "INVALID_JSON";
+class ProviderReadFailure extends Error { constructor(readonly reason: ProviderReadReason, readonly httpStatus: number | null = null) { super(reason); } }
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
 type FieldPresence = "PRESENT" | "NULL" | "NOT_PROVIDED" | "UNREADABLE";
@@ -86,7 +88,7 @@ const manifestFields = {
   startCommand: ["deploy", "startCommand"], preDeployCommand: ["deploy", "preDeployCommand"], healthcheckPath: ["deploy", "healthcheckPath"], healthcheckTimeout: ["deploy", "healthcheckTimeout"], restartPolicyType: ["deploy", "restartPolicyType"], restartPolicyMaxRetries: ["deploy", "restartPolicyMaxRetries"],
 } as const;
 type ManifestFields = Readonly<Record<keyof typeof manifestFields, FieldPresence>>;
-type DeploymentEvidence = Readonly<{ status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; readStatus: "OBSERVED" | "ACCESS_DENIED" | "READ_FAILED" | "INVALID_RESPONSE" | "TARGET_UNVERIFIED"; deploymentId: string | null; deploymentSha: string | null; metadata: "SOURCE_SHA_BOUND" | "UNKNOWN"; metadataPresence: "PRESENT" | "NOT_PROVIDED" | "UNREADABLE"; manifestPresence: "PRESENT" | "NOT_PROVIDED" | "UNREADABLE"; manifestFields: ManifestFields; fileEvidence: "BOUND" | "NOT_PROVIDED" | "NOT_BOUND" | "UNREADABLE"; fileManifestPresence: "HAS_ENTRIES" | "EMPTY" | "UNREADABLE"; sufficiency: "INCOMPLETE" | "UNVERIFIED" | "UNREADABLE"; configFile: "ACTIVE_LEGACY_FILE" | "ACTIVE_NO_FILE" | "ACTIVE_OTHER_FILE" | "UNKNOWN"; snapshot: "IDENTIFIER_ONLY" | "UNKNOWN"; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false }>;
+type DeploymentEvidence = Readonly<{ status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; readStatus: "OBSERVED" | "ACCESS_DENIED" | "READ_FAILED" | "INVALID_RESPONSE" | "TARGET_UNVERIFIED" | ProviderReadReason; httpStatus: number | null; deploymentId: string | null; deploymentSha: string | null; metadata: "SOURCE_SHA_BOUND" | "UNKNOWN"; metadataPresence: "PRESENT" | "NOT_PROVIDED" | "UNREADABLE"; manifestPresence: "PRESENT" | "NOT_PROVIDED" | "UNREADABLE"; manifestFields: ManifestFields; fileEvidence: "BOUND" | "NOT_PROVIDED" | "NOT_BOUND" | "UNREADABLE"; fileManifestPresence: "HAS_ENTRIES" | "EMPTY" | "UNREADABLE"; sufficiency: "INCOMPLETE" | "UNVERIFIED" | "UNREADABLE"; configFile: "ACTIVE_LEGACY_FILE" | "ACTIVE_NO_FILE" | "ACTIVE_OTHER_FILE" | "UNKNOWN"; snapshot: "IDENTIFIER_ONLY" | "UNKNOWN"; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false }>;
 type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "VERIFIED_EXPECTED" | "UNKNOWN"; overrideDeploymentId: string | null; overrideDeploymentSha: string | null; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; supportedServiceSettings: "MATCH" | "UNKNOWN"; supportedDeploymentId: string | null; supportedDeploymentSha: string | null; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; deploymentEvidence?: DeploymentEvidence; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
 type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string | null; status: string; createdAt: string }[]; historyCoverage: "ORDERED_PREFIX" | "UNKNOWN"; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
@@ -104,11 +106,12 @@ const fixedFetch: Fetcher = async (input, init) => {
   return await new Promise<Response>((resolve, reject) => {
     const req = fixedHttpsRequest(API_URL, { method: "POST", headers, signal: init.signal ?? undefined, timeout: 10_000, rejectUnauthorized: true, minVersion: "TLSv1.2" }, res => {
       const chunks: Buffer[] = []; let size = 0;
-      res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 131_072) req.destroy(); else chunks.push(chunk); });
-      res.on("error", () => reject(new Error("PROVIDER_UNAVAILABLE")));
-      res.on("end", () => { try { resolve(new Response(Buffer.concat(chunks), { status: res.statusCode ?? 500 })); } catch { reject(new Error("PROVIDER_UNAVAILABLE")); } });
+      res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 131_072) { reject(new ProviderReadFailure("RESPONSE_TOO_LARGE")); req.destroy(); } else chunks.push(chunk); });
+      res.on("error", () => reject(init.signal?.aborted ? new ProviderReadFailure("TIMEOUT") : new Error("PROVIDER_UNAVAILABLE")));
+      res.on("end", () => { try { const status = res.statusCode ?? 500; resolve(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status })); } catch { reject(new Error("PROVIDER_UNAVAILABLE")); } });
     });
-    req.on("timeout", () => req.destroy()); req.on("error", () => reject(new Error("PROVIDER_UNAVAILABLE")));
+    req.on("timeout", () => { reject(new ProviderReadFailure("TIMEOUT")); req.destroy(); });
+    req.on("error", (error: NodeJS.ErrnoException) => reject(init.signal?.aborted || error?.code === "ETIMEDOUT" ? new ProviderReadFailure("TIMEOUT") : new Error("PROVIDER_UNAVAILABLE")));
     req.end(init.body as string);
   });
 };
@@ -132,15 +135,29 @@ const fixedTokenFetch: Fetcher = async (input, init) => {
 };
 
 async function projectedJson<T>(fetcher: Fetcher, url: string, init: RequestInit, project: (value: unknown) => T): Promise<T> {
-  const response = await fetcher(url, { ...init, redirect: "error", signal: AbortSignal.timeout(10_000) });
+  const signal = AbortSignal.timeout(10_000);
+  let response: Response;
+  try { response = await fetcher(url, { ...init, redirect: "error", signal }); }
+  catch (error) {
+    if (error instanceof ProviderReadFailure) throw error;
+    if (signal.aborted || error instanceof Error && error.name === "TimeoutError") throw new ProviderReadFailure("TIMEOUT");
+    throw error;
+  }
   if (response.status === 401 || response.status === 403) throw new PermissionDenied(response.status);
-  if (!response.ok || !response.body) throw new Error("PROVIDER_UNAVAILABLE");
+  if (!response.ok) throw new ProviderReadFailure("HTTP_ERROR", response.status >= 300 && response.status <= 599 ? response.status : null);
+  if (!response.body) throw new ProviderReadFailure("INVALID_JSON");
   const reader = response.body.getReader(); let size = 0; const parts: Uint8Array[] = [];
   try {
-    while (true) { const item = await reader.read(); if (item.done) break; size += item.value.byteLength; if (size > 131_072) throw new Error("RESPONSE_TOO_LARGE"); parts.push(item.value); }
+    while (true) { const item = await reader.read(); if (item.done) break; size += item.value.byteLength; if (size > 131_072) throw new ProviderReadFailure("RESPONSE_TOO_LARGE"); parts.push(item.value); }
+  } catch (error) {
+    if (error instanceof ProviderReadFailure) throw error;
+    if (signal.aborted || error instanceof Error && error.name === "TimeoutError") throw new ProviderReadFailure("TIMEOUT");
+    throw error;
   } finally { await reader.cancel().catch(() => undefined); }
   // Parse transiently in process memory; the caller receives only its projection.
-  return project(JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown);
+  let value: unknown;
+  try { value = JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown; } catch { throw new ProviderReadFailure("INVALID_JSON"); }
+  return project(value);
 }
 async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> { return projectedJson(fetcher, url, init, value => value); }
 
@@ -159,7 +176,7 @@ export async function readDevtestWebDeploymentEvidence(token: string, fetcher: F
     }
     return [name, value === null ? "NULL" : "PRESENT"];
   })) as ManifestFields);
-  const unknown = (readStatus: DeploymentEvidence["readStatus"] = "READ_FAILED"): DeploymentEvidence => Object.freeze({ status: "UNKNOWN", provenance: "UNVERIFIED", readStatus, deploymentId: null, deploymentSha: null, metadata: "UNKNOWN", metadataPresence: "UNREADABLE", manifestPresence: "UNREADABLE", manifestFields: fields(undefined, false), fileEvidence: "UNREADABLE", fileManifestPresence: "UNREADABLE", sufficiency: "UNREADABLE", configFile: "UNKNOWN", snapshot: "UNKNOWN", stagedChanges: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+  const unknown = (readStatus: DeploymentEvidence["readStatus"] = "READ_FAILED", httpStatus: number | null = null): DeploymentEvidence => Object.freeze({ status: "UNKNOWN", provenance: "UNVERIFIED", readStatus, httpStatus, deploymentId: null, deploymentSha: null, metadata: "UNKNOWN", metadataPresence: "UNREADABLE", manifestPresence: "UNREADABLE", manifestFields: fields(undefined, false), fileEvidence: "UNREADABLE", fileManifestPresence: "UNREADABLE", sufficiency: "UNREADABLE", configFile: "UNKNOWN", snapshot: "UNKNOWN", stagedChanges: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
   if (typeof token !== "string" || !token || token.length > 8192) return unknown();
   try {
@@ -188,9 +205,9 @@ export async function readDevtestWebDeploymentEvidence(token: string, fetcher: F
         else if (typeof file.configFile === "string" && file.configFile.length > 0 && file.configFile.length <= 1024) configFile = "ACTIVE_OTHER_FILE";
       }
       const fileManifestPresence = fileEvidence === "BOUND" && object(file) && object(file.fileManifest) ? Object.keys(file.fileManifest).length ? "HAS_ENTRIES" as const : "EMPTY" as const : "UNREADABLE" as const;
-      return Object.freeze({ status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, readStatus: "OBSERVED" as const, deploymentId: active.id, deploymentSha: meta.commitHash, metadata: "SOURCE_SHA_BOUND" as const, metadataPresence, manifestPresence, manifestFields: manifestFieldPresence, fileEvidence, fileManifestPresence, sufficiency, configFile, snapshot, stagedChanges, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
+      return Object.freeze({ status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, readStatus: "OBSERVED" as const, httpStatus: null, deploymentId: active.id, deploymentSha: meta.commitHash, metadata: "SOURCE_SHA_BOUND" as const, metadataPresence, manifestPresence, manifestFields: manifestFieldPresence, fileEvidence, fileManifestPresence, sufficiency, configFile, snapshot, stagedChanges, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
     });
-  } catch (error) { return unknown(error instanceof PermissionDenied ? "ACCESS_DENIED" : "READ_FAILED"); }
+  } catch (error) { return error instanceof PermissionDenied ? unknown("ACCESS_DENIED") : error instanceof ProviderReadFailure ? unknown(error.reason, error.httpStatus) : unknown("READ_FAILED"); }
 }
 
 /** Project only fixed diagnostic categories; never return provider identities. */

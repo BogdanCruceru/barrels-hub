@@ -414,6 +414,19 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.requests).not.toContain('/devtest-web-install');
     });
   },30000);
+  it('shows sanitized timeout, HTTP, size and JSON read failures separately',async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      let readStatus='TIMEOUT',httpStatus:number|null=null;
+      await page.route('**/oauth/devtest-config/check',route=>{const now=Date.now();return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'UNKNOWN',authorizedToDeploy:false,diagnostic:{source:'RAILWAY_OAUTH',targetId:'development-test',observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),reviewExpiresAt:new Date(now+60000).toISOString(),readStatus,httpStatus,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false}})})});
+      await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      for(const [code,http,message] of [['TIMEOUT',null,'a depășit limita de timp'],['HTTP_ERROR',503,'Cod HTTP: 503'],['RESPONSE_TOO_LARGE',null,'a depășit limita de dimensiune'],['INVALID_JSON',null,'nu este JSON valid']] as const){
+        readStatus=code;httpStatus=http;await page.locator('#connect-devtest-config').click();
+        await expect.poll(async()=>await page.locator('#devtest-config-evidence').innerText()).toContain(message);
+        const detail=await page.locator('#devtest-config-evidence').innerText();expect(detail).toContain('Configurația efectivă rămâne neverificată');expect(detail).not.toContain('synthetic-private');
+      }
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.requests).not.toContain('/devtest-web-install');
+    });
+  },30000);
   it("shows satisfied DevTest static-Web recovery with authenticated synthetic evidence and separate approval",async()=>{
     await exercise({width:1280,height:800},async page=>{
       fixture.settingsMode='override-valid';fixture.historyMode='valid';
