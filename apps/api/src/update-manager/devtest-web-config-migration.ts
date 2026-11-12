@@ -45,6 +45,13 @@ function configurationScope(raw: unknown) {
   if (api.id === web.id) return fail("WRONG_TARGET");
   return { d, api, web };
 }
+function normalizeStagedPatch(value: Record<string, any>): Record<string, any> {
+  const patch = clone(value);
+  // Only known empty top-level resource maps are provider serialization noise.
+  // Preserve all entries, scalar clears/false values and unknown containers.
+  for (const key of ["services", "sharedVariables", "volumes", "buckets", "groups"]) if (object(patch[key]) && Object.keys(patch[key]).length === 0) delete patch[key];
+  return patch;
+}
 function snapshot(raw: unknown, allowApplying = false): Snapshot {
   const t = DEVTEST_MIGRATION_TARGET, { d, api, web } = configurationScope(raw);
   if (!["ON_FAILURE", "ALWAYS", "NEVER"].includes(d.web.restartPolicyType)) return fail("INVALID_RESPONSE");
@@ -64,9 +71,7 @@ function snapshot(raw: unknown, allowApplying = false): Snapshot {
   if (d.environmentStagedChanges !== null) {
     const p = d.environmentStagedChanges;
     if (!object(p) || !uuid(p.id) || p.environmentId !== t.environmentId || !(p.status === "STAGED" || allowApplying && p.status === "APPLYING") || !object(p.patch)) return fail("INVALID_RESPONSE");
-    patch = clone(p.patch); patchId = p.id;
-    // Provider may serialize empty resource maps; these are not changes.
-    for (const key of ["services", "sharedVariables", "volumes", "buckets", "groups"]) if (object(patch[key]) && Object.keys(patch[key]).length === 0) delete patch[key];
+    patch = normalizeStagedPatch(p.patch); patchId = p.id;
     if (!Object.keys(patch).length) patchId = null;
   }
   return { config: d.environment.config, patch, patchId, api, web, webRestartPolicy: d.web.restartPolicyType, deployments };
@@ -127,9 +132,13 @@ export function inspectSavedDevtestConfiguration(raw: unknown, observedAt = new 
   try {
     const { d, api, web } = configurationScope(raw);
     if (!Object.hasOwn(d, "environmentStagedChanges")) return unknown("INCOMPLETE_RESPONSE");
-    // Any patch, including a provider-empty resource shell, requires review.
-    const staged = d.environmentStagedChanges === null ? "EMPTY" : "PRESENT";
-    if (staged === "PRESENT" && (!object(d.environmentStagedChanges) || d.environmentStagedChanges.environmentId !== DEVTEST_MIGRATION_TARGET.environmentId)) return unknown("IDENTITY_UNVERIFIED");
+    let staged: "EMPTY" | "PRESENT" = "EMPTY";
+    const p = d.environmentStagedChanges;
+    if (p !== null) {
+      if (!object(p) || p.environmentId !== DEVTEST_MIGRATION_TARGET.environmentId) return unknown("IDENTITY_UNVERIFIED");
+      if (!uuid(p.id) || p.status !== "STAGED" || !object(p.patch)) return unknown("INCOMPLETE_RESPONSE");
+      staged = Object.keys(normalizeStagedPatch(p.patch)).length ? "PRESENT" : "EMPTY";
+    }
     const reasons = [...migratedWebIssues(d.environment.config, d.web.restartPolicyType), ...(staged === "PRESENT" ? ["STAGED_CHANGES" as const] : [])];
     return Object.freeze({ status: reasons.length ? "MISMATCH" : "MATCH", reasons: Object.freeze(reasons), observedAt, staged, webDeploymentId: web.id, webSha: web.sha, apiDeploymentId: api.id, apiSha: api.sha, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
   } catch (error) { return unknown(error instanceof MigrationFailure && error.code === "WRONG_TARGET" ? "IDENTITY_UNVERIFIED" : "INCOMPLETE_RESPONSE"); }

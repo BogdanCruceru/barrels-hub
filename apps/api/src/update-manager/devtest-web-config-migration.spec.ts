@@ -57,6 +57,39 @@ function savedFixture(): any {
 }
 
 describe("read-only recognition of saved DevTest configuration", () => {
+  it.each([{}, { services: {} }, { sharedVariables: {}, volumes: {} }, { services: {}, sharedVariables: {}, volumes: {}, buckets: {}, groups: {} }])("recognizes a verified empty staged patch %j as zero changes", patch => {
+    const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, patch };
+    const original = JSON.stringify(raw);
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MATCH", staged: "EMPTY", reasons: [], authorizedToDeploy: false });
+    expect(JSON.stringify(raw)).toBe(original);
+  });
+  it.each([
+    { services: { [t.webServiceId]: { build: { buildCommand: null } } } },
+    { services: { [t.apiServiceId]: { deploy: { startCommand: "synthetic-other-start" } } } },
+    { sharedVariables: { PRIVATE: "synthetic-private-value" } },
+    { volumes: { [patchId]: { isDeleted: true } } },
+    { services: {}, privateNetworkDisabled: false },
+    { services: {}, unknownField: {} },
+    { services: { [t.webServiceId]: {} } },
+  ])("never discards real entries, scalar changes or unrecognized nested data", patch => {
+    const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, patch };
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", staged: "PRESENT", reasons: ["STAGED_CHANGES"] });
+    expect(JSON.stringify(inspectSavedDevtestConfiguration(raw))).not.toMatch(/synthetic-private-value|synthetic-other-start/);
+  });
+  it.each([
+    (p: any) => { delete p.patch; }, (p: any) => { p.patch = null; }, (p: any) => { p.patch = []; }, (p: any) => { p.patch = "{}"; },
+    (p: any) => { delete p.id; }, (p: any) => { p.id = "invalid"; }, (p: any) => { delete p.status; },
+    (p: any) => { p.status = "UNKNOWN"; }, (p: any) => { p.status = "APPLYING"; },
+    (p: any) => { p.environmentId = apiId; }, (p: any) => { delete p.environmentId; },
+  ])("keeps incomplete, unknown or wrong-scope staged evidence UNKNOWN", change => {
+    const raw = savedFixture(), p: any = { ...fixture().data.environmentStagedChanges, patch: {} }; change(p); raw.data.environmentStagedChanges = p;
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "UNKNOWN", staged: "UNKNOWN", authorizedToDeploy: false });
+  });
+  it("still rejects invalid saved settings when the normalized staged patch is empty", () => {
+    const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, patch: { services: {} } };
+    raw.data.environment.config.services[t.webServiceId].build.dockerfilePath = "Dockerfile.other";
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", staged: "EMPTY", reasons: ["DOCKERFILE_PATH"] });
+  });
   it("recognizes an already saved configuration without a migration baseline or mutation", () => {
     const raw = savedFixture(), original = JSON.stringify(raw);
     raw.data.web.activeDeployments[0].id = patchId; raw.data.web.activeDeployments[0].meta.commitHash = "f".repeat(40);
