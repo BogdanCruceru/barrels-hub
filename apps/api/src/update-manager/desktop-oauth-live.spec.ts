@@ -8,6 +8,9 @@ const fake = (ok: boolean): Session => ({
   close: vi.fn(async () => {}), refresh: vi.fn(async () => false), isAuthenticated: () => ok, expiresAt: () => ok ? Date.now() + 60_000 : null, diagnostic: () => null, grantStatus: () => null,
   readSettings: vi.fn(async () => null),
   readHistory: vi.fn(async () => null),
+  inspectConfigMigration: vi.fn(async () => { throw Error("SESSION_REQUIRED"); }),
+  stageConfigMigration: vi.fn(async () => { throw Error("SESSION_REQUIRED"); }),
+  saveConfigMigration: vi.fn(async () => { throw Error("SESSION_REQUIRED"); }),
   read: vi.fn(async () => ({ status: "UNKNOWN" as const, provenance: "UNVERIFIED" as const, authorizedToDeploy: false as const, observedAt: "2026-01-01T00:00:00.000Z", diagnostics: [], services: { api: { id: "11111111-1111-1111-1111-111111111111", sha: "a".repeat(40), state: "SUCCESS" }, web: null } })),
 });
 describe("desktop OAuth process boundary", () => {

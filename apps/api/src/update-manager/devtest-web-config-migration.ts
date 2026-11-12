@@ -1,0 +1,171 @@
+import { createHash, randomBytes } from "node:crypto";
+import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+
+export const DEVTEST_MIGRATION_TARGET = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+// This is the separately approved, one-time configuration migration, not a release policy.
+const webId = "6295f3fd-6144-4455-a10b-a34a9009f9bc";
+const webSha = "b11f5ff60486771beafc87734e4f55bef94d020d";
+export const DEVTEST_MIGRATION_ADDITIONS = Object.freeze({
+  build: Object.freeze({ dockerfilePath: "Dockerfile.web" }),
+  deploy: Object.freeze({ startCommand: "caddy run --config /etc/caddy/Caddyfile --adapter caddyfile", healthcheckPath: "/", healthcheckTimeout: 60, restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 3, preDeployCommand: Object.freeze([]) }),
+});
+export type MigrationProvider = { read: () => Promise<unknown>; stage: () => Promise<unknown>; commit: () => Promise<unknown> };
+export const MIGRATION_ERRORS = ["SESSION_REQUIRED", "BUSY", "INVALID_RESPONSE", "WRONG_TARGET", "DEPLOYMENT_CHANGED", "UNAUTHORIZED_CHANGESET", "REVIEW_EXPIRED", "CHANGESET_CHANGED", "RESULT_UNCERTAIN", "PROVIDER_UNAVAILABLE", "ALREADY_SAVED"] as const;
+export type MigrationError = typeof MIGRATION_ERRORS[number];
+export class MigrationFailure extends Error { constructor(readonly code: MigrationError) { super(code); } }
+export type MigrationReview = Readonly<{ state: "REVIEWED"; action: "STAGE" | "SAVE"; reviewId: string; expiresAt: number; patchId: string; settings: Readonly<Record<string, string | number>>; authorizedToDeploy: false }>;
+export type MigrationSaved = Readonly<{ state: "SAVED_WITHOUT_DEPLOYMENT"; webDeploymentId: string; webSha: string; api: "UNCHANGED"; newDeployments: 0; staged: "EMPTY"; authorizedToDeploy: false }>;
+export type DevtestConfigMigration = { inspect: () => Promise<MigrationReview>; stage: (review: string) => Promise<MigrationReview>; save: (review: string) => Promise<MigrationSaved> };
+const fail = (code: MigrationError): never => { throw new MigrationFailure(code); };
+const object = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
+const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
+const sha = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
+const canonical = (v: any): string => JSON.stringify(v, (_key, value) => object(value) ? Object.fromEntries(Object.keys(value).sort().map(k => [k, value[k]])) : value);
+const digest = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
+const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+type Active = { id: string; sha: string };
+type Snapshot = { config: Record<string, any>; patch: Record<string, any>; patchId: string | null; api: Active; web: Active; deployments: string[] };
+function active(v: unknown, serviceId: string): Active {
+  const t = DEVTEST_MIGRATION_TARGET;
+  if (!object(v) || v.serviceId !== serviceId || v.environmentId !== t.environmentId || !Array.isArray(v.activeDeployments) || v.activeDeployments.length !== 1) return fail("WRONG_TARGET");
+  const d = v.activeDeployments[0];
+  if (!object(d) || !uuid(d.id) || d.status !== "SUCCESS" || !object(d.meta) || !sha(d.meta.commitHash)) return fail("INVALID_RESPONSE");
+  return { id: d.id, sha: d.meta.commitHash };
+}
+function snapshot(raw: unknown, allowApplying = false): Snapshot {
+  const t = DEVTEST_MIGRATION_TARGET;
+  if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return fail("INVALID_RESPONSE");
+  const d = raw.data;
+  if (!object(d.environment) || d.environment.id !== t.environmentId || d.environment.projectId !== t.projectId || !object(d.service) || d.service.id !== t.webServiceId || d.service.projectId !== t.projectId || !object(d.apiService) || d.apiService.id !== t.apiServiceId || d.apiService.projectId !== t.projectId) return fail("WRONG_TARGET");
+  if (!object(d.environment.config) || !object(d.environment.config.services) || !object(d.environment.config.services[t.webServiceId]) || !object(d.environment.config.services[t.apiServiceId])) return fail("INVALID_RESPONSE");
+  const api = active(d.api, t.apiServiceId), web = active(d.web, t.webServiceId);
+  if (web.id !== webId || web.sha !== webSha) return fail("DEPLOYMENT_CHANGED");
+  if (!object(d.deployments) || !Array.isArray(d.deployments.edges) || !d.deployments.edges.length || d.deployments.edges.length > 50) return fail("INVALID_RESPONSE");
+  let previousTime = Infinity;
+  const deployments = d.deployments.edges.map((edge: unknown) => {
+    if (!object(edge) || !object(edge.node) || !uuid(edge.node.id) || edge.node.environmentId !== t.environmentId || ![t.webServiceId, t.apiServiceId].includes(edge.node.serviceId)) return fail("WRONG_TARGET");
+    const time = typeof edge.node.createdAt === "string" ? Date.parse(edge.node.createdAt) : NaN;
+    if (!Number.isFinite(time) || time > previousTime || !["SUCCESS", "REMOVED", "FAILED", "CRASHED", "SKIPPED", "SLEEPING"].includes(edge.node.status)) return fail("INVALID_RESPONSE");
+    previousTime = time;
+    return edge.node.id as string;
+  }).sort();
+  if (new Set(deployments).size !== deployments.length || !deployments.includes(web.id) || !deployments.includes(api.id)) return fail("INVALID_RESPONSE");
+  if (!Object.hasOwn(d, "environmentStagedChanges")) return fail("INVALID_RESPONSE");
+  let patch: Record<string, any> = {}, patchId: string | null = null;
+  if (d.environmentStagedChanges !== null) {
+    const p = d.environmentStagedChanges;
+    if (!object(p) || !uuid(p.id) || p.environmentId !== t.environmentId || !(p.status === "STAGED" || allowApplying && p.status === "APPLYING") || !object(p.patch)) return fail("INVALID_RESPONSE");
+    patch = clone(p.patch); patchId = p.id;
+    // Provider may serialize empty resource maps; these are not changes.
+    for (const key of ["services", "sharedVariables", "volumes", "buckets", "groups"]) if (object(patch[key]) && Object.keys(patch[key]).length === 0) delete patch[key];
+    if (!Object.keys(patch).length) patchId = null;
+  }
+  return { config: d.environment.config, patch, patchId, api, web, deployments };
+}
+function initialPatch(s: Snapshot): Record<string, any> {
+  const id = DEVTEST_MIGRATION_TARGET.webServiceId, p = s.patch?.services?.[id];
+  if (!s.patchId || !object(p) || p.source?.rootDirectory !== "/" || !["", null].includes(p.build?.buildCommand) || !Object.hasOwn(p, "configFile") || !["", null].includes(p.configFile)) return fail("UNAUTHORIZED_CHANGESET");
+  return { services: { [id]: { source: { rootDirectory: "/" }, build: { buildCommand: p.build.buildCommand }, configFile: p.configFile } } };
+}
+function completedPatch(initial: Record<string, any>): Record<string, any> {
+  const p = clone(initial), id = DEVTEST_MIGRATION_TARGET.webServiceId;
+  p.services[id].build.dockerfilePath = DEVTEST_MIGRATION_ADDITIONS.build.dockerfilePath;
+  p.services[id].deploy = clone(DEVTEST_MIGRATION_ADDITIONS.deploy);
+  return p;
+}
+function mergedConfig(s: Snapshot): Record<string, any> {
+  const config = clone(s.config), id = DEVTEST_MIGRATION_TARGET.webServiceId, p = s.patch.services[id], w = config.services[id];
+  for (const key of ["source", "build", "deploy"]) if (p[key]) w[key] = { ...w[key], ...p[key] };
+  w.configFile = p.configFile;
+  return config;
+}
+function normalizeClears(config: Record<string, any>) {
+  const c = clone(config), w = c.services[DEVTEST_MIGRATION_TARGET.webServiceId];
+  if (w.build?.buildCommand === "") w.build.buildCommand = null;
+  if (w.configFile === "") w.configFile = null;
+  if (w.deploy?.preDeployCommand === null || w.deploy && !Object.hasOwn(w.deploy, "preDeployCommand")) w.deploy.preDeployCommand = [];
+  return c;
+}
+function unchanged(a: Snapshot, b: Snapshot, includePatch = true) {
+  if (!same(a.api, b.api) || !same(a.web, b.web) || !same(a.deployments, b.deployments)) return fail("DEPLOYMENT_CHANGED");
+  if (!same(a.config, b.config) || includePatch && (!same(a.patch, b.patch) || a.patchId !== b.patchId)) return fail("CHANGESET_CHANGED");
+}
+
+/** Two fixed configuration mutations only. No token, journal, executor or caller-supplied target. */
+export function createDevtestConfigMigration(provider: MigrationProvider, valid: () => boolean, clock: () => number = Date.now): DevtestConfigMigration {
+  let busy = false, uncertain = false, finished = false;
+  let review: { id: string; expires: number; action: "STAGE" | "SAVE"; snapshot: Snapshot; hash: string } | undefined;
+  const check = () => { if (!valid()) fail("SESSION_REQUIRED"); if (finished) fail("ALREADY_SAVED"); if (uncertain) fail("RESULT_UNCERTAIN"); };
+  const read = async () => { check(); const s = snapshot(await provider.read()); check(); return s; };
+  const issue = (s: Snapshot, action: "STAGE" | "SAVE"): MigrationReview => {
+    const id = randomBytes(32).toString("hex"), expires = clock() + 60_000;
+    review = { id, expires, action, snapshot: s, hash: digest(s) };
+    return Object.freeze({ state: "REVIEWED", action, reviewId: id, expiresAt: expires, patchId: s.patchId!, settings: Object.freeze({ rootDirectory: "/", dockerfilePath: "Dockerfile.web", buildCommand: "NONE", startCommand: DEVTEST_MIGRATION_ADDITIONS.deploy.startCommand, healthcheckPath: "/", healthcheckTimeout: 60, restartPolicyType: "ON_FAILURE", restartPolicyMaxRetries: 3, preDeployCommand: "NONE", legacyConfigFile: "NONE" }), authorizedToDeploy: false });
+  };
+  const consume = (id: string, action: "STAGE" | "SAVE") => {
+    const r = review; review = undefined;
+    if (!r || r.id !== id || r.action !== action || clock() >= r.expires) return fail("REVIEW_EXPIRED");
+    return r;
+  };
+  const exclusive = async <T>(work: () => Promise<T>): Promise<T> => {
+    if (busy) return fail("BUSY"); busy = true;
+    try { check(); return await work(); }
+    catch (error) {
+      review = undefined;
+      if (uncertain && !(error instanceof MigrationFailure && ["DEPLOYMENT_CHANGED", "UNAUTHORIZED_CHANGESET"].includes(error.code))) return fail("RESULT_UNCERTAIN");
+      if (error instanceof MigrationFailure) throw error;
+      return fail("PROVIDER_UNAVAILABLE");
+    }
+    finally { busy = false; }
+  };
+  return Object.freeze({
+    inspect: () => exclusive(async () => {
+      review = undefined;
+      const s = await read(), initial = initialPatch(s);
+      if (same(s.patch, initial)) return issue(s, "STAGE");
+      if (same(s.patch, completedPatch(initial))) return issue(s, "SAVE");
+      return fail("UNAUTHORIZED_CHANGESET");
+    }),
+    stage: (id: string) => exclusive(async () => {
+      const r = consume(id, "STAGE"), before = await read();
+      if (digest(before) !== r.hash) return fail("CHANGESET_CHANGED");
+      const initial = initialPatch(before);
+      if (!same(before.patch, initial)) return fail("UNAUTHORIZED_CHANGESET");
+      check(); if (clock() >= r.expires) return fail("REVIEW_EXPIRED");
+      uncertain = true; // No automatic mutation retry, including an uncertain transport outcome.
+      const receipt = await provider.stage();
+      if (!valid()) return fail("RESULT_UNCERTAIN");
+      if (!object(receipt) || Object.hasOwn(receipt, "errors") || receipt.data?.environmentStageChanges?.id !== before.patchId || receipt.data.environmentStageChanges.status !== "STAGED") return fail("RESULT_UNCERTAIN");
+      const after = snapshot(await provider.read());
+      if (!valid()) return fail("RESULT_UNCERTAIN");
+      unchanged(before, after, false);
+      if (after.patchId !== before.patchId || !same(after.patch, completedPatch(initial))) return fail("UNAUTHORIZED_CHANGESET");
+      uncertain = false;
+      return issue(after, "SAVE");
+    }),
+    save: (id: string) => exclusive(async () => {
+      const r = consume(id, "SAVE"), before = await read();
+      if (digest(before) !== r.hash) return fail("CHANGESET_CHANGED");
+      if (!same(before.patch, completedPatch(initialPatch(before)))) return fail("UNAUTHORIZED_CHANGESET");
+      check(); if (clock() >= r.expires) return fail("REVIEW_EXPIRED");
+      uncertain = true;
+      const receipt = await provider.commit();
+      if (!valid() || !object(receipt) || Object.hasOwn(receipt, "errors") || typeof receipt.data?.environmentPatchCommitStaged !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(receipt.data.environmentPatchCommitStaged)) return fail("RESULT_UNCERTAIN");
+      const expected = normalizeClears(mergedConfig(before));
+      // A commit returns a workflow ID. Poll reads only; never repeat the mutation.
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const after = snapshot(await provider.read(), true);
+        if (!valid()) return fail("RESULT_UNCERTAIN");
+        if (!same(before.api, after.api) || !same(before.web, after.web) || !same(before.deployments, after.deployments)) return fail("DEPLOYMENT_CHANGED");
+        if (!after.patchId && !Object.keys(after.patch).length && same(normalizeClears(after.config), expected)) {
+          uncertain = false; finished = true;
+          return Object.freeze({ state: "SAVED_WITHOUT_DEPLOYMENT", webDeploymentId: after.web.id, webSha: after.web.sha, api: "UNCHANGED", newDeployments: 0, staged: "EMPTY", authorizedToDeploy: false });
+        }
+        if (after.patchId !== before.patchId || !same(after.patch, before.patch) || !same(after.config, before.config)) return fail("RESULT_UNCERTAIN");
+        if (attempt < 4) await new Promise<void>(resolve => setTimeout(resolve, 250));
+      }
+      return fail("RESULT_UNCERTAIN");
+    }),
+  });
+}

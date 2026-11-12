@@ -1,0 +1,182 @@
+import { describe, expect, it, vi } from "vitest";
+import { createDevtestConfigMigration, DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET as t, MigrationFailure } from "./devtest-web-config-migration";
+import { createDevtestMigrationProvider } from "./railway-oauth-transport";
+
+const patchId = "70c07655-366c-46ad-b305-0c5cee74bb99";
+const apiId = "c6533ca0-b50c-483d-9dee-a1c47fd2bf47";
+const webId = "6295f3fd-6144-4455-a10b-a34a9009f9bc";
+const webSha = "b11f5ff60486771beafc87734e4f55bef94d020d";
+const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+function fixture() {
+  const patch = { services: { [t.webServiceId]: { source: { rootDirectory: "/" }, build: { buildCommand: "" }, configFile: "" } } };
+  const active = (id: string, serviceId: string, hash: string) => ({ serviceId, environmentId: t.environmentId, activeDeployments: [{ id, status: "SUCCESS", meta: { commitHash: hash } }] });
+  return { data: {
+    environment: { id: t.environmentId, projectId: t.projectId, config: { services: {
+      [t.webServiceId]: { source: { repo: "synthetic/repository", branch: "reviewed", commitSha: "a".repeat(40) }, build: { builder: "RAILPACK", watchPatterns: ["/apps/web/**"], buildCommand: "pnpm --filter @barrels/web build" }, deploy: { startCommand: "pnpm --filter @barrels/web dev", multiRegionConfig: { ams: { numReplicas: 1 } } }, configFile: "/apps/web/railway.toml", variables: { PRIVATE: { value: "synthetic-opaque-provider-value" } } },
+      [t.apiServiceId]: { deploy: { startCommand: "synthetic-api" } },
+    } } },
+    service: { id: t.webServiceId, projectId: t.projectId }, apiService: { id: t.apiServiceId, projectId: t.projectId },
+    web: active(webId, t.webServiceId, webSha), api: active(apiId, t.apiServiceId, "a".repeat(40)),
+    environmentStagedChanges: { id: patchId, environmentId: t.environmentId, status: "STAGED", patch },
+    deployments: { edges: [webId, apiId].map((id, i) => ({ node: { id, environmentId: t.environmentId, serviceId: i ? t.apiServiceId : t.webServiceId, status: "SUCCESS", createdAt: new Date(Date.UTC(2026, 10, 12) - i * 1000).toISOString() } })) },
+  } };
+}
+function setup() {
+  let state: any = fixture(), now = 1000, valid = true;
+  const provider = {
+    read: vi.fn(async () => copy(state)),
+    stage: vi.fn(async () => {
+      const web = state.data.environmentStagedChanges.patch.services[t.webServiceId];
+      Object.assign(web.build, copy(DEVTEST_MIGRATION_ADDITIONS.build)); web.deploy = copy(DEVTEST_MIGRATION_ADDITIONS.deploy);
+      return { data: { environmentStageChanges: { id: patchId, status: "STAGED" } } };
+    }),
+    commit: vi.fn(async () => {
+      const patch = state.data.environmentStagedChanges.patch.services[t.webServiceId], web = state.data.environment.config.services[t.webServiceId];
+      for (const key of ["source", "build", "deploy"]) web[key] = { ...web[key], ...patch[key] };
+      web.configFile = patch.configFile; state.data.environmentStagedChanges = null;
+      return { data: { environmentPatchCommitStaged: "synthetic-workflow" } };
+    }),
+  };
+  const control = createDevtestConfigMigration(provider, () => valid, () => now);
+  return { provider, control, get state() { return state; }, set state(v: any) { state = v; }, set valid(v: boolean) { valid = v; }, set now(v: number) { now = v; } };
+}
+
+describe("fixed DevTest configuration migration", () => {
+  it("preserves the three changes, reviews again, saves without a deployment and consumes confirmations", async () => {
+    const x = setup(), initial = copy(x.state.data.environmentStagedChanges.patch);
+    const review = await x.control.inspect(); expect(review.action).toBe("STAGE"); expect(x.provider.stage).not.toHaveBeenCalled();
+    const staged = await x.control.stage(review.reviewId); expect(staged.action).toBe("SAVE");
+    expect(x.state.data.environmentStagedChanges.patch.services[t.webServiceId]).toMatchObject(initial.services[t.webServiceId]);
+    const saved = await x.control.save(staged.reviewId);
+    expect(saved).toMatchObject({ state: "SAVED_WITHOUT_DEPLOYMENT", webDeploymentId: webId, webSha, api: "UNCHANGED", newDeployments: 0, staged: "EMPTY", authorizedToDeploy: false });
+    await expect(x.control.save(staged.reviewId)).rejects.toBeInstanceOf(MigrationFailure);
+    expect(x.provider.commit).toHaveBeenCalledOnce(); expect(x.provider.stage).toHaveBeenCalledOnce();
+    expect(JSON.stringify([review, staged, saved])).not.toContain("synthetic-opaque-provider-value");
+  });
+  it.each([
+    (s: any) => { s.data.environmentStagedChanges.patch.services[t.apiServiceId] = { deploy: { startCommand: "unauthorized" } }; },
+    (s: any) => { s.data.environmentStagedChanges.patch.sharedVariables = { PRIVATE: "synthetic-secret" }; },
+    (s: any) => { s.data.environmentStagedChanges.patch.volumes = { synthetic: { isDeleted: true } }; },
+    (s: any) => { s.data.environmentStagedChanges.patch.services[t.webServiceId].variables = { PRIVATE: "synthetic-secret" }; },
+    (s: any) => { delete s.data.environmentStagedChanges.patch.services[t.webServiceId].configFile; },
+    (s: any) => { s.data.environmentStagedChanges.patch.services[t.webServiceId].source.branch = "changed"; },
+    (s: any) => { s.data.environmentStagedChanges.patch.services[t.webServiceId].deploy = { preDeployCommand: ["unexpected"] }; },
+  ])("blocks an unauthorized or incomplete environment patch without any mutation", async change => {
+    const x = setup(); change(x.state);
+    await expect(x.control.inspect()).rejects.toMatchObject({ code: "UNAUTHORIZED_CHANGESET" });
+    expect(x.provider.stage).not.toHaveBeenCalled(); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it.each([
+    (s: any) => { s.data.service.projectId = apiId; },
+    (s: any) => { s.data.environment.id = apiId; },
+    (s: any) => { s.data.web.serviceId = t.apiServiceId; },
+    (s: any) => { delete s.data.environmentStagedChanges; },
+    (s: any) => { s.errors = [{ message: "synthetic-secret" }]; },
+    (s: any) => { s.data.web.activeDeployments[0].meta.commitHash = "f".repeat(40); },
+    (s: any) => { s.data.deployments.edges[0].node.status = "DEPLOYING"; },
+    (s: any) => { s.data.deployments.edges.reverse(); },
+  ])("fails closed for wrong identity, partial responses or an unexpected deployment", async change => {
+    const x = setup(); change(x.state);
+    await expect(x.control.inspect()).rejects.toBeInstanceOf(MigrationFailure); expect(x.provider.stage).not.toHaveBeenCalled();
+  });
+  it("detects drift immediately before staging and before saving", async () => {
+    const x = setup(), review = await x.control.inspect();
+    x.state.data.environment.config.services[t.webServiceId].build.watchPatterns.push("unreviewed");
+    await expect(x.control.stage(review.reviewId)).rejects.toMatchObject({ code: "CHANGESET_CHANGED" }); expect(x.provider.stage).not.toHaveBeenCalled();
+    const staged = await x.control.stage((await x.control.inspect()).reviewId);
+    x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.healthcheckTimeout = 61;
+    await expect(x.control.save(staged.reviewId)).rejects.toMatchObject({ code: "CHANGESET_CHANGED" }); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("blocks before commit when the API or deployment history changes", async () => {
+    const x = setup(), staged = await x.control.stage((await x.control.inspect()).reviewId);
+    x.state.data.api.activeDeployments[0].meta.commitHash = "c".repeat(40);
+    await expect(x.control.save(staged.reviewId)).rejects.toMatchObject({ code: "CHANGESET_CHANGED" }); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("checks confirmation expiry after the final network read", async () => {
+    const x = setup(), review = await x.control.inspect();
+    x.provider.read.mockImplementationOnce(async () => { x.now = review.expiresAt; return copy(x.state); });
+    await expect(x.control.stage(review.reviewId)).rejects.toMatchObject({ code: "REVIEW_EXPIRED" }); expect(x.provider.stage).not.toHaveBeenCalled();
+  });
+  it("blocks expired sessions and rejects a concurrent second action", async () => {
+    const x = setup(); let release!: () => void;
+    x.provider.read.mockImplementationOnce(async () => { await new Promise<void>(r => { release = r; }); return copy(x.state); });
+    const pending = x.control.inspect(); await expect(x.control.inspect()).rejects.toMatchObject({ code: "BUSY" });
+    release(); const review = await pending; x.valid = false;
+    await expect(x.control.stage(review.reviewId)).rejects.toMatchObject({ code: "SESSION_REQUIRED" }); expect(x.provider.stage).not.toHaveBeenCalled();
+  });
+  it("rejects mutation replay and requires a fresh action-specific review", async () => {
+    const x = setup(), review = await x.control.inspect();
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "REVIEW_EXPIRED" });
+    await expect(x.control.stage(review.reviewId)).rejects.toMatchObject({ code: "REVIEW_EXPIRED" });
+    expect(x.provider.stage).not.toHaveBeenCalled(); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("detects lost initial changes or additions to another service after staging", async () => {
+    const x = setup(), review = await x.control.inspect();
+    x.provider.stage.mockImplementationOnce(async () => { x.state.data.environmentStagedChanges.patch = { services: { [t.webServiceId]: copy(DEVTEST_MIGRATION_ADDITIONS) } }; return { data: { environmentStageChanges: { id: patchId, status: "STAGED" } } }; });
+    await expect(x.control.stage(review.reviewId)).rejects.toMatchObject({ code: "UNAUTHORIZED_CHANGESET" });
+    await expect(x.control.inspect()).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" }); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("never retries a mutation after a timeout or GraphQL error", async () => {
+    const x = setup(), review = await x.control.inspect();
+    x.provider.stage.mockRejectedValueOnce(new Error("synthetic-secret-request-detail"));
+    await expect(x.control.stage(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN", message: "RESULT_UNCERTAIN" });
+    await expect(x.control.stage(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" }); expect(x.provider.stage).toHaveBeenCalledOnce();
+  });
+  it("does not report success for a new deployment or changed secrets after commit", async () => {
+    const x = setup(), staged = await x.control.stage((await x.control.inspect()).reviewId);
+    x.provider.commit.mockImplementationOnce(async () => { x.state.data.web.activeDeployments[0].id = patchId; return { data: { environmentPatchCommitStaged: "synthetic-workflow" } }; });
+    await expect(x.control.save(staged.reviewId)).rejects.toBeInstanceOf(MigrationFailure); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it("accepts an already completed patch for review without repeating staging", async () => {
+    const x = setup(); await x.provider.stage();
+    expect((await x.control.inspect()).action).toBe("SAVE"); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("waits for an applying commit using reads only", async () => {
+    const x = setup(), staged = await x.control.stage((await x.control.inspect()).reviewId), apply = x.provider.commit.getMockImplementation()!;
+    x.provider.commit.mockImplementationOnce(async () => {
+      x.state.data.environmentStagedChanges.status = "APPLYING";
+      x.provider.read.mockImplementationOnce(async () => copy(x.state)).mockImplementationOnce(async () => { await apply(); return copy(x.state); });
+      return { data: { environmentPatchCommitStaged: "synthetic-workflow" } };
+    });
+    expect((await x.control.save(staged.reviewId)).state).toBe("SAVED_WITHOUT_DEPLOYMENT"); expect(x.provider.commit).toHaveBeenCalledOnce();
+    await expect(x.control.inspect()).rejects.toMatchObject({ code: "ALREADY_SAVED" });
+  });
+  it("does not repeat a commit after GraphQL errors", async () => {
+    const x = setup(), staged = await x.control.stage((await x.control.inspect()).reviewId);
+    x.provider.commit.mockResolvedValueOnce({ errors: [{ message: "synthetic-private-detail" }] } as any);
+    await expect(x.control.save(staged.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN", message: "RESULT_UNCERTAIN" });
+    await expect(x.control.save(staged.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" }); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it("rejects a postcommit change to a protected provider value", async () => {
+    const x = setup(), staged = await x.control.stage((await x.control.inspect()).reviewId), apply = x.provider.commit.getMockImplementation()!;
+    x.provider.commit.mockImplementationOnce(async () => { const result = await apply(); x.state.data.environment.config.services[t.webServiceId].variables.PRIVATE.value = "other-synthetic-value"; return result; });
+    await expect(x.control.save(staged.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" }); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it("invalidates an in-flight stage when its operator logs out during the final read", async () => {
+    const x = setup(), review = await x.control.inspect();
+    x.provider.read.mockImplementationOnce(async () => { x.valid = false; return copy(x.state); });
+    await expect(x.control.stage(review.reviewId)).rejects.toMatchObject({ code: "SESSION_REQUIRED" }); expect(x.provider.stage).not.toHaveBeenCalled();
+  });
+});
+
+describe("fixed Railway migration transport", () => {
+  it("sends literal merge/skip flags, fixed target and patch, without deploy operations or secret projection", async () => {
+    const requests: any[] = [];
+    const fetcher = vi.fn(async (url: any, init?: RequestInit) => {
+      expect(url).toBe("https://backboard.railway.com/graphql/v2"); expect(init?.redirect).toBe("error"); expect(init?.signal).toBeInstanceOf(AbortSignal);
+      requests.push(JSON.parse(String(init?.body))); return new Response(JSON.stringify({ data: {} }));
+    });
+    const provider = createDevtestMigrationProvider("synthetic-private-token", () => true, fetcher);
+    await provider.read(); await provider.stage(); await provider.commit();
+    expect(requests[0].query).toContain("config(decryptVariables: false)"); expect(requests[0].query).toContain("patch(decryptVariables: false)");
+    expect(requests[1].query).toMatch(/environmentStageChanges\([^]*merge: true\)/); expect(requests[2].query).toMatch(/environmentPatchCommitStaged\([^]*skipDeploys: true\)/);
+    expect(requests[1].variables).toEqual({ environmentId: t.environmentId, input: { services: { [t.webServiceId]: DEVTEST_MIGRATION_ADDITIONS } } });
+    expect(requests[2].variables).toEqual({ environmentId: t.environmentId });
+    expect(JSON.stringify(requests)).not.toContain("synthetic-private-token"); expect(JSON.stringify(requests)).not.toMatch(/accept-deploy|serviceInstanceDeploy|serviceInstanceRedeploy/);
+  });
+  it("checks session validity and sanitizes provider errors without retries", async () => {
+    const fetcher = vi.fn(async () => { throw Error("synthetic-private-token"); });
+    await expect(createDevtestMigrationProvider("synthetic-private-token", () => false, fetcher).stage()).rejects.toMatchObject({ code: "SESSION_REQUIRED" }); expect(fetcher).not.toHaveBeenCalled();
+    await expect(createDevtestMigrationProvider("synthetic-private-token", () => true, fetcher).commit()).rejects.toMatchObject({ message: "PROVIDER_UNAVAILABLE" }); expect(fetcher).toHaveBeenCalledOnce();
+  });
+});

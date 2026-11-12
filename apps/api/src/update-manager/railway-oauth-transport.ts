@@ -1,5 +1,6 @@
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { request as httpsRequest } from "node:https";
+import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, type MigrationProvider } from "./devtest-web-config-migration";
 
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
 const API_URL = "https://backboard.railway.com/graphql/v2";
@@ -160,6 +161,38 @@ async function projectedJson<T>(fetcher: Fetcher, url: string, init: RequestInit
   return project(value);
 }
 async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> { return projectedJson(fetcher, url, init, value => value); }
+
+const MIGRATION_SNAPSHOT = `query DevtestConfigurationMigrationSnapshot($environmentId: String!, $web: String!, $api: String!, $input: DeploymentListInput!) {
+  environment(id: $environmentId) { id projectId config(decryptVariables: false) }
+  service(id: $web) { id projectId }
+  apiService: service(id: $api) { id projectId }
+  web: serviceInstance(serviceId: $web, environmentId: $environmentId) { serviceId environmentId activeDeployments { id status meta } }
+  api: serviceInstance(serviceId: $api, environmentId: $environmentId) { serviceId environmentId activeDeployments { id status meta } }
+  environmentStagedChanges(environmentId: $environmentId) { id environmentId status patch(decryptVariables: false) }
+  deployments(input: $input, first: 50) { edges { node { id serviceId environmentId status createdAt } } }
+}`;
+const MIGRATION_STAGE = `mutation StageDevtestWebConfiguration($environmentId: String!, $input: EnvironmentConfig!) {
+  environmentStageChanges(environmentId: $environmentId, input: $input, merge: true) { id status }
+}`;
+const MIGRATION_SAVE = `mutation SaveDevtestWebConfigurationWithoutDeploy($environmentId: String!) {
+  environmentPatchCommitStaged(environmentId: $environmentId, commitMessage: "Migrate DevTest Web native configuration without deployment", skipDeploys: true)
+}`;
+
+/** No caller-supplied target, patch, query, deployment switch or credential export. */
+export function createDevtestMigrationProvider(token: string, valid: () => boolean, fetcher: Fetcher = fixedFetch): MigrationProvider {
+  const t = DEVTEST_MIGRATION_TARGET;
+  const request = async (query: string, variables: object) => {
+    if (!valid() || !/^[\x21-\x7e]{1,8192}$/.test(token)) throw new MigrationFailure("SESSION_REQUIRED");
+    try {
+      return await json(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query, variables }) });
+    } catch { throw new MigrationFailure("PROVIDER_UNAVAILABLE"); }
+  };
+  return Object.freeze({
+    read: () => request(MIGRATION_SNAPSHOT, { environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId, input: { projectId: t.projectId, environmentId: t.environmentId } }),
+    stage: () => request(MIGRATION_STAGE, { environmentId: t.environmentId, input: { services: { [t.webServiceId]: DEVTEST_MIGRATION_ADDITIONS } } }),
+    commit: () => request(MIGRATION_SAVE, { environmentId: t.environmentId }),
+  });
+}
 
 /** Inspect only the fixed DevTest Web deployment. Provider metadata binds a
  * SHA and possibly a file to that deployment; it does not attest effective

@@ -2,6 +2,7 @@ import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
 import { DEVTEST_GRANT_STATUSES, readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type DevtestGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
+import { MigrationFailure, type DevtestConfigMigration } from "./devtest-web-config-migration";
 
 // The desktop child supplies its exchange and reader; test injections cannot create trusted reports.
 // No function in this module reads or changes Railway CLI credentials.
@@ -10,7 +11,7 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<DevtestGrantStatus> }, persistentViewer?: ViewerCredentialVault) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<DevtestGrantStatus>; migration?: (token: string, valid: () => boolean) => DevtestConfigMigration }, persistentViewer?: ViewerCredentialVault) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
   if (configOnly && (typeof configOnly.verifyGrant !== "function" || !settingsReader)) throw new Error("INVALID_CONFIGURATION");
   if (configOnly && persistentViewer) throw new Error("INVALID_CONFIGURATION");
@@ -18,7 +19,8 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
   let grantStatus: DevtestGrantStatus | null = null;
   let closing: Promise<void> = Promise.resolve();
   let expireTimer: ReturnType<typeof setTimeout> | undefined;
-  const clear = () => { session = undefined; if (expireTimer) clearTimeout(expireTimer); expireTimer = undefined; };
+  let migration: { owner: Session; control: DevtestConfigMigration } | undefined;
+  const clear = () => { session = undefined; migration = undefined; if (expireTimer) clearTimeout(expireTimer); expireTimer = undefined; };
   const ready = "viewer-v1:ready:", pending = "viewer-v1:pending";
   const validRefresh = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 8000 && /^[\x21-\x7e]+$/.test(value);
   let refreshTask: Promise<boolean> | undefined;
@@ -129,7 +131,20 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     return { authorizationUrl: "https://backboard.railway.com/oauth/auth?" + params.toString(), completed };
   }
   const isAuthenticated = () => { if (!session || clock() >= session.expiresAt || disposed || !sessionValid()) { clear(); return false; } return true; };
-  return Object.freeze({ begin, close, refresh, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, grantStatus: () => grantStatus, readHistory: async (targetId: unknown = "development-test") => {
+  const migrate = async <T>(valid: () => boolean, action: (control: DevtestConfigMigration) => Promise<T>): Promise<T> => {
+    if (!configOnly?.migration || !isAuthenticated() || !session || !valid()) throw new MigrationFailure("SESSION_REQUIRED");
+    const current = session;
+    if (!await verifyGrant(current.token)) { clear(); throw new MigrationFailure("SESSION_REQUIRED"); }
+    const bound = () => session === current && isAuthenticated() && valid();
+    if (!bound()) throw new MigrationFailure("SESSION_REQUIRED");
+    if (!migration || migration.owner !== current) migration = { owner: current, control: configOnly.migration(current.token, bound) };
+    return action(migration.control);
+  };
+  return Object.freeze({ begin, close, refresh, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, grantStatus: () => grantStatus,
+    inspectConfigMigration: (valid: () => boolean) => migrate(valid, c => c.inspect()),
+    stageConfigMigration: (review: string, valid: () => boolean) => migrate(valid, c => c.stage(review)),
+    saveConfigMigration: (review: string, valid: () => boolean) => migrate(valid, c => c.save(review)),
+    readHistory: async (targetId: unknown = "development-test") => {
     if (configOnly || !isAuthenticated() || !session || (targetId === "development-test" ? !historyReader : !sharedHistoryReader)) return null;
     const current = session;
     try { const result = targetId === "development-test" ? await historyReader!(current.token) : await sharedHistoryReader!(current.token, targetId); return session === current && isAuthenticated() ? result : null; }
