@@ -1,6 +1,6 @@
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { request as httpsRequest } from "node:https";
-import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, type MigrationProvider } from "./devtest-web-config-migration";
+import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, inspectSavedDevtestConfiguration, type SavedConfigurationObservation, type MigrationProvider } from "./devtest-web-config-migration";
 
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
 const API_URL = "https://backboard.railway.com/graphql/v2";
@@ -93,6 +93,8 @@ type DeploymentEvidence = Readonly<{ status: "OBSERVED" | "UNKNOWN"; provenance:
 type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "VERIFIED_EXPECTED" | "UNKNOWN"; overrideDeploymentId: string | null; overrideDeploymentSha: string | null; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; supportedServiceSettings: "MATCH" | "UNKNOWN"; supportedDeploymentId: string | null; supportedDeploymentSha: string | null; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; deploymentEvidence?: DeploymentEvidence; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
 type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string | null; status: string; createdAt: string }[]; historyCoverage: "ORDERED_PREFIX" | "UNKNOWN"; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
+const trustedSavedConfigurations = new WeakSet<object>();
+export const isTrustedSavedDevtestConfiguration = (value: unknown): value is SavedConfigurationObservation => !!value && typeof value === "object" && trustedSavedConfigurations.has(value);
 const trustedHistory = new WeakMap<object, string>();
 export const isTrustedDevtestWebSettings = (value: unknown): value is WebSettings => !!value && typeof value === "object" && trustedSettings.has(value);
 export const isTrustedWebOnlyHistory = (value: unknown, targetId: unknown): value is WebHistory => !!value && typeof value === "object" && typeof targetId === "string" && trustedHistory.get(value) === targetId;
@@ -192,6 +194,16 @@ export function createDevtestMigrationProvider(token: string, valid: () => boole
     stage: () => request(MIGRATION_STAGE, { environmentId: t.environmentId, input: { services: { [t.webServiceId]: DEVTEST_MIGRATION_ADDITIONS } } }),
     commit: () => request(MIGRATION_SAVE, { environmentId: t.environmentId }),
   });
+}
+
+/** Uses only the existing fixed snapshot query; never stage/commit or CLI credentials. */
+export async function readSavedDevtestConfiguration(token: string, fetcher: Fetcher = fixedFetch): Promise<SavedConfigurationObservation> {
+  const observedAt = new Date().toISOString();
+  let report: SavedConfigurationObservation;
+  try { report = inspectSavedDevtestConfiguration(await createDevtestMigrationProvider(token, () => true, fetcher).read(), observedAt); }
+  catch { report = Object.freeze({ ...inspectSavedDevtestConfiguration(null, observedAt), reasons: Object.freeze(["READ_FAILED" as const]) }); }
+  if (fetcher === fixedFetch) trustedSavedConfigurations.add(report);
+  return report;
 }
 
 /** Inspect only the fixed DevTest Web deployment. Provider metadata binds a

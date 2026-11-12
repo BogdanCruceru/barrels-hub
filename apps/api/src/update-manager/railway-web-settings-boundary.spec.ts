@@ -28,7 +28,45 @@ vi.mock("node:https", async () => {
 });
 
 import { createBrowserOAuth, isTrustedBrowserWebSettings } from "./browser-oauth";
-import { checkTrustedDevtestProjectGrant, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings } from "./railway-oauth-transport";
+import { checkTrustedDevtestProjectGrant, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings, readSavedDevtestConfiguration } from "./railway-oauth-transport";
+import { DEVTEST_MIGRATION_ADDITIONS } from "./devtest-web-config-migration";
+
+describe("ordinary saved-configuration check", () => {
+  it("projects trusted read-only results, serializes checks and rejects stale sessions without reading the journal", async () => {
+    const t=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='development-test')!,webId='22222222-2222-4222-8222-222222222222',apiId='33333333-3333-4333-8333-333333333333',pass='synthetic-read-only-password-long';
+    const raw=()=>({data:{environment:{id:t.environmentId,projectId:t.projectId,config:{services:{[t.webServiceId]:{source:{rootDirectory:'/'},build:{builder:'DOCKERFILE',dockerfilePath:'Dockerfile.web',buildCommand:''},deploy:{...DEVTEST_MIGRATION_ADDITIONS.deploy},configFile:'',variables:{PRIVATE:'synthetic-private-value'}},[t.apiServiceId]:{}}}},service:{id:t.webServiceId,projectId:t.projectId},apiService:{id:t.apiServiceId,projectId:t.projectId},web:{serviceId:t.webServiceId,environmentId:t.environmentId,restartPolicyType:'ON_FAILURE',activeDeployments:[{id:webId,status:'SUCCESS',meta:{commitHash:'b'.repeat(40)}}]},api:{serviceId:t.apiServiceId,environmentId:t.environmentId,activeDeployments:[{id:apiId,status:'SUCCESS',meta:{commitHash:'a'.repeat(40)}}]},environmentStagedChanges:null}});
+    let gate:Promise<void>|null=null;const expiry=Date.now()+45000;
+    const legacy=vi.fn(async()=>null),readSaved=vi.fn(async()=>{if(gate)await gate;return readSavedDevtestConfiguration('synthetic-private-token');});
+    const base={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:()=>Date.now()<expiry,expiresAt:()=>expiry};
+    const viewer=base as unknown as ReturnType<typeof createLocalOAuthSession>,member={...base,readSavedConfiguration:readSaved,readSettings:legacy} as unknown as ReturnType<typeof createLocalOAuthSession>;
+    const oauth=createBrowserOAuth(()=>viewer,()=>member),journal=vi.fn(()=>{throw Error('REAL_JOURNAL_FORBIDDEN');});
+    const server=createLocalStatusServer(pass,'synthetic',undefined,oauth,undefined,journal,journal);
+    await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));const addr=server.address();if(!addr||typeof addr==='string')throw Error('BIND_INVALID');const host=`127.0.0.1:${addr.port}`,origin=`http://${host}`;
+    const send=(path:string,method='GET',headers:Record<string,string>={})=>new Promise<{status:number;body:string;cookie:string}>((done,fail)=>{const req=request({hostname:'127.0.0.1',port:addr.port,path,method,headers:{host,...headers}},res=>{let body='';res.on('data',c=>body+=c);res.on('end',()=>done({status:res.statusCode!,body,cookie:res.headers['set-cookie']?.[0]?.split(';')[0]??''}));});req.on('error',fail);req.end();});
+    try{
+      expect((await send('/oauth/devtest-config/check')).status).toBe(403);
+      const cookie=(await send('/','GET',{'sec-fetch-site':'none','sec-fetch-mode':'navigate','sec-fetch-dest':'document',authorization:'Basic '+Buffer.from('operator:'+pass).toString('base64')})).cookie;
+      const headers={cookie,'sec-fetch-site':'same-origin','sec-fetch-mode':'cors','sec-fetch-dest':'empty'},post={...headers,origin,'x-update-manager-request':'1','content-length':'0'};
+      expect((await send('/oauth/devtest-config/check','GET',headers)).status).toBe(403);
+      await send('/oauth/start','POST',post);await vi.waitFor(()=>expect(oauth.state()).toBe('CONNECTED'));await send('/oauth/devtest-config/start','POST',post);await vi.waitFor(()=>expect(oauth.devtestConfigState!()).toBe('CONNECTED'));
+      provider.requests=[];provider.responses=[raw()];
+      const result=JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body);
+      expect(result).toMatchObject({savedConfiguration:{status:'MATCH',staged:'EMPTY',reasons:[],projectId:t.projectId,serviceId:t.webServiceId,webDeploymentId:webId,apiDeploymentId:apiId,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false},authorizedToDeploy:false});
+      expect(Date.parse(result.savedConfiguration.reviewExpiresAt)).toBeLessThanOrEqual(expiry);expect(Date.parse(result.savedConfiguration.expiresAt)-Date.parse(result.savedConfiguration.observedAt)).toBeLessThanOrEqual(30000);
+      const bad=raw();bad.data.environment.config.services[t.webServiceId]!.build!.dockerfilePath='synthetic-private-path';provider.responses=[bad];
+      expect(JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body)).toMatchObject({savedConfiguration:{status:'MISMATCH',reasons:['DOCKERFILE_PATH']}});
+      provider.responses=[{__test:'http'}];expect(JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body)).toMatchObject({savedConfiguration:{status:'UNKNOWN',reasons:['READ_FAILED']}});
+      let release!:()=>void;gate=new Promise<void>(r=>{release=r;});provider.responses=[raw()];const count=readSaved.mock.calls.length,pending=send('/oauth/devtest-config/check','GET',headers);await vi.waitFor(()=>expect(readSaved).toHaveBeenCalledTimes(count+1));
+      expect((await send('/oauth/devtest-config/check','GET',headers)).status).toBe(409);expect((await send('/oauth/devtest-config/migration/review','POST',post)).status).toBe(409);
+      release();expect((await pending).status).toBe(200);gate=null;
+      gate=new Promise<void>(r=>{release=r;});provider.responses=[raw()];const next=readSaved.mock.calls.length,stale=send('/oauth/devtest-config/check','GET',headers);await vi.waitFor(()=>expect(readSaved).toHaveBeenCalledTimes(next+1));
+      await send('/logout','POST',post);release();expect((await stale).status).toBe(403);gate=null;
+      expect(provider.requests).toHaveLength(5);expect(provider.requests.every(r=>r.query.trim().startsWith('query DevtestConfigurationMigrationSnapshot'))).toBe(true);
+      expect(provider.requests.every(r=>!r.query.includes('resolvedFileConfig')&&!/\bmutation\b/.test(r.query))).toBe(true);
+      expect(JSON.stringify(result)).not.toMatch(/synthetic-private|PRIVATE/);expect(legacy).not.toHaveBeenCalled();expect(journal).not.toHaveBeenCalled();
+    }finally{oauth.close();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}
+  });
+});
 
 describe("DevTest Railway configuration evidence boundary", () => {
   it("returns authenticated deployment diagnostics through the standalone check without exposing provider values", async () => {
@@ -39,7 +77,8 @@ describe("DevTest Railway configuration evidence boundary", () => {
     const metadata={data:{service,environment,environmentStagedChanges:null,serviceInstance:{serviceId:target.webServiceId,environmentId:target.environmentId,activeDeployments:[{id,projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,status:'SUCCESS',meta:{commitHash:sha,serviceManifest:{build:{builder:'DOCKERFILE',dockerfilePath:'synthetic-private-path'},deploy:{startCommand:'synthetic-private-command'}}},snapshotId:null}],resolvedFileConfig:{deploymentId:id,commitHash:sha,configFile:'/apps/web/railway.toml',fileManifest:{secret:'synthetic-private-manifest'}}}}};
     const fakeBase={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:()=>true,expiresAt:()=>Date.now()+60000};
     const viewer=fakeBase as unknown as ReturnType<typeof createLocalOAuthSession>,config={...fakeBase,readSettings:async()=>readTrustedDevtestConfigSettings('synthetic-private-token')} as unknown as ReturnType<typeof createLocalOAuthSession>;
-    const oauth=createBrowserOAuth(()=>viewer,()=>config),server=createLocalStatusServer(pass,'synthetic',undefined,oauth,undefined,()=>{throw Error('UNEXPECTED_JOURNAL')},()=>{throw Error('UNEXPECTED_JOURNAL')});
+    const oauth=createBrowserOAuth(()=>viewer,()=>config);oauth.readSavedDevtestConfiguration=undefined; // Exercise the legacy adapter projection only.
+    const server=createLocalStatusServer(pass,'synthetic',undefined,oauth,undefined,()=>{throw Error('UNEXPECTED_JOURNAL')},()=>{throw Error('UNEXPECTED_JOURNAL')});
     const log=vi.spyOn(console,'log'),error=vi.spyOn(console,'error');
     try {
       await new Promise<void>(done=>server.listen(0,'127.0.0.1',done));const address=server.address();if(!address||typeof address==='string')throw Error('BIND_INVALID');

@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
 import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff } from "./github-candidate";
-import { isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory } from "./browser-oauth";
+import { isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
 import { DEVTEST_GRANT_STATUSES, type DevtestGrantStatus } from "./railway-oauth-transport";
 import { APPROVED_GITHUB_CANDIDATE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, namedReleaseCandidates } from "./approved-read-only-targets";
 import { simulateDevtestDeployment } from "./devtest-simulation";
@@ -28,7 +28,7 @@ type ReviewDraft = { intentId: string; report: ReturnType<typeof reconcileDevtes
 type SharedWebApproval = WebApproval & { targetId: string; generation: number };
 type SharedSnapshot = { targetId: string; selection: string; sha: string; githubProof: unknown; railwayProof: unknown; recoveryContext: Record<string, unknown>; localObservation: unknown; reviewedEvidenceHash?: string };
 type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; sharedGeneration?: number; sharedSnapshot?: SharedSnapshot; sharedApproval?: SharedWebApproval; sharedOperation?: SharedWebApproval; sharedOneClickBusy?: boolean; sharedOneClickReview?: { id: string; snapshot: SharedSnapshot; generation: number; credential?: string; credentialExpiresAt?: number; credentialTimer?: ReturnType<typeof setTimeout>; credentialAbort?: AbortController }; sharedLive?: { capability: object; expiresAt: number; approval: SharedWebApproval }; sharedReview?: { intentId: string; targetId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean }; githubSelection?: string; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: Record<string, unknown>; localObservation?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; devtestWebApproval?: WebApproval; devtestOperation?: WebApproval; devtestReview?: ReviewDraft; devtestLive?: { capability: object; expiresAt: number; approval: WebApproval }; clientWebApproval?: { id: string; sha: string; source: string; selection: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubCandidates?: Record<string, Record<string, unknown>>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
-export type BrowserOAuthHooks = DevtestMigrationHooks & { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; ensure?: (valid: () => boolean) => Promise<void>; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; devtestConfigDiagnostic?: () => DevtestGrantStatus | null; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
+export type BrowserOAuthHooks = DevtestMigrationHooks & { readSavedDevtestConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown> } & { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; ensure?: (valid: () => boolean) => Promise<void>; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; devtestConfigDiagnostic?: () => DevtestGrantStatus | null; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
 export type DevtestMigrationHooks = {
   inspectDevtestMigration?: (valid: () => boolean, expires: number) => Promise<MigrationReview>;
   stageDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationReview>;
@@ -831,10 +831,20 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       const diagnostic = reason && DEVTEST_GRANT_STATUSES.includes(reason) ? reason : null;
       return send(res, 200, JSON.stringify({ state, diagnostic, authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
-    if (req.url === "/oauth/devtest-config/check" && oauth?.devtestConfigState && oauth.readWebSettings) {
+    if (req.url === "/oauth/devtest-config/check" && oauth?.devtestConfigState && (oauth.readWebSettings || oauth.readSavedDevtestConfiguration)) {
       const owner = session, valid = () => session === owner && Date.now() < owner.expires && oauth.state() === "CONNECTED" && oauth.devtestConfigState!() === "CONNECTED";
       if (!valid()) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
-      const evidence = await oauth.readWebSettings(valid, owner.expires).catch(() => null) as Record<string, unknown> | null;
+      if (oauth.readSavedDevtestConfiguration) {
+        if (configMigrationBusy || owner.sharedOneClickBusy || owner.devtestOperation || resultChecks.size) return send(res, 409, "OPERATION_IN_PROGRESS");
+        configMigrationBusy = true;
+        try {
+          const saved = await oauth.readSavedDevtestConfiguration(valid, owner.expires).catch(() => null);
+          if (!valid()) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
+          // Only the session-bound, sanitized projection can be displayed.
+          return send(res, 200, JSON.stringify({ savedConfiguration: isTrustedBrowserSavedConfiguration(saved) ? saved : null, authorizedToDeploy: false }), "application/json; charset=utf-8");
+        } finally { configMigrationBusy = false; }
+      }
+      const evidence = await oauth.readWebSettings!(valid, owner.expires).catch(() => null) as Record<string, unknown> | null;
       if (!valid()) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, start = Date.parse(String(evidence?.observedAt)), end = Date.parse(String(evidence?.expiresAt)), reviewEnd = Date.parse(String(evidence?.reviewExpiresAt));
       const match = !!(evidence && isTrustedBrowserWebSettings(evidence) && evidence.targetId === target.id && evidence.projectId === target.projectId && evidence.environmentId === target.environmentId && evidence.serviceId === target.webServiceId && evidence.scope === "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" && evidence.dockerfileOverride === "VERIFIED_EXPECTED" && typeof evidence.overrideDeploymentId === "string" && typeof evidence.overrideDeploymentSha === "string" && Number.isFinite(start) && Number.isFinite(end) && Number.isFinite(reviewEnd) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000 && reviewEnd >= end && reviewEnd - start <= 300000 && reviewEnd <= owner.expires);

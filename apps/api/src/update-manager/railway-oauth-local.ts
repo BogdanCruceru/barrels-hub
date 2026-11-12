@@ -2,7 +2,7 @@ import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
 import { DEVTEST_GRANT_STATUSES, readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type DevtestGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
-import { MigrationFailure, type DevtestConfigMigration } from "./devtest-web-config-migration";
+import { MigrationFailure, type DevtestConfigMigration, type SavedConfigurationObservation } from "./devtest-web-config-migration";
 
 // The desktop child supplies its exchange and reader; test injections cannot create trusted reports.
 // No function in this module reads or changes Railway CLI credentials.
@@ -11,7 +11,7 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<DevtestGrantStatus>; migration?: (token: string, valid: () => boolean) => DevtestConfigMigration }, persistentViewer?: ViewerCredentialVault) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<DevtestGrantStatus>; migration?: (token: string, valid: () => boolean) => DevtestConfigMigration; readSavedConfiguration?: (token: string) => Promise<SavedConfigurationObservation> }, persistentViewer?: ViewerCredentialVault) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
   if (configOnly && (typeof configOnly.verifyGrant !== "function" || !settingsReader)) throw new Error("INVALID_CONFIGURATION");
   if (configOnly && persistentViewer) throw new Error("INVALID_CONFIGURATION");
@@ -141,6 +141,14 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     return action(migration.control);
   };
   return Object.freeze({ begin, close, refresh, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, grantStatus: () => grantStatus,
+    readSavedConfiguration: async () => {
+      if (!configOnly || !isAuthenticated() || !session) return null;
+      const current = session;
+      if (!await verifyGrant(current.token)) { clear(); return null; }
+      if (session !== current || !isAuthenticated() || !configOnly.readSavedConfiguration) return null;
+      const result = await configOnly.readSavedConfiguration(current.token);
+      return session === current && isAuthenticated() ? result : null;
+    },
     inspectConfigMigration: (valid: () => boolean) => migrate(valid, c => c.inspect()),
     stageConfigMigration: (review: string, valid: () => boolean) => migrate(valid, c => c.stage(review)),
     saveConfigMigration: (review: string, valid: () => boolean) => migrate(valid, c => c.save(review)),

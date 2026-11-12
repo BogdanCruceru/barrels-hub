@@ -2,12 +2,25 @@ import { get, request } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { createLocalOAuthSession } from "./railway-oauth-local";
 import { createLocalStatusServer, type BrowserOAuthHooks } from "./local-status-server";
-import { MigrationFailure, type MigrationReview } from "./devtest-web-config-migration";
+import { MigrationFailure, inspectSavedDevtestConfiguration, type MigrationReview } from "./devtest-web-config-migration";
 
 const review = (): MigrationReview => ({ state: "REVIEWED", action: "STAGE", reviewId: "1".repeat(64), expiresAt: Date.now() + 60000, patchId: "70c07655-366c-46ad-b305-0c5cee74bb99", settings: { rootDirectory: "/" }, authorizedToDeploy: false });
 const callback = (url: string) => new Promise<void>((done, fail) => get(url, r => { r.resume(); r.on("end", done); }).on("error", fail));
 
 describe("migration authentication boundary", () => {
+  it("reuses member consent for a read-only check, rechecks revocation and never creates migration capabilities", async () => {
+    let granted = true;
+    const readSaved = vi.fn(async () => inspectSavedDevtestConfiguration(null)), migration = vi.fn();
+    const session = createLocalOAuthSession("rlwy_oaci_synthetic", async () => ({ access_token: "synthetic-private-member", token_type: "Bearer", scope: "openid project:member", expires_in: 60 }), Date.now, undefined, () => true, async () => null as never, undefined, undefined, { verifyGrant: async () => granted ? "DEVTEST_GRANTED" : "DEVTEST_NOT_GRANTED", readSavedConfiguration: readSaved, migration });
+    try {
+      expect(await session.readSavedConfiguration()).toBeNull(); expect(readSaved).not.toHaveBeenCalled();
+      const flow = await session.begin(), auth = new URL(flow.authorizationUrl);
+      await callback(`http://127.0.0.1:43187/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`); expect(await flow.completed).toBe(true);
+      expect(await session.readSavedConfiguration()).toMatchObject({ status: "UNKNOWN", authorizedToDeploy: false }); expect(readSaved).toHaveBeenCalledOnce();
+      granted = false; expect(await session.readSavedConfiguration()).toBeNull(); expect(readSaved).toHaveBeenCalledOnce(); expect(migration).not.toHaveBeenCalled();
+      expect(session.isAuthenticated()).toBe(false);
+    } finally { await session.close(); }
+  });
   it("reuses only member OAuth in memory and rechecks the grant, session expiry and logout", async () => {
     let grant = true, now = Date.now();
     const control = { inspect: vi.fn(async () => review()), stage: vi.fn(async () => review()), save: vi.fn(async () => { throw Error("NOT_USED"); }) };
@@ -32,6 +45,7 @@ describe("migration authentication boundary", () => {
       await callback(`http://127.0.0.1:43187/oauth/callback?code=synthetic&state=${auth.searchParams.get("state")}&iss=https%3A%2F%2Fbackboard.railway.com`); expect(await flow.completed).toBe(true);
       await expect(viewer.inspectConfigMigration(() => true)).rejects.toMatchObject({ code: "SESSION_REQUIRED" });
       await expect(viewer.stageConfigMigration("1".repeat(64), () => true)).rejects.toMatchObject({ code: "SESSION_REQUIRED" });
+      expect(await viewer.readSavedConfiguration()).toBeNull();
     } finally { await viewer.close(); }
   });
 });

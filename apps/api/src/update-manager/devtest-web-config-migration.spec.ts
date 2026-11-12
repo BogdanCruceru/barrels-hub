@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDevtestConfigMigration, DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET as t, MigrationFailure } from "./devtest-web-config-migration";
-import { createDevtestMigrationProvider } from "./railway-oauth-transport";
+import { createDevtestConfigMigration, DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET as t, MigrationFailure, inspectSavedDevtestConfiguration } from "./devtest-web-config-migration";
+import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration } from "./railway-oauth-transport";
 
 const patchId = "70c07655-366c-46ad-b305-0c5cee74bb99";
 const apiId = "c6533ca0-b50c-483d-9dee-a1c47fd2bf47";
@@ -49,6 +49,65 @@ function persistDockerfile(x: ReturnType<typeof setup>, change: (state: any) => 
     return receipt;
   });
 }
+function savedFixture(): any {
+  const s: any = fixture(), w = s.data.environment.config.services[t.webServiceId];
+  w.source.rootDirectory = "/"; Object.assign(w.build, { builder: "DOCKERFILE", buildCommand: "", dockerfilePath: "Dockerfile.web" });
+  w.deploy = { ...w.deploy, ...copy(DEVTEST_MIGRATION_ADDITIONS.deploy) }; delete w.deploy.restartPolicyType;
+  w.configFile = ""; s.data.environmentStagedChanges = null; return s;
+}
+
+describe("read-only recognition of saved DevTest configuration", () => {
+  it("recognizes an already saved configuration without a migration baseline or mutation", () => {
+    const raw = savedFixture(), original = JSON.stringify(raw);
+    raw.data.web.activeDeployments[0].id = patchId; raw.data.web.activeDeployments[0].meta.commitHash = "f".repeat(40);
+    const report = inspectSavedDevtestConfiguration(raw);
+    expect(report).toMatchObject({ status: "MATCH", reasons: [], staged: "EMPTY", webDeploymentId: patchId, webSha: "f".repeat(40), authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
+    expect(JSON.stringify(report)).not.toContain("synthetic-opaque-provider-value");
+    expect(inspectSavedDevtestConfiguration(JSON.parse(original)).status).toBe("MATCH");
+  });
+  it.each([
+    ["BUILDER", (s: any) => { s.data.environment.config.services[t.webServiceId].build.builder = "RAILPACK"; }],
+    ["DOCKERFILE_PATH", (s: any) => { delete s.data.environment.config.services[t.webServiceId].build.dockerfilePath; }],
+    ["ROOT_DIRECTORY", (s: any) => { s.data.environment.config.services[t.webServiceId].source.rootDirectory = "/other"; }],
+    ["BUILD_COMMAND", (s: any) => { s.data.environment.config.services[t.webServiceId].build.buildCommand = "synthetic-build"; }],
+    ["START_COMMAND", (s: any) => { s.data.environment.config.services[t.webServiceId].deploy.startCommand = "synthetic-start"; }],
+    ["HEALTHCHECK_PATH", (s: any) => { s.data.environment.config.services[t.webServiceId].deploy.healthcheckPath = "/other"; }],
+    ["HEALTHCHECK_TIMEOUT", (s: any) => { s.data.environment.config.services[t.webServiceId].deploy.healthcheckTimeout = 61; }],
+    ["RESTART_POLICY", (s: any) => { delete s.data.web.restartPolicyType; }],
+    ["RESTART_POLICY", (s: any) => { s.data.environment.config.services[t.webServiceId].deploy.restartPolicyType = "NEVER"; }],
+    ["RESTART_RETRIES", (s: any) => { s.data.environment.config.services[t.webServiceId].deploy.restartPolicyMaxRetries = 4; }],
+    ["PRE_DEPLOY_COMMAND", (s: any) => { s.data.environment.config.services[t.webServiceId].deploy.preDeployCommand = ["synthetic-command"]; }],
+    ["LEGACY_CONFIG_FILE", (s: any) => { s.data.environment.config.services[t.webServiceId].configFile = "/apps/web/railway.toml"; }],
+    ["STAGED_CHANGES", (s: any) => { s.data.environmentStagedChanges = fixture().data.environmentStagedChanges; }],
+  ] as const)("reports %s without leaking the provider setting", (reason, change) => {
+    const raw = savedFixture(); change(raw);
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", reasons: [reason], authorizedToDeploy: false });
+    expect(JSON.stringify(inspectSavedDevtestConfiguration(raw))).not.toMatch(/synthetic-command|synthetic-start|synthetic-build|synthetic-opaque/);
+  });
+  it.each([
+    (s: any) => { s.data.environment.projectId = apiId; }, (s: any) => { s.data.environment.id = apiId; },
+    (s: any) => { s.data.service.id = t.apiServiceId; }, (s: any) => { s.data.api.serviceId = t.webServiceId; },
+    (s: any) => { s.data.api.activeDeployments[0].id = s.data.web.activeDeployments[0].id; },
+    (s: any) => { delete s.data.environmentStagedChanges; }, (s: any) => { s.errors = [{ message: "synthetic-private" }]; },
+  ])("never recognizes incomplete or wrong-target evidence", change => {
+    const raw = savedFixture(); change(raw); expect(inspectSavedDevtestConfiguration(raw).status).toBe("UNKNOWN");
+  });
+  it("performs only the existing fixed snapshot query; injected transports cannot attest reports", async () => {
+    const fetcher = vi.fn(async (_url: any, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)); expect(body.query.trim()).toMatch(/^query /); expect(body.query).not.toMatch(/mutation|environmentStageChanges|environmentPatchCommitStaged/);
+      expect(body.variables).toMatchObject({ environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId });
+      return new Response(JSON.stringify(savedFixture()));
+    });
+    const report = await readSavedDevtestConfiguration("synthetic-private-token", fetcher);
+    expect(report.status).toBe("MATCH"); expect(fetcher).toHaveBeenCalledOnce(); expect(isTrustedSavedDevtestConfiguration(report)).toBe(false);
+  });
+  it("sanitizes read failures without mutation or retry", async () => {
+    const fetcher = vi.fn(async () => { throw Error("synthetic-private-token"); });
+    const report = await readSavedDevtestConfiguration("synthetic-private-token", fetcher);
+    expect(report).toMatchObject({ status: "UNKNOWN", reasons: ["READ_FAILED"], staged: "UNKNOWN" }); expect(fetcher).toHaveBeenCalledOnce();
+    expect(JSON.stringify(report)).not.toContain("synthetic-private-token");
+  });
+});
 
 describe("fixed DevTest configuration migration", () => {
   it("preserves the three changes, reviews again, saves without a deployment and consumes confirmations", async () => {

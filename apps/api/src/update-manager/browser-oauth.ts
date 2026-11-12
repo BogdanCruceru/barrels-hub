@@ -3,8 +3,8 @@ import { createPersistentViewerOAuthTransport, createRailwayOAuthTransport, isTr
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import type { BrowserOAuthHooks } from "./local-status-server";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
-import { createDevtestConfigMigration, MigrationFailure } from "./devtest-web-config-migration";
-import { createDevtestMigrationProvider } from "./railway-oauth-transport";
+import { createDevtestConfigMigration, MigrationFailure, SAVED_CONFIGURATION_REASONS } from "./devtest-web-config-migration";
+import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration } from "./railway-oauth-transport";
 
 const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
 type Session = ReturnType<typeof createLocalOAuthSession>;
@@ -12,11 +12,13 @@ type Session = ReturnType<typeof createLocalOAuthSession>;
 const verifiedProjections = new WeakMap<object, string>();
 const verifiedWebSettings = new WeakSet<object>();
 const verifiedWebHistory = new WeakSet<object>();
+const verifiedSavedConfigurations = new WeakSet<object>();
+export const isTrustedBrowserSavedConfiguration = (value: unknown) => !!value && typeof value === "object" && verifiedSavedConfigurations.has(value);
 export const isTrustedBrowserObservation = (value: unknown, instanceId: string) => !!value && typeof value === "object" && verifiedProjections.get(value) === instanceId;
 export const isTrustedBrowserWebSettings = (value: unknown) => !!value && typeof value === "object" && verifiedWebSettings.has(value);
 export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof value === "object" && verifiedWebHistory.has(value);
 
-export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestConfigSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant, migration: (token, bound) => createDevtestConfigMigration(createDevtestMigrationProvider(token, bound), bound) }), restoreViewer = false): BrowserOAuthHooks {
+export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestConfigSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant, readSavedConfiguration: readSavedDevtestConfiguration, migration: (token, bound) => createDevtestConfigMigration(createDevtestMigrationProvider(token, bound), bound) }), restoreViewer = false): BrowserOAuthHooks {
   let current: Session | undefined;
   let completed = false;
   let failed = false;
@@ -45,6 +47,20 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
   };
   return {
     close,
+    async readSavedDevtestConfiguration(valid, operatorExpiresAt) {
+      if (configState() !== "CONNECTED" || !config || !current || !valid()) return null;
+      const candidate = config, viewer = current, seq = configGeneration;
+      // Older injected adapters may not provide this display-only capability.
+      if (typeof candidate.readSavedConfiguration !== "function") return null;
+      const report = await candidate.readSavedConfiguration();
+      const now = Date.now(), expiry = candidate.expiresAt(), viewerExpiry = viewer.expiresAt();
+      if (candidate !== config || viewer !== current || seq !== configGeneration || !valid() || !candidate.isAuthenticated() || !viewer.isAuthenticated() || expiry === null || viewerExpiry === null || !isTrustedSavedDevtestConfiguration(report)) return null;
+      const observed = Date.parse(report.observedAt), end = Math.min(observed + 30000, expiry, viewerExpiry, operatorExpiresAt), reviewEnd = Math.min(observed + 300000, expiry, viewerExpiry, operatorExpiresAt);
+      if (!Number.isFinite(observed) || observed > now || !Number.isFinite(end) || end <= now || reviewEnd < end) return null;
+      const t = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+      const projection = Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, source: "RAILWAY_OAUTH", observedAt: report.observedAt, expiresAt: new Date(end).toISOString(), reviewExpiresAt: new Date(reviewEnd).toISOString(), status: report.status, reasons: Object.freeze(report.reasons.filter(r => SAVED_CONFIGURATION_REASONS.includes(r))), staged: report.staged, webDeploymentId: report.webDeploymentId, webSha: report.webSha, apiDeploymentId: report.apiDeploymentId, apiSha: report.apiSha, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
+      verifiedSavedConfigurations.add(projection); return projection;
+    },
     inspectDevtestMigration: (valid, expiry) => migrate(valid, expiry, (c, bound) => c.inspectConfigMigration(bound)),
     stageDevtestMigration: (review, valid, expiry) => migrate(valid, expiry, (c, bound) => c.stageConfigMigration(review, bound)),
     saveDevtestMigration: (review, valid, expiry) => migrate(valid, expiry, (c, bound) => c.saveConfigMigration(review, bound)),

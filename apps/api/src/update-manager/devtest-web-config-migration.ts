@@ -24,6 +24,8 @@ const canonical = (v: any): string => JSON.stringify(v, (_key, value) => object(
 const digest = (v: unknown) => createHash("sha256").update(canonical(v)).digest("hex");
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+export const SAVED_CONFIGURATION_REASONS = ["READ_FAILED", "IDENTITY_UNVERIFIED", "INCOMPLETE_RESPONSE", "BUILDER", "ROOT_DIRECTORY", "DOCKERFILE_PATH", "BUILD_COMMAND", "START_COMMAND", "HEALTHCHECK_PATH", "HEALTHCHECK_TIMEOUT", "RESTART_POLICY", "RESTART_RETRIES", "PRE_DEPLOY_COMMAND", "LEGACY_CONFIG_FILE", "STAGED_CHANGES"] as const;
+export type SavedConfigurationObservation = Readonly<{ status: "MATCH" | "MISMATCH" | "UNKNOWN"; reasons: readonly typeof SAVED_CONFIGURATION_REASONS[number][]; observedAt: string; staged: "EMPTY" | "PRESENT" | "UNKNOWN"; webDeploymentId: string | null; webSha: string | null; apiDeploymentId: string | null; apiSha: string | null; authorizedToDeploy: false; effectiveDeploymentConfiguration: "UNKNOWN" }>;
 type Active = { id: string; sha: string };
 type Snapshot = { config: Record<string, any>; patch: Record<string, any>; patchId: string | null; api: Active; web: Active; webRestartPolicy: "ON_FAILURE" | "ALWAYS" | "NEVER"; deployments: string[] };
 function active(v: unknown, serviceId: string): Active {
@@ -33,13 +35,18 @@ function active(v: unknown, serviceId: string): Active {
   if (!object(d) || !uuid(d.id) || d.status !== "SUCCESS" || !object(d.meta) || !sha(d.meta.commitHash)) return fail("INVALID_RESPONSE");
   return { id: d.id, sha: d.meta.commitHash };
 }
-function snapshot(raw: unknown, allowApplying = false): Snapshot {
+function configurationScope(raw: unknown) {
   const t = DEVTEST_MIGRATION_TARGET;
   if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return fail("INVALID_RESPONSE");
   const d = raw.data;
   if (!object(d.environment) || d.environment.id !== t.environmentId || d.environment.projectId !== t.projectId || !object(d.service) || d.service.id !== t.webServiceId || d.service.projectId !== t.projectId || !object(d.apiService) || d.apiService.id !== t.apiServiceId || d.apiService.projectId !== t.projectId) return fail("WRONG_TARGET");
   if (!object(d.environment.config) || !object(d.environment.config.services) || !object(d.environment.config.services[t.webServiceId]) || !object(d.environment.config.services[t.apiServiceId])) return fail("INVALID_RESPONSE");
   const api = active(d.api, t.apiServiceId), web = active(d.web, t.webServiceId);
+  if (api.id === web.id) return fail("WRONG_TARGET");
+  return { d, api, web };
+}
+function snapshot(raw: unknown, allowApplying = false): Snapshot {
+  const t = DEVTEST_MIGRATION_TARGET, { d, api, web } = configurationScope(raw);
   if (!["ON_FAILURE", "ALWAYS", "NEVER"].includes(d.web.restartPolicyType)) return fail("INVALID_RESPONSE");
   if (web.id !== webId || web.sha !== webSha) return fail("DEPLOYMENT_CHANGED");
   if (!object(d.deployments) || !Array.isArray(d.deployments.edges) || !d.deployments.edges.length || d.deployments.edges.length > 50) return fail("INVALID_RESPONSE");
@@ -94,7 +101,7 @@ function mergedConfig(s: Snapshot): Record<string, any> {
   w.configFile = p.configFile;
   return config;
 }
-function normalizeClears(config: Record<string, any>, webRestartPolicy: Snapshot["webRestartPolicy"]) {
+function normalizeClears(config: Record<string, any>, webRestartPolicy: unknown) {
   const c = clone(config), w = c.services[DEVTEST_MIGRATION_TARGET.webServiceId];
   if (w.build?.buildCommand === "") w.build.buildCommand = null;
   if (w.configFile === "") w.configFile = null;
@@ -103,6 +110,30 @@ function normalizeClears(config: Record<string, any>, webRestartPolicy: Snapshot
   if (object(w.deploy) && [undefined, null].includes(w.deploy.restartPolicyType) && webRestartPolicy === "ON_FAILURE") w.deploy.restartPolicyType = "ON_FAILURE";
   return c;
 }
+function migratedWebIssues(config: Record<string, any>, resolvedRestart: unknown): SavedConfigurationObservation["reasons"] {
+  const w = normalizeClears(config, resolvedRestart).services[DEVTEST_MIGRATION_TARGET.webServiceId];
+  const checks = {
+    BUILDER: w.build?.builder === "DOCKERFILE", ROOT_DIRECTORY: w.source?.rootDirectory === "/", DOCKERFILE_PATH: w.build?.dockerfilePath === "Dockerfile.web",
+    BUILD_COMMAND: w.build?.buildCommand === null, START_COMMAND: w.deploy?.startCommand === DEVTEST_MIGRATION_ADDITIONS.deploy.startCommand,
+    HEALTHCHECK_PATH: w.deploy?.healthcheckPath === "/", HEALTHCHECK_TIMEOUT: w.deploy?.healthcheckTimeout === 60,
+    RESTART_POLICY: resolvedRestart === "ON_FAILURE" && w.deploy?.restartPolicyType === "ON_FAILURE", RESTART_RETRIES: w.deploy?.restartPolicyMaxRetries === 3,
+    PRE_DEPLOY_COMMAND: same(w.deploy?.preDeployCommand, []), LEGACY_CONFIG_FILE: w.configFile === null,
+  };
+  return (Object.keys(checks) as (keyof typeof checks)[]).filter(key => !checks[key]);
+}
+/** Saved settings only. No historical SHA pin, migration review, mutation or release authority. */
+export function inspectSavedDevtestConfiguration(raw: unknown, observedAt = new Date().toISOString()): SavedConfigurationObservation {
+  const unknown = (reason: typeof SAVED_CONFIGURATION_REASONS[number]): SavedConfigurationObservation => Object.freeze({ status: "UNKNOWN", reasons: Object.freeze([reason]), observedAt, staged: "UNKNOWN", webDeploymentId: null, webSha: null, apiDeploymentId: null, apiSha: null, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
+  try {
+    const { d, api, web } = configurationScope(raw);
+    if (!Object.hasOwn(d, "environmentStagedChanges")) return unknown("INCOMPLETE_RESPONSE");
+    // Any patch, including a provider-empty resource shell, requires review.
+    const staged = d.environmentStagedChanges === null ? "EMPTY" : "PRESENT";
+    if (staged === "PRESENT" && (!object(d.environmentStagedChanges) || d.environmentStagedChanges.environmentId !== DEVTEST_MIGRATION_TARGET.environmentId)) return unknown("IDENTITY_UNVERIFIED");
+    const reasons = [...migratedWebIssues(d.environment.config, d.web.restartPolicyType), ...(staged === "PRESENT" ? ["STAGED_CHANGES" as const] : [])];
+    return Object.freeze({ status: reasons.length ? "MISMATCH" : "MATCH", reasons: Object.freeze(reasons), observedAt, staged, webDeploymentId: web.id, webSha: web.sha, apiDeploymentId: api.id, apiSha: api.sha, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
+  } catch (error) { return unknown(error instanceof MigrationFailure && error.code === "WRONG_TARGET" ? "IDENTITY_UNVERIFIED" : "INCOMPLETE_RESPONSE"); }
+}
 function savedConfigurationMatches(expected: Record<string, any>, after: Snapshot): boolean {
   const actual = normalizeClears(after.config, after.webRestartPolicy), wanted = clone(expected);
   const id = DEVTEST_MIGRATION_TARGET.webServiceId, web = actual.services[id], approved = wanted.services[id];
@@ -110,9 +141,7 @@ function savedConfigurationMatches(expected: Record<string, any>, after: Snapsho
   // RAILPACK setting to Railway's persisted DOCKERFILE representation. This is
   // not an equivalence for ServiceInstance.builder, precommit reads or the API.
   if (approved.build?.builder === "RAILPACK" && web.build?.builder === "DOCKERFILE") {
-    if (web.source?.rootDirectory !== "/" || web.build.dockerfilePath !== "Dockerfile.web"
-      || web.build.buildCommand !== null || web.configFile !== null || after.webRestartPolicy !== "ON_FAILURE"
-      || !object(web.deploy) || !Object.entries(DEVTEST_MIGRATION_ADDITIONS.deploy).every(([key, value]) => same(web.deploy[key], value))) return false;
+    if (migratedWebIssues(after.config, after.webRestartPolicy).length) return false;
     approved.build.builder = "DOCKERFILE";
   }
   // Every other field/resource/value must still match the reviewed merge.
