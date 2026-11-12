@@ -813,8 +813,31 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (!valid()) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!, start = Date.parse(String(evidence?.observedAt)), end = Date.parse(String(evidence?.expiresAt)), reviewEnd = Date.parse(String(evidence?.reviewExpiresAt));
       const match = !!(evidence && isTrustedBrowserWebSettings(evidence) && evidence.targetId === target.id && evidence.projectId === target.projectId && evidence.environmentId === target.environmentId && evidence.serviceId === target.webServiceId && evidence.scope === "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" && evidence.dockerfileOverride === "VERIFIED_EXPECTED" && typeof evidence.overrideDeploymentId === "string" && typeof evidence.overrideDeploymentSha === "string" && Number.isFinite(start) && Number.isFinite(end) && Number.isFinite(reviewEnd) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000 && reviewEnd >= end && reviewEnd - start <= 300000 && reviewEnd <= owner.expires);
+      // A separate, strictly sanitized projection is display-only even when
+      // the override is UNKNOWN. Never return provider JSON or arbitrary text.
+      const trusted = !!(evidence && isTrustedBrowserWebSettings(evidence) && evidence.targetId === target.id && evidence.projectId === target.projectId && evidence.environmentId === target.environmentId && evidence.serviceId === target.webServiceId && evidence.source === "RAILWAY_OAUTH" && evidence.provenance === "VERIFIED" && evidence.authorizedToDeploy === false && evidence.effectiveDeploymentConfiguration === "UNKNOWN" && ["SERVICE_SETTINGS_ONLY", "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE"].includes(String(evidence.scope)) && Number.isFinite(start) && Number.isFinite(end) && Number.isFinite(reviewEnd) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000 && reviewEnd >= end && reviewEnd - start <= 300000 && reviewEnd <= owner.expires);
+      const raw = trusted && evidence!.deploymentEvidence && typeof evidence!.deploymentEvidence === "object" && !Array.isArray(evidence!.deploymentEvidence) ? evidence!.deploymentEvidence as Record<string, any> : null;
+      const category = (value: unknown, allowed: readonly string[], fallback: string) => typeof value === "string" && allowed.includes(value) ? value : fallback;
+      const bound = !!(raw && raw.status === "OBSERVED" && raw.readStatus === "OBSERVED" && raw.metadata === "SOURCE_SHA_BOUND" && typeof raw.deploymentId === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(raw.deploymentId) && typeof raw.deploymentSha === "string" && /^[a-f0-9]{40}$/.test(raw.deploymentSha));
+      const fieldNames = ["builder", "dockerfilePath", "buildCommand", "rootDirectory", "startCommand", "preDeployCommand", "healthcheckPath", "healthcheckTimeout", "restartPolicyType", "restartPolicyMaxRetries"] as const;
+      const manifestFields = Object.fromEntries(fieldNames.map(name => [name, category(raw?.manifestFields?.[name], ["PRESENT", "NULL", "NOT_PROVIDED", "UNREADABLE"], "UNREADABLE")]));
+      const staged = evidence?.configFile === "UNSET" && evidence?.stagedChanges === "UNKNOWN" ? "UNKNOWN" : category(raw?.stagedChanges, ["NONE", "PRESENT", "UNKNOWN"], "UNKNOWN");
+      const fileEvidence = category(raw?.fileEvidence, ["BOUND", "NOT_PROVIDED", "NOT_BOUND", "UNREADABLE"], "UNREADABLE");
+      const diagnostic = trusted ? {
+        source: "RAILWAY_OAUTH", targetId: target.id,
+        observedAt: new Date(start).toISOString(), expiresAt: new Date(end).toISOString(), reviewExpiresAt: new Date(reviewEnd).toISOString(),
+        readStatus: raw ? category(raw.readStatus, ["OBSERVED", "ACCESS_DENIED", "READ_FAILED", "INVALID_RESPONSE", "TARGET_UNVERIFIED"], "READ_FAILED") : "NOT_ATTEMPTED",
+        deploymentBound: bound, deploymentId: bound ? raw!.deploymentId : null, deploymentSha: bound ? raw!.deploymentSha : null,
+        metadataPresence: category(raw?.metadataPresence, ["PRESENT", "NOT_PROVIDED", "UNREADABLE"], "UNREADABLE"),
+        manifestPresence: category(raw?.manifestPresence, ["PRESENT", "NOT_PROVIDED", "UNREADABLE"], "UNREADABLE"), manifestFields,
+        fileEvidence: fileEvidence === "BOUND" && !bound ? "UNREADABLE" : fileEvidence,
+        fileManifestPresence: bound && fileEvidence === "BOUND" ? category(raw?.fileManifestPresence, ["HAS_ENTRIES", "EMPTY", "UNREADABLE"], "UNREADABLE") : "UNREADABLE",
+        configFile: bound ? category(raw?.configFile, ["ACTIVE_LEGACY_FILE", "ACTIVE_NO_FILE", "ACTIVE_OTHER_FILE", "UNKNOWN"], "UNKNOWN") : "UNKNOWN",
+        snapshot: category(raw?.snapshot, ["IDENTIFIER_ONLY", "UNKNOWN"], "UNKNOWN"), stagedChanges: staged,
+        sufficiency: category(raw?.sufficiency, ["INCOMPLETE", "UNVERIFIED", "UNREADABLE"], "UNREADABLE"), effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false,
+      } : null;
       // This response is a display-only summary, not a browser-supplied proof.
-      return send(res, 200, JSON.stringify({ status: match ? "MATCH" : "UNKNOWN", observedAt: match ? evidence!.observedAt : null, expiresAt: match ? evidence!.expiresAt : null, reviewExpiresAt: match ? evidence!.reviewExpiresAt : null, authorizedToDeploy: false }), "application/json; charset=utf-8");
+      return send(res, 200, JSON.stringify({ status: match ? "MATCH" : "UNKNOWN", observedAt: match ? evidence!.observedAt : null, expiresAt: match ? evidence!.expiresAt : null, reviewExpiresAt: match ? evidence!.reviewExpiresAt : null, diagnostic, authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
     if (req.url === "/github-candidate" && oauth) {
       const owner = session, generation = ++owner.githubGeneration; owner.githubSelection = "source"; owner.approval = undefined; owner.intentId = undefined; owner.github = undefined; owner.githubProof = undefined;

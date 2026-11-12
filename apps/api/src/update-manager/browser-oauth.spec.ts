@@ -58,7 +58,7 @@ describe("operator-bound browser OAuth", () => {
     await vi.waitFor(async()=>expect(JSON.parse((await send('/oauth/devtest-config/status','GET',fetchHeaders)).body)).toMatchObject({state:'CONNECTED',diagnostic:'DEVTEST_GRANTED',authorizedToDeploy:false}));
     for(const path of ['/oauth/devtest-config/check?projectId=11111111-1111-4111-8111-111111111111','/oauth/devtest-config/check?serviceId=11111111-1111-4111-8111-111111111111'])expect((await send(path,'GET',fetchHeaders)).status).toBe(404);
     expect(configSettings).not.toHaveBeenCalled();
-    const configCheck=await send('/oauth/devtest-config/check','GET',fetchHeaders);expect(JSON.parse(configCheck.body)).toEqual({status:'UNKNOWN',observedAt:null,expiresAt:null,reviewExpiresAt:null,authorizedToDeploy:false});expect(configCheck.body).not.toContain('synthetic-config-secret');
+    const configCheck=await send('/oauth/devtest-config/check','GET',fetchHeaders);expect(JSON.parse(configCheck.body)).toEqual({status:'UNKNOWN',observedAt:null,expiresAt:null,reviewExpiresAt:null,diagnostic:null,authorizedToDeploy:false});expect(configCheck.body).not.toContain('synthetic-config-secret');
     for(const path of ['/web-only-install','/devtest-web-install'])expect((await send(path,'POST',{...same,cookie})).status).toBe(403);expect(writeCredential).not.toHaveBeenCalled();
     expect((await send('/oauth/devtest-config/status','GET',{...fetchHeaders,origin:'https://attacker.invalid'})).status).toBe(403);
     grantStatus='DEVTEST_NOT_GRANTED';expect((await send('/oauth/devtest-config/check','GET',fetchHeaders)).status).toBe(403);

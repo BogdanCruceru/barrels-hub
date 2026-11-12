@@ -80,7 +80,13 @@ export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIF
 class PermissionDenied extends Error { constructor(readonly statusCode: 401 | 403) { super("PROVIDER_ACCESS_DENIED"); } }
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
-type DeploymentEvidence = Readonly<{ status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; deploymentId: string | null; deploymentSha: string | null; metadata: "SOURCE_SHA_BOUND" | "UNKNOWN"; configFile: "ACTIVE_LEGACY_FILE" | "ACTIVE_NO_FILE" | "ACTIVE_OTHER_FILE" | "UNKNOWN"; snapshot: "IDENTIFIER_ONLY" | "UNKNOWN"; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false }>;
+type FieldPresence = "PRESENT" | "NULL" | "NOT_PROVIDED" | "UNREADABLE";
+const manifestFields = {
+  builder: ["build", "builder"], dockerfilePath: ["build", "dockerfilePath"], buildCommand: ["build", "buildCommand"], rootDirectory: ["rootDirectory"],
+  startCommand: ["deploy", "startCommand"], preDeployCommand: ["deploy", "preDeployCommand"], healthcheckPath: ["deploy", "healthcheckPath"], healthcheckTimeout: ["deploy", "healthcheckTimeout"], restartPolicyType: ["deploy", "restartPolicyType"], restartPolicyMaxRetries: ["deploy", "restartPolicyMaxRetries"],
+} as const;
+type ManifestFields = Readonly<Record<keyof typeof manifestFields, FieldPresence>>;
+type DeploymentEvidence = Readonly<{ status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; readStatus: "OBSERVED" | "ACCESS_DENIED" | "READ_FAILED" | "INVALID_RESPONSE" | "TARGET_UNVERIFIED"; deploymentId: string | null; deploymentSha: string | null; metadata: "SOURCE_SHA_BOUND" | "UNKNOWN"; metadataPresence: "PRESENT" | "NOT_PROVIDED" | "UNREADABLE"; manifestPresence: "PRESENT" | "NOT_PROVIDED" | "UNREADABLE"; manifestFields: ManifestFields; fileEvidence: "BOUND" | "NOT_PROVIDED" | "NOT_BOUND" | "UNREADABLE"; fileManifestPresence: "HAS_ENTRIES" | "EMPTY" | "UNREADABLE"; sufficiency: "INCOMPLETE" | "UNVERIFIED" | "UNREADABLE"; configFile: "ACTIVE_LEGACY_FILE" | "ACTIVE_NO_FILE" | "ACTIVE_OTHER_FILE" | "UNKNOWN"; snapshot: "IDENTIFIER_ONLY" | "UNKNOWN"; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false }>;
 type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "VERIFIED_EXPECTED" | "UNKNOWN"; overrideDeploymentId: string | null; overrideDeploymentSha: string | null; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; supportedServiceSettings: "MATCH" | "UNKNOWN"; supportedDeploymentId: string | null; supportedDeploymentSha: string | null; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; deploymentEvidence?: DeploymentEvidence; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
 type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string | null; status: string; createdAt: string }[]; historyCoverage: "ORDERED_PREFIX" | "UNKNOWN"; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
@@ -142,27 +148,49 @@ async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<u
  * SHA and possibly a file to that deployment; it does not attest effective
  * build/start settings. Staged values and manifest contents never leave here. */
 export async function readDevtestWebDeploymentEvidence(token: string, fetcher: Fetcher = fetch): Promise<DeploymentEvidence> {
-  const unknown = (): DeploymentEvidence => Object.freeze({ status: "UNKNOWN", provenance: "UNVERIFIED", deploymentId: null, deploymentSha: null, metadata: "UNKNOWN", configFile: "UNKNOWN", snapshot: "UNKNOWN", stagedChanges: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+  const fields = (manifest: unknown, absent: boolean): ManifestFields => Object.freeze(Object.fromEntries(Object.entries(manifestFields).map(([name, path]) => {
+    if (absent) return [name, "NOT_PROVIDED"];
+    let value: unknown = manifest;
+    for (const key of path) {
+      if (value === null) return [name, "NOT_PROVIDED"];
+      if (!object(value)) return [name, "UNREADABLE"];
+      if (!Object.hasOwn(value, key)) return [name, "NOT_PROVIDED"];
+      value = value[key];
+    }
+    return [name, value === null ? "NULL" : "PRESENT"];
+  })) as ManifestFields);
+  const unknown = (readStatus: DeploymentEvidence["readStatus"] = "READ_FAILED"): DeploymentEvidence => Object.freeze({ status: "UNKNOWN", provenance: "UNVERIFIED", readStatus, deploymentId: null, deploymentSha: null, metadata: "UNKNOWN", metadataPresence: "UNREADABLE", manifestPresence: "UNREADABLE", manifestFields: fields(undefined, false), fileEvidence: "UNREADABLE", fileManifestPresence: "UNREADABLE", sufficiency: "UNREADABLE", configFile: "UNKNOWN", snapshot: "UNKNOWN", stagedChanges: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
   if (typeof token !== "string" || !token || token.length > 8192) return unknown();
   try {
     return await projectedJson<DeploymentEvidence>(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_DEPLOYMENT_EVIDENCE_QUERY, variables: { serviceId: target.webServiceId, environmentId: target.environmentId } }) }, raw => {
-      if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return unknown();
+      if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return unknown("INVALID_RESPONSE");
       const { service, environment, serviceInstance: instance } = raw.data;
-      if (!object(service) || !object(environment) || !object(instance) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) return unknown();
+      if (!object(service) || !object(environment) || !object(instance) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) return unknown("TARGET_UNVERIFIED");
       const active = instance.activeDeployments[0];
-      if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || active.projectId !== target.projectId || active.environmentId !== target.environmentId || active.serviceId !== target.webServiceId || active.status !== "SUCCESS" || !object(active.meta) || typeof active.meta.commitHash !== "string" || !sha.test(active.meta.commitHash)) return unknown();
+      if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || active.projectId !== target.projectId || active.environmentId !== target.environmentId || active.serviceId !== target.webServiceId || active.status !== "SUCCESS") return unknown("TARGET_UNVERIFIED");
+      const hasMeta = Object.hasOwn(active, "meta"), meta = active.meta;
+      const metadataPresence = !hasMeta ? "UNREADABLE" as const : meta === null ? "NOT_PROVIDED" as const : object(meta) ? "PRESENT" as const : "UNREADABLE" as const;
+      const hasManifest = object(meta) && Object.hasOwn(meta, "serviceManifest"), manifest = object(meta) ? meta.serviceManifest : undefined;
+      const manifestPresence = metadataPresence === "NOT_PROVIDED" || metadataPresence === "PRESENT" && (!hasManifest || manifest === null) ? "NOT_PROVIDED" as const : object(manifest) ? "PRESENT" as const : "UNREADABLE" as const;
+      const manifestFieldPresence = fields(manifest, manifestPresence === "NOT_PROVIDED");
+      const sufficiency = manifestPresence === "UNREADABLE" || Object.values(manifestFieldPresence).includes("UNREADABLE") ? "UNREADABLE" as const : manifestPresence === "NOT_PROVIDED" || Object.values(manifestFieldPresence).includes("NOT_PROVIDED") ? "INCOMPLETE" as const : "UNVERIFIED" as const;
+      const stagedChanges = !Object.hasOwn(raw.data, "environmentStagedChanges") ? "UNKNOWN" as const : raw.data.environmentStagedChanges === null ? "NONE" as const : "PRESENT" as const;
+      const snapshot = typeof active.snapshotId === "string" && uuid.test(active.snapshotId) ? "IDENTIFIER_ONLY" as const : "UNKNOWN" as const;
       const file = instance.resolvedFileConfig;
+      const hasFile = Object.hasOwn(instance, "resolvedFileConfig");
+      const fileEvidence = !hasFile ? "UNREADABLE" as const : file === null ? "NOT_PROVIDED" as const : !object(file) || typeof file.deploymentId !== "string" || !uuid.test(file.deploymentId) || typeof file.commitHash !== "string" || !sha.test(file.commitHash) || !Object.hasOwn(file, "configFile") || file.configFile !== null && (typeof file.configFile !== "string" || file.configFile.length < 1 || file.configFile.length > 1024) || !object(file.fileManifest) || !object(meta) || typeof meta.commitHash !== "string" || !sha.test(meta.commitHash) ? "UNREADABLE" as const : file.deploymentId !== active.id || file.commitHash !== meta.commitHash ? "NOT_BOUND" as const : "BOUND" as const;
+      if (!object(meta) || typeof meta.commitHash !== "string" || !sha.test(meta.commitHash)) return Object.freeze({ ...unknown("OBSERVED"), metadataPresence, manifestPresence, manifestFields: manifestFieldPresence, fileEvidence, sufficiency, stagedChanges, snapshot });
       let configFile: DeploymentEvidence["configFile"] = "UNKNOWN";
-      if (object(file) && file.deploymentId === active.id && file.commitHash === active.meta.commitHash && Object.hasOwn(file, "configFile") && object(file.fileManifest)) {
+      if (fileEvidence === "BOUND" && object(file) && object(file.fileManifest)) {
         if (file.configFile === null && Object.keys(file.fileManifest).length === 0) configFile = "ACTIVE_NO_FILE";
         else if (file.configFile === "/apps/web/railway.toml" || file.configFile === "apps/web/railway.toml") configFile = "ACTIVE_LEGACY_FILE";
         else if (typeof file.configFile === "string" && file.configFile.length > 0 && file.configFile.length <= 1024) configFile = "ACTIVE_OTHER_FILE";
       }
-      const stagedChanges = !Object.hasOwn(raw.data, "environmentStagedChanges") ? "UNKNOWN" as const : raw.data.environmentStagedChanges === null ? "NONE" as const : "PRESENT" as const;
-      return Object.freeze({ status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, deploymentId: active.id, deploymentSha: active.meta.commitHash, metadata: "SOURCE_SHA_BOUND" as const, configFile, snapshot: typeof active.snapshotId === "string" && uuid.test(active.snapshotId) ? "IDENTIFIER_ONLY" as const : "UNKNOWN" as const, stagedChanges, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
+      const fileManifestPresence = fileEvidence === "BOUND" && object(file) && object(file.fileManifest) ? Object.keys(file.fileManifest).length ? "HAS_ENTRIES" as const : "EMPTY" as const : "UNREADABLE" as const;
+      return Object.freeze({ status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, readStatus: "OBSERVED" as const, deploymentId: active.id, deploymentSha: meta.commitHash, metadata: "SOURCE_SHA_BOUND" as const, metadataPresence, manifestPresence, manifestFields: manifestFieldPresence, fileEvidence, fileManifestPresence, sufficiency, configFile, snapshot, stagedChanges, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
     });
-  } catch { return unknown(); }
+  } catch (error) { return unknown(error instanceof PermissionDenied ? "ACCESS_DENIED" : "READ_FAILED"); }
 }
 
 /** Project only fixed diagnostic categories; never return provider identities. */

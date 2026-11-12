@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { get } from "node:http";
+import { get, request } from "node:http";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createLocalOAuthSession } from "./railway-oauth-local";
+import { createLocalStatusServer } from "./local-status-server";
 
 const provider = vi.hoisted(() => ({ responses: [] as unknown[], requests: [] as {query:string;variables:unknown}[] }));
 vi.mock("node:https", async () => {
@@ -25,6 +26,33 @@ import { createBrowserOAuth, isTrustedBrowserWebSettings } from "./browser-oauth
 import { checkTrustedDevtestProjectGrant, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings } from "./railway-oauth-transport";
 
 describe("DevTest Railway configuration evidence boundary", () => {
+  it("returns authenticated deployment diagnostics through the standalone check without exposing provider values", async () => {
+    const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='development-test')!,id='22222222-2222-4222-8222-222222222222',sha='b'.repeat(40),pass='synthetic-operator-password-123456';
+    const service={id:target.webServiceId,projectId:target.projectId},environment={id:target.environmentId,projectId:target.projectId};
+    const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:null,preDeployCommand:null,rootDirectory:null,healthcheckPath:null,builder:'RAILPACK',dockerfilePath:null,railwayConfigFile:'/apps/web/railway.toml'};
+    const settings={data:{service,environment,serviceInstance:instance}},override={data:{service,environment,serviceInstance:{...instance,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:sha}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:'Dockerfile.web',SECRET:'synthetic-private-variable'}}};
+    const metadata={data:{service,environment,environmentStagedChanges:null,serviceInstance:{serviceId:target.webServiceId,environmentId:target.environmentId,activeDeployments:[{id,projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,status:'SUCCESS',meta:{commitHash:sha,serviceManifest:{build:{builder:'DOCKERFILE',dockerfilePath:'synthetic-private-path'},deploy:{startCommand:'synthetic-private-command'}}},snapshotId:null}],resolvedFileConfig:{deploymentId:id,commitHash:sha,configFile:'/apps/web/railway.toml',fileManifest:{secret:'synthetic-private-manifest'}}}}};
+    const fakeBase={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:()=>true,expiresAt:()=>Date.now()+60000};
+    const viewer=fakeBase as unknown as ReturnType<typeof createLocalOAuthSession>,config={...fakeBase,readSettings:async()=>readTrustedDevtestConfigSettings('synthetic-private-token')} as unknown as ReturnType<typeof createLocalOAuthSession>;
+    const oauth=createBrowserOAuth(()=>viewer,()=>config),server=createLocalStatusServer(pass,'synthetic',undefined,oauth,undefined,()=>{throw Error('UNEXPECTED_JOURNAL')},()=>{throw Error('UNEXPECTED_JOURNAL')});
+    const log=vi.spyOn(console,'log'),error=vi.spyOn(console,'error');
+    try {
+      await new Promise<void>(done=>server.listen(0,'127.0.0.1',done));const address=server.address();if(!address||typeof address==='string')throw Error('BIND_INVALID');
+      const host=`127.0.0.1:${address.port}`,origin=`http://${host}`;
+      const send=(path:string,method:string,headers:Record<string,string>)=>new Promise<{status:number;body:string;cookie:string}>((done,fail)=>{const req=request({hostname:'127.0.0.1',port:address.port,path,method,headers:{host,...headers}},res=>{let body='';res.setEncoding('utf8');res.on('data',part=>body+=part);res.on('end',()=>done({status:res.statusCode??0,body,cookie:res.headers['set-cookie']?.[0]?.split(';')[0]??''}));});req.on('error',fail);req.end()});
+      const nav={'sec-fetch-site':'none','sec-fetch-mode':'navigate','sec-fetch-dest':'document',authorization:'Basic '+Buffer.from('operator:'+pass).toString('base64')};
+      const cookie=(await send('/','GET',nav)).cookie,read={'sec-fetch-site':'same-origin','sec-fetch-mode':'cors','sec-fetch-dest':'empty',cookie},post={...read,origin,'x-update-manager-request':'1','content-length':'0'};
+      expect((await send('/oauth/start','POST',post)).status).toBe(200);await vi.waitFor(()=>expect(oauth.state()).toBe('CONNECTED'));
+      expect((await send('/oauth/devtest-config/start','POST',post)).status).toBe(200);await vi.waitFor(()=>expect(oauth.devtestConfigState!()).toBe('CONNECTED'));
+      provider.requests=[];provider.responses=[settings,override,metadata];
+      const result=await send('/oauth/devtest-config/check','GET',read);expect(result.status).toBe(200);
+      expect(JSON.parse(result.body)).toMatchObject({status:'MATCH',diagnostic:{source:'RAILWAY_OAUTH',targetId:'development-test',readStatus:'OBSERVED',deploymentBound:true,deploymentId:id,deploymentSha:sha,metadataPresence:'PRESENT',manifestPresence:'PRESENT',manifestFields:{builder:'PRESENT',dockerfilePath:'PRESENT',startCommand:'PRESENT',healthcheckPath:'NOT_PROVIDED'},fileEvidence:'BOUND',fileManifestPresence:'HAS_ENTRIES',configFile:'ACTIVE_LEGACY_FILE',stagedChanges:'NONE',sufficiency:'INCOMPLETE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false},authorizedToDeploy:false});
+      expect(provider.requests).toHaveLength(3);expect(provider.requests.every(r=>!/\bmutation\b/i.test(r.query))).toBe(true);expect(provider.requests.at(-1)?.variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId});
+      expect(JSON.stringify([result.body,log.mock.calls,error.mock.calls])).not.toMatch(/synthetic-private|DOCKERFILE|synthetic-private-manifest/);
+      provider.requests=[];provider.responses=[settings,override,{errors:[{message:'synthetic-private-provider-error'}]}];
+      const failed=JSON.parse((await send('/oauth/devtest-config/check','GET',read)).body);expect(failed).toMatchObject({status:'MATCH',diagnostic:{readStatus:'INVALID_RESPONSE',metadataPresence:'UNREADABLE',manifestFields:{builder:'UNREADABLE'},fileEvidence:'UNREADABLE',sufficiency:'UNREADABLE',effectiveDeploymentConfiguration:'UNKNOWN'}});expect(JSON.stringify(failed)).not.toContain('synthetic-private');
+    } finally {oauth.close();server.closeAllConnections();if(server.listening)await new Promise<void>(done=>server.close(()=>done()));log.mockRestore();error.mockRestore();}
+  });
   it("uses a multi-project grant only to inspect the fixed DevTest Web target", async () => {
     const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==="development-test")!,other='11111111-1111-4111-8111-111111111111',id='22222222-2222-4222-8222-222222222222',sha='b'.repeat(40);
     const grant={data:{externalWorkspaces:[{projects:[{id:other}]},{projects:[{id:target.projectId},{id:target.projectId}]}]}};

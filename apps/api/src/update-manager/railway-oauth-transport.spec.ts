@@ -205,14 +205,38 @@ describe("DevTest authenticated deployment metadata diagnostics", () => {
   const run=async(value:unknown)=>readDevtestWebDeploymentEvidence('synthetic-private-token',vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{const request=JSON.parse(String(init?.body));expect(request.variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId});expect(request.query).toContain('activeDeployments');expect(request.query).toContain('resolvedFileConfig');expect(request.query).not.toMatch(/\bmutation\b|variablesForServiceDeployment/i);return response(value)}));
   it('projects a fixed active deployment and matching file provenance without claiming effective settings',async()=>{
     const raw=payload();raw.data.environmentStagedChanges={hidden:'synthetic-private-stage'};
-    const result=await run(raw);expect(result).toMatchObject({status:'OBSERVED',provenance:'UNVERIFIED',deploymentId:id,deploymentSha:commit,metadata:'SOURCE_SHA_BOUND',configFile:'ACTIVE_LEGACY_FILE',snapshot:'IDENTIFIER_ONLY',stagedChanges:'PRESENT',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});expect(isTrustedDevtestWebSettings(result)).toBe(false);
-    expect(JSON.stringify(result)).not.toMatch(/synthetic-private|startCommand|fileManifest/);
+    const result=await run(raw);expect(result).toMatchObject({status:'OBSERVED',provenance:'UNVERIFIED',readStatus:'OBSERVED',deploymentId:id,deploymentSha:commit,metadata:'SOURCE_SHA_BOUND',metadataPresence:'PRESENT',manifestPresence:'NOT_PROVIDED',fileEvidence:'BOUND',fileManifestPresence:'HAS_ENTRIES',sufficiency:'INCOMPLETE',configFile:'ACTIVE_LEGACY_FILE',snapshot:'IDENTIFIER_ONLY',stagedChanges:'PRESENT',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});expect(isTrustedDevtestWebSettings(result)).toBe(false);
+    expect(JSON.stringify(result)).not.toMatch(/synthetic-private|"fileManifest":/);
     const noFile=payload();noFile.data.serviceInstance.resolvedFileConfig.configFile=null;noFile.data.serviceInstance.resolvedFileConfig.fileManifest={} as never;
-    expect(await run(noFile)).toMatchObject({configFile:'ACTIVE_NO_FILE',stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN'});
+    expect(await run(noFile)).toMatchObject({configFile:'ACTIVE_NO_FILE',fileManifestPresence:'EMPTY',stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN'});
     const stale=payload();stale.data.serviceInstance.resolvedFileConfig.deploymentId=snapshot;
-    expect(await run(stale)).toMatchObject({metadata:'SOURCE_SHA_BOUND',configFile:'UNKNOWN',effectiveDeploymentConfiguration:'UNKNOWN'});
+    expect(await run(stale)).toMatchObject({metadata:'SOURCE_SHA_BOUND',fileEvidence:'NOT_BOUND',fileManifestPresence:'UNREADABLE',configFile:'UNKNOWN',effectiveDeploymentConfiguration:'UNKNOWN'});
     const absent=payload();delete (absent.data as Partial<typeof absent.data>).environmentStagedChanges;
     expect((await run(absent)).stagedChanges).toBe('UNKNOWN');
+  });
+  it('reports only fixed presence categories for a deployment-bound serviceManifest',async()=>{
+    const raw=payload();
+    Object.assign(raw.data.serviceInstance.activeDeployments[0]!.meta,{serviceManifest:{rootDirectory:'synthetic-private-root',build:{builder:'DOCKERFILE',dockerfilePath:'synthetic-private-path',buildCommand:null},deploy:{startCommand:'synthetic-private-command',preDeployCommand:[],healthcheckPath:'/',healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3},variables:{PASSWORD:'synthetic-private-secret'}}});
+    const result=await run(raw);
+    expect(result).toMatchObject({readStatus:'OBSERVED',metadataPresence:'PRESENT',manifestPresence:'PRESENT',fileEvidence:'BOUND',sufficiency:'UNVERIFIED',manifestFields:{builder:'PRESENT',dockerfilePath:'PRESENT',buildCommand:'NULL',rootDirectory:'PRESENT',startCommand:'PRESENT',preDeployCommand:'PRESENT',healthcheckPath:'PRESENT',healthcheckTimeout:'PRESENT',restartPolicyType:'PRESENT',restartPolicyMaxRetries:'PRESENT'},effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+    expect(JSON.stringify(result)).not.toMatch(/synthetic-private|PASSWORD|DOCKERFILE/);
+    const partial=payload();Object.assign(partial.data.serviceInstance.activeDeployments[0]!.meta,{serviceManifest:{build:{builder:'synthetic-private-builder'},deploy:{}}});
+    expect(await run(partial)).toMatchObject({manifestPresence:'PRESENT',sufficiency:'INCOMPLETE',manifestFields:{builder:'PRESENT',dockerfilePath:'NOT_PROVIDED',startCommand:'NOT_PROVIDED'},effectiveDeploymentConfiguration:'UNKNOWN'});
+  });
+  it('distinguishes a null provider result from an unreadable or unbound response',async()=>{
+    const absent=payload();Object.assign(absent.data.serviceInstance.activeDeployments[0]!,{meta:null});Object.assign(absent.data.serviceInstance,{resolvedFileConfig:null});
+    expect(await run(absent)).toMatchObject({status:'UNKNOWN',readStatus:'OBSERVED',metadataPresence:'NOT_PROVIDED',manifestPresence:'NOT_PROVIDED',fileEvidence:'NOT_PROVIDED',sufficiency:'INCOMPLETE',stagedChanges:'NONE',snapshot:'IDENTIFIER_ONLY',effectiveDeploymentConfiguration:'UNKNOWN'});
+    const missing=payload();delete (missing.data.serviceInstance.activeDeployments[0] as Partial<typeof missing.data.serviceInstance.activeDeployments[0]>).meta;delete (missing.data.serviceInstance as Partial<typeof missing.data.serviceInstance>).resolvedFileConfig;
+    expect(await run(missing)).toMatchObject({status:'UNKNOWN',readStatus:'OBSERVED',metadataPresence:'UNREADABLE',fileEvidence:'UNREADABLE',sufficiency:'UNREADABLE',effectiveDeploymentConfiguration:'UNKNOWN'});
+    const unbound=payload();unbound.data.serviceInstance.resolvedFileConfig.commitHash='c'.repeat(40);
+    expect(await run(unbound)).toMatchObject({status:'OBSERVED',fileEvidence:'NOT_BOUND',configFile:'UNKNOWN',effectiveDeploymentConfiguration:'UNKNOWN'});
+    const denied=await readDevtestWebDeploymentEvidence('synthetic-token',vi.fn(async()=>response({},403)));
+    const offline=await readDevtestWebDeploymentEvidence('synthetic-token',vi.fn(async()=>{throw Error('synthetic-private-network')}));
+    const invalid=await run({errors:[{message:'synthetic-private-error'}]});
+    expect(denied).toMatchObject({readStatus:'ACCESS_DENIED',metadataPresence:'UNREADABLE',manifestFields:{builder:'UNREADABLE'},fileEvidence:'UNREADABLE',sufficiency:'UNREADABLE'});
+    expect(offline).toMatchObject({readStatus:'READ_FAILED',metadataPresence:'UNREADABLE',manifestFields:{builder:'UNREADABLE'},fileEvidence:'UNREADABLE',sufficiency:'UNREADABLE'});
+    expect(invalid).toMatchObject({readStatus:'INVALID_RESPONSE',metadataPresence:'UNREADABLE',manifestFields:{builder:'UNREADABLE'},fileEvidence:'UNREADABLE',sufficiency:'UNREADABLE'});
+    expect(JSON.stringify([denied,offline,invalid])).not.toContain('synthetic-private');
   });
   it('rejects wrong target, ambiguous deployment, invalid metadata and provider errors',async()=>{
     const samples:unknown[]=[];

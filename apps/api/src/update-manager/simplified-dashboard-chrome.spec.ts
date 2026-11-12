@@ -83,7 +83,9 @@ async function exercise(viewport: { width: number; height: number }, test: (page
     if(!fixture.connected || fixture.settingsMode==='none')return null;
     const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=['stale','override-stale'].includes(fixture.settingsMode)?now-60000:now;
     const override=fixture.settingsMode.startsWith('override-');
-    const deploymentEvidence=fixture.deploymentEvidenceMode==='none'?null:{status:'OBSERVED',metadata:'SOURCE_SHA_BOUND',deploymentId:fixture.deploymentEvidenceMode==='wrong'?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',deploymentSha:devSource,configFile:'ACTIVE_LEGACY_FILE',snapshot:'IDENTIFIER_ONLY',stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false};
+    const mode=fixture.deploymentEvidenceMode, fieldNames=['builder','dockerfilePath','buildCommand','rootDirectory','startCommand','preDeployCommand','healthcheckPath','healthcheckTimeout','restartPolicyType','restartPolicyMaxRetries'];
+    const deploymentEvidence=mode==='none'?null:{status:mode==='unreadable'?'UNKNOWN':'OBSERVED',provenance:'UNVERIFIED',readStatus:mode==='unreadable'?'ACCESS_DENIED':'OBSERVED',metadata:'SOURCE_SHA_BOUND',metadataPresence:mode==='unreadable'?'UNREADABLE':'PRESENT',manifestPresence:mode==='missing'?'NOT_PROVIDED':mode==='unreadable'?'UNREADABLE':'PRESENT',manifestFields:Object.fromEntries(fieldNames.map(key=>[key,mode==='missing'?'NOT_PROVIDED':mode==='unreadable'?'UNREADABLE':'PRESENT'])),fileEvidence:mode==='missing'?'NOT_PROVIDED':mode==='unreadable'?'UNREADABLE':'BOUND',fileManifestPresence:'HAS_ENTRIES',sufficiency:mode==='missing'?'INCOMPLETE':mode==='unreadable'?'UNREADABLE':'UNVERIFIED',deploymentId:mode==='wrong'?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',deploymentSha:devSource,configFile:'ACTIVE_LEGACY_FILE',snapshot:'IDENTIFIER_ONLY',stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false,syntheticExtra:'synthetic-private-value'};
+    if(mode==='tainted'&&deploymentEvidence){deploymentEvidence.metadataPresence='synthetic-private-metadata';deploymentEvidence.deploymentSha='synthetic-private-sha';deploymentEvidence.manifestFields.builder='synthetic-private-field';}
     const proof={targetId:t.id,projectId:['wrong-target','override-wrong-target'].includes(fixture.settingsMode)?'wrong':t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:override?'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE':'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),reviewExpiresAt:new Date(start+(fixture.settingsMode==='override-overlong-review'?300001:300000)).toISOString(),build:'EXPECTED_WEB_BUILD',start:'DEV_SERVER_SETTING',preDeploy:fixture.settingsMode==='override-predeploy'?'PRESENT':'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'UNSET',dockerfileOverride:override?'VERIFIED_EXPECTED':'PRESENT',overrideDeploymentId:fixture.settingsMode==='override-wrong-deployment'?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:devSource,configFile:'EXPECTED_SERVICE_FILE',deploymentEvidence,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false};
     if(fixture.settingsMode==='static-good'){proof.dockerfile='EXPECTED_SERVICE_PATH';proof.dockerfileOverride='ABSENT';}
     if(fixture.settingsMode!=='forged')fixture.settingsProofs.add(proof);return proof;
@@ -385,13 +387,31 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   },30000);
   it("checks the DevTest configuration through a separate consent action without enabling deployment",async()=>{
     await exercise({width:1280,height:800},async page=>{
-      fixture.settingsMode='override-valid';
+      fixture.settingsMode='override-valid';fixture.deploymentEvidenceMode='bound';
       await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
       const checked=page.waitForResponse(response=>new URL(response.url()).pathname==='/oauth/devtest-config/check');await page.locator('#connect-devtest-config').click();
       await expect.poll(async()=>await page.locator('#devtest-config-status').innerText(),{timeout:5000}).toContain('MATCH');
       const summary=await (await checked).json();expect(Date.parse(summary.reviewExpiresAt)-Date.parse(summary.observedAt)).toBe(300000);expect(Date.parse(summary.expiresAt)-Date.parse(summary.observedAt)).toBe(25000);
+      expect(summary.diagnostic).toMatchObject({source:'RAILWAY_OAUTH',targetId:'development-test',deploymentBound:true,metadataPresence:'PRESENT',manifestPresence:'PRESENT',fileEvidence:'BOUND',fileManifestPresence:'HAS_ENTRIES',sufficiency:'UNVERIFIED',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+      expect(JSON.stringify(summary)).not.toContain('synthetic-private');
+      const detail=await page.locator('#devtest-config-evidence').innerText();expect(detail).toContain('Railway OAuth');expect(detail).toContain('22222222-2222-2222-2222-222222222222');expect(detail).toContain(devSource);expect(detail).toContain('deployment.meta este prezent');expect(detail).toContain('serviceManifest este prezent');expect(detail).toContain('resolvedFileConfig este asociat');expect(detail).toContain('manifestul fișierului conține intrări');expect(detail).toContain('Configurația efectivă rămâne neverificată');expect(detail).not.toContain('synthetic-private');
       expect(fixture.requests).toContain('/oauth/devtest-config/start');expect(fixture.requests).toContain('/oauth/devtest-config/check');expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
       expect(await page.locator('#devtest-config-status').innerText()).toContain('păstrat pentru revizuire');expect(await page.locator('#devtest-config-status').innerText()).toContain('Nu autorizează instalarea');
+    });
+  },30000);
+  it('distinguishes evidence not supplied by Railway from an unreadable response',async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      fixture.settingsMode='valid';fixture.deploymentEvidenceMode='missing';
+      await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      await page.locator('#connect-devtest-config').click();
+      await expect.poll(async()=>await page.locator('#devtest-config-evidence').innerText()).toContain('serviceManifest nu a fost inclus de Railway în acest răspuns');
+      let detail=await page.locator('#devtest-config-evidence').innerText();expect(detail).toContain('resolvedFileConfig nu a fost inclus de Railway în acest răspuns');expect(detail).toContain('Câmpurile recunoscute sunt incomplete');expect(await page.locator('#devtest-config-status').innerText()).toContain('UNKNOWN');
+      fixture.deploymentEvidenceMode='unreadable';await page.locator('#connect-devtest-config').click();
+      await expect.poll(async()=>await page.locator('#devtest-config-evidence').innerText()).toContain('Railway a refuzat citirea metadatelor');
+      detail=await page.locator('#devtest-config-evidence').innerText();expect(detail).toContain('Configurația efectivă rămâne neverificată');expect(detail).not.toContain('nu a fost inclus');expect(detail).not.toContain('synthetic-private');
+      fixture.deploymentEvidenceMode='tainted';const sanitized=await page.evaluate(async()=>await (await fetch('/oauth/devtest-config/check',{credentials:'same-origin',cache:'no-store'})).json());expect(sanitized.diagnostic).toMatchObject({deploymentBound:false,deploymentSha:null,metadataPresence:'UNREADABLE',fileEvidence:'UNREADABLE',manifestFields:{builder:'UNREADABLE'},effectiveDeploymentConfiguration:'UNKNOWN'});expect(JSON.stringify(sanitized)).not.toContain('synthetic-private');
+      fixture.settingsMode='forged';const forged=await page.evaluate(async()=>await (await fetch('/oauth/devtest-config/check',{credentials:'same-origin',cache:'no-store'})).json());expect(forged.diagnostic).toBeNull();
+      expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.requests).not.toContain('/devtest-web-install');
     });
   },30000);
   it("shows satisfied DevTest static-Web recovery with authenticated synthetic evidence and separate approval",async()=>{
@@ -445,11 +465,11 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   },30000);
   it("keeps the historical review for five minutes but expires live freshness after thirty seconds",async()=>{
     await exercise({width:1280,height:800},async page=>{
-      await page.clock.install();fixture.settingsMode='override-valid';await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      await page.clock.install();fixture.settingsMode='override-valid';fixture.deploymentEvidenceMode='bound';await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
       await page.locator('#connect-devtest-config').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
-      await page.clock.fastForward(31000);let text=await page.locator('#devtest-config-status').innerText();expect(text).toContain('MATCH');expect(text).toContain('Dovada proaspătă a expirat');expect(text).toContain('Nu autorizează instalarea');
+      await page.clock.fastForward(31000);let text=await page.locator('#devtest-config-status').innerText();expect(text).toContain('MATCH');expect(text).toContain('Dovada proaspătă a expirat');expect(text).toContain('Nu autorizează instalarea');expect(await page.locator('#devtest-config-evidence').innerText()).toContain('dovada proaspătă a expirat');
       await page.clock.fastForward(268000);text=await page.locator('#devtest-config-status').innerText();expect(text).toContain('MATCH');expect(text).toContain('păstrat pentru revizuire');
-      await page.clock.fastForward(2000);expect(await page.locator('#devtest-config-status').innerText()).toContain('perioada de revizuire a expirat');
+      await page.clock.fastForward(2000);expect(await page.locator('#devtest-config-status').innerText()).toContain('perioada de revizuire a expirat');expect(await page.locator('#devtest-config-evidence').innerText()).toContain('Diagnosticul configurației efective a expirat');
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
     });
   },30000);
@@ -472,16 +492,17 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await page.locator('#connect-devtest-config').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
       for(const mode of ['override-stale','override-wrong-target','override-overlong-review']){
         fixture.settingsMode=mode;const result=await page.evaluate(async()=>{const r=await fetch('/oauth/devtest-config/check',{credentials:'same-origin',cache:'no-store'});return r.json()});
-        expect(result).toEqual({status:'UNKNOWN',observedAt:null,expiresAt:null,reviewExpiresAt:null,authorizedToDeploy:false});
+        expect(result).toEqual({status:'UNKNOWN',observedAt:null,expiresAt:null,reviewExpiresAt:null,diagnostic:null,authorizedToDeploy:false});
       }
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
     });
   },30000);
   it("clears the review display on local logout",async()=>{
     await exercise({width:1280,height:800},async page=>{
-      fixture.settingsMode='override-valid';await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
+      fixture.settingsMode='override-valid';fixture.deploymentEvidenceMode='bound';await page.evaluate(()=>{(window as any).open=()=>({opener:null,location:{replace:()=>{}},close:()=>{}})});
       await page.locator('#connect-devtest-config').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('MATCH');
       await page.locator('#logout').click();await expect.poll(async()=>await page.locator('#devtest-config-status').innerText()).toContain('Sesiunea de verificare DevTest a fost închisă');
+      expect(await page.locator('#devtest-config-evidence').innerText()).toBe('');
       expect(fixture.credentialReads).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
     });
   },30000);
