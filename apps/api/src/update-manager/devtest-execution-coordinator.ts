@@ -162,7 +162,7 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   const independentDevtestConfiguration = isDevtest && githubValid && railwayValid && diffValid && policy?.profile === "DEVTEST_WEB_ONLY" && policy.configuration === "PASS";
   const configurationReady = (recoveryVerified || independentDevtestConfiguration) && allChecksPass(requiredRecovery.filter(([id]) => id === "web_configuration"));
   for (const [id, reason] of requiredRecovery) if (id === "web_configuration" ? !configurationReady : !recoveryVerified || !recovery.checks.some((check: Record<string, unknown>) => check.id === id && passesRecoveryCheck(id, check))) stops.add(reason);
-  if (isDevtest && Array.isArray(policy?.configurationReasons)) for (const code of ["CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED", "SUPPORTED_SERVICE_SETTINGS_UNVERIFIED", "EFFECTIVE_CONFIGURATION_UNVERIFIED"]) if (policy.configurationReasons.includes(code)) stops.add(code);
+  if (isDevtest && Array.isArray(policy?.configurationReasons)) for (const code of ["CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED", "SUPPORTED_SERVICE_SETTINGS_UNVERIFIED", "RAILWAY_STAGED_CHANGES_UNVERIFIED", "EFFECTIVE_CONFIGURATION_UNVERIFIED"]) if (policy.configurationReasons.includes(code)) stops.add(code);
   if (!recoveryReady) stops.add("INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED");
 
   let evidenceHash: string | null = null;

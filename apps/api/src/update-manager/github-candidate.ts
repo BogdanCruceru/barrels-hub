@@ -7,6 +7,7 @@ const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/head
 const REPO_PATH = "/repos/BogdanCruceru/barrels-hub";
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const sha = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
+const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
 const COMPARE_PAGE_SIZE = 100, MAX_DEVTEST_COMPARE_COMMITS = 1000;
 // These are the reviewed build-input blobs, not release-candidate SHAs.
 const REVIEWED_WEB_INPUTS = Object.freeze({ dockerfile: "e2da41984f56ab70af4a30a8580260886068c0c4", caddy: "880806f58fe509b159e844b4fdf3d91ae1f693ac", legacyConfig: "55de7d3e510a3587f5b3f92838cdcffda0153c0b" });
@@ -53,6 +54,23 @@ export function combineDevtestComparePages(pages: unknown[], base: string, candi
   }
   const combined = { ...first, commits };
   return assessDevtestWebDiff(combined, base, candidate) === "UNKNOWN" ? null : combined;
+}
+
+/** A complete GitHub comparison can establish source parity only. The Web
+ * behavior, running API build and live database compatibility remain unknown. */
+export function assessDevtestApiSourceDiff(raw: unknown, apiSha: string, candidate: string): "MATCH" | "DIFFERENT" | "UNKNOWN" {
+  if (!sha(apiSha) || !sha(candidate) || apiSha === candidate || !obj(raw) || !obj(raw.base_commit) || raw.base_commit.sha !== apiSha || !obj(raw.merge_base_commit) || raw.merge_base_commit.sha !== apiSha || raw.status !== "ahead" || !Number.isSafeInteger(raw.total_commits) || (raw.total_commits as number) < 1 || raw.ahead_by !== raw.total_commits || raw.behind_by !== 0 || !Array.isArray(raw.commits) || raw.commits.length !== 1 || !obj(raw.commits[0]) || !sha(raw.commits[0].sha) || raw.total_commits === 1 && raw.commits[0].sha !== candidate || !Array.isArray(raw.files) || raw.files.length >= 300) return "UNKNOWN";
+  const names = new Set<string>();
+  const safePath = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 1024 && !/[\\\x00-\x1f\x7f]/.test(value) && !value.split("/").some(part => !part || part === "." || part === "..");
+  const apiPath = (path: string) => path.startsWith("apps/api/") || path.startsWith("packages/contracts/");
+  let changed = false;
+  for (const file of raw.files) {
+    if (!obj(file) || !safePath(file.filename) || names.has(file.filename) || !["added", "modified", "removed", "renamed"].includes(String(file.status))) return "UNKNOWN";
+    names.add(file.filename);
+    if (file.status === "renamed" && !safePath(file.previous_filename)) return "UNKNOWN";
+    if (apiPath(file.filename) || file.status === "renamed" && apiPath(file.previous_filename as string)) changed = true;
+  }
+  return changed ? "DIFFERENT" : "MATCH";
 }
 
 /** Check the candidate's immutable source trees. A match is configuration
@@ -119,6 +137,11 @@ function api(path: string, token: string, maxBytes = 131072): Promise<unknown> {
   });
 }
 
+async function apiRequestForSource(apiSha: string, candidate: string, token: string, valid: () => boolean): Promise<unknown> {
+  if (!valid()) return null;
+  return api(`${REPO_PATH}/compare/${apiSha}...${candidate}?per_page=1`, token, 2 * 1024 * 1024);
+}
+
 /** The only verified path uses the fixed credential helper and TLS transport above. */
 export async function readVerifiedGitHubCandidate(instanceId: string = "development-test", selection: string = "source"): Promise<Evidence> {
   if (!Object.hasOwn(APPROVED_GITHUB_SOURCE_REFS, instanceId)) return unknown(instanceId, null);
@@ -183,11 +206,17 @@ export async function readVerifiedWebOnlyDiff(targetId: unknown, candidateProof:
     const status = assessDevtestWebDiff(compare, base, candidate, target.id === "development-test" ? MAX_DEVTEST_COMPARE_COMMITS : COMPARE_PAGE_SIZE);
     if (status === "UNKNOWN") return unknown();
     const valid = () => validSession() && Date.now() < Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
-    const reviewedBuildInputs = target.id === "development-test" && status === "WEB_FILES_ONLY" ? await readDevtestBuildTrees(candidate, token, valid) : "UNKNOWN";
+    const apiService = rail.services?.api, apiBound = target.id === "development-test" && status === "WEB_FILES_ONLY" && apiService?.serviceId === target.apiServiceId && apiService?.state === "SUCCESS" && uuid(apiService?.id) && sha(apiService?.sha);
+    const apiSource = async (): Promise<"MATCH" | "DIFFERENT" | "UNKNOWN"> => {
+      if (!apiBound || !valid()) return "UNKNOWN";
+      if (apiService.sha === candidate) return "MATCH";
+      try { return assessDevtestApiSourceDiff(await apiRequestForSource(apiService.sha, candidate, token!, valid), apiService.sha, candidate); } catch { return "UNKNOWN"; }
+    };
+    const [reviewedBuildInputs, apiSourceParity] = await Promise.all([target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestBuildTrees(candidate, token, valid) : Promise.resolve("UNKNOWN" as const), apiSource()]);
     const after = await api(path, token);
     const end = Date.now(), expires = Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
     if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
-    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), reviewedBuildInputs, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
+    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound ? apiService.sha : null, apiSourceDeploymentId: apiBound ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
 }

@@ -9,7 +9,7 @@ import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-ap
 import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
 
 const fixture = vi.hoisted(() => ({
-  connected: false, configConnected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000, staticMarker: true,
+  connected: false, configConnected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000, staticMarker: true, apiSourceParity: "UNKNOWN",
   githubCalls: 0, journalCalls: 0, journalPath: '', journalUnavailable: false, requests: [] as string[],
   githubProofs: new WeakSet<object>(), railwayProofs: new WeakSet<object>(), settingsProofs: new WeakSet<object>(), historyProofs: new WeakSet<object>(), diffProofs: new WeakSet<object>(),
   recovery: null as any, localBackup: null as any, settingsMode: "none", historyMode: "none", smokeMode: "none", appSessionMode: "valid", projectCredentialMode: "valid", projectPromptReads: 0, projectChecks: 0, projectActions: [] as string[], projectPromptWait: null as Promise<void> | null, projectCheckWait: null as Promise<void> | null, devtestRefEnabled: false, liveFake: null as any, liveCalls: [] as any[], credentialReads: 0, appSessionReads: 0, appSmokeReads: 0, smokeProofs: new WeakSet<object>(), authProofs: new WeakSet<object>(),
@@ -37,11 +37,11 @@ vi.mock("./github-candidate", () => ({
   isTrustedGithubCandidate: (value: unknown) => !!value && typeof value === "object" && fixture.githubProofs.has(value),
   readVerifiedWebOnlyDiff: async (id: string, gh: any, rail: any) => {
     const fixed=APPROVED_READ_ONLY_TARGETS.find(value=>value.id===id)!;
-    const value={targetId:id,projectId:fixed.projectId,environmentId:fixed.environmentId,apiServiceId:fixed.apiServiceId,webServiceId:fixed.webServiceId,baseSha:rail.services.web.sha,candidateSha:gh.sha,ref:gh.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:fixture.staticMarker,source:'GITHUB_API',observedAt:gh.observedAt,expiresAt:gh.expiresAt,authorizedToDeploy:false};fixture.diffProofs.add(value);return value;
+    const value={targetId:id,projectId:fixed.projectId,environmentId:fixed.environmentId,apiServiceId:fixed.apiServiceId,webServiceId:fixed.webServiceId,baseSha:rail.services.web.sha,candidateSha:gh.sha,ref:gh.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:fixture.staticMarker,apiSourceParity:fixture.apiSourceParity,apiSourceSha:rail.services.api.sha,apiSourceDeploymentId:rail.services.api.id,source:'GITHUB_API',observedAt:gh.observedAt,expiresAt:gh.expiresAt,authorizedToDeploy:false};fixture.diffProofs.add(value);return value;
   },
   readVerifiedDevtestWebDiff: async (gh: any, rail: any) => {
     const fixed=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!;
-    const value={targetId:fixed.id,projectId:fixed.projectId,environmentId:fixed.environmentId,apiServiceId:fixed.apiServiceId,webServiceId:fixed.webServiceId,baseSha:rail.services.web.sha,candidateSha:gh.sha,ref:gh.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:fixture.staticMarker,source:'GITHUB_API',observedAt:gh.observedAt,expiresAt:gh.expiresAt,authorizedToDeploy:false};fixture.diffProofs.add(value);return value;
+    const value={targetId:fixed.id,projectId:fixed.projectId,environmentId:fixed.environmentId,apiServiceId:fixed.apiServiceId,webServiceId:fixed.webServiceId,baseSha:rail.services.web.sha,candidateSha:gh.sha,ref:gh.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:fixture.staticMarker,apiSourceParity:fixture.apiSourceParity,apiSourceSha:rail.services.api.sha,apiSourceDeploymentId:rail.services.api.id,source:'GITHUB_API',observedAt:gh.observedAt,expiresAt:gh.expiresAt,authorizedToDeploy:false};fixture.diffProofs.add(value);return value;
   },
   isTrustedWebOnlyDiff: (value: unknown) => !!value && typeof value === "object" && fixture.diffProofs.has(value),
   isTrustedDevtestWebDiff: (value: unknown) => !!value && typeof value === "object" && fixture.diffProofs.has(value),
@@ -70,7 +70,7 @@ async function exercise(viewport: { width: number; height: number }, test: (page
   const root=resolve(process.cwd()), temp=mkdtempSync(join(root,".simplified-chrome-"));
   if(!temp.startsWith(root+sep+".simplified-chrome-"))throw Error("TEMP_INVALID");
   const pass="synthetic-dashboard-password-123456", html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");
-  fixture.connected=false;fixture.configConnected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.staticMarker=true;fixture.githubCalls=0;fixture.journalCalls=0;fixture.journalUnavailable=false;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.smokeMode="none";fixture.appSessionMode="valid";fixture.projectCredentialMode='valid';fixture.projectPromptReads=0;fixture.projectChecks=0;fixture.projectActions=[];fixture.projectPromptWait=null;fixture.projectCheckWait=null;fixture.devtestRefEnabled=false;fixture.liveCalls=[];fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.autoDeploy=false;fixture.delayedDeploy=false;fixture.exactDevtest=false;fixture.dispatchMode='accepted';fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();fixture.smokeProofs=new WeakSet();fixture.authProofs=new WeakSet();
+  fixture.connected=false;fixture.configConnected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.staticMarker=true;fixture.apiSourceParity='UNKNOWN';fixture.githubCalls=0;fixture.journalCalls=0;fixture.journalUnavailable=false;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.smokeMode="none";fixture.appSessionMode="valid";fixture.projectCredentialMode='valid';fixture.projectPromptReads=0;fixture.projectChecks=0;fixture.projectActions=[];fixture.projectPromptWait=null;fixture.projectCheckWait=null;fixture.devtestRefEnabled=false;fixture.liveCalls=[];fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.autoDeploy=false;fixture.delayedDeploy=false;fixture.exactDevtest=false;fixture.dispatchMode='accepted';fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();fixture.smokeProofs=new WeakSet();fixture.authProofs=new WeakSet();
   const oauth={begin:async()=>"",beginDevtestConfig:async()=>{fixture.configConnected=true;return 'https://backboard.railway.com/oauth/auth?scope=openid%20project%3Amember&prompt=consent&code_challenge_method=S256&redirect_uri=http%3A%2F%2F127.0.0.1%3A43187%2Foauth%2Fcallback'},devtestConfigState:()=>fixture.configConnected?'CONNECTED' as const:'DISCONNECTED' as const,close:()=>{fixture.connected=false;fixture.configConnected=false},state:()=>fixture.connected?"CONNECTED" as const:"DISCONNECTED" as const,read:async(id:string)=>{
     if(!fixture.connected)return {instanceId:id,provenance:"UNVERIFIED",status:"UNKNOWN",authorizedToDeploy:false};
     if(fixture.railwayMode==="network")throw Error("SYNTHETIC_NETWORK_FAILURE");
@@ -774,6 +774,22 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled(),{timeout:10000}).toBe(true);
       const text=await page.locator('#primary-result').innerText();
       expect(text).toContain('Compatibilitatea acestei actualizări cu API-ul și datele DevTest nu este verificată');
+      expect(text).toContain('Lipsesc dovezi independente de recuperare');
+      expect(fixture.liveCalls).toHaveLength(0);
+    });
+  },30000);
+  it("shows source parity and a readable catalog without treating either as compatibility or restore",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      fixture.staticMarker=false;fixture.railwayMode='different';fixture.apiSourceParity='MATCH';
+      fixture.localBackup={status:'MATCH',catalog:'READABLE',source:'LOCAL_FILE_BYTES_ONLY',observedAt:new Date().toISOString(),authorizedToDeploy:false};
+      await page.locator('#primary-target').selectOption('development-test');
+      await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+      await page.locator('#primary-devtest-check').click();
+      await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled(),{timeout:10000}).toBe(true);
+      const text=await page.locator('#primary-result').innerText();
+      expect(text).toContain('Sursele API și contractele din candidat coincid');
+      expect(text).toContain('Compatibilitatea aplicației și a datelor rămâne neverificată');
+      expect(text).toContain('Catalogul dumpului istoric poate fi citit. Restaurarea izolată rămâne netestată.');
       expect(text).toContain('Lipsesc dovezi independente de recuperare');
       expect(fixture.liveCalls).toHaveLength(0);
     });

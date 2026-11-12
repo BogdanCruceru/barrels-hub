@@ -96,14 +96,14 @@ describe("DevTest Railway configuration evidence boundary", () => {
     const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='development-test')!,id='22222222-2222-2222-2222-222222222222',sha='b'.repeat(40);
     const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',preDeployCommand:null,rootDirectory:null,healthcheckPath:'/',builder:'DOCKERFILE',dockerfilePath:'Dockerfile.web',railwayConfigFile:null};
     const service={id:target.webServiceId,projectId:target.projectId},environment={id:target.environmentId,projectId:target.projectId};
-    provider.requests=[];provider.responses=[{data:{service,environment,serviceInstance:instance}},{data:{environment:{...environment,variables:{edges:[],pageInfo:{hasNextPage:false}}}}},{data:{service,environment,serviceInstance:{...instance,healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:sha}}]}}}];
+    provider.requests=[];provider.responses=[{data:{service,environment,serviceInstance:instance}},{data:{environment:{...environment,variables:{edges:[],pageInfo:{hasNextPage:false}}}}},{data:{service,environment,environmentStagedChanges:null,serviceInstance:{...instance,healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:sha}}]}}}];
     let valid=true;const fake={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:()=>valid,expiresAt:()=>valid?Date.now()+60000:null,readSettings:async()=>readTrustedDevtestWebSettings('synthetic-private-token')} as unknown as ReturnType<typeof createLocalOAuthSession>;
     const oauth=createBrowserOAuth(()=>fake);
     try {
       await oauth.begin(()=>valid);await Promise.resolve();
       const proof=await oauth.readWebSettings!(()=>valid,Date.now()+10000) as Record<string,unknown>;
       expect(isTrustedBrowserWebSettings(proof)).toBe(true);
-      expect(proof).toMatchObject({supportedServiceSettings:'MATCH',supportedDeploymentId:id,supportedDeploymentSha:sha,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+      expect(proof).toMatchObject({supportedServiceSettings:'MATCH',supportedDeploymentId:id,supportedDeploymentSha:sha,stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
       expect(provider.requests.at(-1)?.variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId});
       expect(JSON.stringify(proof)).not.toContain('synthetic-private-token');
     } finally {oauth.close();}

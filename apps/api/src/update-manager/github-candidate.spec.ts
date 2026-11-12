@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assessGitHubResponses, assessDevtestWebDiff, assessDevtestReadinessMarker, assessDevtestBuildTrees, combineDevtestComparePages, isTrustedDevtestWebDiff } from "./github-candidate";
+import { assessGitHubResponses, assessDevtestWebDiff, assessDevtestReadinessMarker, assessDevtestBuildTrees, assessDevtestApiSourceDiff, combineDevtestComparePages, isTrustedDevtestWebDiff } from "./github-candidate";
 const repo = { id: 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true };
 const ref = (value = "a".repeat(40)) => ({ ref: "refs/heads/codex/approval-no-self-20261030", object: { type: "commit", sha: value } });
 describe("GitHub response validation (untrusted fixtures)", () => {
@@ -70,5 +70,12 @@ describe("GitHub Web-only comparison validation (untrusted fixtures)", () => {
       [commit,root,apps,{...web,tree:[...web.tree,{path:'railway.json',type:'blob'}]}],
       [commit,{...root,tree:root.tree.map(entry=>entry.path==='Dockerfile.web'?{...entry,mode:'120000'}:entry)},apps,web]
     ]) expect(assessDevtestBuildTrees(bad[0],bad[1],bad[2],bad[3],candidate)).toBe('UNKNOWN');
+  });
+  it("compares API and contract source paths without asserting functional compatibility", () => {
+    const api='c'.repeat(40), comparison={...compare(),base_commit:{sha:api},merge_base_commit:{sha:api}};
+    expect(assessDevtestApiSourceDiff(comparison,api,candidate)).toBe('MATCH');
+    expect(assessDevtestApiSourceDiff({...comparison,files:[{filename:'apps/api/src/main.ts',status:'modified'}]},api,candidate)).toBe('DIFFERENT');
+    expect(assessDevtestApiSourceDiff({...comparison,files:[{filename:'apps/web/src/x.ts',previous_filename:'packages/contracts/src/x.ts',status:'renamed'}]},api,candidate)).toBe('DIFFERENT');
+    for(const value of [{...comparison,status:'diverged'},{...comparison,base_commit:{sha:base}},{...comparison,files:[{filename:'apps/web/src/x.ts',status:'renamed'}]},{...comparison,files:Array.from({length:300},(_,i)=>({filename:`apps/web/src/${i}.ts`,status:'modified'}))}]) expect(assessDevtestApiSourceDiff(value,api,candidate)).toBe('UNKNOWN');
   });
 });

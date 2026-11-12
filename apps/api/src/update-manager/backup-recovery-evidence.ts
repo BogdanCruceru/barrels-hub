@@ -1,6 +1,7 @@
 /** Offline metadata assessment only. Caller assertions are not authenticated evidence. */
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
 import { lstat, open } from "node:fs/promises";
 import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import type { Check } from "./validator";
@@ -18,12 +19,12 @@ const coverageNames = ["database", "files", "objectStorage", "auth", "vault"] as
 const artifact = (v: unknown): boolean => v === null || exact(v, ["present", "expectedSha256", "observedSha256"]) && tri(v.present) && digest(v.expectedSha256) && digest(v.observedSha256);
 const restoreShape = (v: unknown): boolean => v === null || exact(v, ["instanceId", "backupId", "manifestSha256", "completedAt", "isolated", "outcome", "coverage"]) && typeof v.instanceId === "string" && v.instanceId.length <= 80 && typeof v.backupId === "string" && /^[A-Za-z0-9_-]{1,80}$/.test(v.backupId) && digest(v.manifestSha256) && (v.completedAt === null || timestamp(v.completedAt)) && tri(v.isolated) && typeof v.outcome === "string" && ["SUCCESS", "FAILED", "UNKNOWN"].includes(v.outcome) && exact(v.coverage, coverageNames) && coverageNames.every(k => tri((v.coverage as O)[k]) || k === "vault" && (v.coverage as O)[k] === "NOT_APPLICABLE");
 
-type LocalChecksum = Readonly<{ status: "MATCH" | "MISMATCH" | "UNKNOWN"; source: "LOCAL_FILE_BYTES_ONLY"; observedAt: string; authorizedToDeploy: false }>;
+type LocalChecksum = Readonly<{ status: "MATCH" | "MISMATCH" | "UNKNOWN"; source: "LOCAL_FILE_BYTES_ONLY"; catalog: "READABLE" | "UNKNOWN"; observedAt: string; authorizedToDeploy: false }>;
 const checkpointDir = "BarrelHub-DevTest-Checkpoint-20261110-125125-b26692c9186f450abea89d16178da68a";
 const checkpointFile = "devtest-v20-2026-11-10T11-39-26-973Z-f13972db-991d-4ce2-b0c9-1b422b573868.dump";
 const checkpointDigest = "8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad";
 const localProofs = new WeakSet<object>();
-const checksumResult = (status: LocalChecksum["status"]): LocalChecksum => Object.freeze({ status, source: "LOCAL_FILE_BYTES_ONLY", observedAt: new Date().toISOString(), authorizedToDeploy: false });
+const checksumResult = (status: LocalChecksum["status"], catalog: LocalChecksum["catalog"] = "UNKNOWN", observedAt = new Date().toISOString()): LocalChecksum => Object.freeze({ status, source: "LOCAL_FILE_BYTES_ONLY", catalog, observedAt, authorizedToDeploy: false });
 export const isKnownDevtestChecksum = (value: unknown): value is LocalChecksum => !!value && typeof value === "object" && localProofs.has(value);
 
 /** Local bytes only; arbitrary paths or checksums do not make this a DevTest recovery proof. */
@@ -58,11 +59,30 @@ export async function inspectLocalBackupBytes(file: string, expected: string): P
   finally { await handle?.close().catch(() => undefined); }
 }
 
+/** Offline catalog listing is not an isolated restore or a current backup. */
+export async function inspectLocalBackupCatalog(file: string, expected: string): Promise<LocalChecksum> {
+  const before = await inspectLocalBackupBytes(file, expected);
+  if (before.status !== "MATCH") return before;
+  const readable = await new Promise<boolean>(resolve => {
+    let settled = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = (value: boolean) => { if (settled) return; settled = true; if (timer) clearTimeout(timer); resolve(value); };
+    try {
+      const child = spawn("C:\\Program Files\\PostgreSQL\\17\\bin\\pg_restore.exe", ["--list", file], { shell: false, windowsHide: true, stdio: "ignore", env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR } });
+      timer = setTimeout(() => { try { child.kill(); } catch { /* Remains an unknown diagnostic. */ } finish(false); }, 5000);
+      child.once("error", () => finish(false));
+      child.once("close", (code, signal) => finish(code === 0 && signal === null));
+    } catch { finish(false); }
+  });
+  const after = await inspectLocalBackupBytes(file, expected);
+  if (after.status !== "MATCH") return checksumResult(after.status, "UNKNOWN", before.observedAt);
+  return checksumResult("MATCH", readable ? "READABLE" : "UNKNOWN", before.observedAt);
+}
+
 /** Fixed local checkpoint; this evidence never proves target, freshness or restore. */
 export async function collectKnownDevtestChecksum(): Promise<LocalChecksum> {
   const base = process.env.LOCALAPPDATA;
   // Offline tests use synthetic files through inspectLocalBackupBytes, never the operator's checkpoint.
-  const value = !base || !isAbsolute(base) || process.env.VITEST ? checksumResult("UNKNOWN") : await inspectLocalBackupBytes(join(base, checkpointDir, checkpointFile), checkpointDigest);
+  const value = !base || !isAbsolute(base) || process.env.VITEST ? checksumResult("UNKNOWN") : await inspectLocalBackupCatalog(join(base, checkpointDir, checkpointFile), checkpointDigest);
   localProofs.add(value);
   return value;
 }
