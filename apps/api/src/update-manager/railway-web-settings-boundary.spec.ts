@@ -30,7 +30,8 @@ describe("DevTest Railway configuration evidence boundary", () => {
     const grant={data:{externalWorkspaces:[{projects:[{id:other}]},{projects:[{id:target.projectId},{id:target.projectId}]}]}};
     const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:null,preDeployCommand:null,rootDirectory:null,healthcheckPath:null,builder:'RAILPACK',dockerfilePath:null,railwayConfigFile:'/apps/web/railway.toml'};
     const service={id:target.webServiceId,projectId:target.projectId},environment={id:target.environmentId,projectId:target.projectId};
-    provider.requests=[];provider.responses=[grant,grant,{data:{service,environment,serviceInstance:instance}},{data:{service,environment,serviceInstance:{...instance,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:sha}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:'Dockerfile.web',DATABASE_URL:'synthetic-private-value'}}}];
+    const metadata={data:{service,environment,environmentStagedChanges:null,serviceInstance:{serviceId:target.webServiceId,environmentId:target.environmentId,activeDeployments:[{id,projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,status:'SUCCESS',meta:{commitHash:sha},snapshotId:null}],resolvedFileConfig:{deploymentId:id,commitHash:sha,configFile:'/apps/web/railway.toml',fileManifest:{deploy:{}}}}}};
+    provider.requests=[];provider.responses=[grant,grant,{data:{service,environment,serviceInstance:instance}},{data:{service,environment,serviceInstance:{...instance,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:sha}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:'Dockerfile.web',DATABASE_URL:'synthetic-private-value'}}},metadata];
     const session=createLocalOAuthSession('rlwy_oaci_synthetic',async()=>({access_token:'synthetic-private-token',token_type:'Bearer',scope:'openid project:member',expires_in:60}),Date.now,undefined,()=>true,readTrustedDevtestConfigSettings,undefined,undefined,{verifyGrant:checkTrustedDevtestProjectGrant});
     const log=vi.spyOn(console,'log'),error=vi.spyOn(console,'error');
     try {
@@ -39,9 +40,10 @@ describe("DevTest Railway configuration evidence boundary", () => {
       expect(status).toBe(200);expect(await flow.completed).toBe(true);expect(session.grantStatus()).toBe('DEVTEST_GRANTED');
       for(const instance of ['development-test','client-production','commercial']){expect(await session.read(instance)).toMatchObject({status:'UNKNOWN',authorizedToDeploy:false});expect(await session.readHistory(instance)).toBeNull();}expect(provider.requests).toHaveLength(1);
       const proof=await session.readSettings();expect(proof).toMatchObject({dockerfileOverride:'VERIFIED_EXPECTED',authorizedToDeploy:false});expect(isTrustedDevtestWebSettings(proof)).toBe(true);
-      expect(provider.requests).toHaveLength(4);expect(provider.requests.slice(0,2).every(r=>r.query.includes('externalWorkspaces')&&r.variables===undefined)).toBe(true);
+      expect(provider.requests).toHaveLength(5);expect(provider.requests.slice(0,2).every(r=>r.query.includes('externalWorkspaces')&&r.variables===undefined)).toBe(true);
       expect(provider.requests[2]?.variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId});
       expect(provider.requests[3]?.variables).toEqual({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId});
+      expect(provider.requests[4]?.variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId});expect(proof?.deploymentEvidence).toMatchObject({metadata:'SOURCE_SHA_BOUND',configFile:'ACTIVE_LEGACY_FILE',effectiveDeploymentConfiguration:'UNKNOWN'});
       expect(provider.requests.every(r=>!(/\bmutation\b|DevtestWebVariableNames/i.test(r.query)))).toBe(true);
       expect(JSON.stringify([proof,session.grantStatus(),provider.requests,log.mock.calls,error.mock.calls])).not.toMatch(/synthetic-private|DATABASE_URL|11111111-1111-4111-8111-111111111111/);
     } finally {await session.close();log.mockRestore();error.mockRestore();}
@@ -61,10 +63,10 @@ describe("DevTest Railway configuration evidence boundary", () => {
     const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:null,preDeployCommand:null,rootDirectory:null,healthcheckPath:null,builder:"RAILPACK",dockerfilePath:null,railwayConfigFile:"/apps/web/railway.toml"};
     const service={id:target.webServiceId,projectId:target.projectId},environment={id:target.environmentId,projectId:target.projectId};
     for(const expected of [true,false]) {
-      provider.requests=[];provider.responses=[{data:{service,environment,serviceInstance:instance}},{data:{service,environment,serviceInstance:{...instance,activeDeployments:[{id,status:"SUCCESS",meta:{commitHash:sha}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:expected?"Dockerfile.web":"[REDACTED]",OTHER:"synthetic-private"}}}];
+      provider.requests=[];provider.responses=[{data:{service,environment,serviceInstance:instance}},{data:{service,environment,serviceInstance:{...instance,activeDeployments:[{id,status:"SUCCESS",meta:{commitHash:sha}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:expected?"Dockerfile.web":"[REDACTED]",OTHER:"synthetic-private"}}},{errors:[{message:'synthetic-private-error'}]}];
       const proof=await readTrustedDevtestConfigSettings("synthetic-private-token");
       expect(proof.dockerfileOverride).toBe(expected?"VERIFIED_EXPECTED":"UNKNOWN");expect(isTrustedDevtestWebSettings(proof)).toBe(true);
-      expect(provider.requests).toHaveLength(2);expect(provider.requests.every(r=>!r.query.includes("DevtestWebVariableNames")&&!/\bmutation\b/i.test(r.query))).toBe(true);
+      expect(provider.requests).toHaveLength(3);expect(provider.requests.every(r=>!r.query.includes("DevtestWebVariableNames")&&!/\bmutation\b/i.test(r.query))).toBe(true);
       expect(provider.requests[1]?.variables).toEqual({projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId});expect(JSON.stringify(proof)).not.toContain("synthetic-private");
     }
   });
@@ -94,7 +96,7 @@ describe("DevTest Railway configuration evidence boundary", () => {
   });
   it("projects matching native service settings without attesting effective deployment settings", async () => {
     const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='development-test')!,id='22222222-2222-2222-2222-222222222222',sha='b'.repeat(40);
-    const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',preDeployCommand:null,rootDirectory:null,healthcheckPath:'/',builder:'DOCKERFILE',dockerfilePath:'Dockerfile.web',railwayConfigFile:null};
+    const instance={serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',preDeployCommand:null,rootDirectory:null,healthcheckPath:'/',healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,builder:'RAILPACK',dockerfilePath:'Dockerfile.web',railwayConfigFile:null};
     const service={id:target.webServiceId,projectId:target.projectId},environment={id:target.environmentId,projectId:target.projectId};
     provider.requests=[];provider.responses=[{data:{service,environment,serviceInstance:instance}},{data:{environment:{...environment,variables:{edges:[],pageInfo:{hasNextPage:false}}}}},{data:{service,environment,environmentStagedChanges:null,serviceInstance:{...instance,healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:sha}}]}}}];
     let valid=true;const fake={begin:async()=>({authorizationUrl:'synthetic',completed:Promise.resolve(true)}),close:async()=>{},isAuthenticated:()=>valid,expiresAt:()=>valid?Date.now()+60000:null,readSettings:async()=>readTrustedDevtestWebSettings('synthetic-private-token')} as unknown as ReturnType<typeof createLocalOAuthSession>;

@@ -47,7 +47,7 @@ describe("DevTest integrated recovery release plan", () => {
     const railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:t.apiServiceId,id:'11111111-1111-1111-1111-111111111111',sha:'c'.repeat(40),state:'SUCCESS'},web:{serviceId:t.webServiceId,id:'22222222-2222-2222-2222-222222222222',sha:base,state:'SUCCESS'}}};
     const diff={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,baseSha:base,candidateSha:sha,ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:kind==='MARKER',staticIcons:kind==='ICONS'?{status:'VERIFIED',reason:'VERIFIED_PNG_ICONS'}:undefined,reviewedBuildInputs:'MATCH',apiSourceParity:'MATCH',apiSourceSha:railway.services.api.sha,apiSourceDeploymentId:railway.services.api.id,source:'GITHUB_API',authorizedToDeploy:false,observedAt,expiresAt};
     const history={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false,observedAt,expiresAt,current:{id:railway.services.web.id,sha:base,canRollback:true},previous:{id:'33333333-3333-3333-3333-333333333333',sha:'d'.repeat(40),createdAt:'2026-11-10T12:00:00.000Z'}};
-    const settings={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt,expiresAt,preDeploy:'NONE',root:'ROOT',builder:'DOCKERFILE',dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'ABSENT',configFile:'EXPECTED_SERVICE_FILE',authorizedToDeploy:false};
+    const settings={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt,expiresAt,preDeploy:'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'ABSENT',configFile:'EXPECTED_SERVICE_FILE',authorizedToDeploy:false};
     const local={status:'MATCH',source:'LOCAL_FILE_BYTES_ONLY',observedAt,authorizedToDeploy:false};
     trusted.github.add(github);trusted.railway.add(railway);trusted.diff.add(diff);trusted.history.add(history);trusted.settings.add(settings);trusted.local.add(local);
     const context={github,railway,diff,history,settings,selection:'source',sessionConnected:true,sessionExpiresAt};
@@ -143,8 +143,8 @@ describe("DevTest integrated recovery release plan", () => {
     const marked={...diff,staticReadinessMarkerOnly:true};trusted.diff.add(marked);
     const compatible=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings});
     expect(check(compatible,'web_configuration')).toBe('PASS');expect(compatible.webOnlyPolicy).toMatchObject({configuration:'PASS',postChecks:'UNKNOWN',restore:'NOT_TESTED'});expect(compatible.authorizedToDeploy).toBe(false);
-    const explicitBuilder={...settings,builder:'DOCKERFILE'};trusted.settings.add(explicitBuilder);
-    expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:explicitBuilder}),'web_configuration')).toBe('PASS');
+    const unsupportedBuilder={...settings,builder:'DOCKERFILE'};trusted.settings.add(unsupportedBuilder);
+    expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:unsupportedBuilder}),'web_configuration')).toBe('UNKNOWN');
     const redactedOverride={...settings,dockerfile:'UNSET',dockerfileOverride:'PRESENT'};trusted.settings.add(redactedOverride);
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:redactedOverride}),'web_configuration')).toBe('UNKNOWN');
     // A provider-attested value is bound to the active Web deployment.
@@ -221,7 +221,7 @@ describe("DevTest integrated recovery release plan", () => {
     expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:conflict}).webOnlyPolicy?.configurationReasons).toContain('DOCKERFILE_PATH_CONFLICT');
     const absentConfig={...verifiedOverride,configFile:'UNSET',preDeploy:'UNKNOWN'};trusted.settings.add(absentConfig);
     expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:absentConfig}).webOnlyPolicy?.configurationReasons).toEqual(expect.arrayContaining(['SUPPORTED_SERVICE_SETTINGS_UNVERIFIED','EFFECTIVE_CONFIGURATION_UNVERIFIED','PREDEPLOY_UNVERIFIED_OR_PRESENT']));
-    const nativeSettings={...settings,configFile:'UNSET',builder:'DOCKERFILE',supportedServiceSettings:'MATCH',supportedDeploymentId:railway.services.web.id,supportedDeploymentSha:railway.services.web.sha,stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN'};trusted.settings.add(nativeSettings);
+    const nativeSettings={...settings,configFile:'UNSET',builder:'RAILPACK',supportedServiceSettings:'MATCH',supportedDeploymentId:railway.services.web.id,supportedDeploymentSha:railway.services.web.sha,stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN'};trusted.settings.add(nativeSettings);
     const native=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:genericDiff,settings:nativeSettings});
     expect(native.webOnlyPolicy?.configurationReasons).toEqual(['EFFECTIVE_CONFIGURATION_UNVERIFIED']);
     expect(check(native,'web_configuration')).toBe('UNKNOWN');expect(isTrustedDevtestRecovery(native)).toBe(false);

@@ -16,7 +16,7 @@ const WEB_SETTINGS_QUERY = `query DevtestWebSettings($serviceId: String!, $envir
   service(id: $serviceId) { id projectId }
   environment(id: $environmentId) { id projectId }
   serviceInstance(serviceId: $serviceId, environmentId: $environmentId) {
-    serviceId environmentId buildCommand startCommand preDeployCommand rootDirectory healthcheckPath builder dockerfilePath railwayConfigFile
+    serviceId environmentId buildCommand startCommand preDeployCommand rootDirectory healthcheckPath healthcheckTimeout restartPolicyType restartPolicyMaxRetries builder dockerfilePath railwayConfigFile
   }
 }`;
 // This metadata query requests names and scope only.
@@ -45,6 +45,19 @@ const WEB_SUPPORTED_SETTINGS_QUERY = `query DevtestSupportedWebSettings($service
     activeDeployments { id status meta }
   }
 }`;
+// Additional provenance only: `meta` is an untyped provider scalar, while
+// resolvedFileConfig describes the most recent deployment that read a file.
+// Neither establishes the full effective configuration of a future deploy.
+const WEB_DEPLOYMENT_EVIDENCE_QUERY = `query DevtestWebDeploymentEvidence($serviceId: String!, $environmentId: String!) {
+  service(id: $serviceId) { id projectId }
+  environment(id: $environmentId) { id projectId }
+  environmentStagedChanges(environmentId: $environmentId)
+  serviceInstance(serviceId: $serviceId, environmentId: $environmentId) {
+    serviceId environmentId
+    activeDeployments { id projectId environmentId serviceId status meta snapshotId }
+    resolvedFileConfig { deploymentId commitHash configFile fileManifest }
+  }
+}`;
 // Railway documents this as the project-scoped OAuth grant inventory. No
 // project data or variable values are requested when checking consent scope.
 const DEVTEST_GRANT_QUERY = `query DevtestProjectGrant { externalWorkspaces { projects { id } } }`;
@@ -67,7 +80,8 @@ export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIF
 class PermissionDenied extends Error { constructor(readonly statusCode: 401 | 403) { super("PROVIDER_ACCESS_DENIED"); } }
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
-type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "DOCKERFILE" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "VERIFIED_EXPECTED" | "UNKNOWN"; overrideDeploymentId: string | null; overrideDeploymentSha: string | null; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; supportedServiceSettings: "MATCH" | "UNKNOWN"; supportedDeploymentId: string | null; supportedDeploymentSha: string | null; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
+type DeploymentEvidence = Readonly<{ status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; deploymentId: string | null; deploymentSha: string | null; metadata: "SOURCE_SHA_BOUND" | "UNKNOWN"; configFile: "ACTIVE_LEGACY_FILE" | "ACTIVE_NO_FILE" | "ACTIVE_OTHER_FILE" | "UNKNOWN"; snapshot: "IDENTIFIER_ONLY" | "UNKNOWN"; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false }>;
+type WebSettings = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; build: "EXPECTED_WEB_BUILD" | "OTHER_OR_MISSING" | "UNKNOWN"; start: "DEV_SERVER_SETTING" | "OTHER_OR_MISSING" | "UNKNOWN"; preDeploy: "NONE" | "PRESENT" | "UNKNOWN"; root: "ROOT" | "OTHER" | "UNKNOWN"; builder: "RAILPACK" | "OTHER" | "UNKNOWN"; dockerfile: "EXPECTED_SERVICE_PATH" | "OTHER_SERVICE_PATH" | "UNSET" | "UNKNOWN"; dockerfileOverride: "ABSENT" | "PRESENT" | "VERIFIED_EXPECTED" | "UNKNOWN"; overrideDeploymentId: string | null; overrideDeploymentSha: string | null; configFile: "EXPECTED_SERVICE_FILE" | "OTHER_SERVICE_FILE" | "UNSET" | "UNKNOWN"; supportedServiceSettings: "MATCH" | "UNKNOWN"; supportedDeploymentId: string | null; supportedDeploymentSha: string | null; stagedChanges: "NONE" | "PRESENT" | "UNKNOWN"; deploymentEvidence?: DeploymentEvidence; effectiveDeploymentConfiguration: "UNKNOWN"; authorizedToDeploy: false };
 type WebHistory = { status: "OBSERVED" | "UNKNOWN"; provenance: "UNVERIFIED"; observedAt: string | null; current: { id: string; sha: string; canRollback: boolean } | null; previous: { id: string; sha: string; createdAt: string } | null; recent: { id: string; sha: string | null; status: string; createdAt: string }[]; historyCoverage: "ORDERED_PREFIX" | "UNKNOWN"; authorizedToDeploy: false };
 const trustedSettings = new WeakSet<object>();
 const trustedHistory = new WeakMap<object, string>();
@@ -123,6 +137,33 @@ async function projectedJson<T>(fetcher: Fetcher, url: string, init: RequestInit
   return project(JSON.parse(Buffer.concat(parts).toString("utf8")) as unknown);
 }
 async function json(fetcher: Fetcher, url: string, init: RequestInit): Promise<unknown> { return projectedJson(fetcher, url, init, value => value); }
+
+/** Inspect only the fixed DevTest Web deployment. Provider metadata binds a
+ * SHA and possibly a file to that deployment; it does not attest effective
+ * build/start settings. Staged values and manifest contents never leave here. */
+export async function readDevtestWebDeploymentEvidence(token: string, fetcher: Fetcher = fetch): Promise<DeploymentEvidence> {
+  const unknown = (): DeploymentEvidence => Object.freeze({ status: "UNKNOWN", provenance: "UNVERIFIED", deploymentId: null, deploymentSha: null, metadata: "UNKNOWN", configFile: "UNKNOWN", snapshot: "UNKNOWN", stagedChanges: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
+  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+  if (typeof token !== "string" || !token || token.length > 8192) return unknown();
+  try {
+    return await projectedJson<DeploymentEvidence>(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_DEPLOYMENT_EVIDENCE_QUERY, variables: { serviceId: target.webServiceId, environmentId: target.environmentId } }) }, raw => {
+      if (!object(raw) || Object.hasOwn(raw, "errors") || !object(raw.data)) return unknown();
+      const { service, environment, serviceInstance: instance } = raw.data;
+      if (!object(service) || !object(environment) || !object(instance) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) return unknown();
+      const active = instance.activeDeployments[0];
+      if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || active.projectId !== target.projectId || active.environmentId !== target.environmentId || active.serviceId !== target.webServiceId || active.status !== "SUCCESS" || !object(active.meta) || typeof active.meta.commitHash !== "string" || !sha.test(active.meta.commitHash)) return unknown();
+      const file = instance.resolvedFileConfig;
+      let configFile: DeploymentEvidence["configFile"] = "UNKNOWN";
+      if (object(file) && file.deploymentId === active.id && file.commitHash === active.meta.commitHash && Object.hasOwn(file, "configFile") && object(file.fileManifest)) {
+        if (file.configFile === null && Object.keys(file.fileManifest).length === 0) configFile = "ACTIVE_NO_FILE";
+        else if (file.configFile === "/apps/web/railway.toml" || file.configFile === "apps/web/railway.toml") configFile = "ACTIVE_LEGACY_FILE";
+        else if (typeof file.configFile === "string" && file.configFile.length > 0 && file.configFile.length <= 1024) configFile = "ACTIVE_OTHER_FILE";
+      }
+      const stagedChanges = !Object.hasOwn(raw.data, "environmentStagedChanges") ? "UNKNOWN" as const : raw.data.environmentStagedChanges === null ? "NONE" as const : "PRESENT" as const;
+      return Object.freeze({ status: "OBSERVED" as const, provenance: "UNVERIFIED" as const, deploymentId: active.id, deploymentSha: active.meta.commitHash, metadata: "SOURCE_SHA_BOUND" as const, configFile, snapshot: typeof active.snapshotId === "string" && uuid.test(active.snapshotId) ? "IDENTIFIER_ONLY" as const : "UNKNOWN" as const, stagedChanges, effectiveDeploymentConfiguration: "UNKNOWN" as const, authorizedToDeploy: false as const });
+    });
+  } catch { return unknown(); }
+}
 
 /** Project only fixed diagnostic categories; never return provider identities. */
 export async function checkDevtestProjectGrant(token: string, fetcher: Fetcher = fetch): Promise<DevtestGrantStatus> {
@@ -276,21 +317,37 @@ async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, c
         if (!object(s) || !object(e) || !object(i) || s.id !== target.webServiceId || s.projectId !== target.projectId || e.id !== target.environmentId || e.projectId !== target.projectId || i.serviceId !== target.webServiceId || i.environmentId !== target.environmentId) return null;
         // The scalar can contain staged variable values. Never return them.
         const staged: WebSettings["stagedChanges"] = !Object.hasOwn(value.data,"environmentStagedChanges") ? "UNKNOWN" : value.data.environmentStagedChanges === null ? "NONE" : "PRESENT";
-        const keys = ["buildCommand", "startCommand", "preDeployCommand", "rootDirectory", "healthcheckPath", "builder", "dockerfilePath", "railwayConfigFile"];
-        if (keys.every(key => Object.hasOwn(instance,key) && Object.hasOwn(i,key) && JSON.stringify(instance[key]) === JSON.stringify(i[key])) && i.buildCommand === null && i.startCommand === "caddy run --config /etc/caddy/Caddyfile --adapter caddyfile" && (i.preDeployCommand === null || Array.isArray(i.preDeployCommand) && i.preDeployCommand.length === 0) && (i.rootDirectory === null || i.rootDirectory === "/") && i.healthcheckPath === "/" && i.healthcheckTimeout === 60 && i.restartPolicyType === "ON_FAILURE" && i.restartPolicyMaxRetries === 3 && i.builder === "DOCKERFILE" && i.railwayConfigFile === null && Array.isArray(i.activeDeployments) && i.activeDeployments.length === 1) {
+        const keys = ["buildCommand", "startCommand", "preDeployCommand", "rootDirectory", "healthcheckPath", "healthcheckTimeout", "restartPolicyType", "restartPolicyMaxRetries", "builder", "dockerfilePath", "railwayConfigFile"];
+        if (keys.every(key => Object.hasOwn(instance,key) && Object.hasOwn(i,key) && JSON.stringify(instance[key]) === JSON.stringify(i[key])) && i.buildCommand === null && i.startCommand === "caddy run --config /etc/caddy/Caddyfile --adapter caddyfile" && (i.preDeployCommand === null || Array.isArray(i.preDeployCommand) && i.preDeployCommand.length === 0) && (i.rootDirectory === null || i.rootDirectory === "/") && i.healthcheckPath === "/" && i.healthcheckTimeout === 60 && i.restartPolicyType === "ON_FAILURE" && i.restartPolicyMaxRetries === 3 && i.builder === "RAILPACK" && i.railwayConfigFile === null && Array.isArray(i.activeDeployments) && i.activeDeployments.length === 1) {
           const active = i.activeDeployments[0];
-          if (object(active) && typeof active.id === "string" && uuid.test(active.id) && active.status === "SUCCESS" && object(active.meta) && typeof active.meta.commitHash === "string" && sha.test(active.meta.commitHash)) return {staged, id:active.id, sha:active.meta.commitHash};
+          if (object(active) && typeof active.id === "string" && uuid.test(active.id) && active.status === "SUCCESS" && object(active.meta) && typeof active.meta.commitHash === "string" && sha.test(active.meta.commitHash)) {
+            // RAILPACK is a provider service enum, not proof of the builder
+            // actually used. Require the independently verified Dockerfile
+            // path as well; the effective deployment gate remains UNKNOWN.
+            const expectedPath = i.dockerfilePath === "Dockerfile.web" || i.dockerfilePath === "/Dockerfile.web";
+            const selected = dockerfileOverride === "ABSENT" && expectedPath || dockerfileOverride === "VERIFIED_EXPECTED" && (i.dockerfilePath === null || expectedPath) && overrideDeploymentId === active.id && overrideDeploymentSha === active.meta.commitHash;
+            if (selected) return {staged, id:active.id, sha:active.meta.commitHash};
+          }
         }
         return {staged, id:null, sha:null};
       });
       if (result) { stagedChanges = result.staged; supportedDeploymentId = result.id; supportedDeploymentSha = result.sha; }
     } catch { /* Missing provider fields or permissions remain UNKNOWN. */ }
+    // Reuse only the existing scoped configuration OAuth session; this is an
+    // optional, sanitized diagnostic and cannot authorize a deployment.
+    const deploymentEvidence = configOnly ? await readDevtestWebDeploymentEvidence(token, fetcher) : undefined;
+    if (deploymentEvidence?.status === "OBSERVED") {
+      if (stagedChanges !== "UNKNOWN" && deploymentEvidence.stagedChanges !== stagedChanges) stagedChanges = "UNKNOWN";
+      if (supportedDeploymentId && (supportedDeploymentId !== deploymentEvidence.deploymentId || supportedDeploymentSha !== deploymentEvidence.deploymentSha)) { supportedDeploymentId = null; supportedDeploymentSha = null; stagedChanges = "UNKNOWN"; }
+      if (overrideDeploymentId && (overrideDeploymentId !== deploymentEvidence.deploymentId || overrideDeploymentSha !== deploymentEvidence.deploymentSha)) { dockerfileOverride = "PRESENT"; overrideDeploymentId = null; overrideDeploymentSha = null; stagedChanges = "UNKNOWN"; }
+    }
     const preDeploy = !Object.hasOwn(instance,"preDeployCommand") ? "UNKNOWN" as const : instance.preDeployCommand === null || Array.isArray(instance.preDeployCommand) && instance.preDeployCommand.length === 0 ? "NONE" as const : "PRESENT" as const;
-    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, build: instance.buildCommand === "pnpm --filter @barrels/web build" ? "EXPECTED_WEB_BUILD" : "OTHER_OR_MISSING", start: instance.startCommand === "pnpm --filter @barrels/web dev" ? "DEV_SERVER_SETTING" : "OTHER_OR_MISSING", preDeploy, root: instance.rootDirectory === null || instance.rootDirectory === "/" ? "ROOT" : "OTHER", builder: instance.builder === "RAILPACK" || instance.builder === "DOCKERFILE" ? instance.builder : "OTHER", dockerfile: path === null ? "UNSET" : path === "Dockerfile.web" || path === "/Dockerfile.web" ? "EXPECTED_SERVICE_PATH" : "OTHER_SERVICE_PATH", dockerfileOverride, overrideDeploymentId, overrideDeploymentSha, configFile: config === null ? "UNSET" : config === "apps/web/railway.toml" || config === "/apps/web/railway.toml" ? "EXPECTED_SERVICE_FILE" : "OTHER_SERVICE_FILE", supportedServiceSettings: supportedDeploymentId ? "MATCH" : "UNKNOWN", supportedDeploymentId, supportedDeploymentSha, stagedChanges, effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false };
+    return { status: "OBSERVED", provenance: "UNVERIFIED", observedAt, build: instance.buildCommand === "pnpm --filter @barrels/web build" ? "EXPECTED_WEB_BUILD" : "OTHER_OR_MISSING", start: instance.startCommand === "pnpm --filter @barrels/web dev" ? "DEV_SERVER_SETTING" : "OTHER_OR_MISSING", preDeploy, root: instance.rootDirectory === null || instance.rootDirectory === "/" ? "ROOT" : "OTHER", builder: instance.builder === "RAILPACK" ? "RAILPACK" : "OTHER", dockerfile: path === null ? "UNSET" : path === "Dockerfile.web" || path === "/Dockerfile.web" ? "EXPECTED_SERVICE_PATH" : "OTHER_SERVICE_PATH", dockerfileOverride, overrideDeploymentId, overrideDeploymentSha, configFile: config === null ? "UNSET" : config === "apps/web/railway.toml" || config === "/apps/web/railway.toml" ? "EXPECTED_SERVICE_FILE" : "OTHER_SERVICE_FILE", supportedServiceSettings: supportedDeploymentId ? "MATCH" : "UNKNOWN", supportedDeploymentId, supportedDeploymentSha, stagedChanges, ...(deploymentEvidence ? { deploymentEvidence } : {}), effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false };
   } catch { return unknown(); }
 }
 
 export const readDevtestWebSettings = (token: string, fetcher: Fetcher = fetch): Promise<WebSettings> => readDevtestWebSettingsInternal(token, fetcher, false);
+export const readDevtestWebConfigSettings = (token: string, fetcher: Fetcher = fetch): Promise<WebSettings> => readDevtestWebSettingsInternal(token, fetcher, true);
 
 /** Only the fixed HTTPS transport may attest the service-settings response. */
 export async function readTrustedDevtestWebSettings(token: string): Promise<WebSettings> {
@@ -301,7 +358,7 @@ export async function readTrustedDevtestWebSettings(token: string): Promise<WebS
 
 /** The elevated DevTest session never enumerates other services' variable names. */
 export async function readTrustedDevtestConfigSettings(token: string): Promise<WebSettings> {
-  const report = await readDevtestWebSettingsInternal(token, fixedFetch, true), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
+  const report = await readDevtestWebConfigSettings(token, fixedFetch), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
   if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { Object.freeze(report); trustedSettings.add(report); }
   return report;
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-import { checkDevtestProjectGrant, createRailwayOAuthTransport, isTrustedRailwayReport, readActiveDeployments, readDevtestWebSettings, isTrustedDevtestWebSettings, readDevtestWebHistory, isTrustedDevtestWebHistory } from "./railway-oauth-transport";
+import { checkDevtestProjectGrant, createRailwayOAuthTransport, isTrustedRailwayReport, readActiveDeployments, readDevtestWebSettings, readDevtestWebConfigSettings, readDevtestWebDeploymentEvidence, isTrustedDevtestWebSettings, readDevtestWebHistory, isTrustedDevtestWebHistory } from "./railway-oauth-transport";
 
 const target = APPROVED_READ_ONLY_TARGETS[0]!;
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
@@ -82,7 +82,7 @@ describe("DevTest Web service settings", () => {
   });
   it("classifies service paths without claiming an effective future configuration or leaking arbitrary values", async () => {
     const expected=payload();expected.data.serviceInstance.builder='DOCKERFILE';expected.data.serviceInstance.dockerfilePath='/Dockerfile.web';
-    expect(await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(expected)))).toMatchObject({builder:'DOCKERFILE',dockerfile:'EXPECTED_SERVICE_PATH',configFile:'EXPECTED_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN'});
+    expect(await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(expected)))).toMatchObject({builder:'OTHER',dockerfile:'EXPECTED_SERVICE_PATH',configFile:'EXPECTED_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN'});
     const other=payload();other.data.serviceInstance.dockerfilePath='synthetic-private-path';other.data.serviceInstance.railwayConfigFile='synthetic-private-config';
     const result=await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(other)));expect(result).toMatchObject({dockerfile:'OTHER_SERVICE_PATH',configFile:'OTHER_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN'});expect(JSON.stringify(result)).not.toContain('synthetic-private');
     const predeploy=payload();predeploy.data.serviceInstance.preDeployCommand=['synthetic-private-command'];const unsafe=await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(predeploy)));expect(unsafe.preDeploy).toBe('PRESENT');expect(JSON.stringify(unsafe)).not.toContain('synthetic-private-command');
@@ -90,7 +90,7 @@ describe("DevTest Web service settings", () => {
   });
   it("observes supported service settings without claiming an effective deployment configuration", async () => {
     const configured=payload();
-    Object.assign(configured.data.serviceInstance,{buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',healthcheckPath:'/',builder:'DOCKERFILE',dockerfilePath:'Dockerfile.web',railwayConfigFile:null});
+    Object.assign(configured.data.serviceInstance,{buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',healthcheckPath:'/',healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,builder:'RAILPACK',dockerfilePath:'Dockerfile.web',railwayConfigFile:null});
     const active={id:'22222222-2222-2222-2222-222222222222',status:'SUCCESS',meta:{commitHash:'b'.repeat(40)}};
     const names={data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges:[],pageInfo:{hasNextPage:false}}}}};
     const detailed=(extra:Record<string,unknown>={})=>({data:{...configured.data,environmentStagedChanges:null,serviceInstance:{...configured.data.serviceInstance,healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,activeDeployments:[active],...extra}}});
@@ -105,9 +105,29 @@ describe("DevTest Web service settings", () => {
     const stagedReport=await read(staged);expect(stagedReport.stagedChanges).toBe('PRESENT');expect(JSON.stringify(stagedReport)).not.toContain('synthetic-private-value');
     const missing=detailed();delete (missing.data as Partial<typeof missing.data>).environmentStagedChanges;
     expect((await read(missing)).stagedChanges).toBe('UNKNOWN');
-    for(const value of [detailed({healthcheckTimeout:61}),detailed({restartPolicyMaxRetries:4}),detailed({startCommand:'unexpected'}),detailed({activeDeployments:[]}),detailed({serviceId:target.apiServiceId}),{errors:[{message:'synthetic-private'}]}]) {
+    for(const value of [detailed({healthcheckTimeout:61}),detailed({restartPolicyMaxRetries:4}),detailed({startCommand:'unexpected'}),detailed({builder:'DOCKERFILE'}),detailed({dockerfilePath:null}),detailed({activeDeployments:[]}),detailed({serviceId:target.apiServiceId}),{errors:[{message:'synthetic-private'}]}]) {
       const report=await read(value);expect(report.supportedServiceSettings).toBe('UNKNOWN');expect(report.effectiveDeploymentConfiguration).toBe('UNKNOWN');expect(JSON.stringify(report)).not.toContain('synthetic-private');
     }
+  });
+  it("does not infer Dockerfile selection from RAILPACK when the path or override is unverified",async()=>{
+    const configured=payload(),active={id:'22222222-2222-2222-2222-222222222222',status:'SUCCESS',meta:{commitHash:'b'.repeat(40)}};
+    Object.assign(configured.data.serviceInstance,{buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',healthcheckPath:'/',healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,builder:'RAILPACK',dockerfilePath:null,railwayConfigFile:null});
+    const names={data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges:[],pageInfo:{hasNextPage:false}}}}};
+    const fetcher=vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{const req=JSON.parse(String(init?.body));if(req.query.includes('DevtestWebSettings'))return response(configured);if(req.query.includes('DevtestWebVariableNames'))return response(names);return response({data:{...configured.data,environmentStagedChanges:null,serviceInstance:{...configured.data.serviceInstance,activeDeployments:[active]}}})});
+    expect(await readDevtestWebSettings('synthetic-token',fetcher)).toMatchObject({builder:'RAILPACK',dockerfile:'UNSET',supportedServiceSettings:'UNKNOWN',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+  });
+  it("binds the verified Dockerfile override to the same active deployment without attesting its effective config",async()=>{
+    const configured=payload(),active={id:'22222222-2222-2222-2222-222222222222',status:'SUCCESS',meta:{commitHash:'b'.repeat(40)}};
+    Object.assign(configured.data.serviceInstance,{buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',healthcheckPath:'/',healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,builder:'RAILPACK',dockerfilePath:null,railwayConfigFile:null});
+    const metadata={data:{service:configured.data.service,environment:configured.data.environment,environmentStagedChanges:null,serviceInstance:{serviceId:target.webServiceId,environmentId:target.environmentId,activeDeployments:[{...active,projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,snapshotId:null}],resolvedFileConfig:null}}};
+    const run=async(override:string,providerId=active.id,metadataStage:unknown=null)=>{
+      const fetcher=vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{const req=JSON.parse(String(init?.body));if(req.query.includes('DevtestWebSettings'))return response(configured);if(req.query.includes('DevtestWebDockerfileValue'))return response({data:{...configured.data,serviceInstance:{...configured.data.serviceInstance,activeDeployments:[{...active,id:providerId}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:override,SECRET:'synthetic-private-value'}}});if(req.query.includes('DevtestSupportedWebSettings'))return response({data:{...configured.data,environmentStagedChanges:null,serviceInstance:{...configured.data.serviceInstance,activeDeployments:[active]}}});return response({data:{...metadata.data,environmentStagedChanges:metadataStage}})});
+      const result=await readDevtestWebConfigSettings('synthetic-private-token',fetcher);expect(JSON.stringify(result)).not.toContain('synthetic-private');return result;
+    };
+    expect(await run('Dockerfile.web')).toMatchObject({builder:'RAILPACK',dockerfileOverride:'VERIFIED_EXPECTED',supportedServiceSettings:'MATCH',supportedDeploymentId:active.id,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+    expect(await run('[REDACTED]')).toMatchObject({dockerfileOverride:'UNKNOWN',supportedServiceSettings:'UNKNOWN',effectiveDeploymentConfiguration:'UNKNOWN'});
+    expect(await run('Dockerfile.web','44444444-4444-4444-4444-444444444444')).toMatchObject({dockerfileOverride:'PRESENT',supportedServiceSettings:'UNKNOWN',effectiveDeploymentConfiguration:'UNKNOWN'});
+    expect(await run('Dockerfile.web',active.id,{secret:'synthetic-private-stage'})).toMatchObject({stagedChanges:'UNKNOWN',deploymentEvidence:{stagedChanges:'PRESENT'},effectiveDeploymentConfiguration:'UNKNOWN'});
   });
   it("requires complete variable-name metadata and does not infer a value from a name", async () => {
     const configured=payload();configured.data.serviceInstance.builder="RAILPACK";configured.data.serviceInstance.dockerfilePath="Dockerfile.web";
@@ -176,6 +196,43 @@ describe("DevTest Web service settings", () => {
       expect(result).toMatchObject({ status: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
       expect(JSON.stringify(result)).not.toMatch(/synthetic-secret|synthetic-token/);
     }
+  });
+});
+
+describe("DevTest authenticated deployment metadata diagnostics", () => {
+  const id='22222222-2222-2222-2222-222222222222', commit='b'.repeat(40), snapshot='33333333-3333-3333-3333-333333333333';
+  const payload=()=>({data:{service:{id:target.webServiceId,projectId:target.projectId},environment:{id:target.environmentId,projectId:target.projectId},environmentStagedChanges:null as unknown,serviceInstance:{serviceId:target.webServiceId,environmentId:target.environmentId,activeDeployments:[{id,projectId:target.projectId,environmentId:target.environmentId,serviceId:target.webServiceId,status:'SUCCESS',snapshotId:snapshot,meta:{commitHash:commit,config:{secret:'synthetic-private-value'}}}],resolvedFileConfig:{deploymentId:id,commitHash:commit,configFile:'/apps/web/railway.toml' as string|null,fileManifest:{deploy:{startCommand:'synthetic-private-command'}}}}}});
+  const run=async(value:unknown)=>readDevtestWebDeploymentEvidence('synthetic-private-token',vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{const request=JSON.parse(String(init?.body));expect(request.variables).toEqual({serviceId:target.webServiceId,environmentId:target.environmentId});expect(request.query).toContain('activeDeployments');expect(request.query).toContain('resolvedFileConfig');expect(request.query).not.toMatch(/\bmutation\b|variablesForServiceDeployment/i);return response(value)}));
+  it('projects a fixed active deployment and matching file provenance without claiming effective settings',async()=>{
+    const raw=payload();raw.data.environmentStagedChanges={hidden:'synthetic-private-stage'};
+    const result=await run(raw);expect(result).toMatchObject({status:'OBSERVED',provenance:'UNVERIFIED',deploymentId:id,deploymentSha:commit,metadata:'SOURCE_SHA_BOUND',configFile:'ACTIVE_LEGACY_FILE',snapshot:'IDENTIFIER_ONLY',stagedChanges:'PRESENT',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});expect(isTrustedDevtestWebSettings(result)).toBe(false);
+    expect(JSON.stringify(result)).not.toMatch(/synthetic-private|startCommand|fileManifest/);
+    const noFile=payload();noFile.data.serviceInstance.resolvedFileConfig.configFile=null;noFile.data.serviceInstance.resolvedFileConfig.fileManifest={} as never;
+    expect(await run(noFile)).toMatchObject({configFile:'ACTIVE_NO_FILE',stagedChanges:'NONE',effectiveDeploymentConfiguration:'UNKNOWN'});
+    const stale=payload();stale.data.serviceInstance.resolvedFileConfig.deploymentId=snapshot;
+    expect(await run(stale)).toMatchObject({metadata:'SOURCE_SHA_BOUND',configFile:'UNKNOWN',effectiveDeploymentConfiguration:'UNKNOWN'});
+    const absent=payload();delete (absent.data as Partial<typeof absent.data>).environmentStagedChanges;
+    expect((await run(absent)).stagedChanges).toBe('UNKNOWN');
+  });
+  it('rejects wrong target, ambiguous deployment, invalid metadata and provider errors',async()=>{
+    const samples:unknown[]=[];
+    const wrongProject=payload();wrongProject.data.service.projectId='wrong';samples.push(wrongProject);
+    const wrongEnv=payload();wrongEnv.data.environment.id='wrong';samples.push(wrongEnv);
+    const wrongService=payload();wrongService.data.serviceInstance.activeDeployments[0]!.serviceId=target.apiServiceId;samples.push(wrongService);
+    const wrongDeployment=payload();wrongDeployment.data.serviceInstance.activeDeployments[0]!.environmentId='wrong';samples.push(wrongDeployment);
+    const duplicate=payload();duplicate.data.serviceInstance.activeDeployments.push(structuredClone(duplicate.data.serviceInstance.activeDeployments[0]!));samples.push(duplicate);
+    const failed=payload();failed.data.serviceInstance.activeDeployments[0]!.status='FAILED';samples.push(failed);
+    const invalidSha=payload();invalidSha.data.serviceInstance.activeDeployments[0]!.meta.commitHash='invalid';samples.push(invalidSha);
+    samples.push({errors:[{message:'synthetic-private-error'}]});
+    for(const sample of samples){const result=await run(sample);expect(result).toMatchObject({status:'UNKNOWN',metadata:'UNKNOWN',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});expect(JSON.stringify(result)).not.toContain('synthetic-private');}
+    for(const fetcher of [vi.fn(async()=>response({},403)),vi.fn(async()=>{throw Error('synthetic-private-network')})]){const result=await readDevtestWebDeploymentEvidence('synthetic-private-token',fetcher);expect(result.status).toBe('UNKNOWN');expect(JSON.stringify(result)).not.toContain('synthetic-private');}
+  });
+  it('invalidates a prior override observation when deployment identity changes between reads',async()=>{
+    const first={data:{service:{id:target.webServiceId,projectId:target.projectId},environment:{id:target.environmentId,projectId:target.projectId},serviceInstance:{serviceId:target.webServiceId,environmentId:target.environmentId,buildCommand:null,startCommand:null,preDeployCommand:null,rootDirectory:null,healthcheckPath:null,builder:'RAILPACK',dockerfilePath:null,railwayConfigFile:'/apps/web/railway.toml'}}};
+    const vars={data:{...first.data,serviceInstance:{...first.data.serviceInstance,activeDeployments:[{id,status:'SUCCESS',meta:{commitHash:commit}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:'Dockerfile.web'}}};
+    const later=payload();later.data.serviceInstance.activeDeployments[0]!.id=snapshot;
+    const fetcher=vi.fn(async(_url:string|URL|Request,init?:RequestInit)=>{const req=JSON.parse(String(init?.body));return response(req.query.includes('DevtestWebSettings')?first:req.query.includes('DevtestWebDockerfileValue')?vars:later)});
+    expect(await readDevtestWebConfigSettings('synthetic-token',fetcher)).toMatchObject({dockerfileOverride:'PRESENT',overrideDeploymentId:null,overrideDeploymentSha:null,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
   });
 });
 

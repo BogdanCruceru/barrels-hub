@@ -74,7 +74,7 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
       else if (configurationSelection === "UNKNOWN") configurationReasons.push("DOCKERFILE_SELECTION_UNVERIFIED");
       if (settings!.preDeploy !== "NONE") configurationReasons.push("PREDEPLOY_UNVERIFIED_OR_PRESENT");
       if (settings!.root !== "ROOT") configurationReasons.push("WEB_ROOT_UNVERIFIED_OR_UNSUPPORTED");
-      if (settings!.builder !== "RAILPACK" && settings!.builder !== "DOCKERFILE") configurationReasons.push("WEB_BUILDER_UNVERIFIED_OR_UNSUPPORTED");
+      if (settings!.builder !== "RAILPACK") configurationReasons.push("WEB_BUILDER_UNVERIFIED_OR_UNSUPPORTED");
       if (nativeServiceSettings) {
         if (settings!.supportedServiceSettings !== "MATCH" || !source || settings!.supportedDeploymentId !== r!.services.web.id || settings!.supportedDeploymentSha !== r!.services.web.sha) configurationReasons.push("SUPPORTED_SERVICE_SETTINGS_UNVERIFIED");
         if (settings!.stagedChanges !== "NONE") configurationReasons.push("RAILWAY_STAGED_CHANGES_UNVERIFIED");
