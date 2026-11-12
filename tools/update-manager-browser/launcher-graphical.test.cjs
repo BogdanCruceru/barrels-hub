@@ -91,3 +91,45 @@ test('real Chrome authenticates to an isolated local server without an operator 
   assert.match(suppliedOrigin, /^http:\/\/127\.0\.0\.1:\d+$/);
   assert.equal(authenticated, 1);
 });
+
+test('real graphical launcher leaves confirmation pending until the operator accepts or cancels', { timeout: 30000 }, async () => {
+  const chromium = require(path.resolve(__dirname, '../../apps/api/node_modules/playwright-core')).chromium;
+  let resolvePage, receiveDialog, mutations = 0;
+  const pageReady = new Promise(resolve => { resolvePage = resolve; });
+  const startDashboard = async () => {
+    const server = http.createServer((req, res) => {
+      if (req.url === '/save' && req.method === 'POST') { mutations++; res.writeHead(204).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'text/html' }).end('<!doctype html><title>Synthetic confirmation</title>');
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); return server;
+  };
+  const isolated = { launch: async options => {
+    const actual = await chromium.launch({ ...options, headless: true });
+    return { once: (...args) => actual.once(...args), close: () => actual.close(), newContext: async options => {
+      const context = await actual.newContext(options);
+      await context.route('**/*', route => new URL(route.request().url()).origin === options.httpCredentials.origin ? route.continue() : route.abort());
+      return { route: (...args) => context.route(...args), newPage: async () => {
+        const page = await context.newPage(), on = page.on.bind(page), goto = page.goto.bind(page);
+        // Observe only the listener installed by the real launcher. A separate
+        // test listener would itself suppress Playwright's automatic dismissal.
+        page.on = (event, handler) => on(event, event === 'dialog' ? dialog => { receiveDialog?.(dialog); handler(dialog); } : handler);
+        page.goto = async (...args) => { const response = await goto(...args); resolvePage(page); return response; };
+        return page;
+      } };
+    } };
+  } };
+  const running = runGraphical({ acquireLock: async () => ({ close: callback => callback() }), startDashboard, html: 'synthetic', chromium: isolated, headless: true });
+  const page = await pageReady;
+  try {
+    for (const accepted of [false, true]) {
+      const seen = new Promise(resolve => { receiveDialog = resolve; });
+      let settled = false;
+      const decision = page.evaluate(async () => { const ok = confirm('Synthetic configuration save'); if (ok) await fetch('/save', { method: 'POST' }); return ok; }).then(value => { settled = true; return value; });
+      const dialog = await seen;
+      await new Promise(resolve => setTimeout(resolve, 50));
+      assert.equal(settled, false); assert.equal(mutations, 0);
+      if (accepted) await dialog.accept(); else await dialog.dismiss();
+      assert.equal(await decision, accepted); assert.equal(mutations, accepted ? 1 : 0);
+    }
+  } finally { await page.close(); await running; }
+});

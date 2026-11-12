@@ -42,6 +42,9 @@ async function runGraphical(deps = {}) {
       } catch { return route.abort(); }
     });
     const page = await context.newPage();
+    // Without a listener Playwright silently cancels window.confirm(). Keep
+    // the native dialog open for the operator; never accept it automatically.
+    page.on('dialog', () => {});
     const closed = new Promise(resolve => {
       page.once('close', resolve);
       browser.once('disconnected', resolve);
