@@ -52,7 +52,8 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
     // The exact reviewed source diff fixes Dockerfile/Caddy/railway.toml; a
     // fresh provider observation must prove either the service path with no
     // override, or the override's actual value. A name alone is not a value;
-    // contradictory service paths remain unknown. The legacy cutoff applies.
+    // contradictory service paths remain unknown. The legacy cutoff applies
+    // only to that legacy mode; native service settings have their own gates.
     const servicePath = settings?.scope === "SERVICE_SETTINGS_ONLY" && settings?.dockerfile === "EXPECTED_SERVICE_PATH" && settings?.dockerfileOverride === "ABSENT";
     const verifiedOverride = settings?.scope === "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" && settings?.dockerfileOverride === "VERIFIED_EXPECTED" && (settings?.dockerfile === "UNSET" || settings?.dockerfile === "EXPECTED_SERVICE_PATH") && settings?.overrideDeploymentId === r?.services?.web?.id && settings?.overrideDeploymentSha === r?.services?.web?.sha;
     const configurationSelection = servicePath ? "FIXED_DOCKERFILE_NO_OVERRIDE" : verifiedOverride ? "FIXED_DOCKERFILE_VERIFIED_OVERRIDE" : "UNKNOWN";
@@ -61,7 +62,8 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
     // values. A verified Dockerfile alone is not the full configuration.
     const configurationReasons: string[] = [];
     if (!source) configurationReasons.push("SOURCE_OR_ACTIVE_DEPLOYMENTS_UNVERIFIED");
-    if (!diff || d!.status !== "WEB_FILES_ONLY" || d!.staticReadinessMarkerOnly !== true) configurationReasons.push("CANDIDATE_CONFIGURATION_DIFF_UNVERIFIED");
+    const nativeServiceSettings = settings?.configFile === "UNSET";
+    if (!diff || d!.status !== "WEB_FILES_ONLY" || (nativeServiceSettings ? d!.reviewedBuildInputs !== "MATCH" : d!.staticReadinessMarkerOnly !== true)) configurationReasons.push("CANDIDATE_CONFIGURATION_DIFF_UNVERIFIED");
     if (!settingsTrusted) configurationReasons.push("WEB_SETTINGS_UNVERIFIED_OR_STALE");
     else {
       if (settings!.dockerfile === "OTHER_SERVICE_PATH") configurationReasons.push("DOCKERFILE_PATH_CONFLICT");
@@ -70,9 +72,14 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
       if (settings!.preDeploy !== "NONE") configurationReasons.push("PREDEPLOY_UNVERIFIED_OR_PRESENT");
       if (settings!.root !== "ROOT") configurationReasons.push("WEB_ROOT_UNVERIFIED_OR_UNSUPPORTED");
       if (settings!.builder !== "RAILPACK" && settings!.builder !== "DOCKERFILE") configurationReasons.push("WEB_BUILDER_UNVERIFIED_OR_UNSUPPORTED");
-      if (settings!.configFile !== "EXPECTED_SERVICE_FILE") configurationReasons.push("CONFIG_AS_CODE_UNVERIFIED_OR_UNSUPPORTED");
+      if (nativeServiceSettings) {
+        if (settings!.supportedServiceSettings !== "MATCH" || !source || settings!.supportedDeploymentId !== r!.services.web.id || settings!.supportedDeploymentSha !== r!.services.web.sha) configurationReasons.push("SUPPORTED_SERVICE_SETTINGS_UNVERIFIED");
+        // The collector authenticates service settings, not the provider's
+        // effective deployment configuration or staged overrides. Fail closed.
+        configurationReasons.push("EFFECTIVE_CONFIGURATION_UNVERIFIED");
+      } else if (settings!.configFile !== "EXPECTED_SERVICE_FILE") configurationReasons.push("CONFIG_AS_CODE_UNVERIFIED_OR_UNSUPPORTED");
     }
-    if (current >= Date.parse("2026-12-01T00:00:00.000Z")) configurationReasons.push("CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED");
+    if (!nativeServiceSettings && current >= Date.parse("2026-12-01T00:00:00.000Z")) configurationReasons.push("CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED");
     const configuration = configurationReasons.length === 0;
     // The fixed collector exposes `previous` only for an earlier deployment
     // that Railway reports can roll back. A matching current baseline alone is

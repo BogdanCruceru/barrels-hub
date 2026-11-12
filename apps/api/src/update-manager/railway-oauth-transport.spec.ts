@@ -88,6 +88,23 @@ describe("DevTest Web service settings", () => {
     const predeploy=payload();predeploy.data.serviceInstance.preDeployCommand=['synthetic-private-command'];const unsafe=await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(predeploy)));expect(unsafe.preDeploy).toBe('PRESENT');expect(JSON.stringify(unsafe)).not.toContain('synthetic-private-command');
     const missing=payload();delete (missing.data.serviceInstance as Partial<typeof missing.data.serviceInstance>).preDeployCommand;expect((await readDevtestWebSettings('synthetic-token',vi.fn(async()=>response(missing)))).preDeploy).toBe('UNKNOWN');
   });
+  it("observes supported service settings without claiming an effective deployment configuration", async () => {
+    const configured=payload();
+    Object.assign(configured.data.serviceInstance,{buildCommand:null,startCommand:'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile',healthcheckPath:'/',builder:'DOCKERFILE',dockerfilePath:'Dockerfile.web',railwayConfigFile:null});
+    const active={id:'22222222-2222-2222-2222-222222222222',status:'SUCCESS',meta:{commitHash:'b'.repeat(40)}};
+    const names={data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges:[],pageInfo:{hasNextPage:false}}}}};
+    const detailed=(extra:Record<string,unknown>={})=>({data:{...configured.data,serviceInstance:{...configured.data.serviceInstance,healthcheckTimeout:60,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:3,activeDeployments:[active],...extra}}});
+    const read=async(value:unknown)=>readDevtestWebSettings('synthetic-token',vi.fn(async (_url:string|URL|Request,init?:RequestInit)=>{
+      const request=JSON.parse(String(init?.body));expect(request.query).not.toMatch(/\bmutation\b/i);
+      if(request.query.includes('DevtestWebSettings'))return response(configured);
+      if(request.query.includes('DevtestWebVariableNames'))return response(names);
+      expect(request.query).toContain('DevtestSupportedWebSettings');return response(value);
+    }));
+    expect(await read(detailed())).toMatchObject({supportedServiceSettings:'MATCH',supportedDeploymentId:active.id,supportedDeploymentSha:active.meta.commitHash,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+    for(const value of [detailed({healthcheckTimeout:61}),detailed({restartPolicyMaxRetries:4}),detailed({startCommand:'unexpected'}),detailed({activeDeployments:[]}),detailed({serviceId:target.apiServiceId}),{errors:[{message:'synthetic-private'}]}]) {
+      const report=await read(value);expect(report.supportedServiceSettings).toBe('UNKNOWN');expect(report.effectiveDeploymentConfiguration).toBe('UNKNOWN');expect(JSON.stringify(report)).not.toContain('synthetic-private');
+    }
+  });
   it("requires complete variable-name metadata and does not infer a value from a name", async () => {
     const configured=payload();configured.data.serviceInstance.builder="RAILPACK";configured.data.serviceInstance.dockerfilePath="Dockerfile.web";
     const names=(edges:unknown[],hasNextPage=false)=>({data:{environment:{id:target.environmentId,projectId:target.projectId,variables:{edges,pageInfo:{hasNextPage}}}}});

@@ -12,7 +12,16 @@ vi.mock("node:https", async () => {
     const candidate = options.path.includes('/heads/candidate/'), client = options.path.includes('/heads/client/'), devtestCandidate=options.path.includes('/heads/candidate/devtest-web-readiness-b11f5ff');
     const missing = candidate && ['not-published','source-denied','source-moved','wrong-repo-missing'].includes(fixture.mode) || candidate && fixture.mode === 'appears' && fixture.requests === 2 || client && fixture.mode === 'source-denied';
     const res = new EventEmitter() as any; res.statusCode = fixture.mode === "expired" ? 401 : fixture.mode === 'forbidden' ? 403 : missing ? 404 : 200; callback(res);
-    const body = options.path.endsWith("barrels-hub") ? { id: ['wrong-repo','wrong-repo-missing'].includes(fixture.mode) ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : options.path.includes('/compare/') ? { base_commit:{sha:'b'.repeat(40)},merge_base_commit:{sha:'b'.repeat(40)},status:'ahead',total_commits:1,ahead_by:1,behind_by:0,commits:[{sha:'a'.repeat(40)}],files:[{filename:fixture.mode==='diff-api'?'apps/api/src/main.ts':'apps/web/index.html',status:'modified'}] } : options.path.includes('/git/commits/') ? { sha: fixture.mode === 'wrong-commit' ? 'b'.repeat(40) : options.path.endsWith('/b11f5ff60486771beafc87734e4f55bef94d020d') ? 'b11f5ff60486771beafc87734e4f55bef94d020d' : 'a'.repeat(40) } : { ref: options.path.includes('/heads/commercial/') ? 'refs/heads/commercial/v20-tls-release-20261105' : devtestCandidate ? 'refs/heads/candidate/devtest-web-readiness-b11f5ff' : candidate ? 'refs/heads/candidate/client-web-ios-2bdd6989' : client ? 'refs/heads/client/approval-safety-20261030' : 'refs/heads/codex/approval-no-self-20261030', object: { type: "commit", sha: fixture.mode === "moved" && fixture.requests === 4 || fixture.mode === 'source-moved' && client && fixture.requests === 5 || fixture.mode === 'diff-moved' && fixture.paths.some(path=>path.includes('/compare/')) ? "b".repeat(40) : devtestCandidate ? 'b11f5ff60486771beafc87734e4f55bef94d020d' : "a".repeat(40) } };
+    const paged = fixture.mode.startsWith('diff-paged'), secondPage = options.path.includes('&page=2');
+    const commits = Array.from({length: 101}, (_, i) => ({sha:i === 100 ? 'a'.repeat(40) : (i + 1).toString(16).padStart(40,'0')}));
+    const comparison = { base_commit:{sha:'b'.repeat(40)},merge_base_commit:{sha:'b'.repeat(40)},status:'ahead',total_commits:paged?101:1,ahead_by:paged && fixture.mode==='diff-paged-inconsistent' && secondPage?102:paged?101:1,behind_by:0,commits:paged?(secondPage?commits.slice(100):commits.slice(0,100)):[{sha:'a'.repeat(40)}],files:[{filename:fixture.mode==='diff-api'?'apps/api/src/main.ts':'apps/web/index.html',status:'modified'}] };
+    const root='1'.repeat(40),apps='2'.repeat(40),web='3'.repeat(40),treeMode=fixture.mode.startsWith('diff-tree');
+    const trees:Record<string,unknown>={
+      [root]:{sha:root,truncated:false,tree:[{path:'Dockerfile.web',type:'blob',mode:'100644',sha:fixture.mode==='diff-tree-mismatch'?'f'.repeat(40):'e2da41984f56ab70af4a30a8580260886068c0c4'},{path:'Caddyfile',type:'blob',mode:'100644',sha:'880806f58fe509b159e844b4fdf3d91ae1f693ac'},{path:'apps',type:'tree',sha:apps}]},
+      [apps]:{sha:apps,truncated:false,tree:[{path:'web',type:'tree',sha:web}]},
+      [web]:{sha:web,truncated:false,tree:[{path:'railway.toml',type:'blob',mode:'100644',sha:'55de7d3e510a3587f5b3f92838cdcffda0153c0b'}]}
+    };
+    const body = options.path.endsWith("barrels-hub") ? { id: ['wrong-repo','wrong-repo-missing'].includes(fixture.mode) ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : options.path.includes('/compare/') ? comparison : options.path.includes('/git/trees/') ? trees[options.path.slice(-40)] : options.path.includes('/git/commits/') ? { sha: fixture.mode === 'wrong-commit' ? 'b'.repeat(40) : options.path.endsWith('/b11f5ff60486771beafc87734e4f55bef94d020d') ? 'b11f5ff60486771beafc87734e4f55bef94d020d' : 'a'.repeat(40), ...(treeMode?{tree:{sha:root}}:{}) } : { ref: options.path.includes('/heads/commercial/') ? 'refs/heads/commercial/v20-tls-release-20261105' : devtestCandidate ? 'refs/heads/candidate/devtest-web-readiness-b11f5ff' : candidate ? 'refs/heads/candidate/client-web-ios-2bdd6989' : client ? 'refs/heads/client/approval-safety-20261030' : 'refs/heads/codex/approval-no-self-20261030', object: { type: "commit", sha: fixture.mode === "moved" && fixture.requests === 4 || fixture.mode === 'source-moved' && client && fixture.requests === 5 || fixture.mode === 'diff-moved' && fixture.paths.some(path=>path.includes('/compare/')) ? "b".repeat(40) : devtestCandidate ? 'b11f5ff60486771beafc87734e4f55bef94d020d' : "a".repeat(40) } };
     res.emit("data", Buffer.from(fixture.mode === "incomplete" ? "{}" : JSON.stringify(body))); res.emit("end");
   }); return req; } };
 });
@@ -72,6 +81,21 @@ describe("fixed GitHub transport with mocks only", () => {
     const result=await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true);
     expect(result).toMatchObject({status:'WEB_FILES_ONLY',candidateSha:'a'.repeat(40),baseSha:'b'.repeat(40),webServiceId:t.webServiceId,apiServiceId:t.apiServiceId,authorizedToDeploy:false});
     expect(isTrustedDevtestWebDiff(result)).toBe(true);expect(fixture.paths).toContain('/repos/BogdanCruceru/barrels-hub/compare/'+'b'.repeat(40)+'...'+'a'.repeat(40)+'?per_page=100');expect(JSON.stringify(result)).not.toContain('synthetic-secret');
+  });
+  it('reads every DevTest commit page and rejects contradictory pages', async () => {
+    const github=await readVerifiedGitHubCandidate(),t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='development-test')!,now=Date.now();
+    fixture.railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),services:{web:{serviceId:t.webServiceId,state:'SUCCESS',sha:'b'.repeat(40)}}};
+    fixture.mode='diff-paged';expect((await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true)).status).toBe('WEB_FILES_ONLY');
+    expect(fixture.paths.filter(path=>path.includes('/compare/'))).toHaveLength(2);
+    fixture.mode='diff-paged-inconsistent';expect((await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true)).status).toBe('UNKNOWN');
+  });
+  it('collects candidate-bound reviewed build inputs without making a compatibility claim', async () => {
+    const github=await readVerifiedGitHubCandidate(),t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='development-test')!,now=Date.now();
+    fixture.railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),services:{web:{serviceId:t.webServiceId,state:'SUCCESS',sha:'b'.repeat(40)}}};
+    fixture.mode='diff-tree';const proof=await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true);
+    expect(proof).toMatchObject({status:'WEB_FILES_ONLY',reviewedBuildInputs:'MATCH',staticReadinessMarkerOnly:false,authorizedToDeploy:false});
+    expect(isTrustedDevtestWebDiff(proof)).toBe(true);
+    fixture.mode='diff-tree-mismatch';expect(await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true)).toMatchObject({status:'WEB_FILES_ONLY',reviewedBuildInputs:'UNKNOWN',authorizedToDeploy:false});
   });
   it('fails closed for a moved ref, an API change and invalid session or target', async () => {
     const github=await readVerifiedGitHubCandidate(),t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='development-test')!,now=Date.now();

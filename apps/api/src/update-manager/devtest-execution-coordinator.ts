@@ -145,6 +145,9 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   // only for their own diagnostic STOPs; recoveryReady below is unchanged.
   const independentDevtestPolicy = !!(isDevtest && githubValid && railwayValid && boundContext && recovery.targetId === target.id && recovery.projectId === target.projectId && recovery.environmentId === target.environmentId && recovery.candidateSha === input.candidateSha && policy?.profile === "DEVTEST_WEB_ONLY");
   const policyEvidenceAvailable = isDevtest ? independentDevtestPolicy || (recoveryVerified && githubValid && railwayValid) : recoveryVerified;
+  // A Web-only path inventory is not evidence that new client behavior is
+  // compatible with the deployed API or data. No general proof producer exists.
+  if (isDevtest && policyEvidenceAvailable && policy?.files === "PASS" && diff && isTrustedWebOnlyDiff(diff) && diff.status === "WEB_FILES_ONLY" && diff.staticReadinessMarkerOnly !== true) stops.add("WEB_COMPATIBILITY_UNVERIFIED");
   if (!policyEvidenceAvailable || policy?.profile !== (isDevtest ? "DEVTEST_WEB_ONLY" : "CLIENT_WEB_ONLY_STRICT") || policy.source !== "PASS") stops.add("WEB_ONLY_SOURCE_UNVERIFIED");
   if (!policyEvidenceAvailable || policy?.files !== "PASS") stops.add(policy?.files === "BLOCKED" ? "WEB_ONLY_CHANGE_SCOPE_INVALID" : "WEB_ONLY_CHANGE_SCOPE_UNVERIFIED");
   if (!policyEvidenceAvailable || policy?.rollback !== "PROVIDER_AVAILABLE") stops.add("WEB_ROLLBACK_UNVERIFIED");
@@ -159,6 +162,7 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   const independentDevtestConfiguration = isDevtest && githubValid && railwayValid && diffValid && policy?.profile === "DEVTEST_WEB_ONLY" && policy.configuration === "PASS";
   const configurationReady = (recoveryVerified || independentDevtestConfiguration) && allChecksPass(requiredRecovery.filter(([id]) => id === "web_configuration"));
   for (const [id, reason] of requiredRecovery) if (id === "web_configuration" ? !configurationReady : !recoveryVerified || !recovery.checks.some((check: Record<string, unknown>) => check.id === id && passesRecoveryCheck(id, check))) stops.add(reason);
+  if (isDevtest && Array.isArray(policy?.configurationReasons)) for (const code of ["CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED", "SUPPORTED_SERVICE_SETTINGS_UNVERIFIED", "EFFECTIVE_CONFIGURATION_UNVERIFIED"]) if (policy.configurationReasons.includes(code)) stops.add(code);
   if (!recoveryReady) stops.add("INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED");
 
   let evidenceHash: string | null = null;

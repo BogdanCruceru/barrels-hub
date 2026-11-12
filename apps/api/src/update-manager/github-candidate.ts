@@ -7,6 +7,9 @@ const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/head
 const REPO_PATH = "/repos/BogdanCruceru/barrels-hub";
 const obj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const sha = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
+const COMPARE_PAGE_SIZE = 100, MAX_DEVTEST_COMPARE_COMMITS = 1000;
+// These are the reviewed build-input blobs, not release-candidate SHAs.
+const REVIEWED_WEB_INPUTS = Object.freeze({ dockerfile: "e2da41984f56ab70af4a30a8580260886068c0c4", caddy: "880806f58fe509b159e844b4fdf3d91ae1f693ac", legacyConfig: "55de7d3e510a3587f5b3f92838cdcffda0153c0b" });
 type Evidence = { status: "VERIFIED_SOURCE" | "NOT_PUBLISHED" | "UNKNOWN" | "CONFIGURATION_REQUIRED"; approvedForRelease: false; authorizedToDeploy: false; repository: string; ref: string | null; sha: string | null; observedAt: string | null; expiresAt: string | null; instanceId: string };
 const verifiedCandidates = new WeakSet<object>();
 const verifiedWebDiffs = new WeakSet<object>();
@@ -23,8 +26,8 @@ export function assessGitHubResponses(repository: unknown, before: unknown, afte
 }
 
 /** GitHub compare is capped at 300 files. A full path inventory is required. */
-export function assessDevtestWebDiff(raw: unknown, base: string, candidate: string): "WEB_FILES_ONLY" | "BLOCKED" | "UNKNOWN" {
-  if (!sha(base) || !sha(candidate) || base === candidate || !obj(raw) || !obj(raw.base_commit) || !obj(raw.merge_base_commit) || raw.base_commit.sha !== base || raw.merge_base_commit.sha !== base || raw.status !== "ahead" || !Number.isSafeInteger(raw.total_commits) || (raw.total_commits as number) < 1 || (raw.total_commits as number) > 100 || raw.ahead_by !== raw.total_commits || raw.behind_by !== 0 || !Array.isArray(raw.commits) || raw.commits.length !== raw.total_commits || !obj(raw.commits.at(-1)) || raw.commits.at(-1).sha !== candidate || !Array.isArray(raw.files) || raw.files.length >= 300) return "UNKNOWN";
+export function assessDevtestWebDiff(raw: unknown, base: string, candidate: string, maxCommits = MAX_DEVTEST_COMPARE_COMMITS): "WEB_FILES_ONLY" | "BLOCKED" | "UNKNOWN" {
+  if (!sha(base) || !sha(candidate) || base === candidate || !obj(raw) || !obj(raw.base_commit) || !obj(raw.merge_base_commit) || raw.base_commit.sha !== base || raw.merge_base_commit.sha !== base || raw.status !== "ahead" || !Number.isSafeInteger(raw.total_commits) || (raw.total_commits as number) < 1 || (raw.total_commits as number) > maxCommits || raw.ahead_by !== raw.total_commits || raw.behind_by !== 0 || !Array.isArray(raw.commits) || raw.commits.length !== raw.total_commits || !raw.commits.every(commit => obj(commit) && sha(commit.sha)) || new Set(raw.commits.map(commit => commit.sha)).size !== raw.commits.length || raw.commits.at(-1).sha !== candidate || !Array.isArray(raw.files) || raw.files.length >= 300) return "UNKNOWN";
   if (!raw.files.length) return "BLOCKED";
   const names = new Set<string>();
   for (const file of raw.files) {
@@ -33,6 +36,54 @@ export function assessDevtestWebDiff(raw: unknown, base: string, candidate: stri
     if (!(file.filename === "apps/web/index.html" || file.filename.startsWith("apps/web/src/") || file.filename.startsWith("apps/web/public/")) || /(?:^|\/)(?:migrations?|schema|infra|config)(?:[.\/_-]|$)|\.(?:sql|prisma)$/i.test(file.filename)) return "BLOCKED";
   }
   return "WEB_FILES_ONLY";
+}
+
+/** GitHub returns the complete changed-file list only on page one, capped at 300.
+ * Commit pages are combined only when all immutable comparison metadata agrees.
+ * This validates shape; only the fixed transport below can create trusted proof. */
+export function combineDevtestComparePages(pages: unknown[], base: string, candidate: string): Record<string, unknown> | null {
+  if (!Array.isArray(pages) || !pages.length || !obj(pages[0])) return null;
+  const first = pages[0], total = first.total_commits;
+  if (!sha(base) || !sha(candidate) || base === candidate || !Number.isSafeInteger(total) || (total as number) < 1 || (total as number) > MAX_DEVTEST_COMPARE_COMMITS || !obj(first.base_commit) || first.base_commit.sha !== base || !obj(first.merge_base_commit) || first.merge_base_commit.sha !== base || first.status !== "ahead" || first.ahead_by !== total || first.behind_by !== 0 || !Array.isArray(first.files) || first.files.length >= 300 || pages.length !== Math.ceil((total as number) / COMPARE_PAGE_SIZE)) return null;
+  const commits: unknown[] = [];
+  for (let i = 0; i < pages.length; i++) {
+    const page = pages[i];
+    if (!obj(page) || !obj(page.base_commit) || page.base_commit.sha !== base || !obj(page.merge_base_commit) || page.merge_base_commit.sha !== base || page.status !== first.status || page.total_commits !== total || page.ahead_by !== total || page.behind_by !== 0 || !Array.isArray(page.commits) || page.commits.length !== Math.min(COMPARE_PAGE_SIZE, (total as number) - i * COMPARE_PAGE_SIZE)) return null;
+    commits.push(...page.commits);
+  }
+  const combined = { ...first, commits };
+  return assessDevtestWebDiff(combined, base, candidate) === "UNKNOWN" ? null : combined;
+}
+
+/** Check the candidate's immutable source trees. A match is configuration
+ * evidence only: it says nothing about Web/API or recovery compatibility. */
+export function assessDevtestBuildTrees(commit: unknown, root: unknown, apps: unknown, web: unknown, candidate: string): "MATCH" | "UNKNOWN" {
+  if (!sha(candidate) || !obj(commit) || commit.sha !== candidate || !obj(commit.tree) || !sha(commit.tree.sha)) return "UNKNOWN";
+  const tree = (value: unknown, expected: string) => obj(value) && value.sha === expected && value.truncated === false && Array.isArray(value.tree) && value.tree.every(entry => obj(entry) && typeof entry.path === "string" && !entry.path.includes("/") && !/[\\\x00-\x1f\x7f]/.test(entry.path)) && new Set(value.tree.map(entry => entry.path)).size === value.tree.length ? value.tree as Record<string, unknown>[] : null;
+  const top = tree(root, commit.tree.sha);
+  const item = (entries: Record<string, unknown>[] | null, path: string) => entries?.find(entry => entry.path === path);
+  const blob = (entry: Record<string, unknown> | undefined, expected: string) => entry?.type === "blob" && entry.mode === "100644" && entry.sha === expected;
+  const appsEntry = item(top, "apps");
+  if (!top || item(top, "railway.toml") || item(top, "railway.json") || !blob(item(top, "Dockerfile.web"), REVIEWED_WEB_INPUTS.dockerfile) || !blob(item(top, "Caddyfile"), REVIEWED_WEB_INPUTS.caddy) || appsEntry?.type !== "tree" || !sha(appsEntry.sha)) return "UNKNOWN";
+  const appsTree = tree(apps, appsEntry.sha), webEntry = item(appsTree, "web");
+  if (!appsTree || item(appsTree, "railway.toml") || item(appsTree, "railway.json") || webEntry?.type !== "tree" || !sha(webEntry.sha)) return "UNKNOWN";
+  const webTree = tree(web, webEntry.sha);
+  return webTree && !item(webTree, "railway.json") && blob(item(webTree, "railway.toml"), REVIEWED_WEB_INPUTS.legacyConfig) ? "MATCH" : "UNKNOWN";
+}
+
+async function readDevtestBuildTrees(candidate: string, token: string, valid: () => boolean): Promise<"MATCH" | "UNKNOWN"> {
+  try {
+    if (!valid()) return "UNKNOWN";
+    const commit = await api(`${REPO_PATH}/git/commits/${candidate}`, token);
+    if (!obj(commit) || commit.sha !== candidate || !obj(commit.tree) || !sha(commit.tree.sha)) return "UNKNOWN";
+    if (!valid()) return "UNKNOWN";
+    const root = await api(`${REPO_PATH}/git/trees/${commit.tree.sha}`, token);
+    const findTree = (value: unknown, name: string) => obj(value) && Array.isArray(value.tree) ? value.tree.find(entry => obj(entry) && entry.path === name && entry.type === "tree" && sha(entry.sha))?.sha : null;
+    const appsId = findTree(root, "apps"); if (!sha(appsId)) return "UNKNOWN";
+    if (!valid()) return "UNKNOWN";
+    const apps = await api(`${REPO_PATH}/git/trees/${appsId}`, token), webId = findTree(apps, "web"); if (!sha(webId) || !valid()) return "UNKNOWN";
+    return assessDevtestBuildTrees(commit, root, apps, await api(`${REPO_PATH}/git/trees/${webId}`, token), candidate);
+  } catch { return "UNKNOWN"; }
 }
 
 /** Only the already reviewed one-line diagnostic candidate can prove this narrow scope. */
@@ -58,10 +109,10 @@ function credential(): Promise<string> {
 }
 
 class GitHubNotFound extends Error {}
-function api(path: string, token: string): Promise<unknown> {
+function api(path: string, token: string, maxBytes = 131072): Promise<unknown> {
   return new Promise((resolve, reject) => {
     const req = request({ hostname: "api.github.com", port: 443, path, method: "GET", rejectUnauthorized: true, minVersion: "TLSv1.2", timeout: 10_000, headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "Update-Manager-Read-Only", "x-github-api-version": "2022-11-28" } }, res => {
-      const parts: Buffer[] = []; let size = 0; res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 131072) req.destroy(); else parts.push(chunk); });
+      const parts: Buffer[] = []; let size = 0; res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > maxBytes) req.destroy(); else parts.push(chunk); });
       res.on("error", () => reject(new Error("GITHUB_UNAVAILABLE"))); res.on("end", () => { try { if (res.statusCode === 404) { reject(new GitHubNotFound()); return; } if (res.statusCode !== 200) throw new Error(); resolve(JSON.parse(Buffer.concat(parts).toString("utf8"))); } catch { reject(new Error("GITHUB_UNAVAILABLE")); } });
     });
     req.on("timeout", () => req.destroy()); req.on("error", () => reject(new Error("GITHUB_UNAVAILABLE"))); req.end();
@@ -117,12 +168,26 @@ export async function readVerifiedWebOnlyDiff(targetId: unknown, candidateProof:
   try {
     token = await credential();
     const repository = await api(REPO_PATH, token), path = `${REPO_PATH}/git/ref/${ref.slice("refs/".length)}`;
-    const before = await api(path, token), compare = await api(`${REPO_PATH}/compare/${base}...${candidate}?per_page=100`, token), after = await api(path, token);
+    const compareLimit = target.id === "development-test" ? 2 * 1024 * 1024 : 131072;
+    const before = await api(path, token), first = await api(`${REPO_PATH}/compare/${base}...${candidate}?per_page=100`, token, compareLimit);
+    let compare: unknown = first;
+    if (target.id === "development-test") {
+      if (!obj(first) || !Number.isSafeInteger(first.total_commits) || (first.total_commits as number) < 1 || (first.total_commits as number) > MAX_DEVTEST_COMPARE_COMMITS || !Array.isArray(first.files) || first.files.length >= 300) return unknown();
+      const pages: unknown[] = [first];
+      for (let page = 2; page <= Math.ceil((first.total_commits as number) / COMPARE_PAGE_SIZE); page++) {
+        if (!validSession() || Date.now() >= Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000)) return unknown();
+        pages.push(await api(`${REPO_PATH}/compare/${base}...${candidate}?per_page=100&page=${page}`, token, compareLimit));
+      }
+      compare = combineDevtestComparePages(pages, base, candidate);
+    }
+    const status = assessDevtestWebDiff(compare, base, candidate, target.id === "development-test" ? MAX_DEVTEST_COMPARE_COMMITS : COMPARE_PAGE_SIZE);
+    if (status === "UNKNOWN") return unknown();
+    const valid = () => validSession() && Date.now() < Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
+    const reviewedBuildInputs = target.id === "development-test" && status === "WEB_FILES_ONLY" ? await readDevtestBuildTrees(candidate, token, valid) : "UNKNOWN";
+    const after = await api(path, token);
     const end = Date.now(), expires = Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
     if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
-    const status = assessDevtestWebDiff(compare, base, candidate);
-    if (status === "UNKNOWN") return unknown();
-    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
+    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), reviewedBuildInputs, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
 }

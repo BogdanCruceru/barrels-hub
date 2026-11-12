@@ -159,6 +159,10 @@ describe("DevTest integrated recovery release plan", () => {
     const noBackupInput={shared:true,targetId:t.id,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:null,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:{...context,diff:marked,settings:verifiedOverride},localObservation:null,sessionExpiresAt,sessionConnected:true};
     const noBackupInspection=await inspectDevtestWebOnly(noBackupInput,null,time);
     expect(noBackupInspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(noBackupInspection.stops).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(noBackupInspection.stops).toContain('OPERATOR_APPROVAL_REQUIRED');expect(noBackupInspection).toMatchObject({authorizedToDeploy:false,networkRequest:'NOT_SENT'});expect(noBackupInspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
+    const genericDiff={...marked,staticReadinessMarkerOnly:false,reviewedBuildInputs:'MATCH'};trusted.diff.add(genericDiff);
+    const generic=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,diff:genericDiff}},null,time);
+    expect(generic.stops).toEqual(expect.arrayContaining(['WEB_COMPATIBILITY_UNVERIFIED','INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED']));
+    expect(generic).toMatchObject({authorizedToDeploy:false,networkRequest:'NOT_SENT',evidenceHash:null});
     for(const stop of ['WEB_ONLY_SOURCE_UNVERIFIED','WEB_ONLY_CHANGE_SCOPE_UNVERIFIED','WEB_ROLLBACK_UNVERIFIED'])expect(noBackupInspection.stops).not.toContain(stop);
     const missingHistory=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,history:null}},null,time);
     expect(missingHistory.stops).toContain('WEB_ROLLBACK_UNVERIFIED');expect(missingHistory.stops).not.toContain('WEB_ONLY_SOURCE_UNVERIFIED');expect(missingHistory.stops).not.toContain('WEB_ONLY_CHANGE_SCOPE_UNVERIFIED');expect(missingHistory.authorizedToDeploy).toBe(false);
@@ -197,7 +201,21 @@ describe("DevTest integrated recovery release plan", () => {
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:conflict}),'web_configuration')).toBe('UNKNOWN');
     expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:conflict}).webOnlyPolicy?.configurationReasons).toContain('DOCKERFILE_PATH_CONFLICT');
     const absentConfig={...verifiedOverride,configFile:'UNSET',preDeploy:'UNKNOWN'};trusted.settings.add(absentConfig);
-    expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:absentConfig}).webOnlyPolicy?.configurationReasons).toEqual(expect.arrayContaining(['CONFIG_AS_CODE_UNVERIFIED_OR_UNSUPPORTED','PREDEPLOY_UNVERIFIED_OR_PRESENT']));
+    expect(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:absentConfig}).webOnlyPolicy?.configurationReasons).toEqual(expect.arrayContaining(['SUPPORTED_SERVICE_SETTINGS_UNVERIFIED','EFFECTIVE_CONFIGURATION_UNVERIFIED','PREDEPLOY_UNVERIFIED_OR_PRESENT']));
+    const nativeSettings={...settings,configFile:'UNSET',builder:'DOCKERFILE',supportedServiceSettings:'MATCH',supportedDeploymentId:railway.services.web.id,supportedDeploymentSha:railway.services.web.sha,effectiveDeploymentConfiguration:'UNKNOWN'};trusted.settings.add(nativeSettings);
+    const native=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:genericDiff,settings:nativeSettings});
+    expect(native.webOnlyPolicy?.configurationReasons).toEqual(['EFFECTIVE_CONFIGURATION_UNVERIFIED']);
+    expect(check(native,'web_configuration')).toBe('UNKNOWN');expect(isTrustedDevtestRecovery(native)).toBe(false);
+    const nativeInspection=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,diff:genericDiff,settings:nativeSettings}},null,time);
+    expect(nativeInspection.stops).toContain('EFFECTIVE_CONFIGURATION_UNVERIFIED');expect(nativeInspection.evidenceHash).toBeNull();
+    const postCutoff=new Date('2026-12-02T12:00:00.000Z'),postObserved=new Date(postCutoff.getTime()-1000).toISOString(),postExpires=new Date(postCutoff.getTime()+20000).toISOString(),postSession=postCutoff.getTime()+25000;
+    const postGithub={...github,observedAt:postObserved,expiresAt:postExpires},postRailway={...railway,observedAt:postObserved,expiresAt:postExpires},postDiff={...genericDiff,observedAt:postObserved,expiresAt:postExpires},postHistory={...history,observedAt:postObserved,expiresAt:postExpires},postNative={...nativeSettings,observedAt:postObserved,expiresAt:postExpires},postLegacy={...settings,observedAt:postObserved,expiresAt:postExpires};
+    trusted.github.add(postGithub);trusted.railway.add(postRailway);trusted.diff.add(postDiff);trusted.history.add(postHistory);trusted.settings.add(postNative);trusted.settings.add(postLegacy);
+    const postContext={...context,github:postGithub,railway:postRailway,diff:postDiff,history:postHistory,settings:postNative,sessionExpiresAt:postSession};
+    const postPlan=createDevtestRecoveryPlan(sha,null,postCutoff,null,postContext);
+    expect(postPlan.webOnlyPolicy?.configurationReasons).toContain('EFFECTIVE_CONFIGURATION_UNVERIFIED');
+    expect(postPlan.webOnlyPolicy?.configurationReasons).not.toContain('CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED');
+    expect(createDevtestRecoveryPlan(sha,null,postCutoff,null,{...postContext,settings:postLegacy}).webOnlyPolicy?.configurationReasons).toContain('CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED');
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:{...verifiedOverride}}),'web_configuration')).toBe('UNKNOWN');
     for (const change of [{scope:'SERVICE_SETTINGS_ONLY'},{serviceId:t.apiServiceId},{overrideDeploymentId:'33333333-3333-3333-3333-333333333333'},{overrideDeploymentSha:'d'.repeat(40)},{expiresAt:new Date(time.getTime()-1).toISOString()}]) {
       const invalidOverride={...verifiedOverride,...change};trusted.settings.add(invalidOverride);
