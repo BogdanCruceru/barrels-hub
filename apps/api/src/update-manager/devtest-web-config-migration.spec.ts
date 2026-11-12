@@ -9,7 +9,7 @@ const webSha = "b11f5ff60486771beafc87734e4f55bef94d020d";
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 function fixture() {
   const patch = { services: { [t.webServiceId]: { source: { rootDirectory: "/" }, build: { buildCommand: "" }, configFile: "" } } };
-  const active = (id: string, serviceId: string, hash: string) => ({ serviceId, environmentId: t.environmentId, activeDeployments: [{ id, status: "SUCCESS", meta: { commitHash: hash } }] });
+  const active = (id: string, serviceId: string, hash: string) => ({ serviceId, environmentId: t.environmentId, restartPolicyType: "ON_FAILURE", activeDeployments: [{ id, status: "SUCCESS", meta: { commitHash: hash } }] });
   return { data: {
     environment: { id: t.environmentId, projectId: t.projectId, config: { services: {
       [t.webServiceId]: { source: { repo: "synthetic/repository", branch: "reviewed", commitSha: "a".repeat(40) }, build: { builder: "RAILPACK", watchPatterns: ["/apps/web/**"], buildCommand: "pnpm --filter @barrels/web build" }, deploy: { startCommand: "pnpm --filter @barrels/web dev", multiRegionConfig: { ams: { numReplicas: 1 } } }, configFile: "/apps/web/railway.toml", variables: { PRIVATE: { value: "synthetic-opaque-provider-value" } } },
@@ -131,6 +131,58 @@ describe("fixed DevTest configuration migration", () => {
     const x = setup(); await x.provider.stage();
     expect((await x.control.inspect()).action).toBe("SAVE"); expect(x.provider.commit).not.toHaveBeenCalled();
   });
+  it.each([undefined, null, "ON_FAILURE"])("saves the existing nine-field patch with native policy %s only when ServiceInstance proves ON_FAILURE", async nativePolicy => {
+    const x = setup(); await x.provider.stage(); x.provider.stage.mockClear();
+    delete x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType;
+    if (nativePolicy !== undefined) x.state.data.environment.config.services[t.webServiceId].deploy.restartPolicyType = nativePolicy;
+    const review = await x.control.inspect(); expect(review.action).toBe("SAVE");
+    expect((await x.control.save(review.reviewId)).state).toBe("SAVED_WITHOUT_DEPLOYMENT");
+    expect(x.provider.stage).not.toHaveBeenCalled(); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it.each([undefined, null, "ALWAYS", "NEVER"])("does not infer ON_FAILURE from omission when resolved policy is %s", async resolvedPolicy => {
+    const x = setup(); await x.provider.stage(); x.provider.stage.mockClear();
+    delete x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType;
+    x.state.data.web.restartPolicyType = resolvedPolicy;
+    await expect(x.control.inspect()).rejects.toBeInstanceOf(MigrationFailure);
+    expect(x.provider.stage).not.toHaveBeenCalled(); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it.each(["ALWAYS", "NEVER"])("rejects a conflicting native override %s even if the legacy instance resolves ON_FAILURE", async nativePolicy => {
+    const x = setup(); await x.provider.stage();
+    delete x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType;
+    x.state.data.environment.config.services[t.webServiceId].deploy.restartPolicyType = nativePolicy;
+    await expect(x.control.inspect()).rejects.toMatchObject({ code: "UNAUTHORIZED_CHANGESET" });
+    expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it.each([null, "ALWAYS", "NEVER"])("does not normalize an explicit staged policy %s", async stagedPolicy => {
+    const x = setup(); await x.provider.stage();
+    x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType = stagedPolicy;
+    await expect(x.control.inspect()).rejects.toMatchObject({ code: "UNAUTHORIZED_CHANGESET" }); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("detects resolved policy drift on the immediate precommit read", async () => {
+    const x = setup(); await x.provider.stage();
+    delete x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType;
+    const review = await x.control.inspect(); x.state.data.web.restartPolicyType = "NEVER";
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "CHANGESET_CHANGED" }); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it.each([undefined, "NEVER"])("requires resolved ON_FAILURE after commit, not just a matching raw config (%s)", async resolvedPolicy => {
+    const x = setup(); await x.provider.stage();
+    const review = await x.control.inspect(), apply = x.provider.commit.getMockImplementation()!;
+    x.provider.commit.mockImplementationOnce(async () => { const receipt = await apply(); x.state.data.web.restartPolicyType = resolvedPolicy; return receipt; });
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" });
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" }); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it("does not hide a conflicting saved policy or any other postcommit change", async () => {
+    const x = setup(); await x.provider.stage();
+    delete x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType;
+    const review = await x.control.inspect(), apply = x.provider.commit.getMockImplementation()!;
+    x.provider.commit.mockImplementationOnce(async () => { const receipt = await apply(); x.state.data.environment.config.services[t.webServiceId].deploy.restartPolicyType = "NEVER"; return receipt; });
+    await expect(x.control.save(review.reviewId)).rejects.toMatchObject({ code: "RESULT_UNCERTAIN" }); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it("accepts provider default elision after staging only with the resolved proof", async () => {
+    const x = setup(), review = await x.control.inspect(), stage = x.provider.stage.getMockImplementation()!;
+    x.provider.stage.mockImplementationOnce(async () => { const receipt = await stage(); delete x.state.data.environmentStagedChanges.patch.services[t.webServiceId].deploy.restartPolicyType; return receipt; });
+    expect((await x.control.stage(review.reviewId)).action).toBe("SAVE"); expect(x.provider.stage).toHaveBeenCalledOnce();
+  });
   it("waits for an applying commit using reads only", async () => {
     const x = setup(), staged = await x.control.stage((await x.control.inspect()).reviewId), apply = x.provider.commit.getMockImplementation()!;
     x.provider.commit.mockImplementationOnce(async () => {
@@ -169,6 +221,7 @@ describe("fixed Railway migration transport", () => {
     const provider = createDevtestMigrationProvider("synthetic-private-token", () => true, fetcher);
     await provider.read(); await provider.stage(); await provider.commit();
     expect(requests[0].query).toContain("config(decryptVariables: false)"); expect(requests[0].query).toContain("patch(decryptVariables: false)");
+    expect(requests[0].query).toMatch(/web: serviceInstance\([^]*?serviceId environmentId restartPolicyType activeDeployments/);
     expect(requests[1].query).toMatch(/environmentStageChanges\([^]*merge: true\)/); expect(requests[2].query).toMatch(/environmentPatchCommitStaged\([^]*skipDeploys: true\)/);
     expect(requests[1].variables).toEqual({ environmentId: t.environmentId, input: { services: { [t.webServiceId]: DEVTEST_MIGRATION_ADDITIONS } } });
     expect(requests[2].variables).toEqual({ environmentId: t.environmentId });

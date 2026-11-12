@@ -25,7 +25,7 @@ const digest = (v: unknown) => createHash("sha256").update(canonical(v)).digest(
 const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 type Active = { id: string; sha: string };
-type Snapshot = { config: Record<string, any>; patch: Record<string, any>; patchId: string | null; api: Active; web: Active; deployments: string[] };
+type Snapshot = { config: Record<string, any>; patch: Record<string, any>; patchId: string | null; api: Active; web: Active; webRestartPolicy: "ON_FAILURE" | "ALWAYS" | "NEVER"; deployments: string[] };
 function active(v: unknown, serviceId: string): Active {
   const t = DEVTEST_MIGRATION_TARGET;
   if (!object(v) || v.serviceId !== serviceId || v.environmentId !== t.environmentId || !Array.isArray(v.activeDeployments) || v.activeDeployments.length !== 1) return fail("WRONG_TARGET");
@@ -40,6 +40,7 @@ function snapshot(raw: unknown, allowApplying = false): Snapshot {
   if (!object(d.environment) || d.environment.id !== t.environmentId || d.environment.projectId !== t.projectId || !object(d.service) || d.service.id !== t.webServiceId || d.service.projectId !== t.projectId || !object(d.apiService) || d.apiService.id !== t.apiServiceId || d.apiService.projectId !== t.projectId) return fail("WRONG_TARGET");
   if (!object(d.environment.config) || !object(d.environment.config.services) || !object(d.environment.config.services[t.webServiceId]) || !object(d.environment.config.services[t.apiServiceId])) return fail("INVALID_RESPONSE");
   const api = active(d.api, t.apiServiceId), web = active(d.web, t.webServiceId);
+  if (!["ON_FAILURE", "ALWAYS", "NEVER"].includes(d.web.restartPolicyType)) return fail("INVALID_RESPONSE");
   if (web.id !== webId || web.sha !== webSha) return fail("DEPLOYMENT_CHANGED");
   if (!object(d.deployments) || !Array.isArray(d.deployments.edges) || !d.deployments.edges.length || d.deployments.edges.length > 50) return fail("INVALID_RESPONSE");
   let previousTime = Infinity;
@@ -61,7 +62,7 @@ function snapshot(raw: unknown, allowApplying = false): Snapshot {
     for (const key of ["services", "sharedVariables", "volumes", "buckets", "groups"]) if (object(patch[key]) && Object.keys(patch[key]).length === 0) delete patch[key];
     if (!Object.keys(patch).length) patchId = null;
   }
-  return { config: d.environment.config, patch, patchId, api, web, deployments };
+  return { config: d.environment.config, patch, patchId, api, web, webRestartPolicy: d.web.restartPolicyType, deployments };
 }
 function initialPatch(s: Snapshot): Record<string, any> {
   const id = DEVTEST_MIGRATION_TARGET.webServiceId, p = s.patch?.services?.[id];
@@ -74,21 +75,37 @@ function completedPatch(initial: Record<string, any>): Record<string, any> {
   p.services[id].deploy = clone(DEVTEST_MIGRATION_ADDITIONS.deploy);
   return p;
 }
+function completedPatchMatches(s: Snapshot, initial: Record<string, any>): boolean {
+  const id = DEVTEST_MIGRATION_TARGET.webServiceId, expected = completedPatch(initial);
+  const savedDeploy = s.config.services[id].deploy, stagedDeploy = s.patch.services[id].deploy;
+  // Railway omits the platform default from raw config/patches. Require the
+  // authenticated, identity-bound ServiceInstance to resolve ON_FAILURE too:
+  // https://docs.railway.com/deployments/restart-policy
+  // A conflicting native override must not be hidden by the legacy file.
+  if (object(stagedDeploy) && !Object.hasOwn(stagedDeploy, "restartPolicyType") && object(savedDeploy)
+    && [undefined, null, "ON_FAILURE"].includes(savedDeploy.restartPolicyType) && s.webRestartPolicy === "ON_FAILURE") {
+    delete expected.services[id].deploy.restartPolicyType;
+  }
+  return same(s.patch, expected);
+}
 function mergedConfig(s: Snapshot): Record<string, any> {
   const config = clone(s.config), id = DEVTEST_MIGRATION_TARGET.webServiceId, p = s.patch.services[id], w = config.services[id];
   for (const key of ["source", "build", "deploy"]) if (p[key]) w[key] = { ...w[key], ...p[key] };
   w.configFile = p.configFile;
   return config;
 }
-function normalizeClears(config: Record<string, any>) {
+function normalizeClears(config: Record<string, any>, webRestartPolicy: Snapshot["webRestartPolicy"]) {
   const c = clone(config), w = c.services[DEVTEST_MIGRATION_TARGET.webServiceId];
   if (w.build?.buildCommand === "") w.build.buildCommand = null;
   if (w.configFile === "") w.configFile = null;
   if (w.deploy?.preDeployCommand === null || w.deploy && !Object.hasOwn(w.deploy, "preDeployCommand")) w.deploy.preDeployCommand = [];
+  // Only this fixed Web field is normalized, with independently resolved proof.
+  if (object(w.deploy) && [undefined, null].includes(w.deploy.restartPolicyType) && webRestartPolicy === "ON_FAILURE") w.deploy.restartPolicyType = "ON_FAILURE";
   return c;
 }
 function unchanged(a: Snapshot, b: Snapshot, includePatch = true) {
   if (!same(a.api, b.api) || !same(a.web, b.web) || !same(a.deployments, b.deployments)) return fail("DEPLOYMENT_CHANGED");
+  if (a.webRestartPolicy !== b.webRestartPolicy) return fail("CHANGESET_CHANGED");
   if (!same(a.config, b.config) || includePatch && (!same(a.patch, b.patch) || a.patchId !== b.patchId)) return fail("CHANGESET_CHANGED");
 }
 
@@ -124,7 +141,7 @@ export function createDevtestConfigMigration(provider: MigrationProvider, valid:
       review = undefined;
       const s = await read(), initial = initialPatch(s);
       if (same(s.patch, initial)) return issue(s, "STAGE");
-      if (same(s.patch, completedPatch(initial))) return issue(s, "SAVE");
+      if (completedPatchMatches(s, initial)) return issue(s, "SAVE");
       return fail("UNAUTHORIZED_CHANGESET");
     }),
     stage: (id: string) => exclusive(async () => {
@@ -140,25 +157,26 @@ export function createDevtestConfigMigration(provider: MigrationProvider, valid:
       const after = snapshot(await provider.read());
       if (!valid()) return fail("RESULT_UNCERTAIN");
       unchanged(before, after, false);
-      if (after.patchId !== before.patchId || !same(after.patch, completedPatch(initial))) return fail("UNAUTHORIZED_CHANGESET");
+      if (after.patchId !== before.patchId || !completedPatchMatches(after, initial)) return fail("UNAUTHORIZED_CHANGESET");
       uncertain = false;
       return issue(after, "SAVE");
     }),
     save: (id: string) => exclusive(async () => {
       const r = consume(id, "SAVE"), before = await read();
       if (digest(before) !== r.hash) return fail("CHANGESET_CHANGED");
-      if (!same(before.patch, completedPatch(initialPatch(before)))) return fail("UNAUTHORIZED_CHANGESET");
+      if (!completedPatchMatches(before, initialPatch(before))) return fail("UNAUTHORIZED_CHANGESET");
       check(); if (clock() >= r.expires) return fail("REVIEW_EXPIRED");
       uncertain = true;
       const receipt = await provider.commit();
       if (!valid() || !object(receipt) || Object.hasOwn(receipt, "errors") || typeof receipt.data?.environmentPatchCommitStaged !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(receipt.data.environmentPatchCommitStaged)) return fail("RESULT_UNCERTAIN");
-      const expected = normalizeClears(mergedConfig(before));
+      const expected = normalizeClears(mergedConfig(before), "ON_FAILURE");
       // A commit returns a workflow ID. Poll reads only; never repeat the mutation.
       for (let attempt = 0; attempt < 5; attempt++) {
         const after = snapshot(await provider.read(), true);
         if (!valid()) return fail("RESULT_UNCERTAIN");
         if (!same(before.api, after.api) || !same(before.web, after.web) || !same(before.deployments, after.deployments)) return fail("DEPLOYMENT_CHANGED");
-        if (!after.patchId && !Object.keys(after.patch).length && same(normalizeClears(after.config), expected)) {
+        if (after.webRestartPolicy !== "ON_FAILURE") return fail("RESULT_UNCERTAIN");
+        if (!after.patchId && !Object.keys(after.patch).length && same(normalizeClears(after.config, after.webRestartPolicy), expected)) {
           uncertain = false; finished = true;
           return Object.freeze({ state: "SAVED_WITHOUT_DEPLOYMENT", webDeploymentId: after.web.id, webSha: after.web.sha, api: "UNCHANGED", newDeployments: 0, staged: "EMPTY", authorizedToDeploy: false });
         }

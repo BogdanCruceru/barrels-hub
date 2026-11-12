@@ -166,7 +166,7 @@ const MIGRATION_SNAPSHOT = `query DevtestConfigurationMigrationSnapshot($environ
   environment(id: $environmentId) { id projectId config(decryptVariables: false) }
   service(id: $web) { id projectId }
   apiService: service(id: $api) { id projectId }
-  web: serviceInstance(serviceId: $web, environmentId: $environmentId) { serviceId environmentId activeDeployments { id status meta } }
+  web: serviceInstance(serviceId: $web, environmentId: $environmentId) { serviceId environmentId restartPolicyType activeDeployments { id status meta } }
   api: serviceInstance(serviceId: $api, environmentId: $environmentId) { serviceId environmentId activeDeployments { id status meta } }
   environmentStagedChanges(environmentId: $environmentId) { id environmentId status patch(decryptVariables: false) }
   deployments(input: $input, first: 50) { edges { node { id serviceId environmentId status createdAt } } }
