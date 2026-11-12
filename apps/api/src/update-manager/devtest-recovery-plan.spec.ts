@@ -41,11 +41,11 @@ describe("DevTest integrated recovery release plan", () => {
     expect(check(r, "restore_test")).toBe("UNKNOWN"); expect(r.evidenceFreshness).toBe("STALE"); expect(r.provenance).toBe("UNVERIFIED"); expect(r.authorizedToDeploy).toBe(false);
     expect(createDevtestRecoveryPlan(sha, null, now).checks.every(c => c.status === "UNKNOWN")).toBe(true);
   });
-  it("uses a fresh DevTest static-Web rollback policy without requiring the historical dump", async () => {
+  it.each(['MARKER','ICONS'] as const)("uses the fresh DevTest %s rollback policy without requiring a new dump", async kind => {
     const time=new Date('2026-11-12T12:00:00.000Z'), observedAt=new Date(time.getTime()-1000).toISOString(), expiresAt=new Date(time.getTime()+20000).toISOString(), sessionExpiresAt=time.getTime()+120000, ref='refs/heads/codex/approval-no-self-20261030', base='b'.repeat(40);
     const github={instanceId:t.id,repository:'BogdanCruceru/barrels-hub',ref,sha,status:'VERIFIED_SOURCE',approvedForRelease:false,authorizedToDeploy:false,observedAt,expiresAt};
     const railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:t.apiServiceId,id:'11111111-1111-1111-1111-111111111111',sha:'c'.repeat(40),state:'SUCCESS'},web:{serviceId:t.webServiceId,id:'22222222-2222-2222-2222-222222222222',sha:base,state:'SUCCESS'}}};
-    const diff={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,baseSha:base,candidateSha:sha,ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:true,source:'GITHUB_API',authorizedToDeploy:false,observedAt,expiresAt};
+    const diff={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,baseSha:base,candidateSha:sha,ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:kind==='MARKER',staticIcons:kind==='ICONS'?{status:'VERIFIED',reason:'VERIFIED_PNG_ICONS'}:undefined,reviewedBuildInputs:'MATCH',apiSourceParity:'MATCH',apiSourceSha:railway.services.api.sha,apiSourceDeploymentId:railway.services.api.id,source:'GITHUB_API',authorizedToDeploy:false,observedAt,expiresAt};
     const history={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false,observedAt,expiresAt,current:{id:railway.services.web.id,sha:base,canRollback:true},previous:{id:'33333333-3333-3333-3333-333333333333',sha:'d'.repeat(40),createdAt:'2026-11-10T12:00:00.000Z'}};
     const settings={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt,expiresAt,preDeploy:'NONE',root:'ROOT',builder:'DOCKERFILE',dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'ABSENT',configFile:'EXPECTED_SERVICE_FILE',authorizedToDeploy:false};
     const local={status:'MATCH',source:'LOCAL_FILE_BYTES_ONLY',observedAt,authorizedToDeploy:false};
@@ -53,7 +53,8 @@ describe("DevTest integrated recovery release plan", () => {
     const context={github,railway,diff,history,settings,selection:'source',sessionConnected:true,sessionExpiresAt};
     const plan=createDevtestRecoveryPlan(sha,null,time,local,context), noDump=createDevtestRecoveryPlan(sha,null,time,null,context);
     expect(isTrustedDevtestRecovery(plan)).toBe(true);expect(isTrustedDevtestRecovery(noDump)).toBe(true);
-    expect(plan).toMatchObject({provenance:'VERIFIED_DEVTEST_WEB_POLICY',authorizedToDeploy:false,webOnlyPolicy:{recoveryStatus:'SATISFIED',restore:'NOT_TESTED',storage:'EXCLUDED_DEVTEST_ACCEPTED',schema:'UNCHANGED_STATIC_MARKER',configuration:'PASS',postChecks:'UNKNOWN'}});
+    expect(plan).toMatchObject({provenance:'VERIFIED_DEVTEST_WEB_POLICY',authorizedToDeploy:false,webOnlyPolicy:{recoveryStatus:'SATISFIED',restore:'NOT_TESTED',storage:kind==='MARKER'?'EXCLUDED_DEVTEST_ACCEPTED':'NO_STORAGE_BEHAVIOR_CHANGE',schema:kind==='MARKER'?'UNCHANGED_STATIC_MARKER':'UNCHANGED_STATIC_ICONS',configuration:'PASS',postChecks:'UNKNOWN'}});
+    if(kind==='ICONS'){expect(plan.storageExclusion).toBeNull();expect(check(plan,'object_storage')).toBe('NO_STORAGE_BEHAVIOR_CHANGE');expect(check(plan,'schema_compatibility')).toBe('NO_SCHEMA_CHANGE_STATIC_ICONS');}
     expect(check(plan,'backup_coverage')).toBe('EXEMPT_DEVTEST_WEB_ONLY');expect(check(plan,'backup_integrity')).toBe('HISTORICAL_LOCAL_CHECKSUM_MATCH');expect(check(plan,'restore_test')).toBe('EXEMPT_DEVTEST_WEB_ONLY');expect(check(noDump,'backup_integrity')).toBe('UNKNOWN');
     expect(noDump.evidenceDigest).toBe(plan.evidenceDigest);
     const mismatch={...local,status:'MISMATCH'};trusted.local.add(mismatch);
@@ -94,7 +95,7 @@ describe("DevTest integrated recovery release plan", () => {
     const staleHistory={...history,expiresAt:new Date(time.getTime()-1).toISOString()};trusted.history.add(staleHistory);
     const badConfig={...settings,dockerfile:'OTHER_SERVICE_PATH'};trusted.settings.add(badConfig);
     const staleConfig={...settings,expiresAt:new Date(time.getTime()-1).toISOString()};trusted.settings.add(staleConfig);
-    const unsafeDiff={...diff,staticReadinessMarkerOnly:false};trusted.diff.add(unsafeDiff);
+    const unsafeDiff={...diff,staticReadinessMarkerOnly:false,staticIcons:{status:'NOT_STATIC',reason:'UNSUPPORTED_CHANGE'}};trusted.diff.add(unsafeDiff);
     const blockedDiff={...diff,status:'BLOCKED'};trusted.diff.add(blockedDiff);
     const expiredGithub={...github,expiresAt:new Date(time.getTime()-1).toISOString()};trusted.github.add(expiredGithub);
     const expiredRailway={...railway,expiresAt:new Date(time.getTime()-1).toISOString()};trusted.railway.add(expiredRailway);
@@ -164,6 +165,18 @@ describe("DevTest integrated recovery release plan", () => {
     expect(generic.stops).toEqual(expect.arrayContaining(['WEB_COMPATIBILITY_UNVERIFIED','INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED']));
     expect(generic.webOnlyPolicy?.apiSourceParity).toBe('MATCH');
     expect(generic).toMatchObject({authorizedToDeploy:false,networkRequest:'NOT_SENT',evidenceHash:null});
+    const icons={...genericDiff,staticIcons:{status:'VERIFIED',reason:'VERIFIED_PNG_ICONS'}};trusted.diff.add(icons);
+    const iconPlan=createDevtestRecoveryPlan(sha,null,time,null,{...context,diff:icons,settings:verifiedOverride});
+    expect(iconPlan).toMatchObject({provenance:'VERIFIED_DEVTEST_WEB_POLICY',storageExclusion:null,webOnlyPolicy:{staticIcons:'VERIFIED',apiSourceParity:'MATCH',restore:'NOT_TESTED',restorePolicy:'DEVTEST_STATIC_ICONS_EXCEPTION',storage:'NO_STORAGE_BEHAVIOR_CHANGE',schema:'UNCHANGED_STATIC_ICONS'}});
+    expect(check(iconPlan,'backup_coverage')).toBe('EXEMPT_DEVTEST_WEB_ONLY');expect(check(iconPlan,'restore_test')).toBe('EXEMPT_DEVTEST_WEB_ONLY');
+    const iconInspection=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,diff:icons}},null,time);
+    expect(iconInspection.stops).not.toContain('WEB_COMPATIBILITY_UNVERIFIED');expect(iconInspection.stops).not.toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(iconInspection.stops).toContain('OPERATOR_APPROVAL_REQUIRED');expect(iconInspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
+    for(const change of [{apiSourceSha:'e'.repeat(40)},{apiSourceDeploymentId:'44444444-4444-4444-4444-444444444444'},{apiSourceParity:'DIFFERENT'},{reviewedBuildInputs:'UNKNOWN'},{staticIcons:{status:'NOT_STATIC',reason:'INVALID_PNG'}},{staticIcons:{status:'UNKNOWN',reason:'ASSET_PROOF_UNAVAILABLE'}}]) {
+      const bad={...icons,...change};trusted.diff.add(bad);
+      const blocked=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,diff:bad}},null,time);
+      expect(blocked.stops).toContain('INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED');expect(blocked.evidenceHash).toBeNull();expect(blocked.authorizedToDeploy).toBe(false);
+    }
+    expect(isTrustedDevtestRecovery(createDevtestRecoveryPlan(sha,null,time,null,{...context,diff:{...icons}}))).toBe(false);
     const wrongApi={...genericDiff,apiSourceSha:'e'.repeat(40)};trusted.diff.add(wrongApi);
     expect(createDevtestRecoveryPlan(sha,null,time,null,{...context,diff:wrongApi}).webOnlyPolicy?.apiSourceParity).toBe('UNKNOWN');
     const wrongApiDeployment={...genericDiff,apiSourceDeploymentId:'44444444-4444-4444-4444-444444444444'};trusted.diff.add(wrongApiDeployment);
@@ -212,6 +225,7 @@ describe("DevTest integrated recovery release plan", () => {
     const native=createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:genericDiff,settings:nativeSettings});
     expect(native.webOnlyPolicy?.configurationReasons).toEqual(['EFFECTIVE_CONFIGURATION_UNVERIFIED']);
     expect(check(native,'web_configuration')).toBe('UNKNOWN');expect(isTrustedDevtestRecovery(native)).toBe(false);
+    expect(createDevtestRecoveryPlan(sha,null,time,null,{...context,diff:icons,settings:nativeSettings}).webOnlyPolicy?.configurationReasons).toContain('EFFECTIVE_CONFIGURATION_UNVERIFIED');
     const nativeInspection=await inspectDevtestWebOnly({...noBackupInput,recoveryContext:{...noBackupInput.recoveryContext,diff:genericDiff,settings:nativeSettings}},null,time);
     expect(nativeInspection.stops).toContain('EFFECTIVE_CONFIGURATION_UNVERIFIED');expect(nativeInspection.evidenceHash).toBeNull();
     const stagedSettings={...nativeSettings,stagedChanges:'PRESENT'};trusted.settings.add(stagedSettings);
@@ -224,6 +238,9 @@ describe("DevTest integrated recovery release plan", () => {
     expect(postPlan.webOnlyPolicy?.configurationReasons).toContain('EFFECTIVE_CONFIGURATION_UNVERIFIED');
     expect(postPlan.webOnlyPolicy?.configurationReasons).not.toContain('CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED');
     expect(createDevtestRecoveryPlan(sha,null,postCutoff,null,{...postContext,settings:postLegacy}).webOnlyPolicy?.configurationReasons).toContain('CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED');
+    const postIcons={...icons,observedAt:postObserved,expiresAt:postExpires};trusted.diff.add(postIcons);
+    const postIconLegacy=createDevtestRecoveryPlan(sha,null,postCutoff,null,{...postContext,diff:postIcons,settings:postLegacy});
+    expect(postIconLegacy.webOnlyPolicy?.configurationReasons).toContain('CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED');expect(isTrustedDevtestRecovery(postIconLegacy)).toBe(false);
     expect(check(createDevtestRecoveryPlan(sha,null,time,local,{...context,diff:marked,settings:{...verifiedOverride}}),'web_configuration')).toBe('UNKNOWN');
     for (const change of [{scope:'SERVICE_SETTINGS_ONLY'},{serviceId:t.apiServiceId},{overrideDeploymentId:'33333333-3333-3333-3333-333333333333'},{overrideDeploymentSha:'d'.repeat(40)},{expiresAt:new Date(time.getTime()-1).toISOString()}]) {
       const invalidOverride={...verifiedOverride,...change};trusted.settings.add(invalidOverride);

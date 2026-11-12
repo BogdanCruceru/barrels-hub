@@ -9,7 +9,7 @@ import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-ap
 import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
 
 const fixture = vi.hoisted(() => ({
-  connected: false, configConnected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000, staticMarker: true, apiSourceParity: "UNKNOWN",
+  connected: false, configConnected: false, githubMode: "valid", railwayMode: "valid", ttl: 25000, staticMarker: true, staticIconMode: "none", apiSourceParity: "UNKNOWN",
   githubCalls: 0, journalCalls: 0, journalPath: '', journalUnavailable: false, requests: [] as string[],
   githubProofs: new WeakSet<object>(), railwayProofs: new WeakSet<object>(), settingsProofs: new WeakSet<object>(), historyProofs: new WeakSet<object>(), diffProofs: new WeakSet<object>(),
   recovery: null as any, localBackup: null as any, settingsMode: "none", historyMode: "none", smokeMode: "none", appSessionMode: "valid", projectCredentialMode: "valid", projectPromptReads: 0, projectChecks: 0, projectActions: [] as string[], projectPromptWait: null as Promise<void> | null, projectCheckWait: null as Promise<void> | null, devtestRefEnabled: false, liveFake: null as any, liveCalls: [] as any[], credentialReads: 0, appSessionReads: 0, appSmokeReads: 0, smokeProofs: new WeakSet<object>(), authProofs: new WeakSet<object>(),
@@ -37,11 +37,13 @@ vi.mock("./github-candidate", () => ({
   isTrustedGithubCandidate: (value: unknown) => !!value && typeof value === "object" && fixture.githubProofs.has(value),
   readVerifiedWebOnlyDiff: async (id: string, gh: any, rail: any) => {
     const fixed=APPROVED_READ_ONLY_TARGETS.find(value=>value.id===id)!;
-    const value={targetId:id,projectId:fixed.projectId,environmentId:fixed.environmentId,apiServiceId:fixed.apiServiceId,webServiceId:fixed.webServiceId,baseSha:rail.services.web.sha,candidateSha:gh.sha,ref:gh.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:fixture.staticMarker,apiSourceParity:fixture.apiSourceParity,apiSourceSha:rail.services.api.sha,apiSourceDeploymentId:rail.services.api.id,source:'GITHUB_API',observedAt:gh.observedAt,expiresAt:gh.expiresAt,authorizedToDeploy:false};fixture.diffProofs.add(value);return value;
+    const staticIcons=fixture.staticIconMode==='verified'?{status:'VERIFIED',reason:'VERIFIED_PNG_ICONS'}:fixture.staticIconMode==='invalid'?{status:'NOT_STATIC',reason:'INVALID_PNG'}:fixture.staticIconMode==='unsupported'?{status:'NOT_STATIC',reason:'UNSUPPORTED_CHANGE'}:undefined;
+    const value={targetId:id,projectId:fixed.projectId,environmentId:fixed.environmentId,apiServiceId:fixed.apiServiceId,webServiceId:fixed.webServiceId,baseSha:rail.services.web.sha,candidateSha:gh.sha,ref:gh.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:fixture.staticMarker,staticIcons,reviewedBuildInputs:fixture.staticIconMode==='none'?'UNKNOWN':'MATCH',apiSourceParity:fixture.apiSourceParity,apiSourceSha:rail.services.api.sha,apiSourceDeploymentId:rail.services.api.id,source:'GITHUB_API',observedAt:gh.observedAt,expiresAt:gh.expiresAt,authorizedToDeploy:false};fixture.diffProofs.add(value);return value;
   },
   readVerifiedDevtestWebDiff: async (gh: any, rail: any) => {
     const fixed=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!;
-    const value={targetId:fixed.id,projectId:fixed.projectId,environmentId:fixed.environmentId,apiServiceId:fixed.apiServiceId,webServiceId:fixed.webServiceId,baseSha:rail.services.web.sha,candidateSha:gh.sha,ref:gh.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:fixture.staticMarker,apiSourceParity:fixture.apiSourceParity,apiSourceSha:rail.services.api.sha,apiSourceDeploymentId:rail.services.api.id,source:'GITHUB_API',observedAt:gh.observedAt,expiresAt:gh.expiresAt,authorizedToDeploy:false};fixture.diffProofs.add(value);return value;
+    const staticIcons=fixture.staticIconMode==='verified'?{status:'VERIFIED',reason:'VERIFIED_PNG_ICONS'}:fixture.staticIconMode==='invalid'?{status:'NOT_STATIC',reason:'INVALID_PNG'}:fixture.staticIconMode==='unsupported'?{status:'NOT_STATIC',reason:'UNSUPPORTED_CHANGE'}:undefined;
+    const value={targetId:fixed.id,projectId:fixed.projectId,environmentId:fixed.environmentId,apiServiceId:fixed.apiServiceId,webServiceId:fixed.webServiceId,baseSha:rail.services.web.sha,candidateSha:gh.sha,ref:gh.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:fixture.staticMarker,staticIcons,reviewedBuildInputs:fixture.staticIconMode==='none'?'UNKNOWN':'MATCH',apiSourceParity:fixture.apiSourceParity,apiSourceSha:rail.services.api.sha,apiSourceDeploymentId:rail.services.api.id,source:'GITHUB_API',observedAt:gh.observedAt,expiresAt:gh.expiresAt,authorizedToDeploy:false};fixture.diffProofs.add(value);return value;
   },
   isTrustedWebOnlyDiff: (value: unknown) => !!value && typeof value === "object" && fixture.diffProofs.has(value),
   isTrustedDevtestWebDiff: (value: unknown) => !!value && typeof value === "object" && fixture.diffProofs.has(value),
@@ -70,7 +72,7 @@ async function exercise(viewport: { width: number; height: number }, test: (page
   const root=resolve(process.cwd()), temp=mkdtempSync(join(root,".simplified-chrome-"));
   if(!temp.startsWith(root+sep+".simplified-chrome-"))throw Error("TEMP_INVALID");
   const pass="synthetic-dashboard-password-123456", html=readFileSync(resolve("../../tools/update-manager-browser/index.html"),"utf8");
-  fixture.connected=false;fixture.configConnected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.staticMarker=true;fixture.apiSourceParity='UNKNOWN';fixture.githubCalls=0;fixture.journalCalls=0;fixture.journalUnavailable=false;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.smokeMode="none";fixture.appSessionMode="valid";fixture.projectCredentialMode='valid';fixture.projectPromptReads=0;fixture.projectChecks=0;fixture.projectActions=[];fixture.projectPromptWait=null;fixture.projectCheckWait=null;fixture.devtestRefEnabled=false;fixture.liveCalls=[];fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.autoDeploy=false;fixture.delayedDeploy=false;fixture.exactDevtest=false;fixture.dispatchMode='accepted';fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();fixture.smokeProofs=new WeakSet();fixture.authProofs=new WeakSet();
+  fixture.connected=false;fixture.configConnected=false;fixture.githubMode="valid";fixture.railwayMode="valid";fixture.ttl=25000;fixture.staticMarker=true;fixture.staticIconMode='none';fixture.apiSourceParity='UNKNOWN';fixture.githubCalls=0;fixture.journalCalls=0;fixture.journalUnavailable=false;fixture.requests=[];fixture.wait=null;fixture.release=null;fixture.recovery=null;fixture.localBackup=null;fixture.settingsMode="none";fixture.historyMode="none";fixture.smokeMode="none";fixture.appSessionMode="valid";fixture.projectCredentialMode='valid';fixture.projectPromptReads=0;fixture.projectChecks=0;fixture.projectActions=[];fixture.projectPromptWait=null;fixture.projectCheckWait=null;fixture.devtestRefEnabled=false;fixture.liveCalls=[];fixture.credentialReads=0;fixture.appSessionReads=0;fixture.appSmokeReads=0;fixture.autoDeploy=false;fixture.delayedDeploy=false;fixture.exactDevtest=false;fixture.dispatchMode='accepted';fixture.githubProofs=new WeakSet();fixture.railwayProofs=new WeakSet();fixture.settingsProofs=new WeakSet();fixture.historyProofs=new WeakSet();fixture.smokeProofs=new WeakSet();fixture.authProofs=new WeakSet();
   const oauth={begin:async()=>"",beginDevtestConfig:async()=>{fixture.configConnected=true;return 'https://backboard.railway.com/oauth/auth?scope=openid%20project%3Amember&prompt=consent&code_challenge_method=S256&redirect_uri=http%3A%2F%2F127.0.0.1%3A43187%2Foauth%2Fcallback'},devtestConfigState:()=>fixture.configConnected?'CONNECTED' as const:'DISCONNECTED' as const,close:()=>{fixture.connected=false;fixture.configConnected=false},state:()=>fixture.connected?"CONNECTED" as const:"DISCONNECTED" as const,read:async(id:string)=>{
     if(!fixture.connected)return {instanceId:id,provenance:"UNVERIFIED",status:"UNKNOWN",authorizedToDeploy:false};
     if(fixture.railwayMode==="network")throw Error("SYNTHETIC_NETWORK_FAILURE");
@@ -82,11 +84,12 @@ async function exercise(viewport: { width: number; height: number }, test: (page
     const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=['stale','override-stale'].includes(fixture.settingsMode)?now-60000:now;
     const override=fixture.settingsMode.startsWith('override-');
     const proof={targetId:t.id,projectId:['wrong-target','override-wrong-target'].includes(fixture.settingsMode)?'wrong':t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:override?'SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE':'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),reviewExpiresAt:new Date(start+(fixture.settingsMode==='override-overlong-review'?300001:300000)).toISOString(),build:'EXPECTED_WEB_BUILD',start:'DEV_SERVER_SETTING',preDeploy:fixture.settingsMode==='override-predeploy'?'PRESENT':'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'UNSET',dockerfileOverride:override?'VERIFIED_EXPECTED':'PRESENT',overrideDeploymentId:fixture.settingsMode==='override-wrong-deployment'?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',overrideDeploymentSha:devSource,configFile:'EXPECTED_SERVICE_FILE',effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false};
+    if(fixture.settingsMode==='static-good'){proof.dockerfile='EXPECTED_SERVICE_PATH';proof.dockerfileOverride='ABSENT';}
     if(fixture.settingsMode!=='forged')fixture.settingsProofs.add(proof);return proof;
   },readWebHistory:async()=>{
     if(!fixture.connected || fixture.historyMode==='none')return null;
     const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),start=fixture.historyMode==='stale'?now-60000:now;
-    const deployed=fixture.historyMode==='deployed',building=fixture.historyMode==='building',proof={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),current:{id:deployed?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',sha:fixture.exactDevtest?(deployed?readinessSha:readinessWeb):building?'d'.repeat(40):fixture.historyMode==='wrong-current'?'c'.repeat(40):devSource,canRollback:true},previous:{id:fixture.historyMode==='different-previous'?'44444444-4444-4444-4444-444444444444':'33333333-3333-3333-3333-333333333333',sha:'a'.repeat(40),createdAt:new Date(start-10000).toISOString()},recent:deployed||building?[{id:'33333333-3333-3333-3333-333333333333',sha:fixture.exactDevtest?readinessSha:devSource,status:deployed?'SUCCESS':'BUILDING',createdAt:new Date(start).toISOString()}]:[],rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false};
+    const deployed=fixture.historyMode==='deployed',building=fixture.historyMode==='building',proof={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:new Date(start).toISOString(),expiresAt:new Date(start+25000).toISOString(),current:{id:deployed?'33333333-3333-3333-3333-333333333333':'22222222-2222-2222-2222-222222222222',sha:fixture.exactDevtest?(deployed?readinessSha:readinessWeb):building||fixture.historyMode==='static-baseline'?'d'.repeat(40):fixture.historyMode==='wrong-current'?'c'.repeat(40):devSource,canRollback:true},previous:{id:fixture.historyMode==='different-previous'?'44444444-4444-4444-4444-444444444444':'33333333-3333-3333-3333-333333333333',sha:'a'.repeat(40),createdAt:new Date(start-10000).toISOString()},recent:deployed||building?[{id:'33333333-3333-3333-3333-333333333333',sha:fixture.exactDevtest?readinessSha:devSource,status:deployed?'SUCCESS':'BUILDING',createdAt:new Date(start).toISOString()}]:[],rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false};
     if(building){fixture.historyMode='deployed';fixture.railwayMode='deployed';}
     if(fixture.historyMode!=='forged')fixture.historyProofs.add(proof);return proof;
   }};
@@ -149,6 +152,16 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain('Operație anulată');
       expect(fixture.liveFake.calls()).toHaveLength(0);expect(fixture.credentialReads).toBe(0);
       const attack=await page.request.post(new URL('/web-only-oneclick',page.url()).href,{headers:{Origin:'https://unauthorized.invalid','X-Update-Manager-Request':'1'},data:''});expect(attack.status()).toBe(403);
+    },false,true,'development-test');
+  },30000);
+  it("shows the static icon exception in the one-click confirmation without claiming a data backup",async()=>{
+    await exercise({width:1280,height:800},async page=>{
+      fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.staticMarker=false;fixture.staticIconMode='verified';fixture.apiSourceParity='MATCH';fixture.settingsMode='static-good';fixture.historyMode='static-baseline';
+      await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
+      let summary='';page.once('dialog',async dialog=>{summary=dialog.message();await dialog.dismiss()});await page.getByRole('button',{name:'Verifică și instalează'}).click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText(),{timeout:10000}).toContain('Operație anulată');
+      expect(summary).toContain('Candidat eligibil: doar pictograme PNG statice verificate');expect(summary).toContain('backupul și datele Storage nu sunt certificate');expect(summary).not.toContain('obiectele de test excluse');
+      expect(fixture.liveFake.calls()).toHaveLength(0);
     },false,true,'development-test');
   },30000);
   it("blocks a changed candidate after one-click confirmation before journal or transport",async()=>{
@@ -776,6 +789,18 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(text).toContain('Compatibilitatea acestei actualizări cu API-ul și datele DevTest nu este verificată');
       expect(text).toContain('Lipsesc dovezi independente de recuperare');
       expect(fixture.liveCalls).toHaveLength(0);
+    });
+  },30000);
+  it("explains verified static icons and rejects invalid or behavioral changes",async()=>{
+    await exercise({width:1440,height:900},async page=>{
+      fixture.staticMarker=false;fixture.railwayMode='different';fixture.apiSourceParity='MATCH';fixture.staticIconMode='verified';
+      await page.locator('#primary-target').selectOption('development-test');
+      await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled()).toBe(true);
+      const check=async()=>{await page.locator('#primary-devtest-check').click();await expect.poll(async()=>await page.locator('#primary-devtest-check').isEnabled(),{timeout:10000}).toBe(true);return page.locator('#primary-result').innerText();};
+      let text=await check();expect(text).toContain('Candidat static: pictograme PNG DevTest verificate');expect(text).toContain('Configurația Web nu este verificată');expect(text).toContain('nu este necesar un backup sau restore PostgreSQL nou');expect(text).not.toContain('Backupul actual nu este verificat');expect(text).not.toContain('Restaurarea nu este verificată');
+      fixture.staticIconMode='invalid';text=await check();expect(text).toContain('O pictogramă PNG are conținut sau dimensiuni neacceptate');
+      fixture.staticIconMode='unsupported';text=await check();expect(text).toContain('Candidatul nu conține exclusiv modificări ale pictogramelor PNG DevTest permise');
+      expect(fixture.liveCalls).toHaveLength(0);expect(fixture.credentialReads).toBe(0);
     });
   },30000);
   it("shows source parity and a readable catalog without treating either as compatibility or restore",async()=>{

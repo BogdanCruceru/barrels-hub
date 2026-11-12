@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { request } from "node:https";
 import { APPROVED_GITHUB_SOURCE_REFS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { isTrustedBrowserObservation } from "./browser-oauth";
+import { invalidStatic, notStatic, staticIconInventory, unknownStatic, verifiedStatic, verifyStaticIconBlob, type StaticIconResult } from "./devtest-static-assets";
 
 const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/heads/codex/approval-no-self-20261030";
 const REPO_PATH = "/repos/BogdanCruceru/barrels-hub";
@@ -102,6 +103,39 @@ async function readDevtestBuildTrees(candidate: string, token: string, valid: ()
     const apps = await api(`${REPO_PATH}/git/trees/${appsId}`, token), webId = findTree(apps, "web"); if (!sha(webId) || !valid()) return "UNKNOWN";
     return assessDevtestBuildTrees(commit, root, apps, await api(`${REPO_PATH}/git/trees/${webId}`, token), candidate);
   } catch { return "UNKNOWN"; }
+}
+
+/** Verify the immutable candidate tree, file modes, blob identities and bytes.
+ * No name or blob URL supplied by the browser is used for a request. */
+async function readDevtestStaticIcons(compare: unknown, candidate: string, token: string, valid: () => boolean): Promise<StaticIconResult> {
+  const files = staticIconInventory(compare);
+  if (files === undefined) return unknownStatic;
+  if (files === null) return notStatic;
+  try {
+    if (!valid()) return unknownStatic;
+    const commit = await api(`${REPO_PATH}/git/commits/${candidate}`, token);
+    if (!obj(commit) || commit.sha !== candidate || !obj(commit.tree) || !sha(commit.tree.sha)) return unknownStatic;
+    const readTree = async (id: string): Promise<Record<string, unknown>[] | null> => {
+      if (!valid()) return null;
+      const tree = await api(`${REPO_PATH}/git/trees/${id}`, token);
+      if (!obj(tree) || tree.sha !== id || tree.truncated !== false || !Array.isArray(tree.tree) || !tree.tree.every(e => obj(e) && typeof e.path === "string" && !e.path.includes("/") && !/[\\\x00-\x1f\x7f]/.test(e.path)) || new Set(tree.tree.map(e => e.path)).size !== tree.tree.length) return null;
+      return tree.tree as Record<string, unknown>[];
+    };
+    const child = (entries: Record<string, unknown>[] | null, name: string) => entries?.find(e => e.path === name && e.type === "tree" && e.mode === "040000" && sha(e.sha))?.sha;
+    const root = await readTree(commit.tree.sha), appsId = child(root, "apps"); if (!sha(appsId)) return unknownStatic;
+    const apps = await readTree(appsId), webId = child(apps, "web"); if (!sha(webId)) return unknownStatic;
+    const web = await readTree(webId), publicId = child(web, "public"); if (!sha(publicId)) return unknownStatic;
+    const publicTree = await readTree(publicId); if (!publicTree) return unknownStatic;
+    for (const file of files) {
+      const entry = publicTree.find(e => e.path === file.name);
+      if (!entry || entry.type !== "blob" || entry.mode !== "100644" || entry.sha !== file.blob) return unknownStatic;
+      if (!valid()) return unknownStatic;
+      const content = verifyStaticIconBlob(await api(`${REPO_PATH}/git/blobs/${file.blob}`, token, 2 * 1024 * 1024), file);
+      if (content === "UNKNOWN") return unknownStatic;
+      if (content === "INVALID_PNG") return invalidStatic;
+    }
+    return valid() ? verifiedStatic : unknownStatic;
+  } catch { return unknownStatic; }
 }
 
 /** Only the already reviewed one-line diagnostic candidate can prove this narrow scope. */
@@ -212,11 +246,11 @@ export async function readVerifiedWebOnlyDiff(targetId: unknown, candidateProof:
       if (apiService.sha === candidate) return "MATCH";
       try { return assessDevtestApiSourceDiff(await apiRequestForSource(apiService.sha, candidate, token!, valid), apiService.sha, candidate); } catch { return "UNKNOWN"; }
     };
-    const [reviewedBuildInputs, apiSourceParity] = await Promise.all([target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestBuildTrees(candidate, token, valid) : Promise.resolve("UNKNOWN" as const), apiSource()]);
+    const [reviewedBuildInputs, apiSourceParity, staticIcons] = await Promise.all([target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestBuildTrees(candidate, token, valid) : Promise.resolve("UNKNOWN" as const), apiSource(), target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestStaticIcons(compare, candidate, token, valid) : Promise.resolve(unknownStatic)]);
     const after = await api(path, token);
     const end = Date.now(), expires = Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
     if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
-    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound ? apiService.sha : null, apiSourceDeploymentId: apiBound ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
+    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), staticIcons, reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound ? apiService.sha : null, apiSourceDeploymentId: apiBound ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
 }
