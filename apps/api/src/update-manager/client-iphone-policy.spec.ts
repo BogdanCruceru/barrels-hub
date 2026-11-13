@@ -83,7 +83,7 @@ describe('approved Client iPhone configuration and exact patch boundary', () => 
         calls++;const snapshot=JSON.parse(init!.body as string).query.includes('Snapshot');
         return (snapshot?'SNAPSHOT':'SETTINGS')===request?fail():new Response(JSON.stringify(snapshot?f.raw:f.settings));
       });
-      expect(calls).toBe(2);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toEqual(['IDENTITY_UNVERIFIED']);expect(r.configurationDigest).toBeNull();expect(r.diagnostics).toEqual([{request,field:null,reason,httpStatus}]);
+      expect(calls).toBe(2);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toEqual(['IDENTITY_UNVERIFIED']);expect(r.configurationDigest).toBeNull();expect(r.diagnostics).toEqual([{request,field:null,reason,httpStatus,...(reason==='READ_FAILED'?{transport:{phase:'UNKNOWN',code:'UNKNOWN'}}:{})}]);
       expect(isTrustedClientIphoneConfiguration(r)).toBe(false);expect(JSON.stringify(r)).not.toContain('isolated-private');expect(JSON.stringify(r)).not.toContain('isolated-fixture');
     }
   });
@@ -91,7 +91,7 @@ describe('approved Client iPhone configuration and exact patch boundary', () => 
     let calls=0;
     const fetcher:any=async(_url:any,init:any)=>{calls++;if(JSON.parse(init.body).query.includes('Snapshot')){await Promise.resolve();throw new Error('private');}return new Response('private',{status:400});};
     const r=await readClientIphoneConfiguration('isolated-fixture',fetcher);
-    expect(calls).toBe(2);expect(r.diagnostics).toEqual([{request:'SNAPSHOT',field:null,reason:'READ_FAILED',httpStatus:null},{request:'SETTINGS',field:null,reason:'HTTP_ERROR',httpStatus:400}]);expect(Object.isFrozen(r.diagnostics)).toBe(true);expect(r.diagnostics.every(Object.isFrozen)).toBe(true);
+    expect(calls).toBe(2);expect(r.diagnostics).toEqual([{request:'SNAPSHOT',field:null,reason:'READ_FAILED',httpStatus:null,transport:{phase:'UNKNOWN',code:'UNKNOWN'}},{request:'SETTINGS',field:null,reason:'HTTP_ERROR',httpStatus:400}]);expect(Object.isFrozen(r.diagnostics)).toBe(true);expect(r.diagnostics.every(Object.isFrozen)).toBe(true);
     const invalid=await readClientIphoneConfiguration('invalid\ncredential',fetcher);expect(calls).toBe(2);expect(invalid.reasons).toEqual(['IDENTITY_UNVERIFIED']);expect(invalid.diagnostics).toEqual([{request:'CREDENTIAL',field:null,reason:'CREDENTIAL_UNAVAILABLE',httpStatus:null}]);
   });
   it('requires the complete exact accepted two-file diff', () => {

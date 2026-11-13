@@ -2,7 +2,7 @@ import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-re
 import { request as httpsRequest } from "node:https";
 import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, inspectSavedDevtestConfiguration, type SavedConfigurationObservation, type MigrationProvider } from "./devtest-web-config-migration";
 
-import { inspectClientIphoneConfiguration, clientTarget, type ClientConfigurationDiagnostic } from './client-iphone-policy';
+import { inspectClientIphoneConfiguration, clientTarget, type ClientConfigurationDiagnostic, type ClientTransportDiagnostic } from './client-iphone-policy';
 const clientConfigurationProofs = new WeakSet<object>();
 export const isTrustedClientIphoneConfiguration = (v: unknown) => !!v && typeof v === 'object' && clientConfigurationProofs.has(v);
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
@@ -84,6 +84,24 @@ export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIF
 class PermissionDenied extends Error { constructor(readonly statusCode: 401 | 403) { super("PROVIDER_ACCESS_DENIED"); } }
 type ProviderReadReason = "TIMEOUT" | "HTTP_ERROR" | "RESPONSE_TOO_LARGE" | "INVALID_JSON";
 class ProviderReadFailure extends Error { constructor(readonly reason: ProviderReadReason, readonly httpStatus: number | null = null) { super(reason); } }
+class ProviderTransportFailure extends Error {
+  readonly diagnostic: ClientTransportDiagnostic;
+  constructor(phase: ClientTransportDiagnostic['phase'], code: ClientTransportDiagnostic['code']) {
+    super('PROVIDER_UNAVAILABLE');
+    this.diagnostic = Object.freeze({ phase, code });
+  }
+}
+const transportErrorCodes: readonly ClientTransportDiagnostic['code'][] = ['ENOTFOUND', 'EAI_AGAIN', 'ECONNREFUSED', 'ECONNRESET', 'EPIPE', 'ENETUNREACH', 'EHOSTUNREACH', 'EACCES', 'EPERM', 'EPROTO', 'CERT_HAS_EXPIRED', 'CERT_NOT_YET_VALID', 'DEPTH_ZERO_SELF_SIGNED_CERT', 'SELF_SIGNED_CERT_IN_CHAIN', 'UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'ERR_TLS_CERT_ALTNAME_INVALID', 'ABORT_ERR'];
+function transportErrorCode(error: unknown): ClientTransportDiagnostic['code'] {
+  // Bounded code-only projection; never retain exception text, addresses or causes.
+  let value: any = error;
+  try {
+    for (let depth = 0; depth < 3 && value && typeof value === 'object'; depth++, value = value.cause) {
+      if (typeof value.code === 'string' && transportErrorCodes.includes(value.code)) return value.code;
+    }
+  } catch { /* Unreadable error properties remain unknown. */ }
+  return 'UNKNOWN';
+}
 // Private capability: only the fixed HTTPS collector can mark the exact frozen result.
 const trustedReports = new WeakMap<ActiveReport, string>();
 type FieldPresence = "PRESENT" | "NULL" | "NOT_PROVIDED" | "UNREADABLE";
@@ -106,20 +124,23 @@ const fixedHttpsRequest = httpsRequest;
 export const isTrustedRailwayReport = (value: ActiveReport, instanceId: string): boolean => trustedReports.get(value) === instanceId;
 
 const fixedFetch: Fetcher = async (input, init) => {
-  if (input !== API_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new Error("INVALID_REQUEST");
+  if (input !== API_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   const headers = init.headers as Record<string, string>;
-  if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new Error("INVALID_REQUEST");
-  return await new Promise<Response>((resolve, reject) => {
+  if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
+  try { return await new Promise<Response>((resolve, reject) => {
     const req = fixedHttpsRequest(API_URL, { method: "POST", headers, signal: init.signal ?? undefined, timeout: 10_000, rejectUnauthorized: true, minVersion: "TLSv1.2" }, res => {
       const chunks: Buffer[] = []; let size = 0;
       res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > 131_072) { reject(new ProviderReadFailure("RESPONSE_TOO_LARGE")); req.destroy(); } else chunks.push(chunk); });
-      res.on("error", () => reject(init.signal?.aborted ? new ProviderReadFailure("TIMEOUT") : new Error("PROVIDER_UNAVAILABLE")));
-      res.on("end", () => { try { const status = res.statusCode ?? 500; resolve(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status })); } catch { reject(new Error("PROVIDER_UNAVAILABLE")); } });
+      res.on("error", error => reject(init.signal?.aborted ? new ProviderReadFailure("TIMEOUT") : new ProviderTransportFailure('RESPONSE_READ', transportErrorCode(error))));
+      res.on("end", () => { try { const status = res.statusCode ?? 500; resolve(new Response([204, 205, 304].includes(status) ? null : Buffer.concat(chunks), { status })); } catch { reject(new ProviderTransportFailure('RESPONSE_BUILD', 'RESPONSE_BUILD_FAILED')); } });
     });
     req.on("timeout", () => { reject(new ProviderReadFailure("TIMEOUT")); req.destroy(); });
-    req.on("error", (error: NodeJS.ErrnoException) => reject(init.signal?.aborted || error?.code === "ETIMEDOUT" ? new ProviderReadFailure("TIMEOUT") : new Error("PROVIDER_UNAVAILABLE")));
+    req.on("error", (error: NodeJS.ErrnoException) => reject(init.signal?.aborted || error?.code === "ETIMEDOUT" ? new ProviderReadFailure("TIMEOUT") : new ProviderTransportFailure('REQUEST', transportErrorCode(error))));
     req.end(init.body as string);
-  });
+  }); } catch (error) {
+    if (error instanceof ProviderReadFailure || error instanceof ProviderTransportFailure) throw error;
+    throw new ProviderTransportFailure('REQUEST', transportErrorCode(error));
+  }
 };
 
 // The persistent viewer flow uses a fixed TLS endpoint and never follows a
@@ -192,7 +213,8 @@ export async function readClientIphoneConfiguration(token: string, fetcher: Fetc
       const error = read.reason;
       diagnostics.push({ request: i === 0 ? 'SNAPSHOT' : 'SETTINGS', field: null,
         reason: error instanceof PermissionDenied ? 'ACCESS_DENIED' : error instanceof ProviderReadFailure ? error.reason : 'READ_FAILED',
-        httpStatus: error instanceof PermissionDenied ? error.statusCode : error instanceof ProviderReadFailure ? error.httpStatus : null });
+        httpStatus: error instanceof PermissionDenied ? error.statusCode : error instanceof ProviderReadFailure ? error.httpStatus : null,
+        ...(error instanceof PermissionDenied || error instanceof ProviderReadFailure ? {} : { transport: error instanceof ProviderTransportFailure ? error.diagnostic : Object.freeze({ phase: 'UNKNOWN' as const, code: transportErrorCode(error) }) }) });
     });
     report = diagnostics.length ? failed(diagnostics) : inspectClientIphoneConfiguration((reads[0] as PromiseFulfilledResult<unknown>).value, (reads[1] as PromiseFulfilledResult<unknown>).value, observedAt);
   }

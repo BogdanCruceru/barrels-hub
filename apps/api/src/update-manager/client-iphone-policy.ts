@@ -16,11 +16,16 @@ export const CLIENT_IPHONE = Object.freeze({
 });
 export const clientTarget = approvedWebOnlyTarget('client-production')!;
 const object = (v: any): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+export type ClientTransportDiagnostic = Readonly<{
+  phase: 'REQUEST_VALIDATION' | 'REQUEST' | 'RESPONSE_READ' | 'RESPONSE_BUILD' | 'UNKNOWN';
+  code: 'REQUEST_SHAPE_REJECTED' | 'REQUEST_HEADERS_REJECTED' | 'RESPONSE_BUILD_FAILED' | 'ENOTFOUND' | 'EAI_AGAIN' | 'ECONNREFUSED' | 'ECONNRESET' | 'EPIPE' | 'ENETUNREACH' | 'EHOSTUNREACH' | 'EACCES' | 'EPERM' | 'EPROTO' | 'CERT_HAS_EXPIRED' | 'CERT_NOT_YET_VALID' | 'DEPTH_ZERO_SELF_SIGNED_CERT' | 'SELF_SIGNED_CERT_IN_CHAIN' | 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' | 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY' | 'ERR_TLS_CERT_ALTNAME_INVALID' | 'ABORT_ERR' | 'UNKNOWN';
+}>;
 export type ClientConfigurationDiagnostic = Readonly<{
   request: 'SNAPSHOT' | 'SETTINGS' | 'CREDENTIAL';
   field: 'response' | 'errors' | 'data' | 'data.environment' | 'data.environment.id' | 'data.environment.projectId' | 'data.service' | 'data.service.id' | 'data.service.projectId' | 'data.apiService' | 'data.apiService.id' | 'data.apiService.projectId' | null;
   reason: 'MISSING' | 'NULL' | 'INVALID_TYPE' | 'MISMATCH' | 'GRAPHQL_ERROR' | 'INVALID_RESPONSE' | 'TIMEOUT' | 'HTTP_ERROR' | 'ACCESS_DENIED' | 'RESPONSE_TOO_LARGE' | 'INVALID_JSON' | 'READ_FAILED' | 'CREDENTIAL_UNAVAILABLE';
   httpStatus: number | null;
+  transport?: ClientTransportDiagnostic;
 }>;
 // Only static paths and categorical reasons leave the private provider response.
 function identityDiagnostic(raw: any, request: 'SNAPSHOT' | 'SETTINGS'): ClientConfigurationDiagnostic | null {
