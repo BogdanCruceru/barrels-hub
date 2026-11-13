@@ -227,6 +227,9 @@ describe("CreateRequestPage initial photo orchestration", () => {
 
   beforeEach(() => {
     restoreActEnvironment = enableReactActEnvironment();
+    const values = new Map<string, string>();
+    const storage: Storage = { clear: () => values.clear(), getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(String(key), String(value)); }, removeItem: key => { values.delete(key); }, key: index => [...values.keys()][index] ?? null, get length() { return values.size; } };
+    vi.stubGlobal('localStorage', storage);
     vi.stubGlobal("ResizeObserver", class {
       observe(): void {}
       disconnect(): void {}
@@ -273,8 +276,8 @@ describe("CreateRequestPage initial photo orchestration", () => {
     const unexpectedWarnings = [...warnSpy.mock.calls];
     errorSpy.mockRestore();
     warnSpy.mockRestore();
-    vi.unstubAllGlobals();
     localStorage.clear();
+    vi.unstubAllGlobals();
     resetAttachmentFeatureAvailabilityForTests();
     restoreActEnvironment?.();
     vi.restoreAllMocks();

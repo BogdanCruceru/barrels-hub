@@ -4,6 +4,12 @@ const candidate = "a".repeat(40), api = { id: "11111111-1111-4111-8111-111111111
 const file = (filename = "apps/web/src/Feature.tsx", line = "return <form onSubmit={save}><button>Save</button></form>") => ({ filename, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+" + line });
 const diff = () => ({ candidateSha: candidate, apiSourceSha: api.sha, apiSourceDeploymentId: api.id, apiSourceParity: "MATCH", reviewedBuildInputs: "MATCH", webBehavior: classifyDevtestWebBehavior([file()]) });
 describe("DevTest behavior risk policy, without an invented test producer", () => {
+  it('maps only basic creation form edits to the demonstrated request profile', () => {
+    const create = file('apps/web/src/CreateRequestPage.tsx', 'setTitle(event.target.value.trim())');
+    expect(classifyDevtestWebBehavior([create])).toMatchObject({ requestFormScope: 'BASIC_CREATION' });
+    expect(classifyDevtestWebBehavior([create, file('apps/web/src/another.tsx')])).toMatchObject({ requestFormScope: 'NOT_COVERED' });
+    for (const line of ['setAssigneeId(value)', 'setPhotoStatus(value)', 'setDueAt(value)', 'navigate(path)', 'import Helper from "./Helper"', 'fetch(path)', 'setLocationId(value)', 'creationIdempotencyKey.current = key']) expect(classifyDevtestWebBehavior([file('apps/web/src/CreateRequestPage.tsx', line)]).requestFormScope).toBe('NOT_COVERED');
+  });
   it('allows only unambiguous passive CSS text in complete blobs', () => {
     expect(isPassiveCandidateCss('body { color: navy; padding: 1rem; }')).toBe(true);
     for (const value of ['', '/* hidden */ body {}', 'x { background: url(x); }', '@import "x";', 'x { background: image-set("external"); }', 'x { background: paint(worklet); }', 'x { behavior: x; }', 'x { c: expression(x); }', 'x { c: u\\72l(x); }', 'x { content: "é"; }', '<script>']) expect(isPassiveCandidateCss(value)).toBe(false);

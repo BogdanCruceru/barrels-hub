@@ -32,33 +32,9 @@ for (const [name, source] of [['web', candidate], ['api', api], ['verifier', ver
   execFileSync('git', ['-C', source, 'archive', '--format=tar', '-o', tar, 'HEAD']);
   command('tar', ['-xf', tar, '-C', dest]);
 }
-const image = `devtest-web-evidence:${randomUUID()}`, pg = `devtest-pg-${randomUUID()}`, server = `devtest-api-${randomUUID()}`;
-const limits = ['--user=1000:1000', '--cap-drop=ALL', '--security-opt=no-new-privileges', '--pids-limit=512', '--memory=5g', '--cpus=2', '--read-only', '--tmpfs=/tmp:rw,nosuid,size=512m,mode=1777', '--tmpfs=/work:rw,nosuid,size=3g,mode=1777', '--shm-size=256m', '-e', 'HOME=/tmp/home'];
-const mounts = ['-v', `${trusted}:/trusted:ro`, '-v', `${join(root, 'web/apps/web')}:/candidate:ro`];
-const sandbox = (input, mode, extra = []) => ['run', '--rm', ...limits, ...mounts, '-v', `${join(root, input)}:/input:ro`, ...extra, image, 'bash', '/trusted/sandbox.sh', mode];
-const counts = {};
-const readCount = output => { const rows = output.split('\n').filter(l => l.startsWith('{"passed":')); const r = JSON.parse(rows.at(-1) ?? 'null'); if (!r || r.passed < 1 || r.failed !== 0 || r.skipped !== 0) throw Error('INCOMPLETE_TEST_GROUP'); return r; };
+const { runContainers } = await import('./container-runner.mjs');
 try {
-  // Only trusted manifests/lock and Dockerfile run while network is enabled.
-  command('docker', ['build', '-f', join(trusted, 'Dockerfile'), '-t', image, join(root, 'verifier')]);
-  command('docker', ['pull', postgresImage]);
-  // No external network, host ports, Docker socket, runner env or credentials.
-  command('docker', ['run', '-d', '--name', pg, '--network=none', '--tmpfs=/var/lib/postgresql/data:rw,size=1g', '-e', 'POSTGRES_PASSWORD=temporary', '-e', 'POSTGRES_DB=compatibility_test', postgresImage, 'postgres', '-c', 'bh103.disposable_cluster=on']);
-  for (let i = 0; i < 60; i++) {
-    if (spawnSync('docker', ['exec', pg, 'pg_isready', '-U', 'postgres', '-d', 'compatibility_test'], { stdio: 'ignore' }).status === 0) break;
-    await new Promise(r => setTimeout(r, 1000));
-  }
-  counts['web-vitest'] = readCount(command('docker', sandbox('verifier', 'web', ['--network=none'])));
-  const apiOutput = command('docker', sandbox('api', 'api', [`--network=container:${pg}`]));
-  const rows = apiOutput.split('\n').filter(l => l.startsWith('{"passed":'));
-  if (rows.length !== 2) throw Error('API_TEST_GROUPS_INCOMPLETE');
-  counts['api-contracts'] = readCount(rows[0]); counts['postgres-first-administrator'] = readCount(rows[1]);
-  command('docker', sandbox('api', 'server', ['-d', '--name', server, `--network=container:${pg}`]).filter(a => a !== '--rm'));
-  counts['real-web-api-read-only'] = readCount(command('docker', ['run', '--rm', ...limits, '-v', `${trusted}:/trusted:ro`, `--network=container:${pg}`, image, 'node', '/trusted/probe.mjs']));
-  // The probe never receives a writable report mount. Docker status is checked
-  // independently of browser output; failures cannot upload a success report.
-  const exit = command('docker', ['wait', server]);
-  if (exit !== '0') throw Error('REAL_API_FIXTURE_FAILED');
+  const counts = await runContainers({ root, trusted, postgresImage });
   const payload = { version: policy.version, repository: policy.repository, repositoryId: policy.repositoryId, candidateSha: webSha, apiSha, verifierSha, workflowPath: policy.workflow, workflowSha256: createHash('sha256').update(readFileSync(join(candidate, policy.workflow))).digest('hex'), runId: Number(process.env.GITHUB_RUN_ID), runAttempt: Number(process.env.GITHUB_RUN_ATTEMPT), generatedAt: new Date().toISOString(), coverage: policy.coverage, tests: policy.requiredTests.map(id => ({ id, ...counts[id] })), restore: 'NOT_TESTED' };
   const digest = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
   mkdirSync('evidence', { recursive: true });
@@ -68,7 +44,4 @@ try {
   // fixture credentials, terminal control sequences or Actions commands.
   console.error('ISOLATED_COMPATIBILITY_FAILED — no success report produced');
   process.exitCode = 1;
-} finally {
-  for (const name of [server, pg]) spawnSync('docker', ['rm', '-f', name], { stdio: 'ignore' });
-  spawnSync('docker', ['image', 'rm', image], { stdio: 'ignore' });
 }

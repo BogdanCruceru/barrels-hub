@@ -270,8 +270,8 @@ export async function readVerifiedWebOnlyDiff(targetId: unknown, candidateProof:
     const [reviewedBuildInputs, apiSourceParity, staticIcons] = await Promise.all([target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestBuildTrees(candidate, token, valid) : Promise.resolve("UNKNOWN" as const), apiSource(), target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestStaticIcons(compare, candidate, token, valid) : Promise.resolve(unknownStatic)]);
     const webBehavior = target.id === "development-test" && status === "WEB_FILES_ONLY" && obj(compare) ? classifyDevtestWebBehavior(compare.files) : null;
     let passiveCss: 'VERIFIED' | 'UNKNOWN' = 'UNKNOWN';
-    if (webBehavior?.status === 'BEHAVIOR' && webBehavior.categories.length === 1 && webBehavior.categories[0] === 'CSS' && obj(compare) && Array.isArray(compare.files)) {
-      const css = await Promise.all(compare.files.map(async (f: any) => {
+    if (webBehavior?.status === 'BEHAVIOR' && webBehavior.categories.includes('CSS') && obj(compare) && Array.isArray(compare.files)) {
+      const css = await Promise.all(compare.files.filter((f: any) => f.filename.endsWith('.css')).map(async (f: any) => {
         if (!sha(f.sha) || !valid()) return false;
         const blob = await api(`${REPO_PATH}/git/blobs/${f.sha}`, token!, 512000);
         return blob?.sha === f.sha && blob.encoding === 'base64' && typeof blob.content === 'string' && blob.size <= 256000 && isPassiveCandidateCss(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(blob.content.replace(/\n/g, ''), 'base64')));

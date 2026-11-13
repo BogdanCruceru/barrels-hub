@@ -1,5 +1,5 @@
 {
-  "version": "DEVTEST_WEB_API_V1",
+  "version": "DEVTEST_WEB_API_V2",
   "repository": "BogdanCruceru/barrels-hub",
   "repositoryId": 1332089315,
   "branch": "codex/approval-no-self-20261030",
@@ -11,7 +11,16 @@
     "pnpm-lock.yaml": "7f0e0ec09d258d7da2666872023ef84ca240876b",
     "apps/api/package.json": "fc2590dad03df664beaeaf0347c6694396bcf9d4"
   },
-  "requiredTests": ["web-vitest", "api-contracts", "postgres-first-administrator", "real-web-api-read-only"],
-  "coverage": ["CSS_ONLY"],
+  "requiredTests": [
+    "web-vitest",
+    "api-contracts",
+    "postgres-first-administrator",
+    "real-web-api-read-only",
+    "real-web-api-write-permissions"
+  ],
+  "coverage": [
+    "CSS_ONLY",
+    "REQUEST_CREATION_BASIC_V1"
+  ],
   "restore": "NOT_TESTED"
 }

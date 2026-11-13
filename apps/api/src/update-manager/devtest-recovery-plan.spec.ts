@@ -35,6 +35,20 @@ function nativeFixture() {
 }
 
 describe('native configuration reuse and behavior evidence boundaries',()=>{
+  it.each([false, true])('uses the request footprint policy, independently of optional passive CSS (css=%s)', async mixed => {
+    const x = nativeFixture();
+    x.diff.staticIcons = { status: 'NOT_STATIC', reason: 'UNSUPPORTED_CHANGE' };
+    const file = { filename: 'apps/web/src/CreateRequestPage.tsx', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-old\n+setTitle(value.trim())' };
+    x.diff.webBehavior = classifyDevtestWebBehavior(mixed ? [file, { ...file, filename: 'apps/web/src/layout.css', patch: '@@ -1 +1 @@\n-old\n+body { color: navy; }' }] : [file]);
+    x.diff.passiveCss = mixed ? 'VERIFIED' : 'UNKNOWN';
+    x.diff.compatibility = { status: 'VERIFIED', source: 'GITHUB_ACTIONS', candidateSha: sha, apiSha: x.railway.services.api.sha, observedAt: x.diff.observedAt, expiresAt: x.diff.expiresAt, coverage: ['CSS_ONLY','REQUEST_CREATION_BASIC_V1'], reportDigest: 'f'.repeat(64) };
+    trusted.compatibility.add(x.diff.compatibility);
+    expect(x.plan().webOnlyPolicy).toMatchObject({ recoveryStatus: 'SATISFIED', restore: 'NOT_TESTED', restorePolicy: 'DEVTEST_REQUEST_FORM_EXCEPTION', schema: 'UNCHANGED_API_REQUEST_CONTRACT', behavior: { recovery: 'REQUEST_FORM_EXISTING_API_WEB_ROLLBACK' } });
+    const review = await inspectDevtestWebOnly(x.input(), null, x.time);
+    expect(review.evidenceHash).toMatch(/^[a-f0-9]{64}$/); expect(review.stops).toContain('OPERATOR_APPROVAL_REQUIRED');
+    x.diff.compatibility.coverage = ['CSS_ONLY'];
+    expect(isTrustedDevtestRecovery(x.plan())).toBe(false);
+  });
   function cssFixture() {
     const x = nativeFixture();
     x.diff.staticIcons = { status: 'NOT_STATIC', reason: 'UNSUPPORTED_CHANGE' };

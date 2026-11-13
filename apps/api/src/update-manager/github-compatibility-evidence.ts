@@ -6,7 +6,7 @@ import { readGitHubApiJson as get } from './github-candidate';
 
 const REPO = 'BogdanCruceru/barrels-hub', ID = 1332089315, ROOT = `/repos/${REPO}`;
 const WORKFLOW = '.github/workflows/devtest-web-compatibility.yml', BRANCH = 'codex/approval-no-self-20261030';
-const TESTS = ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only'];
+const TESTS = ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'];
 const object = (v: any): v is Record<string, any> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const sha = (v: any) => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v);
 const integer = (v: any) => Number.isSafeInteger(v) && v > 0;
@@ -23,10 +23,10 @@ export function validateCompatibilityReport(report: any, run: any, jobs: any, ar
   if (!Array.isArray(steps) || !['Check nonsecret approved revisions', 'Validate verifier bundle', 'Run isolated compatibility checks', 'Publish trusted report'].every(name => steps.filter((s: any) => s.name === name && s.status === 'completed' && s.conclusion === 'success').length === 1)) return 'REQUIRED_STEPS_INCOMPLETE';
   if (!object(artifact) || !integer(artifact.id) || artifact.name !== 'devtest-web-compatibility-v1' || artifact.expired !== false || artifact.workflow_run?.id !== run.id || artifact.workflow_run?.repository_id !== ID || artifact.workflow_run?.head_repository_id !== ID || artifact.workflow_run?.head_sha !== candidate || !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) || !integer(artifact.size_in_bytes) || artifact.size_in_bytes > 262144 || Date.parse(artifact.expires_at) <= now) return 'ARTIFACT_UNVERIFIED';
   const p = report?.payload;
-  if (!object(p) || Object.keys(p).sort().join(',') !== 'apiSha,candidateSha,coverage,generatedAt,repository,repositoryId,restore,runAttempt,runId,tests,verifierSha,version,workflowPath,workflowSha256' || report.digest !== hash(JSON.stringify(p)) || p.version !== 'DEVTEST_WEB_API_V1' || p.repository !== REPO || p.repositoryId !== ID || p.candidateSha !== candidate || p.apiSha !== apiSha || !sha(p.verifierSha) || p.workflowPath !== WORKFLOW || p.workflowSha256 !== DEVTEST_EVIDENCE_FILES[WORKFLOW] || p.runId !== run.id || p.runAttempt !== run.run_attempt || p.restore !== 'NOT_TESTED') return 'REPORT_BINDING_OR_DIGEST_MISMATCH';
+  if (!object(p) || Object.keys(p).sort().join(',') !== 'apiSha,candidateSha,coverage,generatedAt,repository,repositoryId,restore,runAttempt,runId,tests,verifierSha,version,workflowPath,workflowSha256' || report.digest !== hash(JSON.stringify(p)) || p.version !== 'DEVTEST_WEB_API_V2' || p.repository !== REPO || p.repositoryId !== ID || p.candidateSha !== candidate || p.apiSha !== apiSha || !sha(p.verifierSha) || p.workflowPath !== WORKFLOW || p.workflowSha256 !== DEVTEST_EVIDENCE_FILES[WORKFLOW] || p.runId !== run.id || p.runAttempt !== run.run_attempt || p.restore !== 'NOT_TESTED') return 'REPORT_BINDING_OR_DIGEST_MISMATCH';
   const generated = Date.parse(p.generatedAt), completed = Date.parse(jobs.jobs[0].completed_at), started = Date.parse(run.run_started_at);
   if (![generated, completed, started, now].every(Number.isFinite) || generated < started || generated > completed || generated > now || now - generated > 72 * 3600000 || completed > now) return 'EVIDENCE_EXPIRED_OR_INVALID_TIME';
-  if (!Array.isArray(p.coverage) || p.coverage.length !== 1 || p.coverage[0] !== 'CSS_ONLY' || !Array.isArray(p.tests) || p.tests.length !== TESTS.length || !TESTS.every(id => p.tests.filter((t: any) => object(t) && t.id === id && Object.keys(t).sort().join(',') === 'failed,id,passed,skipped' && integer(t.passed) && t.failed === 0 && t.skipped === 0).length === 1)) return 'REQUIRED_TEST_COVERAGE_MISSING';
+  if (!Array.isArray(p.coverage) || p.coverage.length !== 2 || p.coverage[0] !== 'CSS_ONLY' || p.coverage[1] !== 'REQUEST_CREATION_BASIC_V1' || !Array.isArray(p.tests) || p.tests.length !== TESTS.length || !TESTS.every(id => p.tests.filter((t: any) => object(t) && t.id === id && Object.keys(t).sort().join(',') === 'failed,id,passed,skipped' && integer(t.passed) && t.failed === 0 && t.skipped === 0).length === 1)) return 'REQUIRED_TEST_COVERAGE_MISSING';
   return null;
 }
 
@@ -69,7 +69,7 @@ async function downloadArtifact(id: number, token: string): Promise<Buffer> {
 export async function collectGitHubCompatibility(candidate: string, apiSha: string, token: string, valid: () => boolean): Promise<CompatibilityObservation> {
   const observed = Date.now();
   let runId: number | null = null;
-  const result = (status: 'VERIFIED' | 'BLOCKED', reason: string, digest: string | null = null): CompatibilityObservation => { const value: CompatibilityObservation = Object.freeze({ status, reason, candidateSha: candidate, apiSha, runId, reportDigest: digest, coverage: Object.freeze(status === 'VERIFIED' ? ['CSS_ONLY'] : []), observedAt: new Date(observed).toISOString(), expiresAt: new Date(observed + 30000).toISOString(), source: 'GITHUB_ACTIONS', authorizedToDeploy: false }); capabilities.add(value); return value; };
+  const result = (status: 'VERIFIED' | 'BLOCKED', reason: string, digest: string | null = null): CompatibilityObservation => { const value: CompatibilityObservation = Object.freeze({ status, reason, candidateSha: candidate, apiSha, runId, reportDigest: digest, coverage: Object.freeze(status === 'VERIFIED' ? ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'] : []), observedAt: new Date(observed).toISOString(), expiresAt: new Date(observed + 30000).toISOString(), source: 'GITHUB_ACTIONS', authorizedToDeploy: false }); capabilities.add(value); return value; };
   try {
     if (!sha(candidate) || !sha(apiSha) || !valid()) return result('BLOCKED', 'EVIDENCE_SESSION_EXPIRED');
     const workflow = await get(`${ROOT}/actions/workflows/devtest-web-compatibility.yml`, token);
