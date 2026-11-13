@@ -2,7 +2,7 @@ import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-re
 import { request as httpsRequest } from "node:https";
 import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, inspectSavedDevtestConfiguration, type SavedConfigurationObservation, type MigrationProvider } from "./devtest-web-config-migration";
 
-import { inspectClientIphoneConfiguration, clientTarget, type ClientConfigurationDiagnostic, type ClientTransportDiagnostic } from './client-iphone-policy';
+import { CLIENT_IPHONE, clientPrivateNetwork, inspectClientIphoneConfiguration, clientTarget, type ClientConfigurationDiagnostic, type ClientTransportDiagnostic } from './client-iphone-policy';
 const clientConfigurationProofs = new WeakSet<object>();
 export const isTrustedClientIphoneConfiguration = (v: unknown) => !!v && typeof v === 'object' && clientConfigurationProofs.has(v);
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
@@ -132,7 +132,7 @@ async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fet
   const headers = init.headers as Record<string, string>;
   if (clientProject) {
     if (Object.keys(headers).sort().join(',') !== 'Project-Access-Token,content-type' || !/^[\x21-\x7e]{1,8192}$/.test(headers['Project-Access-Token'] ?? '') || headers['content-type'] !== 'application/json') throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
-    if (!CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body)) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
+    if (!CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) && !isClientEndpointBody(init.body)) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   } else if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
   try { return await new Promise<Response>((resolve, reject) => {
     const req = fixedHttpsRequest(API_URL, { method: "POST", headers, signal: init.signal ?? undefined, timeout: 10_000, rejectUnauthorized: true, minVersion: "TLSv1.2" }, res => {
@@ -205,11 +205,32 @@ const MIGRATION_SNAPSHOT = `query DevtestConfigurationMigrationSnapshot($environ
   deployments(input: $input, first: 50) { edges { node { id serviceId environmentId status createdAt } } }
 }`;
 const CLIENT_IPHONE_SNAPSHOT = MIGRATION_SNAPSHOT.replace("query DevtestConfigurationMigrationSnapshot(", "query ClientIphoneConfigurationSnapshot($projectId: String!, ").replace(/}\s*$/, "variablesForServiceDeployment(projectId: $projectId, environmentId: $environmentId, serviceId: $web) }");
+const CLIENT_INTERNAL_API = `query ClientInternalApiRoute($environmentId: String!, $api: String!, $deploymentId: String!) {
+  environment(id: $environmentId) { id projectId }
+  apiService: service(id: $api) { id projectId }
+  api: serviceInstance(serviceId: $api, environmentId: $environmentId) { id serviceId environmentId activeDeployments { id status meta snapshotId } }
+  apiSnapshot: deploymentSnapshot(deploymentId: $deploymentId) { id variables }
+  privateNetworks(environmentId: $environmentId) { publicId projectId environmentId dnsName deletedAt }
+}`;
+const CLIENT_INTERNAL_ENDPOINT = `query ClientInternalApiEndpoint($environmentId: String!, $api: String!, $privateNetworkId: String!) {
+  privateNetworkEndpoint(environmentId: $environmentId, serviceId: $api, privateNetworkId: $privateNetworkId) { publicId serviceInstanceId dnsName newDnsName syncStatus deletedAt }
+}`;
+const clientInternalVariables = Object.freeze({ environmentId: clientTarget.environmentId, api: clientTarget.apiServiceId, deploymentId: CLIENT_IPHONE.apiId });
+function isClientEndpointBody(body: string) {
+  try {
+    const q = JSON.parse(body), v = q?.variables;
+    return q?.query === CLIENT_INTERNAL_ENDPOINT && Object.keys(q).sort().join(',') === 'query,variables'
+      && v?.environmentId === clientTarget.environmentId && v.api === clientTarget.apiServiceId && Object.keys(v).sort().join(',') === 'api,environmentId,privateNetworkId'
+      && typeof v?.privateNetworkId === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v.privateNetworkId)
+      && body === JSON.stringify({ query: CLIENT_INTERNAL_ENDPOINT, variables: { environmentId: clientTarget.environmentId, api: clientTarget.apiServiceId, privateNetworkId: v.privateNetworkId } });
+  } catch { return false; }
+}
 // Exact serialized read-only requests bind the Project Token capability to the
 // approved Client project/environment/Web/API. No caller-supplied query or scope.
 const CLIENT_PROJECT_CONFIGURATION_BODIES = Object.freeze([
   JSON.stringify({ query: CLIENT_IPHONE_SNAPSHOT, variables: { projectId: clientTarget.projectId, environmentId: clientTarget.environmentId, web: clientTarget.webServiceId, api: clientTarget.apiServiceId, input: { projectId: clientTarget.projectId, environmentId: clientTarget.environmentId } } }),
   JSON.stringify({ query: WEB_SETTINGS_QUERY, variables: { serviceId: clientTarget.webServiceId, environmentId: clientTarget.environmentId } }),
+  JSON.stringify({ query: CLIENT_INTERNAL_API, variables: clientInternalVariables }),
 ]);
 export async function readClientIphoneConfiguration(token: string, fetcher: Fetcher = fixedFetch, credentialKind: "bearer" | "project" = "bearer") {
   const t = clientTarget, observedAt = new Date().toISOString();
@@ -230,7 +251,18 @@ export async function readClientIphoneConfiguration(token: string, fetcher: Fetc
         httpStatus: error instanceof PermissionDenied ? error.statusCode : error instanceof ProviderReadFailure ? error.httpStatus : null,
         ...(error instanceof PermissionDenied || error instanceof ProviderReadFailure ? {} : { transport: error instanceof ProviderTransportFailure ? error.diagnostic : Object.freeze({ phase: 'UNKNOWN' as const, code: transportErrorCode(error) }) }) });
     });
-    report = diagnostics.length ? failed(diagnostics) : inspectClientIphoneConfiguration((reads[0] as PromiseFulfilledResult<unknown>).value, (reads[1] as PromiseFulfilledResult<unknown>).value, observedAt);
+    let internalRouteEvidence: { raw: unknown; endpoint: unknown } | undefined;
+    if (!diagnostics.length) {
+      const snapshot: any = (reads[0] as PromiseFulfilledResult<unknown>).value;
+      const proxy = snapshot?.data?.variablesForServiceDeployment?.API_PROXY_UPSTREAM;
+      if (typeof proxy === 'string' && proxy.length <= 2048 && /^http:\/\/[a-z0-9-]+\.railway\.internal:[1-9][0-9]{0,4}\/?$/.test(proxy)) {
+        try {
+          const raw = await get(CLIENT_INTERNAL_API, clientInternalVariables), network = clientPrivateNetwork(raw);
+          if (network) internalRouteEvidence = { raw, endpoint: await get(CLIENT_INTERNAL_ENDPOINT, { environmentId: t.environmentId, api: t.apiServiceId, privateNetworkId: network.publicId }) };
+        } catch { /* Missing/denied evidence blocks the route; no retry or raw error. */ }
+      }
+    }
+    report = diagnostics.length ? failed(diagnostics) : inspectClientIphoneConfiguration((reads[0] as PromiseFulfilledResult<unknown>).value, (reads[1] as PromiseFulfilledResult<unknown>).value, observedAt, internalRouteEvidence);
   }
   if (fetcher === fixedFetch) clientConfigurationProofs.add(report);
   return report;

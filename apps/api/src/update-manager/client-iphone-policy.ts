@@ -25,6 +25,38 @@ function normalizeClientProxy(value: unknown) {
   if (value === CLIENT_API_HOST + ':443') return Object.freeze({ kind: 'LEGACY_AUTHORITY', canonical: value });
   return clientHttpsProxy.test(value) ? Object.freeze({ kind: 'HTTPS', canonical: 'https://' + CLIENT_API_HOST + '/' }) : null;
 }
+const proofId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+/** Only this authenticated, fixed-scope read may select an endpoint lookup.
+ * The returned identifier never supplies a service/project/environment target. */
+export function clientPrivateNetwork(raw: any) {
+  const d = object(raw) && !Object.hasOwn(raw, 'errors') ? raw.data : null, t = clientTarget;
+  if (d?.environment?.id !== t.environmentId || d.environment.projectId !== t.projectId || d?.apiService?.id !== t.apiServiceId || d.apiService.projectId !== t.projectId) return null;
+  if (!Array.isArray(d.privateNetworks) || d.privateNetworks.length !== 1) return null;
+  const n = d.privateNetworks[0];
+  return n?.projectId === t.projectId && n.environmentId === t.environmentId && n.dnsName === 'railway' && n.deletedAt === null && proofId(n.publicId) ? n : null;
+}
+function normalizeClientPrivateProxy(value: unknown, snapshot: any, evidence: any) {
+  if (typeof value !== 'string' || value.length > 2048 || !/^http:\/\/[a-z0-9-]+\.railway\.internal:[1-9][0-9]{0,4}\/?$/.test(value)) return null;
+  const network = clientPrivateNetwork(evidence?.raw), d = evidence?.raw?.data, endpointRaw = evidence?.endpoint;
+  if (!network || !object(endpointRaw) || Object.hasOwn(endpointRaw, 'errors')) return null;
+  const t = clientTarget, api = d.api, active = api?.activeDeployments, original = snapshot.api?.activeDeployments;
+  if (api?.serviceId !== t.apiServiceId || api.environmentId !== t.environmentId || !proofId(api.id) || !Array.isArray(active) || active.length !== 1 || !Array.isArray(original) || original.length !== 1) return null;
+  const deployment = active[0], baseline = original[0], vars = d.apiSnapshot?.variables;
+  if (deployment?.id !== CLIENT_IPHONE.apiId || deployment.status !== 'SUCCESS' || deployment.meta?.commitHash !== CLIENT_IPHONE.baseline || baseline?.id !== deployment.id || baseline.status !== deployment.status || baseline.meta?.commitHash !== deployment.meta.commitHash) return null;
+  if (!proofId(deployment.snapshotId) || d.apiSnapshot?.id !== deployment.snapshotId || !object(vars)) return null;
+  // Snapshot variables are deployment-bound, unlike variables for a future deploy.
+  for (const [key, expected] of Object.entries({ RAILWAY_PROJECT_ID: t.projectId, RAILWAY_ENVIRONMENT_ID: t.environmentId, RAILWAY_SERVICE_ID: t.apiServiceId, RAILWAY_DEPLOYMENT_ID: deployment.id, RAILWAY_GIT_COMMIT_SHA: CLIENT_IPHONE.baseline })) if (Object.hasOwn(vars, key) && vars[key] !== expected) return null;
+  const e = endpointRaw.data?.privateNetworkEndpoint;
+  if (!object(e) || !proofId(e.publicId) || e.serviceInstanceId !== api.id || e.syncStatus !== 'ACTIVE' || e.deletedAt !== null || !(e.newDnsName === null || e.newDnsName === e.dnsName) || typeof e.dnsName !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(e.dnsName)) return null;
+  const host = e.dnsName + '.' + network.dnsName + '.internal';
+  if (Object.hasOwn(vars, 'RAILWAY_PRIVATE_DOMAIN') && vars.RAILWAY_PRIVATE_DOMAIN !== host) return null;
+  // Require the explicit PORT used by this approved API baseline. No guessed
+  // default, domain targetPort or future variable can establish its listener.
+  if (typeof vars.PORT !== 'string' || !/^[1-9][0-9]{0,4}$/.test(vars.PORT) || Number(vars.PORT) > 65535) return null;
+  const canonical = 'http://' + host + ':' + vars.PORT + '/';
+  if (value !== canonical && value + '/' !== canonical) return null;
+  return Object.freeze({ kind: 'RAILWAY_PRIVATE_HTTP', canonical, projectId: t.projectId, environmentId: t.environmentId, apiServiceId: t.apiServiceId, apiDeploymentId: deployment.id, apiSha: CLIENT_IPHONE.baseline, apiSnapshotId: deployment.snapshotId, apiInstanceId: api.id, privateNetworkId: network.publicId, endpointId: e.publicId });
+}
 export type ClientRejectedUriDiagnostic = Readonly<{
   form: 'HTTPS_URL' | 'HTTP_URL' | 'OTHER_SCHEME' | 'AUTHORITY' | 'SCHEME_RELATIVE' | 'UNKNOWN';
   host: 'APPROVED_PUBLIC' | 'RAILWAY_INTERNAL' | 'OTHER' | 'UNKNOWN';
@@ -129,7 +161,7 @@ export function matchesClientIphoneDiff(compare: any, base: string, candidate: s
 
 /** Sanitized inspection only. The authenticated transport, not caller JSON,
  * seals its result. Required response fields cannot be inferred from absence. */
-export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, observedAt = new Date().toISOString()) {
+export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, observedAt = new Date().toISOString(), internalRouteEvidence?: { raw: unknown; endpoint: unknown }) {
   const t = clientTarget, reasons: string[] = [], diagnostics: ClientConfigurationDiagnostic[] = [];
   const result = (digest: string | null = null) => Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, status: reasons.length ? 'UNKNOWN' as const : 'MATCH' as const, reasons: Object.freeze([...reasons]), diagnostics: Object.freeze([...diagnostics]), observedAt, configurationDigest: digest, webDeploymentId: CLIENT_IPHONE.webId, webSha: CLIENT_IPHONE.baseline, apiDeploymentId: CLIENT_IPHONE.apiId, apiSha: CLIENT_IPHONE.baseline, staged: reasons.includes('STAGED_CHANGES') ? 'UNKNOWN' : 'EMPTY', authorizedToDeploy: false as const });
   const d = raw?.data, s = settingsRaw?.data;
@@ -151,7 +183,7 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   const rendered = d.variablesForServiceDeployment;
   const apiHost = CLIENT_API_HOST;
   const apiProxy = object(rendered) && typeof rendered.API_PROXY_UPSTREAM === 'string' ? rendered.API_PROXY_UPSTREAM : null;
-  const normalizedProxy = normalizeClientProxy(apiProxy), proxyMatches = normalizedProxy !== null;
+  const normalizedProxy = normalizeClientProxy(apiProxy) ?? normalizeClientPrivateProxy(apiProxy, d, internalRouteEvidence), proxyMatches = normalizedProxy !== null;
   const apiUrl = object(rendered) ? rendered.VITE_API_URL : null;
   const apiUrlMatches = apiUrl === '/api/v1' || apiUrl === 'https://' + apiHost + '/api/v1' || apiUrl === 'https://romantic-respect-production-2bb8.up.railway.app/api/v1' || apiUrl === 'https://hub.foodstation.ro/api/v1';
   if (!proxyMatches || !apiUrlMatches) {
@@ -196,6 +228,6 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
     const provenInheritedTimeout = key === 'healthcheckTimeout' && settings.healthcheckTimeout === null && timeoutEvidence?.source === 'ACTIVE_DEPLOYMENT_META' && value === effectiveTimeout;
     if (Object.hasOwn(settings, key) && JSON.stringify(value) !== JSON.stringify(settings[key]) && !provenInheritedTimeout) reasons.push('CONFIGURATION_CONFLICT');
   }
-  const digest = reasons.length ? null : createHash('sha256').update(JSON.stringify({ policy: 'CLIENT_IPHONE_CONFIGURATION_V2', target: t, baseline: CLIENT_IPHONE.baseline, webDeploymentId: CLIENT_IPHONE.webId, apiDeploymentId: CLIENT_IPHONE.apiId, web, settings, apiRoute: { source: 'RENDERED_VARIABLES', proxy: normalizedProxy, apiUrl }, healthcheckTimeout: timeoutEvidence })).digest('hex');
+  const digest = reasons.length ? null : createHash('sha256').update(JSON.stringify({ policy: normalizedProxy?.kind === 'RAILWAY_PRIVATE_HTTP' ? 'CLIENT_IPHONE_CONFIGURATION_V3' : 'CLIENT_IPHONE_CONFIGURATION_V2', target: t, baseline: CLIENT_IPHONE.baseline, webDeploymentId: CLIENT_IPHONE.webId, apiDeploymentId: CLIENT_IPHONE.apiId, web, settings, apiRoute: { source: 'RENDERED_VARIABLES', proxy: normalizedProxy, apiUrl }, healthcheckTimeout: timeoutEvidence })).digest('hex');
   return result(digest);
 }

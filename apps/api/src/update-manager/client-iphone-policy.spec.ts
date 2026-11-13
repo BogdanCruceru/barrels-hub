@@ -9,7 +9,50 @@ export function configurationFixture() {
   const data: any = { variablesForServiceDeployment:{API_PROXY_UPSTREAM:"https://balanced-solace-production-8717.up.railway.app",VITE_API_URL:"/api/v1"}, ...scope, environment: { ...scope.environment, config: { services: { [t.webServiceId]: { source: { repo: 'BogdanCruceru/barrels-hub', branch: p.sourceBranch }, build: { builder: 'DOCKERFILE', dockerfilePath: '/Dockerfile.web' }, deploy: { healthcheckPath: '/' }, variables: {} } }, sharedVariables: {} } }, apiService: { id: t.apiServiceId, projectId: t.projectId }, web: active(t.webServiceId, p.webId), api: active(t.apiServiceId, p.apiId), environmentStagedChanges: null };
   return { raw: { data }, settings: { data: settings }, data, service: settings.serviceInstance, web: data.environment.config.services[t.webServiceId] };
 }
+function internalRouteFixture() {
+  const f=configurationFixture(),api={...structuredClone(f.data.api),id:'isolated-api-instance'};api.activeDeployments[0].snapshotId='isolated-api-snapshot';
+  const evidence:any={raw:{data:{environment:{id:t.environmentId,projectId:t.projectId},apiService:{id:t.apiServiceId,projectId:t.projectId},api,apiSnapshot:{id:'isolated-api-snapshot',variables:{PORT:'8080',RAILWAY_PRIVATE_DOMAIN:'isolated-api.railway.internal',RAILWAY_DEPLOYMENT_ID:p.apiId,RAILWAY_GIT_COMMIT_SHA:p.baseline}},privateNetworks:[{publicId:'isolated-network',projectId:t.projectId,environmentId:t.environmentId,dnsName:'railway',deletedAt:null}]}},endpoint:{data:{privateNetworkEndpoint:{publicId:'isolated-endpoint',serviceInstanceId:api.id,dnsName:'isolated-api',newDnsName:null,syncStatus:'ACTIVE',deletedAt:null}}}};
+  f.data.variablesForServiceDeployment.API_PROXY_UPSTREAM='http://isolated-api.railway.internal:8080/';
+  return {...f,evidence,assess:()=>inspectClientIphoneConfiguration(f.raw,f.settings,undefined,evidence)};
+}
 describe('approved Client iPhone configuration and exact patch boundary', () => {
+  it('accepts private HTTP only with endpoint identity and an exact active API deployment snapshot',()=>{
+    const f=internalRouteFixture(),r=f.assess();expect(r.status).toBe('MATCH');expect(r.diagnostics).toEqual([]);expect(r.configurationDigest).toMatch(/^[a-f0-9]{64}$/);expect(r.authorizedToDeploy).toBe(false);expect(isTrustedClientIphoneConfiguration(r)).toBe(false);
+    expect(JSON.stringify(r)).not.toContain('isolated-');expect(JSON.stringify(r)).not.toContain('8080');
+    expect(inspectClientIphoneConfiguration(f.raw,f.settings).reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');
+    f.data.variablesForServiceDeployment.API_PROXY_UPSTREAM=f.data.variablesForServiceDeployment.API_PROXY_UPSTREAM.slice(0,-1);expect(f.assess().configurationDigest).toBe(r.configurationDigest);
+  });
+  it.each([
+    (f:any)=>f.evidence.raw.errors=[],(f:any)=>f.evidence.endpoint.errors=[],
+    (f:any)=>f.evidence.raw.data.environment.id='foreign', (f:any)=>f.evidence.raw.data.environment.projectId='foreign',
+    (f:any)=>f.evidence.raw.data.apiService.id=t.webServiceId, (f:any)=>f.evidence.raw.data.apiService.projectId='foreign',
+    (f:any)=>f.evidence.raw.data.privateNetworks=null,(f:any)=>f.evidence.raw.data.privateNetworks=[],
+    (f:any)=>f.evidence.raw.data.privateNetworks.push(structuredClone(f.evidence.raw.data.privateNetworks[0])),
+    ...['projectId','environmentId','dnsName','deletedAt'].map(key=>(f:any)=>f.evidence.raw.data.privateNetworks[0][key]='foreign'),
+    (f:any)=>f.evidence.raw.data.privateNetworks[0].publicId='',
+    (f:any)=>f.evidence.raw.data.api.serviceId=t.webServiceId,(f:any)=>f.evidence.raw.data.api.environmentId='foreign',(f:any)=>delete f.evidence.raw.data.api.id,
+    (f:any)=>f.evidence.raw.data.api.activeDeployments=[],(f:any)=>f.evidence.raw.data.api.activeDeployments.push(structuredClone(f.evidence.raw.data.api.activeDeployments[0])),
+    (f:any)=>f.evidence.raw.data.api.activeDeployments[0].id=p.webId,(f:any)=>f.evidence.raw.data.api.activeDeployments[0].status='BUILDING',
+    (f:any)=>f.evidence.raw.data.api.activeDeployments[0].meta.commitHash=p.candidate,(f:any)=>f.evidence.raw.data.api.activeDeployments[0].snapshotId='foreign',
+    (f:any)=>f.data.api.activeDeployments[0].meta.commitHash=p.candidate,
+    (f:any)=>delete f.evidence.raw.data.apiSnapshot,(f:any)=>f.evidence.raw.data.apiSnapshot.variables=null,
+    ...[undefined,null,8080,'08080','8080junk','0','65536',''].map(value=>(f:any)=>{if(value===undefined)delete f.evidence.raw.data.apiSnapshot.variables.PORT;else f.evidence.raw.data.apiSnapshot.variables.PORT=value;}),
+    ...['RAILWAY_PROJECT_ID','RAILWAY_ENVIRONMENT_ID','RAILWAY_SERVICE_ID','RAILWAY_DEPLOYMENT_ID','RAILWAY_GIT_COMMIT_SHA','RAILWAY_PRIVATE_DOMAIN'].map(key=>(f:any)=>f.evidence.raw.data.apiSnapshot.variables[key]='foreign'),
+    ...['serviceInstanceId','syncStatus','newDnsName','deletedAt','dnsName'].map(key=>(f:any)=>f.evidence.endpoint.data.privateNetworkEndpoint[key]='foreign'),
+    (f:any)=>f.evidence.endpoint.data.privateNetworkEndpoint.publicId='',
+    (f:any)=>delete f.evidence.endpoint.data.privateNetworkEndpoint,
+  ])('blocks absent, ambiguous, foreign, changed or pending internal route evidence (%#)',change=>{
+    const f=internalRouteFixture();change(f);const r=f.assess();expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');expect(r.configurationDigest).toBeNull();expect(r.authorizedToDeploy).toBe(false);expect(JSON.stringify(r)).not.toContain('isolated-api');
+  });
+  it.each(['http://other.railway.internal:8080/','http://isolated-api.railway.internal:3000/','http://isolated-api.railway.internal/','https://isolated-api.railway.internal:8080/','http://isolated-api.railway.internal:8080/api','http://isolated-api.railway.internal:8080/?','http://user@isolated-api.railway.internal:8080/','http://isolated-api.railway.internal:8080/x/../','http://isolated-api.railway.internal.:8080/','http://isolated-api.railway.internal:08080/'])('does not infer identity from internal suffix or normalize unsafe route syntax (%#)',proxy=>{
+    const f=internalRouteFixture();f.data.variablesForServiceDeployment.API_PROXY_UPSTREAM=proxy;expect(f.assess().reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');
+  });
+  it('binds private route provenance to the review fingerprint and preserves every unrelated gate',()=>{
+    const f=internalRouteFixture(),first=f.assess();f.evidence.endpoint.data.privateNetworkEndpoint.publicId='changed-endpoint';expect(f.assess().status).toBe('MATCH');expect(f.assess().configurationDigest).not.toBe(first.configurationDigest);
+    f.service.healthcheckTimeout=null;expect(f.assess().reasons).toContain('HEALTHCHECK');f.service.healthcheckTimeout=60;
+    f.data.environmentStagedChanges={};expect(f.assess().reasons).toContain('STAGED_CHANGES');f.data.environmentStagedChanges=null;
+    f.data.api.activeDeployments[0].id=p.webId;expect(f.assess().reasons).toContain('BASELINE_CHANGED');
+  });
   it('accepts the native Dockerfile plus explicit effective fields without certifying a restore', () => { const f = configurationFixture(), r = inspectClientIphoneConfiguration(f.raw,f.settings); expect(r.status).toBe('MATCH'); expect(r.diagnostics).toEqual([]); expect(r.configurationDigest).toMatch(/^[a-f0-9]{64}$/); expect(isTrustedClientIphoneConfiguration(r)).toBe(false); });
   const identityFields = [
     ...['environment.id','environment.projectId','service.id','service.projectId','apiService.id','apiService.projectId'].map(field => ({request:'SNAPSHOT',field})),
