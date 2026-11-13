@@ -136,8 +136,12 @@ export function inspectSavedDevtestConfiguration(raw: unknown, observedAt = new 
     const p = d.environmentStagedChanges;
     if (p !== null) {
       if (!object(p) || p.environmentId !== DEVTEST_MIGRATION_TARGET.environmentId) return unknown("IDENTITY_UNVERIFIED");
-      if (!uuid(p.id) || p.status !== "STAGED" || !object(p.patch)) return unknown("INCOMPLETE_RESPONSE");
+      if (!uuid(p.id) || !["STAGED", "COMMITTED"].includes(p.status) || !object(p.patch)) return unknown("INCOMPLETE_RESPONSE");
       staged = Object.keys(normalizeStagedPatch(p.patch)).length ? "PRESENT" : "EMPTY";
+      // EnvironmentPatchStatus also includes COMMITTED in Railway's schema.
+      // A terminal status alone never proves staged 0: require an empty patch.
+      // This read-only interpretation does not relax migration mutation checks.
+      if (p.status === "COMMITTED" && staged !== "EMPTY") return unknown("INCOMPLETE_RESPONSE");
     }
     const reasons = [...migratedWebIssues(d.environment.config, d.web.restartPolicyType), ...(staged === "PRESENT" ? ["STAGED_CHANGES" as const] : [])];
     return Object.freeze({ status: reasons.length ? "MISMATCH" : "MATCH", reasons: Object.freeze(reasons), observedAt, staged, webDeploymentId: web.id, webSha: web.sha, apiDeploymentId: api.id, apiSha: api.sha, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });

@@ -50,7 +50,7 @@ describe("ordinary saved-configuration check", () => {
       expect((await send('/oauth/devtest-config/check','GET',headers)).status).toBe(403);
       await send('/oauth/start','POST',post);await vi.waitFor(()=>expect(oauth.state()).toBe('CONNECTED'));await send('/oauth/devtest-config/start','POST',post);await vi.waitFor(()=>expect(oauth.devtestConfigState!()).toBe('CONNECTED'));
       const emptyPatch=raw() as any;
-      emptyPatch.data.environmentStagedChanges={id:'44444444-4444-4444-8444-444444444444',environmentId:t.environmentId,status:'STAGED',patch:{services:{},sharedVariables:{},volumes:{},buckets:{},groups:{}}};
+      emptyPatch.data.environmentStagedChanges={id:'44444444-4444-4444-8444-444444444444',environmentId:t.environmentId,status:'COMMITTED',patch:{services:{},sharedVariables:{},volumes:{},buckets:{},groups:{}}};
       provider.requests=[];provider.responses=[emptyPatch];
       const result=JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body);
       expect(result).toMatchObject({savedConfiguration:{status:'MATCH',staged:'EMPTY',reasons:[],projectId:t.projectId,serviceId:t.webServiceId,webDeploymentId:webId,apiDeploymentId:apiId,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false},authorizedToDeploy:false});

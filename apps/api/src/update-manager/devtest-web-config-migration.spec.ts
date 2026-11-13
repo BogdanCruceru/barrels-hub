@@ -57,11 +57,13 @@ function savedFixture(): any {
 }
 
 describe("read-only recognition of saved DevTest configuration", () => {
-  it.each([{}, { services: {} }, { sharedVariables: {}, volumes: {} }, { services: {}, sharedVariables: {}, volumes: {}, buckets: {}, groups: {} }])("recognizes a verified empty staged patch %j as zero changes", patch => {
-    const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, patch };
-    const original = JSON.stringify(raw);
-    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MATCH", staged: "EMPTY", reasons: [], authorizedToDeploy: false });
-    expect(JSON.stringify(raw)).toBe(original);
+  it.each(["STAGED", "COMMITTED"])("recognizes verified empty %s patches as zero changes", status => {
+    for (const patch of [{}, { services: {} }, { sharedVariables: {}, volumes: {} }, { services: {}, sharedVariables: {}, volumes: {}, buckets: {}, groups: {} }]) {
+      const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, status, patch };
+      const original = JSON.stringify(raw);
+      expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MATCH", staged: "EMPTY", reasons: [], authorizedToDeploy: false });
+      expect(JSON.stringify(raw)).toBe(original);
+    }
   });
   it.each([
     { services: { [t.webServiceId]: { build: { buildCommand: null } } } },
@@ -75,6 +77,8 @@ describe("read-only recognition of saved DevTest configuration", () => {
     const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, patch };
     expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", staged: "PRESENT", reasons: ["STAGED_CHANGES"] });
     expect(JSON.stringify(inspectSavedDevtestConfiguration(raw))).not.toMatch(/synthetic-private-value|synthetic-other-start/);
+    raw.data.environmentStagedChanges.status = "COMMITTED";
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "UNKNOWN", staged: "UNKNOWN", reasons: ["INCOMPLETE_RESPONSE"], authorizedToDeploy: false });
   });
   it.each([
     (p: any) => { delete p.patch; }, (p: any) => { p.patch = null; }, (p: any) => { p.patch = []; }, (p: any) => { p.patch = "{}"; },
@@ -82,8 +86,10 @@ describe("read-only recognition of saved DevTest configuration", () => {
     (p: any) => { p.status = "UNKNOWN"; }, (p: any) => { p.status = "APPLYING"; },
     (p: any) => { p.environmentId = apiId; }, (p: any) => { delete p.environmentId; },
   ])("keeps incomplete, unknown or wrong-scope staged evidence UNKNOWN", change => {
-    const raw = savedFixture(), p: any = { ...fixture().data.environmentStagedChanges, patch: {} }; change(p); raw.data.environmentStagedChanges = p;
-    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "UNKNOWN", staged: "UNKNOWN", authorizedToDeploy: false });
+    for (const status of ["STAGED", "COMMITTED"]) {
+      const raw = savedFixture(), p: any = { ...fixture().data.environmentStagedChanges, status, patch: {} }; change(p); raw.data.environmentStagedChanges = p;
+      expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "UNKNOWN", staged: "UNKNOWN", authorizedToDeploy: false });
+    }
   });
   it("still rejects invalid saved settings when the normalized staged patch is empty", () => {
     const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, patch: { services: {} } };
@@ -116,6 +122,10 @@ describe("read-only recognition of saved DevTest configuration", () => {
     const raw = savedFixture(); change(raw);
     expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", reasons: [reason], authorizedToDeploy: false });
     expect(JSON.stringify(inspectSavedDevtestConfiguration(raw))).not.toMatch(/synthetic-command|synthetic-start|synthetic-build|synthetic-opaque/);
+    if (reason !== "STAGED_CHANGES") {
+      raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, status: "COMMITTED", patch: {} };
+      expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", staged: "EMPTY", reasons: [reason], authorizedToDeploy: false });
+    }
   });
   it.each([
     (s: any) => { s.data.environment.projectId = apiId; }, (s: any) => { s.data.environment.id = apiId; },
@@ -143,6 +153,12 @@ describe("read-only recognition of saved DevTest configuration", () => {
 });
 
 describe("fixed DevTest configuration migration", () => {
+  it("does not reuse read-only COMMITTED recognition to authorize a migration mutation", async () => {
+    const x = setup();
+    x.state.data.environmentStagedChanges = { ...x.state.data.environmentStagedChanges, status: "COMMITTED", patch: {} };
+    await expect(x.control.inspect()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    expect(x.provider.stage).not.toHaveBeenCalled(); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
   it("preserves the three changes, reviews again, saves without a deployment and consumes confirmations", async () => {
     const x = setup(), initial = copy(x.state.data.environmentStagedChanges.patch);
     const review = await x.control.inspect(); expect(review.action).toBe("STAGE"); expect(x.provider.stage).not.toHaveBeenCalled();
