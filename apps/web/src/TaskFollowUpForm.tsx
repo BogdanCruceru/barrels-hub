@@ -1,0 +1,133 @@
+import type { TaskAssignmentAssigneeOptionDto, TaskFollowUpInput, TaskFollowUpOptionsDto, TaskFollowUpResultDto } from "@barrels/contracts";
+import { Button, Input, Select } from "antd";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, createTaskFollowUp, getTaskFollowUpOptions, listAssignmentEligibleAssignees } from "./api";
+import { TaskDeadlinePicker, toTaskDeadlineIso, type TaskDeadlineParts } from "./TaskDeadlinePicker";
+import { watchTaskAccess } from "./task-access-refresh";
+
+export function followUpError(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 403) return "Nu mai ai permisiunea de a crea această intervenție.";
+    if (error.status === 404) return "Taskul nu mai este disponibil. Reîncarcă lista.";
+    if (error.status === 409) return "Taskul s-a schimbat sau intervenția a fost deja creată. Reîncarcă lista înainte de a continua.";
+    if (error.status === 400) return "Verifică instrucțiunea, divizia, executantul eligibil și termenul în viitor.";
+  }
+  return "Intervenția nu a putut fi creată. Încearcă din nou; lucrarea nu este confirmată de acest mesaj.";
+}
+
+interface Props {
+  taskId: string;
+  locationId: string;
+  expectedTaskUpdatedAt: string;
+  token: string;
+  pending: boolean;
+  begin(): boolean;
+  end(): void;
+  onCreated(result: TaskFollowUpResultDto): void;
+}
+
+export function TaskFollowUpForm({ taskId, locationId, expectedTaskUpdatedAt, token, pending, begin, end, onCreated }: Props) {
+  const [options, setOptions] = useState<TaskFollowUpOptionsDto>();
+  const [optionsError, setOptionsError] = useState("");
+  const [reload, setReload] = useState(0);
+  const [instruction, setInstruction] = useState("");
+  const [divisionId, setDivisionId] = useState<string>();
+  const [assigneeId, setAssigneeId] = useState<string>();
+  const [eligibility, setEligibility] = useState<{ divisionId: string; users: TaskAssignmentAssigneeOptionDto[] }>();
+  const [assigneeError, setAssigneeError] = useState("");
+  const [deadline, setDeadline] = useState<TaskDeadlineParts>({ date: "", hour: "", minute: "00" });
+  const [error, setError] = useState("");
+  const [now, setNow] = useState(Date.now());
+  const alive = useRef(true);
+  const inFlight = useRef(false);
+  const attempt = useRef<{ fingerprint: string; input: TaskFollowUpInput } | null>(null);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      // Release the shared review lock when a newer Task version replaces this form.
+      if (inFlight.current) end();
+    };
+  }, []);
+  useEffect(() => {
+    let active = true, sequence = 0;
+    const load = () => {
+      const version = ++sequence;
+      void getTaskFollowUpOptions(token, taskId).then(result => {
+        if (active && sequence === version) { setOptions(result); setOptionsError(""); }
+      }).catch(() => {
+        if (active && sequence === version) { setOptions(undefined); setOptionsError("Opțiunile pentru intervenție nu au putut fi încărcate."); }
+      });
+    };
+    load();
+    const stop = watchTaskAccess(load, false);
+    return () => { active = false; ++sequence; stop(); };
+  }, [token, taskId, expectedTaskUpdatedAt, reload]);
+  const selectedDivision = options?.canCreateFollowUp && options.responsibleDivisions.some(d => d.divisionId === divisionId);
+  useEffect(() => {
+    let active = true;
+    setEligibility(undefined); setAssigneeError(""); setAssigneeId(undefined);
+    if (selectedDivision && divisionId) void listAssignmentEligibleAssignees(token, locationId, divisionId)
+      .then(users => { if (active) setEligibility({ divisionId, users }); })
+      .catch(() => { if (active) setAssigneeError("Executanții eligibili nu au putut fi încărcați."); });
+    return () => { active = false; };
+  }, [token, locationId, divisionId, selectedDivision, reload]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const users = eligibility && eligibility.divisionId === divisionId ? eligibility.users : [];
+  const dueAt = toTaskDeadlineIso(deadline.date, deadline.hour, deadline.minute);
+  const deadlineInvalid = Boolean(deadline.date && deadline.hour && deadline.minute && (!dueAt || Date.parse(dueAt) <= now));
+  const errorId = `follow-up-deadline-error-${taskId}`;
+  const valid = selectedDivision && users.some(u => u.userId === assigneeId) && instruction.trim() && dueAt && !deadlineInvalid;
+  async function submit() {
+    const freshDueAt = toTaskDeadlineIso(deadline.date, deadline.hour, deadline.minute);
+    if (!valid || !divisionId || !assigneeId || !freshDueAt || !begin()) return;
+    inFlight.current = true;
+    setError("");
+    try {
+      const command = { instruction: instruction.trim(), responsibleDivisionId: divisionId, assigneeId,
+        dueAt: freshDueAt, expectedTaskUpdatedAt };
+      const fingerprint = JSON.stringify(command);
+      if (attempt.current?.fingerprint !== fingerprint) attempt.current = { fingerprint, input: { ...command, idempotencyKey: crypto.randomUUID() } };
+      const result = await createTaskFollowUp(token, taskId, attempt.current.input);
+      if (alive.current) onCreated(result);
+    } catch (caught) { if (alive.current) setError(followUpError(caught)); }
+    finally { inFlight.current = false; if (alive.current) end(); }
+  }
+  if (!options?.canCreateFollowUp) return optionsError ? <div role="alert">
+    <p className="error">{optionsError}</p>
+    <Button disabled={pending} onClick={() => setReload(value => value + 1)}>Reîncarcă opțiunile intervenției</Button>
+  </div> : null;
+  return <section className="task-action-section follow-up-panel" aria-label="Intervenție suplimentară">
+    <h3>Este necesară o intervenție suplimentară?</h3>
+    <p>Lucrarea actuală va fi acceptată, iar pentru intervenția următoare se va crea un task nou.</p>
+    <label>Instrucțiune pentru noul task
+      <Input.TextArea aria-label="Instrucțiune pentru noul task" disabled={pending} maxLength={5000} rows={3}
+        value={instruction} onChange={event => setInstruction(event.target.value)} />
+      {!instruction.trim() && <small className="helper">Completează instrucțiunea pentru intervenția următoare.</small>}
+    </label>
+    <label>Divizia responsabilă
+      <Select aria-label="Divizia responsabilă pentru intervenție" disabled={pending} value={selectedDivision ? divisionId : undefined}
+        placeholder="Selectează divizia responsabilă" onChange={setDivisionId}
+        options={options.responsibleDivisions.map(d => ({ value: d.divisionId, label: d.name }))} />
+    </label>
+    <label>Executant eligibil
+      <Select aria-label="Executant pentru intervenție" disabled={pending || !selectedDivision || !eligibility}
+        value={assigneeId} placeholder="Selectează executantul eligibil" onChange={setAssigneeId}
+        options={users.map(u => ({ value: u.userId, label: u.displayName }))} />
+    </label>
+    {selectedDivision && !eligibility && !assigneeError && <p className="helper">Se încarcă executanții eligibili…</p>}
+    {eligibility && !users.length && <p className="helper">Nu există executanți eligibili în divizia selectată.</p>}
+    {assigneeError && <div role="alert"><p className="error">{assigneeError}</p><Button disabled={pending} onClick={() => setReload(value => value + 1)}>Reîncarcă executanții</Button></div>}
+    <label>Data termenului
+      <TaskDeadlinePicker disabled={pending} value={deadline} onConfirm={setDeadline}
+        onClear={() => setDeadline({ date: "", hour: "", minute: "00" })}
+        status={deadlineInvalid ? "error" : undefined} aria-describedby={deadlineInvalid ? errorId : undefined} />
+      {deadlineInvalid && <small className="error" id={errorId} role="alert">Termenul trebuie să fie în viitor.</small>}
+    </label>
+    <Button type="primary" loading={pending} disabled={pending || !valid} onClick={() => void submit()}>Acceptă și creează task follow-up</Button>
+    {error && <p className="error" role="alert">{error}</p>}
+  </section>;
+}

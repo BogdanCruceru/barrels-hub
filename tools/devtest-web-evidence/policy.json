@@ -1,0 +1,27 @@
+{
+  "version": "DEVTEST_WEB_API_V3",
+  "repository": "BogdanCruceru/barrels-hub",
+  "repositoryId": 1332089315,
+  "ciBranch": "codex/devtest-web-compatibility-ci",
+  "candidateRef": "refs/heads/codex/approval-no-self-20261030",
+  "workflow": ".github/workflows/devtest-web-compatibility.yml",
+  "job": "verify",
+  "artifact": "devtest-web-compatibility-v1",
+  "maxAgeHours": 72,
+  "apiInputBlobs": {
+    "pnpm-lock.yaml": "7f0e0ec09d258d7da2666872023ef84ca240876b",
+    "apps/api/package.json": "fc2590dad03df664beaeaf0347c6694396bcf9d4"
+  },
+  "requiredTests": [
+    "web-vitest",
+    "api-contracts",
+    "postgres-first-administrator",
+    "real-web-api-read-only",
+    "real-web-api-write-permissions"
+  ],
+  "coverage": [
+    "CSS_ONLY",
+    "REQUEST_CREATION_BASIC_V1"
+  ],
+  "restore": "NOT_TESTED"
+}

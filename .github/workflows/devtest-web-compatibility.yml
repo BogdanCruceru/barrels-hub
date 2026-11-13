@@ -1,0 +1,84 @@
+name: DevTest Web compatibility
+run-name: 'DevTest Web compatibility: ${{ inputs.candidate_sha }}'
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact approved Web source SHA to test
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: devtest-web-compatibility-${{ inputs.candidate_sha }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    if: github.repository == 'BogdanCruceru/barrels-hub' && github.ref == 'refs/heads/codex/devtest-web-compatibility-ci' && github.event_name == 'workflow_dispatch'
+    steps:
+      - name: Check nonsecret approved revisions
+        env:
+          API_SHA: ${{ vars.DEVTEST_API_SHA }}
+          VERIFIER_SHA: ${{ vars.DEVTEST_VERIFIER_SHA }}
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          [[ "$API_SHA" =~ ^[a-f0-9]{40}$ && "$VERIFIER_SHA" =~ ^[a-f0-9]{40}$ && "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ vars.DEVTEST_VERIFIER_SHA }}
+          path: verifier
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: refs/heads/codex/approval-no-self-20261030
+          path: candidate
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ vars.DEVTEST_API_SHA }}
+          path: api
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          path: workflow
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Validate verifier bundle
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          import { createHash } from 'node:crypto';
+          import { execFileSync } from 'node:child_process';
+          const files = {"tools/devtest-web-evidence/check-vitest.mjs":"792809780223dd1dd8c9728cdd27281e7eba1b5a6a029f016f2aef6eb0897c47","tools/devtest-web-evidence/container-runner.mjs":"d3c8c7097e37cf6242fda28afe7ab5ae22fd06ab2358ddb1d06c6cb46db85ca7","tools/devtest-web-evidence/Dockerfile":"b74be1e66e1fa39b2c42bde381b24ff15e2993f7e84100d6b28084eb392b22c1","tools/devtest-web-evidence/local-run.mjs":"eedf4d26eceb9020f99e54c6b59d38706f741567ea47dbc596af6c1e591ff80f","tools/devtest-web-evidence/policy.json":"17ea3c643052718aedf90a246c491b24a785cc1b587d6c00c3d5a4470d347088","tools/devtest-web-evidence/probe.mjs":"59bf1c893cc893965b6b00dc72ed6b4b8b418e5dbc4646e635598efbbb6feeba","tools/devtest-web-evidence/run.mjs":"515383fad6017a2313250361561eadccc3d0195d6bb72f55872f48164674d07a","tools/devtest-web-evidence/sandbox.sh":"7165b096ab4cb42799e77e34793de31d36044eda58bf4b8d335c0b4172921af7","tools/devtest-web-evidence/server.spec.ts":"79fcaaa98852a76f00d4bf3ad0fa914a8970ccfb6309925e3146d9c2aef22773","package.json":"081e9ebd9f56c5c39207dad8f6a351a590391408c69f8808cf35e1dad3c95dac","pnpm-lock.yaml":"a131ef78404dec89a8b7b6d15039bb4da4b5c0d5e2afd08f2bf46e6e35558e42","pnpm-workspace.yaml":"0d124dbd609864cf7cb3b1338204430a38aa5148d7a6242d1e6231808fb34dfe","tsconfig.base.json":"3b5146e1d274286bf73985426e41886257d25ee04d7d811ecd3dea3a11d1aa0c","apps/api/package.json":"bdbca898f5ed8f8926c87175160f7e4460b0bbf6c7830fbd9fca7d87b457e47b"};
+          for (const [path, expected] of Object.entries(files)) {
+            if (createHash('sha256').update(readFileSync('verifier/' + path)).digest('hex') !== expected) throw Error('UNAPPROVED_VERIFIER_BUNDLE');
+          }
+          for (const [path, expected] of Object.entries({'apps/web':'bb296bfe1dfa378cc159c477e62e9c2c25b7f607','packages/contracts':'e17b1f3fd2605566119122c0a3aed7a1260973b5'})) {
+            if (execFileSync('git', ['-C','verifier','rev-parse','HEAD:' + path], {encoding:'utf8'}).trim() !== expected) throw Error('UNAPPROVED_VERIFIER_TREE');
+          }
+          NODE
+      - name: Run isolated compatibility checks
+        env:
+          EXPECTED_WEB_SHA: ${{ inputs.candidate_sha }}
+          EXPECTED_API_SHA: ${{ vars.DEVTEST_API_SHA }}
+          EXPECTED_VERIFIER_SHA: ${{ vars.DEVTEST_VERIFIER_SHA }}
+        run: node verifier/tools/devtest-web-evidence/run.mjs
+      - name: Publish trusted report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: devtest-web-compatibility-v1
+          path: evidence/report.json
+          if-no-files-found: error
+          retention-days: 4
+          compression-level: 0

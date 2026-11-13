@@ -1,0 +1,43 @@
+{
+  "name": "@barrels/api",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "build": "nest build",
+    "dev": "pnpm --filter @barrels/contracts build && nest start --watch",
+    "start": "node dist/main.js",
+    "test": "pnpm --filter @barrels/contracts build && vitest run",
+    "typecheck": "pnpm --filter @barrels/contracts build && tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "3.1112.0",
+    "@aws-sdk/s3-request-presigner": "3.1112.0",
+    "@barrels/contracts": "workspace:*",
+    "@electric-sql/pglite": "0.5.4",
+    "@nestjs/common": "11.1.29",
+    "@nestjs/config": "4.0.4",
+    "@nestjs/core": "11.1.29",
+    "@nestjs/jwt": "11.0.2",
+    "@nestjs/platform-express": "11.1.29",
+    "class-transformer": "0.5.1",
+    "class-validator": "0.15.1",
+    "pg": "8.23.0",
+    "reflect-metadata": "0.2.2",
+    "rxjs": "7.8.2",
+    "sharp": "0.34.5",
+    "web-push": "3.6.7",
+    "write-excel-file": "4.1.1"
+  },
+  "devDependencies": {
+    "@nestjs/cli": "11.0.24",
+    "@types/express": "5.0.6",
+    "@types/node": "26.2.0",
+    "@types/pg": "8.21.0",
+    "@types/web-push": "3.6.4",
+    "node-addon-api": "8.5.0",
+    "node-gyp": "11.5.0",
+    "playwright-core": "1.56.1",
+    "typescript": "6.0.3",
+    "vitest": "4.1.10"
+  }
+}
