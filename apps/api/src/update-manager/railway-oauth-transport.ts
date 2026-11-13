@@ -75,6 +75,9 @@ const WEB_HISTORY_QUERY = `query DevtestWebHistory($serviceId: String!, $environ
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{40}$/;
+// A progressing Client Web receipt is an observation, never installation or
+// reconciliation success. Other targets/SHAs and API states retain their gates.
+const clientWebDeploying = (targetId: string, status: unknown, commit: unknown) => targetId === 'client-production' && status === 'DEPLOYING' && commit === CLIENT_IPHONE.candidate;
 type Fetcher = typeof fetch;
 type Active = { id: string; sha: string; state: string };
 export const OAUTH_DIAGNOSTICS = ["TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAILED", "TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED", "PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const;
@@ -447,7 +450,7 @@ export async function readActiveDeployments(token: string, instanceId: unknown, 
       if (service.id !== serviceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== serviceId || instance.environmentId !== target.environmentId) { add("IDENTITY_MISMATCH"); continue; }
       if (!Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) { add("INCOMPLETE_RESPONSE"); continue; }
       const dep = instance.activeDeployments[0];
-      if (!object(dep) || typeof dep.id !== "string" || !uuid.test(dep.id) || dep.status !== "SUCCESS" || !object(dep.meta) || typeof dep.meta.commitHash !== "string" || !sha.test(dep.meta.commitHash)) { add("INCOMPLETE_RESPONSE"); continue; }
+      if (!object(dep) || typeof dep.id !== "string" || !uuid.test(dep.id) || typeof dep.status !== 'string' || !object(dep.meta) || typeof dep.meta.commitHash !== "string" || !sha.test(dep.meta.commitHash) || !(dep.status === "SUCCESS" || role === 'web' && clientWebDeploying(target.id, dep.status, dep.meta.commitHash))) { add("INCOMPLETE_RESPONSE"); continue; }
       report.services[role] = { id: dep.id, sha: dep.meta.commitHash, state: dep.status };
     } catch (error) { add(error instanceof PermissionDenied ? "PERMISSION_DENIED" : "GRAPHQL_FAILED"); }
   }
@@ -584,7 +587,7 @@ export async function readWebOnlyHistory(token: string, targetId: unknown, fetch
     const { service, environment, serviceInstance: instance, deployments } = raw.data;
     if (!object(service) || !object(environment) || !object(instance) || !object(deployments) || service.id !== target.webServiceId || service.projectId !== target.projectId || environment.id !== target.environmentId || environment.projectId !== target.projectId || instance.serviceId !== target.webServiceId || instance.environmentId !== target.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1 || !Array.isArray(deployments.edges) || deployments.edges.length < 1 || deployments.edges.length > 50) return unknown();
     const active = instance.activeDeployments[0];
-    if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || active.status !== "SUCCESS" || !object(active.meta) || typeof active.meta.commitHash !== "string" || !sha.test(active.meta.commitHash)) return unknown();
+    if (!object(active) || typeof active.id !== "string" || !uuid.test(active.id) || !object(active.meta) || typeof active.meta.commitHash !== "string" || !sha.test(active.meta.commitHash) || !(active.status === "SUCCESS" || clientWebDeploying(target.id, active.status, active.meta.commitHash))) return unknown();
     const nodes: { id: string; sha: string | null; status: string; createdAt: string; time: number; canRollback: boolean }[] = [];
     for (const edge of deployments.edges) {
       if (!object(edge) || !object(edge.node)) return unknown();
@@ -596,7 +599,7 @@ export async function readWebOnlyHistory(token: string, targetId: unknown, fetch
       nodes.push({ id: node.id, sha: commit, status: node.status, createdAt: new Date(time).toISOString(), time, canRollback: node.canRollback });
     }
     const current = nodes.find(node => node.id === active.id);
-    if (!current || current.status !== "SUCCESS" || current.sha !== active.meta.commitHash) return unknown();
+    if (!current || current.status !== active.status || current.sha !== active.meta.commitHash) return unknown();
     const prior = nodes.filter(node => node.id !== current.id && node.time < current.time && ["SUCCESS", "REMOVED"].includes(node.status) && node.canRollback && node.sha).sort((a, b) => b.time - a.time)[0];
     const knownStatuses = ["WAITING", "NEEDS_APPROVAL", "QUEUED", "INITIALIZING", "SKIPPED", "BUILDING", "DEPLOYING", "SUCCESS", "FAILED", "REMOVED", "CRASHED", "REMOVING", "SLEEPING"];
     // Keep every returned deployment, including unidentified ones, so a

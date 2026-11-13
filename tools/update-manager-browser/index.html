@@ -558,7 +558,7 @@
       for(let attempt=0;attempt<60;attempt++){
         const report=await oneRequest('/web-only-result?id='+encodeURIComponent(context.operationId));
         if(report?.authorizedToDeploy!==false||report.targetId!==context.id)throw Error('UNKNOWN');
-        if(report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED'&&automatic){oneMessage('Deployment în curs; se verifică automat rezultatul.');await delay(5000);continue;}
+        if(report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED'&&(automatic||context.id==='client-production')){oneMessage('Deployment în curs; se verifică automat rezultatul.');await delay(5000);continue;}
         const complete=report.providerDisposition==='ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED'&&report.web==='OBSERVED_MATCH_NOT_POST_VERIFIED'&&report.api==='MATCHES_DECLARED_BASELINE_UNVERIFIED'&&report.health==='SCOPED_CHECKS_VERIFIED'&&report.authenticatedSmoke==='VERIFIED'&&['SESSION_BOUND','PROVIDER_CORROBORATED'].includes(report.baselineProvenance);
         if(complete){const audit=await oneRequest('/web-only-reconcile?id='+encodeURIComponent(context.operationId),true);if(audit?.state==='VERIFIED_SUCCESS'&&audit.authorizedToDeploy===false){const message=(context.simulated?'SIMULAT — ':'')+'Web verificat; API neschimbat; health și smoke autentificat verificate.';oneMessage(message);showResultDiagnostic(message);await loadRecovery();return;}}
         return showReconcile(context,'RECONCILIATION_REQUIRED — rezultatul sau verificările post-instalare sunt neconcludente.',resultDetails(report,context.id));

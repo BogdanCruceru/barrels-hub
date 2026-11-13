@@ -3,7 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('node:https', () => ({ request: fixture.request }));
 vi.mock('node:dns/promises', () => ({ lookup: async () => [{ address: '8.8.8.8', family: 4 }] }));
-import { isTrustedClientIphoneConfiguration, readClientIphoneConfiguration } from './railway-oauth-transport';
+import { isTrustedClientIphoneConfiguration, readClientIphoneConfiguration, readTrustedActiveDeployments, readTrustedWebOnlyHistory, isTrustedRailwayReport, isTrustedWebOnlyHistory } from './railway-oauth-transport';
+import { createBrowserOAuth, isTrustedBrowserObservation, isTrustedBrowserWebHistory } from './browser-oauth';
 import { CLIENT_IPHONE as p, clientTarget as t, inspectClientIphoneConfiguration } from './client-iphone-policy';
 import { collectClientIphoneRouteHealth } from './https-health-collector';
 
@@ -58,7 +59,42 @@ function missingPortFixture() {
   return f;
 }
 const release={baseline:p.baseline,candidate:p.candidate};
+function mockProgressReads(state='DEPLOYING') {
+  const f:any={state,sha:p.candidate,project:t.projectId,apiState:'SUCCESS',requests:[]};
+  fixture.request.mockImplementation((_url,options,callback)=>{
+    expect(options.headers.authorization).toBe('Bearer isolated-fixture');
+    const req:any=new EventEmitter();req.destroy=()=>{};
+    req.end=(body:string)=>queueMicrotask(()=>{
+      const q=JSON.parse(body),sid=q.variables.serviceId,isWeb=sid===t.webServiceId;f.requests.push(q);
+      const web={id:'33333333-3333-3333-3333-333333333333',status:f.state,meta:{commitHash:f.sha}},active=isWeb?web:{id:p.apiId,status:f.apiState,meta:{commitHash:p.baseline}};
+      const data:any={service:{id:sid,projectId:f.project},environment:{id:t.environmentId,projectId:f.project},serviceInstance:{serviceId:sid,environmentId:t.environmentId,activeDeployments:[active]}};
+      if(q.query.includes('DevtestWebHistory'))data.deployments={edges:[{node:{...web,createdAt:new Date(Date.now()-1000).toISOString(),canRollback:false}},{node:{id:p.webId,status:'REMOVED',createdAt:new Date(Date.now()-60000).toISOString(),meta:{commitHash:p.baseline},canRollback:true}}],pageInfo:{hasNextPage:false}};
+      const res:any=new EventEmitter();res.statusCode=200;callback(res);res.emit('data',Buffer.from(JSON.stringify({data})));res.emit('end');
+    });return req;
+  });return f;
+}
 describe('Client fixed Railway transport diagnostics without live access', () => {
+  it('preserves native proof provenance for exact Client DEPLOYING and SUCCESS through the existing OAuth projection',async()=>{
+    const f=mockProgressReads();
+    for(const state of ['DEPLOYING','SUCCESS']){
+      f.state=state;const rail=await readTrustedActiveDeployments('isolated-fixture',t.id),history=await readTrustedWebOnlyHistory('isolated-fixture',t.id);
+      expect(isTrustedRailwayReport(rail,t.id)).toBe(true);expect(isTrustedWebOnlyHistory(history,t.id)).toBe(true);expect(rail.services.web?.state).toBe(state);expect(rail.services.api?.state).toBe('SUCCESS');expect(history.recent[0]?.status).toBe(state);
+      expect(isTrustedRailwayReport({...rail},t.id)).toBe(false);expect(isTrustedWebOnlyHistory({...history},t.id)).toBe(false);
+      const hooks=createBrowserOAuth(()=>({begin:async()=>({authorizationUrl:'https://isolated.invalid',completed:Promise.resolve(true)}),isAuthenticated:()=>true,expiresAt:()=>Date.now()+60000,read:async()=>rail,readHistory:async()=>history,close:async()=>{}} as any));
+      await hooks.begin(()=>true);const projected=await hooks.read(t.id,()=>true,Date.now()+60000),projectedHistory=await hooks.readWebHistory!(()=>true,Date.now()+60000,t.id);
+      expect(isTrustedBrowserObservation(projected,t.id)).toBe(true);expect(isTrustedBrowserWebHistory(projectedHistory)).toBe(true);expect((projected as any).services.web.state).toBe(state);hooks.close();
+    }
+    expect(f.requests.every((q:any)=>!q.query.includes('mutation')&&q.variables.environmentId===t.environmentId)).toBe(true);
+  });
+  it.each(['FAILED','CRASHED','BUILDING','foreign-sha','foreign-project','api-deploying','other-target'])('does not grant a Client progress proof for %s',async mode=>{
+    const f=mockProgressReads();if(mode==='foreign-sha')f.sha=p.baseline;else if(mode==='foreign-project')f.project='foreign';else if(mode==='api-deploying')f.apiState='DEPLOYING';else if(mode!=='other-target')f.state=mode;
+    const target=mode==='other-target'?'development-test':t.id;
+    const rail=await readTrustedActiveDeployments('isolated-fixture',target),history=await readTrustedWebOnlyHistory('isolated-fixture',target);
+    expect(isTrustedRailwayReport(rail,target)).toBe(false);expect(rail.diagnostics.length).toBeGreaterThan(0);
+    // API failure does not erase an independent history read; it still blocks
+    // trusted active proof and the coordinator's unchanged-API requirement.
+    if(mode!=='api-deploying')expect(isTrustedWebOnlyHistory(history,target)).toBe(false);
+  });
   it('seals the exact missing-PORT fallback only after one Web ready GET and stable complete Railway rereads',async()=>{
     const f=missingPortFixture();const first=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);
     expect(first.status).toBe('MATCH');expect(first.staged).toBe('EMPTY');expect(first.authorizedToDeploy).toBe(false);expect(isTrustedClientIphoneConfiguration(first)).toBe(true);expect(isTrustedClientIphoneConfiguration({...first})).toBe(false);

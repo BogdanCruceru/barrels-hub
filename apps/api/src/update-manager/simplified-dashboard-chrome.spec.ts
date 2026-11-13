@@ -131,6 +131,27 @@ async function verify(page: Page) {
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it.each(['success','timeout','failed','api-changed','inconclusive'])('bounds existing Client result waiting for DEPLOYING: %s, without installation',async mode=>{
+    await exercise({width:1280,height:800},async page=>{
+      const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',now=Date.now();let checks=0,audits=0,complete=false;
+      await page.route('**/devtest-pending',async route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'AVAILABLE',authorizedToDeploy:false,operations:complete?[]:[{id,targetId:'client-production',state:'DISPATCH_RECORDED',sha:candidate,createdAt:new Date(now-2000).toISOString(),dispatchAt:new Date(now-1000).toISOString(),baseline:{apiSha:baseline,apiDeploymentId:'11111111-1111-4111-8111-111111111111',webSha:baseline,webDeploymentId:'22222222-2222-4222-8222-222222222222'}}]})}));
+      await page.route('**/web-only-result?*',async route=>{
+        checks++;const done=mode==='success'&&checks>1,progress=mode==='timeout'||mode==='success'&&!done;
+        await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({targetId:'client-production',authorizedToDeploy:false,state:'RECONCILIATION_REQUIRED',providerDisposition:done?'ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED':progress?'IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED':mode==='failed'?'PROVIDER_FAILED_LOCAL_RECEIPT_UNVERIFIED':'UNKNOWN',baselineProvenance:'PROVIDER_CORROBORATED',web:done?'OBSERVED_MATCH_NOT_POST_VERIFIED':'UNKNOWN',api:mode==='api-changed'?'UNKNOWN':'MATCHES_DECLARED_BASELINE_UNVERIFIED',health:done?'SCOPED_CHECKS_VERIFIED':'UNKNOWN',authenticatedSmoke:done?'VERIFIED':'UNKNOWN',appSessionDiagnostic:'SESSION_NOT_ATTEMPTED'})});
+      });
+      await page.route('**/web-only-reconcile?*',async route=>{audits++;complete=true;await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({state:'VERIFIED_SUCCESS',authorizedToDeploy:false})})});
+      // Accelerate only the existing 5-second result delay. Preserve its count
+      // and all application/network behavior, without waiting five real minutes.
+      await page.evaluate(()=>{const original=window.setTimeout.bind(window);(window as any).resultDelays=[];window.setTimeout=((handler:any,ms?:number,...args:any[])=>{if(ms===5000)(window as any).resultDelays.push(ms);return original(handler,ms===5000?0:ms,...args)}) as typeof window.setTimeout;});
+      await selectClient(page);await expect.poll(async()=>await page.locator('#oneclick-recovery').innerText()).toContain(id);
+      await page.locator('#oneclick-recovery').getByRole('button',{name:'Verifică rezultatul',exact:true}).click();
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText(),{timeout:15000}).toContain(mode==='success'?'Web verificat':mode==='timeout'?'a depășit timpul disponibil':'RECONCILIATION_REQUIRED');
+      expect(checks).toBe(mode==='timeout'?60:mode==='success'?2:1);expect(audits).toBe(mode==='success'?1:0);
+      expect(await page.evaluate(()=>(window as any).resultDelays.length)).toBe(mode==='timeout'?60:mode==='success'?1:0);
+      expect(fixture.liveCalls).toHaveLength(0);expect(fixture.credentialReads).toBe(0);expect(fixture.requests.some(path=>path==='/web-only-oneclick'||path==='/web-only-install')).toBe(false);
+      expect(await page.locator('#primary-oneclick').isDisabled()).toBe(true);
+    });
+  },30000);
   it("explains the missing behavior test producer in one-click flow without confirmation or journal",async()=>{
     await exercise({width:1280,height:800},async page=>{
       fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.staticMarker=false;fixture.staticIconMode='unsupported';fixture.behaviorMode=true;fixture.apiSourceParity='MATCH';fixture.settingsMode='static-good';fixture.historyMode='static-baseline';

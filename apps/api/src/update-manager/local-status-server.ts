@@ -383,6 +383,11 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const baselineWeb = { id: baseline.webDeploymentId, sha: baseline.webSha };
         const preliminary = () => reconcileDevtestWebOnly(operation.sha, operation.baseline!.apiSha, operation.baseline!.apiDeploymentId, before, null, { connected: valid(), expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb });
         const initial = preliminary();
+        if (initial.providerDisposition === 'IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED') {
+          // Reuse the bounded result loop without spending its fresh provider
+          // evidence on public/authenticated smoke before Web has succeeded.
+          return send(res, 200, JSON.stringify({ ...initial, reviewId: operation.id, targetId: fixed.id, baselineProvenance: sessionBound ? 'SESSION_BOUND' : initial.baselineEvidence, appSessionDiagnostic, executionMode: executionMode(fixed.id) }), 'application/json; charset=utf-8');
+        }
         if ((sessionBound || initial.baselineEvidence === "PROVIDER_CORROBORATED") && liveOptions?.appSession && initial.providerDisposition === "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED" && initial.api === "MATCHES_DECLARED_BASELINE_UNVERIFIED") {
           if (appSessionInProgress) return send(res, 409, "APPLICATION_SMOKE_IN_PROGRESS");
           appSessionInProgress = true;

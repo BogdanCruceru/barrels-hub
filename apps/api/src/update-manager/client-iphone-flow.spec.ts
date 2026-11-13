@@ -1,10 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { request } from 'node:http';
-import { mkdtempSync, existsSync, rmSync } from 'node:fs';
+import { mkdtempSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const f=vi.hoisted(()=>({trusted:new WeakSet<object>(),github:null as any,railway:null as any,diff:null as any,history:null as any,configuration:null as any,smoke:null as any,auth:null as any,connected:true,sends:[] as any[],clientReads:0,appReads:0,devtestReads:0,reject:false,token:'',replaceError:''}));
+const f=vi.hoisted(()=>({trusted:new WeakSet<object>(),github:null as any,railway:null as any,diff:null as any,history:null as any,configuration:null as any,smoke:null as any,auth:null as any,connected:true,sends:[] as any[],clientReads:0,appReads:0,devtestReads:0,reject:false,token:'',replaceError:'',railwayWait:null as Promise<void>|null,onRead:null as (()=>void)|null}));
 vi.mock('./github-candidate',()=>({readVerifiedGitHubCandidate:async()=>f.github,readVerifiedWebOnlyDiff:async()=>f.diff,isTrustedGithubCandidate:(v:any)=>!!v&&f.trusted.has(v),isTrustedWebOnlyDiff:(v:any)=>!!v&&f.trusted.has(v),isTrustedDevtestWebDiff:(v:any)=>!!v&&f.trusted.has(v)}));
 vi.mock('./browser-oauth',()=>({isTrustedBrowserObservation:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserWebHistory:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserSavedConfiguration:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserWebSettings:()=>false}));
 vi.mock('./https-health-collector',()=>({collectWebOnlySmoke:async()=>f.smoke,collectDevtestWebSmoke:async()=>null,collectAuthenticatedWebSmoke:async()=>f.auth,collectHttpsHealth:async()=>({status:'UNKNOWN'}),isTrustedDevtestWebSmoke:(v:any)=>!!v&&f.trusted.has(v),isTrustedWebOnlySmoke:(v:any)=>!!v&&f.trusted.has(v),isTrustedAuthenticatedWebSmoke:(v:any)=>!!v&&f.trusted.has(v)}));
@@ -18,18 +18,18 @@ import { createLocalStatusServer } from './local-status-server';
 import { DevtestApprovalStore,readDevtestPendingOperations } from './devtest-approval-store';
 const roots:string[]=[],servers:ReturnType<typeof createLocalStatusServer>[]=[],stores:DevtestApprovalStore[]=[];
 afterEach(async()=>{vi.restoreAllMocks();for(const s of servers.splice(0))await new Promise<void>(r=>s.close(()=>r()));stores.splice(0);for(const dir of roots.splice(0)){if(dirname(dir)!==resolve(process.cwd())||!dir.includes('.client-iphone-flow-'))throw Error('UNSAFE_TEST_CLEANUP');rmSync(dir,{recursive:true,force:true});}});
-async function setup() {
- f.trusted=new WeakSet();f.connected=true;f.sends=[];f.clientReads=0;f.appReads=0;f.devtestReads=0;f.reject=false;f.replaceError='';f.token=randomBytes(24).toString('base64url');const now=Date.now(),time={observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString()};
+async function setup(existingFile?: string) {
+ f.trusted=new WeakSet();f.connected=true;f.sends=[];f.clientReads=0;f.appReads=0;f.devtestReads=0;f.reject=false;f.replaceError='';f.railwayWait=null;f.onRead=null;f.token=randomBytes(24).toString('base64url');const now=Date.now(),time={observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString()};
  f.github={...time,instanceId:t.id,repository:'BogdanCruceru/barrels-hub',ref:p.ref,sha:p.candidate,status:'VERIFIED_SOURCE',authorizedToDeploy:false,approvedForRelease:false};
  f.railway={...time,instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,services:{web:{serviceId:t.webServiceId,id:p.webId,sha:p.baseline,state:'SUCCESS'},api:{serviceId:t.apiServiceId,id:p.apiId,sha:p.baseline,state:'SUCCESS'}}};
  f.diff={...time,targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,webServiceId:t.webServiceId,apiServiceId:t.apiServiceId,baseSha:p.baseline,candidateSha:p.candidate,ref:p.ref,status:'WEB_FILES_ONLY',source:'GITHUB_API',authorizedToDeploy:false,clientIphone:true};
  f.configuration={...time,targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,status:'MATCH',staged:'EMPTY',reasons:[],webDeploymentId:p.webId,webSha:p.baseline,apiDeploymentId:p.apiId,apiSha:p.baseline,configurationDigest:'a'.repeat(64)};
  f.history={...time,source:"RAILWAY_OAUTH",provenance:"VERIFIED",authorizedToDeploy:false,targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,current:{id:p.webId,sha:p.baseline,canRollback:true},historyCoverage:'ORDERED_PREFIX'};f.smoke={...time,targetId:t.id,status:'PUBLIC_WEB_SMOKE_OK'};
  for(const v of [f.github,f.railway,f.diff,f.configuration,f.history,f.smoke])f.trusted.add(v);
- const dir=mkdtempSync(join(resolve(process.cwd()),'.client-iphone-flow-'));roots.push(dir);const file=join(dir,'isolated.sqlite');
+ const dir=existingFile?null:mkdtempSync(join(resolve(process.cwd()),'.client-iphone-flow-'));if(dir)roots.push(dir);const file=existingFile??join(dir!,'isolated.sqlite');
  const storeFactory=()=>{const s=new DevtestApprovalStore(file,{newVersion:5});stores.push(s);return s;};
  const credentials={acquire:async()=>{f.clientReads++;return f.token;},acquireExisting:async()=>{f.clientReads++;return f.token;},replace:async()=>{if(f.replaceError)throw Error(f.replaceError);},remove:async()=>{}};
- const oauth={begin:async()=>'',close:()=>{f.connected=false;},state:()=>f.connected?'CONNECTED' as const:'DISCONNECTED' as const,read:async()=>f.railway,readWebHistory:async()=>f.history,readClientConfiguration:async()=>f.configuration};
+ const oauth={begin:async()=>'',close:()=>{f.connected=false;},state:()=>f.connected?'CONNECTED' as const:'DISCONNECTED' as const,read:async()=>{if(f.railwayWait){f.onRead?.();await f.railwayWait;}return f.railway;},readWebHistory:async()=>f.history,readClientConfiguration:async()=>f.configuration};
  const pass='isolated-client-operator-password';
  const server=createLocalStatusServer(pass,'isolated',undefined,oauth,undefined,storeFactory,()=>readDevtestPendingOperations(file),async()=>{f.devtestReads++;throw Error('WRONG_CREDENTIAL_ROUTE');},{enabled:true,client:{enabled:true,clientIphone:true,projectCredentials:credentials,appSession:async()=>{f.appReads++;return {token:'isolated-session',userId:'11111111-1111-1111-1111-111111111111'};},projectCredentialCheck:async()=>{if(f.reject)throw Error('CREDENTIAL_WRONG_TARGET');}}});
  servers.push(server);await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const addr=server.address();if(!addr||typeof addr==='string')throw Error();const host='127.0.0.1:'+addr.port;
@@ -37,9 +37,77 @@ async function setup() {
  const login=await send('/','GET',{'sec-fetch-site':'none','sec-fetch-mode':'navigate','sec-fetch-dest':'document',authorization:'Basic '+Buffer.from('operator:'+pass).toString('base64')});
  f.connected=true;
  const headers={'sec-fetch-site':'same-origin','sec-fetch-mode':'cors','sec-fetch-dest':'empty',cookie:login.cookie};
- return {file,get:(url:string)=>send(url,'GET',headers),post:(url:string,review:string)=>send(url,'POST',{...headers,origin:'http://'+host,'x-update-manager-request':'1','content-length':'0','x-update-manager-review':review}),review:async()=>JSON.parse((await send('/web-only-oneclick?target=client-production&selection=client-web-ios-2bdd6989','GET',headers)).body)};
+ return {file,server,get:(url:string)=>send(url,'GET',headers),post:(url:string,review:string)=>send(url,'POST',{...headers,origin:'http://'+host,'x-update-manager-request':'1','content-length':'0','x-update-manager-review':review}),review:async()=>JSON.parse((await send('/web-only-oneclick?target=client-production&selection=client-web-ios-2bdd6989','GET',headers)).body)};
 }
+async function installedFixture() {
+ const s=await setup(),review=await s.review();await s.post('/web-only-oneclick/credential',review.reviewId);
+ const installed=JSON.parse((await s.post('/web-only-oneclick',review.reviewId)).body);
+ return {...s,id:installed.operationId as string};
+}
+function observeReceipt(file:string,state='SUCCESS') {
+ const row=readDevtestPendingOperations(file).operations[0]!,at=new Date().toISOString(),end=new Date(Date.now()+25000).toISOString(),id=row.providerDeploymentId!;
+ Object.assign(f.railway,{observedAt:at,expiresAt:end});Object.assign(f.railway.services.web,{id,sha:p.candidate,state});
+ Object.assign(f.history,{observedAt:at,expiresAt:end,current:{id,sha:p.candidate},previous:{id:p.webId,sha:p.baseline},recent:[{id,sha:p.candidate,status:state,createdAt:row.dispatchAt},{id:p.webId,sha:p.baseline,status:'REMOVED',createdAt:new Date(Date.parse(row.dispatchAt!)-60000).toISOString()}]});
+ Object.assign(f.smoke,{observedAt:at,expiresAt:end,source:'FIXED_HTTPS_TLS',authorizedToDeploy:false});
+ f.auth={observedAt:at,expiresAt:end,targetId:t.id,status:'AUTHENTICATED_SMOKE_OK',source:'FIXED_HTTPS_APP_SESSION',authorizedToDeploy:false};f.trusted.add(f.auth);
+}
+const journalHash=(file:string)=>createHash('sha256').update(readFileSync(file)).digest('hex');
 describe('Client iPhone one-confirmation HTTP flow, isolated journal and provider',()=>{
+ it('waits on a bound DEPLOYING receipt without smoke or journal writes, then verifies SUCCESS once',async()=>{
+  const s=await installedFixture();observeReceipt(s.file,'DEPLOYING');const before=journalHash(s.file);
+  for(let i=0;i<3;i++){const r=JSON.parse((await s.get('/web-only-result?id='+s.id)).body);expect(r.providerDisposition).toBe('IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED');expect(r.state).toBe('RECONCILIATION_REQUIRED');expect(r.api).toBe('MATCHES_DECLARED_BASELINE_UNVERIFIED');expect(r.web).toBe('UNKNOWN');expect(r.appSessionDiagnostic).toBe('SESSION_NOT_ATTEMPTED');}
+  expect(journalHash(s.file)).toBe(before);expect(f.appReads).toBe(0);expect((await s.post('/web-only-reconcile?id='+s.id,'')).status).toBe(403);
+  observeReceipt(s.file);const result=JSON.parse((await s.get('/web-only-result?id='+s.id)).body);expect(result.health).toBe('SCOPED_CHECKS_VERIFIED');expect(result.authenticatedSmoke).toBe('VERIFIED');
+  expect(JSON.parse((await s.post('/web-only-reconcile?id='+s.id,'')).body).state).toBe('VERIFIED_SUCCESS');expect(f.sends).toHaveLength(1);
+ });
+ it.each(['baseline-to-deploying','baseline-to-success','deploying-to-success'])('waits safely when sequential provider reads straddle %s',async transition=>{
+  const s=await installedFixture();observeReceipt(s.file,transition==='baseline-to-deploying'?'DEPLOYING':'SUCCESS');
+  Object.assign(f.railway.services.web,transition==='deploying-to-success'?{state:'DEPLOYING'}:{id:p.webId,sha:p.baseline,state:'SUCCESS'});
+  const before=journalHash(s.file),r=JSON.parse((await s.get('/web-only-result?id='+s.id)).body);expect(r.providerDisposition).toBe('IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED');expect(r.web).not.toBe('OBSERVED_MATCH_NOT_POST_VERIFIED');expect(f.appReads).toBe(0);expect(journalHash(s.file)).toBe(before);
+  observeReceipt(s.file);expect(JSON.parse((await s.get('/web-only-result?id='+s.id)).body).health).toBe('SCOPED_CHECKS_VERIFIED');expect(f.sends).toHaveLength(1);
+ });
+ it('reconciles the exact existing Client receipt after restart using fresh provider corroboration, without another dispatch',async()=>{
+  const installed=await installedFixture(),s=await setup(installed.file);observeReceipt(s.file);
+  const r=JSON.parse((await s.get('/web-only-result?id='+installed.id)).body);expect(r.baselineProvenance).toBe('PROVIDER_CORROBORATED');expect(r.authenticatedSmoke).toBe('VERIFIED');
+  expect(JSON.parse((await s.post('/web-only-reconcile?id='+installed.id,'')).body).state).toBe('VERIFIED_SUCCESS');expect(f.sends).toHaveLength(0);expect(f.clientReads).toBe(0);expect(f.appReads).toBe(1);
+  expect((await s.post('/web-only-reconcile?id='+installed.id,'')).status).toBe(403);
+ });
+ it.each(['api','baseline','receipt','expired','auth','public'])('preserves every final Client guard after restart when %s evidence fails',async mode=>{
+  const installed=await installedFixture(),s=await setup(installed.file);observeReceipt(s.file);
+  if(mode==='api')f.railway.services.api.sha=p.candidate;
+  if(mode==='baseline')f.history.recent[1].sha=p.candidate;
+  if(mode==='receipt')f.history.recent[0].id=p.webId;
+  if(mode==='expired')f.railway.expiresAt=new Date(Date.now()-1).toISOString();
+  if(mode==='auth')f.auth=null;
+  if(mode==='public')f.smoke.status='UNKNOWN';
+  const r=JSON.parse((await s.get('/web-only-result?id='+installed.id)).body);expect(r.health).not.toBe('SCOPED_CHECKS_VERIFIED');
+  const audited=await s.post('/web-only-reconcile?id='+installed.id,'');if(audited.status===200)expect(JSON.parse(audited.body).state).toBe('RECONCILIATION_REQUIRED');else expect(audited.status).toBe(403);
+  expect(f.sends).toHaveLength(0);expect(f.clientReads).toBe(0);expect(readDevtestPendingOperations(s.file).operations).toHaveLength(1);
+ });
+ it('does not use a progressing observation to prepare a new installation',async()=>{
+  const s=await setup();f.railway.services.web.state='DEPLOYING';const review=await s.review();expect(review.ready).toBe(false);expect(existsSync(s.file)).toBe(false);expect(f.sends).toHaveLength(0);
+ });
+ it.each(['api','sha','receipt','baseline','coverage','ambiguous','expired','forged','missing','failed'] as const)('does not wait on or complete insufficient Client %s evidence',async mode=>{
+  const s=await installedFixture();observeReceipt(s.file,'DEPLOYING');
+  if(mode==='api')f.railway.services.api.sha=p.candidate;
+  if(mode==='sha')f.history.recent[0].sha=p.baseline;
+  if(mode==='receipt')f.history.recent[0].id=p.webId;
+  if(mode==='baseline')f.history.recent[1].sha=p.candidate;
+  if(mode==='coverage')f.history.historyCoverage='UNKNOWN';
+  if(mode==='ambiguous')f.history.recent.push({...f.history.recent[0],id:'44444444-4444-4444-4444-444444444444'});
+  if(mode==='expired')f.railway.expiresAt=new Date(Date.now()-1).toISOString();
+  if(mode==='forged')f.history={...f.history};
+  if(mode==='missing')f.history=null;
+  if(mode==='failed'){f.history.recent[0].status='FAILED';f.railway.services.web.state='FAILED';}
+  const before=journalHash(s.file),r=JSON.parse((await s.get('/web-only-result?id='+s.id)).body);expect(r.providerDisposition).not.toBe('IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED');expect(r.state).toBe('RECONCILIATION_REQUIRED');expect(r.health).not.toBe('SCOPED_CHECKS_VERIFIED');expect(r.authenticatedSmoke).not.toBe('VERIFIED');expect(f.appReads).toBe(0);expect(f.sends).toHaveLength(1);expect(journalHash(s.file)).toBe(before);
+ });
+ it('blocks simultaneous result checks without duplicate journal or provider operations',async()=>{
+  const s=await installedFixture();observeReceipt(s.file,'DEPLOYING');let release!:()=>void;const reading=new Promise<void>(r=>f.onRead=r);f.railwayWait=new Promise<void>(r=>release=()=>{f.railwayWait=null;r();});
+  const pending=s.get('/web-only-result?id='+s.id);await reading;
+  // Release after the second request enters the server, so even a future lock
+  // regression fails by status rather than leaving the fixture hanging.
+  s.server.once('request',()=>release());expect((await s.get('/web-only-result?id='+s.id)).status).toBe(409);expect((await pending).status).toBe(200);expect(f.sends).toHaveLength(1);expect(f.appReads).toBe(0);
+ });
  it.each(['CREDENTIAL_VALIDATION_UNAVAILABLE','CREDENTIAL_SAVE_FAILED','isolated-private-error'])('returns only a sanitized setup error for %s without journaling',async code=>{
   const s=await setup();f.replaceError=code;const result=await s.post('/client-project-credential/replace','');
   expect(result.status).toBe(403);expect(result.body).toBe(code==='isolated-private-error'?'CREDENTIAL_UNAVAILABLE':code);
