@@ -31,17 +31,17 @@ async function read(host: string, path: string, signal: AbortSignal, prefixOnly 
       lookup: (_hostname, _options, callback) => callback(null, address, 4),
     }, res => {
       const status = res.statusCode ?? 0;
-      if (status >= 300 && status < 400) { res.destroy(); reject(new Error("REDIRECT")); return; }
+      if (status >= 300 && status < 400) { res.destroy(); reject(Object.assign(new Error("REDIRECT"), { httpStatus: status })); return; }
       // A 403 is sufficient for a neutral access diagnostic; do not read its body.
       if (status === 403) { res.destroy(); resolve({ status, contentType: "", body: "" }); return; }
-      if (res.headers["content-encoding"] && res.headers["content-encoding"] !== "identity") { res.destroy(); reject(new Error("ENCODING")); return; }
+      if (res.headers["content-encoding"] && res.headers["content-encoding"] !== "identity") { res.destroy(); reject(Object.assign(new Error("ENCODING"), { httpStatus: status })); return; }
       if (prefixOnly && status === 206 && !/^bytes 0-\d+\/\d+$/i.test(String(res.headers["content-range"] ?? ""))) { res.destroy(); reject(new Error("INVALID_RANGE")); return; }
       const cookies = post?.renewable && (path === "/api/v1/auth/login" || path === "/api/v1/auth/refresh") ? (res.headers["set-cookie"] ?? []).filter(value => value.length <= 8192 && /^__Host-barrels_refresh=[\x21-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+;/u.test(value) && /(?:^|;)\s*Path=\/(?:;|$)/i.test(value) && /(?:^|;)\s*HttpOnly(?:;|$)/i.test(value) && /(?:^|;)\s*Secure(?:;|$)/i.test(value)) : [];
       const refreshCookie = cookies.length === 1 ? cookies[0]!.split(";", 1)[0] : undefined;
       const cacheControl = typeof res.headers["cache-control"] === "string" ? res.headers["cache-control"] : "";
       const chunks: Buffer[] = []; let size = 0, finished = false;
-      res.on("data", (chunk: Buffer) => { if (finished) return; size += chunk.length; if (prefixOnly && size >= 4096) { chunks.push(chunk.subarray(0, Math.max(0,4096-(size-chunk.length)))); finished=true; res.destroy(); resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8") }); } else if (size > MAX_BYTES) { finished=true; res.destroy(); reject(new Error("TOO_LARGE")); } else chunks.push(chunk); });
-      res.on("error", () => reject(new Error("RESPONSE_ERROR")));
+      res.on("data", (chunk: Buffer) => { if (finished) return; size += chunk.length; if (prefixOnly && size >= 4096) { chunks.push(chunk.subarray(0, Math.max(0,4096-(size-chunk.length)))); finished=true; res.destroy(); resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8") }); } else if (size > MAX_BYTES) { finished=true; res.destroy(); reject(Object.assign(new Error("TOO_LARGE"), { httpStatus: status })); } else chunks.push(chunk); });
+      res.on("error", () => reject(Object.assign(new Error("RESPONSE_ERROR"), { httpStatus: status })));
       res.on("end", () => { if (!finished) { finished=true; resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8"), cacheControl, ...(post ? { refreshCookie } : {}) }); } });
     });
     req.on("error", () => reject(new Error(signal.aborted ? "TIMEOUT" : "NETWORK")));
@@ -51,6 +51,46 @@ async function read(host: string, path: string, signal: AbortSignal, prefixOnly 
 
 type DevtestAppSession = { token: string; userId: string; dispose?: () => Promise<boolean> };
 type DevtestCredentials = { username: string; pin: string };
+const authResponseCodes = Object.freeze(['PROBE_NO_STORE_MISSING','PROBE_CONTENT_TYPE_INVALID','PROBE_JSON_INVALID','PROBE_BODY_INVALID','PROBE_MODE_UNVERIFIED','REFRESH_NO_STORE_MISSING','REFRESH_CONTENT_TYPE_INVALID','REFRESH_JSON_INVALID','REFRESH_BODY_INVALID','REFRESH_TOKEN_INVALID','REFRESH_COOKIE_INVALID','LOGIN_CONTENT_TYPE_INVALID','LOGIN_JSON_INVALID','LOGIN_BODY_INVALID','LOGIN_TOKEN_INVALID','LOGIN_PRINCIPAL_MISMATCH','LOGIN_COOKIE_INVALID','LOGIN_NO_STORE_MISSING'] as const);
+export const APPLICATION_AUTH_CODES = Object.freeze([...authResponseCodes,'NETWORK_ERROR','TIMEOUT','CANCELLED','UNSAFE_DNS','REDIRECT_REJECTED','ENCODING_INVALID','RESPONSE_TOO_LARGE','RESPONSE_READ_FAILED','HTTP_AUTH_REJECTED','HTTP_ERROR','RENEWABLE_SESSIONS_UNAVAILABLE','AUTH_SESSION_LIMIT_REACHED','AUTH_VERIFICATION_UNAVAILABLE','AUTH_REFRESH_CONFLICT','CREDENTIAL_FORMAT_INVALID'] as const);
+export type ApplicationAuthDiagnostic = Readonly<{ phase: 'REFRESH_PROBE' | 'REFRESH' | 'LOGIN' | 'RESPONSE_VALIDATION'; httpStatus: number | null; code: typeof APPLICATION_AUTH_CODES[number] }>;
+/** Diagnostics are display metadata only, never authentication evidence. */
+export function sanitizeApplicationAuthDiagnostic(value: unknown): ApplicationAuthDiagnostic | null {
+  try {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).sort().join(',') !== 'code,httpStatus,phase') return null;
+    const fields = Object.getOwnPropertyDescriptors(value);
+    if (Object.values(fields).some(field => !Object.hasOwn(field, 'value'))) return null;
+    const v = Object.fromEntries(Object.entries(fields).map(([key, field]) => [key, field.value]));
+    if (!['REFRESH_PROBE','REFRESH','LOGIN','RESPONSE_VALIDATION'].includes(v.phase as string) || !APPLICATION_AUTH_CODES.includes(v.code as any) || !(v.httpStatus === null || typeof v.httpStatus === 'number' && Number.isInteger(v.httpStatus) && v.httpStatus >= 100 && v.httpStatus <= 599)) return null;
+    if ((v.phase === 'RESPONSE_VALIDATION') !== authResponseCodes.includes(v.code as any) || v.code === 'CREDENTIAL_FORMAT_INVALID' && v.phase !== 'LOGIN') return null;
+    return Object.freeze({ phase: v.phase, httpStatus: v.httpStatus, code: v.code }) as ApplicationAuthDiagnostic;
+  } catch { return null; }
+}
+export function applicationAuthDiagnostic(error: unknown): ApplicationAuthDiagnostic | null {
+  try { return sanitizeApplicationAuthDiagnostic((error as any)?.authDiagnostic); } catch { return null; }
+}
+function authFailure(phase: ApplicationAuthDiagnostic['phase'], httpStatus: number | null, code: ApplicationAuthDiagnostic['code']) {
+  return Object.assign(Error('APPLICATION_AUTH_UNAVAILABLE'), { authDiagnostic: Object.freeze({ phase, httpStatus: httpStatus !== null && Number.isInteger(httpStatus) && httpStatus >= 100 && httpStatus <= 599 ? httpStatus : null, code }) });
+}
+async function authPost(phase: 'REFRESH_PROBE' | 'REFRESH' | 'LOGIN', action: () => Promise<Raw>, signal?: AbortSignal) {
+  try { return await action(); }
+  catch (error) {
+    const codes: Record<string, ApplicationAuthDiagnostic['code']> = { TIMEOUT:'TIMEOUT', NETWORK:'NETWORK_ERROR', UNSAFE_DNS:'UNSAFE_DNS', REDIRECT:'REDIRECT_REJECTED', ENCODING:'ENCODING_INVALID', TOO_LARGE:'RESPONSE_TOO_LARGE', RESPONSE_ERROR:'RESPONSE_READ_FAILED' };
+    throw authFailure(phase, error instanceof Error && typeof (error as any).httpStatus === 'number' ? (error as any).httpStatus : null, signal?.aborted ? 'CANCELLED' : error instanceof Error && Object.hasOwn(codes, error.message) ? codes[error.message]! : 'NETWORK_ERROR');
+  }
+}
+function authHttpFailure(phase: 'REFRESH_PROBE' | 'REFRESH' | 'LOGIN', raw: Raw) {
+  const codes: Record<string, ApplicationAuthDiagnostic['code']> = { renewable_sessions_unavailable:'RENEWABLE_SESSIONS_UNAVAILABLE', auth_session_limit_reached:'AUTH_SESSION_LIMIT_REACHED', auth_verification_unavailable:'AUTH_VERIFICATION_UNAVAILABLE', auth_refresh_conflict:'AUTH_REFRESH_CONFLICT' };
+  const code = authJson(raw)?.error;
+  return authFailure(phase, raw.status, typeof code === 'string' && Object.hasOwn(codes, code) ? codes[code]! : [401,403].includes(raw.status) ? 'HTTP_AUTH_REJECTED' : 'HTTP_ERROR');
+}
+function checkedAuthJson(raw: Raw, source: 'PROBE' | 'REFRESH' | 'LOGIN'): Record<string, unknown> {
+  const fail = (suffix: 'CONTENT_TYPE_INVALID' | 'JSON_INVALID' | 'BODY_INVALID') => authFailure('RESPONSE_VALIDATION', raw.status, `${source}_${suffix}`);
+  if (!/^application\/json(?:\s*;|$)/i.test(raw.contentType)) throw fail('CONTENT_TYPE_INVALID');
+  let value: unknown; try { value = JSON.parse(raw.body); } catch { throw fail('JSON_INVALID'); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw fail('BODY_INVALID');
+  return value as Record<string, unknown>;
+}
 async function postDevtestAuth(path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string, signal?: AbortSignal, targetId: "development-test" | "client-production" = "development-test"): Promise<Raw> {
   if (targetId !== "development-test" && targetId !== "client-production") throw Error("APPLICATION_AUTH_UNAVAILABLE");
   const controller = new AbortController(), abort = () => controller.abort();
@@ -96,7 +136,7 @@ function tokenIdentity(value: unknown): { token: string; userId: string } | null
 /** Fixed DevTest login contract; a trusted caller may protect a renewable cookie. */
 export async function authenticateDevtestApplication(credentials: DevtestCredentials, signal?: AbortSignal, persistCookie?: (cookie: string) => Promise<void>, targetId: "development-test" | "client-production" = "development-test"): Promise<DevtestAppSession> {
   const username = credentials.username.toLowerCase();
-  if (username.length < 3 || username.length > 50 || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(username) || !/^\d{4}$/.test(credentials.pin) || signal?.aborted) throw Error("APPLICATION_AUTH_UNAVAILABLE");
+  if (username.length < 3 || username.length > 50 || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(username) || !/^\d{4}$/.test(credentials.pin) || signal?.aborted) throw authFailure('LOGIN', null, signal?.aborted ? 'CANCELLED' : 'CREDENTIAL_FORMAT_INVALID');
   const post = (path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string) => postDevtestAuth(path, body, renewable, cookie, signal, targetId);
   let refreshCookie: string | undefined;
   const dispose = async () => {
@@ -107,19 +147,27 @@ export async function authenticateDevtestApplication(credentials: DevtestCredent
   try {
     // A credential-free probe distinguishes the API's disabled and active modes.
     // Never fall back to legacy when an active renewable login is rejected.
-    const probe = await post("/api/v1/auth/refresh", "{}", true), probeBody = authJson(probe);
-    if (!/\bno-store\b/i.test(probe.cacheControl ?? "")) throw Error();
+    const probe = await authPost('REFRESH_PROBE', () => post("/api/v1/auth/refresh", "{}", true), signal);
+    if (![401,404].includes(probe.status)) throw authHttpFailure('REFRESH_PROBE', probe);
+    if (!/\bno-store\b/i.test(probe.cacheControl ?? "")) throw authFailure('RESPONSE_VALIDATION', probe.status, 'PROBE_NO_STORE_MISSING');
+    const probeBody = checkedAuthJson(probe, 'PROBE');
     const renewable = probe.status === 401 && probeBody?.error === "auth_invalid";
-    if (!renewable && !(probe.status === 404 && probeBody?.error === "renewable_sessions_unavailable")) throw Error();
-    const login = await post("/api/v1/auth/login", JSON.stringify({ username, pin: credentials.pin }), renewable);
+    if (!renewable && !(probe.status === 404 && probeBody?.error === "renewable_sessions_unavailable")) throw authFailure('RESPONSE_VALIDATION', probe.status, 'PROBE_MODE_UNVERIFIED');
+    const login = await authPost('LOGIN', () => post("/api/v1/auth/login", JSON.stringify({ username, pin: credentials.pin }), renewable), signal);
     refreshCookie = login.refreshCookie;
-    const value = authJson(login), principal = value?.principal as Record<string, unknown> | undefined, identity = tokenIdentity(value?.accessToken);
-    if (![200, 201].includes(login.status) || !identity || principal?.userId !== identity.userId || renewable && (!refreshCookie || !/\bno-store\b/i.test(login.cacheControl ?? "")) || signal?.aborted) throw Error();
+    if (![200,201].includes(login.status)) throw authHttpFailure('LOGIN', login);
+    const value = checkedAuthJson(login, 'LOGIN'), principal = value.principal as Record<string, unknown> | undefined, identity = tokenIdentity(value.accessToken);
+    if (!identity) throw authFailure('RESPONSE_VALIDATION', login.status, 'LOGIN_TOKEN_INVALID');
+    if (principal?.userId !== identity.userId) throw authFailure('RESPONSE_VALIDATION', login.status, 'LOGIN_PRINCIPAL_MISMATCH');
+    if (renewable && !refreshCookie) throw authFailure('RESPONSE_VALIDATION', login.status, 'LOGIN_COOKIE_INVALID');
+    if (renewable && !/\bno-store\b/i.test(login.cacheControl ?? "")) throw authFailure('RESPONSE_VALIDATION', login.status, 'LOGIN_NO_STORE_MISSING');
+    if (signal?.aborted) throw authFailure('LOGIN', login.status, 'CANCELLED');
     if (renewable && persistCookie) { await persistCookie(refreshCookie!); refreshCookie = undefined; return identity; }
     return { ...identity, dispose };
-  } catch {
+  } catch (error) {
     await dispose();
-    throw Error("APPLICATION_AUTH_UNAVAILABLE");
+    const detail = applicationAuthDiagnostic(error);
+    throw detail ? authFailure(detail.phase, detail.httpStatus, detail.code) : Error("APPLICATION_AUTH_UNAVAILABLE");
   }
 }
 
@@ -137,10 +185,13 @@ export async function persistentDevtestApplicationSession(vault: ViewerCredentia
         // Never reuse a credential if a refresh response might have been lost.
         await vault.markPending(pending);
         diagnostic = "SESSION_AUTH_UNAVAILABLE";
-        const result = await postDevtestAuth("/api/v1/auth/refresh", "{}", true, cookie, signal, targetId);
+        const result = await authPost('REFRESH', () => postDevtestAuth("/api/v1/auth/refresh", "{}", true, cookie, signal, targetId), signal);
         if (result.status !== 401) {
-          const identity = tokenIdentity(authJson(result)?.accessToken);
-          if (result.status !== 200 || !/\bno-store\b/i.test(result.cacheControl ?? "") || !result.refreshCookie || !identity) throw Error();
+          if (result.status !== 200) throw authHttpFailure('REFRESH', result);
+          if (!/\bno-store\b/i.test(result.cacheControl ?? "")) throw authFailure('RESPONSE_VALIDATION', result.status, 'REFRESH_NO_STORE_MISSING');
+          const identity = tokenIdentity(checkedAuthJson(result, 'REFRESH').accessToken);
+          if (!result.refreshCookie) throw authFailure('RESPONSE_VALIDATION', result.status, 'REFRESH_COOKIE_INVALID');
+          if (!identity) throw authFailure('RESPONSE_VALIDATION', result.status, 'REFRESH_TOKEN_INVALID');
           diagnostic = "SESSION_VAULT_UNAVAILABLE";
           await vault.save(ready + result.refreshCookie);
           if (signal?.aborted) throw Error();
@@ -171,7 +222,10 @@ export async function persistentDevtestApplicationSession(vault: ViewerCredentia
         diagnostic = "SESSION_AUTH_UNAVAILABLE";
       }, targetId);
     });
-  } catch { throw Object.assign(Error("APPLICATION_AUTH_UNAVAILABLE"), { diagnostic: signal?.aborted ? "SESSION_CANCELLED" : diagnostic }); }
+  } catch (error) {
+    const detail = (diagnostic as string) === 'SESSION_AUTH_UNAVAILABLE' ? applicationAuthDiagnostic(error) : null;
+    throw Object.assign(Error("APPLICATION_AUTH_UNAVAILABLE"), { diagnostic: signal?.aborted ? "SESSION_CANCELLED" : diagnostic, ...(detail ? { authDiagnostic: detail } : {}) });
+  }
 }
 
 /** Explicit operator action; an uncertain logout is never reported as revoked. */

@@ -131,6 +131,29 @@ async function verify(page: Page) {
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it.each([
+    ['probe',{phase:'REFRESH_PROBE',httpStatus:503,code:'HTTP_ERROR'},'Aplicația a răspuns cu o eroare HTTP.'],
+    ['login',{phase:'LOGIN',httpStatus:401,code:'HTTP_AUTH_REJECTED'},'Aplicația a refuzat cererea de autentificare.'],
+    ['refresh',{phase:'REFRESH',httpStatus:null,code:'NETWORK_ERROR'},'Detaliul rețelei nu este disponibil.'],
+    ['response',{phase:'RESPONSE_VALIDATION',httpStatus:200,code:'LOGIN_TOKEN_INVALID'},'nu respectă contractul cerut'],
+    ['unsafe',{phase:'LOGIN',httpStatus:401,code:'HTTP_AUTH_REJECTED',raw:'SYNTHETIC_PRIVATE_BODY'},'Diagnosticul detaliat al autentificării Client nu este disponibil.'],
+    ['unknown',{phase:'LOGIN',httpStatus:401,code:'SYNTHETIC_PRIVATE_CODE'},'Diagnosticul detaliat al autentificării Client nu este disponibil.'],
+    ['invalid-code',{phase:'LOGIN',httpStatus:401,code:{toString:'SYNTHETIC_PRIVATE_CODE'}},'Diagnosticul detaliat al autentificării Client nu este disponibil.'],
+  ])('shows the sanitized Client auth %s cause in the main and technical result without another operation',async(_mode,detail,message)=>{
+    await exercise({width:1280,height:800},async page=>{
+      const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',now=Date.now();let checks=0,audits=0;
+      await page.route('**/devtest-pending',async route=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({status:'AVAILABLE',authorizedToDeploy:false,operations:[{id,targetId:'client-production',state:'DISPATCH_RECORDED',sha:candidate,createdAt:new Date(now-2000).toISOString(),dispatchAt:new Date(now-1000).toISOString(),baseline:{apiSha:baseline,apiDeploymentId:'11111111-1111-4111-8111-111111111111',webSha:baseline,webDeploymentId:'22222222-2222-4222-8222-222222222222'}}]})}));
+      await page.route('**/web-only-result?*',async route=>{checks++;await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({targetId:'client-production',authorizedToDeploy:false,state:'RECONCILIATION_REQUIRED',providerDisposition:'ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED',baselineProvenance:'PROVIDER_CORROBORATED',web:'OBSERVED_MATCH_NOT_POST_VERIFIED',api:'MATCHES_DECLARED_BASELINE_UNVERIFIED',deploymentLinkedSmoke:'PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED',health:'UNKNOWN',authenticatedSmoke:'UNKNOWN',appSessionDiagnostic:'SESSION_AUTH_UNAVAILABLE',appAuthDiagnostic:detail})})});
+      await page.route('**/web-only-reconcile?*',async route=>{audits++;await route.abort()});
+      await selectClient(page);await expect.poll(async()=>await page.locator('#oneclick-recovery').innerText()).toContain(id);
+      await page.locator('#oneclick-recovery').getByRole('button',{name:'Verifică rezultatul',exact:true}).click({timeout:5000});
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText()).toContain(message);
+      const main=await page.locator('#oneclick-result').innerText(),technical=await page.locator('#result-diagnostics').textContent();
+      expect(technical).toContain(message);expect(main).not.toContain('SYNTHETIC_PRIVATE');expect(technical).not.toContain('SYNTHETIC_PRIVATE');
+      if(!['unsafe','unknown','invalid-code'].includes(_mode as string)){for(const value of [detail.phase,detail.code,'HTTP '+(detail.httpStatus??'indisponibil')]){expect(main).toContain(value);expect(technical).toContain(value);}}
+      expect(checks).toBe(1);expect(audits).toBe(0);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.requests.some(path=>path==='/web-only-oneclick'||path==='/web-only-install')).toBe(false);
+    });
+  },30000);
   it.each(['success','timeout','failed','api-changed','inconclusive'])('bounds existing Client result waiting for DEPLOYING: %s, without installation',async mode=>{
     await exercise({width:1280,height:800},async page=>{
       const id='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',now=Date.now();let checks=0,audits=0,complete=false;

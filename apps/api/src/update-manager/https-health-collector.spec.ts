@@ -5,7 +5,7 @@ vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
 import { persistentClientApplicationSession, revokePersistentClientApplicationSession, authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
-import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth } from './https-health-collector';
+import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth, applicationAuthDiagnostic, sanitizeApplicationAuthDiagnostic } from './https-health-collector';
 
 function answer(status: number, body: string, contentType = "application/json") {
   mocks.request.mockImplementation((_options, cb) => {
@@ -14,13 +14,15 @@ function answer(status: number, body: string, contentType = "application/json") 
     return req;
   });
 }
-function answerAuth(replies: { status:number; body:string; cookie?:string; cacheControl?:string }[]) {
-  mocks.request.mockImplementation((_options, cb) => {
+function answerAuth(replies: { status:number; body:string; cookie?:string; cacheControl?:string; contentType?:string; encoding?:string; networkError?:boolean; responseError?:boolean; stall?:boolean }[]) {
+  mocks.request.mockImplementation((options, cb) => {
     const req = new EventEmitter() as any;
     req.end = () => {
       const next = replies.shift(); if (!next) throw Error('UNEXPECTED_SYNTHETIC_REQUEST');
-      const res = new EventEmitter() as any; res.statusCode=next.status; res.headers={ 'content-type':'application/json', 'cache-control':next.cacheControl ?? 'no-store', ...(next.cookie ? { 'set-cookie':[next.cookie] } : {}) }; res.destroy=()=>{};
-      cb(res); res.emit('data',Buffer.from(next.body)); res.emit('end');
+      if(next.networkError){req.emit('error',Error('SYNTHETIC_PRIVATE_TRANSPORT'));return;}
+      if(next.stall){options.signal.addEventListener('abort',()=>req.emit('error',Error('SYNTHETIC_PRIVATE_ABORT')),{once:true});return;}
+      const res = new EventEmitter() as any; res.statusCode=next.status; res.headers={ 'content-type':next.contentType??'application/json', 'cache-control':next.cacheControl ?? 'no-store', ...(next.cookie ? { 'set-cookie':[next.cookie] } : {}),...(next.encoding?{'content-encoding':next.encoding}:{}) }; res.destroy=()=>{};
+      cb(res);if(next.responseError)res.emit('error',Error('SYNTHETIC_PRIVATE_RESPONSE'));else{res.emit('data',Buffer.from(next.body));res.emit('end');}
     };
     return req;
   });
@@ -33,6 +35,70 @@ function memoryVault() {
 describe("HTTPS health collector with mocked DNS and HTTPS", () => {
   beforeEach(() => { mocks.lookup.mockReset().mockResolvedValue([{ address: "8.8.8.8", family: 4 }]); mocks.request.mockReset(); });
   afterEach(() => vi.useRealTimers());
+  const authUser='11111111-1111-1111-1111-111111111111',authToken=`e30.${Buffer.from(JSON.stringify({sub:authUser})).toString('base64url')}.c2ln`;
+  const authCookie='__Host-barrels_refresh=rt1.k1.SYNTHETIC; Path=/; HttpOnly; Secure; SameSite=Lax',authBody=JSON.stringify({accessToken:authToken,principal:{userId:authUser}}),probe={status:401,body:'{"error":"auth_invalid"}'};
+  const provider=()=>Promise.resolve({username:'synthetic.operator',pin:'2468'});
+  it.each([
+    [500,'HTTP_ERROR'],[401,'HTTP_AUTH_REJECTED'],[403,'HTTP_AUTH_REJECTED'],
+    [404,'RENEWABLE_SESSIONS_UNAVAILABLE'],[409,'AUTH_SESSION_LIMIT_REACHED'],[503,'AUTH_VERIFICATION_UNAVAILABLE'],
+  ])('retains only LOGIN HTTP %s and an allowlisted code %s, without legacy fallback',async(status,code)=>{
+    const errors:Record<string,string>={RENEWABLE_SESSIONS_UNAVAILABLE:'renewable_sessions_unavailable',AUTH_SESSION_LIMIT_REACHED:'auth_session_limit_reached',AUTH_VERIFICATION_UNAVAILABLE:'auth_verification_unavailable'};
+    answerAuth([probe,{status,body:JSON.stringify({error:errors[code]??'SYNTHETIC_PRIVATE_BODY',private:'SYNTHETIC_PRIVATE_BODY'})}]);
+    const error=await persistentClientApplicationSession(memoryVault().vault,provider).catch(value=>value);
+    expect(error.diagnostic).toBe('SESSION_AUTH_UNAVAILABLE');expect(applicationAuthDiagnostic(error)).toEqual({phase:'LOGIN',httpStatus:status,code});
+    expect(Object.keys(error).sort()).toEqual(['authDiagnostic','diagnostic']);expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');expect(mocks.request).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    ['probe-http','REFRESH_PROBE',503,'HTTP_ERROR'],['probe-type','RESPONSE_VALIDATION',401,'PROBE_CONTENT_TYPE_INVALID'],['probe-json','RESPONSE_VALIDATION',401,'PROBE_JSON_INVALID'],['probe-body','RESPONSE_VALIDATION',401,'PROBE_BODY_INVALID'],['probe-mode','RESPONSE_VALIDATION',401,'PROBE_MODE_UNVERIFIED'],['probe-cache','RESPONSE_VALIDATION',401,'PROBE_NO_STORE_MISSING'],
+    ['login-type','RESPONSE_VALIDATION',200,'LOGIN_CONTENT_TYPE_INVALID'],['login-json','RESPONSE_VALIDATION',200,'LOGIN_JSON_INVALID'],['login-body','RESPONSE_VALIDATION',200,'LOGIN_BODY_INVALID'],['login-token','RESPONSE_VALIDATION',200,'LOGIN_TOKEN_INVALID'],['login-user','RESPONSE_VALIDATION',200,'LOGIN_PRINCIPAL_MISMATCH'],['login-cookie','RESPONSE_VALIDATION',200,'LOGIN_COOKIE_INVALID'],['login-cache','RESPONSE_VALIDATION',200,'LOGIN_NO_STORE_MISSING'],
+  ])('identifies the failed response condition %s without disclosing the response',async(mode,phase,httpStatus,code)=>{
+    const initial={...probe},login={status:200,body:authBody,cookie:authCookie,cacheControl:'no-store',contentType:'application/json'};
+    if(mode==='probe-http')initial.status=503;
+    if(mode==='probe-json')initial.body='SYNTHETIC_PRIVATE_BODY';if(mode==='probe-body')initial.body='[]';if(mode==='probe-mode')initial.body='{"error":"SYNTHETIC_PRIVATE_BODY"}';
+    if(mode==='login-json')login.body='SYNTHETIC_PRIVATE_BODY';if(mode==='login-body')login.body='[]';if(mode==='login-token')login.body='{"accessToken":"SYNTHETIC_PRIVATE_BODY"}';
+    if(mode==='login-user')login.body=JSON.stringify({accessToken:authToken,principal:{userId:'22222222-2222-2222-2222-222222222222'}});
+    if(mode==='login-type')login.contentType='text/html';if(mode==='login-cookie')login.cookie='';if(mode==='login-cache')login.cacheControl='public';
+    answerAuth([{...initial,...(mode==='probe-type'?{contentType:'text/html'}:{}),...(mode==='probe-cache'?{cacheControl:'public'}:{})},login,{status:204,body:''}]);
+    const error=await persistentClientApplicationSession(memoryVault().vault,provider).catch(value=>value);
+    expect(applicationAuthDiagnostic(error)).toEqual({phase,httpStatus,code});expect(error.diagnostic).toBe('SESSION_AUTH_UNAVAILABLE');expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');expect(JSON.stringify(error)).not.toContain(authToken);
+  });
+  it.each(['REFRESH_PROBE','REFRESH','LOGIN'] as const)('classifies a network failure at %s without retaining a private transport error or retrying',async phase=>{
+    const memory=memoryVault();if(phase==='REFRESH')await memory.vault.save('client-v1:ready:__Host-barrels_refresh=rt1.k1.SYNTHETIC');
+    answerAuth([...(phase==='LOGIN'?[probe]:[]),{status:0,body:'',networkError:true}]);
+    const credentials=vi.fn(provider),error=await persistentClientApplicationSession(memory.vault,credentials).catch(value=>value);
+    expect(applicationAuthDiagnostic(error)).toEqual({phase,httpStatus:null,code:'NETWORK_ERROR'});expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');expect(mocks.request).toHaveBeenCalledTimes(phase==='LOGIN'?2:1);
+    expect(memory.stored()).toBe('client-v1:pending');expect(credentials).toHaveBeenCalledTimes(phase==='REFRESH'?0:1);
+  });
+  it.each([
+    ['http','REFRESH',503,'AUTH_VERIFICATION_UNAVAILABLE'],['conflict','REFRESH',409,'AUTH_REFRESH_CONFLICT'],['cache','RESPONSE_VALIDATION',200,'REFRESH_NO_STORE_MISSING'],['type','RESPONSE_VALIDATION',200,'REFRESH_CONTENT_TYPE_INVALID'],['json','RESPONSE_VALIDATION',200,'REFRESH_JSON_INVALID'],['body','RESPONSE_VALIDATION',200,'REFRESH_BODY_INVALID'],['token','RESPONSE_VALIDATION',200,'REFRESH_TOKEN_INVALID'],['cookie','RESPONSE_VALIDATION',200,'REFRESH_COOKIE_INVALID'],
+  ])('preserves the refresh rotation fence and identifies %s without opening a dialog',async(mode,phase,httpStatus,code)=>{
+    const memory=memoryVault();await memory.vault.save('client-v1:ready:__Host-barrels_refresh=rt1.k1.SYNTHETIC');const credentials=vi.fn(provider);
+    answerAuth([{status:httpStatus,body:mode==='http'?'{"error":"auth_verification_unavailable"}':mode==='conflict'?'{"error":"auth_refresh_conflict"}':mode==='json'?'SYNTHETIC_PRIVATE_BODY':mode==='body'?'[]':mode==='token'?'{}':authBody,cookie:mode==='cookie'?'':authCookie,cacheControl:mode==='cache'?'public':'no-store',contentType:mode==='type'?'text/html':'application/json'}]);
+    const error=await persistentClientApplicationSession(memory.vault,credentials).catch(value=>value);
+    expect(applicationAuthDiagnostic(error)).toEqual({phase,httpStatus,code});expect(memory.stored()).toBe('client-v1:pending');expect(credentials).not.toHaveBeenCalled();expect(mocks.request).toHaveBeenCalledOnce();expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');
+  });
+  it('handles an expired Client session through the existing dialog and does not leave a stale failure on success',async()=>{
+    const memory=memoryVault();await memory.vault.save('client-v1:ready:__Host-barrels_refresh=rt1.k1.SYNTHETIC');const credentials=vi.fn(provider);
+    answerAuth([probe,probe,{status:200,body:authBody,cookie:authCookie}]);
+    const session=await persistentClientApplicationSession(memory.vault,credentials);expect(session.userId).toBe(authUser);expect(applicationAuthDiagnostic(session)).toBeNull();expect(credentials).toHaveBeenCalledOnce();expect(mocks.request).toHaveBeenCalledTimes(3);expect(memory.stored()?.startsWith('client-v1:ready:')).toBe(true);
+  });
+  it.each(['timeout','cancelled'] as const)('distinguishes %s without an automatic authentication retry',async mode=>{
+    vi.useFakeTimers();answerAuth([{status:0,body:'',stall:true}]);const controller=new AbortController();
+    const failure=persistentClientApplicationSession(memoryVault().vault,provider,controller.signal).catch(value=>value);
+    await vi.advanceTimersByTimeAsync(0);if(mode==='cancelled')controller.abort();else await vi.advanceTimersByTimeAsync(8001);
+    const error=await failure;expect(applicationAuthDiagnostic(error)).toEqual({phase:'REFRESH_PROBE',httpStatus:null,code:mode==='cancelled'?'CANCELLED':'TIMEOUT'});expect(error.diagnostic).toBe(mode==='cancelled'?'SESSION_CANCELLED':'SESSION_AUTH_UNAVAILABLE');expect(mocks.request).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ['redirect',302,'REDIRECT_REJECTED'],['size',200,'RESPONSE_TOO_LARGE'],['encoding',200,'ENCODING_INVALID'],['stream',200,'RESPONSE_READ_FAILED'],
+  ])('keeps the known HTTP status on %s transport rejection without returning response data',async(mode,httpStatus,code)=>{
+    answerAuth([{status:httpStatus,body:mode==='size'?'x'.repeat(65537):'SYNTHETIC_PRIVATE_BODY',encoding:mode==='encoding'?'gzip':undefined,responseError:mode==='stream'}]);
+    const error=await persistentClientApplicationSession(memoryVault().vault,provider).catch(value=>value);expect(applicationAuthDiagnostic(error)).toEqual({phase:'REFRESH_PROBE',httpStatus,code});expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');expect(mocks.request).toHaveBeenCalledOnce();
+  });
+  it('accepts only a minimal immutable diagnostic with known codes and no secret-bearing extra fields',()=>{
+    const valid={phase:'LOGIN',httpStatus:401,code:'HTTP_AUTH_REJECTED'};const result=sanitizeApplicationAuthDiagnostic(valid);expect(result).toEqual(valid);expect(Object.isFrozen(result)).toBe(true);
+    for(const value of [{...valid,raw:'SYNTHETIC_PRIVATE'},{...valid,code:'SYNTHETIC_PRIVATE'},{...valid,httpStatus:'401'},{...valid,httpStatus:0},{...valid,phase:'RESPONSE_VALIDATION'},Object.defineProperty({...valid},'code',{enumerable:true,get:()=>{throw Error('SYNTHETIC_PRIVATE')}})])expect(sanitizeApplicationAuthDiagnostic(value)).toBeNull();
+    expect(applicationAuthDiagnostic(Object.defineProperty({},'authDiagnostic',{get:()=>{throw Error('SYNTHETIC_PRIVATE')}}))).toBeNull();
+  });
   it('seals only a single fixed Client Web ready GET with TLS, exact protocol contract and no-store',async()=>{
     answerAuth([{status:200,body:JSON.stringify({status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'},private:'isolated-private-body'}),cacheControl:'private, no-store'}]);
     const r=await collectClientIphoneRouteHealth();expect(r).toMatchObject({source:'FIXED_CLIENT_WEB_HTTPS_TLS',path:'/api/v1/health/ready',status:'PASS',httpStatus:200,noStore:true,runtimeAttribution:'NOT_ATTESTED'});

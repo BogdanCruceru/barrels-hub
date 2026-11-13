@@ -4,10 +4,10 @@ import { mkdtempSync, existsSync, rmSync, readFileSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { randomBytes, createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const f=vi.hoisted(()=>({trusted:new WeakSet<object>(),github:null as any,railway:null as any,diff:null as any,history:null as any,configuration:null as any,smoke:null as any,auth:null as any,connected:true,sends:[] as any[],clientReads:0,appReads:0,devtestReads:0,reject:false,token:'',replaceError:'',railwayWait:null as Promise<void>|null,onRead:null as (()=>void)|null}));
+const f=vi.hoisted(()=>({trusted:new WeakSet<object>(),github:null as any,railway:null as any,diff:null as any,history:null as any,configuration:null as any,smoke:null as any,auth:null as any,appError:null as unknown,connected:true,sends:[] as any[],clientReads:0,appReads:0,devtestReads:0,reject:false,token:'',replaceError:'',railwayWait:null as Promise<void>|null,onRead:null as (()=>void)|null}));
 vi.mock('./github-candidate',()=>({readVerifiedGitHubCandidate:async()=>f.github,readVerifiedWebOnlyDiff:async()=>f.diff,isTrustedGithubCandidate:(v:any)=>!!v&&f.trusted.has(v),isTrustedWebOnlyDiff:(v:any)=>!!v&&f.trusted.has(v),isTrustedDevtestWebDiff:(v:any)=>!!v&&f.trusted.has(v)}));
 vi.mock('./browser-oauth',()=>({isTrustedBrowserObservation:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserWebHistory:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserSavedConfiguration:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserWebSettings:()=>false}));
-vi.mock('./https-health-collector',()=>({collectWebOnlySmoke:async()=>f.smoke,collectDevtestWebSmoke:async()=>null,collectAuthenticatedWebSmoke:async()=>f.auth,collectHttpsHealth:async()=>({status:'UNKNOWN'}),isTrustedDevtestWebSmoke:(v:any)=>!!v&&f.trusted.has(v),isTrustedWebOnlySmoke:(v:any)=>!!v&&f.trusted.has(v),isTrustedAuthenticatedWebSmoke:(v:any)=>!!v&&f.trusted.has(v)}));
+vi.mock('./https-health-collector',async importOriginal=>({...await importOriginal<typeof import('./https-health-collector')>(),collectWebOnlySmoke:async()=>f.smoke,collectDevtestWebSmoke:async()=>null,collectAuthenticatedWebSmoke:async()=>f.auth,collectHttpsHealth:async()=>({status:'UNKNOWN'}),isTrustedDevtestWebSmoke:(v:any)=>!!v&&f.trusted.has(v),isTrustedWebOnlySmoke:(v:any)=>!!v&&f.trusted.has(v),isTrustedAuthenticatedWebSmoke:(v:any)=>!!v&&f.trusted.has(v)}));
 vi.mock('node:https',()=>({request:(_url:any,options:any,callback:any)=>{
  const req:any=new EventEmitter();req.destroy=()=>{};req.end=(body:string)=>queueMicrotask(()=>{const q=JSON.parse(body),identity=q.query.includes('projectToken');
  if(!identity)f.sends.push(q);const res:any=new EventEmitter();res.statusCode=options.headers['Project-Access-Token']===f.token?200:403;res.headers={};res.resume=()=>{};callback(res);
@@ -19,7 +19,7 @@ import { DevtestApprovalStore,readDevtestPendingOperations } from './devtest-app
 const roots:string[]=[],servers:ReturnType<typeof createLocalStatusServer>[]=[],stores:DevtestApprovalStore[]=[];
 afterEach(async()=>{vi.restoreAllMocks();for(const s of servers.splice(0))await new Promise<void>(r=>s.close(()=>r()));stores.splice(0);for(const dir of roots.splice(0)){if(dirname(dir)!==resolve(process.cwd())||!dir.includes('.client-iphone-flow-'))throw Error('UNSAFE_TEST_CLEANUP');rmSync(dir,{recursive:true,force:true});}});
 async function setup(existingFile?: string) {
- f.trusted=new WeakSet();f.connected=true;f.sends=[];f.clientReads=0;f.appReads=0;f.devtestReads=0;f.reject=false;f.replaceError='';f.railwayWait=null;f.onRead=null;f.token=randomBytes(24).toString('base64url');const now=Date.now(),time={observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString()};
+ f.trusted=new WeakSet();f.connected=true;f.sends=[];f.clientReads=0;f.appReads=0;f.appError=null;f.devtestReads=0;f.reject=false;f.replaceError='';f.railwayWait=null;f.onRead=null;f.token=randomBytes(24).toString('base64url');const now=Date.now(),time={observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString()};
  f.github={...time,instanceId:t.id,repository:'BogdanCruceru/barrels-hub',ref:p.ref,sha:p.candidate,status:'VERIFIED_SOURCE',authorizedToDeploy:false,approvedForRelease:false};
  f.railway={...time,instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,services:{web:{serviceId:t.webServiceId,id:p.webId,sha:p.baseline,state:'SUCCESS'},api:{serviceId:t.apiServiceId,id:p.apiId,sha:p.baseline,state:'SUCCESS'}}};
  f.diff={...time,targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,webServiceId:t.webServiceId,apiServiceId:t.apiServiceId,baseSha:p.baseline,candidateSha:p.candidate,ref:p.ref,status:'WEB_FILES_ONLY',source:'GITHUB_API',authorizedToDeploy:false,clientIphone:true};
@@ -31,7 +31,7 @@ async function setup(existingFile?: string) {
  const credentials={acquire:async()=>{f.clientReads++;return f.token;},acquireExisting:async()=>{f.clientReads++;return f.token;},replace:async()=>{if(f.replaceError)throw Error(f.replaceError);},remove:async()=>{}};
  const oauth={begin:async()=>'',close:()=>{f.connected=false;},state:()=>f.connected?'CONNECTED' as const:'DISCONNECTED' as const,read:async()=>{if(f.railwayWait){f.onRead?.();await f.railwayWait;}return f.railway;},readWebHistory:async()=>f.history,readClientConfiguration:async()=>f.configuration};
  const pass='isolated-client-operator-password';
- const server=createLocalStatusServer(pass,'isolated',undefined,oauth,undefined,storeFactory,()=>readDevtestPendingOperations(file),async()=>{f.devtestReads++;throw Error('WRONG_CREDENTIAL_ROUTE');},{enabled:true,client:{enabled:true,clientIphone:true,projectCredentials:credentials,appSession:async()=>{f.appReads++;return {token:'isolated-session',userId:'11111111-1111-1111-1111-111111111111'};},projectCredentialCheck:async()=>{if(f.reject)throw Error('CREDENTIAL_WRONG_TARGET');}}});
+ const server=createLocalStatusServer(pass,'isolated',undefined,oauth,undefined,storeFactory,()=>readDevtestPendingOperations(file),async()=>{f.devtestReads++;throw Error('WRONG_CREDENTIAL_ROUTE');},{enabled:true,client:{enabled:true,clientIphone:true,projectCredentials:credentials,appSession:async()=>{f.appReads++;if(f.appError)throw f.appError;return {token:'isolated-session',userId:'11111111-1111-1111-1111-111111111111'};},projectCredentialCheck:async()=>{if(f.reject)throw Error('CREDENTIAL_WRONG_TARGET');}}});
  servers.push(server);await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));const addr=server.address();if(!addr||typeof addr==='string')throw Error();const host='127.0.0.1:'+addr.port;
  const send=(url:string,method='GET',headers:Record<string,string>={})=>new Promise<{status:number;body:string;cookie:string}>((done,reject)=>{const req=request({hostname:'127.0.0.1',port:addr.port,path:url,method,headers:{host,...headers}},res=>{let body='';res.on('data',b=>body+=b);res.on('end',()=>done({status:res.statusCode!,body,cookie:res.headers['set-cookie']?.[0]?.split(';')[0]??''}));});req.on('error',reject);req.end();});
  const login=await send('/','GET',{'sec-fetch-site':'none','sec-fetch-mode':'navigate','sec-fetch-dest':'document',authorization:'Basic '+Buffer.from('operator:'+pass).toString('base64')});
@@ -53,6 +53,23 @@ function observeReceipt(file:string,state='SUCCESS') {
 }
 const journalHash=(file:string)=>createHash('sha256').update(readFileSync(file)).digest('hex');
 describe('Client iPhone one-confirmation HTTP flow, isolated journal and provider',()=>{
+ it.each([
+  {phase:'REFRESH_PROBE',httpStatus:503,code:'HTTP_ERROR'},
+  {phase:'REFRESH',httpStatus:null,code:'NETWORK_ERROR'},
+  {phase:'LOGIN',httpStatus:401,code:'HTTP_AUTH_REJECTED'},
+  {phase:'RESPONSE_VALIDATION',httpStatus:200,code:'LOGIN_TOKEN_INVALID'},
+ ])('returns only the sanitized Client auth diagnostic $phase/$code without reconciling',async detail=>{
+  const s=await installedFixture();observeReceipt(s.file);const before=journalHash(s.file);
+  f.appError=Object.assign(Error('SYNTHETIC_PRIVATE_EXCEPTION'),{diagnostic:'SESSION_AUTH_UNAVAILABLE',authDiagnostic:detail,private:'SYNTHETIC_PRIVATE_FIELD'});
+  const response=await s.get('/web-only-result?id='+s.id),result=JSON.parse(response.body);
+  expect(response.status).toBe(200);expect(result.appAuthDiagnostic).toEqual(detail);expect(result.appSessionDiagnostic).toBe('SESSION_AUTH_UNAVAILABLE');expect(result.state).toBe('RECONCILIATION_REQUIRED');expect(result.authenticatedSmoke).not.toBe('VERIFIED');expect(result.health).not.toBe('SCOPED_CHECKS_VERIFIED');
+  expect(response.body).not.toContain('SYNTHETIC_PRIVATE');expect(journalHash(s.file)).toBe(before);expect(f.sends).toHaveLength(1);
+ });
+ it.each(['extra','unknown','dialog','missing'])('drops unsafe or inapplicable auth detail: %s',async mode=>{
+  const s=await installedFixture();observeReceipt(s.file);const before=journalHash(s.file),detail={phase:'LOGIN',httpStatus:401,code:'HTTP_AUTH_REJECTED'};
+  f.appError=Object.assign(Error('APPLICATION_AUTH_UNAVAILABLE'),{diagnostic:mode==='dialog'?'SESSION_DIALOG_CANCELLED':'SESSION_AUTH_UNAVAILABLE',...(mode==='missing'?{}:{authDiagnostic:mode==='extra'?{...detail,cookie:'SYNTHETIC_PRIVATE_COOKIE'}:mode==='unknown'?{...detail,code:'SYNTHETIC_PRIVATE_CODE'}:detail})});
+  const response=await s.get('/web-only-result?id='+s.id);expect(response.status).toBe(200);expect(JSON.parse(response.body).appAuthDiagnostic).toBeNull();expect(response.body).not.toContain('SYNTHETIC_PRIVATE');expect(journalHash(s.file)).toBe(before);expect(f.sends).toHaveLength(1);
+ });
  it('waits on a bound DEPLOYING receipt without smoke or journal writes, then verifies SUCCESS once',async()=>{
   const s=await installedFixture();observeReceipt(s.file,'DEPLOYING');const before=journalHash(s.file);
   for(let i=0;i<3;i++){const r=JSON.parse((await s.get('/web-only-result?id='+s.id)).body);expect(r.providerDisposition).toBe('IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED');expect(r.state).toBe('RECONCILIATION_REQUIRED');expect(r.api).toBe('MATCHES_DECLARED_BASELINE_UNVERIFIED');expect(r.web).toBe('UNKNOWN');expect(r.appSessionDiagnostic).toBe('SESSION_NOT_ATTEMPTED');}

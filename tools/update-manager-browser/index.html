@@ -530,6 +530,22 @@
     showResultDiagnostic(message+' Fără retry automat.',details);
     const action=add(oneResult,'button','Verifică rezultatul');action.type='button';action.addEventListener('click',async()=>{action.disabled=true;await inspectOneResult(context,false);});
   }
+  const authResponseMessages=Object.freeze({
+    PROBE_NO_STORE_MISSING:'Sondarea sesiunii nu confirmă protecția no-store.',PROBE_CONTENT_TYPE_INVALID:'Sondarea sesiunii nu a returnat tipul JSON cerut.',PROBE_JSON_INVALID:'Sondarea sesiunii a returnat JSON invalid.',PROBE_BODY_INVALID:'Structura răspunsului de sondare este invalidă.',PROBE_MODE_UNVERIFIED:'Răspunsul de sondare nu confirmă modul de autentificare acceptat.',
+    REFRESH_NO_STORE_MISSING:'Reînnoirea sesiunii nu confirmă protecția no-store.',REFRESH_CONTENT_TYPE_INVALID:'Reînnoirea sesiunii nu a returnat tipul JSON cerut.',REFRESH_JSON_INVALID:'Reînnoirea sesiunii a returnat JSON invalid.',REFRESH_BODY_INVALID:'Structura răspunsului de reînnoire este invalidă.',REFRESH_TOKEN_INVALID:'Tokenul din răspunsul de reînnoire nu respectă contractul cerut.',REFRESH_COOKIE_INVALID:'Cookie-ul protejat necesar reînnoirii lipsește sau este invalid.',
+    LOGIN_CONTENT_TYPE_INVALID:'Conectarea nu a returnat tipul JSON cerut.',LOGIN_JSON_INVALID:'Conectarea a returnat JSON invalid.',LOGIN_BODY_INVALID:'Structura răspunsului de conectare este invalidă.',LOGIN_TOKEN_INVALID:'Tokenul din răspunsul de conectare nu respectă contractul cerut.',LOGIN_PRINCIPAL_MISMATCH:'Identitățile din răspunsul de conectare nu corespund.',LOGIN_COOKIE_INVALID:'Cookie-ul protejat necesar conectării lipsește sau este invalid.',LOGIN_NO_STORE_MISSING:'Conectarea nu confirmă protecția no-store.'
+  });
+  const authRequestMessages=Object.freeze({
+    NETWORK_ERROR:'Cererea nu a primit un răspuns HTTP utilizabil. Detaliul rețelei nu este disponibil.',TIMEOUT:'Cererea de autentificare a depășit timpul disponibil.',CANCELLED:'Cererea de autentificare a fost anulată.',UNSAFE_DNS:'Adresa rezolvată nu este permisă de verificarea HTTPS.',REDIRECT_REJECTED:'Răspunsul a cerut o redirecționare nepermisă.',ENCODING_INVALID:'Codificarea răspunsului nu este acceptată.',RESPONSE_TOO_LARGE:'Răspunsul depășește dimensiunea permisă.',RESPONSE_READ_FAILED:'Citirea răspunsului a eșuat.',HTTP_AUTH_REJECTED:'Aplicația a refuzat cererea de autentificare. Acest status nu stabilește singur cauza refuzului.',HTTP_ERROR:'Aplicația a răspuns cu o eroare HTTP.',RENEWABLE_SESSIONS_UNAVAILABLE:'Aplicația nu permite sesiunea reînnoibilă solicitată. Nu se trece automat la alt mod.',AUTH_SESSION_LIMIT_REACHED:'Aplicația a raportat atingerea limitei de sesiuni.',AUTH_VERIFICATION_UNAVAILABLE:'Aplicația a raportat indisponibilitatea verificării autentificării.',AUTH_REFRESH_CONFLICT:'Aplicația a raportat un conflict la reînnoirea sesiunii.',CREDENTIAL_FORMAT_INVALID:'Datele introduse nu respectă formatul local cerut.'
+  });
+  function clientAuthDetail(value){
+    if(value==null)return null;
+    const invalid='Diagnosticul detaliat al autentificării Client nu este disponibil.';
+    if(typeof value!=='object'||Array.isArray(value)||Object.keys(value).sort().join(',')!=='code,httpStatus,phase'||typeof value.phase!=='string'||typeof value.code!=='string')return invalid;
+    const response=Object.prototype.hasOwnProperty.call(authResponseMessages,value.code),request=Object.prototype.hasOwnProperty.call(authRequestMessages,value.code);
+    if(!['REFRESH_PROBE','REFRESH','LOGIN','RESPONSE_VALIDATION'].includes(value.phase)||!response&&!request||(value.phase==='RESPONSE_VALIDATION')!==response||value.code==='CREDENTIAL_FORMAT_INVALID'&&value.phase!=='LOGIN'||!(value.httpStatus===null||Number.isInteger(value.httpStatus)&&value.httpStatus>=100&&value.httpStatus<=599))return invalid;
+    return 'Autentificare Client — fază '+value.phase+', HTTP '+(value.httpStatus===null?'indisponibil':value.httpStatus)+', cod '+value.code+'. '+(response?authResponseMessages[value.code]:authRequestMessages[value.code])+' Verifică accesul aplicației înainte de a relua verificarea operației existente.';
+  }
   function resultDetails(report,targetId){
     const reasons=[];
     if(report.providerDisposition!=='ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED'){
@@ -542,7 +558,8 @@
     if(!['SESSION_BOUND','PROVIDER_CORROBORATED'].includes(report.baselineProvenance))reasons.push('Referința Web anterioară nu a putut fi coroborată. Verifică istoricul deploymenturilor Railway.');
     if(report.health!=='SCOPED_CHECKS_VERIFIED'&&report.deploymentLinkedSmoke!=='PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED')reasons.push('Verificarea publică Web nu a putut fi corelată cu deploymentul. Verifică accesul la aplicația Web.');
     if(report.authenticatedSmoke!=='VERIFIED'){
-      reasons.push(Object.prototype.hasOwnProperty.call(sessionMessages,report.appSessionDiagnostic)?sessionMessages[report.appSessionDiagnostic]:'Verificarea autentificată nu a putut fi confirmată. Verifică accesul la aplicație și reia verificarea.');
+      const authDetail=targetId==='client-production'&&report.appSessionDiagnostic==='SESSION_AUTH_UNAVAILABLE'?clientAuthDetail(report.appAuthDiagnostic):null;
+      reasons.push(authDetail??(Object.prototype.hasOwnProperty.call(sessionMessages,report.appSessionDiagnostic)?sessionMessages[report.appSessionDiagnostic]:'Verificarea autentificată nu a putut fi confirmată. Verifică accesul la aplicație și reia verificarea.'));
     }else if(report.health!=='SCOPED_CHECKS_VERIFIED'&&report.deploymentLinkedSmoke==='PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED')reasons.push('Starea completă de sănătate Web nu a putut fi confirmată. Reia verificarea.');
     if(!reasons.length)reasons.push('Rezultatul nu a fost confirmat în jurnal. Reia verificarea operației existente.');
     return targetId==='client-production' ? reasons.map(message=>message.replaceAll('DevTest','Client Production')) : reasons;

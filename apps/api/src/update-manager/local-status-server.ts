@@ -14,7 +14,7 @@ import { collectKnownDevtestChecksum } from "./backup-recovery-evidence";
 import { createDevtestWorkflow } from "./devtest-workflow";
 import { previewWebOnlyRelease } from "./release-plan";
 import { assessPreReleaseSafety } from "./pre-release-safety";
-import { collectHttpsHealth, collectDevtestWebSmoke, collectWebOnlySmoke, collectAuthenticatedWebSmoke } from "./https-health-collector";
+import { collectHttpsHealth, collectDevtestWebSmoke, collectWebOnlySmoke, collectAuthenticatedWebSmoke, applicationAuthDiagnostic, type ApplicationAuthDiagnostic } from "./https-health-collector";
 import { isExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations } from "./devtest-approval-store";
 import { bindDevtestOperatorApproval, bindDevtestReconciliationReview, confirmDevtestWebInstall, executeDevtestWebOnly, inspectDevtestExecution, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
@@ -371,6 +371,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (owner.sharedReview?.intentId === id) owner.sharedReview = undefined;
       let appSession: { token: string; userId: string; dispose?: () => Promise<boolean> } | null = null;
       let appSessionDiagnostic = "SESSION_NOT_ATTEMPTED";
+      let appAuthDiagnostic: ApplicationAuthDiagnostic | null = null;
       try {
         const snapshot = pendingReader(), operation = snapshot.status === "AVAILABLE" ? snapshot.operations.find(item => item.id === sharedResult[1]) : undefined, fixed = approvedWebOnlyTarget(operation?.targetId);
         if (!fixed || !operation?.baseline || !operation.dispatchAt || !["DISPATCH_RECORDED", "RECONCILIATION_REQUIRED"].includes(operation.state) || !valid() || !oauth) return send(res, 403, "RECONCILIATION_EVIDENCE_REQUIRED");
@@ -396,6 +397,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
             appSession = null;
             const code = error instanceof Error && error.message === "APPLICATION_AUTH_UNAVAILABLE" && "diagnostic" in error ? error.diagnostic : null;
             appSessionDiagnostic = typeof code === "string" && appSessionFailures.has(code) ? code : "SESSION_AUTH_UNAVAILABLE";
+            if (fixed.id === 'client-production' && appSessionDiagnostic === 'SESSION_AUTH_UNAVAILABLE') appAuthDiagnostic = applicationAuthDiagnostic(error);
           } finally { appSessionInProgress = false; }
           if (!valid()) return send(res, 409, "EVIDENCE_SUPERSEDED");
           // The operator may take time at the terminal; renew provider evidence.
@@ -412,7 +414,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const report = reconcileDevtestWebOnly(operation.sha, operation.baseline.apiSha, operation.baseline.apiDeploymentId, before, null, { connected: true, expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb, afterRailwayProof: after, smoke, authenticatedSmoke });
         owner.sharedReview = { intentId: operation.id, targetId: fixed.id, report, baseline, sessionBound };
         const reviewedBaseline = sessionBound ? "SESSION_BOUND" : report.baselineEvidence;
-        return send(res, 200, JSON.stringify({ ...report, reviewId: operation.id, targetId: fixed.id, baselineProvenance: reviewedBaseline, reviewBlocker: reviewedBaseline === "LOCAL_UNVERIFIED" ? "PRE_DISPATCH_BASELINE_NOT_INDEPENDENTLY_AUTHENTICATED" : null, appSessionDiagnostic, executionMode: executionMode(fixed.id) }), "application/json; charset=utf-8");
+        return send(res, 200, JSON.stringify({ ...report, reviewId: operation.id, targetId: fixed.id, baselineProvenance: reviewedBaseline, reviewBlocker: reviewedBaseline === "LOCAL_UNVERIFIED" ? "PRE_DISPATCH_BASELINE_NOT_INDEPENDENTLY_AUTHENTICATED" : null, appSessionDiagnostic, ...(fixed.id === 'client-production' ? { appAuthDiagnostic } : {}), executionMode: executionMode(fixed.id) }), "application/json; charset=utf-8");
       } catch { return send(res, 503, appSessionFailures.has(appSessionDiagnostic) ? appSessionDiagnostic : "RECONCILIATION_UNAVAILABLE"); }
       finally { if (appSession?.dispose) await appSession.dispose().catch(() => false); req.removeListener("aborted", abort); res.removeListener("close", abort); resultChecks.delete(id); }
     }
