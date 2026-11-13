@@ -27,10 +27,14 @@ describe('Client policy approval is exact, authenticated and separate from a res
  ])('blocks missing, forged, stale or incompatible evidence (%#)',change=>{const s=scenario();change(s.context);expect(s.assess().provenance).toBe('UNVERIFIED');expect(isTrustedWebOnlyRecovery(s.assess())).toBe(false);});
  it('never admits another SHA or changes the general Client policy',()=>{const s=scenario(),r=s.assess('f'.repeat(40));expect(r.provenance).toBe('UNVERIFIED');expect(r.webOnlyPolicy?.profile).toBe('CLIENT_WEB_ONLY_STRICT');});
  it('binds changed effective settings into the confirmation digest',()=>{const s=scenario(),first=s.assess();s.context.savedConfiguration.configurationDigest='b'.repeat(64);expect(s.assess().evidenceDigest).not.toBe(first.evidenceDigest);});
- it('projects authenticated identity diagnostics while retaining every configuration stop',()=>{
+ it.each([
+  ['IDENTITY_UNVERIFIED','SETTINGS','data.service.projectId','MISMATCH'],
+  ['CLIENT_API_ROUTE_UNVERIFIED','SNAPSHOT','data.variablesForServiceDeployment.API_PROXY_UPSTREAM','NULL'],
+  ['HEALTHCHECK','SETTINGS','data.serviceInstance.healthcheckTimeout','OUT_OF_RANGE'],
+ ])('projects authenticated %s diagnostics while retaining every configuration stop',(reason,request,field,subreason)=>{
   const s=scenario(),cfg=s.context.savedConfiguration;
-  cfg.status='UNKNOWN';cfg.reasons=['IDENTITY_UNVERIFIED'];cfg.diagnostics=[{request:'SETTINGS',field:'data.service.projectId',reason:'MISMATCH',httpStatus:null}];
-  const r=s.assess();expect(r.webOnlyPolicy?.configurationReasons).toEqual(['IDENTITY_UNVERIFIED']);expect(r.webOnlyPolicy).toHaveProperty('configurationDiagnostics',cfg.diagnostics);expect(r.webOnlyPolicy?.configuration).toBe('UNKNOWN');expect(isTrustedWebOnlyRecovery(r)).toBe(false);expect(r.authorizedToDeploy).toBe(false);
+  cfg.status='UNKNOWN';cfg.reasons=[reason];cfg.diagnostics=[{request,field,reason:subreason,httpStatus:null}];
+  const r=s.assess();expect(r.webOnlyPolicy?.configurationReasons).toEqual([reason]);expect(r.webOnlyPolicy).toHaveProperty('configurationDiagnostics',cfg.diagnostics);expect(r.webOnlyPolicy?.configuration).toBe('UNKNOWN');expect(isTrustedWebOnlyRecovery(r)).toBe(false);expect(r.authorizedToDeploy).toBe(false);
   s.context.savedConfiguration={...cfg};expect(s.assess().webOnlyPolicy).toHaveProperty('configurationDiagnostics',[]);
  });
 });

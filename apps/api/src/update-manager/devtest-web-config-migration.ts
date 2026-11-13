@@ -103,6 +103,24 @@ function normalizeStagedPatch(value: Record<string, any>): Record<string, any> {
   for (const key of ["services", "sharedVariables", "volumes", "buckets", "groups"]) if (object(patch[key]) && Object.keys(patch[key]).length === 0) delete patch[key];
   return patch;
 }
+/** Shared read-only interpretation; callers bind their already verified target.
+ * Invalid/incomplete evidence throws and must never be treated as an empty patch.
+ * Migration staging/commit validation remains separate and unchanged. */
+export function inspectReadonlyStagedChanges(data: Record<string, any>, environmentId: string): 'EMPTY' | 'PRESENT' {
+  const path = 'data.environmentStagedChanges';
+  if (!Object.hasOwn(data, 'environmentStagedChanges')) return rejectSavedResponse('INVALID_RESPONSE', path, 'MISSING_FIELD');
+  const p = data.environmentStagedChanges;
+  if (p === null) return 'EMPTY';
+  if (!object(p)) return rejectSavedResponse('WRONG_TARGET', path, objectIssue(p));
+  if (p.environmentId !== environmentId) return rejectSavedResponse('WRONG_TARGET', `${path}.environmentId`, fieldIssue(p, 'environmentId', 'TARGET_MISMATCH'));
+  const idIssue = opaquePatchIdIssue(p.id);
+  if (idIssue) return rejectSavedResponse('INVALID_RESPONSE', `${path}.id`, fieldIssue(p, 'id', idIssue));
+  if (!['STAGED', 'COMMITTED'].includes(p.status)) return rejectSavedResponse('INVALID_RESPONSE', `${path}.status`, fieldIssue(p, 'status', p.status === 'APPLYING' ? 'IN_PROGRESS' : 'UNSUPPORTED_STATUS'));
+  if (!object(p.patch)) return rejectSavedResponse('INVALID_RESPONSE', `${path}.patch`, fieldIssue(p, 'patch', 'EXPECTED_OBJECT'));
+  const staged = Object.keys(normalizeStagedPatch(p.patch)).length ? 'PRESENT' : 'EMPTY';
+  if (p.status === 'COMMITTED' && staged !== 'EMPTY') return rejectSavedResponse('INVALID_RESPONSE', `${path}.patch`, 'COMMITTED_PATCH_NOT_EMPTY');
+  return staged;
+}
 function snapshot(raw: unknown, allowApplying = false): Snapshot {
   const t = DEVTEST_MIGRATION_TARGET, { d, api, web } = configurationScope(raw);
   if (!["ON_FAILURE", "ALWAYS", "NEVER"].includes(d.web.restartPolicyType)) return fail("INVALID_RESPONSE");
@@ -183,24 +201,8 @@ export function inspectSavedDevtestConfiguration(raw: unknown, observedAt = new 
   let evaluatingField = "$";
   try {
     const { d, api, web } = configurationScope(raw, rejectSavedResponse);
-    if (!Object.hasOwn(d, "environmentStagedChanges")) return rejectSavedResponse("INVALID_RESPONSE", "data.environmentStagedChanges", "MISSING_FIELD");
-    let staged: "EMPTY" | "PRESENT" = "EMPTY";
-    const p = d.environmentStagedChanges;
-    if (p !== null) {
-      const path = "data.environmentStagedChanges";
-      if (!object(p)) return rejectSavedResponse("WRONG_TARGET", path, objectIssue(p));
-      if (p.environmentId !== DEVTEST_MIGRATION_TARGET.environmentId) return rejectSavedResponse("WRONG_TARGET", `${path}.environmentId`, fieldIssue(p, "environmentId", "TARGET_MISMATCH"));
-      const idIssue = opaquePatchIdIssue(p.id);
-      if (idIssue) return rejectSavedResponse("INVALID_RESPONSE", `${path}.id`, fieldIssue(p, "id", idIssue));
-      if (!["STAGED", "COMMITTED"].includes(p.status)) return rejectSavedResponse("INVALID_RESPONSE", `${path}.status`, fieldIssue(p, "status", p.status === "APPLYING" ? "IN_PROGRESS" : "UNSUPPORTED_STATUS"));
-      if (!object(p.patch)) return rejectSavedResponse("INVALID_RESPONSE", `${path}.patch`, fieldIssue(p, "patch", "EXPECTED_OBJECT"));
-      evaluatingField = `${path}.patch`;
-      staged = Object.keys(normalizeStagedPatch(p.patch)).length ? "PRESENT" : "EMPTY";
-      // EnvironmentPatchStatus also includes COMMITTED in Railway's schema.
-      // A terminal status alone never proves staged 0: require an empty patch.
-      // This read-only interpretation does not relax migration mutation checks.
-      if (p.status === "COMMITTED" && staged !== "EMPTY") return rejectSavedResponse("INVALID_RESPONSE", `${path}.patch`, "COMMITTED_PATCH_NOT_EMPTY");
-    }
+    evaluatingField = 'data.environmentStagedChanges.patch';
+    const staged = inspectReadonlyStagedChanges(d, DEVTEST_MIGRATION_TARGET.environmentId);
     evaluatingField = "data.environment.config";
     const deploy = d.environment.config.services[DEVTEST_MIGRATION_TARGET.webServiceId].deploy;
     // These truthy primitives already fail during clear/default normalization.

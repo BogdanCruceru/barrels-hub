@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDevtestConfigMigration, DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET as t, MigrationFailure, inspectSavedDevtestConfiguration, sanitizeSavedConfigurationDiagnostic } from "./devtest-web-config-migration";
+import { createDevtestConfigMigration, DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET as t, MigrationFailure, inspectSavedDevtestConfiguration, sanitizeSavedConfigurationDiagnostic, inspectReadonlyStagedChanges } from "./devtest-web-config-migration";
 import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration } from "./railway-oauth-transport";
 
 const patchId = "70c07655-366c-46ad-b305-0c5cee74bb99";
@@ -7,6 +7,19 @@ const apiId = "c6533ca0-b50c-483d-9dee-a1c47fd2bf47";
 const webId = "6295f3fd-6144-4455-a10b-a34a9009f9bc";
 const webSha = "b11f5ff60486771beafc87734e4f55bef94d020d";
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
+describe('shared target-bound read-only staged interpretation',()=>{
+  it.each([t.environmentId,'864f7470-3b98-467a-9f60-e0042c87df99'])('binds the supplied verified environment %s without importing DevTest identity',environmentId=>{
+    const envelope=(patch:any,status='STAGED')=>({environmentStagedChanges:{id:'opaque:patch/+_=-.case',environmentId,status,patch}});
+    expect(inspectReadonlyStagedChanges({environmentStagedChanges:null},environmentId)).toBe('EMPTY');
+    expect(inspectReadonlyStagedChanges(envelope({services:{},sharedVariables:{},volumes:{},buckets:{},groups:{}},'COMMITTED'),environmentId)).toBe('EMPTY');
+    expect(inspectReadonlyStagedChanges(envelope({services:{foreign:{}}}),environmentId)).toBe('PRESENT');
+    for(const data of [{},envelope(null)])expect(()=>inspectReadonlyStagedChanges(data,environmentId)).toThrow(MigrationFailure);
+    for(const patch of [{services:null},{services:false},{unknown:{}}])expect(inspectReadonlyStagedChanges(envelope(patch),environmentId)).toBe('PRESENT');
+    expect(()=>inspectReadonlyStagedChanges(envelope({},'APPLYING'),environmentId)).toThrow();
+    expect(()=>inspectReadonlyStagedChanges(envelope({services:{foreign:{}}},'COMMITTED'),environmentId)).toThrow();
+    expect(()=>inspectReadonlyStagedChanges(envelope({}), 'foreign-environment')).toThrow();
+  });
+});
 function fixture() {
   const patch = { services: { [t.webServiceId]: { source: { rootDirectory: "/" }, build: { buildCommand: "" }, configFile: "" } } };
   const active = (id: string, serviceId: string, hash: string) => ({ serviceId, environmentId: t.environmentId, restartPolicyType: "ON_FAILURE", activeDeployments: [{ id, status: "SUCCESS", meta: { commitHash: hash } }] });

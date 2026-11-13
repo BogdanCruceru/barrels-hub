@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
+import { inspectReadonlyStagedChanges } from './devtest-web-config-migration';
 
 // Product Owner approval applies to this exact CSS/test patch and Web rollback,
 // never to general Client releases, data restoration or DevTest credentials.
@@ -22,8 +23,8 @@ export type ClientTransportDiagnostic = Readonly<{
 }>;
 export type ClientConfigurationDiagnostic = Readonly<{
   request: 'SNAPSHOT' | 'SETTINGS' | 'CREDENTIAL';
-  field: 'response' | 'errors' | 'data' | 'data.environment' | 'data.environment.id' | 'data.environment.projectId' | 'data.service' | 'data.service.id' | 'data.service.projectId' | 'data.apiService' | 'data.apiService.id' | 'data.apiService.projectId' | null;
-  reason: 'MISSING' | 'NULL' | 'INVALID_TYPE' | 'MISMATCH' | 'GRAPHQL_ERROR' | 'INVALID_RESPONSE' | 'TIMEOUT' | 'HTTP_ERROR' | 'ACCESS_DENIED' | 'RESPONSE_TOO_LARGE' | 'INVALID_JSON' | 'READ_FAILED' | 'CREDENTIAL_UNAVAILABLE';
+  field: 'response' | 'errors' | 'data' | 'data.environment' | 'data.environment.id' | 'data.environment.projectId' | 'data.service' | 'data.service.id' | 'data.service.projectId' | 'data.apiService' | 'data.apiService.id' | 'data.apiService.projectId' | 'data.variablesForServiceDeployment' | 'data.variablesForServiceDeployment.API_PROXY_UPSTREAM' | 'data.variablesForServiceDeployment.VITE_API_URL' | 'data.serviceInstance.healthcheckPath' | 'data.serviceInstance.healthcheckTimeout' | null;
+  reason: 'MISSING' | 'NULL' | 'INVALID_TYPE' | 'MISMATCH' | 'GRAPHQL_ERROR' | 'INVALID_RESPONSE' | 'TIMEOUT' | 'HTTP_ERROR' | 'ACCESS_DENIED' | 'RESPONSE_TOO_LARGE' | 'INVALID_JSON' | 'READ_FAILED' | 'CREDENTIAL_UNAVAILABLE' | 'UNAPPROVED_ROUTE' | 'UNEXPECTED_PATH' | 'NOT_INTEGER' | 'OUT_OF_RANGE';
   httpStatus: number | null;
   transport?: ClientTransportDiagnostic;
 }>;
@@ -71,19 +72,24 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
     const v = d[role!];
     if (v?.serviceId !== serviceId || v.environmentId !== t.environmentId || !Array.isArray(v.activeDeployments) || v.activeDeployments.length !== 1 || v.activeDeployments[0]?.id !== id || v.activeDeployments[0]?.status !== 'SUCCESS' || v.activeDeployments[0]?.meta?.commitHash !== CLIENT_IPHONE.baseline) reasons.push('BASELINE_CHANGED');
   }
-  if (!Object.hasOwn(d, 'environmentStagedChanges')) reasons.push('STAGED_CHANGES');
-  else if (d.environmentStagedChanges !== null) {
-    const p = d.environmentStagedChanges;
-    if (!object(p) || p.environmentId !== t.environmentId || typeof p.id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(p.id) || !['STAGED', 'COMMITTED'].includes(p.status) || !object(p.patch)) reasons.push('STAGED_CHANGES');
-    else if (Object.entries(p.patch).some(([key, value]) => !['services', 'sharedVariables', 'volumes', 'buckets', 'groups'].includes(key) || !object(value) || Object.keys(value).length !== 0)) reasons.push('STAGED_CHANGES');
-  }
+  try { if (inspectReadonlyStagedChanges(d, t.environmentId) !== 'EMPTY') reasons.push('STAGED_CHANGES'); }
+  catch { reasons.push('STAGED_CHANGES'); }
+  const issue = (request: 'SNAPSHOT' | 'SETTINGS', field: ClientConfigurationDiagnostic['field'], reason: ClientConfigurationDiagnostic['reason']) => diagnostics.push(Object.freeze({ request, field, reason, httpStatus: null }));
+  const fieldIssue = (parent: Record<string, any>, key: string, expected: 'string' | 'number', other: ClientConfigurationDiagnostic['reason']): ClientConfigurationDiagnostic['reason'] => !Object.hasOwn(parent, key) ? 'MISSING' : parent[key] === null ? 'NULL' : typeof parent[key] !== expected ? 'INVALID_TYPE' : other;
   const rendered = d.variablesForServiceDeployment;
   const apiHost = 'balanced-solace-production-8717.up.railway.app';
   const apiProxy = object(rendered) && typeof rendered.API_PROXY_UPSTREAM === 'string' ? rendered.API_PROXY_UPSTREAM : null;
   const proxyMatches = apiProxy === 'https://' + apiHost || apiProxy === 'https://' + apiHost + '/' || apiProxy === apiHost + ':443';
   const apiUrl = object(rendered) ? rendered.VITE_API_URL : null;
   const apiUrlMatches = apiUrl === '/api/v1' || apiUrl === 'https://' + apiHost + '/api/v1' || apiUrl === 'https://romantic-respect-production-2bb8.up.railway.app/api/v1' || apiUrl === 'https://hub.foodstation.ro/api/v1';
-  if (!proxyMatches || !apiUrlMatches) reasons.push('CLIENT_API_ROUTE_UNVERIFIED');
+  if (!proxyMatches || !apiUrlMatches) {
+    reasons.push('CLIENT_API_ROUTE_UNVERIFIED');
+    if (!object(rendered)) issue('SNAPSHOT', 'data.variablesForServiceDeployment', rendered === undefined ? 'MISSING' : rendered === null ? 'NULL' : 'INVALID_TYPE');
+    else {
+      if (!proxyMatches) issue('SNAPSHOT', 'data.variablesForServiceDeployment.API_PROXY_UPSTREAM', fieldIssue(rendered, 'API_PROXY_UPSTREAM', 'string', 'UNAPPROVED_ROUTE'));
+      if (!apiUrlMatches) issue('SNAPSHOT', 'data.variablesForServiceDeployment.VITE_API_URL', fieldIssue(rendered, 'VITE_API_URL', 'string', 'UNAPPROVED_ROUTE'));
+    }
+  }
   if (object(rendered) && Object.hasOwn(rendered, 'RAILWAY_DOCKERFILE_PATH')) reasons.push('DOCKERFILE_OVERRIDE_UNVERIFIED');
   const config = d.environment.config, web = config?.services?.[t.webServiceId], settings = s.serviceInstance;
   if (!object(web) || settings?.serviceId !== t.webServiceId || settings.environmentId !== t.environmentId) { reasons.push('CONFIGURATION_UNREADABLE'); return result(); }
@@ -98,7 +104,11 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   if (!empty(settings.buildCommand) || web.build?.buildCommand != null && web.build.buildCommand !== '') reasons.push('BUILD_COMMAND');
   if (!(empty(settings.startCommand) || settings.startCommand === 'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile')) reasons.push('START_COMMAND');
   if (!(settings.preDeployCommand === null || Array.isArray(settings.preDeployCommand) && settings.preDeployCommand.length === 0)) reasons.push('PRE_DEPLOY_COMMAND');
-  if (settings.healthcheckPath !== '/' || !Number.isSafeInteger(settings.healthcheckTimeout) || settings.healthcheckTimeout < 1 || settings.healthcheckTimeout > 300) reasons.push('HEALTHCHECK');
+  if (settings.healthcheckPath !== '/' || !Number.isSafeInteger(settings.healthcheckTimeout) || settings.healthcheckTimeout < 1 || settings.healthcheckTimeout > 300) {
+    reasons.push('HEALTHCHECK');
+    if (settings.healthcheckPath !== '/') issue('SETTINGS', 'data.serviceInstance.healthcheckPath', fieldIssue(settings, 'healthcheckPath', 'string', 'UNEXPECTED_PATH'));
+    if (!Number.isSafeInteger(settings.healthcheckTimeout) || settings.healthcheckTimeout < 1 || settings.healthcheckTimeout > 300) issue('SETTINGS', 'data.serviceInstance.healthcheckTimeout', fieldIssue(settings, 'healthcheckTimeout', 'number', Number.isSafeInteger(settings.healthcheckTimeout) ? 'OUT_OF_RANGE' : 'NOT_INTEGER'));
+  }
   if (!['ON_FAILURE', 'ALWAYS', 'NEVER'].includes(settings.restartPolicyType) || !Number.isSafeInteger(settings.restartPolicyMaxRetries) || settings.restartPolicyMaxRetries < 0 || settings.restartPolicyMaxRetries > 100) reasons.push('RESTART_POLICY');
   if (!empty(settings.railwayConfigFile) || web.configFile != null || config?.configFile != null) reasons.push('LEGACY_CONFIG_FILE');
   for (const vars of [web.variables, config?.sharedVariables]) if (object(vars) && Object.hasOwn(vars, 'RAILWAY_DOCKERFILE_PATH')) reasons.push('DOCKERFILE_OVERRIDE_UNVERIFIED');

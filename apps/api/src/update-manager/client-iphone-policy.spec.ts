@@ -56,6 +56,40 @@ describe('approved Client iPhone configuration and exact patch boundary', () => 
     (f: any) => { delete f.data.variablesForServiceDeployment; },
   ])('blocks drift, missing evidence and sensitive configuration (%#)', change => { const f = configurationFixture(); change(f); expect(inspectClientIphoneConfiguration(f.raw,f.settings).status).toBe('UNKNOWN'); });
   it('recognizes an empty staged envelope with an opaque ID', () => { const f = configurationFixture(); f.data.environmentStagedChanges = { id:'opaque-patch_01',environmentId:t.environmentId,status:'STAGED',patch:{services:{},sharedVariables:{}} }; expect(inspectClientIphoneConfiguration(f.raw,f.settings).status).toBe('MATCH'); });
+  it.each(['opaque:patch/+_=-.case','ă'.repeat(200),'a'.repeat(1024)])('reuses the opaque staged ID policy and empty-map normalization (%#)',id=>{
+    for(const status of ['STAGED','COMMITTED']){const f=configurationFixture();f.data.environmentStagedChanges={id,environmentId:t.environmentId,status,patch:{services:{},sharedVariables:{},volumes:{},buckets:{},groups:{}}};const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('MATCH');expect(r.staged).toBe('EMPTY');expect(r.authorizedToDeploy).toBe(false);expect(JSON.stringify(r)).not.toContain(id);}
+  });
+  it.each([
+    (f:any)=>delete f.data.environmentStagedChanges,
+    ...[undefined,null,[],false].map(patch=>(f:any)=>{f.data.environmentStagedChanges={id:'opaque:patch',environmentId:t.environmentId,status:'STAGED',patch};}),
+    ...['','space id','invisible\u200b','a'.repeat(1025)].map(id=>(f:any)=>{f.data.environmentStagedChanges={id,environmentId:t.environmentId,status:'STAGED',patch:{}};}),
+    (f:any)=>{f.data.environmentStagedChanges={id:'opaque:patch',environmentId:'foreign',status:'STAGED',patch:{}};},
+    ...['APPLYING','UNKNOWN',null].map(status=>(f:any)=>{f.data.environmentStagedChanges={id:'opaque:patch',environmentId:t.environmentId,status,patch:{}};}),
+    ...[{services:{foreign:{}}},{services:null},{sharedVariables:false},{volumes:[]},{unapproved:{}}].map(patch=>(f:any)=>{f.data.environmentStagedChanges={id:'opaque:patch',environmentId:t.environmentId,status:'STAGED',patch};}),
+    (f:any)=>{f.data.environmentStagedChanges={id:'opaque:patch',environmentId:t.environmentId,status:'COMMITTED',patch:{services:{foreign:{}}}};},
+  ])('keeps real changes, invalid envelopes and incomplete staged evidence blocking (%#)',change=>{const f=configurationFixture();change(f);const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('STAGED_CHANGES');expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(r.staged).toBe('UNKNOWN');});
+  it.each(['API_PROXY_UPSTREAM','VITE_API_URL'] as const)('identifies each rejected API route field %s without returning its value',key=>{
+    for(const [value,reason] of [[undefined,'MISSING'],[null,'NULL'],[42,'INVALID_TYPE'],[{value:'isolated-private-route'},'INVALID_TYPE'],['https://isolated-private-route.invalid/secret','UNAPPROVED_ROUTE']] as const){
+      const f=configurationFixture(),vars=f.data.variablesForServiceDeployment;if(value===undefined)delete vars[key];else vars[key]=value;
+      const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');expect(r.diagnostics).toEqual([{request:'SNAPSHOT',field:'data.variablesForServiceDeployment.'+key,reason,httpStatus:null}]);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(JSON.stringify(r)).not.toContain('isolated-private');
+    }
+  });
+  it.each([[undefined,'MISSING'],[null,'NULL'],[[],'INVALID_TYPE'],['isolated-private-map','INVALID_TYPE']] as const)('identifies missing or unreadable rendered variables (%#)',(value,reason)=>{
+    const f=configurationFixture();if(value===undefined)delete f.data.variablesForServiceDeployment;else f.data.variablesForServiceDeployment=value;
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.diagnostics).toEqual([{request:'SNAPSHOT',field:'data.variablesForServiceDeployment',reason,httpStatus:null}]);expect(r.reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');expect(JSON.stringify(r)).not.toContain('isolated-private');
+  });
+  it.each([
+    ['healthcheckPath',undefined,'MISSING'],['healthcheckPath',null,'NULL'],['healthcheckPath',42,'INVALID_TYPE'],['healthcheckPath','/isolated-private-path','UNEXPECTED_PATH'],
+    ['healthcheckTimeout',undefined,'MISSING'],['healthcheckTimeout',null,'NULL'],['healthcheckTimeout','60','INVALID_TYPE'],['healthcheckTimeout',{},'INVALID_TYPE'],['healthcheckTimeout',1.5,'NOT_INTEGER'],['healthcheckTimeout',Number.MAX_SAFE_INTEGER+1,'NOT_INTEGER'],['healthcheckTimeout',0,'OUT_OF_RANGE'],['healthcheckTimeout',301,'OUT_OF_RANGE'],
+  ])('identifies rejected healthcheck field %s (%#)',(key,value,reason)=>{
+    const f=configurationFixture();if(value===undefined)delete f.service[key as string];else f.service[key as string]=value;
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('HEALTHCHECK');expect(r.diagnostics).toEqual([{request:'SETTINGS',field:'data.serviceInstance.'+key,reason,httpStatus:null}]);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(JSON.stringify(r)).not.toContain('isolated-private');
+  });
+  it.each([1,60,300])('keeps the existing permitted timeout %s',timeout=>{const f=configurationFixture();f.service.healthcheckTimeout=timeout;const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('MATCH');expect(r.diagnostics).toEqual([]);});
+  it('reports all four independent route/health subreasons with immutable safe diagnostics',()=>{
+    const f=configurationFixture();f.data.variablesForServiceDeployment={API_PROXY_UPSTREAM:null,VITE_API_URL:42};f.service.healthcheckPath='/isolated-private-path';f.service.healthcheckTimeout=301;
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.diagnostics.map(d=>[d.field,d.reason])).toEqual([['data.variablesForServiceDeployment.API_PROXY_UPSTREAM','NULL'],['data.variablesForServiceDeployment.VITE_API_URL','INVALID_TYPE'],['data.serviceInstance.healthcheckPath','UNEXPECTED_PATH'],['data.serviceInstance.healthcheckTimeout','OUT_OF_RANGE']]);expect(Object.isFrozen(r.diagnostics)).toBe(true);expect(r.diagnostics.every(Object.isFrozen)).toBe(true);expect(r.configurationDigest).toBeNull();expect(r.authorizedToDeploy).toBe(false);expect(JSON.stringify(r)).not.toContain('isolated-private');
+  });
   it('uses only fixed Client read queries; injected JSON never seals evidence', async () => {
     const f = configurationFixture(), calls: any[] = []; f.data.variablesForServiceDeployment.PRIVATE_TEST_VALUE = 'synthetic-private-value';
     const fetcher: any = async (_url: string, init: any) => { const body=JSON.parse(init.body); calls.push({...body,headers:init.headers}); return new Response(JSON.stringify(body.query.includes('Snapshot') ? f.raw : f.settings), {status:200}); };
