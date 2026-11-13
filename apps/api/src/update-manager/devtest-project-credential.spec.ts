@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import type { request as httpsRequest } from "node:https";
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-import { createDevtestProjectCredentialControl, validateDevtestProjectCredential } from "./devtest-project-credential";
+import { createClientProjectCredentialControl, validateClientProjectCredential, createDevtestProjectCredentialControl, validateDevtestProjectCredential } from "./devtest-project-credential";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 
 const secret = () => randomBytes(24).toString("base64url");
@@ -73,4 +73,12 @@ describe("DevTest project credential with synthetic input", () => {
     expect(await validateDevtestProjectCredential(value, undefined, requester(401, {}, {}))).toBe("REJECTED");
     expect(await validateDevtestProjectCredential(value, undefined, requester(500, {}, {}))).toBe("UNAVAILABLE");
   });
+});
+
+it('never accepts a DevTest project credential for Client and scopes the Client check without a mutation',async()=>{
+ const t=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='client-production')!,d=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='development-test')!,value=secret(),capture:any={};
+ expect(await validateClientProjectCredential(value,undefined,requester(200,{data:{projectToken:{projectId:t.projectId,environmentId:t.environmentId}}},capture))).toBe('VALID');
+ expect(JSON.parse(capture.body).query).toBe('query { projectToken { projectId environmentId } }');
+ expect(await validateClientProjectCredential(value,undefined,requester(200,{data:{projectToken:{projectId:d.projectId,environmentId:d.environmentId}}},{}))).toBe('WRONG_TARGET');
+ const memory=memoryVault(),control=createClientProjectCredentialControl(memory.vault,async()=>value,async()=> 'VALID');await control.acquire();expect(memory.stored()===value).toBe(true);await control.remove();expect(memory.stored()).toBeNull();
 });

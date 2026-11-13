@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createDevtestCredentialVault, createDevtestProjectCredentialVault, createViewerCredentialVault } from "./windows-credential-vault";
+import { createClientCredentialVault, createClientProjectCredentialVault, createDevtestCredentialVault, createDevtestProjectCredentialVault, createViewerCredentialVault } from "./windows-credential-vault";
 
 const roots: string[] = [];
 const root = () => { const value=mkdtempSync(join(tmpdir(),"um-viewer-vault-test-")); roots.push(value); return value; };
@@ -54,4 +54,11 @@ describe("Windows viewer credential vault with synthetic values",()=>{
     await acquired;await expect(second.withLock(async()=>{})).rejects.toThrow('VAULT_UNAVAILABLE');release();await holding;
     await expect(second.withLock(async()=>"available")).resolves.toBe("available");
   });
+});
+
+it('separates Client credentials/session, DevTest credentials/session and viewer OAuth in one Windows profile',async()=>{
+ const base=root(),token=randomBytes(24).toString('base64url'),session='client-v1:ready:synthetic-cookie',client=createClientProjectCredentialVault(base);await client.save(token);await createClientCredentialVault(base).save(session);
+ expect((await createClientProjectCredentialVault(base).load())===token).toBe(true);expect(await createClientCredentialVault(base).load()).toBe(session);
+ expect(await createDevtestProjectCredentialVault(base).load()).toBeNull();expect(await createDevtestCredentialVault(base).load()).toBeNull();expect(await createViewerCredentialVault(base).load()).toBeNull();
+ await createClientCredentialVault(base).markPending('client-v1:pending');expect(await createClientCredentialVault(base).load()).toBe('client-v1:pending');
 });

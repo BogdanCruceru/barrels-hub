@@ -975,3 +975,19 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
     });
   },30000);
 });
+
+it('renders the narrow Client live mode, collects its credential and asks for exactly one confirmation',async()=>{
+ await exercise({width:1280,height:800},async page=>{
+  const t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!,baseline='155039f0f8dc0459cdfb87ae109901376e760b7f',id='a'.repeat(64);let credentialCalls=0,installCalls=0;const confirmations:string[]=[];
+  await page.route('**/web-only-oneclick**',async route=>{
+   const req=route.request(),u=new URL(req.url());
+   if(u.pathname==='/web-only-oneclick'&&req.method()==='GET')return route.fulfill({json:{ready:true,reviewId:id,target:t,candidateSha:candidate,currentWebSha:baseline,currentApiSha:baseline,api:'UNCHANGED',executionMode:'LIVE_CLIENT_IPHONE_CONFIGURED',credentialMode:'WINDOWS_PROTECTED',recovery:{profile:'CLIENT_IPHONE_WEB_ONLY',restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1'},stops:[],authorizedToDeploy:false}});
+   if(u.pathname==='/web-only-oneclick/credential'){credentialCalls++;return route.fulfill({json:{state:'CREDENTIAL_COLLECTED',target:t,candidateSha:candidate,currentWebSha:baseline,currentApiSha:baseline,api:'UNCHANGED',authorizedToDeploy:false}});}
+   if(u.pathname==='/web-only-oneclick'&&req.method()==='POST'){installCalls++;return route.fulfill({status:403,body:'CREDENTIAL_REJECTED'});}
+   return route.continue();
+  });
+  page.on('dialog',dialog=>{confirmations.push(dialog.message());void dialog.accept();});
+  await selectClient(page);await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(()=>installCalls).toBe(1);
+  expect(credentialCalls).toBe(1);expect(confirmations).toHaveLength(1);expect(confirmations[0]).toContain('client-production');expect(confirmations[0]).toContain(candidate);expect(confirmations[0]).toContain('Politică Client limitată');expect(fixture.journalCalls).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+ },false,false,'client-production');
+},30000);

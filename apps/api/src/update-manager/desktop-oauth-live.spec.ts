@@ -6,6 +6,7 @@ type Session = ReturnType<typeof createLocalOAuthSession>;
 const fake = (ok: boolean): Session => ({
   begin: vi.fn(async () => ({ authorizationUrl: "synthetic-only", completed: Promise.resolve(ok) })),
   close: vi.fn(async () => {}), refresh: vi.fn(async () => false), isAuthenticated: () => ok, expiresAt: () => ok ? Date.now() + 60_000 : null, diagnostic: () => null, grantStatus: () => null,
+  readClientConfiguration: vi.fn(async () => null),
   readSettings: vi.fn(async () => null),
   readSavedConfiguration: vi.fn(async () => null),
   readHistory: vi.fn(async () => null),

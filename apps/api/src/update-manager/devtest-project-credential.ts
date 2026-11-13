@@ -7,14 +7,15 @@ type Validator = (credential: string, signal?: AbortSignal) => Promise<Check>;
 type Prompt = (signal?: AbortSignal) => Promise<string>;
 export type DevtestProjectCredentialControl = { acquire: Prompt; acquireExisting: Prompt; replace: (signal?: AbortSignal) => Promise<void>; remove: () => Promise<void> };
 
-const target = APPROVED_READ_ONLY_TARGETS.find(item => item.id === "development-test")!;
+const devtestTarget = APPROVED_READ_ONLY_TARGETS.find(item => item.id === "development-test")!;
+const clientTarget = APPROVED_READ_ONLY_TARGETS.find(item => item.id === "client-production")!;
 const endpoint = "https://backboard.railway.com/graphql/v2";
 const body = JSON.stringify({ query: "query { projectToken { projectId environmentId } }" });
 const validFormat = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 8192 && /^[\x21-\x7e]+$/.test(value);
 const object = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 
 /** A fixed, read-only project-token identity query; never follows redirects. */
-export async function validateDevtestProjectCredential(credential: string, signal?: AbortSignal, requester: typeof httpsRequest = httpsRequest): Promise<Check> {
+async function validateProjectCredentialFor(target: typeof devtestTarget, credential: string, signal?: AbortSignal, requester: typeof httpsRequest = httpsRequest): Promise<Check> {
   if (!validFormat(credential) || signal?.aborted) return "UNAVAILABLE";
   return await new Promise<Check>(resolve => {
     let settled = false, timer: ReturnType<typeof setTimeout> | undefined;
@@ -85,3 +86,8 @@ export function createDevtestProjectCredentialControl(vault: ViewerCredentialVau
     async remove() { await vault.withLock(async () => { await vault.clear(); }); },
   });
 }
+
+export function validateDevtestProjectCredential(credential: string, signal?: AbortSignal, requester: typeof httpsRequest = httpsRequest): Promise<Check> { return validateProjectCredentialFor(devtestTarget, credential, signal, requester); }
+export function validateClientProjectCredential(credential: string, signal?: AbortSignal, requester: typeof httpsRequest = httpsRequest): Promise<Check> { return validateProjectCredentialFor(clientTarget, credential, signal, requester); }
+export function requireValidClientProjectCredential(credential: string, signal?: AbortSignal) { return requireValidDevtestProjectCredential(credential, signal, validateClientProjectCredential); }
+export function createClientProjectCredentialControl(vault: ViewerCredentialVault, prompt: Prompt, validate: Validator = validateClientProjectCredential) { return createDevtestProjectCredentialControl(vault, prompt, validate); }

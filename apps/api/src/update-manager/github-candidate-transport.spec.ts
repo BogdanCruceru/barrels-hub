@@ -29,14 +29,19 @@ vi.mock("node:https", async () => {
       [web]:{sha:web,truncated:false,tree:[{path:'railway.toml',type:'blob',mode:'100644',sha:'55de7d3e510a3587f5b3f92838cdcffda0153c0b'},{path:'public',type:'tree',mode:'040000',sha:publicId}]},
       [publicId]:{sha:publicId,truncated:fixture.mode==='static-truncated',tree:[{path:'pwa-192x192.png',type:'blob',mode:fixture.mode==='static-symlink'?'120000':'100644',sha:fixture.mode==='static-tree-mismatch'?'f'.repeat(40):pngSha}]}
     };
+    const clientIphone = fixture.mode.startsWith('client-iphone');
+    if (clientIphone) Object.assign(comparison, { base_commit:{sha:'155039f0f8dc0459cdfb87ae109901376e760b7f'}, merge_base_commit:{sha:'155039f0f8dc0459cdfb87ae109901376e760b7f'}, status:'ahead',ahead_by:1,behind_by:0,total_commits:1,commits:[{sha:'2bdd69898676d6129fb0fd9cca08e9769fcc5f91'}], files:[{filename:'apps/web/src/styles.css',status:'modified',additions:25,deletions:0,sha:fixture.mode==='client-iphone-wrongblob'?'f'.repeat(40):'2ceec1e370b2e2728c0e8ff80e4cd608775aa7de'},{filename:'apps/web/src/ios-input-zoom.browser.spec.ts',status:'added',additions:204,deletions:0,sha:'b85bad922a160835d1399fe78fde697cb86515be'}] });
+    if(fixture.mode==='client-iphone-extra') (comparison as any).files.push({filename:'apps/web/src/auth.ts',status:'modified',additions:1,deletions:1,sha:'e'.repeat(40)});
     const ciBytes = Buffer.from(fixture.mode === 'ci-tampered' ? 'unapproved workflow' : readFileSync('../../.github/workflows/devtest-web-compatibility.yml', 'utf8'));
     const ciSha = createHash('sha1').update('blob ' + ciBytes.length + '\0').update(ciBytes).digest('hex');
     if (fixture.mode.startsWith('ci-') && !apiCompare) comparison.files.push({ filename: fixture.mode === 'ci-unknown' ? 'tools/devtest-web-evidence/unknown.js' : '.github/workflows/devtest-web-compatibility.yml', status: fixture.mode === 'ci-removed' ? 'removed' : 'added', sha: ciSha });
     const body = options.path.endsWith("/git/blobs/" + ciSha) ? {sha:ciSha,size:ciBytes.length,encoding:"base64",content:ciBytes.toString("base64")} : options.path.endsWith("barrels-hub") ? { id: ['wrong-repo','wrong-repo-missing'].includes(fixture.mode) ? 1 : 1332089315, full_name: "BogdanCruceru/barrels-hub", private: true } : options.path.includes('/compare/') ? comparison : options.path.includes('/git/trees/') ? trees[options.path.slice(-40)] : options.path.includes('/git/blobs/') ? {sha:pngSha,size:servedPng.length,encoding:'base64',content:fixture.mode==='static-bad-blob'?'AAAA':servedPng.toString('base64')} : options.path.includes('/git/commits/') ? { sha: fixture.mode === 'wrong-commit' ? 'b'.repeat(40) : options.path.endsWith('/b11f5ff60486771beafc87734e4f55bef94d020d') ? 'b11f5ff60486771beafc87734e4f55bef94d020d' : 'a'.repeat(40), ...(treeMode?{tree:{sha:root}}:{}) } : { ref: options.path.includes('/heads/commercial/') ? 'refs/heads/commercial/v20-tls-release-20261105' : devtestCandidate ? 'refs/heads/candidate/devtest-web-readiness-b11f5ff' : candidate ? 'refs/heads/candidate/client-web-ios-2bdd6989' : client ? 'refs/heads/client/approval-safety-20261030' : 'refs/heads/codex/approval-no-self-20261030', object: { type: "commit", sha: fixture.mode === "moved" && fixture.requests === 4 || fixture.mode === 'source-moved' && client && fixture.requests === 5 || fixture.mode === 'diff-moved' && fixture.paths.some(path=>path.includes('/compare/')) ? "b".repeat(40) : devtestCandidate ? 'b11f5ff60486771beafc87734e4f55bef94d020d' : "a".repeat(40) } };
+    if (clientIphone && options.path.includes('/git/commits/')) (body as any).sha='2bdd69898676d6129fb0fd9cca08e9769fcc5f91';
+    if (clientIphone && (body as any).object) (body as any).object.sha='2bdd69898676d6129fb0fd9cca08e9769fcc5f91';
     res.emit("data", Buffer.from(fixture.mode === "incomplete" ? "{}" : JSON.stringify(body))); res.emit("end");
   }); return req; } };
 });
-import { readVerifiedGitHubCandidate, readVerifiedDevtestWebDiff, isTrustedDevtestWebDiff } from "./github-candidate";
+import { readVerifiedGitHubCandidate, readVerifiedWebOnlyDiff, readVerifiedDevtestWebDiff, isTrustedDevtestWebDiff } from "./github-candidate";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 beforeEach(() => { fixture.mode = "valid"; fixture.requests = 0; fixture.spawns = 0; fixture.paths = []; fixture.railway = null; });
 describe("fixed GitHub transport with mocks only", () => {
@@ -150,4 +155,14 @@ describe("fixed GitHub transport with mocks only", () => {
     fixture.mode='valid';const count=fixture.requests;expect((await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>false)).status).toBe('UNKNOWN');
     fixture.railway.environmentId='wrong';expect((await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true)).status).toBe('UNKNOWN');expect(fixture.requests).toBe(count);
   });
+});
+
+describe('authenticated Client iPhone source proof',()=>{
+ it.each(['client-iphone','client-iphone-wrongblob','client-iphone-extra'])('binds exact accepted source without admitting %s substitutions',async mode=>{
+ fixture.mode=mode;const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='client-production')!,now=Date.now(),selection='client-web-ios-2bdd6989';
+ const github=await readVerifiedGitHubCandidate(target.id,selection);
+ fixture.railway={instanceId:target.id,projectId:target.projectId,environmentId:target.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),services:{api:{serviceId:target.apiServiceId,id:'538f3377-84e6-41e0-b1d6-b254f1b0ba5a',state:'SUCCESS',sha:'155039f0f8dc0459cdfb87ae109901376e760b7f'},web:{serviceId:target.webServiceId,state:'SUCCESS',sha:'155039f0f8dc0459cdfb87ae109901376e760b7f'}}};
+ const proof=await readVerifiedWebOnlyDiff(target.id,github,fixture.railway,selection,now+120000,()=>true);
+ expect(proof).toMatchObject({status:'WEB_FILES_ONLY',clientIphone:mode==='client-iphone'});expect(isTrustedDevtestWebDiff(proof)).toBe(true);expect(isTrustedDevtestWebDiff({...proof})).toBe(false);
+ });
 });

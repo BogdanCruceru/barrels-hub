@@ -1,3 +1,4 @@
+import { readClientIphoneConfiguration } from "./railway-oauth-transport";
 import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
 import { DEVTEST_GRANT_STATUSES, readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type DevtestGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
@@ -140,7 +141,13 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
     if (!migration || migration.owner !== current) migration = { owner: current, control: configOnly.migration(current.token, bound) };
     return action(migration.control);
   };
-  return Object.freeze({ begin, close, refresh, isAuthenticated, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, grantStatus: () => grantStatus,
+  return Object.freeze({ begin, close, refresh, isAuthenticated,
+    readClientConfiguration: async () => {
+      if (configOnly || !isAuthenticated() || !session) return null;
+      const current = session;
+      const result = await readClientIphoneConfiguration(current.token);
+      return session === current && isAuthenticated() ? result : null;
+    }, expiresAt: () => isAuthenticated() ? session!.expiresAt : null, diagnostic: () => diagnostic, grantStatus: () => grantStatus,
     readSavedConfiguration: async () => {
       if (!configOnly || !isAuthenticated() || !session) return null;
       const current = session;

@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Approved Client iPhone Web exception — 2026-11-13
+
+For exact candidate `2bdd69898676d6129fb0fd9cca08e9769fcc5f91` from baseline `155039f0f8dc0459cdfb87ae109901376e760b7f`, the Product Owner approved Web rollback instead of a new PostgreSQL restore per patch. The [target-specific Update Manager policy](CLIENT-IPHONE-WEB-POLICY.md) requires the complete immutable CSS/test diff, unchanged API, fresh native Web configuration/routing, no staged changes and provider-reported baseline rollback availability. This is not general Client release approval or full database/Vault/Storage recovery evidence; restore remains NOT_TESTED. Web rollback does not undo data writes and may also restore service configuration. Its execution needs separate exact-target authorization. Other Client releases retain their strict recovery gates. The local implementation and isolated tests performed no hosted operation or real journal change.
+
 ## PostgreSQL TLS shared-source candidate — local only
 
 The shared PostgreSQL pool can opt in to `DATABASE_TLS_MODE=verify-full`; absent mode preserves existing behavior. Before any separately authorized promotion, verify each target's existing TLS policy and certificate configuration without exposing values. Do not roll back a strict-TLS instance to a build that weakens its connection security. This code change performs no migration or hosted configuration change.

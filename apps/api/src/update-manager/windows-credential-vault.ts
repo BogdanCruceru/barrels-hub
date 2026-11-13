@@ -25,7 +25,7 @@ const validToken = (value: string) => typeof value === "string" && value.length 
 const missing = (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 
 /** Fixed-purpose vault; directory and protector are injectable only for isolated tests. */
-function createCredentialVault(base: string, purpose: "railway-viewer" | "devtest-session" | "devtest-project-token", protection: Protection): ViewerCredentialVault {
+function createCredentialVault(base: string, purpose: "railway-viewer" | "devtest-session" | "devtest-project-token" | "client-project-token" | "client-session", protection: Protection): ViewerCredentialVault {
   if (!isAbsolute(base)) throw Error("VAULT_UNAVAILABLE");
   const dir = join(base, "BarrelHub", "UpdateManager", "CredentialVault"), file = join(dir, `${purpose}.dat`);
   const lockName = `\\\\.\\pipe\\barrelhub-vault-${createHash("sha256").update(base.toLowerCase() + ":" + purpose).digest("hex").slice(0, 32)}`;
@@ -70,7 +70,7 @@ function createCredentialVault(base: string, purpose: "railway-viewer" | "devtes
       finally { if (temporary && dirname(temporary) === dir) await fs.unlink(temporary).catch(() => {}); }
     },
     async markPending(value: string) {
-      if (value !== "viewer-v1:pending" && value !== "devtest-v1:pending") throw Error("VAULT_UNAVAILABLE");
+      if (value !== "viewer-v1:pending" && value !== "devtest-v1:pending" && value !== "client-v1:pending") throw Error("VAULT_UNAVAILABLE");
       const clear = Buffer.from(value, "utf8"); let encrypted: Buffer;
       try { encrypted = protection.protect(clear); } catch { throw Error("VAULT_UNAVAILABLE"); } finally { clear.fill(0); }
       if (encrypted.length < 1 || encrypted.length > 65536) throw Error("VAULT_UNAVAILABLE");
@@ -107,3 +107,8 @@ export function createWindowsDevtestProjectCredentialVault(): ViewerCredentialVa
   if (process.platform !== "win32") throw Error("VAULT_UNAVAILABLE");
   return createDevtestProjectCredentialVault(join(homedir(), "AppData", "Local"));
 }
+
+export function createClientCredentialVault(base: string, protection: Protection = windowsProtection) { return createCredentialVault(base, 'client-session', protection); }
+export function createClientProjectCredentialVault(base: string, protection: Protection = windowsProtection) { return createCredentialVault(base, 'client-project-token', protection); }
+export function createWindowsClientCredentialVault() { if (process.platform !== 'win32') throw Error('VAULT_UNAVAILABLE'); return createClientCredentialVault(join(homedir(), 'AppData', 'Local')); }
+export function createWindowsClientProjectCredentialVault() { if (process.platform !== 'win32') throw Error('VAULT_UNAVAILABLE'); return createClientProjectCredentialVault(join(homedir(), 'AppData', 'Local')); }

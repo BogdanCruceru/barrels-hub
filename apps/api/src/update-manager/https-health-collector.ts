@@ -51,12 +51,13 @@ async function read(host: string, path: string, signal: AbortSignal, prefixOnly 
 
 type DevtestAppSession = { token: string; userId: string; dispose?: () => Promise<boolean> };
 type DevtestCredentials = { username: string; pin: string };
-async function postDevtestAuth(path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string, signal?: AbortSignal): Promise<Raw> {
+async function postDevtestAuth(path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string, signal?: AbortSignal, targetId: "development-test" | "client-production" = "development-test"): Promise<Raw> {
+  if (targetId !== "development-test" && targetId !== "client-production") throw Error("APPLICATION_AUTH_UNAVAILABLE");
   const controller = new AbortController(), abort = () => controller.abort();
   if (signal?.aborted && path !== "/api/v1/auth/logout") throw Error("APPLICATION_AUTH_UNAVAILABLE");
   if (path !== "/api/v1/auth/logout") signal?.addEventListener("abort", abort, { once: true });
   const timer = setTimeout(abort, TIMEOUT_MS);
-  try { return await read(HOSTS["development-test"]!.web, path, controller.signal, false, undefined, { body, renewable, cookie }); }
+  try { return await read(HOSTS[targetId]!.web, path, controller.signal, false, undefined, { body, renewable, cookie }); }
   finally { clearTimeout(timer); signal?.removeEventListener("abort", abort); controller.abort(); }
 }
 function authJson(raw: Raw): Record<string, unknown> | null {
@@ -75,10 +76,10 @@ function tokenIdentity(value: unknown): { token: string; userId: string } | null
   } catch { return null; }
 }
 /** Fixed DevTest login contract; a trusted caller may protect a renewable cookie. */
-export async function authenticateDevtestApplication(credentials: DevtestCredentials, signal?: AbortSignal, persistCookie?: (cookie: string) => Promise<void>): Promise<DevtestAppSession> {
+export async function authenticateDevtestApplication(credentials: DevtestCredentials, signal?: AbortSignal, persistCookie?: (cookie: string) => Promise<void>, targetId: "development-test" | "client-production" = "development-test"): Promise<DevtestAppSession> {
   const username = credentials.username.toLowerCase();
   if (username.length < 3 || username.length > 50 || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(username) || !/^\d{4}$/.test(credentials.pin) || signal?.aborted) throw Error("APPLICATION_AUTH_UNAVAILABLE");
-  const post = (path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string) => postDevtestAuth(path, body, renewable, cookie, signal);
+  const post = (path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string) => postDevtestAuth(path, body, renewable, cookie, signal, targetId);
   let refreshCookie: string | undefined;
   const dispose = async () => {
     const cookie = refreshCookie; refreshCookie = undefined;
@@ -105,8 +106,8 @@ export async function authenticateDevtestApplication(credentials: DevtestCredent
 }
 
 /** A renewable session is stored only in the supplied protected Windows vault. */
-export async function persistentDevtestApplicationSession(vault: ViewerCredentialVault, credentialsProvider: (signal?: AbortSignal) => Promise<DevtestCredentials>, signal?: AbortSignal): Promise<DevtestAppSession> {
-  const ready = "devtest-v1:ready:", pending = "devtest-v1:pending";
+export async function persistentDevtestApplicationSession(vault: ViewerCredentialVault, credentialsProvider: (signal?: AbortSignal) => Promise<DevtestCredentials>, signal?: AbortSignal, targetId: "development-test" | "client-production" = "development-test"): Promise<DevtestAppSession> {
+  const ready = targetId === "development-test" ? "devtest-v1:ready:" : "client-v1:ready:", pending = targetId === "development-test" ? "devtest-v1:pending" : "client-v1:pending";
   let diagnostic: "SESSION_VAULT_UNAVAILABLE" | "SESSION_DIALOG_UNAVAILABLE" | "SESSION_DIALOG_START_FAILED" | "SESSION_DIALOG_PROCESS_FAILED" | "SESSION_DIALOG_CANCELLED" | "SESSION_DIALOG_TIMEOUT" | "SESSION_DIALOG_INVALID_RESPONSE" | "SESSION_AUTH_UNAVAILABLE" = "SESSION_VAULT_UNAVAILABLE";
   try {
     return await vault.withLock(async () => {
@@ -118,7 +119,7 @@ export async function persistentDevtestApplicationSession(vault: ViewerCredentia
         // Never reuse a credential if a refresh response might have been lost.
         await vault.markPending(pending);
         diagnostic = "SESSION_AUTH_UNAVAILABLE";
-        const result = await postDevtestAuth("/api/v1/auth/refresh", "{}", true, cookie, signal);
+        const result = await postDevtestAuth("/api/v1/auth/refresh", "{}", true, cookie, signal, targetId);
         if (result.status !== 401) {
           const identity = tokenIdentity(authJson(result)?.accessToken);
           if (result.status !== 200 || !/\bno-store\b/i.test(result.cacheControl ?? "") || !result.refreshCookie || !identity) throw Error();
@@ -150,14 +151,14 @@ export async function persistentDevtestApplicationSession(vault: ViewerCredentia
         diagnostic = "SESSION_VAULT_UNAVAILABLE";
         await vault.save(ready + cookie);
         diagnostic = "SESSION_AUTH_UNAVAILABLE";
-      });
+      }, targetId);
     });
   } catch { throw Object.assign(Error("APPLICATION_AUTH_UNAVAILABLE"), { diagnostic: signal?.aborted ? "SESSION_CANCELLED" : diagnostic }); }
 }
 
 /** Explicit operator action; an uncertain logout is never reported as revoked. */
-export async function revokePersistentDevtestApplicationSession(vault: ViewerCredentialVault): Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN"> {
-  const ready = "devtest-v1:ready:", pending = "devtest-v1:pending";
+export async function revokePersistentDevtestApplicationSession(vault: ViewerCredentialVault, targetId: "development-test" | "client-production" = "development-test"): Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN"> {
+  const ready = targetId === "development-test" ? "devtest-v1:ready:" : "client-v1:ready:", pending = targetId === "development-test" ? "devtest-v1:pending" : "client-v1:pending";
   try {
     return await vault.withLock(async () => {
       const stored = await vault.load();
@@ -166,7 +167,7 @@ export async function revokePersistentDevtestApplicationSession(vault: ViewerCre
       const cookie = stored.slice(ready.length);
       if (cookie.length > 8000 || !/^__Host-barrels_refresh=[\x21-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]+$/u.test(cookie)) return "UNKNOWN";
       await vault.markPending(pending);
-      const result = await postDevtestAuth("/api/v1/auth/logout", "{}", true, cookie);
+      const result = await postDevtestAuth("/api/v1/auth/logout", "{}", true, cookie, undefined, targetId);
       if (result.status !== 204) return "UNKNOWN";
       await vault.clear(); return "REVOKED";
     });
@@ -248,3 +249,7 @@ export async function collectHttpsHealth(targetId: unknown, role: unknown) {
     return safe(code);
   } finally { if (timer) clearTimeout(timer); controller.abort(); }
 }
+
+export function persistentClientApplicationSession(vault: ViewerCredentialVault, provider: (signal?: AbortSignal) => Promise<DevtestCredentials>, signal?: AbortSignal) { return persistentDevtestApplicationSession(vault, provider, signal, 'client-production'); }
+
+export function revokePersistentClientApplicationSession(vault: ViewerCredentialVault) { return revokePersistentDevtestApplicationSession(vault,'client-production'); }

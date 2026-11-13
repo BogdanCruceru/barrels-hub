@@ -1,0 +1,75 @@
+import { createHash } from 'node:crypto';
+import { approvedWebOnlyTarget } from './approved-read-only-targets';
+
+// Product Owner approval applies to this exact CSS/test patch and Web rollback,
+// never to general Client releases, data restoration or DevTest credentials.
+export const CLIENT_IPHONE = Object.freeze({
+  candidate: '2bdd69898676d6129fb0fd9cca08e9769fcc5f91',
+  baseline: '155039f0f8dc0459cdfb87ae109901376e760b7f',
+  webId: '9837981a-fa9b-4bac-8a1b-78d7e598b463', apiId: '538f3377-84e6-41e0-b1d6-b254f1b0ba5a',
+  ref: 'refs/heads/candidate/client-web-ios-2bdd6989',
+  sourceBranch: 'client/approval-safety-20261030',
+  files: Object.freeze({
+    'apps/web/src/styles.css': { sha: '2ceec1e370b2e2728c0e8ff80e4cd608775aa7de', status: 'modified', additions: 25, deletions: 0 },
+    'apps/web/src/ios-input-zoom.browser.spec.ts': { sha: 'b85bad922a160835d1399fe78fde697cb86515be', status: 'added', additions: 204, deletions: 0 },
+  }),
+});
+export const clientTarget = approvedWebOnlyTarget('client-production')!;
+const object = (v: any): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+export function matchesClientIphoneDiff(compare: any, base: string, candidate: string): boolean {
+  return base === CLIENT_IPHONE.baseline && candidate === CLIENT_IPHONE.candidate
+    && compare?.base_commit?.sha === base && compare?.merge_base_commit?.sha === base
+    && compare.status === 'ahead' && compare.ahead_by === 1 && compare.behind_by === 0 && compare.total_commits === 1
+    && Array.isArray(compare.commits) && compare.commits.length === 1 && compare.commits[0]?.sha === candidate
+    && Array.isArray(compare.files) && compare.files.length === 2
+    && Object.entries(CLIENT_IPHONE.files).every(([path, expected]) => compare.files.filter((f: any) => object(f) && f.filename === path && !f.previous_filename && Object.entries(expected).every(([key, value]) => f[key] === value)).length === 1);
+}
+
+/** Sanitized inspection only. The authenticated transport, not caller JSON,
+ * seals its result. Required response fields cannot be inferred from absence. */
+export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, observedAt = new Date().toISOString()) {
+  const t = clientTarget, reasons: string[] = [];
+  const result = (digest: string | null = null) => Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, status: reasons.length ? 'UNKNOWN' as const : 'MATCH' as const, reasons: Object.freeze([...reasons]), observedAt, configurationDigest: digest, webDeploymentId: CLIENT_IPHONE.webId, webSha: CLIENT_IPHONE.baseline, apiDeploymentId: CLIENT_IPHONE.apiId, apiSha: CLIENT_IPHONE.baseline, staged: reasons.includes('STAGED_CHANGES') ? 'UNKNOWN' : 'EMPTY', authorizedToDeploy: false as const });
+  const d = raw?.data, s = settingsRaw?.data;
+  const scope = (v: any) => v?.environment?.id === t.environmentId && v.environment.projectId === t.projectId && v?.service?.id === t.webServiceId && v.service.projectId === t.projectId;
+  if (!object(raw) || Object.hasOwn(raw, 'errors') || !object(settingsRaw) || Object.hasOwn(settingsRaw, 'errors') || !scope(d) || !scope(s) || d?.apiService?.id !== t.apiServiceId || d.apiService.projectId !== t.projectId) { reasons.push('IDENTITY_UNVERIFIED'); return result(); }
+  for (const [role, serviceId, id] of [['web', t.webServiceId, CLIENT_IPHONE.webId], ['api', t.apiServiceId, CLIENT_IPHONE.apiId]]) {
+    const v = d[role!];
+    if (v?.serviceId !== serviceId || v.environmentId !== t.environmentId || !Array.isArray(v.activeDeployments) || v.activeDeployments.length !== 1 || v.activeDeployments[0]?.id !== id || v.activeDeployments[0]?.status !== 'SUCCESS' || v.activeDeployments[0]?.meta?.commitHash !== CLIENT_IPHONE.baseline) reasons.push('BASELINE_CHANGED');
+  }
+  if (!Object.hasOwn(d, 'environmentStagedChanges')) reasons.push('STAGED_CHANGES');
+  else if (d.environmentStagedChanges !== null) {
+    const p = d.environmentStagedChanges;
+    if (!object(p) || p.environmentId !== t.environmentId || typeof p.id !== 'string' || !/^[A-Za-z0-9_-]{1,200}$/.test(p.id) || !['STAGED', 'COMMITTED'].includes(p.status) || !object(p.patch)) reasons.push('STAGED_CHANGES');
+    else if (Object.entries(p.patch).some(([key, value]) => !['services', 'sharedVariables', 'volumes', 'buckets', 'groups'].includes(key) || !object(value) || Object.keys(value).length !== 0)) reasons.push('STAGED_CHANGES');
+  }
+  const rendered = d.variablesForServiceDeployment;
+  const apiHost = 'balanced-solace-production-8717.up.railway.app';
+  const apiProxy = object(rendered) && typeof rendered.API_PROXY_UPSTREAM === 'string' ? rendered.API_PROXY_UPSTREAM : null;
+  const proxyMatches = apiProxy === 'https://' + apiHost || apiProxy === 'https://' + apiHost + '/' || apiProxy === apiHost + ':443';
+  const apiUrl = object(rendered) ? rendered.VITE_API_URL : null;
+  const apiUrlMatches = apiUrl === '/api/v1' || apiUrl === 'https://' + apiHost + '/api/v1' || apiUrl === 'https://romantic-respect-production-2bb8.up.railway.app/api/v1' || apiUrl === 'https://hub.foodstation.ro/api/v1';
+  if (!proxyMatches || !apiUrlMatches) reasons.push('CLIENT_API_ROUTE_UNVERIFIED');
+  if (object(rendered) && Object.hasOwn(rendered, 'RAILWAY_DOCKERFILE_PATH')) reasons.push('DOCKERFILE_OVERRIDE_UNVERIFIED');
+  const config = d.environment.config, web = config?.services?.[t.webServiceId], settings = s.serviceInstance;
+  if (!object(web) || settings?.serviceId !== t.webServiceId || settings.environmentId !== t.environmentId) { reasons.push('CONFIGURATION_UNREADABLE'); return result(); }
+  const empty = (v: any) => v === null || v === '';
+  const canonical = (v: any) => v === 'Dockerfile.web' || v === '/Dockerfile.web';
+  if (web.source?.rootDirectory != null && web.source.rootDirectory !== '/') reasons.push('ROOT_DIRECTORY');
+  if (web.source?.commitSha != null && web.source.commitSha !== CLIENT_IPHONE.baseline) reasons.push('SOURCE_CHANGED');
+  if (web.source?.repo !== 'BogdanCruceru/barrels-hub' || web.source?.branch !== CLIENT_IPHONE.sourceBranch) reasons.push('SOURCE_CHANGED');
+  if (web.build?.builder !== 'DOCKERFILE' || !canonical(web.build?.dockerfilePath)) reasons.push('DOCKERFILE_SELECTION_UNVERIFIED');
+  for (const name of ['rootDirectory', 'buildCommand', 'startCommand', 'preDeployCommand', 'healthcheckPath', 'healthcheckTimeout', 'restartPolicyType', 'restartPolicyMaxRetries', 'railwayConfigFile']) if (!Object.hasOwn(settings, name)) reasons.push('CONFIGURATION_INCOMPLETE');
+  if (!(settings.rootDirectory === '/' || settings.rootDirectory === null)) reasons.push('ROOT_DIRECTORY');
+  if (!empty(settings.buildCommand) || web.build?.buildCommand != null && web.build.buildCommand !== '') reasons.push('BUILD_COMMAND');
+  if (!(empty(settings.startCommand) || settings.startCommand === 'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile')) reasons.push('START_COMMAND');
+  if (!(settings.preDeployCommand === null || Array.isArray(settings.preDeployCommand) && settings.preDeployCommand.length === 0)) reasons.push('PRE_DEPLOY_COMMAND');
+  if (settings.healthcheckPath !== '/' || !Number.isSafeInteger(settings.healthcheckTimeout) || settings.healthcheckTimeout < 1 || settings.healthcheckTimeout > 300) reasons.push('HEALTHCHECK');
+  if (!['ON_FAILURE', 'ALWAYS', 'NEVER'].includes(settings.restartPolicyType) || !Number.isSafeInteger(settings.restartPolicyMaxRetries) || settings.restartPolicyMaxRetries < 0 || settings.restartPolicyMaxRetries > 100) reasons.push('RESTART_POLICY');
+  if (!empty(settings.railwayConfigFile) || web.configFile != null || config?.configFile != null) reasons.push('LEGACY_CONFIG_FILE');
+  for (const vars of [web.variables, config?.sharedVariables]) if (object(vars) && Object.hasOwn(vars, 'RAILWAY_DOCKERFILE_PATH')) reasons.push('DOCKERFILE_OVERRIDE_UNVERIFIED');
+  // Native overrides must agree with the effective service fields if present.
+  for (const [key, value] of Object.entries(web.deploy ?? {})) if (Object.hasOwn(settings, key) && JSON.stringify(value) !== JSON.stringify(settings[key])) reasons.push('CONFIGURATION_CONFLICT');
+  const digest = reasons.length ? null : createHash('sha256').update(JSON.stringify({ web, settings })).digest('hex');
+  return result(digest);
+}

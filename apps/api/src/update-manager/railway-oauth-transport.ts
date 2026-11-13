@@ -2,6 +2,9 @@ import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-re
 import { request as httpsRequest } from "node:https";
 import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, inspectSavedDevtestConfiguration, type SavedConfigurationObservation, type MigrationProvider } from "./devtest-web-config-migration";
 
+import { inspectClientIphoneConfiguration, clientTarget } from './client-iphone-policy';
+const clientConfigurationProofs = new WeakSet<object>();
+export const isTrustedClientIphoneConfiguration = (v: unknown) => !!v && typeof v === 'object' && clientConfigurationProofs.has(v);
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
 const API_URL = "https://backboard.railway.com/graphql/v2";
 // All identities come from the approved registry, never from the caller.
@@ -173,6 +176,19 @@ const MIGRATION_SNAPSHOT = `query DevtestConfigurationMigrationSnapshot($environ
   environmentStagedChanges(environmentId: $environmentId) { id environmentId status patch(decryptVariables: false) }
   deployments(input: $input, first: 50) { edges { node { id serviceId environmentId status createdAt } } }
 }`;
+const CLIENT_IPHONE_SNAPSHOT = MIGRATION_SNAPSHOT.replace("query DevtestConfigurationMigrationSnapshot(", "query ClientIphoneConfigurationSnapshot($projectId: String!, ").replace(/}\s*$/, "variablesForServiceDeployment(projectId: $projectId, environmentId: $environmentId, serviceId: $web) }");
+export async function readClientIphoneConfiguration(token: string, fetcher: Fetcher = fixedFetch, credentialKind: "bearer" | "project" = "bearer") {
+  const t = clientTarget, observedAt = new Date().toISOString();
+  let report: ReturnType<typeof inspectClientIphoneConfiguration>;
+  try {
+    if (!/^[\x21-\x7e]{1,8192}$/.test(token)) throw Error();
+    const get = (query: string, variables: object) => json(fetcher, API_URL, { method: 'POST', headers: { ...(credentialKind === 'project' ? { 'Project-Access-Token': token } : { authorization: 'Bearer ' + token }), 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) });
+    const [snapshot, settings] = await Promise.all([get(CLIENT_IPHONE_SNAPSHOT, { projectId: t.projectId, environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId, input: { projectId: t.projectId, environmentId: t.environmentId } }), get(WEB_SETTINGS_QUERY, { serviceId: t.webServiceId, environmentId: t.environmentId })]);
+    report = inspectClientIphoneConfiguration(snapshot, settings, observedAt);
+  } catch { report = inspectClientIphoneConfiguration(null, null, observedAt); }
+  if (fetcher === fixedFetch) clientConfigurationProofs.add(report);
+  return report;
+}
 const MIGRATION_STAGE = `mutation StageDevtestWebConfiguration($environmentId: String!, $input: EnvironmentConfig!) {
   environmentStageChanges(environmentId: $environmentId, input: $input, merge: true) { id status }
 }`;

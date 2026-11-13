@@ -1,5 +1,9 @@
 # Database and object backup / isolated restore
 
+## Approved Client iPhone Web exception — 2026-11-13
+
+For exact candidate `2bdd69898676d6129fb0fd9cca08e9769fcc5f91` from baseline `155039f0f8dc0459cdfb87ae109901376e760b7f`, the Product Owner approved Web rollback instead of a new PostgreSQL restore per patch. The [target-specific Update Manager policy](CLIENT-IPHONE-WEB-POLICY.md) requires the complete immutable CSS/test diff, unchanged API, fresh native Web configuration/routing, no staged changes and provider-reported baseline rollback availability. This is not general Client release approval or full database/Vault/Storage recovery evidence; restore remains NOT_TESTED. Web rollback does not undo data writes and may also restore service configuration. Its execution needs separate exact-target authorization. Other Client releases retain their strict recovery gates. The local implementation and isolated tests performed no hosted operation or real journal change.
+
 ## Development/Test v20 checkpoint — 2026-11-10
 
 The earlier authorized read-only backup produced a local PostgreSQL archive under `C:\Users\barte\AppData\Local\BarrelHub-DevTest-Checkpoint-20261110-125125-b26692c9186f450abea89d16178da68a`. Its SHA-256 was rechecked as `8278a553efbe6aa765500526c74cc96c76777f24bfadd472d96ea97704f6abad`; this confirms the file matches the previously recorded checksum, not that restoration works. No restore test was performed and no independent backup copy is established here.

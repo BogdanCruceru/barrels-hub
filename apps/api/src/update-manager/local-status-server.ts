@@ -28,15 +28,16 @@ type ReviewDraft = { intentId: string; report: ReturnType<typeof reconcileDevtes
 type SharedWebApproval = WebApproval & { targetId: string; generation: number };
 type SharedSnapshot = { targetId: string; selection: string; sha: string; githubProof: unknown; railwayProof: unknown; recoveryContext: Record<string, unknown>; localObservation: unknown; reviewedEvidenceHash?: string };
 type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; sharedGeneration?: number; sharedSnapshot?: SharedSnapshot; sharedApproval?: SharedWebApproval; sharedOperation?: SharedWebApproval; sharedOneClickBusy?: boolean; sharedOneClickReview?: { id: string; snapshot: SharedSnapshot; generation: number; credential?: string; credentialExpiresAt?: number; credentialTimer?: ReturnType<typeof setTimeout>; credentialAbort?: AbortController }; sharedLive?: { capability: object; expiresAt: number; approval: SharedWebApproval }; sharedReview?: { intentId: string; targetId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean }; githubSelection?: string; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: Record<string, unknown>; localObservation?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; devtestWebApproval?: WebApproval; devtestOperation?: WebApproval; devtestReview?: ReviewDraft; devtestLive?: { capability: object; expiresAt: number; approval: WebApproval }; clientWebApproval?: { id: string; sha: string; source: string; selection: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubCandidates?: Record<string, Record<string, unknown>>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
-export type BrowserOAuthHooks = DevtestMigrationHooks & { readSavedDevtestConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown> } & { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; ensure?: (valid: () => boolean) => Promise<void>; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; devtestConfigDiagnostic?: () => DevtestGrantStatus | null; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
+export type BrowserOAuthHooks = DevtestMigrationHooks & { readClientConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown>; readSavedDevtestConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown> } & { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; ensure?: (valid: () => boolean) => Promise<void>; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; devtestConfigDiagnostic?: () => DevtestGrantStatus | null; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
 export type DevtestMigrationHooks = {
   inspectDevtestMigration?: (valid: () => boolean, expires: number) => Promise<MigrationReview>;
   stageDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationReview>;
   saveDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationSaved>;
 };
+export type LiveOptions = { clientIphone?: true; enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> ; client?: LiveOptions };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: { enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> }) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions) {
   if (pin ? (!(pin.strong === true ? /^[A-Za-z0-9_-]{43}$/ : /^\d{4}$/).test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
   let session: Session | null = null, failures = 0, pinConsumed = false, lockedUntil = 0;
@@ -46,9 +47,16 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   const resultChecks = new Map<string, AbortController>();
   let store: DevtestApprovalStore | undefined;
   // A project credential is requested only for an explicit live review.
-  // Live configuration is possible only for DevTest and still needs a separate,
+  // Live configuration is target-bound and still needs a separate,
   // short-lived operator confirmation and all coordinator gates.
-  const executionMode = (targetId: string) => !liveOptions?.enabled ? "OFFLINE_ONLY" as const : isExactShaHttpTestDouble(liveOptions.fake) ? "OFFLINE_TEST_FAKE" as const : liveOptions.fake === undefined && targetId === "development-test" && typeof writeCredentialProvider === "function" && typeof liveOptions.projectCredentialCheck === "function" ? "LIVE_DEVTEST_CONFIGURED" as const : "OFFLINE_ONLY" as const;
+  const rootLive = liveOptions, rootCredential = writeCredentialProvider;
+  const liveForTarget = (id: string) => id === 'development-test' ? rootLive : id === 'client-production' ? rootLive?.client ?? (isExactShaHttpTestDouble(rootLive?.fake) ? rootLive : undefined) : undefined;
+  const credentialForTarget = (id: string) => id === 'development-test' ? rootCredential : id === 'client-production' ? rootLive?.client?.projectCredentials?.acquire : undefined;
+  const isLiveMode = (mode: string) => mode === 'LIVE_DEVTEST_CONFIGURED' || mode === 'LIVE_CLIENT_IPHONE_CONFIGURED';
+  const executionMode = (id: string) => {
+    const live = liveForTarget(id);
+    return !live?.enabled ? 'OFFLINE_ONLY' as const : isExactShaHttpTestDouble(live.fake) ? 'OFFLINE_TEST_FAKE' as const : live.fake === undefined && (id === 'development-test' || live.clientIphone === true) && typeof credentialForTarget(id) === 'function' && typeof live.projectCredentialCheck === 'function' ? id === 'development-test' ? 'LIVE_DEVTEST_CONFIGURED' as const : 'LIVE_CLIENT_IPHONE_CONFIGURED' as const : 'OFFLINE_ONLY' as const;
+  };
   const railwayValid = (value: unknown, id: string, owner: Session): value is Record<string, any> => {
     const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === id), r = value as Record<string, any> | null;
     if (!t || !r || !isTrustedBrowserObservation(r, id) || oauth?.state() !== "CONNECTED") return false;
@@ -94,7 +102,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if (!fixed || !approvedGitHubRef(fixed.id, selection) || !oauth || !valid()) throw Error("EVIDENCE_UNAVAILABLE");
     const [githubProof, railwayProof] = await Promise.all([readVerifiedGitHubCandidate(fixed.id, selection), oauth.read(fixed.id, valid, owner.expires)]);
     if (!valid()) throw Error("EVIDENCE_UNAVAILABLE");
-    const [diff, history, localObservation, settings, smoke, savedConfiguration] = await Promise.all([readVerifiedWebOnlyDiff(fixed.id, githubProof, railwayProof, selection, owner.expires, valid).catch(() => null), oauth.readWebHistory ? oauth.readWebHistory(valid, owner.expires, fixed.id).catch(() => null) : Promise.resolve(null), fixed.id === "development-test" ? collectKnownDevtestChecksum() : Promise.resolve(null), fixed.id === "development-test" && oauth.readWebSettings ? oauth.readWebSettings(valid, owner.expires).catch(() => null) : Promise.resolve(null), fixed.id === "development-test" ? collectDevtestWebSmoke().catch(() => null) : Promise.resolve(null), fixed.id === "development-test" && oauth.readSavedDevtestConfiguration ? oauth.readSavedDevtestConfiguration(valid, owner.expires).catch(() => null) : Promise.resolve(null)]);
+    const [diff, history, localObservation, settings, smoke, savedConfiguration] = await Promise.all([readVerifiedWebOnlyDiff(fixed.id, githubProof, railwayProof, selection, owner.expires, valid).catch(() => null), oauth.readWebHistory ? oauth.readWebHistory(valid, owner.expires, fixed.id).catch(() => null) : Promise.resolve(null), fixed.id === "development-test" ? collectKnownDevtestChecksum() : Promise.resolve(null), fixed.id === "development-test" && oauth.readWebSettings ? oauth.readWebSettings(valid, owner.expires).catch(() => null) : Promise.resolve(null), collectWebOnlySmoke(fixed.id).catch(() => null), fixed.id === "development-test" && oauth.readSavedDevtestConfiguration ? oauth.readSavedDevtestConfiguration(valid, owner.expires).catch(() => null) : fixed.id === "client-production" && oauth.readClientConfiguration ? oauth.readClientConfiguration(valid, owner.expires).catch(() => null) : Promise.resolve(null)]);
     const afterRailway = smoke?.status === "PUBLIC_WEB_SMOKE_OK" && valid() ? await oauth.read(fixed.id, valid, owner.expires).catch(() => null) : null;
     if (!valid()) throw Error("EVIDENCE_UNAVAILABLE");
     const recoveryContext = { github: githubProof, railway: railwayProof, diff, history, settings, savedConfiguration, smoke, afterRailway, selection, sessionExpiresAt: owner.expires, sessionConnected: true };
@@ -173,7 +181,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const sharedResult = /^\/web-only-result\?id=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(req.url ?? "");
     const sharedReview = /^\/web-only-reconcile\?id=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(req.url ?? "");
     const configMigration = /^\/oauth\/devtest-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
-    if (req.method !== "GET" && !(req.method === "POST" && (configMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || req.url === "/devtest-app-session/revoke" || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
+    if (req.method !== "GET" && !(req.method === "POST" && (configMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || (req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke") || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
@@ -203,8 +211,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
-    if (req.url === "/devtest-app-session/status" && req.method === "GET") return send(res, 200, JSON.stringify({ available: typeof liveOptions?.revokeAppSession === "function", authorizedToDeploy: false }), "application/json; charset=utf-8");
-    if (req.url === "/devtest-project-credential/status" && req.method === "GET") return send(res, 200, JSON.stringify({ available: !!liveOptions?.projectCredentials, authorizedToDeploy: false }), "application/json; charset=utf-8");
+    if ((req.url === "/devtest-app-session/status" || req.url === "/client-app-session/status") && req.method === "GET") return send(res, 200, JSON.stringify({ available: typeof liveForTarget(req.url.startsWith("/client-") ? "client-production" : "development-test")?.revokeAppSession === "function", authorizedToDeploy: false }), "application/json; charset=utf-8");
+    if ((req.url === "/devtest-project-credential/status" || req.url === "/client-project-credential/status") && req.method === "GET") return send(res, 200, JSON.stringify({ available: !!liveForTarget(req.url.startsWith("/client-") ? "client-production" : "development-test")?.projectCredentials, authorizedToDeploy: false }), "application/json; charset=utf-8");
     if ((projectCredentialsBusy || configMigrationBusy) && (oneClickPreflight || sharedPreflight || sharedResult || sharedReview || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || ["/web-only-oneclick", "/web-only-oneclick/credential", "/web-only-approval", "/web-only-confirm", "/web-only-install", "/devtest-web-live-confirm", "/devtest-web-install"].includes(req.url ?? ""))) return send(res, 409, "OPERATION_IN_PROGRESS");
     const candidateRefs = /^\/release-candidate-refs\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
     if (candidateRefs && req.method === "GET") {
@@ -312,7 +320,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         owner.sharedSnapshot = snapshot;
         const reviewId = ready ? randomBytes(32).toString("hex") : null;
         owner.sharedOneClickReview = reviewId ? { id: reviewId, snapshot, generation } : undefined;
-        return send(res, 200, JSON.stringify({ ready, reviewId, target: fixed, candidateSha: first.sha, currentWebSha: check.currentWebSha, currentApiSha: check.currentApiSha, api: "UNCHANGED", recovery: check.webOnlyPolicy, stops: mode === "LIVE_DEVTEST_CONFIGURED" ? check.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : check.stops, executionMode: mode, credentialMode: mode === "LIVE_DEVTEST_CONFIGURED" ? (liveOptions?.projectCredentials ? "WINDOWS_PROTECTED" : "LOCAL_TERMINAL") : null, existingPreparation: !!operation, retryAfterMs, authorizedToDeploy: false }), "application/json; charset=utf-8");
+        return send(res, 200, JSON.stringify({ ready, reviewId, target: fixed, candidateSha: first.sha, currentWebSha: check.currentWebSha, currentApiSha: check.currentApiSha, api: "UNCHANGED", recovery: check.webOnlyPolicy, stops: isLiveMode(mode) ? check.stops.filter(stop => stop !== "REAL_EXECUTOR_DISABLED") : check.stops, executionMode: mode, credentialMode: isLiveMode(mode) ? (liveForTarget(targetId)?.projectCredentials ? "WINDOWS_PROTECTED" : "LOCAL_TERMINAL") : null, existingPreparation: !!operation, retryAfterMs, authorizedToDeploy: false }), "application/json; charset=utf-8");
       } catch { return send(res, 503, "EVIDENCE_UNAVAILABLE"); }
     }
     if (sharedPreflight && req.method === "GET") {
@@ -346,7 +354,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const { evidenceHash: _privateHash, approvalDeadline, ...report } = check;
         const rail = snapshot.railwayProof as Record<string, any> | undefined;
         const deployments = check.evidence.railway === "VERIFIED" ? { api: rail?.services?.api?.id, web: rail?.services?.web?.id } : null;
-        const mode = executionMode(targetId), liveConfigured = mode === "LIVE_DEVTEST_CONFIGURED";
+        const mode = executionMode(targetId), liveConfigured = isLiveMode(mode);
         const pending = pendingReader();
         const existingPreparation = pending.status === "AVAILABLE" && pending.operations.some(operation => operation.targetId === targetId && operation.state === "PREPARED_NOT_EXECUTED" && operation.sha === candidateSha && !operation.dispatchAt);
         const validUntil = Math.min(Date.parse((snapshot.githubProof as Record<string, any>)?.expiresAt), Date.parse(rail?.expiresAt), Date.parse((snapshot.recoveryContext.diff as Record<string, any>)?.expiresAt), Date.parse(check.recoveryEvidenceExpiresAt ?? ""));
@@ -366,6 +374,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       try {
         const snapshot = pendingReader(), operation = snapshot.status === "AVAILABLE" ? snapshot.operations.find(item => item.id === sharedResult[1]) : undefined, fixed = approvedWebOnlyTarget(operation?.targetId);
         if (!fixed || !operation?.baseline || !operation.dispatchAt || !["DISPATCH_RECORDED", "RECONCILIATION_REQUIRED"].includes(operation.state) || !valid() || !oauth) return send(res, 403, "RECONCILIATION_EVIDENCE_REQUIRED");
+        const liveOptions = liveForTarget(fixed.id);
         const previous = owner.sharedOperation, baseline = { apiSha: operation.baseline.apiSha, apiDeploymentId: operation.baseline.apiDeploymentId, webSha: operation.baseline.webSha, webDeploymentId: operation.baseline.webDeploymentId };
         const sessionBound = !!(previous && previous.targetId === fixed.id && previous.intentId === operation.id && previous.sha === operation.sha && previous.apiSha === baseline.apiSha && previous.apiId === baseline.apiDeploymentId && previous.webSha === baseline.webSha && previous.webId === baseline.webDeploymentId);
         let before = await oauth.read(fixed.id, valid, owner.expires);
@@ -374,7 +383,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         const baselineWeb = { id: baseline.webDeploymentId, sha: baseline.webSha };
         const preliminary = () => reconcileDevtestWebOnly(operation.sha, operation.baseline!.apiSha, operation.baseline!.apiDeploymentId, before, null, { connected: valid(), expiresAt: owner.expires }, new Date(), { targetId: fixed.id, history, providerDeploymentId: operation.providerDeploymentId, dispatchAt: operation.dispatchAt, baselineWeb });
         const initial = preliminary();
-        if ((sessionBound || initial.baselineEvidence === "PROVIDER_CORROBORATED") && fixed.id === "development-test" && liveOptions?.appSession && initial.providerDisposition === "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED" && initial.api === "MATCHES_DECLARED_BASELINE_UNVERIFIED") {
+        if ((sessionBound || initial.baselineEvidence === "PROVIDER_CORROBORATED") && liveOptions?.appSession && initial.providerDisposition === "ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED" && initial.api === "MATCHES_DECLARED_BASELINE_UNVERIFIED") {
           if (appSessionInProgress) return send(res, 409, "APPLICATION_SMOKE_IN_PROGRESS");
           appSessionInProgress = true;
           try { appSession = await liveOptions.appSession(controller.signal); appSessionDiagnostic = appSession ? "SESSION_AVAILABLE" : "SESSION_AUTH_UNAVAILABLE"; }
@@ -537,24 +546,25 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         } finally { configMigrationBusy = false; }
       }
       if (req.url === "/logout") { invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
-      if (req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove") {
-        const owner = session, control = liveOptions?.projectCredentials;
+      if (req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove") {
+        const owner = session, control = liveForTarget(req.url?.startsWith("/client-") ? "client-production" : "development-test")?.projectCredentials;
         if (!control) return send(res, 403, "CREDENTIAL_UNAVAILABLE");
         if (projectCredentialsBusy || owner.sharedOneClickBusy || resultChecks.size > 0) return send(res, 409, "OPERATION_IN_PROGRESS");
         projectCredentialsBusy = true; invalidateCredentialConfirmations(owner);
         const abort = new AbortController(), onClose = () => abort.abort(); projectCredentialAbort = abort; res.once("close", onClose);
         try {
-          if (req.url === "/devtest-project-credential/replace") await control.replace(abort.signal); else await control.remove();
+          if (req.url.endsWith("/replace")) await control.replace(abort.signal); else await control.remove();
           if (session !== owner || Date.now() >= owner.expires || req.aborted || res.destroyed) return;
           invalidateCredentialConfirmations(owner);
           return send(res, 200, JSON.stringify({ state: req.url.endsWith("/replace") ? "REPLACED" : "REMOVED", authorizedToDeploy: false }), "application/json; charset=utf-8");
         } catch (error) { if (!req.aborted && !res.destroyed) return send(res, 403, credentialError(error)); }
         finally { if (projectCredentialAbort === abort) projectCredentialAbort = undefined; projectCredentialsBusy = false; res.removeListener("close", onClose); }
       }
-      if (req.url === "/devtest-app-session/revoke") {
+      if ((req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke")) {
+        const liveOptions = liveForTarget(req.url.startsWith("/client-") ? "client-production" : "development-test");
         if (!liveOptions?.revokeAppSession) return send(res, 403, "SESSION_REVOCATION_UNAVAILABLE");
         if (appSessionInProgress || resultChecks.size > 0) return send(res, 409, "APPLICATION_SMOKE_IN_PROGRESS");
-        const owner = session; owner.sharedReview = undefined; owner.devtestReview = undefined; appSessionInProgress = true;
+        const owner = session; invalidateCredentialConfirmations(owner); appSessionInProgress = true;
         try {
           const state = await Promise.resolve().then(() => liveOptions.revokeAppSession!()).catch(() => "UNKNOWN" as const);
           if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
@@ -576,9 +586,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         return send(res, 200, JSON.stringify({ state: "CANCELLED", authorizedToDeploy: false }), "application/json; charset=utf-8");
       }
       if (req.url === "/web-only-oneclick/credential") {
+        const liveOptions = liveForTarget(session.sharedSnapshot?.targetId ?? ''), writeCredentialProvider = credentialForTarget(session.sharedSnapshot?.targetId ?? '');
         const owner = session, review = owner.sharedOneClickReview, reviewed = owner.sharedSnapshot, supplied = req.headers["x-update-manager-review"];
         if (owner.sharedOneClickBusy) return send(res, 409, "OPERATION_IN_PROGRESS");
-        if (!review || !reviewed || review.snapshot !== reviewed || review.generation !== owner.sharedGeneration || reviewed.targetId !== "development-test" || executionMode(reviewed.targetId) !== "LIVE_DEVTEST_CONFIGURED" || !reviewed.reviewedEvidenceHash || typeof supplied !== "string" || !/^[a-f0-9]{64}$/.test(supplied) || req.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === "x-update-manager-review").length !== 1 || !equal(Buffer.from(supplied), Buffer.from(review.id)) || !oauth || oauth.state() !== "CONNECTED") return send(res, 403, "FRESH_REVIEW_REQUIRED");
+        if (!review || !reviewed || review.snapshot !== reviewed || review.generation !== owner.sharedGeneration || !isLiveMode(executionMode(reviewed.targetId)) || !reviewed.reviewedEvidenceHash || typeof supplied !== "string" || !/^[a-f0-9]{64}$/.test(supplied) || req.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === "x-update-manager-review").length !== 1 || !equal(Buffer.from(supplied), Buffer.from(review.id)) || !oauth || oauth.state() !== "CONNECTED") return send(res, 403, "FRESH_REVIEW_REQUIRED");
         if (review.credential) return send(res, 409, "FRESH_REVIEW_REQUIRED");
         owner.sharedOneClickBusy = true;
         const abort = new AbortController(), onClose = () => abort.abort(); review.credentialAbort = abort; res.once("close", onClose);
@@ -611,15 +622,16 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         finally { credential = undefined; if (review.credentialAbort === abort) review.credentialAbort = undefined; owner.sharedOneClickBusy = false; res.removeListener("close", onClose); }
       }
       if (req.url === "/web-only-oneclick") {
+        const liveOptions = liveForTarget(session.sharedSnapshot?.targetId ?? ''), writeCredentialProvider = credentialForTarget(session.sharedSnapshot?.targetId ?? '');
         const owner = session, reviewed = owner.sharedSnapshot, review = owner.sharedOneClickReview, supplied = req.headers["x-update-manager-review"];
         if (owner.sharedOneClickBusy) return send(res, 409, "OPERATION_IN_PROGRESS");
         if (!reviewed || !review || review.snapshot !== reviewed || review.generation !== owner.sharedGeneration || typeof supplied !== "string" || !/^[a-f0-9]{64}$/.test(supplied) || req.rawHeaders.filter((value, index) => index % 2 === 0 && value.toLowerCase() === "x-update-manager-review").length !== 1 || !equal(Buffer.from(supplied), Buffer.from(review.id)) || !reviewed.reviewedEvidenceHash || !oauth || oauth.state() !== "CONNECTED") return send(res, 403, "FRESH_REVIEW_REQUIRED");
         const mode = executionMode(reviewed.targetId);
         if (mode === "OFFLINE_ONLY") return send(res, 403, "REAL_EXECUTOR_DISABLED");
         const credentialDeadline = review.credentialExpiresAt ?? 0;
-        let credential = mode === "LIVE_DEVTEST_CONFIGURED" && Date.now() < credentialDeadline ? review.credential : undefined;
+        let credential = isLiveMode(mode) && Date.now() < credentialDeadline ? review.credential : undefined;
         clearOneClickReview(owner);
-        if (mode === "LIVE_DEVTEST_CONFIGURED" && !credential) return send(res, 403, "CREDENTIAL_UNAVAILABLE");
+        if (isLiveMode(mode) && !credential) return send(res, 403, "CREDENTIAL_UNAVAILABLE");
         owner.sharedOneClickBusy = true;
         const abort = new AbortController(), onClose = () => abort.abort(); projectCredentialAbort = abort; res.once("close", onClose);
         try {
@@ -628,14 +640,14 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
             invalidateShared(owner); generation = owner.sharedGeneration; owner.sharedSnapshot = reviewed;
           }
           if (!owner.sharedApproval) {
-            const prepared = await prepareShared(owner, reviewed, generation, () => !req.aborted && !res.destroyed && !abort.signal.aborted && (mode !== "LIVE_DEVTEST_CONFIGURED" || !!credential && Date.now() < credentialDeadline), mode === "LIVE_DEVTEST_CONFIGURED" ? () => liveOptions!.projectCredentialCheck!(credential!, abort.signal) : undefined);
+            const prepared = await prepareShared(owner, reviewed, generation, () => !req.aborted && !res.destroyed && !abort.signal.aborted && (!isLiveMode(mode) || !!credential && Date.now() < credentialDeadline), isLiveMode(mode) ? () => liveOptions!.projectCredentialCheck!(credential!, abort.signal) : undefined);
             if (req.aborted || res.destroyed) return;
             if ("code" in prepared) return send(res, prepared.status, prepared.code);
           } else {
             const fresh = await refreshShared(owner, reviewed.targetId, reviewed.selection, reviewed.sha);
             const check = await inspectDevtestWebOnly(sharedInput(owner, fresh), store ?? null);
             if (session !== owner || owner.sharedSnapshot !== reviewed || owner.sharedGeneration !== generation || !check.evidenceHash || check.evidenceHash !== reviewed.reviewedEvidenceHash || check.operatorApproval !== "SESSION_CONFIRMED" || check.intentState !== "PREPARED_NOT_EXECUTED" || check.stops.some(stop => stop !== "REAL_EXECUTOR_DISABLED")) return send(res, 409, "PREPARATION_REVIEW_REQUIRED");
-            if (mode === "LIVE_DEVTEST_CONFIGURED") {
+            if (isLiveMode(mode)) {
               try { await liveOptions!.projectCredentialCheck!(credential!, abort.signal); } catch (error) { return send(res, 403, credentialError(error)); }
               if (session !== owner || owner.sharedSnapshot !== reviewed || owner.sharedGeneration !== generation || abort.signal.aborted || Date.now() >= credentialDeadline || Date.now() >= owner.expires || oauth.state() !== "CONNECTED") return send(res, 409, "EVIDENCE_SUPERSEDED");
             }
@@ -643,7 +655,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
           }
           const approval = owner.sharedApproval, snapshot = owner.sharedSnapshot;
           if (!approval || !snapshot || !store) return send(res, 403, "FRESH_REVIEW_REQUIRED");
-          const valid = () => session === owner && owner.sharedApproval === approval && owner.sharedGeneration === approval.generation && !req.aborted && !res.destroyed && Date.now() < owner.expires && Date.now() < approval.expiresAt && (mode !== "LIVE_DEVTEST_CONFIGURED" || Date.now() < credentialDeadline) && oauth.state() === "CONNECTED";
+          const valid = () => session === owner && owner.sharedApproval === approval && owner.sharedGeneration === approval.generation && !req.aborted && !res.destroyed && Date.now() < owner.expires && Date.now() < approval.expiresAt && (!isLiveMode(mode) || Date.now() < credentialDeadline) && oauth.state() === "CONNECTED";
           const refresh = async () => { if (!valid()) throw Error("SESSION_UNAVAILABLE"); const result = await refreshShared(owner, approval.targetId, approval.selection, approval.sha); if (!valid()) throw Error("SESSION_UNAVAILABLE"); return result; };
           const confirmation = await confirmDevtestWebInstall(sharedInput(owner, snapshot), store, refresh);
           if (!confirmation || !valid()) return send(res, 403, "CONFIRMATION_BLOCKED");
@@ -655,6 +667,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         finally { credential = undefined; if (projectCredentialAbort === abort) projectCredentialAbort = undefined; res.removeListener("close", onClose); owner.sharedOneClickBusy = false; }
       }
       if (req.url === "/web-only-approval") {
+        const liveOptions = liveForTarget(session.sharedSnapshot?.targetId ?? ''), writeCredentialProvider = credentialForTarget(session.sharedSnapshot?.targetId ?? '');
         const owner = session, reviewed = owner.sharedSnapshot, generation = owner.sharedGeneration;
         if (owner.sharedOneClickBusy) return send(res, 409, "OPERATION_IN_PROGRESS");
         if (!reviewed) return send(res, 403, "FRESH_REVIEW_REQUIRED");
@@ -662,19 +675,20 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
         let credential: string | undefined, deadline = 0;
         owner.sharedOneClickBusy = true; projectCredentialAbort = abort; res.once("close", onClose);
         try {
-          if (mode === "LIVE_DEVTEST_CONFIGURED") {
+          if (isLiveMode(mode)) {
             try { credential = await writeCredentialProvider!(abort.signal); } catch (error) { if (!req.aborted && !res.destroyed) return send(res, 403, credentialError(error)); return; }
             deadline = Math.min(Date.now() + 120_000, owner.expires);
           }
-          const valid = () => !req.aborted && !res.destroyed && !abort.signal.aborted && (mode !== "LIVE_DEVTEST_CONFIGURED" || !!credential && Date.now() < deadline);
+          const valid = () => !req.aborted && !res.destroyed && !abort.signal.aborted && (!isLiveMode(mode) || !!credential && Date.now() < deadline);
           if (!valid()) return send(res, 409, "EVIDENCE_SUPERSEDED");
-          const result = await prepareShared(owner, reviewed, generation, valid, mode === "LIVE_DEVTEST_CONFIGURED" ? () => liveOptions!.projectCredentialCheck!(credential!, abort.signal) : undefined);
+          const result = await prepareShared(owner, reviewed, generation, valid, isLiveMode(mode) ? () => liveOptions!.projectCredentialCheck!(credential!, abort.signal) : undefined);
           if (req.aborted || res.destroyed) return;
           if ("code" in result) return send(res, result.status, result.code);
           return send(res, 200, JSON.stringify({ state: result.operation.state, scope: "WEB_ONLY", targetId: result.operation.targetId, candidateSha: reviewed.sha, api: "UNCHANGED", renewedExistingPreparation: result.renewed, authorizedToDeploy: false }), "application/json; charset=utf-8");
         } finally { credential = undefined; if (projectCredentialAbort === abort) projectCredentialAbort = undefined; res.removeListener("close", onClose); owner.sharedOneClickBusy = false; }
       }
       if (req.url === "/web-only-confirm" || req.url === "/web-only-install") {
+        const liveOptions = liveForTarget(session.sharedSnapshot?.targetId ?? ''), writeCredentialProvider = credentialForTarget(session.sharedSnapshot?.targetId ?? '');
         const owner = session, approval = owner.sharedApproval, snapshot = owner.sharedSnapshot;
         if (owner.sharedOneClickBusy) return send(res, 409, "OPERATION_IN_PROGRESS");
         if (!approval || !snapshot || owner.sharedGeneration !== approval.generation || Date.now() >= approval.expiresAt || oauth?.state() !== "CONNECTED") return send(res, 403, "APPROVAL_INACTIVE");
@@ -694,7 +708,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
           return send(res, 200, JSON.stringify({ state: mode === "OFFLINE_TEST_FAKE" ? "OFFLINE_INSTALL_CONFIRMED" : "LIVE_INSTALL_CONFIRMED", executionMode: mode, authorizedToDeploy: false }), "application/json; charset=utf-8");
         }
         const live = owner.sharedLive; owner.sharedLive = undefined;
-        if (mode === "LIVE_DEVTEST_CONFIGURED") {
+        if (isLiveMode(mode)) {
           if (!live || live.approval !== approval || Date.now() >= live.expiresAt || !valid()) return send(res, 403, "CONFIRMATION_BLOCKED");
           try { credential = await (liveOptions!.projectCredentials?.acquireExisting ?? writeCredentialProvider!)(abort.signal); await liveOptions!.projectCredentialCheck!(credential, abort.signal); }
           catch (error) { if (!req.aborted && !res.destroyed) return send(res, 403, credentialError(error)); return; }

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const mocks = vi.hoisted(() => ({ lookup: vi.fn(), request: vi.fn() }));
 vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
-import { authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
+import { persistentClientApplicationSession, revokePersistentClientApplicationSession, authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 
 function answer(status: number, body: string, contentType = "application/json") {
@@ -217,4 +217,14 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
     const pending = collectHttpsHealth("commercial", "web"); await vi.advanceTimersByTimeAsync(8000);
     expect((await pending).reason).toBe("TIMEOUT");
   });
+});
+
+it('binds Client login, restart refresh and revoke only to the Client origin and its own vault prefix',async()=>{
+ const userId='11111111-1111-1111-1111-111111111111',token='e30.'+Buffer.from(JSON.stringify({sub:userId})).toString('base64url')+'.c2ln',memory=memoryVault(),provider=vi.fn(async()=>({username:'synthetic.operator',pin:'2468'}));
+ mocks.request.mockReset();mocks.lookup.mockResolvedValue([{address:'1.1.1.1',family:4}]);
+ const cookie=(v:string)=>'__Host-barrels_refresh='+v+'; Path=/; HttpOnly; Secure; SameSite=Lax';
+ answerAuth([{status:401,body:'{"error":"auth_invalid"}'},{status:200,body:JSON.stringify({accessToken:token,principal:{userId}}),cookie:cookie('rt1.k1.CLIENT1')},{status:200,body:JSON.stringify({accessToken:token}),cookie:cookie('rt1.k1.CLIENT2')},{status:204,body:''}]);
+ expect((await persistentClientApplicationSession(memory.vault,provider)).userId).toBe(userId);expect(memory.stored()?.startsWith('client-v1:ready:')).toBe(true);
+ expect((await persistentClientApplicationSession(memory.vault,provider)).userId).toBe(userId);expect(provider).toHaveBeenCalledOnce();expect(await revokePersistentClientApplicationSession(memory.vault)).toBe('REVOKED');expect(memory.stored()).toBeNull();
+ expect(mocks.request.mock.calls.every(c=>c[0].hostname==='romantic-respect-production-2bb8.up.railway.app')).toBe(true);
 });

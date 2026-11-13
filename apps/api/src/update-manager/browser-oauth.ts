@@ -1,3 +1,4 @@
+import { readClientIphoneConfiguration, isTrustedClientIphoneConfiguration } from "./railway-oauth-transport";
 import { createLocalOAuthSession } from "./railway-oauth-local";
 import { createPersistentViewerOAuthTransport, createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, type DevtestGrantStatus } from "./railway-oauth-transport";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
@@ -18,7 +19,7 @@ export const isTrustedBrowserObservation = (value: unknown, instanceId: string) 
 export const isTrustedBrowserWebSettings = (value: unknown) => !!value && typeof value === "object" && verifiedWebSettings.has(value);
 export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof value === "object" && verifiedWebHistory.has(value);
 
-export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestSelectionSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant, readSavedConfiguration: readSavedDevtestConfiguration, migration: (token, bound) => createDevtestConfigMigration(createDevtestMigrationProvider(token, bound), bound) }), restoreViewer = false): BrowserOAuthHooks {
+export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestSelectionSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant, readSavedConfiguration: readSavedDevtestConfiguration, migration: (token, bound) => createDevtestConfigMigration(createDevtestMigrationProvider(token, bound), bound) }), restoreViewer = false, clientConfigurationReader?: () => ReturnType<typeof readClientIphoneConfiguration>): BrowserOAuthHooks {
   let current: Session | undefined;
   let completed = false;
   let failed = false;
@@ -47,6 +48,16 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
   };
   return {
     close,
+    async readClientConfiguration(valid, operatorExpiresAt) {
+      const candidate = current, seq = generation;
+      if (!candidate || !completed || !valid() || !candidate.isAuthenticated() || typeof candidate.readClientConfiguration !== 'function') return null;
+      const report = await (clientConfigurationReader ? clientConfigurationReader() : candidate.readClientConfiguration()).catch(() => null);
+      if (!report || !isTrustedClientIphoneConfiguration(report) || candidate !== current || seq !== generation || !valid() || !candidate.isAuthenticated()) return null;
+      const expiry = Math.min(Date.parse(report.observedAt) + 30000, candidate.expiresAt() ?? NaN, operatorExpiresAt);
+      if (!Number.isFinite(expiry) || expiry <= Date.now()) return null;
+      const projection = Object.freeze({ ...report, source: clientConfigurationReader ? 'RAILWAY_PROJECT_TOKEN' : 'RAILWAY_OAUTH', expiresAt: new Date(expiry).toISOString() });
+      verifiedSavedConfigurations.add(projection); return projection;
+    },
     async readSavedDevtestConfiguration(valid, operatorExpiresAt) {
       if (configState() !== "CONNECTED" || !config || !current || !valid()) return null;
       const candidate = config, viewer = current, seq = configGeneration;
@@ -157,7 +168,7 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
 }
 
 /** Persistent access is viewer-only; the separate member grant is never saved. */
-export function createPersistentBrowserOAuth(vault: ViewerCredentialVault): BrowserOAuthHooks {
+export function createPersistentBrowserOAuth(vault: ViewerCredentialVault, clientConfigurationReader?: () => ReturnType<typeof readClientIphoneConfiguration>): BrowserOAuthHooks {
   const viewer = (valid: () => boolean) => createLocalOAuthSession(CLIENT_ID, createPersistentViewerOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, undefined, vault);
-  return createBrowserOAuth(viewer, undefined, true);
+  return createBrowserOAuth(viewer, undefined, true, clientConfigurationReader);
 }

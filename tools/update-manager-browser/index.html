@@ -307,26 +307,39 @@
   const read = async (path, signal) => {
     try { const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal}); return response.ok ? await response.json() : null; } catch { return null; }
   };
+  const credentialPrefix = () => target.value === 'client-production' ? '/client-project-credential/' : '/devtest-project-credential/';
+  const appSessionPrefix = () => target.value === 'client-production' ? '/client-app-session/' : '/devtest-app-session/';
   $('devtest-session-revoke').addEventListener('click',async()=>{
     if(localEnded)return;const button=$('devtest-session-revoke'),status=$('devtest-session-status');button.disabled=true;
-    try { const response=await fetch('/devtest-app-session/revoke',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}),data=response.ok?await response.json():null;
+    try { const response=await fetch(appSessionPrefix()+'revoke',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}),data=response.ok?await response.json():null;
       status.textContent=data?.authorizedToDeploy===false&&data.state==='REVOKED'?'Sesiunea de verificare a fost revocată.':data?.authorizedToDeploy===false&&data.state==='NOT_CONFIGURED'?'Nu există o sesiune salvată.':'Revocarea nu a fost confirmată.';
     } catch {status.textContent='Revocarea nu a fost confirmată.';} finally {button.disabled=localEnded;}
   });
-  void read('/devtest-app-session/status').then(data=>{if(!localEnded&&data?.authorizedToDeploy===false&&data.available===true)$('devtest-session-controls').hidden=false;});
+
   const projectButtons=[$('devtest-project-credential-replace'),$('devtest-project-credential-remove')], projectStatus=$('devtest-project-credential-status');
   async function manageProjectCredential(action) {
     if(localEnded||projectButtons.some(button=>button.disabled))return;
+    const selectedTarget=target.value, prefix=credentialPrefix();
     projectButtons.forEach(button=>{button.disabled=true});reset();projectStatus.textContent=action==='replace'?'Se deschide fereastra locală mascată.':'Se elimină tokenul local…';
     try {
-      const response=await fetch('/devtest-project-credential/'+action,{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}), data=response.ok?await response.json():null;
+      const response=await fetch(prefix+action,{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}), data=response.ok?await response.json():null;
       if(localEnded)return;
-      projectStatus.textContent=data?.authorizedToDeploy===false&&data.state==='REPLACED'?'Tokenul DevTest a fost verificat și salvat protejat. Reia verificarea instalării.':data?.authorizedToDeploy===false&&data.state==='REMOVED'?'Tokenul a fost eliminat local; nu a fost revocat în Railway. Reia verificarea instalării.':'Operația nu a fost finalizată. Reia verificarea instalării.';
+      projectStatus.textContent=data?.authorizedToDeploy===false&&data.state==='REPLACED'?'Tokenul instanței selectate a fost verificat și salvat protejat. Reia verificarea instalării.':data?.authorizedToDeploy===false&&data.state==='REMOVED'?'Tokenul a fost eliminat local; nu a fost revocat în Railway. Reia verificarea instalării.':'Operația nu a fost finalizată. Reia verificarea instalării.';
     } catch {if(!localEnded)projectStatus.textContent='Operația nu a fost finalizată. Reia verificarea instalării.';} finally {projectButtons.forEach(button=>{button.disabled=localEnded});}
   }
   projectButtons[0].addEventListener('click',()=>void manageProjectCredential('replace'));
   projectButtons[1].addEventListener('click',()=>void manageProjectCredential('remove'));
-  void read('/devtest-project-credential/status').then(data=>{if(!localEnded&&data?.authorizedToDeploy===false&&data.available===true)$('devtest-project-credential-controls').hidden=false;});
+  async function refreshCredentialControls() {
+    const selectedTarget=target.value||'development-test', panel=$('devtest-project-credential-controls');panel.hidden=true;$('devtest-session-controls').hidden=true;
+    if(!['development-test','client-production'].includes(selectedTarget))return;
+    panel.querySelector('h2').textContent='Accesul de instalare '+(selectedTarget==='client-production'?'Client Production':'DevTest');
+    const [project,app]=await Promise.all([read(credentialPrefix()+'status'),read(appSessionPrefix()+'status')]);
+    if(localEnded||(target.value||'development-test')!==selectedTarget)return;
+    panel.hidden=!(project?.authorizedToDeploy===false&&project.available===true);
+    $('devtest-session-controls').hidden=!(app?.authorizedToDeploy===false&&app.available===true);
+  }
+  target.addEventListener('change',()=>void refreshCredentialControls());
+  void refreshCredentialControls();
   function updateRailwayBadge(state) {
     const labels={CONNECTED:'Railway: conectat',PENDING:'Railway: conectare în curs',DISCONNECTED:'Railway: neconectat',FAILED:'Railway: conectare nereușită'};
     railwayBadge.textContent=labels[state] || 'Railway: stare necunoscută';
@@ -392,6 +405,15 @@
   Object.assign(stopLabels,{CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED:'Configurația Railway veche a expirat; este necesară o configurație suportată.',SUPPORTED_SERVICE_SETTINGS_UNVERIFIED:'Setările serviciului Web DevTest nu sunt verificate complet.',RAILWAY_STAGED_CHANGES_UNVERIFIED:'Există modificări Railway în așteptare sau starea lor nu poate fi verificată.',EFFECTIVE_CONFIGURATION_UNVERIFIED:'Configurația efectivă Railway nu poate fi confirmată; instalarea rămâne blocată.'});
   Object.assign(stopLabels,{STATIC_ICONS_UNSUPPORTED_CHANGE:'Candidatul nu conține exclusiv modificări ale pictogramelor PNG DevTest permise; este necesară verificarea separată a actualizării.',STATIC_ICONS_INVALID_CONTENT:'O pictogramă PNG are conținut sau dimensiuni neacceptate; corectează fișierul și publică un candidat nou.',STATIC_ICONS_EVIDENCE_UNAVAILABLE:'Conținutul pictogramelor sau identitatea fișierelor nu a putut fi verificată în GitHub.',STATIC_ICONS_API_SOURCE_UNVERIFIED:'Sursele API și contractele candidatului nu coincid cu API-ul activ sau nu pot fi verificate.'});
   function stopLabel(code,policy){
+    if(policy?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'){
+      if(['BACKUP_UNVERIFIED','RESTORE_UNVERIFIED','SCHEMA_UNVERIFIED','WEB_COMPATIBILITY_UNVERIFIED'].includes(code))return '';
+      if(code==='INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED'){
+        if(policy.source!=='PASS'||policy.files!=='PASS')return 'Politica Client acceptă numai patchul iPhone aprobat, pe baseline-ul exact. Sursa și diferența completă trebuie confirmate.';
+        if(policy.configuration!=='PASS')return 'Configurația Web Client nu a fost confirmată. Configurează o singură dată tokenul proiectului Client în Detalii tehnice și diagnostic; verificarea păstrează blocajul pentru setări, rută API sau staged neconfirmate.';
+        if(policy.rollback!=='PROVIDER_AVAILABLE')return 'Rollbackul către Web Client anterior nu este confirmat de Railway. Instalarea rămâne blocată.';
+        return 'Verificarea publică sau dovezile Client au expirat ori sunt incomplete. Nu este solicitat un restore PostgreSQL pentru acest patch.';
+      }
+    }
     const behavior=policy?.profile==='DEVTEST_WEB_ONLY'&&policy.behavior?.policyVersion==='DEVTEST_WEB_BEHAVIOR_V1'&&policy.behavior.status==='BLOCKED';
     if(behavior&&code==='WEB_BEHAVIOR_TEST_EVIDENCE_MISSING'&&evidenceLabels[policy.behavior.evidenceReason])return evidenceLabels[policy.behavior.evidenceReason];
     const css=policy?.profile==='DEVTEST_WEB_ONLY'&&policy.behavior?.status==='VERIFIED'&&policy.behavior?.recovery==='CSS_ONLY_WEB_ROLLBACK_POLICY';
@@ -410,7 +432,7 @@
   const evidenceLabels={WORKFLOW_NOT_ACTIVATED:'Workflow-ul GitHub Actions aprobat nu este activat.',WORKFLOW_EVIDENCE_MISSING:'Nu există încă o execuție a workflow-ului pentru acest SHA.',WORKFLOW_UNAPPROVED_OR_UNSUCCESSFUL:'Workflow-ul nu este cel aprobat sau nu s-a încheiat cu SUCCESS.',REQUIRED_JOB_INCOMPLETE:'Jobul obligatoriu de verificare este incomplet.',REQUIRED_STEPS_INCOMPLETE:'Lipsesc pași obligatorii finalizați cu succes.',ARTIFACT_UNVERIFIED:'Artefactul GitHub este absent, expirat sau nu corespunde execuției.',REPORT_BINDING_OR_DIGEST_MISMATCH:'Raportul nu corespunde candidatului/API-ului activ sau digestului.',ARTIFACT_DIGEST_MISMATCH:'Digestul artefactului nu corespunde celui publicat de GitHub.',EVIDENCE_EXPIRED_OR_INVALID_TIME:'Raportul a expirat sau are date temporale nevalide.',REQUIRED_TEST_COVERAGE_MISSING:'Raportul nu conține toate testele și acoperirea obligatorii.',VERIFIER_VERSION_UNAPPROVED:'Definiția workflow-ului sau a verificatorului diferă de versiunea aprobată.',EVIDENCE_CHANGED_OR_SESSION_EXPIRED:'Execuția sau sesiunea s-a schimbat în timpul verificării.',GITHUB_COMPATIBILITY_READ_FAILED:'Raportul nu a putut fi citit prin accesul GitHub existent; este necesar acces de citire Actions.'};
   Object.assign(stopLabels,{WEB_BEHAVIOR_REQUEST_FORM_VERIFIED:'Profil verificat: crearea simplă a cererilor, inclusiv erori, permisiuni, idempotență și efecte PostgreSQL. Atribuirile, atașamentele și celelalte fluxuri rămân în afara profilului.',WEB_BEHAVIOR_CSS_CONTENT_UNVERIFIED:'Conținutul CSS nu este demonstrat pasiv: resursele externe, escape-urile, comentariile și cazurile ambigue sunt blocate.',WEB_BEHAVIOR_TEST_COVERAGE_MISSING:'Modificarea depășește profilurile testate: CSS pasiv și crearea simplă a cererilor în formularul existent. Celelalte pagini React, atribuirea, termenele și atașamentele necesită probe specifice.',WEB_BEHAVIOR_EVIDENCE_UNTRUSTED:'Rezultatul testelor nu provine din cititorul GitHub autentificat aprobat.',WEB_BEHAVIOR_EVIDENCE_EXPIRED:'Dovada de compatibilitate a expirat; verifică din nou actualizarea.',WEB_BEHAVIOR_CSS_COMPATIBILITY_VERIFIED:'Compatibilitate verificată pentru CSS pasiv, cu API-ul activ. Nu reprezintă dovadă de restore PostgreSQL.'});
   Object.assign(stopLabels,{WEB_BEHAVIOR_TEST_EVIDENCE_MISSING:'Lipsește un raport GitHub Actions valid pentru SHA-ul candidatului și API-ul activ. Workflow-ul aprobat trebuie activat și finalizat cu toate probele obligatorii; instalarea rămâne blocată.',WEB_BEHAVIOR_SENSITIVE_CHANGE:'Actualizarea modifică o zonă sensibilă de autentificare, autorizare, configurare sau date locale; sunt necesare dovezile și aprobările specifice.',WEB_BEHAVIOR_UNSUPPORTED_CHANGE:'Actualizarea include fișiere care nu intră în politica obișnuită Web; este necesară verificarea specifică.',WEB_BEHAVIOR_DIFF_UNVERIFIED:'Conținutul schimbărilor Web este incomplet sau nu poate fi clasificat.',WEB_BEHAVIOR_BINDING_MISMATCH:'Dovada nu corespunde exact SHA-ului candidatului sau identității API-ului activ.',WEB_BEHAVIOR_API_SOURCE_UNVERIFIED:'Sursele API și contractele candidatului nu coincid cu API-ul activ sau sunt neverificate.',WEB_BEHAVIOR_BUILD_INPUTS_UNVERIFIED:'Fișierele de build ale candidatului nu corespund configurației revizuite.',NATIVE_SAVED_CONFIGURATION_UNVERIFIED:'Configurația nativă Railway este absentă, expirată sau nu corespunde deploymenturilor curente.'});
-  const oneErrors={RAILWAY_SESSION_REQUIRED:'Conectează Railway și reîncearcă.',GITHUB_EVIDENCE_REQUIRED:'Candidatul GitHub nu poate fi verificat.',SOURCE_NOT_APPROVED:'Ref-ul candidatului nu este aprobat.',JOURNAL_UNAVAILABLE:'Jurnalul local nu este disponibil.',JOURNAL_UPGRADE_REQUIRED:'Versiunea jurnalului nu acceptă această operație.',RECONCILIATION_REQUIRED:'O operație anterioară necesită reconciliere.',PREPARATION_REVIEW_REQUIRED:'Ținta, candidatul sau dovezile s-au schimbat; verifică din nou.',EVIDENCE_UNAVAILABLE:'Dovezile necesare nu sunt disponibile.',EVIDENCE_SUPERSEDED:'Sesiunea sau selecția s-a schimbat.',SAFETY_EVIDENCE_REQUIRED:'Dovezile de siguranță sunt insuficiente.',REAL_EXECUTOR_DISABLED:'Instalarea reală este dezactivată.',TERMINAL_UNAVAILABLE:'Terminalul interactiv al lansatorului nu este disponibil; repornește lansatorul într-un terminal.',CREDENTIAL_CANCELLED:'Introducerea tokenului a fost anulată.',CREDENTIAL_TIMEOUT:'Timpul de introducere a tokenului a expirat.',CREDENTIAL_REJECTED:'Railway a respins tokenul; configurează un token DevTest valid.',CREDENTIAL_WRONG_TARGET:'Tokenul nu aparține proiectului și mediului DevTest.',CREDENTIAL_UNAVAILABLE:'Credențiala Railway nu a fost furnizată sau nu a putut fi verificată; nu s-a trimis deployment.',CONFIRMATION_BLOCKED:'Confirmarea nu a putut fi validată.',FRESH_REVIEW_REQUIRED:'Verificarea trebuie reluată.',OPERATION_IN_PROGRESS:'O operație este deja în curs.'};
+  const oneErrors={RAILWAY_SESSION_REQUIRED:'Conectează Railway și reîncearcă.',GITHUB_EVIDENCE_REQUIRED:'Candidatul GitHub nu poate fi verificat.',SOURCE_NOT_APPROVED:'Ref-ul candidatului nu este aprobat.',JOURNAL_UNAVAILABLE:'Jurnalul local nu este disponibil.',JOURNAL_UPGRADE_REQUIRED:'Versiunea jurnalului nu acceptă această operație.',RECONCILIATION_REQUIRED:'O operație anterioară necesită reconciliere.',PREPARATION_REVIEW_REQUIRED:'Ținta, candidatul sau dovezile s-au schimbat; verifică din nou.',EVIDENCE_UNAVAILABLE:'Dovezile necesare nu sunt disponibile.',EVIDENCE_SUPERSEDED:'Sesiunea sau selecția s-a schimbat.',SAFETY_EVIDENCE_REQUIRED:'Dovezile de siguranță sunt insuficiente.',REAL_EXECUTOR_DISABLED:'Instalarea reală este dezactivată.',TERMINAL_UNAVAILABLE:'Terminalul interactiv al lansatorului nu este disponibil; repornește lansatorul într-un terminal.',CREDENTIAL_CANCELLED:'Introducerea tokenului a fost anulată.',CREDENTIAL_TIMEOUT:'Timpul de introducere a tokenului a expirat.',CREDENTIAL_REJECTED:'Railway a respins tokenul; configurează un token valid pentru instanța selectată.',CREDENTIAL_WRONG_TARGET:'Tokenul nu aparține proiectului și mediului instanței selectate.',CREDENTIAL_UNAVAILABLE:'Credențiala Railway nu a fost furnizată sau nu a putut fi verificată; nu s-a trimis deployment.',CONFIRMATION_BLOCKED:'Confirmarea nu a putut fi validată.',FRESH_REVIEW_REQUIRED:'Verificarea trebuie reluată.',OPERATION_IN_PROGRESS:'O operație este deja în curs.'};
   const sessionMessages={SESSION_NOT_ATTEMPTED:'Autentificarea aplicației nu a fost încercată. Verifică întâi dovezile Railway și disponibilitatea lansatorului, apoi reia verificarea.',SESSION_VAULT_UNAVAILABLE:'Seiful Windows al sesiunii DevTest nu este disponibil. Verifică accesul la profilul Windows și reia verificarea.',SESSION_DIALOG_UNAVAILABLE:'Fereastra de conectare DevTest nu a putut fi folosită sau a fost anulată. Reia verificarea și completeaz-o dacă apare.',SESSION_DIALOG_START_FAILED:'Fereastra de conectare DevTest nu a putut porni. Repornește Update Manager și verifică disponibilitatea Windows PowerShell.',SESSION_DIALOG_PROCESS_FAILED:'Procesul ferestrei de conectare DevTest s-a încheiat cu eroare. Repornește Update Manager și verifică disponibilitatea Windows PowerShell.',SESSION_DIALOG_CANCELLED:'Fereastra de conectare DevTest a fost închisă fără confirmare. Reia verificarea dacă dorești să te conectezi.',SESSION_DIALOG_TIMEOUT:'Fereastra de conectare DevTest nu a primit un răspuns în două minute. Reia verificarea.',SESSION_DIALOG_INVALID_RESPONSE:'Răspunsul ferestrei de conectare DevTest nu a putut fi validat. Reia verificarea.',SESSION_AUTH_UNAVAILABLE:'Autentificarea DevTest nu a putut fi confirmată. Verifică accesul la aplicație și datele de conectare, apoi reia verificarea.',SESSION_CANCELLED:'Verificarea sesiunii DevTest a fost întreruptă. Reia verificarea.',SESSION_AVAILABLE:'Sesiunea a fost obținută, dar accesul autentificat la aplicație nu a putut fi confirmat. Verifică aplicația DevTest și reia verificarea.'};
   const resultErrors={...sessionMessages,RESULT_CHECK_IN_PROGRESS:'O verificare a acestei operații este deja în curs. Așteaptă finalizarea ei.',APPLICATION_SMOKE_IN_PROGRESS:'O verificare a sesiunii aplicației este deja în curs. Așteaptă finalizarea ei.',SESSION_REQUIRED_OR_INVALID:'Sesiunea locală a expirat. Repornește Update Manager și conectează-te din nou.',RECONCILIATION_EVIDENCE_REQUIRED:'Lipsesc sesiunea sau datele locale necesare verificării. Conectează Railway și verifică operația existentă.',RECONCILIATION_UNAVAILABLE:'Dovezile pentru rezultat nu au putut fi citite. Verifică conexiunea Railway și reia verificarea.',RECONCILIATION_REVIEW_REQUIRED:'Revizuirea rezultatului nu mai este activă. Reia verificarea operației existente.',RECONCILIATION_BLOCKED:'Rezultatul nu a putut fi înregistrat. Verifică jurnalul și reia revizuirea.',EVIDENCE_SUPERSEDED:'Sesiunea sau dovezile s-au schimbat în timpul verificării. Reia verificarea.'};
   const oneRequest=async(path,post=false,reviewId)=>{
@@ -435,7 +457,7 @@
         const status=await read('/oauth/status');
         if(localEnded)return;
         if(!status||status.state!=='CONNECTED'||status.authorizedToDeploy!==false){const message='Conectează Railway pentru a verifica rezultatul operației existente.';oneMessage(message);showResultDiagnostic(message);action.disabled=false;return;}
-        oneRecovery.hidden=true;oneLocked=true;setButton();oneMessage('Se verifică rezultatul existent. Dacă este solicitată, conectează-te la aplicația Development/Test.');
+        oneRecovery.hidden=true;oneLocked=true;setButton();oneMessage('Se verifică rezultatul existent. Dacă este solicitată, conectează-te la aplicația instanței selectate.');
         await inspectOneResult({id:operation.targetId,candidate:operation.sha,operationId:operation.id,simulated:false},false);
       });
     }
@@ -453,7 +475,7 @@
     showResultDiagnostic(message+' Fără retry automat.',details);
     const action=add(oneResult,'button','Verifică rezultatul');action.type='button';action.addEventListener('click',async()=>{action.disabled=true;await inspectOneResult(context,false);});
   }
-  function resultDetails(report){
+  function resultDetails(report,targetId){
     const reasons=[];
     if(report.providerDisposition!=='ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED'){
       if(report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED')reasons.push('Deploymentul Web este încă în desfășurare. Așteaptă finalizarea și reia verificarea.');
@@ -468,7 +490,7 @@
       reasons.push(Object.prototype.hasOwnProperty.call(sessionMessages,report.appSessionDiagnostic)?sessionMessages[report.appSessionDiagnostic]:'Verificarea autentificată nu a putut fi confirmată. Verifică accesul la aplicație și reia verificarea.');
     }else if(report.health!=='SCOPED_CHECKS_VERIFIED'&&report.deploymentLinkedSmoke==='PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED')reasons.push('Starea completă de sănătate Web nu a putut fi confirmată. Reia verificarea.');
     if(!reasons.length)reasons.push('Rezultatul nu a fost confirmat în jurnal. Reia verificarea operației existente.');
-    return reasons;
+    return targetId==='client-production' ? reasons.map(message=>message.replaceAll('DevTest','Client Production')) : reasons;
   }
   async function inspectOneResult(context,automatic){
     try{
@@ -484,7 +506,7 @@
         if(report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED'&&automatic){oneMessage('Deployment în curs; se verifică automat rezultatul.');await delay(5000);continue;}
         const complete=report.providerDisposition==='ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED'&&report.web==='OBSERVED_MATCH_NOT_POST_VERIFIED'&&report.api==='MATCHES_DECLARED_BASELINE_UNVERIFIED'&&report.health==='SCOPED_CHECKS_VERIFIED'&&report.authenticatedSmoke==='VERIFIED'&&['SESSION_BOUND','PROVIDER_CORROBORATED'].includes(report.baselineProvenance);
         if(complete){const audit=await oneRequest('/web-only-reconcile?id='+encodeURIComponent(context.operationId),true);if(audit?.state==='VERIFIED_SUCCESS'&&audit.authorizedToDeploy===false){const message=(context.simulated?'SIMULAT — ':'')+'Web verificat; API neschimbat; health și smoke autentificat verificate.';oneMessage(message);showResultDiagnostic(message);await loadRecovery();return;}}
-        return showReconcile(context,'RECONCILIATION_REQUIRED — rezultatul sau verificările post-instalare sunt neconcludente.',resultDetails(report));
+        return showReconcile(context,'RECONCILIATION_REQUIRED — rezultatul sau verificările post-instalare sunt neconcludente.',resultDetails(report,context.id));
       }
       showReconcile(context,'RECONCILIATION_REQUIRED — verificarea automată a depășit timpul disponibil.');
     }catch(error){const message=Object.prototype.hasOwnProperty.call(resultErrors,error?.message)?resultErrors[error.message]:'Rezultatul nu a putut fi verificat. Verifică sesiunea Railway și reia verificarea.';showReconcile(context,'RECONCILIATION_REQUIRED — '+message);}
@@ -508,14 +530,14 @@
       if(typeof review.reviewId!=='string'||!/^[a-f0-9]{64}$/.test(review.reviewId))throw Error('UNKNOWN');
       if(!sha(review.currentWebSha)||!sha(review.currentApiSha))throw Error('UNKNOWN');
       context.candidate=review.candidateSha;context.simulated=review.executionMode==='OFFLINE_TEST_FAKE';
-      if(review.executionMode==='LIVE_DEVTEST_CONFIGURED'){
+      if(['LIVE_DEVTEST_CONFIGURED','LIVE_CLIENT_IPHONE_CONFIGURED'].includes(review.executionMode)){
         oneMessage(review.credentialMode==='WINDOWS_PROTECTED'?'Se verifică accesul Railway. Dacă este necesar, completează fereastra locală mascată.':'Deschide terminalul lansatorului Update Manager și introdu tokenul de proiect DevTest; acesta nu este afișat. Verificarea continuă automat.');
         const collected=await oneRequest('/web-only-oneclick/credential',true,review.reviewId);
         if(n!==generation||localEnded)return;
         if(collected?.state!=='CREDENTIAL_COLLECTED'||collected.authorizedToDeploy!==false||!sameTarget(collected.target,expected)||collected.candidateSha!==review.candidateSha||collected.currentWebSha!==review.currentWebSha||collected.currentApiSha!==review.currentApiSha||collected.api!=='UNCHANGED')throw Error('PREPARATION_REVIEW_REQUIRED');
       }
       const kind=context.simulated?'SIMULATĂ':'REALĂ';
-      const recoveryMessage=id!=='development-test'?'':review.recovery?.restorePolicy==='DEVTEST_STATIC_ICONS_EXCEPTION'?' Candidat eligibil: doar pictograme PNG statice verificate. Restore baza de date: NOT_TESTED; backupul și datele Storage nu sunt certificate.':' Restore baza de date: NOT_TESTED; obiectele de test excluse.';
+      const recoveryMessage=id==='client-production'&&review.recovery?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'?' Politică Client limitată corecției iPhone aprobate și revenirii Web; nu certifică backup sau restore PostgreSQL/Storage.':id!=='development-test'?'':review.recovery?.restorePolicy==='DEVTEST_STATIC_ICONS_EXCEPTION'?' Candidat eligibil: doar pictograme PNG statice verificate. Restore baza de date: NOT_TESTED; backupul și datele Storage nu sunt certificate.':' Restore baza de date: NOT_TESTED; obiectele de test excluse.';
       if(!confirm('Confirmi o singură instalare '+kind+' WEB_ONLY?\nȚintă: '+id+'\nProiect: '+expected.projectId+'\nMediu: '+expected.environmentId+'\nWeb: '+expected.webServiceId+' / '+review.currentWebSha+'\nCandidat: '+review.candidateSha+'\nAPI neschimbat: '+expected.apiServiceId+' / '+review.currentApiSha+'\nRecuperare: deploymentul Web anterior verificat; revenirea necesită aprobare separată.'+recoveryMessage+(context.simulated?'\nNu se trimite un deployment real.':'\nSe poate trimite un deployment real către Railway.'))) {try{await oneRequest('/web-only-oneclick/cancel',true,review.reviewId)}catch{}oneMessage('Operație anulată; nu s-a trimis deployment.');return;}
       oneMessage('Se verifică din nou dovezile și se pregătește instalarea…');
       let sent;
@@ -523,7 +545,7 @@
       if(sent?.authorizedToDeploy!==false||sent.executionMode!==review.executionMode||!uuid(sent.operationId))return showReconcile(context,'UNKNOWN — răspunsul instalării nu poate fi confirmat.');
       context.operationId=sent.operationId;oneLocked=true;setButton();
       if(sent.state!=='DISPATCH_RECORDED')return showReconcile(context,'RECONCILIATION_REQUIRED — rezultatul instalării este incert.');
-      oneMessage('Deployment trimis; se verifică automat Web, API și sănătatea aplicației. Dacă este necesar, conectează-te la aplicația Development/Test.');
+      oneMessage('Deployment trimis; se verifică automat Web, API și sănătatea aplicației. Dacă este necesar, conectează-te la aplicația instanței selectate.');
       await inspectOneResult(context,true);
     }catch(error){oneMessage('BLOCKED — '+(oneErrors[error?.message]||'Verificarea nu a putut fi finalizată.'));}
     finally{oneBusy=false;if(!localEnded){target.disabled=false;updates.disabled=!configuration||!(configuration.candidates.length||configuration.devRefs.length);}setButton();}
@@ -551,8 +573,8 @@
       if(current)sharedRecoveryTimer=setTimeout(()=>{if(last===context && context.shared===s)render();},Math.max(0,expiry-Date.now())+1);
     }
     add(area,'p','Înainte de instalare: '+(s.stops.join(', ')||'UNKNOWN')+'. După instalare: identificare deployment, Web, API, sănătate și smoke autentificat.');
-    const simulated=s.executionMode==='OFFLINE_TEST_FAKE', live=id==='development-test'&&s.executionMode==='LIVE_DEVTEST_CONFIGURED'&&s.liveConfigured===true;
-    add(area,'p',simulated?'SIMULAT — NU SE EXECUTĂ DEPLOYMENT.':live?'Mod real configurat numai pentru DevTest; instalarea necesită confirmare separată și toate verificările.':'Execuția reală este dezactivată. authorizedToDeploy=false.');
+    const simulated=s.executionMode==='OFFLINE_TEST_FAKE', live=['development-test','client-production'].includes(id)&&['LIVE_DEVTEST_CONFIGURED','LIVE_CLIENT_IPHONE_CONFIGURED'].includes(s.executionMode)&&s.liveConfigured===true;
+    add(area,'p',simulated?'SIMULAT — NU SE EXECUTĂ DEPLOYMENT.':live?'Mod real configurat pentru ținta selectată; instalarea necesită confirmare separată și toate verificările.':'Execuția reală este dezactivată. authorizedToDeploy=false.');
     const post=async path=>{const r=await fetch(path,{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'});return r.ok?await r.json():null;};
     if(s.confirmationAvailable&&!s.approved){const approve=add(area,'button','Aprobă pregătirea comună Web-only');approve.type='button';approve.addEventListener('click',async()=>{
       const labels={SESSION_REQUIRED_OR_INVALID:'Sesiunea locală a expirat sau nu mai este validă.',FRESH_REVIEW_REQUIRED:'Este necesară o nouă verificare a pregătirii.',SAFETY_EVIDENCE_REQUIRED:'Dovezile proaspete lipsesc, sunt expirate sau contradictorii.',PREPARATION_REVIEW_REQUIRED:'Sursa, deploymenturile sau dovezile s-au schimbat; este necesară o nouă revizuire.',PREPARATION_RECORDED_REVIEW_REQUIRED:'Intenția a fost înregistrată, dar sesiunea s-a schimbat; verifică operațiile locale înainte de o altă încercare.',EVIDENCE_SUPERSEDED:'Sesiunea sau verificarea s-a schimbat.',EVIDENCE_UNAVAILABLE:'Dovezile nu au putut fi reîmprospătate.',JOURNAL_UPGRADE_REQUIRED:'Versiunea jurnalului nu acceptă pregătirea comună.',JOURNAL_UNAVAILABLE:'Jurnalul nu poate fi deschis.',INTENT_BLOCKED_RECONCILIATION_REQUIRED:'Jurnalul a refuzat pregătirea; verifică operațiile anterioare.'};
