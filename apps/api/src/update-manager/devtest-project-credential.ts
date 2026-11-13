@@ -64,9 +64,14 @@ export async function requireValidDevtestProjectCredential(credential: string, s
 export function createDevtestProjectCredentialControl(vault: ViewerCredentialVault, prompt: Prompt, validate: Validator = validateDevtestProjectCredential): DevtestProjectCredentialControl {
   const enter = async (signal?: AbortSignal) => {
     const credential = await prompt(signal);
-    await requireValidDevtestProjectCredential(credential, signal, validate);
+    try { await requireValidDevtestProjectCredential(credential, signal, validate); }
+    catch (error) {
+      const code = error instanceof Error && ["CREDENTIAL_CANCELLED", "CREDENTIAL_REJECTED", "CREDENTIAL_WRONG_TARGET"].includes(error.message) ? error.message : "CREDENTIAL_VALIDATION_UNAVAILABLE";
+      throw Error(code);
+    }
     if (signal?.aborted) throw Error("CREDENTIAL_CANCELLED");
-    await vault.save(credential);
+    try { await vault.save(credential); }
+    catch { throw Error("CREDENTIAL_SAVE_FAILED"); }
     if (signal?.aborted) throw Error("CREDENTIAL_CANCELLED");
     return credential;
   };

@@ -976,6 +976,26 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   },30000);
 });
 
+it('shows HTTP and allowlisted Client setup diagnostics without exposing response bodies or creating an intent',async()=>{
+ await exercise({width:1280,height:800},async page=>{
+  let kind='validation',posts=0;
+  await page.route('**/client-project-credential/**',async route=>{
+   if(new URL(route.request().url()).pathname.endsWith('/status'))return route.fulfill({json:{available:true,authorizedToDeploy:false}});
+   posts++;
+   if(kind==='transport')return route.abort();
+   if(kind==='success')return route.fulfill({json:{state:'REPLACED',authorizedToDeploy:false}});
+   if(kind==='invalid-json')return route.fulfill({status:200,body:'isolated-private-response'});
+   const body=kind==='validation'?'CREDENTIAL_VALIDATION_UNAVAILABLE':kind==='save'?'CREDENTIAL_SAVE_FAILED':kind==='session'?'SESSION_REQUIRED_OR_INVALID':'isolated-private-response';
+   return route.fulfill({status:kind==='session'?401:403,body});
+  });
+  await selectClient(page);await page.locator('#advanced > summary').click();
+  await expect.poll(()=>page.locator('#devtest-project-credential-replace').isVisible()).toBe(true);
+  const cases=[['validation','HTTP 403 — CREDENTIAL_VALIDATION_UNAVAILABLE'],['save','HTTP 403 — CREDENTIAL_SAVE_FAILED'],['session','HTTP 401 — SESSION_REQUIRED_OR_INVALID'],['unknown','HTTP 403 — CREDENTIAL_RESPONSE_UNRECOGNIZED'],['invalid-json','HTTP 200 — CREDENTIAL_RESPONSE_INVALID'],['transport','HTTP NECONFIRMAT — CREDENTIAL_TRANSPORT_FAILED'],['success','HTTP 200 — REPLACED']] as const;
+  for(const [mode,message]of cases){kind=mode;await page.locator('#devtest-project-credential-replace').click();await expect.poll(()=>page.locator('#devtest-project-credential-status').innerText()).toContain(message);expect(await page.locator('#devtest-project-credential-status').innerText()).not.toContain('isolated-private-response');}
+  expect(posts).toBe(cases.length);expect(fixture.journalCalls).toBe(0);expect(fixture.projectActions).toHaveLength(0);expect(fixture.liveCalls).toHaveLength(0);
+ },false,false,'client-production');
+},30000);
+
 it('renders the narrow Client live mode, collects its credential and asks for exactly one confirmation',async()=>{
  await exercise({width:1280,height:800},async page=>{
   const t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!,baseline='155039f0f8dc0459cdfb87ae109901376e760b7f',id='a'.repeat(64);let credentialCalls=0,installCalls=0;const confirmations:string[]=[];

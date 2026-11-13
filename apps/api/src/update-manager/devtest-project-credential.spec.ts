@@ -82,3 +82,19 @@ it('never accepts a DevTest project credential for Client and scopes the Client 
  expect(await validateClientProjectCredential(value,undefined,requester(200,{data:{projectToken:{projectId:d.projectId,environmentId:d.environmentId}}},{}))).toBe('WRONG_TARGET');
  const memory=memoryVault(),control=createClientProjectCredentialControl(memory.vault,async()=>value,async()=> 'VALID');await control.acquire();expect(memory.stored()===value).toBe(true);await control.remove();expect(memory.stored()).toBeNull();
 });
+
+describe('Client credential setup diagnostics with an isolated memory vault',()=>{
+  it.each(['unavailable','unexpected-error'] as const)('separates %s validation from saving and preserves the old credential',async kind=>{
+    const oldValue=secret(),store=memoryVault(oldValue),save=vi.spyOn(store.vault,'save');
+    const control=createClientProjectCredentialControl(store.vault,async()=>secret(),async()=>{if(kind==='unexpected-error')throw Error('isolated-private-provider-detail');return 'UNAVAILABLE';});
+    await expect(control.replace()).rejects.toThrow(/^CREDENTIAL_VALIDATION_UNAVAILABLE$/);
+    expect(save).not.toHaveBeenCalled();expect(store.stored()===oldValue).toBe(true);
+  });
+  it('reports a save failure only after successful validation without exposing vault details',async()=>{
+    const oldValue=secret(),store=memoryVault(oldValue),steps:string[]=[];
+    store.vault.save=async()=>{steps.push('save');throw Error('isolated-private-vault-detail');};
+    const control=createClientProjectCredentialControl(store.vault,async()=>secret(),async()=>{steps.push('validate');return 'VALID';});
+    await expect(control.replace()).rejects.toThrow(/^CREDENTIAL_SAVE_FAILED$/);
+    expect(steps).toEqual(['validate','save']);expect(store.stored()===oldValue).toBe(true);
+  });
+});

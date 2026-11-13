@@ -4,7 +4,7 @@ import { mkdtempSync, existsSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-const f=vi.hoisted(()=>({trusted:new WeakSet<object>(),github:null as any,railway:null as any,diff:null as any,history:null as any,configuration:null as any,smoke:null as any,auth:null as any,connected:true,sends:[] as any[],clientReads:0,appReads:0,devtestReads:0,reject:false,token:''}));
+const f=vi.hoisted(()=>({trusted:new WeakSet<object>(),github:null as any,railway:null as any,diff:null as any,history:null as any,configuration:null as any,smoke:null as any,auth:null as any,connected:true,sends:[] as any[],clientReads:0,appReads:0,devtestReads:0,reject:false,token:'',replaceError:''}));
 vi.mock('./github-candidate',()=>({readVerifiedGitHubCandidate:async()=>f.github,readVerifiedWebOnlyDiff:async()=>f.diff,isTrustedGithubCandidate:(v:any)=>!!v&&f.trusted.has(v),isTrustedWebOnlyDiff:(v:any)=>!!v&&f.trusted.has(v),isTrustedDevtestWebDiff:(v:any)=>!!v&&f.trusted.has(v)}));
 vi.mock('./browser-oauth',()=>({isTrustedBrowserObservation:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserWebHistory:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserSavedConfiguration:(v:any)=>!!v&&f.trusted.has(v),isTrustedBrowserWebSettings:()=>false}));
 vi.mock('./https-health-collector',()=>({collectWebOnlySmoke:async()=>f.smoke,collectDevtestWebSmoke:async()=>null,collectAuthenticatedWebSmoke:async()=>f.auth,collectHttpsHealth:async()=>({status:'UNKNOWN'}),isTrustedDevtestWebSmoke:(v:any)=>!!v&&f.trusted.has(v),isTrustedWebOnlySmoke:(v:any)=>!!v&&f.trusted.has(v),isTrustedAuthenticatedWebSmoke:(v:any)=>!!v&&f.trusted.has(v)}));
@@ -19,7 +19,7 @@ import { DevtestApprovalStore,readDevtestPendingOperations } from './devtest-app
 const roots:string[]=[],servers:ReturnType<typeof createLocalStatusServer>[]=[],stores:DevtestApprovalStore[]=[];
 afterEach(async()=>{vi.restoreAllMocks();for(const s of servers.splice(0))await new Promise<void>(r=>s.close(()=>r()));stores.splice(0);for(const dir of roots.splice(0)){if(dirname(dir)!==resolve(process.cwd())||!dir.includes('.client-iphone-flow-'))throw Error('UNSAFE_TEST_CLEANUP');rmSync(dir,{recursive:true,force:true});}});
 async function setup() {
- f.trusted=new WeakSet();f.connected=true;f.sends=[];f.clientReads=0;f.appReads=0;f.devtestReads=0;f.reject=false;f.token=randomBytes(24).toString('base64url');const now=Date.now(),time={observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString()};
+ f.trusted=new WeakSet();f.connected=true;f.sends=[];f.clientReads=0;f.appReads=0;f.devtestReads=0;f.reject=false;f.replaceError='';f.token=randomBytes(24).toString('base64url');const now=Date.now(),time={observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString()};
  f.github={...time,instanceId:t.id,repository:'BogdanCruceru/barrels-hub',ref:p.ref,sha:p.candidate,status:'VERIFIED_SOURCE',authorizedToDeploy:false,approvedForRelease:false};
  f.railway={...time,instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,services:{web:{serviceId:t.webServiceId,id:p.webId,sha:p.baseline,state:'SUCCESS'},api:{serviceId:t.apiServiceId,id:p.apiId,sha:p.baseline,state:'SUCCESS'}}};
  f.diff={...time,targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,webServiceId:t.webServiceId,apiServiceId:t.apiServiceId,baseSha:p.baseline,candidateSha:p.candidate,ref:p.ref,status:'WEB_FILES_ONLY',source:'GITHUB_API',authorizedToDeploy:false,clientIphone:true};
@@ -28,7 +28,7 @@ async function setup() {
  for(const v of [f.github,f.railway,f.diff,f.configuration,f.history,f.smoke])f.trusted.add(v);
  const dir=mkdtempSync(join(resolve(process.cwd()),'.client-iphone-flow-'));roots.push(dir);const file=join(dir,'isolated.sqlite');
  const storeFactory=()=>{const s=new DevtestApprovalStore(file,{newVersion:5});stores.push(s);return s;};
- const credentials={acquire:async()=>{f.clientReads++;return f.token;},acquireExisting:async()=>{f.clientReads++;return f.token;},replace:async()=>{},remove:async()=>{}};
+ const credentials={acquire:async()=>{f.clientReads++;return f.token;},acquireExisting:async()=>{f.clientReads++;return f.token;},replace:async()=>{if(f.replaceError)throw Error(f.replaceError);},remove:async()=>{}};
  const oauth={begin:async()=>'',close:()=>{f.connected=false;},state:()=>f.connected?'CONNECTED' as const:'DISCONNECTED' as const,read:async()=>f.railway,readWebHistory:async()=>f.history,readClientConfiguration:async()=>f.configuration};
  const pass='isolated-client-operator-password';
  const server=createLocalStatusServer(pass,'isolated',undefined,oauth,undefined,storeFactory,()=>readDevtestPendingOperations(file),async()=>{f.devtestReads++;throw Error('WRONG_CREDENTIAL_ROUTE');},{enabled:true,client:{enabled:true,clientIphone:true,projectCredentials:credentials,appSession:async()=>{f.appReads++;return {token:'isolated-session',userId:'11111111-1111-1111-1111-111111111111'};},projectCredentialCheck:async()=>{if(f.reject)throw Error('CREDENTIAL_WRONG_TARGET');}}});
@@ -40,6 +40,11 @@ async function setup() {
  return {file,get:(url:string)=>send(url,'GET',headers),post:(url:string,review:string)=>send(url,'POST',{...headers,origin:'http://'+host,'x-update-manager-request':'1','content-length':'0','x-update-manager-review':review}),review:async()=>JSON.parse((await send('/web-only-oneclick?target=client-production&selection=client-web-ios-2bdd6989','GET',headers)).body)};
 }
 describe('Client iPhone one-confirmation HTTP flow, isolated journal and provider',()=>{
+ it.each(['CREDENTIAL_VALIDATION_UNAVAILABLE','CREDENTIAL_SAVE_FAILED','isolated-private-error'])('returns only a sanitized setup error for %s without journaling',async code=>{
+  const s=await setup();f.replaceError=code;const result=await s.post('/client-project-credential/replace','');
+  expect(result.status).toBe(403);expect(result.body).toBe(code==='isolated-private-error'?'CREDENTIAL_UNAVAILABLE':code);
+  expect(existsSync(s.file)).toBe(false);expect(f.sends).toHaveLength(0);expect(f.devtestReads).toBe(0);
+ });
  it('routes only Client credentials, fences once and rejects a duplicate confirmation',async()=>{
   const s=await setup(),review=await s.review();expect(review.ready,JSON.stringify({stops:review.stops,recovery:review.recovery,mode:review.executionMode})).toBe(true);expect(review.executionMode).toBe('LIVE_CLIENT_IPHONE_CONFIGURED');expect(existsSync(s.file)).toBe(false);
   expect((await s.post('/web-only-oneclick/credential',review.reviewId)).status).toBe(200);expect(f.clientReads).toBe(1);expect(f.devtestReads).toBe(0);expect(existsSync(s.file)).toBe(false);
