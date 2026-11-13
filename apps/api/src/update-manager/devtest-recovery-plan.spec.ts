@@ -2,14 +2,15 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-const trusted = vi.hoisted(() => ({ github: new WeakSet<object>(), railway: new WeakSet<object>(), diff: new WeakSet<object>(), history: new WeakSet<object>(), settings: new WeakSet<object>(), local: new WeakSet<object>(), smoke: new WeakSet<object>() }));
+const trusted = vi.hoisted(() => ({ github: new WeakSet<object>(), railway: new WeakSet<object>(), diff: new WeakSet<object>(), history: new WeakSet<object>(), settings: new WeakSet<object>(), local: new WeakSet<object>(), smoke: new WeakSet<object>(), saved: new WeakSet<object>() }));
 vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (v: unknown) => !!v && typeof v === "object" && trusted.github.has(v), isTrustedDevtestWebDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v), isTrustedWebOnlyDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v) }));
-vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (v: unknown) => !!v && typeof v === "object" && trusted.railway.has(v), isTrustedBrowserWebHistory: (v: unknown) => !!v && typeof v === "object" && trusted.history.has(v), isTrustedBrowserWebSettings: (v: unknown) => !!v && typeof v === "object" && trusted.settings.has(v) }));
+vi.mock("./browser-oauth", () => ({ isTrustedBrowserSavedConfiguration: (v: unknown) => !!v && typeof v === "object" && trusted.saved.has(v), isTrustedBrowserObservation: (v: unknown) => !!v && typeof v === "object" && trusted.railway.has(v), isTrustedBrowserWebHistory: (v: unknown) => !!v && typeof v === "object" && trusted.history.has(v), isTrustedBrowserWebSettings: (v: unknown) => !!v && typeof v === "object" && trusted.settings.has(v) }));
 vi.mock("./backup-recovery-evidence", async importOriginal => { const original=await importOriginal<typeof import("./backup-recovery-evidence")>(); return {...original,isKnownDevtestChecksum:(v:unknown)=>!!v&&typeof v==='object'&&trusted.local.has(v)}; });
 vi.mock("./https-health-collector",()=>({isTrustedDevtestWebSmoke:(v:unknown)=>!!v&&typeof v==='object'&&trusted.smoke.has(v)}));
 import { createDevtestRecoveryPlan, createWebOnlyRecoveryPlan, isTrustedDevtestRecovery } from "./devtest-recovery-plan";
 import { bindDevtestOperatorApproval, confirmDevtestWebInstall, executeDevtestWebOnly, inspectDevtestWebOnly } from "./devtest-execution-coordinator";
 import { DevtestApprovalStore } from "./devtest-approval-store";
+import { classifyDevtestWebBehavior } from "./devtest-web-behavior";
 import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
 const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!;
 const now = new Date("2026-11-09T10:00:00.000Z"), sha = "a".repeat(40), digest = "b".repeat(64);
@@ -17,6 +18,53 @@ const item = () => ({ present: true as boolean | null, expectedSha256: digest as
 const backup = () => ({ instanceId: t.id, projectId: t.projectId, environmentId: t.environmentId, backupId: "synthetic", capturedAt: "2026-11-09T09:00:00.000Z", artifacts: { database: item(), files: item(), objectStorage: item(), auth: item(), manifest: item() }, restore: { instanceId: t.id, backupId: "synthetic", manifestSha256: digest, completedAt: "2026-11-09T09:30:00.000Z", isolated: true, outcome: "SUCCESS", coverage: { database: true, files: true, objectStorage: true, auth: true, vault: true } }, recoveryPlan: true, rollbackCompatible: true });
 const wrap = (evidence: unknown, schema: unknown = true) => ({ candidateSha: sha, instanceId: t.id, projectId: t.projectId, environmentId: t.environmentId, observedAt: "2026-11-09T09:59:00.000Z", kind: "SIMULATED", backup: evidence, schemaCompatible: schema });
 const check = (r: ReturnType<typeof createDevtestRecoveryPlan>, id: string) => r.checks.find(c => c.id === id)?.status;
+
+function nativeFixture() {
+  const time=new Date('2026-12-02T12:00:00.000Z'),observedAt=new Date(time.getTime()-1000).toISOString(),expiresAt=new Date(time.getTime()+20000).toISOString(),sessionExpiresAt=time.getTime()+60000,base='b'.repeat(40);
+  const github:any={instanceId:t.id,repository:'BogdanCruceru/barrels-hub',ref:'refs/heads/codex/approval-no-self-20261030',sha,status:'VERIFIED_SOURCE',approvedForRelease:false,authorizedToDeploy:false,observedAt,expiresAt};
+  const railway:any={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt,expiresAt,services:{api:{serviceId:t.apiServiceId,id:'11111111-1111-4111-8111-111111111111',sha:'c'.repeat(40),state:'SUCCESS'},web:{serviceId:t.webServiceId,id:'22222222-2222-4222-8222-222222222222',sha:base,state:'SUCCESS'}}};
+  const diff:any={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,baseSha:base,candidateSha:sha,ref:github.ref,status:'WEB_FILES_ONLY',staticReadinessMarkerOnly:false,staticIcons:{status:'VERIFIED',reason:'VERIFIED_PNG_ICONS'},reviewedBuildInputs:'MATCH',apiSourceParity:'MATCH',apiSourceSha:railway.services.api.sha,apiSourceDeploymentId:railway.services.api.id,source:'GITHUB_API',authorizedToDeploy:false,observedAt,expiresAt};
+  const history:any={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',rollback:'PROVIDER_AVAILABILITY_ONLY',authorizedToDeploy:false,observedAt,expiresAt,current:{id:railway.services.web.id,sha:base,canRollback:true},previous:{id:'33333333-3333-4333-8333-333333333333',sha:'d'.repeat(40),createdAt:'2026-11-30T12:00:00.000Z'}};
+  const settings:any={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',scope:'SERVICE_SETTINGS_ONLY',provenance:'VERIFIED',observedAt,expiresAt,preDeploy:'NONE',root:'ROOT',builder:'RAILPACK',dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'ABSENT',configFile:'UNSET',authorizedToDeploy:false};
+  const saved:any={targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,source:'RAILWAY_OAUTH',observedAt,expiresAt,status:'MATCH',staged:'EMPTY',reasons:[],authorizedToDeploy:false,effectiveDeploymentConfiguration:'UNKNOWN',webDeploymentId:railway.services.web.id,webSha:base,apiDeploymentId:railway.services.api.id,apiSha:railway.services.api.sha};
+  trusted.github.add(github);trusted.railway.add(railway);trusted.diff.add(diff);trusted.history.add(history);trusted.settings.add(settings);trusted.saved.add(saved);
+  const context:any={github,railway,diff,history,settings,savedConfiguration:saved,selection:'source',sessionConnected:true,sessionExpiresAt};
+  const input=()=>({targetId:t.id,shared:true,candidateSha:sha,projectId:t.projectId,environmentId:t.environmentId,apiServiceId:t.apiServiceId,webServiceId:t.webServiceId,expectedApiSha:railway.services.api.sha,expectedWebSha:base,intentId:undefined,claim:null,selection:'source',githubProof:github,railwayProof:railway,recoveryContext:context,localObservation:null,sessionExpiresAt,sessionConnected:context.sessionConnected});
+  return {time,github,railway,diff,history,settings,saved,context,input,plan:()=>createDevtestRecoveryPlan(sha,null,time,null,context)};
+}
+
+describe('native configuration reuse and behavior evidence boundaries',()=>{
+  it('reuses the migrated comparator plus Dockerfile proof beyond the legacy cutoff for eligible icons',async()=>{
+    const x=nativeFixture(),plan=x.plan();expect(isTrustedDevtestRecovery(plan)).toBe(true);
+    expect(plan.webOnlyPolicy).toMatchObject({configuration:'PASS',recoveryStatus:'SATISFIED',restore:'NOT_TESTED',restorePolicy:'DEVTEST_STATIC_ICONS_EXCEPTION',behavior:null});
+    const inspection=await inspectDevtestWebOnly(x.input(),null,x.time);
+    expect(inspection.evidenceHash).toMatch(/^[a-f0-9]{64}$/);expect(inspection.stops).not.toContain('WEB_CONFIGURATION_UNVERIFIED');expect(inspection.stops).not.toContain('WEB_COMPATIBILITY_UNVERIFIED');expect(inspection.stops).toContain('OPERATOR_APPROVAL_REQUIRED');expect(inspection.authorizedToDeploy).toBe(false);
+  });
+  it.each([
+    (s:any)=>{s.projectId='wrong';},(s:any)=>{s.environmentId='wrong';},(s:any)=>{s.serviceId='wrong';},(s:any)=>{s.source='DECLARED';},
+    (s:any)=>{s.status='MISMATCH';},(s:any)=>{s.staged='PRESENT';},(s:any)=>{s.reasons=['START_COMMAND'];},(s:any)=>{s.authorizedToDeploy=true;},
+    (s:any)=>{s.webDeploymentId='wrong';},(s:any)=>{s.webSha='e'.repeat(40);},(s:any)=>{s.apiDeploymentId='wrong';},(s:any)=>{s.apiSha='e'.repeat(40);},
+    (s:any)=>{s.expiresAt='2026-12-01T00:00:00.000Z';},(s:any)=>{s.effectiveDeploymentConfiguration='VERIFIED';},
+  ])('rejects a mismatched, incomplete or stale native proof (case %#)',change=>{
+    const x=nativeFixture();change(x.saved);expect(isTrustedDevtestRecovery(x.plan())).toBe(false);expect(x.plan().webOnlyPolicy?.configurationReasons).toContain('NATIVE_SAVED_CONFIGURATION_UNVERIFIED');
+  });
+  it('rejects copied JSON and keeps the override and build-input gates mandatory',()=>{
+    const copied=nativeFixture();copied.context.savedConfiguration={...copied.saved};expect(isTrustedDevtestRecovery(copied.plan())).toBe(false);
+    const override=nativeFixture();override.settings.dockerfileOverride='PRESENT';expect(override.plan().webOnlyPolicy?.configurationReasons).toContain('DOCKERFILE_SELECTION_UNVERIFIED');
+    const build=nativeFixture();build.diff.reviewedBuildInputs='UNKNOWN';expect(build.plan().webOnlyPolicy?.configurationReasons).toContain('CANDIDATE_CONFIGURATION_DIFF_UNVERIFIED');
+    const conflict=nativeFixture();conflict.settings.preDeploy='PRESENT';conflict.settings.root='OTHER';conflict.settings.builder='OTHER';expect(conflict.plan().webOnlyPolicy?.configurationReasons).toEqual(expect.arrayContaining(['PREDEPLOY_UNVERIFIED_OR_PRESENT','WEB_ROOT_UNVERIFIED_OR_UNSUPPORTED','WEB_BUILDER_UNVERIFIED_OR_UNSUPPORTED']));
+  });
+  it('never promotes ordinary behavior or local successful tests to compatibility evidence',async()=>{
+    const x=nativeFixture();x.diff.staticIcons={status:'NOT_STATIC',reason:'UNSUPPORTED_CHANGE'};x.diff.webBehavior=classifyDevtestWebBehavior([{filename:'apps/web/src/Feature.tsx',status:'modified',additions:1,deletions:1,patch:'@@ -1 +1 @@\n-old\n+return <form onSubmit={save} />'}]);x.context.compatibility={status:'PASS',candidateSha:sha,apiSha:x.railway.services.api.sha};
+    const plan=x.plan();expect(plan.webOnlyPolicy).toMatchObject({configuration:'PASS',recoveryStatus:'BLOCKED',behavior:{reason:'WEB_BEHAVIOR_TEST_EVIDENCE_MISSING',candidateSha:sha,apiSha:x.railway.services.api.sha,authorizedToDeploy:false}});expect(isTrustedDevtestRecovery(plan)).toBe(false);
+    const inspection=await inspectDevtestWebOnly(x.input(),null,x.time);expect(inspection.stops).toContain('WEB_BEHAVIOR_TEST_EVIDENCE_MISSING');expect(inspection.evidenceHash).toBeNull();expect(inspection.networkRequest).toBe('NOT_SENT');
+  });
+  it('keeps active API changes, missing rollback and an expired session blocked',async()=>{
+    const api=nativeFixture();api.railway.services.api.sha='e'.repeat(40);expect(isTrustedDevtestRecovery(api.plan())).toBe(false);
+    const rollback=nativeFixture();rollback.history.current.canRollback=false;expect((await inspectDevtestWebOnly(rollback.input(),null,rollback.time)).stops).toContain('WEB_ROLLBACK_UNVERIFIED');
+    const expired=nativeFixture();expired.context.sessionExpiresAt=expired.time.getTime();expired.context.sessionConnected=false;expect(isTrustedDevtestRecovery(expired.plan())).toBe(false);
+  });
+});
 describe("DevTest integrated recovery release plan", () => {
   it("binds the candidate and target but never promotes declarations to evidence", () => {
     const r = createDevtestRecoveryPlan(sha, wrap(backup()), now);

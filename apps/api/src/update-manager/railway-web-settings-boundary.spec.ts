@@ -28,7 +28,7 @@ vi.mock("node:https", async () => {
 });
 
 import { createBrowserOAuth, isTrustedBrowserWebSettings } from "./browser-oauth";
-import { checkTrustedDevtestProjectGrant, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings, readSavedDevtestConfiguration } from "./railway-oauth-transport";
+import { checkTrustedDevtestProjectGrant, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings, readSavedDevtestConfiguration, readTrustedDevtestSelectionSettings } from "./railway-oauth-transport";
 import { DEVTEST_MIGRATION_ADDITIONS } from "./devtest-web-config-migration";
 
 describe("ordinary saved-configuration check", () => {
@@ -78,6 +78,15 @@ describe("ordinary saved-configuration check", () => {
 });
 
 describe("DevTest Railway configuration evidence boundary", () => {
+  it("reuses scoped Dockerfile override proof without legacy metadata or staged-shape queries", async () => {
+    const t=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='development-test')!,service={id:t.webServiceId,projectId:t.projectId},environment={id:t.environmentId,projectId:t.projectId};
+    const instance={serviceId:t.webServiceId,environmentId:t.environmentId,buildCommand:null,startCommand:'synthetic-caddy',preDeployCommand:null,rootDirectory:'/',healthcheckPath:'/',builder:'RAILPACK',dockerfilePath:'Dockerfile.web',railwayConfigFile:null};
+    provider.requests=[];provider.responses=[{data:{service,environment,serviceInstance:instance}},{data:{service,environment,serviceInstance:{...instance,activeDeployments:[{id:'22222222-2222-4222-8222-222222222222',status:'SUCCESS',meta:{commitHash:'a'.repeat(40)}}]},variablesForServiceDeployment:{RAILWAY_DOCKERFILE_PATH:'Dockerfile.web',PRIVATE:'synthetic-private-value'}}}];
+    const proof=await readTrustedDevtestSelectionSettings('synthetic-private-token');
+    expect(isTrustedDevtestWebSettings(proof)).toBe(true);expect(proof).toMatchObject({dockerfile:'EXPECTED_SERVICE_PATH',dockerfileOverride:'VERIFIED_EXPECTED',overrideDeploymentSha:'a'.repeat(40),effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false});
+    expect(provider.requests).toHaveLength(2);expect(provider.requests.every(r=>!r.query.includes('resolvedFileConfig')&&!r.query.includes('environmentStagedChanges')&&!/\bmutation\b/.test(r.query))).toBe(true);
+    expect(JSON.stringify(proof)).not.toMatch(/synthetic-private|PRIVATE/);
+  });
   it("returns authenticated deployment diagnostics through the standalone check without exposing provider values", async () => {
     const target=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='development-test')!,id='22222222-2222-4222-8222-222222222222',sha='b'.repeat(40),pass='synthetic-operator-password-123456';
     const service={id:target.webServiceId,projectId:target.projectId},environment={id:target.environmentId,projectId:target.projectId};

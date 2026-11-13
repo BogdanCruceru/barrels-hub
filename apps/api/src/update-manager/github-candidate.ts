@@ -3,6 +3,7 @@ import { request } from "node:https";
 import { APPROVED_GITHUB_SOURCE_REFS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { isTrustedBrowserObservation } from "./browser-oauth";
 import { invalidStatic, notStatic, staticIconInventory, unknownStatic, verifiedStatic, verifyStaticIconBlob, type StaticIconResult } from "./devtest-static-assets";
+import { classifyDevtestWebBehavior } from "./devtest-web-behavior";
 
 const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/heads/codex/approval-no-self-20261030";
 const REPO_PATH = "/repos/BogdanCruceru/barrels-hub";
@@ -250,7 +251,7 @@ export async function readVerifiedWebOnlyDiff(targetId: unknown, candidateProof:
     const after = await api(path, token);
     const end = Date.now(), expires = Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
     if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
-    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), staticIcons, reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound ? apiService.sha : null, apiSourceDeploymentId: apiBound ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
+    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), staticIcons, webBehavior: target.id === "development-test" && status === "WEB_FILES_ONLY" && obj(compare) ? classifyDevtestWebBehavior(compare.files) : null, reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound ? apiService.sha : null, apiSourceDeploymentId: apiBound ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
 }

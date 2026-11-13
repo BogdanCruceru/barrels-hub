@@ -1,0 +1,46 @@
+import { describe, expect, it } from "vitest";
+import { classifyDevtestWebBehavior, assessDevtestBehaviorEvidence } from "./devtest-web-behavior";
+const candidate = "a".repeat(40), api = { id: "11111111-1111-4111-8111-111111111111", sha: "b".repeat(40) };
+const file = (filename = "apps/web/src/Feature.tsx", line = "return <form onSubmit={save}><button>Save</button></form>") => ({ filename, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+" + line });
+const diff = () => ({ candidateSha: candidate, apiSourceSha: api.sha, apiSourceDeploymentId: api.id, apiSourceParity: "MATCH", reviewedBuildInputs: "MATCH", webBehavior: classifyDevtestWebBehavior([file()]) });
+describe("DevTest behavior risk policy, without an invented test producer", () => {
+  it.each(["apps/web/src/Feature.tsx", "apps/web/src/feature.css", "apps/web/src/feature.ts"])("classifies %s for compatibility testing without approving it", path => {
+    expect(classifyDevtestWebBehavior([file(path)])).toMatchObject({ status: "BEHAVIOR", reason: "COMPATIBILITY_TESTS_REQUIRED", authorizedToDeploy: false });
+    expect(assessDevtestBehaviorEvidence(diff(), candidate, api)).toMatchObject({ status: "BLOCKED", reason: "WEB_BEHAVIOR_TEST_EVIDENCE_MISSING", compatibilityEvidence: "NO_AUTHENTICATED_TEST_PRODUCER", candidateSha: candidate, apiSha: api.sha, apiDeploymentId: api.id, authorizedToDeploy: false });
+  });
+  it("permits ordinary API calls to reach the evidence gate, not an unconditional allowlist", () => {
+    expect(classifyDevtestWebBehavior([file(undefined, "await apiPost('/requests', payload)")]).status).toBe("BEHAVIOR");
+  });
+  it.each(["apps/web/src/auth.tsx", "apps/web/src/api.ts", "apps/web/src/permissions.ts", "apps/web/src/LoginPage.tsx", "apps/web/src/RolesPanel.tsx", "apps/web/src/pwa.ts"])("blocks sensitive module %s", path => {
+    expect(classifyDevtestWebBehavior([file(path)]).status).toBe("SENSITIVE");
+  });
+  it.each(["const roles = []", "document.cookie = 'synthetic-private'", "localStorage.clear()", "fetch('/auth/login')", "const x = {Authorization: value}", "const x = {dangerouslySetInnerHTML: value}", "const x = import(path)", "@import 'synthetic.css'", "background:url(https://example.invalid/a)", "const x = import.meta.env.VITE_API_URL"])("blocks a sensitive changed-line signal (case %#)", line => {
+    expect(classifyDevtestWebBehavior([file(undefined, line)]).status).toBe("SENSITIVE");
+  });
+  it.each(["apps/api/src/app.ts", "packages/contracts/src/index.ts", "apps/web/package.json", "apps/web/src/feature.spec.ts", "apps/web/public/custom.js", "apps/web/src/config.ts", "db/migration.sql"])("blocks unsupported input %s", path => {
+    expect(classifyDevtestWebBehavior([file(path)]).status).not.toBe("BEHAVIOR");
+  });
+  it.each([
+    (f: any) => { delete f.patch; }, (f: any) => { f.additions = 2; }, (f: any) => { f.deletions = 0; },
+    (f: any) => { f.filename = "apps/web/src/../secret.ts"; }, (f: any) => { f.status = "renamed"; },
+  ])("never classifies incomplete or ambiguous changes as ordinary behavior", change => {
+    const f = file(); change(f); expect(classifyDevtestWebBehavior([f]).status).toBe("UNKNOWN");
+  });
+  it("treats deleted modules as requiring specific review", () => {
+    expect(classifyDevtestWebBehavior([{ ...file(), status: "removed" }]).status).toBe("UNSUPPORTED");
+    expect(classifyDevtestWebBehavior([{ ...file("apps/web/src/auth.ts"), status: "removed" }]).status).toBe("SENSITIVE");
+  });
+  it.each([
+    ["WEB_BEHAVIOR_BINDING_MISMATCH", { candidateSha: "c".repeat(40) }],
+    ["WEB_BEHAVIOR_BINDING_MISMATCH", { apiSourceSha: "c".repeat(40) }],
+    ["WEB_BEHAVIOR_BINDING_MISMATCH", { apiSourceDeploymentId: "22222222-2222-4222-8222-222222222222" }],
+    ["WEB_BEHAVIOR_API_SOURCE_UNVERIFIED", { apiSourceParity: "DIFFERENT" }],
+    ["WEB_BEHAVIOR_BUILD_INPUTS_UNVERIFIED", { reviewedBuildInputs: "UNKNOWN" }],
+    ["WEB_BEHAVIOR_SENSITIVE_CHANGE", { webBehavior: classifyDevtestWebBehavior([file("apps/web/src/auth.tsx")]) }],
+  ])("reports %s without accepting a caller's successful test declaration", (reason, change) => {
+    expect(assessDevtestBehaviorEvidence({ ...diff(), ...change, compatibility: "PASS", tests: { status: "SUCCESS" } }, candidate, api)).toMatchObject({ status: "BLOCKED", reason, authorizedToDeploy: false });
+  });
+  it("never exposes patches, filenames, signals or values from classification", () => {
+    expect(JSON.stringify(classifyDevtestWebBehavior([file(undefined, "const password = 'synthetic-private-value'")]))).not.toMatch(/Feature|synthetic-private|password/);
+  });
+});

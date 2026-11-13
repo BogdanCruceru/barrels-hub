@@ -149,7 +149,8 @@ export async function inspectDevtestWebOnly(input: WebOnlyInput, journal: Devtes
   // compatible with the deployed API or data. No general proof producer exists.
   if (isDevtest && policyEvidenceAvailable && policy?.files === "PASS" && diff && isTrustedWebOnlyDiff(diff) && diff.status === "WEB_FILES_ONLY" && diff.staticReadinessMarkerOnly !== true && !(policy.staticIcons === "VERIFIED" && policy.apiSourceParity === "MATCH" && diff.reviewedBuildInputs === "MATCH")) {
     stops.add("WEB_COMPATIBILITY_UNVERIFIED");
-    if (policy.staticReason === "UNSUPPORTED_CHANGE") stops.add("STATIC_ICONS_UNSUPPORTED_CHANGE");
+    if (policy.behavior?.policyVersion === "DEVTEST_WEB_BEHAVIOR_V1") stops.add(policy.behavior.reason);
+    else if (policy.staticReason === "UNSUPPORTED_CHANGE") stops.add("STATIC_ICONS_UNSUPPORTED_CHANGE");
     else if (policy.staticReason === "INVALID_PNG") stops.add("STATIC_ICONS_INVALID_CONTENT");
     else if (policy.staticIcons !== "VERIFIED") stops.add("STATIC_ICONS_EVIDENCE_UNAVAILABLE");
     else if (policy.apiSourceParity !== "MATCH") stops.add("STATIC_ICONS_API_SOURCE_UNVERIFIED");

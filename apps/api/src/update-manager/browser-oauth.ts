@@ -1,10 +1,10 @@
 import { createLocalOAuthSession } from "./railway-oauth-local";
-import { createPersistentViewerOAuthTransport, createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, readTrustedDevtestConfigSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, type DevtestGrantStatus } from "./railway-oauth-transport";
+import { createPersistentViewerOAuthTransport, createRailwayOAuthTransport, isTrustedRailwayReport, readTrustedActiveDeployments, isTrustedDevtestWebSettings, readTrustedDevtestWebSettings, checkTrustedDevtestProjectGrant, isTrustedWebOnlyHistory, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory, type DevtestGrantStatus } from "./railway-oauth-transport";
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import type { BrowserOAuthHooks } from "./local-status-server";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 import { createDevtestConfigMigration, MigrationFailure, SAVED_CONFIGURATION_REASONS, sanitizeSavedConfigurationDiagnostic } from "./devtest-web-config-migration";
-import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration } from "./railway-oauth-transport";
+import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration, readTrustedDevtestSelectionSettings } from "./railway-oauth-transport";
 
 const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
 type Session = ReturnType<typeof createLocalOAuthSession>;
@@ -18,7 +18,7 @@ export const isTrustedBrowserObservation = (value: unknown, instanceId: string) 
 export const isTrustedBrowserWebSettings = (value: unknown) => !!value && typeof value === "object" && verifiedWebSettings.has(value);
 export const isTrustedBrowserWebHistory = (value: unknown) => !!value && typeof value === "object" && verifiedWebHistory.has(value);
 
-export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestConfigSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant, readSavedConfiguration: readSavedDevtestConfiguration, migration: (token, bound) => createDevtestConfigMigration(createDevtestMigrationProvider(token, bound), bound) }), restoreViewer = false): BrowserOAuthHooks {
+export function createBrowserOAuth(factory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestWebSettings, readTrustedDevtestWebHistory, readTrustedWebOnlyHistory), configFactory: (valid: () => boolean) => Session = valid => createLocalOAuthSession(CLIENT_ID, createRailwayOAuthTransport(), Date.now, readTrustedActiveDeployments, valid, readTrustedDevtestSelectionSettings, undefined, undefined, { verifyGrant: checkTrustedDevtestProjectGrant, readSavedConfiguration: readSavedDevtestConfiguration, migration: (token, bound) => createDevtestConfigMigration(createDevtestMigrationProvider(token, bound), bound) }), restoreViewer = false): BrowserOAuthHooks {
   let current: Session | undefined;
   let completed = false;
   let failed = false;

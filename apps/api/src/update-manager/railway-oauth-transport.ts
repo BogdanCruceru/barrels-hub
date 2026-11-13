@@ -358,7 +358,7 @@ export async function readTrustedActiveDeployments(token: string, instanceId: un
 }
 
 /** Fixed DevTest Web service settings only. Injected JSON cannot create provider provenance. */
-async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, configOnly: boolean): Promise<WebSettings> {
+async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, configOnly: boolean, selectionOnly = false): Promise<WebSettings> {
   const unknown = (): WebSettings => ({ status: "UNKNOWN", provenance: "UNVERIFIED", observedAt: null, build: "UNKNOWN", start: "UNKNOWN", preDeploy: "UNKNOWN", root: "UNKNOWN", builder: "UNKNOWN", dockerfile: "UNKNOWN", dockerfileOverride: "UNKNOWN", overrideDeploymentId: null, overrideDeploymentSha: null, configFile: "UNKNOWN", supportedServiceSettings: "UNKNOWN", supportedDeploymentId: null, supportedDeploymentSha: null, stagedChanges: "UNKNOWN", effectiveDeploymentConfiguration: "UNKNOWN", authorizedToDeploy: false });
   const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
   if (typeof token !== "string" || !token || token.length > 8192) return unknown();
@@ -400,7 +400,7 @@ async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, c
       } catch { /* Denial, redaction, timeout or malformed data remain unknown. */ }
     }
     let supportedDeploymentId: string | null = null, supportedDeploymentSha: string | null = null, stagedChanges: WebSettings["stagedChanges"] = "UNKNOWN";
-    if (config === null) try {
+    if (config === null && !selectionOnly) try {
       const result = await projectedJson(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: WEB_SUPPORTED_SETTINGS_QUERY, variables: { serviceId: target.webServiceId, environmentId: target.environmentId } }) }, value => {
         if (!object(value) || Object.hasOwn(value,"errors") || !object(value.data)) return null;
         const {service: s, environment: e, serviceInstance: i} = value.data;
@@ -425,7 +425,7 @@ async function readDevtestWebSettingsInternal(token: string, fetcher: Fetcher, c
     } catch { /* Missing provider fields or permissions remain UNKNOWN. */ }
     // Reuse only the existing scoped configuration OAuth session; this is an
     // optional, sanitized diagnostic and cannot authorize a deployment.
-    const deploymentEvidence = configOnly ? await readDevtestWebDeploymentEvidence(token, fetcher) : undefined;
+    const deploymentEvidence = configOnly && !selectionOnly ? await readDevtestWebDeploymentEvidence(token, fetcher) : undefined;
     if (deploymentEvidence?.status === "OBSERVED") {
       if (stagedChanges !== "UNKNOWN" && deploymentEvidence.stagedChanges !== stagedChanges) stagedChanges = "UNKNOWN";
       if (supportedDeploymentId && (supportedDeploymentId !== deploymentEvidence.deploymentId || supportedDeploymentSha !== deploymentEvidence.deploymentSha)) { supportedDeploymentId = null; supportedDeploymentSha = null; stagedChanges = "UNKNOWN"; }
@@ -449,6 +449,14 @@ export async function readTrustedDevtestWebSettings(token: string): Promise<WebS
 /** The elevated DevTest session never enumerates other services' variable names. */
 export async function readTrustedDevtestConfigSettings(token: string): Promise<WebSettings> {
   const report = await readDevtestWebConfigSettings(token, fixedFetch), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
+  if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { Object.freeze(report); trustedSettings.add(report); }
+  return report;
+}
+
+/** Release preparation reuses scoped Dockerfile/override proof. Native settings
+ * are checked by the separate saved comparator, not legacy metadata queries. */
+export async function readTrustedDevtestSelectionSettings(token: string): Promise<WebSettings> {
+  const report = await readDevtestWebSettingsInternal(token, fixedFetch, true, true), now = Date.now(), observed = report.observedAt ? Date.parse(report.observedAt) : NaN;
   if (report.status === "OBSERVED" && Number.isFinite(observed) && observed <= now && now - observed <= 30000) { Object.freeze(report); trustedSettings.add(report); }
   return report;
 }

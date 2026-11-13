@@ -2,7 +2,8 @@ import { APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget } 
 import { createHash } from "node:crypto";
 import { assessBackupRecovery, isKnownDevtestChecksum } from "./backup-recovery-evidence";
 import { isTrustedGithubCandidate, isTrustedDevtestWebDiff } from "./github-candidate";
-import { isTrustedBrowserObservation, isTrustedBrowserWebHistory, isTrustedBrowserWebSettings } from "./browser-oauth";
+import { isTrustedBrowserObservation, isTrustedBrowserWebHistory, isTrustedBrowserWebSettings, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
+import { assessDevtestBehaviorEvidence } from "./devtest-web-behavior";
 import { isTrustedDevtestWebSmoke } from "./https-health-collector";
 import { assessSchemaCompatibilityDeclaration } from "./pre-release-safety";
 import { isFullGitSha } from "./github-railway-comparison";
@@ -40,6 +41,7 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
   // never evidence of a current database backup or a successful restore.
   let webOnlyPolicy: null | { profile: "DEVTEST_WEB_ONLY"; recoveryStatus: "SATISFIED" | "BLOCKED"; source: "PASS" | "UNKNOWN"; files: "PASS" | "BLOCKED" | "UNKNOWN"; historicalMarker: boolean; staticIcons: "VERIFIED" | "NOT_STATIC" | "UNKNOWN"; staticReason: "VERIFIED_PNG_ICONS" | "UNSUPPORTED_CHANGE" | "INVALID_PNG" | "ASSET_PROOF_UNAVAILABLE"; apiSourceParity: "MATCH" | "DIFFERENT" | "UNKNOWN"; sourceConfiguration: "UNCHANGED_AUTHENTICATED_DIFF" | "UNKNOWN"; rollback: "PROVIDER_AVAILABLE" | "UNKNOWN"; storage: "EXCLUDED_DEVTEST_ACCEPTED" | "NO_STORAGE_BEHAVIOR_CHANGE" | "UNKNOWN"; restore: "NOT_TESTED"; restorePolicy: "DEVTEST_WEB_ONLY_EXCEPTION" | "DEVTEST_STATIC_ICONS_EXCEPTION" | "UNKNOWN"; schema: "UNCHANGED_STATIC_MARKER" | "UNCHANGED_STATIC_ICONS" | "UNKNOWN"; configuration: "PASS" | "UNKNOWN"; configurationReasons: readonly string[]; healthMechanism: "PUBLIC_TLS_SHELL_ASSET" | "UNKNOWN"; postChecks: "UNKNOWN"; verdict: "BLOCKED"; authorizedToDeploy: false } = null;
   let verifiedPolicy: null | { kind: "MARKER" | "ICONS"; digest: string; expiresAt: string } = null;
+  let behavior: ReturnType<typeof assessDevtestBehaviorEvidence> | null = null;
   if (obj(context)) {
     const g = context.github as Record<string, any> | undefined, r = context.railway as Record<string, any> | undefined, d = context.diff as Record<string, any> | undefined, h = context.history as Record<string, any> | undefined, settings = context.settings as Record<string, any> | undefined, after = context.afterRailway as Record<string, any> | undefined, smoke = context.smoke as Record<string, any> | undefined;
     const sessionEnd = typeof context.sessionExpiresAt === "number" ? context.sessionExpiresAt : NaN, current = now.getTime();
@@ -51,6 +53,9 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
     const apiSourceParity = diff && d!.apiSourceSha === r!.services.api.sha && d!.apiSourceDeploymentId === r!.services.api.id && (d!.apiSourceParity === "MATCH" || d!.apiSourceParity === "DIFFERENT") ? d!.apiSourceParity as "MATCH" | "DIFFERENT" : "UNKNOWN" as const;
     const staticIcons = diff && d!.staticIcons?.status === "VERIFIED" && d!.staticIcons?.reason === "VERIFIED_PNG_ICONS" ? "VERIFIED" as const : diff && d!.staticIcons?.status === "NOT_STATIC" && ["UNSUPPORTED_CHANGE", "INVALID_PNG"].includes(d!.staticIcons?.reason) ? "NOT_STATIC" as const : "UNKNOWN" as const;
     const staticReason = staticIcons === "VERIFIED" ? "VERIFIED_PNG_ICONS" as const : staticIcons === "NOT_STATIC" && d!.staticIcons.reason === "INVALID_PNG" ? "INVALID_PNG" as const : staticIcons === "NOT_STATIC" ? "UNSUPPORTED_CHANGE" as const : "ASSET_PROOF_UNAVAILABLE" as const;
+    if (diff && d!.staticReadinessMarkerOnly !== true && staticIcons !== "VERIFIED" && d!.webBehavior) behavior = assessDevtestBehaviorEvidence(d!, candidate!, { id: r!.services.api.id, sha: r!.services.api.sha });
+    const saved = context.savedConfiguration as Record<string, any> | undefined;
+    const nativeSaved = !!(source && diff && saved && isTrustedBrowserSavedConfiguration(saved) && saved.targetId === target.id && saved.projectId === target.projectId && saved.environmentId === target.environmentId && saved.serviceId === target.webServiceId && saved.source === "RAILWAY_OAUTH" && saved.status === "MATCH" && saved.staged === "EMPTY" && Array.isArray(saved.reasons) && saved.reasons.length === 0 && saved.authorizedToDeploy === false && saved.effectiveDeploymentConfiguration === "UNKNOWN" && saved.webDeploymentId === r!.services.web.id && saved.webSha === r!.services.web.sha && saved.apiDeploymentId === r!.services.api.id && saved.apiSha === r!.services.api.sha && fresh(saved));
     // Compatibility describes the next build's inputs, not runtime success.
     // The exact reviewed source diff fixes Dockerfile/Caddy/railway.toml; a
     // fresh provider observation must prove either the service path with no
@@ -59,7 +64,7 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
     // only to that legacy mode; native service settings have their own gates.
     const servicePath = settings?.scope === "SERVICE_SETTINGS_ONLY" && settings?.dockerfile === "EXPECTED_SERVICE_PATH" && settings?.dockerfileOverride === "ABSENT";
     const verifiedOverride = settings?.scope === "SERVICE_SETTINGS_AND_VERIFIED_OVERRIDE" && settings?.dockerfileOverride === "VERIFIED_EXPECTED" && (settings?.dockerfile === "UNSET" || settings?.dockerfile === "EXPECTED_SERVICE_PATH") && settings?.overrideDeploymentId === r?.services?.web?.id && settings?.overrideDeploymentSha === r?.services?.web?.sha;
-    const configurationSelection = servicePath ? "FIXED_DOCKERFILE_NO_OVERRIDE" : verifiedOverride ? "FIXED_DOCKERFILE_VERIFIED_OVERRIDE" : "UNKNOWN";
+    const configurationSelection = nativeSaved && (servicePath || verifiedOverride) ? "VERIFIED_NATIVE_SETTINGS_AND_DOCKERFILE_SELECTION" : servicePath ? "FIXED_DOCKERFILE_NO_OVERRIDE" : verifiedOverride ? "FIXED_DOCKERFILE_VERIFIED_OVERRIDE" : "UNKNOWN";
     const settingsTrusted = !!(settings && isTrustedBrowserWebSettings(settings) && settings.targetId === target.id && settings.projectId === target.projectId && settings.environmentId === target.environmentId && settings.serviceId === target.webServiceId && settings.source === "RAILWAY_OAUTH" && settings.provenance === "VERIFIED" && settings.authorizedToDeploy === false && fresh(settings));
     // These fixed diagnostic codes expose neither provider variables nor raw
     // values. A verified Dockerfile alone is not the full configuration.
@@ -75,15 +80,23 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
       if (settings!.preDeploy !== "NONE") configurationReasons.push("PREDEPLOY_UNVERIFIED_OR_PRESENT");
       if (settings!.root !== "ROOT") configurationReasons.push("WEB_ROOT_UNVERIFIED_OR_UNSUPPORTED");
       if (settings!.builder !== "RAILPACK") configurationReasons.push("WEB_BUILDER_UNVERIFIED_OR_UNSUPPORTED");
-      if (nativeServiceSettings) {
+      if (nativeSaved) {
+        // Reuse the authoritative saved native-settings comparator, fresh and
+        // bound to both active deployments, plus the independently read
+        // Dockerfile variable/override proof and immutable reviewed build inputs.
+        // This proves pre-deployment inputs, never a future runtime result.
+        if (settings!.configFile !== "UNSET") configurationReasons.push("CONFIG_AS_CODE_UNVERIFIED_OR_UNSUPPORTED");
+      }
+      if (nativeServiceSettings && !nativeSaved) {
         if (settings!.supportedServiceSettings !== "MATCH" || !source || settings!.supportedDeploymentId !== r!.services.web.id || settings!.supportedDeploymentSha !== r!.services.web.sha) configurationReasons.push("SUPPORTED_SERVICE_SETTINGS_UNVERIFIED");
         if (settings!.stagedChanges !== "NONE") configurationReasons.push("RAILWAY_STAGED_CHANGES_UNVERIFIED");
         // The collector authenticates service settings, not the provider's
         // effective deployment configuration or staged overrides. Fail closed.
         configurationReasons.push("EFFECTIVE_CONFIGURATION_UNVERIFIED");
-      } else if (settings!.configFile !== "EXPECTED_SERVICE_FILE") configurationReasons.push("CONFIG_AS_CODE_UNVERIFIED_OR_UNSUPPORTED");
+      } else if (!nativeServiceSettings && !nativeSaved && settings!.configFile !== "EXPECTED_SERVICE_FILE") configurationReasons.push("CONFIG_AS_CODE_UNVERIFIED_OR_UNSUPPORTED");
     }
     if (!nativeServiceSettings && current >= Date.parse("2026-12-01T00:00:00.000Z")) configurationReasons.push("CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED");
+    if (saved && !nativeSaved) configurationReasons.push("NATIVE_SAVED_CONFIGURATION_UNVERIFIED");
     const configuration = configurationReasons.length === 0;
     // The fixed collector exposes `previous` only for an earlier deployment
     // that Railway reports can roll back. A matching current baseline alone is
@@ -98,7 +111,7 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
     const policySatisfied = markerPolicy || iconsPolicy;
     webOnlyPolicy = { profile: "DEVTEST_WEB_ONLY", recoveryStatus: policySatisfied ? "SATISFIED" : "BLOCKED", source: source ? "PASS" : "UNKNOWN", files: diff ? d!.status === "WEB_FILES_ONLY" ? "PASS" : "BLOCKED" : "UNKNOWN", historicalMarker: !!(diff && d!.staticReadinessMarkerOnly === true), staticIcons, staticReason, apiSourceParity, sourceConfiguration: diff && d!.status === "WEB_FILES_ONLY" && (d!.staticReadinessMarkerOnly === true || staticIcons === "VERIFIED" && d!.reviewedBuildInputs === "MATCH") ? "UNCHANGED_AUTHENTICATED_DIFF" : "UNKNOWN", rollback: history ? "PROVIDER_AVAILABLE" : "UNKNOWN", storage: markerPolicy ? "EXCLUDED_DEVTEST_ACCEPTED" : iconsPolicy ? "NO_STORAGE_BEHAVIOR_CHANGE" : "UNKNOWN", restore: "NOT_TESTED", restorePolicy: markerPolicy ? "DEVTEST_WEB_ONLY_EXCEPTION" : iconsPolicy ? "DEVTEST_STATIC_ICONS_EXCEPTION" : "UNKNOWN", schema: markerPolicy ? "UNCHANGED_STATIC_MARKER" : iconsPolicy ? "UNCHANGED_STATIC_ICONS" : "UNKNOWN", configuration: configuration ? "PASS" : "UNKNOWN", configurationReasons: Object.freeze(configurationReasons), healthMechanism: smokeValid ? "PUBLIC_TLS_SHELL_ASSET" : "UNKNOWN", postChecks: "UNKNOWN", verdict: "BLOCKED", authorizedToDeploy: false };
     if (policySatisfied) {
-      const expiry = Math.min(sessionEnd, ...[g!, r!, d!, h!, settings!].map(value => Date.parse(value.expiresAt)));
+      const expiry = Math.min(sessionEnd, ...[g!, r!, d!, h!, settings!, ...(nativeSaved ? [saved!] : [])].map(value => Date.parse(value.expiresAt)));
       const identity = { profile: "DEVTEST_WEB_ONLY", policyVersion: "STATIC_WEB_RECOVERY_V1", recoveryProcedure: "DEVTEST_WEB_ROLLBACK_V1", repository: "BogdanCruceru/barrels-hub", ref, candidate, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, apiId: r!.services.api.id, apiSha: r!.services.api.sha, webId: r!.services.web.id, webSha: r!.services.web.sha, previousWebId: h!.previous.id, previousWebSha: h!.previous.sha, storage: "DEVTEST_17_DISPOSABLE_OBJECTS", restore: "NOT_TESTED_EXCEPTION", staticMarkerOnly: true, configuration: configurationSelection };
       const iconIdentity = { profile: "DEVTEST_WEB_ONLY", policyVersion: "STATIC_PNG_ICONS_V1", recoveryProcedure: "DEVTEST_WEB_ROLLBACK_V1", repository: "BogdanCruceru/barrels-hub", ref, candidate, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, apiId: r!.services.api.id, apiSha: r!.services.api.sha, webId: r!.services.web.id, webSha: r!.services.web.sha, previousWebId: h!.previous.id, previousWebSha: h!.previous.sha, storage: "NO_STORAGE_BEHAVIOR_CHANGE", restore: "NOT_TESTED", apiSourceParity, configuration: configurationSelection };
       if (Number.isFinite(expiry) && expiry > current) verifiedPolicy = { kind: markerPolicy ? "MARKER" : "ICONS", digest: createHash("sha256").update(JSON.stringify(markerPolicy ? identity : iconIdentity)).digest("hex"), expiresAt: new Date(expiry).toISOString() };
@@ -116,7 +129,7 @@ export function createDevtestRecoveryPlan(candidateSha: unknown, declaration: un
   ];
   const evidenceObservedAt = !invalid && typeof data?.observedAt === "string" ? data.observedAt : null;
   const evidenceFreshness = evidenceObservedAt === null ? "UNKNOWN" : now.getTime() - Date.parse(evidenceObservedAt) > 60000 ? "STALE" : "WITHIN_WINDOW_UNVERIFIED";
-  const result = { targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, candidateSha: candidate, observedAt: Number.isFinite(now.getTime()) ? now.toISOString() : null, expiresAt: verifiedPolicy?.expiresAt ?? null, evidenceDigest: verifiedPolicy?.digest ?? null, evidenceObservedAt, evidenceFreshness, localBackup, webOnlyPolicy: webOnlyPolicy ? Object.freeze(webOnlyPolicy) : null, storageExclusion: verifiedPolicy?.kind === "MARKER" ? Object.freeze({ scope: "DEVTEST_17_DISPOSABLE_OBJECTS" }) : null, provenance: verifiedPolicy ? "VERIFIED_DEVTEST_WEB_POLICY" as const : "UNVERIFIED" as const, declarationKind: data?.kind === "MANUAL" || data?.kind === "SIMULATED" ? data.kind : "NONE", checks: Object.freeze(checks.map(check => Object.freeze(check))), verdict: "BLOCKED" as const, authorizedToDeploy: false as const };
+  const result = { targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, apiServiceId: target.apiServiceId, webServiceId: target.webServiceId, candidateSha: candidate, observedAt: Number.isFinite(now.getTime()) ? now.toISOString() : null, expiresAt: verifiedPolicy?.expiresAt ?? null, evidenceDigest: verifiedPolicy?.digest ?? null, evidenceObservedAt, evidenceFreshness, localBackup, webOnlyPolicy: webOnlyPolicy ? Object.freeze({ ...webOnlyPolicy, behavior }) : null, storageExclusion: verifiedPolicy?.kind === "MARKER" ? Object.freeze({ scope: "DEVTEST_17_DISPOSABLE_OBJECTS" }) : null, provenance: verifiedPolicy ? "VERIFIED_DEVTEST_WEB_POLICY" as const : "UNVERIFIED" as const, declarationKind: data?.kind === "MANUAL" || data?.kind === "SIMULATED" ? data.kind : "NONE", checks: Object.freeze(checks.map(check => Object.freeze(check))), verdict: "BLOCKED" as const, authorizedToDeploy: false as const };
   Object.freeze(result); if (verifiedPolicy) verifiedRecovery.add(result); return result;
 }
 

@@ -21,7 +21,8 @@ vi.mock("node:https", async () => {
     const staticMode=fixture.mode.startsWith('static-'),servedPng=Buffer.from(png);if(fixture.mode==='static-invalid-png')servedPng[100]=servedPng[100]!^1;
     const pngSha = createHash("sha1").update(`blob ${servedPng.length}\0`).update(servedPng).digest("hex");
     const comparison = { base_commit:{sha:comparisonBase},merge_base_commit:{sha:comparisonBase},status:'ahead',total_commits:paged?101:1,ahead_by:paged && fixture.mode==='diff-paged-inconsistent' && secondPage?102:paged?101:1,behind_by:0,commits:paged?(secondPage?commits.slice(100):commits.slice(0,100)):[{sha:'a'.repeat(40)}],files:[{filename:fixture.mode==='diff-api'||apiCompare&&fixture.mode==='api-parity-change'?'apps/api/src/main.ts':staticMode&&!apiCompare?'apps/web/public/pwa-192x192.png':'apps/web/index.html',status:'modified',...(staticMode&&!apiCompare?{sha:pngSha}:{})},...(fixture.mode==='static-mixed'&&!apiCompare?[{filename:'apps/web/src/App.tsx',status:'modified'}]:[])] };
-    const root='1'.repeat(40),apps='2'.repeat(40),web='3'.repeat(40),publicId='4'.repeat(40),treeMode=fixture.mode.startsWith('diff-tree')||staticMode;
+    if(fixture.mode==='diff-behavior'&&!apiCompare)(comparison as any).files=[{filename:'apps/web/src/Feature.tsx',status:'modified',additions:1,deletions:1,patch:'@@ -1 +1 @@\n-old\n+await apiPost("/requests", payload)'}];
+    const root='1'.repeat(40),apps='2'.repeat(40),web='3'.repeat(40),publicId='4'.repeat(40),treeMode=fixture.mode.startsWith('diff-tree')||staticMode||fixture.mode==='diff-behavior';
     const trees:Record<string,unknown>={
       [root]:{sha:root,truncated:false,tree:[{path:'Dockerfile.web',type:'blob',mode:'100644',sha:fixture.mode==='diff-tree-mismatch'?'f'.repeat(40):'e2da41984f56ab70af4a30a8580260886068c0c4'},{path:'Caddyfile',type:'blob',mode:'100644',sha:'880806f58fe509b159e844b4fdf3d91ae1f693ac'},{path:'apps',type:'tree',mode:'040000',sha:apps}]},
       [apps]:{sha:apps,truncated:false,tree:[{path:'web',type:'tree',mode:'040000',sha:web}]},
@@ -36,6 +37,13 @@ import { readVerifiedGitHubCandidate, readVerifiedDevtestWebDiff, isTrustedDevte
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
 beforeEach(() => { fixture.mode = "valid"; fixture.requests = 0; fixture.spawns = 0; fixture.paths = []; fixture.railway = null; });
 describe("fixed GitHub transport with mocks only", () => {
+  it('binds behavior classification to the authenticated candidate and active API without attesting test results', async () => {
+    const github=await readVerifiedGitHubCandidate(),t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='development-test')!,now=Date.now(),id='11111111-1111-1111-1111-111111111111';
+    fixture.railway={instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,source:'RAILWAY_OAUTH',provenance:'VERIFIED',authorizedToDeploy:false,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString(),services:{api:{serviceId:t.apiServiceId,id,state:'SUCCESS',sha:'c'.repeat(40)},web:{serviceId:t.webServiceId,state:'SUCCESS',sha:'b'.repeat(40)}}};
+    fixture.mode='diff-behavior';const proof=await readVerifiedDevtestWebDiff(github,fixture.railway,'source',now+60000,()=>true);
+    expect(isTrustedDevtestWebDiff(proof)).toBe(true);expect(proof).toMatchObject({candidateSha:'a'.repeat(40),apiSourceSha:'c'.repeat(40),apiSourceDeploymentId:id,apiSourceParity:'MATCH',reviewedBuildInputs:'MATCH',webBehavior:{status:'BEHAVIOR',reason:'COMPATIBILITY_TESTS_REQUIRED',categories:['REACT_UI'],authorizedToDeploy:false},authorizedToDeploy:false});
+    expect(JSON.stringify(proof)).not.toMatch(/payload|Feature|apiPost|synthetic-secret/);
+  });
   it("verifies a stable private repository ref and never returns the credential", async () => {
     const r = await readVerifiedGitHubCandidate(); expect(r).toMatchObject({ status: "VERIFIED_SOURCE", sha: "a".repeat(40), approvedForRelease: false, authorizedToDeploy: false });
     expect(fixture.spawns).toBe(1); expect(fixture.requests).toBe(4); expect(fixture.paths[1]).toBe('/repos/BogdanCruceru/barrels-hub/git/ref/heads/codex/approval-no-self-20261030'); expect(fixture.paths[2]).toBe('/repos/BogdanCruceru/barrels-hub/git/commits/'+'a'.repeat(40)); expect(fixture.paths[1]).toBe(fixture.paths[3]); expect(JSON.stringify(r)).not.toContain("synthetic-secret");
