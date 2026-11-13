@@ -413,12 +413,37 @@
   const stopLabels={TARGET_SPECIFIC_CANDIDATE_UNVERIFIED:'Sursa candidatului nu este verificată.',GITHUB_EVIDENCE_REQUIRED:'Sursa GitHub nu este verificată.',RAILWAY_EVIDENCE_REQUIRED:'Versiunile Railway nu sunt verificate.',PATCH_INCLUSION_UNVERIFIED:'Includerea corecției nu este verificată independent.',CURRENT_TARGET_UNVERIFIED:'Versiunile curente Railway nu sunt verificate.',RELEASE_APPROVAL_MISSING:'Lipsește aprobarea separată pentru release.',OPERATOR_APPROVAL_REQUIRED:'Lipsește aprobarea explicită a operatorului.',LOCAL_INTENT_MISSING:'Nu există o intenție locală pentru această operație.',RECONCILIATION_REQUIRED:'O operație anterioară necesită reconciliere.',REAL_EXECUTOR_DISABLED:'Execuția reală este dezactivată.',CANDIDATE_ALREADY_ACTIVE:'Versiunea sursei este deja activă pe Web.',WEB_ONLY_CHANGE_SCOPE_UNVERIFIED:'Lista completă a modificărilor nu a putut fi verificată.',WEB_ONLY_CHANGE_SCOPE_INVALID:'Actualizarea conține modificări în afara domeniului Web permis.',WEB_COMPATIBILITY_UNVERIFIED:'Compatibilitatea acestei actualizări cu API-ul și datele DevTest nu este verificată. Este necesară o dovadă independentă pentru acest candidat.',INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED:'Lipsesc dovezi independente de recuperare; backupul și restaurarea trebuie verificate pentru DevTest.',RECOVERY_UNVERIFIED:'Calea de recuperare nu este verificată.',BACKUP_UNVERIFIED:'Backupul actual nu este verificat.',RESTORE_UNVERIFIED:'Restaurarea nu este verificată.',SCHEMA_UNVERIFIED:'Compatibilitatea schemei nu este verificată.',WEB_CONFIGURATION_UNVERIFIED:'Configurația Web nu este verificată.',AUTHENTICATED_HEALTH_VERIFICATION_UNAVAILABLE:'Verificarea autentificată a sănătății Web nu este disponibilă.'};
   Object.assign(stopLabels,{CONFIG_AS_CODE_LEGACY_CUTOFF_REACHED:'Configurația Railway veche a expirat; este necesară o configurație suportată.',SUPPORTED_SERVICE_SETTINGS_UNVERIFIED:'Setările serviciului Web DevTest nu sunt verificate complet.',RAILWAY_STAGED_CHANGES_UNVERIFIED:'Există modificări Railway în așteptare sau starea lor nu poate fi verificată.',EFFECTIVE_CONFIGURATION_UNVERIFIED:'Configurația efectivă Railway nu poate fi confirmată; instalarea rămâne blocată.'});
   Object.assign(stopLabels,{STATIC_ICONS_UNSUPPORTED_CHANGE:'Candidatul nu conține exclusiv modificări ale pictogramelor PNG DevTest permise; este necesară verificarea separată a actualizării.',STATIC_ICONS_INVALID_CONTENT:'O pictogramă PNG are conținut sau dimensiuni neacceptate; corectează fișierul și publică un candidat nou.',STATIC_ICONS_EVIDENCE_UNAVAILABLE:'Conținutul pictogramelor sau identitatea fișierelor nu a putut fi verificată în GitHub.',STATIC_ICONS_API_SOURCE_UNVERIFIED:'Sursele API și contractele candidatului nu coincid cu API-ul activ sau nu pot fi verificate.'});
+  const clientConfigurationReasons={
+    IDENTITY_UNVERIFIED:'Răspunsul de configurare nu confirmă identitatea proiectului, mediului sau serviciilor Client.',
+    BASELINE_CHANGED:'Baseline-ul Web/API aprobat nu a fost confirmat în răspunsul de configurare.',
+    STAGED_CHANGES:'Staged nu este confirmat gol: există modificări sau informațiile sunt incomplete.',
+    CLIENT_API_ROUTE_UNVERIFIED:'Nu este confirmată ruta Web către API-ul Client aprobat.',
+    DOCKERFILE_OVERRIDE_UNVERIFIED:'Absența unui override Dockerfile nu a fost confirmată.',
+    CONFIGURATION_UNREADABLE:'Setările Web nu au putut fi citite și legate de ținta Client.',
+    ROOT_DIRECTORY:'Directorul / sau absența unui override de director nu sunt confirmate.',
+    SOURCE_CHANGED:'Repository-ul, branch-ul sau SHA-ul sursei diferă ori nu sunt confirmate.',
+    DOCKERFILE_SELECTION_UNVERIFIED:'Builderul DOCKERFILE și calea Dockerfile.web nu sunt confirmate împreună.',
+    CONFIGURATION_INCOMPLETE:'Railway nu a furnizat toate câmpurile obligatorii ale configurației.',
+    BUILD_COMMAND:'Comanda build suplimentară nu este confirmată ca fiind goală.',
+    START_COMMAND:'Pornirea Web nu este confirmată ca fiind compatibilă cu Caddy.',
+    PRE_DEPLOY_COMMAND:'Comanda pre-deploy nu este confirmată ca fiind goală.',
+    HEALTHCHECK:'Healthcheckul / și timeoutul permis nu sunt confirmate.',
+    RESTART_POLICY:'Politica și limita de restart nu sunt confirmate ca fiind acceptate.',
+    LEGACY_CONFIG_FILE:'Calea legacy railway.toml nu este confirmată ca fiind eliminată.',
+    CONFIGURATION_CONFLICT:'Setările native și câmpurile efective ale serviciului nu coincid.'
+  };
+  function clientConfigurationDetails(policy){
+    if(policy?.restorePolicy!=='CLIENT_IPHONE_WEB_ROLLBACK_V1'||!['CLIENT_IPHONE_WEB_ONLY','CLIENT_WEB_ONLY_STRICT'].includes(policy.profile)||policy.configuration==='PASS')return [];
+    const unavailable='Configurație Client — motiv indisponibil în raport; instalarea rămâne blocată.';
+    if(!Array.isArray(policy.configurationReasons)||!policy.configurationReasons.length||policy.configurationReasons.length>64)return [unavailable];
+    return [...new Set(policy.configurationReasons.map(code=>typeof code==='string'&&Object.prototype.hasOwnProperty.call(clientConfigurationReasons,code)?'Configurație Client — '+code+': '+clientConfigurationReasons[code]:unavailable))];
+  }
   function stopLabel(code,policy){
     if(policy?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'){
       if(['BACKUP_UNVERIFIED','RESTORE_UNVERIFIED','SCHEMA_UNVERIFIED','WEB_COMPATIBILITY_UNVERIFIED'].includes(code))return '';
       if(code==='INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED'){
         if(policy.source!=='PASS'||policy.files!=='PASS')return 'Politica Client acceptă numai patchul iPhone aprobat, pe baseline-ul exact. Sursa și diferența completă trebuie confirmate.';
-        if(policy.configuration!=='PASS')return 'Configurația Web Client nu a fost confirmată. Configurează o singură dată tokenul proiectului Client în Detalii tehnice și diagnostic; verificarea păstrează blocajul pentru setări, rută API sau staged neconfirmate.';
+        if(policy.configuration!=='PASS')return 'Configurația Web Client nu a fost confirmată; consultă motivele de configurare de mai jos. Acest rezultat nu stabilește că tokenul lipsește sau este invalid. Instalarea rămâne blocată.';
         if(policy.rollback!=='PROVIDER_AVAILABLE')return 'Rollbackul către Web Client anterior nu este confirmat de Railway. Instalarea rămâne blocată.';
         return 'Verificarea publică sau dovezile Client au expirat ori sunt incomplete. Nu este solicitat un restore PostgreSQL pentru acest patch.';
       }
@@ -449,7 +474,7 @@
     if(!response.ok){const raw=(await response.text()).trim();throw Error(Object.prototype.hasOwnProperty.call(oneErrors,raw)||Object.prototype.hasOwnProperty.call(resultErrors,raw)?raw:'UNKNOWN');}
     return response.json();
   };
-  const oneMessage=(message)=>{oneResult.replaceChildren();add(oneResult,'p',message);};
+  const oneMessage=(message)=>{oneResult.replaceChildren();add(oneResult,'p',message);if(target.value==='client-production')showResultDiagnostic(message);};
   const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const uuid=value=>typeof value==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(value);
   function renderRecovery(){
@@ -535,7 +560,19 @@
         if(review.retryAfterMs>0&&review.retryAfterMs<=120000){if(Date.now()+review.retryAfterMs>waitDeadline)throw Error('PREPARATION_REVIEW_REQUIRED');oneMessage('Se așteaptă expirarea aprobării locale anterioare; verificarea continuă automat.');await delay(review.retryAfterMs+50);continue;}
         break;
       }
-      if(!review.ready){let reason=review.executionMode==='OFFLINE_ONLY'?oneErrors.REAL_EXECUTOR_DISABLED:review.stops.map(code=>stopLabel(code,review.recovery)).filter(Boolean).join(' ');if(id==='development-test'&&review.recovery?.staticIcons==='VERIFIED')reason='Pictogramele PNG sunt verificate ca statice. '+reason;if(id==='development-test'&&review.stops.includes('WEB_CONFIGURATION_UNVERIFIED')){const config=await read('/oauth/devtest-config/status');if(config?.state==='DISCONNECTED'||config?.state==='FAILED')reason+=' Conectează configurația DevTest numai dacă sesiunea ei a expirat.';}oneMessage('BLOCKED — '+(reason||oneErrors.SAFETY_EVIDENCE_REQUIRED));return;}
+      if(!review.ready){
+        let reason=review.executionMode==='OFFLINE_ONLY'?oneErrors.REAL_EXECUTOR_DISABLED:review.stops.map(code=>stopLabel(code,review.recovery)).filter(Boolean).join(' ');
+        if(id==='development-test'&&review.recovery?.staticIcons==='VERIFIED')reason='Pictogramele PNG sunt verificate ca statice. '+reason;
+        if(id==='development-test'&&review.stops.includes('WEB_CONFIGURATION_UNVERIFIED')){
+          const config=await read('/oauth/devtest-config/status');
+          if(config?.state==='DISCONNECTED'||config?.state==='FAILED')reason+=' Conectează configurația DevTest numai dacă sesiunea ei a expirat.';
+        }
+        const message='BLOCKED — '+(reason||oneErrors.SAFETY_EVIDENCE_REQUIRED);oneMessage(message);
+        if(id==='client-production'&&review.recovery?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'){
+          const details=clientConfigurationDetails(review.recovery);for(const detail of details)add(oneResult,'p',detail);showResultDiagnostic(message,details);
+        }
+        return;
+      }
       if(typeof review.reviewId!=='string'||!/^[a-f0-9]{64}$/.test(review.reviewId))throw Error('UNKNOWN');
       if(!sha(review.currentWebSha)||!sha(review.currentApiSha))throw Error('UNKNOWN');
       context.candidate=review.candidateSha;context.simulated=review.executionMode==='OFFLINE_TEST_FAKE';
@@ -573,6 +610,7 @@
     });
     clearTimeout(sharedRecoveryTimer);clearTimeout(sharedApprovalTimer);
     const s=context.shared;if(!s){add(area,'p','Pregătirea comună: UNKNOWN. Execuția reală este dezactivată.');const disabled=add(area,'button','Instalează Web — dezactivat');disabled.type='button';disabled.disabled=true;return;}
+    if(id==='client-production')for(const detail of clientConfigurationDetails(s.webOnlyPolicy))add(area,'p',detail);
     add(area,'p','Țintă: '+id+'; candidat: '+candidate+'; Web curent: '+(s.currentWebSha||'UNKNOWN')+'; API curent: '+(s.currentApiSha||'UNKNOWN')+' — UNCHANGED.');
     if(s.existingPreparation&&!s.approved)add(area,'p','Există o pregătire locală anterioară; o nouă aprobare explicită necesită aceleași identități și dovezi verificate.');
     if(id==='development-test'){

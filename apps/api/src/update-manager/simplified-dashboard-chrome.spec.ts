@@ -976,6 +976,43 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   },30000);
 });
 
+it('shows Client configurationReasons in one-click and technical diagnostics without blaming the token or bypassing stops',async()=>{
+ await exercise({width:1280,height:800},async page=>{
+  const t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!;let reasons:unknown,reads=0,mutations=0,dialogs=0;
+  await page.route('**/web-only-oneclick**',async route=>{
+   if(route.request().method()!=='GET'){mutations++;return route.fulfill({status:403,body:'UNEXPECTED_TEST_MUTATION'});}
+   reads++;return route.fulfill({json:{ready:false,target:t,candidateSha:candidate,currentWebSha:baseline,currentApiSha:baseline,api:'UNCHANGED',executionMode:'LIVE_CLIENT_IPHONE_CONFIGURED',recovery:{profile:'CLIENT_WEB_ONLY_STRICT',restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1',source:'PASS',files:'PASS',configuration:'UNKNOWN',rollback:'PROVIDER_AVAILABLE',configurationReasons:reasons},stops:['WEB_CONFIGURATION_UNVERIFIED','INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED','OPERATOR_APPROVAL_REQUIRED','LOCAL_INTENT_MISSING'],authorizedToDeploy:false}});
+  });
+  page.on('dialog',dialog=>{dialogs++;void dialog.dismiss();});
+  await selectClient(page);await page.locator('#advanced > summary').click();
+  const cases:unknown[]=[['IDENTITY_UNVERIFIED','CLIENT_API_ROUTE_UNVERIFIED','STAGED_CHANGES','STAGED_CHANGES'],['isolated-private-reason','CREDENTIAL_REJECTED',{raw:'isolated-private-detail'}],[],undefined,'isolated-private-reason'];
+  for(let i=0;i<cases.length;i++){
+   reasons=cases[i];await page.getByRole('button',{name:'Verifică și instalează'}).click();
+   const expected=i===0?'CLIENT_API_ROUTE_UNVERIFIED':'motiv indisponibil în raport';
+   await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain(expected);
+   const main=await page.locator('#oneclick-result').innerText(),technical=await page.locator('#result-diagnostics').innerText();
+   expect(main).toContain('BLOCKED');expect(main).toContain('nu stabilește că tokenul lipsește sau este invalid');expect(main).not.toContain('Configurează o singură dată tokenul');
+   expect(technical).toContain(expected);expect(await page.locator('#primary-diagnostics').isHidden()).toBe(true);
+   for(const value of [main,technical]){expect(value).not.toContain('isolated-private');expect(value).not.toContain('CREDENTIAL_REJECTED');if(i===0){expect(value).toContain('IDENTITY_UNVERIFIED');expect(value).toContain('STAGED_CHANGES');expect(value.match(/STAGED_CHANGES/g)).toHaveLength(1);}else expect(value).not.toContain('CLIENT_API_ROUTE_UNVERIFIED');}
+  }
+  expect(reads).toBe(cases.length);expect(mutations).toBe(0);expect(dialogs).toBe(0);expect(fixture.projectPromptReads).toBe(0);expect(fixture.journalCalls).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+ },false,false,'client-production');
+},30000);
+
+it('shows the same Client configuration reason in the existing read-only shared preflight',async()=>{
+ await exercise({width:1280,height:800},async page=>{
+  const t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!;let reads=0;
+  await page.route('**/web-only-preflight?**',async route=>{
+   expect(route.request().method()).toBe('GET');reads++;
+   return route.fulfill({json:{scope:'WEB_ONLY',target:t,candidateSha:candidate,api:'UNCHANGED',currentWebSha:baseline,currentApiSha:baseline,authorizedToDeploy:false,confirmationAvailable:false,executionMode:'OFFLINE_ONLY',stops:['WEB_CONFIGURATION_UNVERIFIED'],webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT',restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1',configuration:'UNKNOWN',configurationReasons:['CONFIGURATION_INCOMPLETE']}}});
+  });
+  await selectClient(page);await verify(page);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
+  await expect.poll(()=>page.locator('#primary-result').innerText()).toContain('CONFIGURATION_INCOMPLETE');
+  expect(await page.locator('#primary-result').innerText()).toContain('Railway nu a furnizat toate câmpurile obligatorii');
+  expect(await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).count()).toBe(0);expect(reads).toBe(1);expect(fixture.journalCalls).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+ },false,false,'client-production');
+},30000);
+
 it('shows HTTP and allowlisted Client setup diagnostics without exposing response bodies or creating an intent',async()=>{
  await exercise({width:1280,height:800},async page=>{
   let kind='validation',posts=0;
