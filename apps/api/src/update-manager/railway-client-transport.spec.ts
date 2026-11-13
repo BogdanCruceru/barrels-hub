@@ -54,6 +54,14 @@ describe('Client fixed Railway transport diagnostics without live access', () =>
     mockClientConfiguration();const r=await readClientIphoneConfiguration('isolated-fixture');expect(r.status).toBe('MATCH');
     for(const [,options] of fixture.request.mock.calls){expect(Object.keys(options.headers).sort()).toEqual(['authorization','content-type']);expect(options.headers.authorization).toBe('Bearer isolated-fixture');}
   });
+  it('reads normalized proxy and bound timeout evidence through the existing two fixed Client queries',async()=>{
+    const f=mockClientConfiguration();f.raw.data.variablesForServiceDeployment.API_PROXY_UPSTREAM='https://balanced-solace-production-8717.up.railway.app:443/';f.settings.data.serviceInstance.healthcheckTimeout=null;
+    f.raw.data.web.activeDeployments[0].meta.serviceManifest={deploy:{healthcheckPath:'/',healthcheckTimeout:60},PRIVATE_FIXTURE:'isolated-private-meta'};
+    const first=await readClientIphoneConfiguration('isolated-fixture',undefined,'project');expect(first.status).toBe('MATCH');expect(isTrustedClientIphoneConfiguration(first)).toBe(true);expect(fixture.request).toHaveBeenCalledTimes(2);expect(first.authorizedToDeploy).toBe(false);expect(JSON.stringify(first)).not.toContain('isolated-private');
+    f.raw.data.web.activeDeployments[0].meta.serviceManifest.deploy.healthcheckTimeout=120;
+    const changed=await readClientIphoneConfiguration('isolated-fixture',undefined,'project');expect(changed.status).toBe('MATCH');expect(changed.configurationDigest).not.toBe(first.configurationDigest);expect(fixture.request).toHaveBeenCalledTimes(4);
+    expect(f.requests.every(q=>!q.query.includes('mutation')&&!q.query.includes('resolvedFileConfig'))).toBe(true);
+  });
   it.each([
     (q:any)=>q.query=q.query.replace('query ','mutation '),
     (q:any)=>q.query='query Unapproved { me { id } }',

@@ -17,6 +17,28 @@ export const CLIENT_IPHONE = Object.freeze({
 });
 export const clientTarget = approvedWebOnlyTarget('client-production')!;
 const object = (v: any): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+const CLIENT_API_HOST = 'balanced-solace-production-8717.up.railway.app';
+const clientHttpsProxy = new RegExp('^https://' + CLIENT_API_HOST.replace(/\./g, '\\.') + '(?::443)?/?$', 'i');
+function normalizeClientProxy(value: unknown) {
+  if (typeof value !== 'string' || value.length > 2048 || /[^\x21-\x7e]/.test(value)) return null;
+  // Preserve the separately allowed legacy authority without claiming HTTPS.
+  if (value === CLIENT_API_HOST + ':443') return Object.freeze({ kind: 'LEGACY_AUTHORITY', canonical: value });
+  return clientHttpsProxy.test(value) ? Object.freeze({ kind: 'HTTPS', canonical: 'https://' + CLIENT_API_HOST + '/' }) : null;
+}
+const validHealthTimeout = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 300;
+/** Narrow evidence for this field, not certification of the entire runtime.
+ * The authenticated transport seals the report; caller JSON alone cannot. */
+function clientMetadataTimeout(data: any, web: Record<string, any>) {
+  const t = clientTarget, instance = data.web;
+  if (instance?.serviceId !== t.webServiceId || instance.environmentId !== t.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) return null;
+  const deployment = instance.activeDeployments[0], meta = deployment?.meta;
+  if (deployment?.id !== CLIENT_IPHONE.webId || deployment.status !== 'SUCCESS' || !object(meta) || meta.commitHash !== CLIENT_IPHONE.baseline) return null;
+  const deploy = object(meta.serviceManifest) ? meta.serviceManifest.deploy : null;
+  if (!object(deploy) || deploy.healthcheckPath !== '/' || !validHealthTimeout(deploy.healthcheckTimeout)) return null;
+  if (web.deploy != null && !object(web.deploy)) return null;
+  if (object(web.deploy) && Object.hasOwn(web.deploy, 'healthcheckTimeout') && web.deploy.healthcheckTimeout !== null && web.deploy.healthcheckTimeout !== deploy.healthcheckTimeout) return null;
+  return Object.freeze({ source: 'ACTIVE_DEPLOYMENT_META' as const, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, deploymentId: deployment.id as string, sha: meta.commitHash as string, path: '/' as const, value: deploy.healthcheckTimeout });
+}
 export type ClientTransportDiagnostic = Readonly<{
   phase: 'REQUEST_VALIDATION' | 'REQUEST' | 'RESPONSE_READ' | 'RESPONSE_BUILD' | 'UNKNOWN';
   code: 'REQUEST_SHAPE_REJECTED' | 'REQUEST_HEADERS_REJECTED' | 'RESPONSE_BUILD_FAILED' | 'ENOTFOUND' | 'EAI_AGAIN' | 'ECONNREFUSED' | 'ECONNRESET' | 'EPIPE' | 'ENETUNREACH' | 'EHOSTUNREACH' | 'EACCES' | 'EPERM' | 'EPROTO' | 'CERT_HAS_EXPIRED' | 'CERT_NOT_YET_VALID' | 'DEPTH_ZERO_SELF_SIGNED_CERT' | 'SELF_SIGNED_CERT_IN_CHAIN' | 'UNABLE_TO_VERIFY_LEAF_SIGNATURE' | 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY' | 'ERR_TLS_CERT_ALTNAME_INVALID' | 'ABORT_ERR' | 'UNKNOWN';
@@ -77,9 +99,9 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   const issue = (request: 'SNAPSHOT' | 'SETTINGS', field: ClientConfigurationDiagnostic['field'], reason: ClientConfigurationDiagnostic['reason']) => diagnostics.push(Object.freeze({ request, field, reason, httpStatus: null }));
   const fieldIssue = (parent: Record<string, any>, key: string, expected: 'string' | 'number', other: ClientConfigurationDiagnostic['reason']): ClientConfigurationDiagnostic['reason'] => !Object.hasOwn(parent, key) ? 'MISSING' : parent[key] === null ? 'NULL' : typeof parent[key] !== expected ? 'INVALID_TYPE' : other;
   const rendered = d.variablesForServiceDeployment;
-  const apiHost = 'balanced-solace-production-8717.up.railway.app';
+  const apiHost = CLIENT_API_HOST;
   const apiProxy = object(rendered) && typeof rendered.API_PROXY_UPSTREAM === 'string' ? rendered.API_PROXY_UPSTREAM : null;
-  const proxyMatches = apiProxy === 'https://' + apiHost || apiProxy === 'https://' + apiHost + '/' || apiProxy === apiHost + ':443';
+  const normalizedProxy = normalizeClientProxy(apiProxy), proxyMatches = normalizedProxy !== null;
   const apiUrl = object(rendered) ? rendered.VITE_API_URL : null;
   const apiUrlMatches = apiUrl === '/api/v1' || apiUrl === 'https://' + apiHost + '/api/v1' || apiUrl === 'https://romantic-respect-production-2bb8.up.railway.app/api/v1' || apiUrl === 'https://hub.foodstation.ro/api/v1';
   if (!proxyMatches || !apiUrlMatches) {
@@ -95,6 +117,12 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   if (!object(web) || settings?.serviceId !== t.webServiceId || settings.environmentId !== t.environmentId) { reasons.push('CONFIGURATION_UNREADABLE'); return result(); }
   const empty = (v: any) => v === null || v === '';
   const canonical = (v: any) => v === 'Dockerfile.web' || v === '/Dockerfile.web';
+  // Only an explicit null override may inherit proven active-deployment data.
+  // Missing, malformed and out-of-range explicit settings never use a fallback.
+  const timeoutEvidence = validHealthTimeout(settings.healthcheckTimeout)
+    ? Object.freeze({ source: 'SERVICE_INSTANCE' as const, value: settings.healthcheckTimeout })
+    : Object.hasOwn(settings, 'healthcheckTimeout') && settings.healthcheckTimeout === null && settings.healthcheckPath === '/' ? clientMetadataTimeout(d, web) : null;
+  const effectiveTimeout = timeoutEvidence?.value ?? settings.healthcheckTimeout;
   if (web.source?.rootDirectory != null && web.source.rootDirectory !== '/') reasons.push('ROOT_DIRECTORY');
   if (web.source?.commitSha != null && web.source.commitSha !== CLIENT_IPHONE.baseline) reasons.push('SOURCE_CHANGED');
   if (web.source?.repo !== 'BogdanCruceru/barrels-hub' || web.source?.branch !== CLIENT_IPHONE.sourceBranch) reasons.push('SOURCE_CHANGED');
@@ -104,16 +132,19 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   if (!empty(settings.buildCommand) || web.build?.buildCommand != null && web.build.buildCommand !== '') reasons.push('BUILD_COMMAND');
   if (!(empty(settings.startCommand) || settings.startCommand === 'caddy run --config /etc/caddy/Caddyfile --adapter caddyfile')) reasons.push('START_COMMAND');
   if (!(settings.preDeployCommand === null || Array.isArray(settings.preDeployCommand) && settings.preDeployCommand.length === 0)) reasons.push('PRE_DEPLOY_COMMAND');
-  if (settings.healthcheckPath !== '/' || !Number.isSafeInteger(settings.healthcheckTimeout) || settings.healthcheckTimeout < 1 || settings.healthcheckTimeout > 300) {
+  if (settings.healthcheckPath !== '/' || !validHealthTimeout(effectiveTimeout)) {
     reasons.push('HEALTHCHECK');
     if (settings.healthcheckPath !== '/') issue('SETTINGS', 'data.serviceInstance.healthcheckPath', fieldIssue(settings, 'healthcheckPath', 'string', 'UNEXPECTED_PATH'));
-    if (!Number.isSafeInteger(settings.healthcheckTimeout) || settings.healthcheckTimeout < 1 || settings.healthcheckTimeout > 300) issue('SETTINGS', 'data.serviceInstance.healthcheckTimeout', fieldIssue(settings, 'healthcheckTimeout', 'number', Number.isSafeInteger(settings.healthcheckTimeout) ? 'OUT_OF_RANGE' : 'NOT_INTEGER'));
+    if (!validHealthTimeout(effectiveTimeout)) issue('SETTINGS', 'data.serviceInstance.healthcheckTimeout', fieldIssue(settings, 'healthcheckTimeout', 'number', Number.isSafeInteger(settings.healthcheckTimeout) ? 'OUT_OF_RANGE' : 'NOT_INTEGER'));
   }
   if (!['ON_FAILURE', 'ALWAYS', 'NEVER'].includes(settings.restartPolicyType) || !Number.isSafeInteger(settings.restartPolicyMaxRetries) || settings.restartPolicyMaxRetries < 0 || settings.restartPolicyMaxRetries > 100) reasons.push('RESTART_POLICY');
   if (!empty(settings.railwayConfigFile) || web.configFile != null || config?.configFile != null) reasons.push('LEGACY_CONFIG_FILE');
   for (const vars of [web.variables, config?.sharedVariables]) if (object(vars) && Object.hasOwn(vars, 'RAILWAY_DOCKERFILE_PATH')) reasons.push('DOCKERFILE_OVERRIDE_UNVERIFIED');
   // Native overrides must agree with the effective service fields if present.
-  for (const [key, value] of Object.entries(web.deploy ?? {})) if (Object.hasOwn(settings, key) && JSON.stringify(value) !== JSON.stringify(settings[key])) reasons.push('CONFIGURATION_CONFLICT');
-  const digest = reasons.length ? null : createHash('sha256').update(JSON.stringify({ web, settings })).digest('hex');
+  for (const [key, value] of Object.entries(web.deploy ?? {})) {
+    const provenInheritedTimeout = key === 'healthcheckTimeout' && settings.healthcheckTimeout === null && timeoutEvidence?.source === 'ACTIVE_DEPLOYMENT_META' && value === effectiveTimeout;
+    if (Object.hasOwn(settings, key) && JSON.stringify(value) !== JSON.stringify(settings[key]) && !provenInheritedTimeout) reasons.push('CONFIGURATION_CONFLICT');
+  }
+  const digest = reasons.length ? null : createHash('sha256').update(JSON.stringify({ policy: 'CLIENT_IPHONE_CONFIGURATION_V2', target: t, baseline: CLIENT_IPHONE.baseline, webDeploymentId: CLIENT_IPHONE.webId, apiDeploymentId: CLIENT_IPHONE.apiId, web, settings, apiRoute: { source: 'RENDERED_VARIABLES', proxy: normalizedProxy, apiUrl }, healthcheckTimeout: timeoutEvidence })).digest('hex');
   return result(digest);
 }

@@ -86,6 +86,70 @@ describe('approved Client iPhone configuration and exact patch boundary', () => 
     const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('HEALTHCHECK');expect(r.diagnostics).toEqual([{request:'SETTINGS',field:'data.serviceInstance.'+key,reason,httpStatus:null}]);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(JSON.stringify(r)).not.toContain('isolated-private');
   });
   it.each([1,60,300])('keeps the existing permitted timeout %s',timeout=>{const f=configurationFixture();f.service.healthcheckTimeout=timeout;const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('MATCH');expect(r.diagnostics).toEqual([]);});
+  const apiHost='balanced-solace-production-8717.up.railway.app';
+  it.each(['https://'+apiHost,'https://'+apiHost+'/','https://'+apiHost+':443','https://'+apiHost+':443/','HTTPS://'+apiHost.toUpperCase()+':443/'])('normalizes only the approved HTTPS endpoint (%#)',proxy=>{
+    const f=configurationFixture(),before=inspectClientIphoneConfiguration(f.raw,f.settings);f.data.variablesForServiceDeployment.API_PROXY_UPSTREAM=proxy;
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('MATCH');expect(r.configurationDigest).toBe(before.configurationDigest);expect(JSON.stringify(r)).not.toContain(proxy);
+  });
+  it.each([
+    'http://'+apiHost,'https://'+apiHost+':80/','https://'+apiHost+':444/','https://'+apiHost+':0443/',
+    'https://'+apiHost+'.invalid/','https://foreign.invalid/','https://'+apiHost+'.','https://'+apiHost+'@foreign.invalid/',
+    'https://user:isolated-private@'+apiHost+'/','https://@'+apiHost+'/','https://'+apiHost+'/api/v1','https://'+apiHost+'/x/../',
+    'https://'+apiHost+'/?','https://'+apiHost+'/#','https://'+apiHost+'/?isolated-private=1','https://'+apiHost+'/%2e/',
+    'https://'+apiHost+'\\',' https://'+apiHost,'https://'+apiHost+'\n',apiHost,apiHost+':80','service.railway.internal:3000',
+  ])('keeps changed/ambiguous destinations and unsafe syntax blocked (%#)',proxy=>{
+    const f=configurationFixture();f.data.variablesForServiceDeployment.API_PROXY_UPSTREAM=proxy;const r=inspectClientIphoneConfiguration(f.raw,f.settings);
+    expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');expect(r.configurationDigest).toBeNull();expect(r.diagnostics[0]?.reason).toBe('UNAPPROVED_ROUTE');expect(JSON.stringify(r)).not.toContain('isolated-private');
+  });
+  it('fingerprints the legacy authority separately from HTTPS and binds the rendered API URL',()=>{
+    const f=configurationFixture(),https=inspectClientIphoneConfiguration(f.raw,f.settings);f.data.variablesForServiceDeployment.API_PROXY_UPSTREAM=apiHost+':443';
+    const legacy=inspectClientIphoneConfiguration(f.raw,f.settings);expect(legacy.status).toBe('MATCH');expect(legacy.configurationDigest).not.toBe(https.configurationDigest);
+    f.data.variablesForServiceDeployment.VITE_API_URL='https://'+apiHost+'/api/v1';const changed=inspectClientIphoneConfiguration(f.raw,f.settings);expect(changed.status).toBe('MATCH');expect(changed.configurationDigest).not.toBe(legacy.configurationDigest);
+  });
+  function metadataFixture(timeout=60) {
+    const f=configurationFixture();f.service.healthcheckTimeout=null;
+    const deploy:any={healthcheckPath:'/',healthcheckTimeout:timeout};f.data.web.activeDeployments[0].meta.serviceManifest={deploy,PRIVATE_FIXTURE:'isolated-private-meta'};
+    return {...f,deploy};
+  }
+  it.each([1,60,300])('uses an explicit bound metadata timeout %s only for the null override',timeout=>{
+    const f=metadataFixture(timeout),r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('MATCH');expect(r.diagnostics).toEqual([]);expect(r.configurationDigest).toMatch(/^[a-f0-9]{64}$/);expect(r.authorizedToDeploy).toBe(false);expect(isTrustedClientIphoneConfiguration(r)).toBe(false);expect(JSON.stringify(r)).not.toContain('isolated-private-meta');
+  });
+  it.each([
+    (f:any)=>delete f.data.web.activeDeployments[0].meta.serviceManifest,
+    (f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest=null,
+    (f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest='{"deploy":{"healthcheckTimeout":60}}',
+    (f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest=[],
+    (f:any)=>delete f.data.web.activeDeployments[0].meta.serviceManifest.deploy,
+    (f:any)=>delete f.deploy.healthcheckTimeout,
+    ...[null,'60',0,301,1.5].map(value=>(f:any)=>f.deploy.healthcheckTimeout=value),
+    (f:any)=>f.deploy.healthcheckPath='/other',
+    (f:any)=>delete f.deploy.healthcheckPath,
+    (f:any)=>f.data.web.serviceId=t.apiServiceId,
+    (f:any)=>f.data.web.environmentId='foreign',
+    (f:any)=>f.data.web.activeDeployments[0].id=p.apiId,
+    (f:any)=>f.data.web.activeDeployments[0].status='BUILDING',
+    (f:any)=>f.data.web.activeDeployments[0].meta.commitHash=p.candidate,
+    (f:any)=>f.data.web.activeDeployments.push(structuredClone(f.data.web.activeDeployments[0])),
+    (f:any)=>f.web.deploy.healthcheckTimeout=120,
+    (f:any)=>f.web.deploy.healthcheckTimeout='60',
+    (f:any)=>f.web.deploy=[],
+  ])('does not invent a timeout from absent, unbound, invalid or conflicting metadata (%#)',change=>{
+    const f=metadataFixture();change(f);const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('HEALTHCHECK');expect(r.configurationDigest).toBeNull();expect(r.authorizedToDeploy).toBe(false);
+  });
+  it.each([undefined,'60',0,301,1.5])('does not use metadata to repair an invalid explicit timeout (%#)',value=>{
+    const f=metadataFixture();if(value===undefined)delete f.service.healthcheckTimeout;else f.service.healthcheckTimeout=value;
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('HEALTHCHECK');expect(r.configurationDigest).toBeNull();
+  });
+  it('retains all unrelated native conflicts and accepts only the proven inherited timeout',()=>{
+    const f=metadataFixture();f.web.deploy.healthcheckTimeout=60;expect(inspectClientIphoneConfiguration(f.raw,f.settings).status).toBe('MATCH');
+    f.web.deploy.startCommand='isolated-private-command';const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('CONFIGURATION_CONFLICT');expect(r.configurationDigest).toBeNull();expect(JSON.stringify(r)).not.toContain('isolated-private-command');
+  });
+  it('binds the exact metadata value and provenance into the configuration fingerprint',()=>{
+    const f=metadataFixture(),first=inspectClientIphoneConfiguration(f.raw,f.settings);f.deploy.healthcheckTimeout=120;const changed=inspectClientIphoneConfiguration(f.raw,f.settings);
+    expect(first.status).toBe('MATCH');expect(changed.status).toBe('MATCH');expect(changed.configurationDigest).not.toBe(first.configurationDigest);
+    f.data.web.activeDeployments[0].meta.serviceManifest.PRIVATE_FIXTURE='other-isolated-private-meta';expect(inspectClientIphoneConfiguration(f.raw,f.settings).configurationDigest).toBe(changed.configurationDigest);
+    f.service.healthcheckTimeout=120;const direct=inspectClientIphoneConfiguration(f.raw,f.settings);expect(direct.status).toBe('MATCH');expect(direct.configurationDigest).not.toBe(changed.configurationDigest);
+  });
   it('reports all four independent route/health subreasons with immutable safe diagnostics',()=>{
     const f=configurationFixture();f.data.variablesForServiceDeployment={API_PROXY_UPSTREAM:null,VITE_API_URL:42};f.service.healthcheckPath='/isolated-private-path';f.service.healthcheckTimeout=301;
     const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.diagnostics.map(d=>[d.field,d.reason])).toEqual([['data.variablesForServiceDeployment.API_PROXY_UPSTREAM','NULL'],['data.variablesForServiceDeployment.VITE_API_URL','INVALID_TYPE'],['data.serviceInstance.healthcheckPath','UNEXPECTED_PATH'],['data.serviceInstance.healthcheckTimeout','OUT_OF_RANGE']]);expect(Object.isFrozen(r.diagnostics)).toBe(true);expect(r.diagnostics.every(Object.isFrozen)).toBe(true);expect(r.configurationDigest).toBeNull();expect(r.authorizedToDeploy).toBe(false);expect(JSON.stringify(r)).not.toContain('isolated-private');
