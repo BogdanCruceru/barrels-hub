@@ -5,7 +5,9 @@ import { DEVTEST_EVIDENCE_FILES, DEVTEST_EVIDENCE_TREES } from './github-evidenc
 import { readGitHubApiJson as get } from './github-candidate';
 
 const REPO = 'BogdanCruceru/barrels-hub', ID = 1332089315, ROOT = `/repos/${REPO}`;
-const WORKFLOW = '.github/workflows/devtest-web-compatibility.yml', BRANCH = 'codex/approval-no-self-20261030';
+const WORKFLOW = '.github/workflows/devtest-web-compatibility.yml', BRANCH = 'codex/devtest-web-compatibility-ci';
+const CANDIDATE_REF = 'refs/heads/codex/approval-no-self-20261030';
+const runTitle = (candidate: string) => `DevTest Web compatibility: ${candidate}`;
 const TESTS = ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'];
 const object = (v: any): v is Record<string, any> => v !== null && typeof v === 'object' && !Array.isArray(v);
 const sha = (v: any) => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v);
@@ -15,15 +17,29 @@ const capabilities = new WeakSet<object>();
 export const isTrustedGitHubCompatibility = (v: unknown) => !!v && typeof v === 'object' && capabilities.has(v);
 export type CompatibilityObservation = Readonly<{ status: 'VERIFIED' | 'BLOCKED'; reason: string; candidateSha: string; apiSha: string; runId: number | null; reportDigest: string | null; coverage: readonly string[]; observedAt: string; expiresAt: string; source: 'GITHUB_ACTIONS'; authorizedToDeploy: false }>;
 
+const approvedRun = (run: any, candidate: string) => object(run) && integer(run.id) && integer(run.workflow_id) && run.repository?.id === ID && run.repository?.full_name === REPO && run.head_repository?.id === ID && run.head_repository?.full_name === REPO && sha(run.head_sha) && run.head_branch === BRANCH && run.path === WORKFLOW && run.event === 'workflow_dispatch' && run.display_title === runTitle(candidate) && integer(run.run_attempt);
+
+// The title is set by the pinned workflow from its sole exact-SHA input. It is
+// only a lookup hint until the workflow bytes and authenticated GitHub result are
+// verified; a failed newer run for this candidate must never be skipped.
+function latestCandidateRun(runs: any, candidate: string): any {
+  if (!Array.isArray(runs?.workflow_runs) || runs.workflow_runs.length > 100) return null;
+  // An unidentified newer run cannot be assumed to belong to another candidate.
+  if (runs.workflow_runs.some((run: any) => !object(run) || !integer(run.id) || typeof run.display_title !== 'string' || !/^DevTest Web compatibility: [a-f0-9]{40}$/.test(run.display_title))) return null;
+  const matches = runs.workflow_runs.filter((run: any) => run?.display_title === runTitle(candidate));
+  if (!matches.length || matches.some((run: any) => !integer(run?.id))) return null;
+  return matches.reduce((latest: any, run: any) => run.id > latest.id ? run : latest);
+}
+
 /** Pure shape/binding validation is not a trust capability. */
 export function validateCompatibilityReport(report: any, run: any, jobs: any, artifact: any, candidate: string, apiSha: string, now: number): string | null {
-  if (!sha(candidate) || !sha(apiSha) || !object(run) || !integer(run.id) || !integer(run.workflow_id) || run.repository?.id !== ID || run.repository?.full_name !== REPO || run.head_repository?.id !== ID || run.head_repository?.full_name !== REPO || run.head_sha !== candidate || run.head_branch !== BRANCH || run.path !== WORKFLOW || !['push', 'workflow_dispatch'].includes(run.event) || run.status !== 'completed' || run.conclusion !== 'success' || !integer(run.run_attempt)) return 'WORKFLOW_UNAPPROVED_OR_UNSUCCESSFUL';
-  if (!object(jobs) || jobs.total_count !== 1 || !Array.isArray(jobs.jobs) || jobs.jobs.length !== 1 || jobs.jobs[0].name !== 'verify' || jobs.jobs[0].run_id !== run.id || jobs.jobs[0].head_sha !== candidate || jobs.jobs[0].status !== 'completed' || jobs.jobs[0].conclusion !== 'success') return 'REQUIRED_JOB_INCOMPLETE';
+  if (!sha(candidate) || !sha(apiSha) || !approvedRun(run, candidate) || run.status !== 'completed' || run.conclusion !== 'success') return 'WORKFLOW_UNAPPROVED_OR_UNSUCCESSFUL';
+  if (!object(jobs) || jobs.total_count !== 1 || !Array.isArray(jobs.jobs) || jobs.jobs.length !== 1 || jobs.jobs[0].name !== 'verify' || jobs.jobs[0].run_id !== run.id || jobs.jobs[0].head_sha !== run.head_sha || jobs.jobs[0].status !== 'completed' || jobs.jobs[0].conclusion !== 'success') return 'REQUIRED_JOB_INCOMPLETE';
   const steps = jobs.jobs[0].steps;
   if (!Array.isArray(steps) || !['Check nonsecret approved revisions', 'Validate verifier bundle', 'Run isolated compatibility checks', 'Publish trusted report'].every(name => steps.filter((s: any) => s.name === name && s.status === 'completed' && s.conclusion === 'success').length === 1)) return 'REQUIRED_STEPS_INCOMPLETE';
-  if (!object(artifact) || !integer(artifact.id) || artifact.name !== 'devtest-web-compatibility-v1' || artifact.expired !== false || artifact.workflow_run?.id !== run.id || artifact.workflow_run?.repository_id !== ID || artifact.workflow_run?.head_repository_id !== ID || artifact.workflow_run?.head_sha !== candidate || !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) || !integer(artifact.size_in_bytes) || artifact.size_in_bytes > 262144 || Date.parse(artifact.expires_at) <= now) return 'ARTIFACT_UNVERIFIED';
+  if (!object(artifact) || !integer(artifact.id) || artifact.name !== 'devtest-web-compatibility-v1' || artifact.expired !== false || artifact.workflow_run?.id !== run.id || artifact.workflow_run?.repository_id !== ID || artifact.workflow_run?.head_repository_id !== ID || artifact.workflow_run?.head_sha !== run.head_sha || !/^sha256:[a-f0-9]{64}$/.test(artifact.digest) || !integer(artifact.size_in_bytes) || artifact.size_in_bytes > 262144 || Date.parse(artifact.expires_at) <= now) return 'ARTIFACT_UNVERIFIED';
   const p = report?.payload;
-  if (!object(p) || Object.keys(p).sort().join(',') !== 'apiSha,candidateSha,coverage,generatedAt,repository,repositoryId,restore,runAttempt,runId,tests,verifierSha,version,workflowPath,workflowSha256' || report.digest !== hash(JSON.stringify(p)) || p.version !== 'DEVTEST_WEB_API_V2' || p.repository !== REPO || p.repositoryId !== ID || p.candidateSha !== candidate || p.apiSha !== apiSha || !sha(p.verifierSha) || p.workflowPath !== WORKFLOW || p.workflowSha256 !== DEVTEST_EVIDENCE_FILES[WORKFLOW] || p.runId !== run.id || p.runAttempt !== run.run_attempt || p.restore !== 'NOT_TESTED') return 'REPORT_BINDING_OR_DIGEST_MISMATCH';
+  if (!object(p) || Object.keys(p).sort().join(',') !== 'apiSha,candidateRef,candidateSha,coverage,generatedAt,repository,repositoryId,restore,runAttempt,runId,tests,verifierSha,version,workflowPath,workflowSha,workflowSha256' || report.digest !== hash(JSON.stringify(p)) || p.version !== 'DEVTEST_WEB_API_V3' || p.repository !== REPO || p.repositoryId !== ID || p.candidateSha !== candidate || p.candidateRef !== CANDIDATE_REF || p.apiSha !== apiSha || !sha(p.verifierSha) || p.workflowSha !== run.head_sha || p.workflowPath !== WORKFLOW || p.workflowSha256 !== DEVTEST_EVIDENCE_FILES[WORKFLOW] || p.runId !== run.id || p.runAttempt !== run.run_attempt || p.restore !== 'NOT_TESTED') return 'REPORT_BINDING_OR_DIGEST_MISMATCH';
   const generated = Date.parse(p.generatedAt), completed = Date.parse(jobs.jobs[0].completed_at), started = Date.parse(run.run_started_at);
   if (![generated, completed, started, now].every(Number.isFinite) || generated < started || generated > completed || generated > now || now - generated > 72 * 3600000 || completed > now) return 'EVIDENCE_EXPIRED_OR_INVALID_TIME';
   if (!Array.isArray(p.coverage) || p.coverage.length !== 2 || p.coverage[0] !== 'CSS_ONLY' || p.coverage[1] !== 'REQUEST_CREATION_BASIC_V1' || !Array.isArray(p.tests) || p.tests.length !== TESTS.length || !TESTS.every(id => p.tests.filter((t: any) => object(t) && t.id === id && Object.keys(t).sort().join(',') === 'failed,id,passed,skipped' && integer(t.passed) && t.failed === 0 && t.skipped === 0).length === 1)) return 'REQUIRED_TEST_COVERAGE_MISSING';
@@ -74,11 +90,13 @@ export async function collectGitHubCompatibility(candidate: string, apiSha: stri
     if (!sha(candidate) || !sha(apiSha) || !valid()) return result('BLOCKED', 'EVIDENCE_SESSION_EXPIRED');
     const workflow = await get(`${ROOT}/actions/workflows/devtest-web-compatibility.yml`, token);
     if (!integer(workflow?.id) || workflow.path !== WORKFLOW || workflow.state !== 'active') return result('BLOCKED', 'WORKFLOW_NOT_ACTIVATED');
-    const runs = await get(`${ROOT}/actions/workflows/${workflow.id}/runs?head_sha=${candidate}&per_page=10&page=1`, token);
+    const runsPath = `${ROOT}/actions/workflows/${workflow.id}/runs?branch=${encodeURIComponent(BRANCH)}&event=workflow_dispatch&per_page=100&page=1`;
+    const runs = await get(runsPath, token, 2 * 1024 * 1024);
     // Latest attempt only: never fall back from a later failed run to old PASS.
-    if (!Array.isArray(runs.workflow_runs) || !runs.workflow_runs.length) return result('BLOCKED', 'WORKFLOW_EVIDENCE_MISSING');
-    const run = runs.workflow_runs[0]; runId = run.id;
-    if (run.workflow_id !== workflow.id || !integer(runId) || !integer(run.run_attempt)) return result('BLOCKED', 'WORKFLOW_UNAPPROVED_OR_UNSUCCESSFUL');
+    const run = latestCandidateRun(runs, candidate);
+    if (!run) return result('BLOCKED', 'WORKFLOW_EVIDENCE_MISSING');
+    runId = run.id;
+    if (run.workflow_id !== workflow.id || !approvedRun(run, candidate) || run.status !== 'completed' || run.conclusion !== 'success') return result('BLOCKED', 'WORKFLOW_UNAPPROVED_OR_UNSUCCESSFUL');
     const [jobs, artifacts] = await Promise.all([get(`${ROOT}/actions/runs/${runId}/attempts/${run.run_attempt}/jobs?per_page=100`, token), get(`${ROOT}/actions/runs/${runId}/artifacts?per_page=100`, token)]);
     if (artifacts.total_count !== 1 || artifacts.artifacts?.length !== 1) return result('BLOCKED', 'ARTIFACT_UNVERIFIED');
     const artifact = artifacts.artifacts[0];
@@ -97,13 +115,14 @@ export async function collectGitHubCompatibility(candidate: string, apiSha: stri
     if (tree.sha !== verifierCommit.tree.sha || tree.truncated !== false || !Array.isArray(tree.tree) || !Object.entries(DEVTEST_EVIDENCE_TREES).every(([path, expected]) => tree.tree.filter((entry: any) => entry.path === path && entry.type === 'tree' && entry.mode === '040000' && entry.sha === expected).length === 1)) return result('BLOCKED', 'VERIFIER_VERSION_UNAPPROVED');
     const verifiedFiles = await Promise.all(Object.entries(DEVTEST_EVIDENCE_FILES).map(async ([path, expected]) => {
       if (!valid()) return result('BLOCKED', 'EVIDENCE_SESSION_EXPIRED');
-      const revision = path === WORKFLOW ? candidate : report.payload.verifierSha;
+      const revision = path === WORKFLOW ? run.head_sha : report.payload.verifierSha;
       const file = await get(`${ROOT}/contents/${path}?ref=${revision}`, token, 2 * 1024 * 1024);
       return file?.type === 'file' && file.encoding === 'base64' && typeof file.content === 'string' && hash(Buffer.from(file.content.replace(/\n/g, ''), 'base64')) === expected;
     }));
     if (!verifiedFiles.every(v => v === true)) return result('BLOCKED', 'VERIFIER_VERSION_UNAPPROVED');
     const after = await get(`${ROOT}/actions/runs/${runId}`, token);
-    if (!valid() || Date.now() >= observed + 30000 || after.run_attempt !== run.run_attempt || after.status !== 'completed' || after.conclusion !== 'success' || after.head_sha !== candidate || after.workflow_id !== workflow.id) return result('BLOCKED', 'EVIDENCE_CHANGED_OR_SESSION_EXPIRED');
+    const latest = latestCandidateRun(await get(runsPath, token, 2 * 1024 * 1024), candidate);
+    if (!valid() || Date.now() >= observed + 30000 || after.run_attempt !== run.run_attempt || after.head_sha !== run.head_sha || after.workflow_id !== workflow.id || !approvedRun(latest, candidate) || latest.id !== runId || latest.run_attempt !== run.run_attempt || latest.head_sha !== run.head_sha || latest.status !== 'completed' || latest.conclusion !== 'success' || validateCompatibilityReport(report, after, jobs, artifact, candidate, apiSha, Date.now())) return result('BLOCKED', 'EVIDENCE_CHANGED_OR_SESSION_EXPIRED');
     const proof = result('VERIFIED', 'COMPATIBILITY_CSS_ONLY_VERIFIED', report.digest);
     capabilities.add(proof); return proof;
   } catch { return result('BLOCKED', 'GITHUB_COMPATIBILITY_READ_FAILED'); }

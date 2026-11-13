@@ -1,8 +1,9 @@
 {
-  "version": "DEVTEST_WEB_API_V2",
+  "version": "DEVTEST_WEB_API_V3",
   "repository": "BogdanCruceru/barrels-hub",
   "repositoryId": 1332089315,
-  "branch": "codex/approval-no-self-20261030",
+  "ciBranch": "codex/devtest-web-compatibility-ci",
+  "candidateRef": "refs/heads/codex/approval-no-self-20261030",
   "workflow": ".github/workflows/devtest-web-compatibility.yml",
   "job": "verify",
   "artifact": "devtest-web-compatibility-v1",

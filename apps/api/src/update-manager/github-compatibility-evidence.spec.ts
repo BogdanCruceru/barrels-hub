@@ -4,12 +4,12 @@ import { deflateRawSync } from 'node:zlib';
 import { describe, it, expect } from 'vitest';
 import { isTrustedGitHubCompatibility, readCompatibilityArchive, validateCompatibilityReport } from './github-compatibility-evidence';
 const hash = (v: string) => createHash('sha256').update(v).digest('hex');
-const web = 'a'.repeat(40), api = 'b'.repeat(40), time = Date.parse('2026-11-13T08:00:00Z');
+const web = 'a'.repeat(40), api = 'b'.repeat(40), ci = 'c'.repeat(40), time = Date.parse('2026-11-13T08:00:00Z');
 function fixture() {
-  const run: any = { id: 123, workflow_id: 456, repository: { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub' }, head_repository: { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub' }, head_sha: web, head_branch: 'codex/approval-no-self-20261030', path: '.github/workflows/devtest-web-compatibility.yml', event: 'push', status: 'completed', conclusion: 'success', run_attempt: 1, run_started_at: '2026-11-13T07:50:00Z' };
-  const jobs: any = { total_count: 1, jobs: [{ name: 'verify', run_id: 123, head_sha: web, status: 'completed', conclusion: 'success', completed_at: '2026-11-13T07:59:00Z', steps: ['Check nonsecret approved revisions', 'Validate verifier bundle', 'Run isolated compatibility checks', 'Publish trusted report'].map(name => ({ name, status: 'completed', conclusion: 'success' })) }] };
-  const artifact: any = { id: 789, name: 'devtest-web-compatibility-v1', expired: false, workflow_run: { id: 123, repository_id: 1332089315, head_repository_id: 1332089315, head_sha: web }, digest: 'sha256:' + 'c'.repeat(64), size_in_bytes: 1500, expires_at: '2026-11-17T08:00:00Z' };
-  const payload: any = { version: 'DEVTEST_WEB_API_V2', repository: 'BogdanCruceru/barrels-hub', repositoryId: 1332089315, candidateSha: web, apiSha: api, verifierSha: 'd'.repeat(40), workflowPath: run.path, workflowSha256: DEVTEST_EVIDENCE_FILES[run.path], runId: 123, runAttempt: 1, generatedAt: '2026-11-13T07:58:00Z', coverage: ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'], tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'].map(id => ({ id, passed: 2, failed: 0, skipped: 0 })), restore: 'NOT_TESTED' };
+  const run: any = { id: 123, workflow_id: 456, repository: { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub' }, head_repository: { id: 1332089315, full_name: 'BogdanCruceru/barrels-hub' }, head_sha: ci, head_branch: 'codex/devtest-web-compatibility-ci', display_title: `DevTest Web compatibility: ${web}`, path: '.github/workflows/devtest-web-compatibility.yml', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', run_attempt: 1, run_started_at: '2026-11-13T07:50:00Z' };
+  const jobs: any = { total_count: 1, jobs: [{ name: 'verify', run_id: 123, head_sha: ci, status: 'completed', conclusion: 'success', completed_at: '2026-11-13T07:59:00Z', steps: ['Check nonsecret approved revisions', 'Validate verifier bundle', 'Run isolated compatibility checks', 'Publish trusted report'].map(name => ({ name, status: 'completed', conclusion: 'success' })) }] };
+  const artifact: any = { id: 789, name: 'devtest-web-compatibility-v1', expired: false, workflow_run: { id: 123, repository_id: 1332089315, head_repository_id: 1332089315, head_sha: ci }, digest: 'sha256:' + 'c'.repeat(64), size_in_bytes: 1500, expires_at: '2026-11-17T08:00:00Z' };
+  const payload: any = { version: 'DEVTEST_WEB_API_V3', repository: 'BogdanCruceru/barrels-hub', repositoryId: 1332089315, candidateSha: web, candidateRef: 'refs/heads/codex/approval-no-self-20261030', apiSha: api, verifierSha: 'd'.repeat(40), workflowSha: ci, workflowPath: run.path, workflowSha256: DEVTEST_EVIDENCE_FILES[run.path], runId: 123, runAttempt: 1, generatedAt: '2026-11-13T07:58:00Z', coverage: ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'], tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'].map(id => ({ id, passed: 2, failed: 0, skipped: 0 })), restore: 'NOT_TESTED' };
   const report: any = { payload, digest: hash(JSON.stringify(payload)) };
   return { run, jobs, artifact, payload, report, assess: () => validateCompatibilityReport(report, run, jobs, artifact, web, api, time), rehash: () => { report.digest = hash(JSON.stringify(payload)); } };
 }
@@ -26,6 +26,13 @@ describe('authenticated Actions evidence shape and archive boundary', () => {
   it('validates an exact binding without turning caller JSON into a capability', () => { const x = fixture(); expect(x.assess()).toBeNull(); expect(isTrustedGitHubCompatibility(x.report)).toBe(false); });
   it.each([
     (x: any) => { x.run.head_sha = api; }, (x: any) => { x.run.head_repository.id++; },
+    (x: any) => { x.run.head_branch = 'codex/approval-no-self-20261030'; },
+    (x: any) => { x.run.display_title = `DevTest Web compatibility: ${api}`; },
+    (x: any) => { x.run.event = 'push'; },
+    (x: any) => { x.jobs.jobs[0].head_sha = web; },
+    (x: any) => { x.payload.workflowSha = web; x.rehash(); },
+    (x: any) => { x.payload.candidateRef = 'refs/heads/main'; x.rehash(); },
+    (x: any) => { x.payload.version = 'DEVTEST_WEB_API_V2'; x.rehash(); },
     (x: any) => { x.run.path = 'unapproved.yml'; }, (x: any) => { x.run.event = 'pull_request_target'; },
     (x: any) => { x.run.conclusion = 'failure'; }, (x: any) => { x.run.run_attempt = 2; },
     (x: any) => { x.jobs.jobs[0].steps.pop(); }, (x: any) => { x.jobs.jobs[0].conclusion = 'skipped'; },

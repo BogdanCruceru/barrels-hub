@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-const fixture = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), candidate: 'a'.repeat(40), api: 'b'.repeat(40), bytes: Buffer.alloc(0), noRun: false, corrupt: false, wrongPin: false, calls: [] as { url: string; authorization: unknown }[] }));
+const fixture = vi.hoisted(() => ({ get: vi.fn(), request: vi.fn(), candidate: 'a'.repeat(40), api: 'b'.repeat(40), ci: 'c'.repeat(40), bytes: Buffer.alloc(0), noRun: false, corrupt: false, wrongPin: false, mode: '', lists: 0, calls: [] as { url: string; authorization: unknown }[] }));
 vi.mock('./github-candidate', () => ({ readGitHubApiJson: fixture.get }));
 vi.mock('node:https', () => ({ request: fixture.request }));
 vi.mock('./github-evidence-pins', async () => {
@@ -20,20 +20,31 @@ function zip(report: any) {
   return Buffer.concat([l, name, data, c, name, e]);
 }
 beforeEach(() => {
-  fixture.noRun = false; fixture.corrupt = false; fixture.wrongPin = false; fixture.calls = []; fixture.get.mockReset(); fixture.request.mockReset();
+  fixture.noRun = false; fixture.corrupt = false; fixture.wrongPin = false; fixture.mode = ''; fixture.lists = 0; fixture.calls = []; fixture.get.mockReset(); fixture.request.mockReset();
   const now = Date.now(), at = (ms: number) => new Date(now + ms).toISOString();
-  const p = { version: 'DEVTEST_WEB_API_V2', repository: 'BogdanCruceru/barrels-hub', repositoryId: 1332089315, candidateSha: fixture.candidate, apiSha: fixture.api, verifierSha: 'd'.repeat(40), workflowPath: '.github/workflows/devtest-web-compatibility.yml', workflowSha256: createHash('sha256').update('reviewed bytes').digest('hex'), runId: 1, runAttempt: 1, generatedAt: at(-30000), coverage: ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'], tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'].map(id => ({ id, passed: 2, failed: 0, skipped: 0 })), restore: 'NOT_TESTED' };
+  const p = { version: 'DEVTEST_WEB_API_V3', repository: 'BogdanCruceru/barrels-hub', repositoryId: 1332089315, candidateSha: fixture.candidate, candidateRef: 'refs/heads/codex/approval-no-self-20261030', apiSha: fixture.api, verifierSha: 'd'.repeat(40), workflowSha: fixture.ci, workflowPath: '.github/workflows/devtest-web-compatibility.yml', workflowSha256: createHash('sha256').update('reviewed bytes').digest('hex'), runId: 1, runAttempt: 1, generatedAt: at(-30000), coverage: ['CSS_ONLY', 'REQUEST_CREATION_BASIC_V1'], tests: ['web-vitest', 'api-contracts', 'postgres-first-administrator', 'real-web-api-read-only', 'real-web-api-write-permissions'].map(id => ({ id, passed: 2, failed: 0, skipped: 0 })), restore: 'NOT_TESTED' };
   fixture.bytes = zip({ payload: p, digest: createHash('sha256').update(JSON.stringify(p)).digest('hex') });
-  const run = { id: 1, workflow_id: 2, path: p.workflowPath, repository: { id: 1332089315, full_name: p.repository }, head_repository: { id: 1332089315, full_name: p.repository }, head_sha: fixture.candidate, head_branch: 'codex/approval-no-self-20261030', event: 'push', status: 'completed', conclusion: 'success', run_attempt: 1, run_started_at: at(-120000) };
+  const run = { id: 1, workflow_id: 2, path: p.workflowPath, repository: { id: 1332089315, full_name: p.repository }, head_repository: { id: 1332089315, full_name: p.repository }, head_sha: fixture.ci, head_branch: 'codex/devtest-web-compatibility-ci', display_title: `DevTest Web compatibility: ${fixture.candidate}`, event: 'workflow_dispatch', status: 'completed', conclusion: 'success', run_attempt: 1, run_started_at: at(-120000) };
   fixture.get.mockImplementation(async (path: string) => {
-    if (path.includes('/contents/')) return { type: 'file', encoding: 'base64', content: Buffer.from(fixture.wrongPin ? 'unapproved' : 'reviewed bytes').toString('base64') };
+    if (path.includes('/contents/')) {
+      // Application candidates need not contain the CI workflow or producer.
+      if (path.endsWith(`?ref=${fixture.candidate}`)) throw Error('CANDIDATE_HAS_NO_WORKFLOW');
+      return { type: 'file', encoding: 'base64', content: Buffer.from(fixture.wrongPin ? 'unapproved' : 'reviewed bytes').toString('base64') };
+    }
     if (path.includes('/git/commits/')) return { sha: p.verifierSha, tree: { sha: 'e'.repeat(40) } };
     if (path.includes('/git/trees/')) return { sha: 'e'.repeat(40), truncated: false, tree: [{ path: 'apps/web', type: 'tree', mode: '040000', sha: 'f'.repeat(40) }] };
     if (path.endsWith('/actions/workflows/devtest-web-compatibility.yml')) return { id: 2, path: p.workflowPath, state: 'active' };
-    if (path.includes('/runs?')) return { workflow_runs: fixture.noRun ? [] : [run] };
-    if (path.includes('/jobs?')) return { total_count: 1, jobs: [{ name: 'verify', run_id: 1, head_sha: fixture.candidate, status: 'completed', conclusion: 'success', completed_at: at(-10000), steps: ['Check nonsecret approved revisions', 'Validate verifier bundle', 'Run isolated compatibility checks', 'Publish trusted report'].map(name => ({ name, status: 'completed', conclusion: 'success' })) }] };
-    if (path.includes('/artifacts?')) return { total_count: 1, artifacts: [{ id: 3, name: 'devtest-web-compatibility-v1', expired: false, workflow_run: { id: 1, repository_id: 1332089315, head_repository_id: 1332089315, head_sha: fixture.candidate }, digest: 'sha256:' + (fixture.corrupt ? '0'.repeat(64) : createHash('sha256').update(fixture.bytes).digest('hex')), size_in_bytes: fixture.bytes.length, expires_at: at(86400000) }] };
-    if (path.endsWith('/actions/runs/1')) return run;
+    if (path.includes('/runs?')) {
+      fixture.lists++;
+      const other = { ...run, id: 3, display_title: `DevTest Web compatibility: ${fixture.api}` };
+      const failed = { ...run, id: 2, conclusion: 'failure' };
+      if (fixture.mode === 'unidentified-run') return { workflow_runs: [{ ...failed, display_title: null }, run] };
+      if (fixture.mode === 'missing-title') return { workflow_runs: [{ ...run, display_title: '' }] };
+      return { workflow_runs: fixture.noRun ? [] : fixture.mode === 'newer-failed' || fixture.mode === 'new-run' && fixture.lists > 1 ? [failed, run] : fixture.mode === 'other-candidate' ? [other, run] : fixture.mode === 'wrong-branch' ? [{ ...run, head_branch: 'codex/approval-no-self-20261030' }] : [run] };
+    }
+    if (path.includes('/jobs?')) return { total_count: 1, jobs: [{ name: 'verify', run_id: 1, head_sha: fixture.ci, status: 'completed', conclusion: 'success', completed_at: at(-10000), steps: ['Check nonsecret approved revisions', 'Validate verifier bundle', 'Run isolated compatibility checks', 'Publish trusted report'].map(name => ({ name, status: 'completed', conclusion: 'success' })) }] };
+    if (path.includes('/artifacts?')) return { total_count: 1, artifacts: [{ id: 3, name: 'devtest-web-compatibility-v1', expired: false, workflow_run: { id: 1, repository_id: 1332089315, head_repository_id: 1332089315, head_sha: fixture.ci }, digest: 'sha256:' + (fixture.corrupt ? '0'.repeat(64) : createHash('sha256').update(fixture.bytes).digest('hex')), size_in_bytes: fixture.bytes.length, expires_at: at(86400000) }] };
+    if (path.endsWith('/actions/runs/1')) return fixture.mode === 'rerun' ? { ...run, run_attempt: 2 } : fixture.mode === 'changed-ci' ? { ...run, head_sha: fixture.api } : run;
     throw Error('UNEXPECTED_TEST_PATH');
   });
   fixture.request.mockImplementation((url: URL, options: any, callback: any) => {
@@ -48,7 +59,14 @@ describe('fixed authenticated Actions collection (isolated synthetic provider)',
     expect(proof.status).toBe('VERIFIED'); expect(isTrustedGitHubCompatibility(proof)).toBe(true); expect(isTrustedGitHubCompatibility({ ...proof })).toBe(false);
     expect(fixture.calls.map(c => !!c.authorization)).toEqual([true, false]);
     expect(fixture.get.mock.calls.every(c => String(c[0]).startsWith('/repos/BogdanCruceru/barrels-hub/'))).toBe(true);
+    const paths = fixture.get.mock.calls.map(c => String(c[0]));
+    expect(paths).toContain(`/repos/BogdanCruceru/barrels-hub/contents/.github/workflows/devtest-web-compatibility.yml?ref=${fixture.ci}`);
+    expect(paths.filter(p => p.includes('/runs?')).every(p => p.includes('branch=codex%2Fdevtest-web-compatibility-ci&event=workflow_dispatch') && !p.includes('head_sha='))).toBe(true);
   });
   it.each(['noRun', 'corrupt', 'wrongPin'] as const)('blocks %s without authority or fallback to a previous run', async mode => { fixture[mode] = true; expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true)).status).toBe('BLOCKED'); });
   it('makes no request for an expired session', async () => { expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => false)).reason).toBe('EVIDENCE_SESSION_EXPIRED'); expect(fixture.get).not.toHaveBeenCalled(); });
+  it('ignores another candidate without confusing its newer CI run with this candidate', async () => { fixture.mode = 'other-candidate'; expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true)).status).toBe('VERIFIED'); });
+  it.each(['newer-failed', 'wrong-branch', 'rerun', 'changed-ci', 'new-run', 'unidentified-run', 'missing-title'])('blocks %s and never falls back or seals changed evidence', async mode => { fixture.mode = mode; expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => true)).status).toBe('BLOCKED'); });
+  it('expires an in-flight session before sealing proof', async () => { expect((await collectGitHubCompatibility(fixture.candidate, fixture.api, 'fixture-only', () => fixture.lists < 2)).status).toBe('BLOCKED'); });
+  it('rejects a successful CI report for a different active API', async () => { expect((await collectGitHubCompatibility(fixture.candidate, 'e'.repeat(40), 'fixture-only', () => true)).reason).toBe('REPORT_BINDING_OR_DIGEST_MISMATCH'); });
 });
