@@ -2,7 +2,7 @@ import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-re
 import { request as httpsRequest } from "node:https";
 import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, inspectSavedDevtestConfiguration, type SavedConfigurationObservation, type MigrationProvider } from "./devtest-web-config-migration";
 
-import { inspectClientIphoneConfiguration, clientTarget } from './client-iphone-policy';
+import { inspectClientIphoneConfiguration, clientTarget, type ClientConfigurationDiagnostic } from './client-iphone-policy';
 const clientConfigurationProofs = new WeakSet<object>();
 export const isTrustedClientIphoneConfiguration = (v: unknown) => !!v && typeof v === 'object' && clientConfigurationProofs.has(v);
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
@@ -180,12 +180,22 @@ const CLIENT_IPHONE_SNAPSHOT = MIGRATION_SNAPSHOT.replace("query DevtestConfigur
 export async function readClientIphoneConfiguration(token: string, fetcher: Fetcher = fixedFetch, credentialKind: "bearer" | "project" = "bearer") {
   const t = clientTarget, observedAt = new Date().toISOString();
   let report: ReturnType<typeof inspectClientIphoneConfiguration>;
-  try {
-    if (!/^[\x21-\x7e]{1,8192}$/.test(token)) throw Error();
+  const failed = (diagnostics: ClientConfigurationDiagnostic[]) => Object.freeze({ ...inspectClientIphoneConfiguration(null, null, observedAt), diagnostics: Object.freeze(diagnostics.map(v => Object.freeze(v))) });
+  if (!/^[\x21-\x7e]{1,8192}$/.test(token)) {
+    report = failed([{ request: 'CREDENTIAL', field: null, reason: 'CREDENTIAL_UNAVAILABLE', httpStatus: null }]);
+  } else {
     const get = (query: string, variables: object) => json(fetcher, API_URL, { method: 'POST', headers: { ...(credentialKind === 'project' ? { 'Project-Access-Token': token } : { authorization: 'Bearer ' + token }), 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) });
-    const [snapshot, settings] = await Promise.all([get(CLIENT_IPHONE_SNAPSHOT, { projectId: t.projectId, environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId, input: { projectId: t.projectId, environmentId: t.environmentId } }), get(WEB_SETTINGS_QUERY, { serviceId: t.webServiceId, environmentId: t.environmentId })]);
-    report = inspectClientIphoneConfiguration(snapshot, settings, observedAt);
-  } catch { report = inspectClientIphoneConfiguration(null, null, observedAt); }
+    const reads = await Promise.allSettled([get(CLIENT_IPHONE_SNAPSHOT, { projectId: t.projectId, environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId, input: { projectId: t.projectId, environmentId: t.environmentId } }), get(WEB_SETTINGS_QUERY, { serviceId: t.webServiceId, environmentId: t.environmentId })]);
+    const diagnostics: ClientConfigurationDiagnostic[] = [];
+    reads.forEach((read, i) => {
+      if (read.status !== 'rejected') return;
+      const error = read.reason;
+      diagnostics.push({ request: i === 0 ? 'SNAPSHOT' : 'SETTINGS', field: null,
+        reason: error instanceof PermissionDenied ? 'ACCESS_DENIED' : error instanceof ProviderReadFailure ? error.reason : 'READ_FAILED',
+        httpStatus: error instanceof PermissionDenied ? error.statusCode : error instanceof ProviderReadFailure ? error.httpStatus : null });
+    });
+    report = diagnostics.length ? failed(diagnostics) : inspectClientIphoneConfiguration((reads[0] as PromiseFulfilledResult<unknown>).value, (reads[1] as PromiseFulfilledResult<unknown>).value, observedAt);
+  }
   if (fetcher === fixedFetch) clientConfigurationProofs.add(report);
   return report;
 }

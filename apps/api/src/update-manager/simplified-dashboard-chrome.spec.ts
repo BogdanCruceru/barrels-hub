@@ -999,16 +999,45 @@ it('shows Client configurationReasons in one-click and technical diagnostics wit
  },false,false,'client-production');
 },30000);
 
+it('shows exact Client identity fields and read failures in both diagnostics without leaking rejected values',async()=>{
+ await exercise({width:1280,height:800},async page=>{
+  const t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!;let diagnostic:any,reads=0,mutations=0,dialogs=0;
+  await page.route('**/web-only-oneclick**',async route=>{
+   if(route.request().method()!=='GET'){mutations++;return route.fulfill({status:403,body:'UNEXPECTED_TEST_MUTATION'});}
+   reads++;return route.fulfill({json:{ready:false,target:t,candidateSha:candidate,currentWebSha:baseline,currentApiSha:baseline,api:'UNCHANGED',executionMode:'LIVE_CLIENT_IPHONE_CONFIGURED',recovery:{profile:'CLIENT_WEB_ONLY_STRICT',restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1',source:'PASS',files:'PASS',configuration:'UNKNOWN',rollback:'PROVIDER_AVAILABLE',configurationReasons:['IDENTITY_UNVERIFIED'],configurationDiagnostics:[diagnostic]},stops:['WEB_CONFIGURATION_UNVERIFIED','INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED'],authorizedToDeploy:false}});
+  });
+  page.on('dialog',dialog=>{dialogs++;void dialog.dismiss();});
+  await selectClient(page);await page.locator('#advanced > summary').click();
+  const cases:[any,string][]=[
+   [{request:'SNAPSHOT',field:'data.service.projectId',reason:'MISMATCH',httpStatus:null,received:'isolated-private-value'},'data.service.projectId'],
+   [{request:'SETTINGS',field:'data.environment.id',reason:'MISSING',httpStatus:null},'câmp absent'],
+   [{request:'SETTINGS',field:null,reason:'HTTP_ERROR',httpStatus:400},'HTTP 400'],
+   [{request:'SNAPSHOT',field:null,reason:'TIMEOUT',httpStatus:null},'citirea a expirat'],
+   [{request:'SNAPSHOT',field:'errors',reason:'GRAPHQL_ERROR',httpStatus:null,message:'isolated-private-graphql'},'GRAPHQL_ERROR'],
+   [{request:'SNAPSHOT',field:'isolated-private-field',reason:'MISMATCH',httpStatus:null},'motiv indisponibil în raport'],
+   [{request:'isolated-private-request',field:null,reason:'READ_FAILED',httpStatus:null},'motiv indisponibil în raport'],
+   [{request:'SNAPSHOT',field:null,reason:'isolated-private-reason',httpStatus:null},'motiv indisponibil în raport'],
+   [{request:'SNAPSHOT',field:null,reason:'HTTP_ERROR',httpStatus:'isolated-private-status'},'motiv indisponibil în raport'],
+  ];
+  for(const [value,expected] of cases){
+   diagnostic=value;await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain(expected);
+   for(const selector of ['#oneclick-result','#result-diagnostics']){const text=await page.locator(selector).innerText();expect(text).toContain('IDENTITY_UNVERIFIED');expect(text).toContain(expected);expect(text).not.toContain('isolated-private');}
+  }
+  expect(reads).toBe(cases.length);expect(mutations).toBe(0);expect(dialogs).toBe(0);expect(fixture.projectPromptReads).toBe(0);expect(fixture.journalCalls).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+ },false,false,'client-production');
+},30000);
+
 it('shows the same Client configuration reason in the existing read-only shared preflight',async()=>{
  await exercise({width:1280,height:800},async page=>{
   const t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!;let reads=0;
   await page.route('**/web-only-preflight?**',async route=>{
    expect(route.request().method()).toBe('GET');reads++;
-   return route.fulfill({json:{scope:'WEB_ONLY',target:t,candidateSha:candidate,api:'UNCHANGED',currentWebSha:baseline,currentApiSha:baseline,authorizedToDeploy:false,confirmationAvailable:false,executionMode:'OFFLINE_ONLY',stops:['WEB_CONFIGURATION_UNVERIFIED'],webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT',restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1',configuration:'UNKNOWN',configurationReasons:['CONFIGURATION_INCOMPLETE']}}});
+   return route.fulfill({json:{scope:'WEB_ONLY',target:t,candidateSha:candidate,api:'UNCHANGED',currentWebSha:baseline,currentApiSha:baseline,authorizedToDeploy:false,confirmationAvailable:false,executionMode:'OFFLINE_ONLY',stops:['WEB_CONFIGURATION_UNVERIFIED'],webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT',restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1',configuration:'UNKNOWN',configurationReasons:['CONFIGURATION_INCOMPLETE','IDENTITY_UNVERIFIED'],configurationDiagnostics:[{request:'SETTINGS',field:'data.service.id',reason:'NULL',httpStatus:null}]}}});
   });
   await selectClient(page);await verify(page);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
   await expect.poll(()=>page.locator('#primary-result').innerText()).toContain('CONFIGURATION_INCOMPLETE');
   expect(await page.locator('#primary-result').innerText()).toContain('Railway nu a furnizat toate câmpurile obligatorii');
+  expect(await page.locator('#primary-result').innerText()).toContain('data.service.id: valoare nulă [NULL]');
   expect(await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).count()).toBe(0);expect(reads).toBe(1);expect(fixture.journalCalls).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
  },false,false,'client-production');
 },30000);

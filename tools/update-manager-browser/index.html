@@ -436,7 +436,17 @@
     if(policy?.restorePolicy!=='CLIENT_IPHONE_WEB_ROLLBACK_V1'||!['CLIENT_IPHONE_WEB_ONLY','CLIENT_WEB_ONLY_STRICT'].includes(policy.profile)||policy.configuration==='PASS')return [];
     const unavailable='Configurație Client — motiv indisponibil în raport; instalarea rămâne blocată.';
     if(!Array.isArray(policy.configurationReasons)||!policy.configurationReasons.length||policy.configurationReasons.length>64)return [unavailable];
-    return [...new Set(policy.configurationReasons.map(code=>typeof code==='string'&&Object.prototype.hasOwnProperty.call(clientConfigurationReasons,code)?'Configurație Client — '+code+': '+clientConfigurationReasons[code]:unavailable))];
+    const details=policy.configurationReasons.map(code=>typeof code==='string'&&Object.prototype.hasOwnProperty.call(clientConfigurationReasons,code)?'Configurație Client — '+code+': '+clientConfigurationReasons[code]:unavailable);
+    if(policy.configurationReasons.includes('IDENTITY_UNVERIFIED')&&Array.isArray(policy.configurationDiagnostics)&&policy.configurationDiagnostics.length<=2){
+      const requests={SNAPSHOT:'inventar Client',SETTINGS:'setări Web Client',CREDENTIAL:'acces local Client'};
+      const fields=['response','errors','data','data.environment','data.environment.id','data.environment.projectId','data.service','data.service.id','data.service.projectId','data.apiService','data.apiService.id','data.apiService.projectId'];
+      const reasons={MISSING:'câmp absent',NULL:'valoare nulă',INVALID_TYPE:'tip de date invalid',MISMATCH:'identitatea diferă de ținta Client aprobată',GRAPHQL_ERROR:'Railway a returnat erori GraphQL; conținutul privat este omis',INVALID_RESPONSE:'răspuns invalid',TIMEOUT:'citirea a expirat',HTTP_ERROR:'eroare HTTP la citire',ACCESS_DENIED:'acces refuzat de Railway',RESPONSE_TOO_LARGE:'răspuns prea mare',INVALID_JSON:'JSON invalid sau absent',READ_FAILED:'citirea nu a putut fi finalizată; detaliile private sunt omise',CREDENTIAL_UNAVAILABLE:'credențiala locală nu poate fi folosită pentru citire'};
+      for(const d of policy.configurationDiagnostics){
+        if(!d||!Object.hasOwn(requests,d.request)||!Object.hasOwn(reasons,d.reason)||!(d.field===null||typeof d.field==='string'&&fields.includes(d.field))||!(d.httpStatus===null||Number.isInteger(d.httpStatus)&&d.httpStatus>=300&&d.httpStatus<=599)){details.push(unavailable);continue;}
+        details.push('Configurație Client — cerere '+requests[d.request]+(d.field===null?'; citire':'; câmp '+d.field)+': '+reasons[d.reason]+' ['+d.reason+']'+(d.httpStatus===null?'':'. HTTP '+d.httpStatus)+'.');
+      }
+    }
+    return [...new Set(details)];
   }
   function stopLabel(code,policy){
     if(policy?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'){

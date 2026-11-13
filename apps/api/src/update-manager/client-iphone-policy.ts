@@ -16,6 +16,30 @@ export const CLIENT_IPHONE = Object.freeze({
 });
 export const clientTarget = approvedWebOnlyTarget('client-production')!;
 const object = (v: any): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+export type ClientConfigurationDiagnostic = Readonly<{
+  request: 'SNAPSHOT' | 'SETTINGS' | 'CREDENTIAL';
+  field: 'response' | 'errors' | 'data' | 'data.environment' | 'data.environment.id' | 'data.environment.projectId' | 'data.service' | 'data.service.id' | 'data.service.projectId' | 'data.apiService' | 'data.apiService.id' | 'data.apiService.projectId' | null;
+  reason: 'MISSING' | 'NULL' | 'INVALID_TYPE' | 'MISMATCH' | 'GRAPHQL_ERROR' | 'INVALID_RESPONSE' | 'TIMEOUT' | 'HTTP_ERROR' | 'ACCESS_DENIED' | 'RESPONSE_TOO_LARGE' | 'INVALID_JSON' | 'READ_FAILED' | 'CREDENTIAL_UNAVAILABLE';
+  httpStatus: number | null;
+}>;
+// Only static paths and categorical reasons leave the private provider response.
+function identityDiagnostic(raw: any, request: 'SNAPSHOT' | 'SETTINGS'): ClientConfigurationDiagnostic | null {
+  const issue = (field: ClientConfigurationDiagnostic['field'], reason: ClientConfigurationDiagnostic['reason']) => Object.freeze({ request, field, reason, httpStatus: null });
+  const missing = (v: any) => v === undefined ? 'MISSING' as const : v === null ? 'NULL' as const : 'INVALID_TYPE' as const;
+  if (!object(raw)) return issue('response', missing(raw));
+  if (Object.hasOwn(raw, 'errors')) return issue('errors', 'GRAPHQL_ERROR');
+  if (!object(raw.data)) return issue('data', missing(raw.data));
+  const scopes = request === 'SNAPSHOT' ? ['environment', 'service', 'apiService'] as const : ['environment', 'service'] as const;
+  for (const scope of scopes) {
+    const value = raw.data[scope];
+    if (!object(value)) return issue(`data.${scope}`, missing(value));
+    for (const key of ['id', 'projectId'] as const) {
+      const expected = key === 'projectId' ? clientTarget.projectId : scope === 'environment' ? clientTarget.environmentId : scope === 'service' ? clientTarget.webServiceId : clientTarget.apiServiceId;
+      if (value[key] !== expected) return issue(`data.${scope}.${key}`, typeof value[key] === 'string' ? 'MISMATCH' : missing(value[key]));
+    }
+  }
+  return null;
+}
 export function matchesClientIphoneDiff(compare: any, base: string, candidate: string): boolean {
   return base === CLIENT_IPHONE.baseline && candidate === CLIENT_IPHONE.candidate
     && compare?.base_commit?.sha === base && compare?.merge_base_commit?.sha === base
@@ -28,11 +52,16 @@ export function matchesClientIphoneDiff(compare: any, base: string, candidate: s
 /** Sanitized inspection only. The authenticated transport, not caller JSON,
  * seals its result. Required response fields cannot be inferred from absence. */
 export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, observedAt = new Date().toISOString()) {
-  const t = clientTarget, reasons: string[] = [];
-  const result = (digest: string | null = null) => Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, status: reasons.length ? 'UNKNOWN' as const : 'MATCH' as const, reasons: Object.freeze([...reasons]), observedAt, configurationDigest: digest, webDeploymentId: CLIENT_IPHONE.webId, webSha: CLIENT_IPHONE.baseline, apiDeploymentId: CLIENT_IPHONE.apiId, apiSha: CLIENT_IPHONE.baseline, staged: reasons.includes('STAGED_CHANGES') ? 'UNKNOWN' : 'EMPTY', authorizedToDeploy: false as const });
+  const t = clientTarget, reasons: string[] = [], diagnostics: ClientConfigurationDiagnostic[] = [];
+  const result = (digest: string | null = null) => Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, status: reasons.length ? 'UNKNOWN' as const : 'MATCH' as const, reasons: Object.freeze([...reasons]), diagnostics: Object.freeze([...diagnostics]), observedAt, configurationDigest: digest, webDeploymentId: CLIENT_IPHONE.webId, webSha: CLIENT_IPHONE.baseline, apiDeploymentId: CLIENT_IPHONE.apiId, apiSha: CLIENT_IPHONE.baseline, staged: reasons.includes('STAGED_CHANGES') ? 'UNKNOWN' : 'EMPTY', authorizedToDeploy: false as const });
   const d = raw?.data, s = settingsRaw?.data;
   const scope = (v: any) => v?.environment?.id === t.environmentId && v.environment.projectId === t.projectId && v?.service?.id === t.webServiceId && v.service.projectId === t.projectId;
-  if (!object(raw) || Object.hasOwn(raw, 'errors') || !object(settingsRaw) || Object.hasOwn(settingsRaw, 'errors') || !scope(d) || !scope(s) || d?.apiService?.id !== t.apiServiceId || d.apiService.projectId !== t.projectId) { reasons.push('IDENTITY_UNVERIFIED'); return result(); }
+  if (!object(raw) || Object.hasOwn(raw, 'errors') || !object(settingsRaw) || Object.hasOwn(settingsRaw, 'errors') || !scope(d) || !scope(s) || d?.apiService?.id !== t.apiServiceId || d.apiService.projectId !== t.projectId) {
+    reasons.push('IDENTITY_UNVERIFIED');
+    for (const issue of [identityDiagnostic(raw, 'SNAPSHOT'), identityDiagnostic(settingsRaw, 'SETTINGS')]) if (issue) diagnostics.push(issue);
+    if (!diagnostics.length) diagnostics.push(Object.freeze({ request: 'SNAPSHOT', field: 'response', reason: 'INVALID_RESPONSE', httpStatus: null }));
+    return result();
+  }
   for (const [role, serviceId, id] of [['web', t.webServiceId, CLIENT_IPHONE.webId], ['api', t.apiServiceId, CLIENT_IPHONE.apiId]]) {
     const v = d[role!];
     if (v?.serviceId !== serviceId || v.environmentId !== t.environmentId || !Array.isArray(v.activeDeployments) || v.activeDeployments.length !== 1 || v.activeDeployments[0]?.id !== id || v.activeDeployments[0]?.status !== 'SUCCESS' || v.activeDeployments[0]?.meta?.commitHash !== CLIENT_IPHONE.baseline) reasons.push('BASELINE_CHANGED');
