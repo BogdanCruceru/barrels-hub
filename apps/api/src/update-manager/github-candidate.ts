@@ -3,7 +3,10 @@ import { request } from "node:https";
 import { APPROVED_GITHUB_SOURCE_REFS, approvedGitHubRef, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { isTrustedBrowserObservation } from "./browser-oauth";
 import { invalidStatic, notStatic, staticIconInventory, unknownStatic, verifiedStatic, verifyStaticIconBlob, type StaticIconResult } from "./devtest-static-assets";
-import { classifyDevtestWebBehavior } from "./devtest-web-behavior";
+import { classifyDevtestWebBehavior, isPassiveCandidateCss } from "./devtest-web-behavior";
+import { collectGitHubCompatibility } from "./github-compatibility-evidence";
+import { DEVTEST_EVIDENCE_FILES } from './github-evidence-pins';
+import { createHash } from 'node:crypto';
 
 const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/heads/codex/approval-no-self-20261030";
 const REPO_PATH = "/repos/BogdanCruceru/barrels-hub";
@@ -33,12 +36,13 @@ export function assessDevtestWebDiff(raw: unknown, base: string, candidate: stri
   if (!sha(base) || !sha(candidate) || base === candidate || !obj(raw) || !obj(raw.base_commit) || !obj(raw.merge_base_commit) || raw.base_commit.sha !== base || raw.merge_base_commit.sha !== base || raw.status !== "ahead" || !Number.isSafeInteger(raw.total_commits) || (raw.total_commits as number) < 1 || (raw.total_commits as number) > maxCommits || raw.ahead_by !== raw.total_commits || raw.behind_by !== 0 || !Array.isArray(raw.commits) || raw.commits.length !== raw.total_commits || !raw.commits.every(commit => obj(commit) && sha(commit.sha)) || new Set(raw.commits.map(commit => commit.sha)).size !== raw.commits.length || raw.commits.at(-1).sha !== candidate || !Array.isArray(raw.files) || raw.files.length >= 300) return "UNKNOWN";
   if (!raw.files.length) return "BLOCKED";
   const names = new Set<string>();
+  let outsideWeb = false;
   for (const file of raw.files) {
     if (!obj(file) || typeof file.filename !== "string" || file.filename.length > 1024 || /[\\\x00-\x1f\x7f]/.test(file.filename) || file.filename.split("/").some(part => !part || part === "." || part === "..") || !["added", "modified", "removed"].includes(String(file.status)) || names.has(file.filename)) return "UNKNOWN";
     names.add(file.filename);
-    if (!(file.filename === "apps/web/index.html" || file.filename.startsWith("apps/web/src/") || file.filename.startsWith("apps/web/public/")) || /(?:^|\/)(?:migrations?|schema|infra|config)(?:[.\/_-]|$)|\.(?:sql|prisma)$/i.test(file.filename)) return "BLOCKED";
+    if (!(file.filename === "apps/web/index.html" || file.filename.startsWith("apps/web/src/") || file.filename.startsWith("apps/web/public/")) || /(?:^|\/)(?:migrations?|schema|infra|config)(?:[.\/_-]|$)|\.(?:sql|prisma)$/i.test(file.filename)) outsideWeb = true;
   }
-  return "WEB_FILES_ONLY";
+  return outsideWeb ? "BLOCKED" : "WEB_FILES_ONLY";
 }
 
 /** GitHub returns the complete changed-file list only on page one, capped at 300.
@@ -162,7 +166,7 @@ function credential(): Promise<string> {
 }
 
 class GitHubNotFound extends Error {}
-function api(path: string, token: string, maxBytes = 131072): Promise<unknown> {
+export function readGitHubApiJson(path: string, token: string, maxBytes = 131072): Promise<any> {
   return new Promise((resolve, reject) => {
     const req = request({ hostname: "api.github.com", port: 443, path, method: "GET", rejectUnauthorized: true, minVersion: "TLSv1.2", timeout: 10_000, headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "user-agent": "Update-Manager-Read-Only", "x-github-api-version": "2022-11-28" } }, res => {
       const parts: Buffer[] = []; let size = 0; res.on("data", (chunk: Buffer) => { size += chunk.length; if (size > maxBytes) req.destroy(); else parts.push(chunk); });
@@ -171,6 +175,7 @@ function api(path: string, token: string, maxBytes = 131072): Promise<unknown> {
     req.on("timeout", () => req.destroy()); req.on("error", () => reject(new Error("GITHUB_UNAVAILABLE"))); req.end();
   });
 }
+const api = readGitHubApiJson;
 
 async function apiRequestForSource(apiSha: string, candidate: string, token: string, valid: () => boolean): Promise<unknown> {
   if (!valid()) return null;
@@ -238,9 +243,24 @@ export async function readVerifiedWebOnlyDiff(targetId: unknown, candidateProof:
       }
       compare = combineDevtestComparePages(pages, base, candidate);
     }
+    const valid = () => validSession() && Date.now() < Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
+    // The full provider inventory is validated before separating only exact-byte
+    // approved CI inputs. API, contracts, manifests and arbitrary tools stay blocked.
+    let reviewedCiFiles = 0;
+    if (target.id === 'development-test' && obj(compare) && Array.isArray(compare.files) && assessDevtestWebDiff(compare, base, candidate) === 'BLOCKED') {
+      const ci = compare.files.filter((f: any) => obj(f) && (f.filename === '.github/workflows/devtest-web-compatibility.yml' || typeof f.filename === 'string' && f.filename.startsWith('tools/devtest-web-evidence/')));
+      if (ci.length) {
+        const checked = await Promise.all(ci.map(async (f: any) => {
+          const expected = DEVTEST_EVIDENCE_FILES[f.filename];
+          if (!expected || !['added', 'modified'].includes(f.status) || !sha(f.sha) || !valid()) return false;
+          const blob = await api(`${REPO_PATH}/git/blobs/${f.sha}`, token!, 512000);
+          return blob?.sha === f.sha && blob.encoding === 'base64' && typeof blob.content === 'string' && blob.size <= 256000 && createHash('sha256').update(Buffer.from(blob.content.replace(/\n/g, ''), 'base64')).digest('hex') === expected;
+        }));
+        if (checked.every(Boolean)) { reviewedCiFiles = ci.length; const excluded = new Set(ci); compare = { ...compare, files: compare.files.filter(f => !excluded.has(f)) }; }
+      }
+    }
     const status = assessDevtestWebDiff(compare, base, candidate, target.id === "development-test" ? MAX_DEVTEST_COMPARE_COMMITS : COMPARE_PAGE_SIZE);
     if (status === "UNKNOWN") return unknown();
-    const valid = () => validSession() && Date.now() < Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
     const apiService = rail.services?.api, apiBound = target.id === "development-test" && status === "WEB_FILES_ONLY" && apiService?.serviceId === target.apiServiceId && apiService?.state === "SUCCESS" && uuid(apiService?.id) && sha(apiService?.sha);
     const apiSource = async (): Promise<"MATCH" | "DIFFERENT" | "UNKNOWN"> => {
       if (!apiBound || !valid()) return "UNKNOWN";
@@ -248,10 +268,21 @@ export async function readVerifiedWebOnlyDiff(targetId: unknown, candidateProof:
       try { return assessDevtestApiSourceDiff(await apiRequestForSource(apiService.sha, candidate, token!, valid), apiService.sha, candidate); } catch { return "UNKNOWN"; }
     };
     const [reviewedBuildInputs, apiSourceParity, staticIcons] = await Promise.all([target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestBuildTrees(candidate, token, valid) : Promise.resolve("UNKNOWN" as const), apiSource(), target.id === "development-test" && status === "WEB_FILES_ONLY" ? readDevtestStaticIcons(compare, candidate, token, valid) : Promise.resolve(unknownStatic)]);
+    const webBehavior = target.id === "development-test" && status === "WEB_FILES_ONLY" && obj(compare) ? classifyDevtestWebBehavior(compare.files) : null;
+    let passiveCss: 'VERIFIED' | 'UNKNOWN' = 'UNKNOWN';
+    if (webBehavior?.status === 'BEHAVIOR' && webBehavior.categories.length === 1 && webBehavior.categories[0] === 'CSS' && obj(compare) && Array.isArray(compare.files)) {
+      const css = await Promise.all(compare.files.map(async (f: any) => {
+        if (!sha(f.sha) || !valid()) return false;
+        const blob = await api(`${REPO_PATH}/git/blobs/${f.sha}`, token!, 512000);
+        return blob?.sha === f.sha && blob.encoding === 'base64' && typeof blob.content === 'string' && blob.size <= 256000 && isPassiveCandidateCss(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(blob.content.replace(/\n/g, ''), 'base64')));
+      }));
+      if (css.length && css.every(Boolean)) passiveCss = 'VERIFIED';
+    }
+    const compatibility = apiBound && webBehavior?.status === "BEHAVIOR" && apiSourceParity === "MATCH" && reviewedBuildInputs === "MATCH" ? await collectGitHubCompatibility(candidate, apiService.sha, token, valid) : null;
     const after = await api(path, token);
     const end = Date.now(), expires = Math.min(Date.parse(gh.expiresAt!), Date.parse(rail.expiresAt), sessionExpiresAt, started + 30000);
     if (!validSession() || end < started || end >= expires || assessGitHubResponses(repository, before, after, ref) !== candidate) return unknown();
-    const proof = Object.freeze({ status, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), staticIcons, webBehavior: target.id === "development-test" && status === "WEB_FILES_ONLY" && obj(compare) ? classifyDevtestWebBehavior(compare.files) : null, reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound ? apiService.sha : null, apiSourceDeploymentId: apiBound ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
+    const proof = Object.freeze({ status, reviewedCiFiles, staticReadinessMarkerOnly: assessDevtestReadinessMarker(compare,base,candidate), staticIcons, webBehavior, passiveCss, compatibility, reviewedBuildInputs, apiSourceParity, apiSourceSha: apiBound ? apiService.sha : null, apiSourceDeploymentId: apiBound ? apiService.id : null, targetId: target.id, projectId: target.projectId, environmentId: target.environmentId, webServiceId: target.webServiceId, apiServiceId: target.apiServiceId, baseSha: base, candidateSha: candidate, ref, observedAt: new Date(started).toISOString(), expiresAt: new Date(expires).toISOString(), source: "GITHUB_API" as const, authorizedToDeploy: false as const });
     verifiedWebDiffs.add(proof); return proof;
   } catch { return unknown(); } finally { token = undefined; }
 }

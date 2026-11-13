@@ -105,6 +105,11 @@ describe("mounted authentication resilience", () => {
 
   beforeEach(() => {
     restoreActEnvironment = enableReactActEnvironment();
+    // Node 25+ exposes an unavailable native storage property. These mocked
+    // mounted tests use explicit in-memory Storage, never Node's persistent store.
+    const values = new Map<string, string>();
+    const storage: Storage = { clear: () => values.clear(), getItem: key => values.get(key) ?? null, setItem: (key, value) => { values.set(String(key), String(value)); }, removeItem: key => { values.delete(key); }, key: index => [...values.keys()][index] ?? null, get length() { return values.size; } };
+    vi.stubGlobal('localStorage', storage);
     localStorage.clear();
     apiMocks.getMe.mockReset();
     apiMocks.login.mockReset();

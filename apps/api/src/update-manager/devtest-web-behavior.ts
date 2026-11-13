@@ -1,5 +1,5 @@
 // Source classification is a risk signal, never a compatibility attestation.
-// This repository has no authenticated Web/active-API contract-test producer.
+import { isTrustedGitHubCompatibility } from './github-compatibility-evidence';
 const object = (v: unknown): v is Record<string, any> => !!v && typeof v === "object" && !Array.isArray(v);
 const sha = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{40}$/.test(v);
 const uuid = (v: unknown): v is string => typeof v === "string" && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
@@ -34,8 +34,8 @@ export function classifyDevtestWebBehavior(files: unknown): Classification {
 }
 
 /** Binding diagnostics only: successful local tests or caller assertions cannot
- * turn this result into a release capability. No producer is invented here. */
-export function assessDevtestBehaviorEvidence(diff: Record<string, any>, candidate: string, api: { id: string; sha: string }) {
+ * turn this result into a release capability. Only the fixed Actions collector can supply test evidence. */
+export function assessDevtestBehaviorEvidence(diff: Record<string, any>, candidate: string, api: { id: string; sha: string }, now = Date.now()) {
   const classification = diff.webBehavior as Classification | undefined;
   let reason = "WEB_BEHAVIOR_TEST_EVIDENCE_MISSING";
   if (!sha(candidate) || !sha(api.sha) || !uuid(api.id) || diff.candidateSha !== candidate || diff.apiSourceSha !== api.sha || diff.apiSourceDeploymentId !== api.id) reason = "WEB_BEHAVIOR_BINDING_MISMATCH";
@@ -44,5 +44,25 @@ export function assessDevtestBehaviorEvidence(diff: Record<string, any>, candida
   else if (classification?.status === "SENSITIVE") reason = "WEB_BEHAVIOR_SENSITIVE_CHANGE";
   else if (classification?.status === "UNSUPPORTED") reason = "WEB_BEHAVIOR_UNSUPPORTED_CHANGE";
   else if (classification?.status !== "BEHAVIOR") reason = "WEB_BEHAVIOR_DIFF_UNVERIFIED";
-  return Object.freeze({ policyVersion: "DEVTEST_WEB_BEHAVIOR_V1", status: "BLOCKED" as const, reason, categories: object(classification) && ["BEHAVIOR", "SENSITIVE", "UNSUPPORTED", "UNKNOWN"].includes(classification.status) && Array.isArray(classification.categories) ? Object.freeze(classification.categories.filter(c => ["CSS", "REACT_UI", "WEB_LOGIC"].includes(c))) : Object.freeze([]), candidateSha: sha(candidate) ? candidate : null, apiSha: sha(api.sha) ? api.sha : null, apiDeploymentId: uuid(api.id) ? api.id : null, compatibilityEvidence: "NO_AUTHENTICATED_TEST_PRODUCER" as const, recovery: "WEB_ROLLBACK_PENDING_COMPATIBILITY_AND_DATA_EFFECT_EVIDENCE" as const, authorizedToDeploy: false as const });
+  const proof = diff.compatibility;
+  let verified = false;
+  if (reason === 'WEB_BEHAVIOR_TEST_EVIDENCE_MISSING' && proof) {
+    if (!isTrustedGitHubCompatibility(proof)) reason = 'WEB_BEHAVIOR_EVIDENCE_UNTRUSTED';
+    else if (proof.candidateSha !== candidate || proof.apiSha !== api.sha) reason = 'WEB_BEHAVIOR_BINDING_MISMATCH';
+    else if (Date.parse(proof.observedAt) > now || Date.parse(proof.expiresAt) <= now) reason = 'WEB_BEHAVIOR_EVIDENCE_EXPIRED';
+    else if (proof.status !== 'VERIFIED') reason = 'WEB_BEHAVIOR_TEST_EVIDENCE_MISSING';
+    else if (classification?.categories.length !== 1 || classification.categories[0] !== 'CSS' || !proof.coverage.includes('CSS_ONLY')) reason = 'WEB_BEHAVIOR_TEST_COVERAGE_MISSING';
+    else if (diff.passiveCss !== 'VERIFIED') reason = 'WEB_BEHAVIOR_CSS_CONTENT_UNVERIFIED';
+    else { verified = true; reason = 'WEB_BEHAVIOR_CSS_COMPATIBILITY_VERIFIED'; }
+  }
+  return Object.freeze({ policyVersion: "DEVTEST_WEB_BEHAVIOR_V1", status: verified ? "VERIFIED" as const : "BLOCKED" as const, reason, evidenceReason: proof?.source === 'GITHUB_ACTIONS' && typeof proof.reason === 'string' && /^[A-Z0-9_]+$/.test(proof.reason) ? proof.reason : null, categories: object(classification) && ["BEHAVIOR", "SENSITIVE", "UNSUPPORTED", "UNKNOWN"].includes(classification.status) && Array.isArray(classification.categories) ? Object.freeze(classification.categories.filter(c => ["CSS", "REACT_UI", "WEB_LOGIC"].includes(c))) : Object.freeze([]), candidateSha: sha(candidate) ? candidate : null, apiSha: sha(api.sha) ? api.sha : null, apiDeploymentId: uuid(api.id) ? api.id : null, compatibilityEvidence: verified ? "AUTHENTICATED_GITHUB_ACTIONS" as const : "AUTHENTICATED_GITHUB_ACTIONS_REQUIRED" as const, reportDigest: verified ? proof.reportDigest : null, recovery: verified ? "CSS_ONLY_WEB_ROLLBACK_POLICY" as const : "WEB_ROLLBACK_PENDING_COMPATIBILITY_AND_DATA_EFFECT_EVIDENCE" as const, authorizedToDeploy: false as const });
+}
+
+/** Complete candidate CSS blobs, not patches. Reject ambiguous encodings,
+ * resource loads, executable legacy CSS and all escapes/comments (which can
+ * disguise tokens). This class cannot add JavaScript or API/data writes. */
+export function isPassiveCandidateCss(text: unknown): boolean {
+  if (typeof text !== 'string' || text.length === 0 || text.length > 256000 || /[^\x09\x0a\x0d\x20-\x7e]|\\|\/\*|\*\/|\burl\s*\(|@import|\bexpression\s*\(|\bbehavior\s*:|-moz-binding|<|>/i.test(text)) return false;
+  const passive = new Set(['var', 'calc', 'min', 'max', 'clamp', 'rgb', 'rgba', 'hsl', 'hsla', 'linear-gradient', 'radial-gradient', 'conic-gradient', 'repeating-linear-gradient', 'repeating-radial-gradient', 'repeat', 'minmax', 'fit-content', 'translate', 'translatex', 'translatey', 'translate3d', 'scale', 'scalex', 'scaley', 'rotate', 'rotatex', 'rotatey', 'matrix', 'matrix3d', 'cubic-bezier', 'steps', 'not', 'is', 'where', 'has', 'nth-child', 'nth-of-type']);
+  return [...text.matchAll(/([a-z_-][a-z0-9_-]*)\s*\(/gi)].every(match => passive.has(match[1]!.toLowerCase()));
 }

@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { classifyDevtestWebBehavior, assessDevtestBehaviorEvidence } from "./devtest-web-behavior";
+import { classifyDevtestWebBehavior, assessDevtestBehaviorEvidence, isPassiveCandidateCss } from "./devtest-web-behavior";
 const candidate = "a".repeat(40), api = { id: "11111111-1111-4111-8111-111111111111", sha: "b".repeat(40) };
 const file = (filename = "apps/web/src/Feature.tsx", line = "return <form onSubmit={save}><button>Save</button></form>") => ({ filename, status: "modified", additions: 1, deletions: 1, patch: "@@ -1 +1 @@\n-old\n+" + line });
 const diff = () => ({ candidateSha: candidate, apiSourceSha: api.sha, apiSourceDeploymentId: api.id, apiSourceParity: "MATCH", reviewedBuildInputs: "MATCH", webBehavior: classifyDevtestWebBehavior([file()]) });
 describe("DevTest behavior risk policy, without an invented test producer", () => {
+  it('allows only unambiguous passive CSS text in complete blobs', () => {
+    expect(isPassiveCandidateCss('body { color: navy; padding: 1rem; }')).toBe(true);
+    for (const value of ['', '/* hidden */ body {}', 'x { background: url(x); }', '@import "x";', 'x { background: image-set("external"); }', 'x { background: paint(worklet); }', 'x { behavior: x; }', 'x { c: expression(x); }', 'x { c: u\\72l(x); }', 'x { content: "é"; }', '<script>']) expect(isPassiveCandidateCss(value)).toBe(false);
+  });
   it.each(["apps/web/src/Feature.tsx", "apps/web/src/feature.css", "apps/web/src/feature.ts"])("classifies %s for compatibility testing without approving it", path => {
     expect(classifyDevtestWebBehavior([file(path)])).toMatchObject({ status: "BEHAVIOR", reason: "COMPATIBILITY_TESTS_REQUIRED", authorizedToDeploy: false });
-    expect(assessDevtestBehaviorEvidence(diff(), candidate, api)).toMatchObject({ status: "BLOCKED", reason: "WEB_BEHAVIOR_TEST_EVIDENCE_MISSING", compatibilityEvidence: "NO_AUTHENTICATED_TEST_PRODUCER", candidateSha: candidate, apiSha: api.sha, apiDeploymentId: api.id, authorizedToDeploy: false });
+    expect(assessDevtestBehaviorEvidence(diff(), candidate, api)).toMatchObject({ status: "BLOCKED", reason: "WEB_BEHAVIOR_TEST_EVIDENCE_MISSING", compatibilityEvidence: "AUTHENTICATED_GITHUB_ACTIONS_REQUIRED", candidateSha: candidate, apiSha: api.sha, apiDeploymentId: api.id, authorizedToDeploy: false });
   });
   it("permits ordinary API calls to reach the evidence gate, not an unconditional allowlist", () => {
     expect(classifyDevtestWebBehavior([file(undefined, "await apiPost('/requests', payload)")]).status).toBe("BEHAVIOR");

@@ -136,7 +136,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.staticMarker=false;fixture.staticIconMode='unsupported';fixture.behaviorMode=true;fixture.apiSourceParity='MATCH';fixture.settingsMode='static-good';fixture.historyMode='static-baseline';
       await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
       let dialogs=0;page.on('dialog',async dialog=>{dialogs++;await dialog.dismiss()});await page.getByRole('button',{name:'Verifică și instalează'}).click();
-      await expect.poll(async()=>await page.locator('#oneclick-result').innerText(),{timeout:10000}).toContain('Lipsește sursa autentificată de teste Web/API');
+      await expect.poll(async()=>await page.locator('#oneclick-result').innerText(),{timeout:10000}).toContain('Lipsește un raport GitHub Actions valid');
       expect(await page.locator('#oneclick-result').innerText()).toContain('Nu este impus automat un restore PostgreSQL nou');expect(dialogs).toBe(0);expect(fixture.credentialReads).toBe(0);expect(fixture.liveFake.calls()).toHaveLength(0);
       expect(fixture.requests.some(path=>path.includes('/migration/'))).toBe(false);
     },false,true,'development-test');

@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { mkdtempSync, rmSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-const trusted = vi.hoisted(() => ({ github: new WeakSet<object>(), railway: new WeakSet<object>(), diff: new WeakSet<object>(), history: new WeakSet<object>(), settings: new WeakSet<object>(), local: new WeakSet<object>(), smoke: new WeakSet<object>(), saved: new WeakSet<object>() }));
+const trusted = vi.hoisted(() => ({ github: new WeakSet<object>(), railway: new WeakSet<object>(), diff: new WeakSet<object>(), history: new WeakSet<object>(), settings: new WeakSet<object>(), local: new WeakSet<object>(), smoke: new WeakSet<object>(), saved: new WeakSet<object>(), compatibility: new WeakSet<object>() }));
+vi.mock('./github-compatibility-evidence', () => ({ isTrustedGitHubCompatibility: (v: unknown) => !!v && typeof v === 'object' && trusted.compatibility.has(v) }));
 vi.mock("./github-candidate", () => ({ isTrustedGithubCandidate: (v: unknown) => !!v && typeof v === "object" && trusted.github.has(v), isTrustedDevtestWebDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v), isTrustedWebOnlyDiff: (v: unknown) => !!v && typeof v === "object" && trusted.diff.has(v) }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserSavedConfiguration: (v: unknown) => !!v && typeof v === "object" && trusted.saved.has(v), isTrustedBrowserObservation: (v: unknown) => !!v && typeof v === "object" && trusted.railway.has(v), isTrustedBrowserWebHistory: (v: unknown) => !!v && typeof v === "object" && trusted.history.has(v), isTrustedBrowserWebSettings: (v: unknown) => !!v && typeof v === "object" && trusted.settings.has(v) }));
 vi.mock("./backup-recovery-evidence", async importOriginal => { const original=await importOriginal<typeof import("./backup-recovery-evidence")>(); return {...original,isKnownDevtestChecksum:(v:unknown)=>!!v&&typeof v==='object'&&trusted.local.has(v)}; });
@@ -34,6 +35,35 @@ function nativeFixture() {
 }
 
 describe('native configuration reuse and behavior evidence boundaries',()=>{
+  function cssFixture() {
+    const x = nativeFixture();
+    x.diff.staticIcons = { status: 'NOT_STATIC', reason: 'UNSUPPORTED_CHANGE' };
+    x.diff.webBehavior = classifyDevtestWebBehavior([{ filename: 'apps/web/src/layout.css', status: 'modified', additions: 1, deletions: 1, patch: '@@ -1 +1 @@\n-body { color: blue; }\n+body { color: navy; }' }]);
+    x.diff.passiveCss = 'VERIFIED';
+    x.diff.compatibility = { status: 'VERIFIED', source: 'GITHUB_ACTIONS', reason: 'COMPATIBILITY_CSS_ONLY_VERIFIED', candidateSha: sha, apiSha: x.railway.services.api.sha, observedAt: x.diff.observedAt, expiresAt: x.diff.expiresAt, coverage: ['CSS_ONLY'], reportDigest: 'f'.repeat(64) };
+    trusted.compatibility.add(x.diff.compatibility);
+    return x;
+  }
+  it('uses exact-SHA CI for passive CSS with independent Web rollback, never a database restore claim', async () => {
+    const x = cssFixture(), plan = x.plan();
+    expect(isTrustedDevtestRecovery(plan)).toBe(true);
+    expect(plan.webOnlyPolicy).toMatchObject({ recoveryStatus: 'SATISFIED', restore: 'NOT_TESTED', restorePolicy: 'DEVTEST_PASSIVE_CSS_EXCEPTION', schema: 'UNCHANGED_PASSIVE_CSS', behavior: { status: 'VERIFIED', reportDigest: 'f'.repeat(64) } });
+    const inspected = await inspectDevtestWebOnly(x.input(), null, x.time);
+    expect(inspected.evidenceHash).toMatch(/^[a-f0-9]{64}$/);
+    expect(inspected.stops).not.toEqual(expect.arrayContaining(['WEB_COMPATIBILITY_UNVERIFIED', 'RESTORE_UNVERIFIED', 'BACKUP_UNVERIFIED']));
+    expect(inspected.stops).toContain('OPERATOR_APPROVAL_REQUIRED');
+    expect(inspected.networkRequest).toBe('NOT_SENT');
+  });
+  it.each([
+    (x: any) => { x.diff.compatibility = { ...x.diff.compatibility }; },
+    (x: any) => { x.diff.compatibility.apiSha = 'e'.repeat(40); },
+    (x: any) => { x.diff.compatibility.candidateSha = 'e'.repeat(40); },
+    (x: any) => { x.diff.compatibility.expiresAt = x.time.toISOString(); },
+    (x: any) => { x.diff.passiveCss = 'UNKNOWN'; },
+    (x: any) => { x.diff.webBehavior = { ...x.diff.webBehavior, categories: ['REACT_UI'] }; },
+    (x: any) => { x.history.current.canRollback = false; },
+    (x: any) => { x.context.sessionExpiresAt = x.time.getTime(); },
+  ])('keeps missing coverage, foreign/copied/expired evidence, rollback and sessions blocked (case %#)', change => { const x = cssFixture(); change(x); expect(isTrustedDevtestRecovery(x.plan())).toBe(false); });
   it('reuses the migrated comparator plus Dockerfile proof beyond the legacy cutoff for eligible icons',async()=>{
     const x=nativeFixture(),plan=x.plan();expect(isTrustedDevtestRecovery(plan)).toBe(true);
     expect(plan.webOnlyPolicy).toMatchObject({configuration:'PASS',recoveryStatus:'SATISFIED',restore:'NOT_TESTED',restorePolicy:'DEVTEST_STATIC_ICONS_EXCEPTION',behavior:null});
