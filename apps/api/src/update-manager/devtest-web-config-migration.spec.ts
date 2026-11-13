@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { createDevtestConfigMigration, DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET as t, MigrationFailure, inspectSavedDevtestConfiguration } from "./devtest-web-config-migration";
+import { createDevtestConfigMigration, DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET as t, MigrationFailure, inspectSavedDevtestConfiguration, sanitizeSavedConfigurationDiagnostic } from "./devtest-web-config-migration";
 import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration } from "./railway-oauth-transport";
 
 const patchId = "70c07655-366c-46ad-b305-0c5cee74bb99";
@@ -147,8 +147,82 @@ describe("read-only recognition of saved DevTest configuration", () => {
   it("sanitizes read failures without mutation or retry", async () => {
     const fetcher = vi.fn(async () => { throw Error("synthetic-private-token"); });
     const report = await readSavedDevtestConfiguration("synthetic-private-token", fetcher);
-    expect(report).toMatchObject({ status: "UNKNOWN", reasons: ["READ_FAILED"], staged: "UNKNOWN" }); expect(fetcher).toHaveBeenCalledOnce();
+    expect(report).toMatchObject({ status: "UNKNOWN", reasons: ["READ_FAILED"], diagnostic: null, staged: "UNKNOWN" }); expect(fetcher).toHaveBeenCalledOnce();
     expect(JSON.stringify(report)).not.toContain("synthetic-private-token");
+  });
+});
+
+describe("sanitized saved-configuration rejection details", () => {
+  it.each([
+    ["errors", "GRAPHQL_ERRORS_FIELD_PRESENT", (s: any) => { s.errors = [{ message: "synthetic-private-error", path: ["synthetic-private-path"] }]; }],
+    ["errors", "GRAPHQL_ERRORS_FIELD_PRESENT", (s: any) => { s.errors = []; }],
+    ["data", "MISSING_FIELD", (s: any) => { delete s.data; }],
+    ["data", "NULL_VALUE", (s: any) => { s.data = null; }],
+    ["data", "EXPECTED_OBJECT", (s: any) => { s.data = []; }],
+    ["data.environment", "MISSING_FIELD", (s: any) => { delete s.data.environment; }],
+    ["data.environment.id", "TARGET_MISMATCH", (s: any) => { s.data.environment.id = apiId; }],
+    ["data.environment.projectId", "MISSING_FIELD", (s: any) => { delete s.data.environment.projectId; }],
+    ["data.service", "NULL_VALUE", (s: any) => { s.data.service = null; }],
+    ["data.service.id", "TARGET_MISMATCH", (s: any) => { s.data.service.id = apiId; }],
+    ["data.service.projectId", "TARGET_MISMATCH", (s: any) => { s.data.service.projectId = apiId; }],
+    ["data.apiService", "EXPECTED_OBJECT", (s: any) => { s.data.apiService = "synthetic-private-object"; }],
+    ["data.apiService.id", "NULL_VALUE", (s: any) => { s.data.apiService.id = null; }],
+    ["data.apiService.projectId", "TARGET_MISMATCH", (s: any) => { s.data.apiService.projectId = apiId; }],
+    ["data.environment.config", "MISSING_FIELD", (s: any) => { delete s.data.environment.config; }],
+    ["data.environment.config", "NULL_VALUE", (s: any) => { s.data.environment.config = null; }],
+    ["data.environment.config.services", "EXPECTED_OBJECT", (s: any) => { s.data.environment.config.services = []; }],
+    [`data.environment.config.services.${t.webServiceId}`, "NULL_VALUE", (s: any) => { s.data.environment.config.services[t.webServiceId] = null; }],
+    [`data.environment.config.services.${t.apiServiceId}`, "MISSING_FIELD", (s: any) => { delete s.data.environment.config.services[t.apiServiceId]; }],
+    ...(["api", "web"] as const).flatMap(key => [
+      [`data.${key}`, "MISSING_FIELD", (s: any) => { delete s.data[key]; }],
+      [`data.${key}.serviceId`, "TARGET_MISMATCH", (s: any) => { s.data[key].serviceId = patchId; }],
+      [`data.${key}.environmentId`, "TARGET_MISMATCH", (s: any) => { s.data[key].environmentId = patchId; }],
+      [`data.${key}.activeDeployments`, "EXPECTED_ARRAY", (s: any) => { s.data[key].activeDeployments = {}; }],
+      [`data.${key}.activeDeployments`, "EXPECTED_SINGLE_ACTIVE_DEPLOYMENT", (s: any) => { s.data[key].activeDeployments = []; }],
+      [`data.${key}.activeDeployments`, "EXPECTED_SINGLE_ACTIVE_DEPLOYMENT", (s: any) => { s.data[key].activeDeployments.push(copy(s.data[key].activeDeployments[0])); }],
+      [`data.${key}.activeDeployments[0]`, "NULL_VALUE", (s: any) => { s.data[key].activeDeployments[0] = null; }],
+      [`data.${key}.activeDeployments[0].id`, "INVALID_UUID", (s: any) => { s.data[key].activeDeployments[0].id = "synthetic-private-id"; }],
+      [`data.${key}.activeDeployments[0].status`, "DEPLOYMENT_NOT_SUCCESS", (s: any) => { s.data[key].activeDeployments[0].status = "synthetic-private-status"; }],
+      [`data.${key}.activeDeployments[0].meta`, "EXPECTED_OBJECT", (s: any) => { s.data[key].activeDeployments[0].meta = "synthetic-private-meta"; }],
+      [`data.${key}.activeDeployments[0].meta.commitHash`, "INVALID_SHA", (s: any) => { s.data[key].activeDeployments[0].meta.commitHash = "synthetic-private-sha"; }],
+    ] as const),
+    ["data.web.activeDeployments[0].id", "DUPLICATE_ACTIVE_DEPLOYMENT", (s: any) => { s.data.web.activeDeployments[0].id = s.data.api.activeDeployments[0].id; }],
+    ["data.environmentStagedChanges", "MISSING_FIELD", (s: any) => { delete s.data.environmentStagedChanges; }],
+    ["data.environmentStagedChanges", "EXPECTED_OBJECT", (s: any) => { s.data.environmentStagedChanges = []; }],
+    ["data.environmentStagedChanges.environmentId", "TARGET_MISMATCH", (s: any) => { s.data.environmentStagedChanges.environmentId = apiId; }],
+    ["data.environmentStagedChanges.id", "MISSING_FIELD", (s: any) => { delete s.data.environmentStagedChanges.id; }],
+    ["data.environmentStagedChanges.id", "NULL_VALUE", (s: any) => { s.data.environmentStagedChanges.id = null; }],
+    ["data.environmentStagedChanges.id", "INVALID_UUID", (s: any) => { s.data.environmentStagedChanges.id = "synthetic-private-id"; }],
+    ["data.environmentStagedChanges.status", "MISSING_FIELD", (s: any) => { delete s.data.environmentStagedChanges.status; }],
+    ["data.environmentStagedChanges.status", "NULL_VALUE", (s: any) => { s.data.environmentStagedChanges.status = null; }],
+    ["data.environmentStagedChanges.status", "UNSUPPORTED_STATUS", (s: any) => { s.data.environmentStagedChanges.status = "synthetic-private-status"; }],
+    ["data.environmentStagedChanges.status", "IN_PROGRESS", (s: any) => { s.data.environmentStagedChanges.status = "APPLYING"; }],
+    ["data.environmentStagedChanges.patch", "MISSING_FIELD", (s: any) => { delete s.data.environmentStagedChanges.patch; }],
+    ["data.environmentStagedChanges.patch", "NULL_VALUE", (s: any) => { s.data.environmentStagedChanges.patch = null; }],
+    ["data.environmentStagedChanges.patch", "EXPECTED_OBJECT", (s: any) => { s.data.environmentStagedChanges.patch = "synthetic-private-patch"; }],
+    ["data.environmentStagedChanges.patch", "EXPECTED_OBJECT", (s: any) => { s.data.environmentStagedChanges.patch = []; }],
+    ["data.environmentStagedChanges.patch", "COMMITTED_PATCH_NOT_EMPTY", (s: any) => { s.data.environmentStagedChanges.status = "COMMITTED"; s.data.environmentStagedChanges.patch = { sharedVariables: { PRIVATE: "synthetic-private-value" } }; }],
+  ] as const)("identifies %s / %s without returning the rejected value", (field, reason, change) => {
+    const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, patch: {} }; change(raw);
+    const report = inspectSavedDevtestConfiguration(raw);
+    expect(report).toMatchObject({ status: "UNKNOWN", staged: "UNKNOWN", diagnostic: { field, reason }, webDeploymentId: null, apiDeploymentId: null, authorizedToDeploy: false });
+    expect(JSON.stringify(report)).not.toMatch(/synthetic-private|PRIVATE/);
+  });
+  it.each([null, [], "synthetic-private-response"])("identifies an invalid response root without reflecting its content", raw => {
+    expect(inspectSavedDevtestConfiguration(raw).diagnostic).toEqual({ field: "$", reason: raw === null ? "NULL_VALUE" : "EXPECTED_OBJECT" });
+  });
+  it("locates the malformed deploy object rejected by normalization", () => {
+    const raw = savedFixture(); raw.data.environment.config.services[t.webServiceId].deploy = "synthetic-private-malformed";
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "UNKNOWN", reasons: ["INCOMPLETE_RESPONSE"], diagnostic: { field: `data.environment.config.services.${t.webServiceId}.deploy`, reason: "EXPECTED_OBJECT" } });
+  });
+  it("keeps unexpected processing errors sanitized and identifies their evaluation context", () => {
+    const raw = savedFixture(); raw.data.environment.config.syntheticPrivateCycle = raw.data.environment.config;
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "UNKNOWN", reasons: ["INCOMPLETE_RESPONSE"], diagnostic: { field: "data.environment.config", reason: "VALIDATION_FAILED" } });
+  });
+  it("projects only allowlisted field and reason pairs, discarding all extra properties", () => {
+    expect(sanitizeSavedConfigurationDiagnostic({ field: "data.environmentStagedChanges.id", reason: "INVALID_UUID", value: "synthetic-private-value", message: "synthetic-private-message" })).toEqual({ field: "data.environmentStagedChanges.id", reason: "INVALID_UUID" });
+    expect(sanitizeSavedConfigurationDiagnostic({ field: "synthetic-private-field", reason: "INVALID_UUID" })).toBeNull();
+    expect(sanitizeSavedConfigurationDiagnostic({ field: "data.environmentStagedChanges.id", reason: "synthetic-private-reason" })).toBeNull();
   });
 });
 

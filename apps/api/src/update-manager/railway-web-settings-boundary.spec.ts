@@ -55,6 +55,13 @@ describe("ordinary saved-configuration check", () => {
       const result=JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body);
       expect(result).toMatchObject({savedConfiguration:{status:'MATCH',staged:'EMPTY',reasons:[],projectId:t.projectId,serviceId:t.webServiceId,webDeploymentId:webId,apiDeploymentId:apiId,effectiveDeploymentConfiguration:'UNKNOWN',authorizedToDeploy:false},authorizedToDeploy:false});
       expect(Date.parse(result.savedConfiguration.reviewExpiresAt)).toBeLessThanOrEqual(expiry);expect(Date.parse(result.savedConfiguration.expiresAt)-Date.parse(result.savedConfiguration.observedAt)).toBeLessThanOrEqual(30000);
+      const incomplete=raw() as any;incomplete.data.environmentStagedChanges={id:'synthetic-private-id',environmentId:t.environmentId,status:'STAGED',patch:{}};provider.responses=[incomplete];
+      const rejected=JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body);
+      expect(rejected).toMatchObject({savedConfiguration:{status:'UNKNOWN',reasons:['INCOMPLETE_RESPONSE'],diagnostic:{field:'data.environmentStagedChanges.id',reason:'INVALID_UUID'},staged:'UNKNOWN',authorizedToDeploy:false}});
+      provider.responses=[{errors:[{message:'synthetic-private-message',path:['synthetic-private-path'],extensions:{secret:'synthetic-private-error-value'}}]}];
+      const graphql=JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body);
+      expect(graphql).toMatchObject({savedConfiguration:{status:'UNKNOWN',reasons:['INCOMPLETE_RESPONSE'],diagnostic:{field:'errors',reason:'GRAPHQL_ERRORS_FIELD_PRESENT'}}});
+      expect(JSON.stringify([rejected,graphql])).not.toMatch(/synthetic-private|PRIVATE/);
       const bad=raw();bad.data.environment.config.services[t.webServiceId]!.build!.dockerfilePath='synthetic-private-path';provider.responses=[bad];
       expect(JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body)).toMatchObject({savedConfiguration:{status:'MISMATCH',reasons:['DOCKERFILE_PATH']}});
       provider.responses=[{__test:'http'}];expect(JSON.parse((await send('/oauth/devtest-config/check','GET',headers)).body)).toMatchObject({savedConfiguration:{status:'UNKNOWN',reasons:['READ_FAILED']}});
@@ -63,7 +70,7 @@ describe("ordinary saved-configuration check", () => {
       release();expect((await pending).status).toBe(200);gate=null;
       gate=new Promise<void>(r=>{release=r;});provider.responses=[raw()];const next=readSaved.mock.calls.length,stale=send('/oauth/devtest-config/check','GET',headers);await vi.waitFor(()=>expect(readSaved).toHaveBeenCalledTimes(next+1));
       await send('/logout','POST',post);release();expect((await stale).status).toBe(403);gate=null;
-      expect(provider.requests).toHaveLength(5);expect(provider.requests.every(r=>r.query.trim().startsWith('query DevtestConfigurationMigrationSnapshot'))).toBe(true);
+      expect(provider.requests).toHaveLength(7);expect(provider.requests.every(r=>r.query.trim().startsWith('query DevtestConfigurationMigrationSnapshot'))).toBe(true);
       expect(provider.requests.every(r=>!r.query.includes('resolvedFileConfig')&&!/\bmutation\b/.test(r.query))).toBe(true);
       expect(JSON.stringify(result)).not.toMatch(/synthetic-private|PRIVATE/);expect(legacy).not.toHaveBeenCalled();expect(journal).not.toHaveBeenCalled();
     }finally{oauth.close();server.closeAllConnections();await new Promise<void>(r=>server.close(()=>r()));}

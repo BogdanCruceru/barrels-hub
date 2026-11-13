@@ -3,7 +3,7 @@ import { createPersistentViewerOAuthTransport, createRailwayOAuthTransport, isTr
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import type { BrowserOAuthHooks } from "./local-status-server";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
-import { createDevtestConfigMigration, MigrationFailure, SAVED_CONFIGURATION_REASONS } from "./devtest-web-config-migration";
+import { createDevtestConfigMigration, MigrationFailure, SAVED_CONFIGURATION_REASONS, sanitizeSavedConfigurationDiagnostic } from "./devtest-web-config-migration";
 import { createDevtestMigrationProvider, readSavedDevtestConfiguration, isTrustedSavedDevtestConfiguration } from "./railway-oauth-transport";
 
 const CLIENT_ID = "rlwy_oaci_1Ctdu75q041U6rBfUOjuoPnr";
@@ -58,7 +58,7 @@ export function createBrowserOAuth(factory: (valid: () => boolean) => Session = 
       const observed = Date.parse(report.observedAt), end = Math.min(observed + 30000, expiry, viewerExpiry, operatorExpiresAt), reviewEnd = Math.min(observed + 300000, expiry, viewerExpiry, operatorExpiresAt);
       if (!Number.isFinite(observed) || observed > now || !Number.isFinite(end) || end <= now || reviewEnd < end) return null;
       const t = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
-      const projection = Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, source: "RAILWAY_OAUTH", observedAt: report.observedAt, expiresAt: new Date(end).toISOString(), reviewExpiresAt: new Date(reviewEnd).toISOString(), status: report.status, reasons: Object.freeze(report.reasons.filter(r => SAVED_CONFIGURATION_REASONS.includes(r))), staged: report.staged, webDeploymentId: report.webDeploymentId, webSha: report.webSha, apiDeploymentId: report.apiDeploymentId, apiSha: report.apiSha, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
+      const projection = Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, source: "RAILWAY_OAUTH", observedAt: report.observedAt, expiresAt: new Date(end).toISOString(), reviewExpiresAt: new Date(reviewEnd).toISOString(), status: report.status, reasons: Object.freeze(report.reasons.filter(r => SAVED_CONFIGURATION_REASONS.includes(r))), diagnostic: report.status === "UNKNOWN" ? sanitizeSavedConfigurationDiagnostic(report.diagnostic) : null, staged: report.staged, webDeploymentId: report.webDeploymentId, webSha: report.webSha, apiDeploymentId: report.apiDeploymentId, apiSha: report.apiSha, authorizedToDeploy: false, effectiveDeploymentConfiguration: "UNKNOWN" });
       verifiedSavedConfigurations.add(projection); return projection;
     },
     inspectDevtestMigration: (valid, expiry) => migrate(valid, expiry, (c, bound) => c.inspectConfigMigration(bound)),

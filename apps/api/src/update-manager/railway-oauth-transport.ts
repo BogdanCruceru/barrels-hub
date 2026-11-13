@@ -201,7 +201,7 @@ export async function readSavedDevtestConfiguration(token: string, fetcher: Fetc
   const observedAt = new Date().toISOString();
   let report: SavedConfigurationObservation;
   try { report = inspectSavedDevtestConfiguration(await createDevtestMigrationProvider(token, () => true, fetcher).read(), observedAt); }
-  catch { report = Object.freeze({ ...inspectSavedDevtestConfiguration(null, observedAt), reasons: Object.freeze(["READ_FAILED" as const]) }); }
+  catch { report = Object.freeze({ ...inspectSavedDevtestConfiguration(null, observedAt), diagnostic: null, reasons: Object.freeze(["READ_FAILED" as const]) }); }
   if (fetcher === fixedFetch) trustedSavedConfigurations.add(report);
   return report;
 }
