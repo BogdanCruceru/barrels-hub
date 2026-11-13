@@ -123,10 +123,17 @@ export const isTrustedDevtestWebHistory = (value: unknown): value is WebHistory 
 const fixedHttpsRequest = httpsRequest;
 export const isTrustedRailwayReport = (value: ActiveReport, instanceId: string): boolean => trustedReports.get(value) === instanceId;
 
-const fixedFetch: Fetcher = async (input, init) => {
+const fixedFetch: Fetcher = (input, init) => fixedApiFetch(input, init, false);
+// Private capability: only the Client configuration collector selects this
+// adapter; the shared OAuth adapter remains Bearer-only.
+const fixedClientProjectFetch: Fetcher = (input, init) => fixedApiFetch(input, init, true);
+async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean): Promise<Response> {
   if (input !== API_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   const headers = init.headers as Record<string, string>;
-  if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
+  if (clientProject) {
+    if (Object.keys(headers).sort().join(',') !== 'Project-Access-Token,content-type' || !/^[\x21-\x7e]{1,8192}$/.test(headers['Project-Access-Token'] ?? '') || headers['content-type'] !== 'application/json') throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
+    if (!CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body)) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
+  } else if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
   try { return await new Promise<Response>((resolve, reject) => {
     const req = fixedHttpsRequest(API_URL, { method: "POST", headers, signal: init.signal ?? undefined, timeout: 10_000, rejectUnauthorized: true, minVersion: "TLSv1.2" }, res => {
       const chunks: Buffer[] = []; let size = 0;
@@ -141,7 +148,7 @@ const fixedFetch: Fetcher = async (input, init) => {
     if (error instanceof ProviderReadFailure || error instanceof ProviderTransportFailure) throw error;
     throw new ProviderTransportFailure('REQUEST', transportErrorCode(error));
   }
-};
+}
 
 // The persistent viewer flow uses a fixed TLS endpoint and never follows a
 // redirect. It is separate from the privileged, short-lived configuration flow.
@@ -198,6 +205,12 @@ const MIGRATION_SNAPSHOT = `query DevtestConfigurationMigrationSnapshot($environ
   deployments(input: $input, first: 50) { edges { node { id serviceId environmentId status createdAt } } }
 }`;
 const CLIENT_IPHONE_SNAPSHOT = MIGRATION_SNAPSHOT.replace("query DevtestConfigurationMigrationSnapshot(", "query ClientIphoneConfigurationSnapshot($projectId: String!, ").replace(/}\s*$/, "variablesForServiceDeployment(projectId: $projectId, environmentId: $environmentId, serviceId: $web) }");
+// Exact serialized read-only requests bind the Project Token capability to the
+// approved Client project/environment/Web/API. No caller-supplied query or scope.
+const CLIENT_PROJECT_CONFIGURATION_BODIES = Object.freeze([
+  JSON.stringify({ query: CLIENT_IPHONE_SNAPSHOT, variables: { projectId: clientTarget.projectId, environmentId: clientTarget.environmentId, web: clientTarget.webServiceId, api: clientTarget.apiServiceId, input: { projectId: clientTarget.projectId, environmentId: clientTarget.environmentId } } }),
+  JSON.stringify({ query: WEB_SETTINGS_QUERY, variables: { serviceId: clientTarget.webServiceId, environmentId: clientTarget.environmentId } }),
+]);
 export async function readClientIphoneConfiguration(token: string, fetcher: Fetcher = fixedFetch, credentialKind: "bearer" | "project" = "bearer") {
   const t = clientTarget, observedAt = new Date().toISOString();
   let report: ReturnType<typeof inspectClientIphoneConfiguration>;
@@ -205,7 +218,8 @@ export async function readClientIphoneConfiguration(token: string, fetcher: Fetc
   if (!/^[\x21-\x7e]{1,8192}$/.test(token)) {
     report = failed([{ request: 'CREDENTIAL', field: null, reason: 'CREDENTIAL_UNAVAILABLE', httpStatus: null }]);
   } else {
-    const get = (query: string, variables: object) => json(fetcher, API_URL, { method: 'POST', headers: { ...(credentialKind === 'project' ? { 'Project-Access-Token': token } : { authorization: 'Bearer ' + token }), 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) });
+    const reader = fetcher === fixedFetch && credentialKind === 'project' ? fixedClientProjectFetch : fetcher;
+    const get = (query: string, variables: object) => json(reader, API_URL, { method: 'POST', headers: { ...(credentialKind === 'project' ? { 'Project-Access-Token': token } : { authorization: 'Bearer ' + token }), 'content-type': 'application/json' }, body: JSON.stringify({ query, variables }) });
     const reads = await Promise.allSettled([get(CLIENT_IPHONE_SNAPSHOT, { projectId: t.projectId, environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId, input: { projectId: t.projectId, environmentId: t.environmentId } }), get(WEB_SETTINGS_QUERY, { serviceId: t.webServiceId, environmentId: t.environmentId })]);
     const diagnostics: ClientConfigurationDiagnostic[] = [];
     reads.forEach((read, i) => {
