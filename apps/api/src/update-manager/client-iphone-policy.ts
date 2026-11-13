@@ -25,19 +25,67 @@ function normalizeClientProxy(value: unknown) {
   if (value === CLIENT_API_HOST + ':443') return Object.freeze({ kind: 'LEGACY_AUTHORITY', canonical: value });
   return clientHttpsProxy.test(value) ? Object.freeze({ kind: 'HTTPS', canonical: 'https://' + CLIENT_API_HOST + '/' }) : null;
 }
+export type ClientRejectedUriDiagnostic = Readonly<{
+  form: 'HTTPS_URL' | 'HTTP_URL' | 'OTHER_SCHEME' | 'AUTHORITY' | 'SCHEME_RELATIVE' | 'UNKNOWN';
+  host: 'APPROVED_PUBLIC' | 'RAILWAY_INTERNAL' | 'OTHER' | 'UNKNOWN';
+  port: 'DEFAULT' | 'PORT_443' | 'OTHER' | 'UNKNOWN';
+  issue: 'EMPTY' | 'TOO_LONG' | 'INVALID_CHARACTERS' | 'BACKSLASH' | 'UNPARSABLE' | 'USERINFO' | 'QUERY_OR_FRAGMENT' | 'NON_ROOT_PATH' | 'SCHEME' | 'HOST' | 'PORT' | 'AUTHORITY_NOT_ALLOWED' | 'ENCODING' | 'SYNTAX';
+}>;
+/** Classification only: no network, raw URI, hostname, path, port number or
+ * parser error leaves this function. Admission remains normalizeClientProxy. */
+function rejectedClientUri(value: string): ClientRejectedUriDiagnostic {
+  const unknown = (issue: ClientRejectedUriDiagnostic['issue']) => Object.freeze({ form: 'UNKNOWN' as const, host: 'UNKNOWN' as const, port: 'UNKNOWN' as const, issue });
+  if (!value.length) return unknown('EMPTY');
+  if (value.length > 2048) return unknown('TOO_LONG');
+  if (/[^\x21-\x7e]/.test(value)) return unknown('INVALID_CHARACTERS');
+  if (value.includes('\\')) return unknown('BACKSLASH');
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(value);
+  const relative = value.startsWith('//');
+  const otherScheme = !scheme && /^[a-z][a-z0-9+.-]*:/i.test(value) && !/^[^/?#]+:\d+(?:[/?#]|$)/.test(value);
+  const form: ClientRejectedUriDiagnostic['form'] = scheme ? scheme[1]!.toLowerCase() === 'https' ? 'HTTPS_URL' : scheme[1]!.toLowerCase() === 'http' ? 'HTTP_URL' : 'OTHER_SCHEME' : relative ? 'SCHEME_RELATIVE' : otherScheme ? 'OTHER_SCHEME' : 'AUTHORITY';
+  const rest = scheme ? value.slice(scheme[0].length) : relative ? value.slice(2) : value;
+  const authority = rest.split(/[/?#]/, 1)[0]!;
+  let parsed: URL;
+  try { parsed = new URL(scheme || otherScheme ? value : 'http://' + (relative ? value.slice(2) : value)); }
+  catch { return Object.freeze({ ...unknown('UNPARSABLE'), form }); }
+  const hostname = parsed.hostname.toLowerCase();
+  const host: ClientRejectedUriDiagnostic['host'] = !hostname ? 'UNKNOWN' : hostname === CLIENT_API_HOST ? 'APPROVED_PUBLIC' : hostname.endsWith('.railway.internal') ? 'RAILWAY_INTERNAL' : 'OTHER';
+  const port: ClientRejectedUriDiagnostic['port'] = !parsed.host ? 'UNKNOWN' : parsed.port === '' ? 'DEFAULT' : parsed.port === '443' ? 'PORT_443' : 'OTHER';
+  const path = rest.slice(authority.length).split(/[?#]/, 1)[0];
+  const issue: ClientRejectedUriDiagnostic['issue'] = authority.includes('@') ? 'USERINFO'
+    : /[?#]/.test(value) ? 'QUERY_OR_FRAGMENT' : path && path !== '/' ? 'NON_ROOT_PATH'
+    : authority.includes('%') ? 'ENCODING' : form === 'HTTP_URL' || form === 'OTHER_SCHEME' || form === 'SCHEME_RELATIVE' ? 'SCHEME'
+    : host !== 'APPROVED_PUBLIC' ? 'HOST' : port === 'OTHER' ? 'PORT' : form === 'AUTHORITY' ? 'AUTHORITY_NOT_ALLOWED' : 'SYNTAX';
+  return Object.freeze({ form, host, port, issue });
+}
 const validHealthTimeout = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 1 && value <= 300;
+export type ClientTimeoutFallbackDiagnostic = Readonly<{
+  check: 'WEB_SERVICE' | 'ENVIRONMENT' | 'ACTIVE_DEPLOYMENTS' | 'DEPLOYMENT_ID' | 'DEPLOYMENT_STATUS' | 'METADATA_OBJECT' | 'COMMIT_SHA' | 'SERVICE_MANIFEST_OBJECT' | 'MANIFEST_DEPLOY_OBJECT' | 'MANIFEST_HEALTHCHECK_PATH' | 'MANIFEST_HEALTHCHECK_TIMEOUT' | 'NATIVE_DEPLOY_OBJECT' | 'NATIVE_TIMEOUT_MATCH';
+  reason: 'MISSING' | 'NULL' | 'INVALID_TYPE' | 'MISMATCH' | 'NOT_SINGLE_ACTIVE' | 'NOT_SUCCESS' | 'UNEXPECTED_PATH' | 'NOT_INTEGER' | 'OUT_OF_RANGE' | 'CONFLICT';
+}>;
 /** Narrow evidence for this field, not certification of the entire runtime.
  * The authenticated transport seals the report; caller JSON alone cannot. */
 function clientMetadataTimeout(data: any, web: Record<string, any>) {
+  const fail = (check: ClientTimeoutFallbackDiagnostic['check'], reason: ClientTimeoutFallbackDiagnostic['reason']) => Object.freeze({ evidence: null, failure: Object.freeze({ check, reason }) });
+  const invalid = (value: unknown, type: 'string' | 'number' | 'object' = 'string', otherwise: ClientTimeoutFallbackDiagnostic['reason'] = 'MISMATCH'): ClientTimeoutFallbackDiagnostic['reason'] => value === undefined ? 'MISSING' : value === null ? 'NULL' : (type === 'object' ? !object(value) : typeof value !== type) ? 'INVALID_TYPE' : otherwise;
   const t = clientTarget, instance = data.web;
-  if (instance?.serviceId !== t.webServiceId || instance.environmentId !== t.environmentId || !Array.isArray(instance.activeDeployments) || instance.activeDeployments.length !== 1) return null;
+  if (instance?.serviceId !== t.webServiceId) return fail('WEB_SERVICE', invalid(instance?.serviceId));
+  if (instance.environmentId !== t.environmentId) return fail('ENVIRONMENT', invalid(instance.environmentId));
+  if (!Array.isArray(instance.activeDeployments)) return fail('ACTIVE_DEPLOYMENTS', instance.activeDeployments === undefined ? 'MISSING' : instance.activeDeployments === null ? 'NULL' : 'INVALID_TYPE');
+  if (instance.activeDeployments.length !== 1) return fail('ACTIVE_DEPLOYMENTS', 'NOT_SINGLE_ACTIVE');
   const deployment = instance.activeDeployments[0], meta = deployment?.meta;
-  if (deployment?.id !== CLIENT_IPHONE.webId || deployment.status !== 'SUCCESS' || !object(meta) || meta.commitHash !== CLIENT_IPHONE.baseline) return null;
-  const deploy = object(meta.serviceManifest) ? meta.serviceManifest.deploy : null;
-  if (!object(deploy) || deploy.healthcheckPath !== '/' || !validHealthTimeout(deploy.healthcheckTimeout)) return null;
-  if (web.deploy != null && !object(web.deploy)) return null;
-  if (object(web.deploy) && Object.hasOwn(web.deploy, 'healthcheckTimeout') && web.deploy.healthcheckTimeout !== null && web.deploy.healthcheckTimeout !== deploy.healthcheckTimeout) return null;
-  return Object.freeze({ source: 'ACTIVE_DEPLOYMENT_META' as const, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, deploymentId: deployment.id as string, sha: meta.commitHash as string, path: '/' as const, value: deploy.healthcheckTimeout });
+  if (deployment?.id !== CLIENT_IPHONE.webId) return fail('DEPLOYMENT_ID', invalid(deployment?.id));
+  if (deployment.status !== 'SUCCESS') return fail('DEPLOYMENT_STATUS', invalid(deployment.status, 'string', 'NOT_SUCCESS'));
+  if (!object(meta)) return fail('METADATA_OBJECT', invalid(meta, 'object'));
+  if (meta.commitHash !== CLIENT_IPHONE.baseline) return fail('COMMIT_SHA', invalid(meta.commitHash));
+  if (!object(meta.serviceManifest)) return fail('SERVICE_MANIFEST_OBJECT', invalid(meta.serviceManifest, 'object'));
+  const deploy = meta.serviceManifest.deploy;
+  if (!object(deploy)) return fail('MANIFEST_DEPLOY_OBJECT', invalid(deploy, 'object'));
+  if (deploy.healthcheckPath !== '/') return fail('MANIFEST_HEALTHCHECK_PATH', invalid(deploy.healthcheckPath, 'string', 'UNEXPECTED_PATH'));
+  if (!validHealthTimeout(deploy.healthcheckTimeout)) return fail('MANIFEST_HEALTHCHECK_TIMEOUT', invalid(deploy.healthcheckTimeout, 'number', Number.isSafeInteger(deploy.healthcheckTimeout) ? 'OUT_OF_RANGE' : 'NOT_INTEGER'));
+  if (web.deploy != null && !object(web.deploy)) return fail('NATIVE_DEPLOY_OBJECT', 'INVALID_TYPE');
+  if (object(web.deploy) && Object.hasOwn(web.deploy, 'healthcheckTimeout') && web.deploy.healthcheckTimeout !== null && web.deploy.healthcheckTimeout !== deploy.healthcheckTimeout) return fail('NATIVE_TIMEOUT_MATCH', 'CONFLICT');
+  return Object.freeze({ evidence: Object.freeze({ source: 'ACTIVE_DEPLOYMENT_META' as const, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, deploymentId: deployment.id as string, sha: meta.commitHash as string, path: '/' as const, value: deploy.healthcheckTimeout }), failure: null });
 }
 export type ClientTransportDiagnostic = Readonly<{
   phase: 'REQUEST_VALIDATION' | 'REQUEST' | 'RESPONSE_READ' | 'RESPONSE_BUILD' | 'UNKNOWN';
@@ -49,6 +97,8 @@ export type ClientConfigurationDiagnostic = Readonly<{
   reason: 'MISSING' | 'NULL' | 'INVALID_TYPE' | 'MISMATCH' | 'GRAPHQL_ERROR' | 'INVALID_RESPONSE' | 'TIMEOUT' | 'HTTP_ERROR' | 'ACCESS_DENIED' | 'RESPONSE_TOO_LARGE' | 'INVALID_JSON' | 'READ_FAILED' | 'CREDENTIAL_UNAVAILABLE' | 'UNAPPROVED_ROUTE' | 'UNEXPECTED_PATH' | 'NOT_INTEGER' | 'OUT_OF_RANGE';
   httpStatus: number | null;
   transport?: ClientTransportDiagnostic;
+  uri?: ClientRejectedUriDiagnostic;
+  timeoutFallback?: ClientTimeoutFallbackDiagnostic;
 }>;
 // Only static paths and categorical reasons leave the private provider response.
 function identityDiagnostic(raw: any, request: 'SNAPSHOT' | 'SETTINGS'): ClientConfigurationDiagnostic | null {
@@ -96,7 +146,7 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   }
   try { if (inspectReadonlyStagedChanges(d, t.environmentId) !== 'EMPTY') reasons.push('STAGED_CHANGES'); }
   catch { reasons.push('STAGED_CHANGES'); }
-  const issue = (request: 'SNAPSHOT' | 'SETTINGS', field: ClientConfigurationDiagnostic['field'], reason: ClientConfigurationDiagnostic['reason']) => diagnostics.push(Object.freeze({ request, field, reason, httpStatus: null }));
+  const issue = (request: 'SNAPSHOT' | 'SETTINGS', field: ClientConfigurationDiagnostic['field'], reason: ClientConfigurationDiagnostic['reason'], detail: Pick<ClientConfigurationDiagnostic, 'uri' | 'timeoutFallback'> = {}) => diagnostics.push(Object.freeze({ request, field, reason, httpStatus: null, ...detail }));
   const fieldIssue = (parent: Record<string, any>, key: string, expected: 'string' | 'number', other: ClientConfigurationDiagnostic['reason']): ClientConfigurationDiagnostic['reason'] => !Object.hasOwn(parent, key) ? 'MISSING' : parent[key] === null ? 'NULL' : typeof parent[key] !== expected ? 'INVALID_TYPE' : other;
   const rendered = d.variablesForServiceDeployment;
   const apiHost = CLIENT_API_HOST;
@@ -108,7 +158,7 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
     reasons.push('CLIENT_API_ROUTE_UNVERIFIED');
     if (!object(rendered)) issue('SNAPSHOT', 'data.variablesForServiceDeployment', rendered === undefined ? 'MISSING' : rendered === null ? 'NULL' : 'INVALID_TYPE');
     else {
-      if (!proxyMatches) issue('SNAPSHOT', 'data.variablesForServiceDeployment.API_PROXY_UPSTREAM', fieldIssue(rendered, 'API_PROXY_UPSTREAM', 'string', 'UNAPPROVED_ROUTE'));
+      if (!proxyMatches) issue('SNAPSHOT', 'data.variablesForServiceDeployment.API_PROXY_UPSTREAM', fieldIssue(rendered, 'API_PROXY_UPSTREAM', 'string', 'UNAPPROVED_ROUTE'), typeof apiProxy === 'string' ? { uri: rejectedClientUri(apiProxy) } : {});
       if (!apiUrlMatches) issue('SNAPSHOT', 'data.variablesForServiceDeployment.VITE_API_URL', fieldIssue(rendered, 'VITE_API_URL', 'string', 'UNAPPROVED_ROUTE'));
     }
   }
@@ -119,9 +169,10 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   const canonical = (v: any) => v === 'Dockerfile.web' || v === '/Dockerfile.web';
   // Only an explicit null override may inherit proven active-deployment data.
   // Missing, malformed and out-of-range explicit settings never use a fallback.
+  const timeoutFallback = Object.hasOwn(settings, 'healthcheckTimeout') && settings.healthcheckTimeout === null && settings.healthcheckPath === '/' ? clientMetadataTimeout(d, web) : null;
   const timeoutEvidence = validHealthTimeout(settings.healthcheckTimeout)
     ? Object.freeze({ source: 'SERVICE_INSTANCE' as const, value: settings.healthcheckTimeout })
-    : Object.hasOwn(settings, 'healthcheckTimeout') && settings.healthcheckTimeout === null && settings.healthcheckPath === '/' ? clientMetadataTimeout(d, web) : null;
+    : timeoutFallback?.evidence ?? null;
   const effectiveTimeout = timeoutEvidence?.value ?? settings.healthcheckTimeout;
   if (web.source?.rootDirectory != null && web.source.rootDirectory !== '/') reasons.push('ROOT_DIRECTORY');
   if (web.source?.commitSha != null && web.source.commitSha !== CLIENT_IPHONE.baseline) reasons.push('SOURCE_CHANGED');
@@ -135,7 +186,7 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   if (settings.healthcheckPath !== '/' || !validHealthTimeout(effectiveTimeout)) {
     reasons.push('HEALTHCHECK');
     if (settings.healthcheckPath !== '/') issue('SETTINGS', 'data.serviceInstance.healthcheckPath', fieldIssue(settings, 'healthcheckPath', 'string', 'UNEXPECTED_PATH'));
-    if (!validHealthTimeout(effectiveTimeout)) issue('SETTINGS', 'data.serviceInstance.healthcheckTimeout', fieldIssue(settings, 'healthcheckTimeout', 'number', Number.isSafeInteger(settings.healthcheckTimeout) ? 'OUT_OF_RANGE' : 'NOT_INTEGER'));
+    if (!validHealthTimeout(effectiveTimeout)) issue('SETTINGS', 'data.serviceInstance.healthcheckTimeout', fieldIssue(settings, 'healthcheckTimeout', 'number', Number.isSafeInteger(settings.healthcheckTimeout) ? 'OUT_OF_RANGE' : 'NOT_INTEGER'), timeoutFallback?.failure ? { timeoutFallback: timeoutFallback.failure } : {});
   }
   if (!['ON_FAILURE', 'ALWAYS', 'NEVER'].includes(settings.restartPolicyType) || !Number.isSafeInteger(settings.restartPolicyMaxRetries) || settings.restartPolicyMaxRetries < 0 || settings.restartPolicyMaxRetries > 100) reasons.push('RESTART_POLICY');
   if (!empty(settings.railwayConfigFile) || web.configFile != null || config?.configFile != null) reasons.push('LEGACY_CONFIG_FILE');

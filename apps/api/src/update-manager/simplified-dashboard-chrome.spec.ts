@@ -1049,9 +1049,18 @@ it('shows all Client route and health subreasons safely and clears them on the n
   ];
   await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain('OUT_OF_RANGE');
   for(const selector of ['#oneclick-result','#result-diagnostics']){const text=await page.locator(selector).innerText();for(const d of diagnostics){expect(text).toContain(d.field);expect(text).toContain(d.reason);}expect(text).toContain('între 1 și 300');expect(text).not.toContain('isolated-private');}
+  diagnostics=[
+   {request:'SNAPSHOT',field:'data.variablesForServiceDeployment.API_PROXY_UPSTREAM',reason:'UNAPPROVED_ROUTE',httpStatus:null,uri:{form:'HTTP_URL',host:'RAILWAY_INTERNAL',port:'OTHER',issue:'SCHEME',raw:'http://isolated-private:3000/'}},
+   {request:'SETTINGS',field:'data.serviceInstance.healthcheckTimeout',reason:'NULL',httpStatus:null,timeoutFallback:{check:'MANIFEST_HEALTHCHECK_TIMEOUT',reason:'INVALID_TYPE',raw:'isolated-private-timeout'}},
+  ];
+  await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain('MANIFEST_HEALTHCHECK_TIMEOUT');
+  for(const selector of ['#oneclick-result','#result-diagnostics']){const text=await page.locator(selector).innerText();for(const code of ['HTTP_URL','RAILWAY_INTERNAL','OTHER','SCHEME','MANIFEST_HEALTHCHECK_TIMEOUT','INVALID_TYPE'])expect(text).toContain('['+code+']');expect(text).toContain('prima condiție eșuată');expect(text).toContain('data.web.activeDeployments[0].meta.serviceManifest.deploy.healthcheckTimeout');expect(text).not.toContain('isolated-private');expect(text).not.toContain('3000');}
+  diagnostics[0].uri.host='isolated-private-class';diagnostics[1].timeoutFallback.reason='isolated-private-reason';
+  await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain('clasificare indisponibilă');
+  for(const selector of ['#oneclick-result','#result-diagnostics']){const text=await page.locator(selector).innerText();expect(text).toContain('prima condiție eșuată este indisponibilă');expect(text).not.toContain('RAILWAY_INTERNAL');expect(text).not.toContain('MANIFEST_HEALTHCHECK_TIMEOUT');expect(text).not.toContain('isolated-private');}
   diagnostics=[{request:'SNAPSHOT',field:'isolated-private-field',reason:'UNAPPROVED_ROUTE',httpStatus:null}];await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain('motiv indisponibil în raport');
   for(const selector of ['#oneclick-result','#result-diagnostics']){const text=await page.locator(selector).innerText();expect(text).not.toContain('OUT_OF_RANGE');expect(text).not.toContain('isolated-private');}
-  expect(reads).toBe(2);expect(mutations).toBe(0);expect(dialogs).toBe(0);expect(fixture.projectPromptReads).toBe(0);expect(fixture.journalCalls).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
+  expect(reads).toBe(4);expect(mutations).toBe(0);expect(dialogs).toBe(0);expect(fixture.projectPromptReads).toBe(0);expect(fixture.journalCalls).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
  },false,false,'client-production');
 },30000);
 
@@ -1060,14 +1069,16 @@ it('shows the same Client configuration reason in the existing read-only shared 
   const t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='client-production')!;let reads=0;
   await page.route('**/web-only-preflight?**',async route=>{
    expect(route.request().method()).toBe('GET');reads++;
-   return route.fulfill({json:{scope:'WEB_ONLY',target:t,candidateSha:candidate,api:'UNCHANGED',currentWebSha:baseline,currentApiSha:baseline,authorizedToDeploy:false,confirmationAvailable:false,executionMode:'OFFLINE_ONLY',stops:['WEB_CONFIGURATION_UNVERIFIED'],webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT',restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1',configuration:'UNKNOWN',configurationReasons:['CONFIGURATION_INCOMPLETE','IDENTITY_UNVERIFIED','CLIENT_API_ROUTE_UNVERIFIED','HEALTHCHECK'],configurationDiagnostics:[{request:'SETTINGS',field:'data.service.id',reason:'NULL',httpStatus:null},{request:'SNAPSHOT',field:'data.variablesForServiceDeployment.API_PROXY_UPSTREAM',reason:'MISSING',httpStatus:null},{request:'SETTINGS',field:'data.serviceInstance.healthcheckTimeout',reason:'INVALID_TYPE',httpStatus:null}]}}});
+   return route.fulfill({json:{scope:'WEB_ONLY',target:t,candidateSha:candidate,api:'UNCHANGED',currentWebSha:baseline,currentApiSha:baseline,authorizedToDeploy:false,confirmationAvailable:false,executionMode:'OFFLINE_ONLY',stops:['WEB_CONFIGURATION_UNVERIFIED'],webOnlyPolicy:{profile:'CLIENT_WEB_ONLY_STRICT',restorePolicy:'CLIENT_IPHONE_WEB_ROLLBACK_V1',configuration:'UNKNOWN',configurationReasons:['CONFIGURATION_INCOMPLETE','IDENTITY_UNVERIFIED','CLIENT_API_ROUTE_UNVERIFIED','HEALTHCHECK'],configurationDiagnostics:[{request:'SETTINGS',field:'data.service.id',reason:'NULL',httpStatus:null},{request:'SNAPSHOT',field:'data.variablesForServiceDeployment.API_PROXY_UPSTREAM',reason:'UNAPPROVED_ROUTE',httpStatus:null,uri:{form:'AUTHORITY',host:'RAILWAY_INTERNAL',port:'OTHER',issue:'HOST'}},{request:'SETTINGS',field:'data.serviceInstance.healthcheckTimeout',reason:'NULL',httpStatus:null,timeoutFallback:{check:'SERVICE_MANIFEST_OBJECT',reason:'MISSING'}}]}}});
   });
   await selectClient(page);await verify(page);await page.getByRole('button',{name:'Verifică pregătirea comună Web-only'}).click();
   await expect.poll(()=>page.locator('#primary-result').innerText()).toContain('CONFIGURATION_INCOMPLETE');
   expect(await page.locator('#primary-result').innerText()).toContain('Railway nu a furnizat toate câmpurile obligatorii');
   expect(await page.locator('#primary-result').innerText()).toContain('data.service.id: valoare nulă [NULL]');
-  expect(await page.locator('#primary-result').innerText()).toContain('data.variablesForServiceDeployment.API_PROXY_UPSTREAM: câmp absent [MISSING]');
-  expect(await page.locator('#primary-result').innerText()).toContain('data.serviceInstance.healthcheckTimeout: tip de date invalid [INVALID_TYPE]');
+  expect(await page.locator('#primary-result').innerText()).toContain('data.variablesForServiceDeployment.API_PROXY_UPSTREAM');
+  expect(await page.locator('#primary-result').innerText()).toContain('[RAILWAY_INTERNAL]');
+  expect(await page.locator('#primary-result').innerText()).toContain('data.serviceInstance.healthcheckTimeout: valoare nulă [NULL]');
+  expect(await page.locator('#primary-result').innerText()).toContain('data.web.activeDeployments[0].meta.serviceManifest [SERVICE_MANIFEST_OBJECT]; câmp absent [MISSING]');
   expect(await page.getByRole('button',{name:'Aprobă pregătirea comună Web-only'}).count()).toBe(0);expect(reads).toBe(1);expect(fixture.journalCalls).toBe(0);expect(fixture.liveCalls).toHaveLength(0);
  },false,false,'client-production');
 },30000);

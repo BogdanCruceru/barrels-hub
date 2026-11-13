@@ -71,7 +71,7 @@ describe('approved Client iPhone configuration and exact patch boundary', () => 
   it.each(['API_PROXY_UPSTREAM','VITE_API_URL'] as const)('identifies each rejected API route field %s without returning its value',key=>{
     for(const [value,reason] of [[undefined,'MISSING'],[null,'NULL'],[42,'INVALID_TYPE'],[{value:'isolated-private-route'},'INVALID_TYPE'],['https://isolated-private-route.invalid/secret','UNAPPROVED_ROUTE']] as const){
       const f=configurationFixture(),vars=f.data.variablesForServiceDeployment;if(value===undefined)delete vars[key];else vars[key]=value;
-      const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');expect(r.diagnostics).toEqual([{request:'SNAPSHOT',field:'data.variablesForServiceDeployment.'+key,reason,httpStatus:null}]);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(JSON.stringify(r)).not.toContain('isolated-private');
+      const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');expect(r.diagnostics).toEqual([{request:'SNAPSHOT',field:'data.variablesForServiceDeployment.'+key,reason,httpStatus:null,...(key==='API_PROXY_UPSTREAM'&&typeof value==='string'?{uri:{form:'HTTPS_URL',host:'OTHER',port:'DEFAULT',issue:'NON_ROOT_PATH'}}:{})}]);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(JSON.stringify(r)).not.toContain('isolated-private');
     }
   });
   it.each([[undefined,'MISSING'],[null,'NULL'],[[],'INVALID_TYPE'],['isolated-private-map','INVALID_TYPE']] as const)('identifies missing or unreadable rendered variables (%#)',(value,reason)=>{
@@ -83,7 +83,7 @@ describe('approved Client iPhone configuration and exact patch boundary', () => 
     ['healthcheckTimeout',undefined,'MISSING'],['healthcheckTimeout',null,'NULL'],['healthcheckTimeout','60','INVALID_TYPE'],['healthcheckTimeout',{},'INVALID_TYPE'],['healthcheckTimeout',1.5,'NOT_INTEGER'],['healthcheckTimeout',Number.MAX_SAFE_INTEGER+1,'NOT_INTEGER'],['healthcheckTimeout',0,'OUT_OF_RANGE'],['healthcheckTimeout',301,'OUT_OF_RANGE'],
   ])('identifies rejected healthcheck field %s (%#)',(key,value,reason)=>{
     const f=configurationFixture();if(value===undefined)delete f.service[key as string];else f.service[key as string]=value;
-    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('HEALTHCHECK');expect(r.diagnostics).toEqual([{request:'SETTINGS',field:'data.serviceInstance.'+key,reason,httpStatus:null}]);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(JSON.stringify(r)).not.toContain('isolated-private');
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.reasons).toContain('HEALTHCHECK');expect(r.diagnostics).toEqual([{request:'SETTINGS',field:'data.serviceInstance.'+key,reason,httpStatus:null,...(key==='healthcheckTimeout'&&value===null?{timeoutFallback:{check:'SERVICE_MANIFEST_OBJECT',reason:'MISSING'}}:{})}]);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(JSON.stringify(r)).not.toContain('isolated-private');
   });
   it.each([1,60,300])('keeps the existing permitted timeout %s',timeout=>{const f=configurationFixture();f.service.healthcheckTimeout=timeout;const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('MATCH');expect(r.diagnostics).toEqual([]);});
   const apiHost='balanced-solace-production-8717.up.railway.app';
@@ -106,6 +106,35 @@ describe('approved Client iPhone configuration and exact patch boundary', () => 
     const legacy=inspectClientIphoneConfiguration(f.raw,f.settings);expect(legacy.status).toBe('MATCH');expect(legacy.configurationDigest).not.toBe(https.configurationDigest);
     f.data.variablesForServiceDeployment.VITE_API_URL='https://'+apiHost+'/api/v1';const changed=inspectClientIphoneConfiguration(f.raw,f.settings);expect(changed.status).toBe('MATCH');expect(changed.configurationDigest).not.toBe(legacy.configurationDigest);
   });
+  it.each([
+    ['http://'+apiHost,'HTTP_URL','APPROVED_PUBLIC','DEFAULT','SCHEME'],
+    ['service.railway.internal:3000','AUTHORITY','RAILWAY_INTERNAL','OTHER','HOST'],
+    ['http://service.railway.internal:3000/','HTTP_URL','RAILWAY_INTERNAL','OTHER','SCHEME'],
+    ['https://foreign.invalid/','HTTPS_URL','OTHER','DEFAULT','HOST'],
+    ['https://'+apiHost+':444/','HTTPS_URL','APPROVED_PUBLIC','OTHER','PORT'],
+    [apiHost,'AUTHORITY','APPROVED_PUBLIC','DEFAULT','AUTHORITY_NOT_ALLOWED'],
+    ['//'+apiHost+':443/','SCHEME_RELATIVE','APPROVED_PUBLIC','PORT_443','SCHEME'],
+    ['ftp://'+apiHost+'/','OTHER_SCHEME','APPROVED_PUBLIC','DEFAULT','SCHEME'],
+    ['https://user:isolated-private@'+apiHost+'/','HTTPS_URL','APPROVED_PUBLIC','DEFAULT','USERINFO'],
+    ['https://@'+apiHost+'/','HTTPS_URL','APPROVED_PUBLIC','DEFAULT','USERINFO'],
+    ['https://'+apiHost+'/?','HTTPS_URL','APPROVED_PUBLIC','DEFAULT','QUERY_OR_FRAGMENT'],
+    ['https://'+apiHost+'/#isolated-private','HTTPS_URL','APPROVED_PUBLIC','DEFAULT','QUERY_OR_FRAGMENT'],
+    ['https://'+apiHost+'/x/../','HTTPS_URL','APPROVED_PUBLIC','DEFAULT','NON_ROOT_PATH'],
+    ['https://%62'+apiHost.slice(1)+'/','HTTPS_URL','APPROVED_PUBLIC','DEFAULT','ENCODING'],
+    ['https://'+apiHost+':0443/','HTTPS_URL','APPROVED_PUBLIC','DEFAULT','SYNTAX'],
+    ['https://[isolated-private','HTTPS_URL','UNKNOWN','UNKNOWN','UNPARSABLE'],
+    ['', 'UNKNOWN','UNKNOWN','UNKNOWN','EMPTY'],
+    ['isolated-private'.repeat(200),'UNKNOWN','UNKNOWN','UNKNOWN','TOO_LONG'],
+    ['https://'+apiHost+'\n','UNKNOWN','UNKNOWN','UNKNOWN','INVALID_CHARACTERS'],
+    ['https://'+apiHost+'/ă','UNKNOWN','UNKNOWN','UNKNOWN','INVALID_CHARACTERS'],
+    ['https://'+apiHost+'\\','UNKNOWN','UNKNOWN','UNKNOWN','BACKSLASH'],
+  ])('classifies rejected URI structure only, with admission unchanged (%#)',(proxy,form,host,port,issue)=>{
+    const f=configurationFixture();f.data.variablesForServiceDeployment.API_PROXY_UPSTREAM=proxy;
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings),uri=r.diagnostics[0]?.uri;
+    expect(uri).toEqual({form,host,port,issue});expect(Object.isFrozen(uri)).toBe(true);
+    expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(r.authorizedToDeploy).toBe(false);
+    const safe=JSON.stringify(uri);for(const privateValue of [apiHost,'service.railway.internal','foreign.invalid','3000','444','isolated-private'])expect(safe).not.toContain(privateValue);
+  });
   function metadataFixture(timeout=60) {
     const f=configurationFixture();f.service.healthcheckTimeout=null;
     const deploy:any={healthcheckPath:'/',healthcheckTimeout:timeout};f.data.web.activeDeployments[0].meta.serviceManifest={deploy,PRIVATE_FIXTURE:'isolated-private-meta'};
@@ -115,30 +144,40 @@ describe('approved Client iPhone configuration and exact patch boundary', () => 
     const f=metadataFixture(timeout),r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('MATCH');expect(r.diagnostics).toEqual([]);expect(r.configurationDigest).toMatch(/^[a-f0-9]{64}$/);expect(r.authorizedToDeploy).toBe(false);expect(isTrustedClientIphoneConfiguration(r)).toBe(false);expect(JSON.stringify(r)).not.toContain('isolated-private-meta');
   });
   it.each([
-    (f:any)=>delete f.data.web.activeDeployments[0].meta.serviceManifest,
-    (f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest=null,
-    (f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest='{"deploy":{"healthcheckTimeout":60}}',
-    (f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest=[],
-    (f:any)=>delete f.data.web.activeDeployments[0].meta.serviceManifest.deploy,
-    (f:any)=>delete f.deploy.healthcheckTimeout,
-    ...[null,'60',0,301,1.5].map(value=>(f:any)=>f.deploy.healthcheckTimeout=value),
-    (f:any)=>f.deploy.healthcheckPath='/other',
-    (f:any)=>delete f.deploy.healthcheckPath,
-    (f:any)=>f.data.web.serviceId=t.apiServiceId,
-    (f:any)=>f.data.web.environmentId='foreign',
-    (f:any)=>f.data.web.activeDeployments[0].id=p.apiId,
-    (f:any)=>f.data.web.activeDeployments[0].status='BUILDING',
-    (f:any)=>f.data.web.activeDeployments[0].meta.commitHash=p.candidate,
-    (f:any)=>f.data.web.activeDeployments.push(structuredClone(f.data.web.activeDeployments[0])),
-    (f:any)=>f.web.deploy.healthcheckTimeout=120,
-    (f:any)=>f.web.deploy.healthcheckTimeout='60',
-    (f:any)=>f.web.deploy=[],
-  ])('does not invent a timeout from absent, unbound, invalid or conflicting metadata (%#)',change=>{
+    [(f:any)=>delete f.data.web.activeDeployments[0].meta.serviceManifest,'SERVICE_MANIFEST_OBJECT','MISSING'],
+    [(f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest=null,'SERVICE_MANIFEST_OBJECT','NULL'],
+    [(f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest='{"deploy":{"healthcheckTimeout":60}}','SERVICE_MANIFEST_OBJECT','INVALID_TYPE'],
+    [(f:any)=>f.data.web.activeDeployments[0].meta.serviceManifest=[],'SERVICE_MANIFEST_OBJECT','INVALID_TYPE'],
+    [(f:any)=>delete f.data.web.activeDeployments[0].meta.serviceManifest.deploy,'MANIFEST_DEPLOY_OBJECT','MISSING'],
+    [(f:any)=>delete f.deploy.healthcheckTimeout,'MANIFEST_HEALTHCHECK_TIMEOUT','MISSING'],
+    ...[[null,'NULL'],['60','INVALID_TYPE'],[0,'OUT_OF_RANGE'],[301,'OUT_OF_RANGE'],[1.5,'NOT_INTEGER']].map(([value,reason])=>[(f:any)=>f.deploy.healthcheckTimeout=value,'MANIFEST_HEALTHCHECK_TIMEOUT',reason]),
+    [(f:any)=>f.deploy.healthcheckPath='/isolated-private','MANIFEST_HEALTHCHECK_PATH','UNEXPECTED_PATH'],
+    [(f:any)=>delete f.deploy.healthcheckPath,'MANIFEST_HEALTHCHECK_PATH','MISSING'],
+    [(f:any)=>f.data.web.serviceId=t.apiServiceId,'WEB_SERVICE','MISMATCH'],
+    [(f:any)=>f.data.web.environmentId='foreign','ENVIRONMENT','MISMATCH'],
+    [(f:any)=>f.data.web.activeDeployments[0].id=p.apiId,'DEPLOYMENT_ID','MISMATCH'],
+    [(f:any)=>f.data.web.activeDeployments[0].status='BUILDING','DEPLOYMENT_STATUS','NOT_SUCCESS'],
+    [(f:any)=>f.data.web.activeDeployments[0].meta.commitHash=p.candidate,'COMMIT_SHA','MISMATCH'],
+    [(f:any)=>f.data.web.activeDeployments[0].meta=null,'METADATA_OBJECT','NULL'],
+    [(f:any)=>f.data.web.activeDeployments.push(structuredClone(f.data.web.activeDeployments[0])),'ACTIVE_DEPLOYMENTS','NOT_SINGLE_ACTIVE'],
+    [(f:any)=>f.data.web.activeDeployments=null,'ACTIVE_DEPLOYMENTS','NULL'],
+    [(f:any)=>delete f.data.web.activeDeployments,'ACTIVE_DEPLOYMENTS','MISSING'],
+    [(f:any)=>f.data.web.activeDeployments={PRIVATE_FIXTURE:'isolated-private'},'ACTIVE_DEPLOYMENTS','INVALID_TYPE'],
+    [(f:any)=>f.web.deploy.healthcheckTimeout=120,'NATIVE_TIMEOUT_MATCH','CONFLICT'],
+    [(f:any)=>f.web.deploy.healthcheckTimeout='60','NATIVE_TIMEOUT_MATCH','CONFLICT'],
+    [(f:any)=>f.web.deploy=[],'NATIVE_DEPLOY_OBJECT','INVALID_TYPE'],
+  ] as [((f:any)=>void),string,string][])('reports the first failed metadata condition and never invents a timeout (%#)',(change,check,reason)=>{
     const f=metadataFixture();change(f);const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('HEALTHCHECK');expect(r.configurationDigest).toBeNull();expect(r.authorizedToDeploy).toBe(false);
+    const diagnostic=r.diagnostics.find(d=>d.field==='data.serviceInstance.healthcheckTimeout');expect(diagnostic?.timeoutFallback).toEqual({check,reason});expect(Object.isFrozen(diagnostic?.timeoutFallback)).toBe(true);expect(JSON.stringify(r)).not.toContain('isolated-private');
+  });
+  it('stops fallback diagnostics at the first failed guard even with several failures',()=>{
+    const f=metadataFixture();f.data.web.environmentId='isolated-private';f.data.web.activeDeployments[0].meta=null;f.web.deploy=[];
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.diagnostics.find(d=>d.timeoutFallback)?.timeoutFallback).toEqual({check:'ENVIRONMENT',reason:'MISMATCH'});
+    expect(r.reasons).toContain('BASELINE_CHANGED');expect(r.reasons).toContain('HEALTHCHECK');expect(r.configurationDigest).toBeNull();
   });
   it.each([undefined,'60',0,301,1.5])('does not use metadata to repair an invalid explicit timeout (%#)',value=>{
     const f=metadataFixture();if(value===undefined)delete f.service.healthcheckTimeout;else f.service.healthcheckTimeout=value;
-    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('HEALTHCHECK');expect(r.configurationDigest).toBeNull();
+    const r=inspectClientIphoneConfiguration(f.raw,f.settings);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('HEALTHCHECK');expect(r.configurationDigest).toBeNull();expect(r.diagnostics.every(d=>d.timeoutFallback===undefined)).toBe(true);
   });
   it('retains all unrelated native conflicts and accepts only the proven inherited timeout',()=>{
     const f=metadataFixture();f.web.deploy.healthcheckTimeout=60;expect(inspectClientIphoneConfiguration(f.raw,f.settings).status).toBe('MATCH');

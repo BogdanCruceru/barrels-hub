@@ -62,6 +62,17 @@ describe('Client fixed Railway transport diagnostics without live access', () =>
     const changed=await readClientIphoneConfiguration('isolated-fixture',undefined,'project');expect(changed.status).toBe('MATCH');expect(changed.configurationDigest).not.toBe(first.configurationDigest);expect(fixture.request).toHaveBeenCalledTimes(4);
     expect(f.requests.every(q=>!q.query.includes('mutation')&&!q.query.includes('resolvedFileConfig'))).toBe(true);
   });
+  it('preserves categorical URI and first fallback failure through sealed Client reads without additional requests',async()=>{
+    const f=mockClientConfiguration();f.raw.data.variablesForServiceDeployment.API_PROXY_UPSTREAM='http://isolated-private.railway.internal:3000/';f.settings.data.serviceInstance.healthcheckTimeout=null;
+    f.raw.data.web.activeDeployments[0].meta.serviceManifest={deploy:{healthcheckPath:'/',healthcheckTimeout:'isolated-private-timeout'}};
+    const r=await readClientIphoneConfiguration('isolated-fixture',undefined,'project');
+    expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(isTrustedClientIphoneConfiguration(r)).toBe(true);expect(isTrustedClientIphoneConfiguration({...r})).toBe(false);
+    expect(r.diagnostics).toEqual([
+      {request:'SNAPSHOT',field:'data.variablesForServiceDeployment.API_PROXY_UPSTREAM',reason:'UNAPPROVED_ROUTE',httpStatus:null,uri:{form:'HTTP_URL',host:'RAILWAY_INTERNAL',port:'OTHER',issue:'SCHEME'}},
+      {request:'SETTINGS',field:'data.serviceInstance.healthcheckTimeout',reason:'NULL',httpStatus:null,timeoutFallback:{check:'MANIFEST_HEALTHCHECK_TIMEOUT',reason:'INVALID_TYPE'}},
+    ]);
+    expect(fixture.request).toHaveBeenCalledTimes(2);expect(f.requests.every(q=>!q.query.includes('mutation'))).toBe(true);expect(r.authorizedToDeploy).toBe(false);expect(JSON.stringify(r)).not.toContain('isolated-private');expect(JSON.stringify(r)).not.toContain('3000');
+  });
   it.each([
     (q:any)=>q.query=q.query.replace('query ','mutation '),
     (q:any)=>q.query='query Unapproved { me { id } }',

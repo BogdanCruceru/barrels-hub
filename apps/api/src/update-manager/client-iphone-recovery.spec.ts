@@ -28,12 +28,14 @@ describe('Client policy approval is exact, authenticated and separate from a res
  it('never admits another SHA or changes the general Client policy',()=>{const s=scenario(),r=s.assess('f'.repeat(40));expect(r.provenance).toBe('UNVERIFIED');expect(r.webOnlyPolicy?.profile).toBe('CLIENT_WEB_ONLY_STRICT');});
  it('binds changed effective settings into the confirmation digest',()=>{const s=scenario(),first=s.assess();s.context.savedConfiguration.configurationDigest='b'.repeat(64);expect(s.assess().evidenceDigest).not.toBe(first.evidenceDigest);});
  it.each([
-  ['IDENTITY_UNVERIFIED','SETTINGS','data.service.projectId','MISMATCH'],
-  ['CLIENT_API_ROUTE_UNVERIFIED','SNAPSHOT','data.variablesForServiceDeployment.API_PROXY_UPSTREAM','NULL'],
-  ['HEALTHCHECK','SETTINGS','data.serviceInstance.healthcheckTimeout','OUT_OF_RANGE'],
- ])('projects authenticated %s diagnostics while retaining every configuration stop',(reason,request,field,subreason)=>{
+  ['IDENTITY_UNVERIFIED','SETTINGS','data.service.projectId','MISMATCH',{}],
+  ['CLIENT_API_ROUTE_UNVERIFIED','SNAPSHOT','data.variablesForServiceDeployment.API_PROXY_UPSTREAM','NULL',{}],
+  ['HEALTHCHECK','SETTINGS','data.serviceInstance.healthcheckTimeout','OUT_OF_RANGE',{}],
+  ['CLIENT_API_ROUTE_UNVERIFIED','SNAPSHOT','data.variablesForServiceDeployment.API_PROXY_UPSTREAM','UNAPPROVED_ROUTE',{uri:{form:'HTTP_URL',host:'RAILWAY_INTERNAL',port:'OTHER',issue:'SCHEME'}}],
+  ['HEALTHCHECK','SETTINGS','data.serviceInstance.healthcheckTimeout','NULL',{timeoutFallback:{check:'SERVICE_MANIFEST_OBJECT',reason:'MISSING'}}],
+ ])('projects authenticated %s diagnostics while retaining every configuration stop',(reason,request,field,subreason,detail)=>{
   const s=scenario(),cfg=s.context.savedConfiguration;
-  cfg.status='UNKNOWN';cfg.reasons=[reason];cfg.diagnostics=[{request,field,reason:subreason,httpStatus:null}];
+  cfg.status='UNKNOWN';cfg.reasons=[reason];cfg.diagnostics=[{request,field,reason:subreason,httpStatus:null,...detail}];
   const r=s.assess();expect(r.webOnlyPolicy?.configurationReasons).toEqual([reason]);expect(r.webOnlyPolicy).toHaveProperty('configurationDiagnostics',cfg.diagnostics);expect(r.webOnlyPolicy?.configuration).toBe('UNKNOWN');expect(isTrustedWebOnlyRecovery(r)).toBe(false);expect(r.authorizedToDeploy).toBe(false);
   s.context.savedConfiguration={...cfg};expect(s.assess().webOnlyPolicy).toHaveProperty('configurationDiagnostics',[]);
  });
