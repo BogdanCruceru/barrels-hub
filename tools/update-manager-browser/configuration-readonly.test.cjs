@@ -12,7 +12,7 @@ test('saved configuration is checked automatically and manually without migratio
   const report = () => {
     const now = Date.now();
     const diagnostics = {
-      INCOMPLETE_ID: { field: 'data.environmentStagedChanges.id', reason: 'INVALID_UUID', value: 'synthetic-private-value' },
+      INCOMPLETE_ID: { field: 'data.environmentStagedChanges.id', reason: 'EMPTY_ID', value: 'synthetic-private-value' },
       INCOMPLETE_STATUS: { field: 'data.environmentStagedChanges.status', reason: 'IN_PROGRESS' },
       INCOMPLETE_PATCH: { field: 'data.environmentStagedChanges.patch', reason: 'NULL_VALUE' },
       UNTRUSTED_FIELD: { field: 'synthetic-private-field<script>unsafe</script>', reason: 'INVALID_UUID' },
@@ -46,7 +46,7 @@ test('saved configuration is checked automatically and manually without migratio
     mode = 'MISMATCH'; await verify.click(); await page.waitForFunction(() => document.getElementById('devtest-config-evidence').textContent.includes('Calea Dockerfile.web lipsește'));
     assert.match(await status.textContent(), /neconformă/);
     const technical = page.locator('#devtest-config-response-diagnostic');
-    for (const [next, field, message] of [['INCOMPLETE_ID', 'id', 'format UUID valid'], ['INCOMPLETE_STATUS', 'status', 'în curs de aplicare'], ['INCOMPLETE_PATCH', 'patch', 'Câmpul este null']]) {
+    for (const [next, field, message] of [['INCOMPLETE_ID', 'id', 'nu poate fi gol'], ['INCOMPLETE_STATUS', 'status', 'în curs de aplicare'], ['INCOMPLETE_PATCH', 'patch', 'Câmpul este null']]) {
       mode = next; await verify.click(); await page.waitForFunction(field => document.getElementById('devtest-config-evidence').textContent.includes('Câmp respins: data.environmentStagedChanges.' + field + '.'), field);
       assert.match(await details.textContent(), new RegExp(message)); assert.match(await technical.textContent(), /INCOMPLETE_RESPONSE/); assert.match(await technical.textContent(), new RegExp('data.environmentStagedChanges.' + field));
     }
@@ -60,7 +60,7 @@ test('saved configuration is checked automatically and manually without migratio
     assert.doesNotMatch(await page.locator('body > header').textContent(), /synthetic-private-provider-detail/);
     mode = 'MATCH'; shortExpiry = true; await verify.click(); await page.waitForFunction(() => document.getElementById('devtest-config-status').textContent.includes('dovada proaspătă a expirat'));
     await page.waitForFunction(() => document.getElementById('devtest-config-status').textContent.includes('a expirat. Verifică din nou'));
-    mode = 'INCOMPLETE_ID'; await verify.click(); await page.waitForFunction(() => document.getElementById('devtest-config-response-diagnostic').textContent.includes('INVALID_UUID') || document.getElementById('devtest-config-response-diagnostic').textContent.includes('format UUID valid'));
+    mode = 'INCOMPLETE_ID'; await verify.click(); await page.waitForFunction(() => document.getElementById('devtest-config-response-diagnostic').textContent.includes('nu poate fi gol'));
     await page.waitForFunction(() => document.getElementById('devtest-config-status').textContent.includes('a expirat. Verifică din nou')); assert.equal(await technical.textContent(), '');
     shortExpiry = false; gate = new Promise(resolve => { release = resolve; }); const count = reads;
     await verify.click(); await page.waitForFunction(() => document.getElementById('check-devtest-config').disabled);

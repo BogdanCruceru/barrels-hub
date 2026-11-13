@@ -28,7 +28,7 @@ function setup() {
     stage: vi.fn(async () => {
       const web = state.data.environmentStagedChanges.patch.services[t.webServiceId];
       Object.assign(web.build, copy(DEVTEST_MIGRATION_ADDITIONS.build)); web.deploy = copy(DEVTEST_MIGRATION_ADDITIONS.deploy);
-      return { data: { environmentStageChanges: { id: patchId, status: "STAGED" } } };
+      return { data: { environmentStageChanges: { id: state.data.environmentStagedChanges.id, status: "STAGED" } } };
     }),
     commit: vi.fn(async () => {
       const patch = state.data.environmentStagedChanges.patch.services[t.webServiceId], web = state.data.environment.config.services[t.webServiceId];
@@ -74,7 +74,7 @@ describe("read-only recognition of saved DevTest configuration", () => {
     { services: {}, unknownField: {} },
     { services: { [t.webServiceId]: {} } },
   ])("never discards real entries, scalar changes or unrecognized nested data", patch => {
-    const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, patch };
+    const raw = savedFixture(); raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, id: "synthetic-opaque-patch", patch };
     expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", staged: "PRESENT", reasons: ["STAGED_CHANGES"] });
     expect(JSON.stringify(inspectSavedDevtestConfiguration(raw))).not.toMatch(/synthetic-private-value|synthetic-other-start/);
     raw.data.environmentStagedChanges.status = "COMMITTED";
@@ -82,12 +82,12 @@ describe("read-only recognition of saved DevTest configuration", () => {
   });
   it.each([
     (p: any) => { delete p.patch; }, (p: any) => { p.patch = null; }, (p: any) => { p.patch = []; }, (p: any) => { p.patch = "{}"; },
-    (p: any) => { delete p.id; }, (p: any) => { p.id = "invalid"; }, (p: any) => { delete p.status; },
+    (p: any) => { delete p.id; }, (p: any) => { p.id = 123; }, (p: any) => { delete p.status; },
     (p: any) => { p.status = "UNKNOWN"; }, (p: any) => { p.status = "APPLYING"; },
     (p: any) => { p.environmentId = apiId; }, (p: any) => { delete p.environmentId; },
   ])("keeps incomplete, unknown or wrong-scope staged evidence UNKNOWN", change => {
     for (const status of ["STAGED", "COMMITTED"]) {
-      const raw = savedFixture(), p: any = { ...fixture().data.environmentStagedChanges, status, patch: {} }; change(p); raw.data.environmentStagedChanges = p;
+      const raw = savedFixture(), p: any = { ...fixture().data.environmentStagedChanges, id: "synthetic-opaque-patch", status, patch: {} }; change(p); raw.data.environmentStagedChanges = p;
       expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "UNKNOWN", staged: "UNKNOWN", authorizedToDeploy: false });
     }
   });
@@ -123,7 +123,7 @@ describe("read-only recognition of saved DevTest configuration", () => {
     expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", reasons: [reason], authorizedToDeploy: false });
     expect(JSON.stringify(inspectSavedDevtestConfiguration(raw))).not.toMatch(/synthetic-command|synthetic-start|synthetic-build|synthetic-opaque/);
     if (reason !== "STAGED_CHANGES") {
-      raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, status: "COMMITTED", patch: {} };
+      raw.data.environmentStagedChanges = { ...fixture().data.environmentStagedChanges, id: "synthetic-opaque-patch", status: "COMMITTED", patch: {} };
       expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "MISMATCH", staged: "EMPTY", reasons: [reason], authorizedToDeploy: false });
     }
   });
@@ -149,6 +149,53 @@ describe("read-only recognition of saved DevTest configuration", () => {
     const report = await readSavedDevtestConfiguration("synthetic-private-token", fetcher);
     expect(report).toMatchObject({ status: "UNKNOWN", reasons: ["READ_FAILED"], diagnostic: null, staged: "UNKNOWN" }); expect(fetcher).toHaveBeenCalledOnce();
     expect(JSON.stringify(report)).not.toContain("synthetic-private-token");
+  });
+});
+
+describe("opaque Railway environment patch identifiers", () => {
+  it.each([patchId, "123", "a", "invalid", "synthetic-opaque-patch", "Opaque:Patch/+_=-.Case", "RW52aXJvbm1lbnRQYXRjaDoxMjM0==", "patch-é-😀", "x".repeat(1024), "é".repeat(512)])("accepts a bounded opaque ID without changing it (case %#)", id => {
+    for (const status of ["STAGED", "COMMITTED"]) {
+      const raw = savedFixture(); raw.data.environmentStagedChanges = { id, environmentId: t.environmentId, status, patch: {} };
+      const report = inspectSavedDevtestConfiguration(raw);
+      expect(report).toMatchObject({ status: "MATCH", staged: "EMPTY", reasons: [], diagnostic: null, authorizedToDeploy: false });
+      expect(raw.data.environmentStagedChanges.id).toBe(id);
+      expect(report).not.toHaveProperty("patchId"); expect(report).not.toHaveProperty("id");
+    }
+  });
+  it.each([
+    [undefined, "EXPECTED_STRING"], [null, "NULL_VALUE"], [0, "EXPECTED_STRING"], [false, "EXPECTED_STRING"], [[], "EXPECTED_STRING"], [{ value: "synthetic-private-id" }, "EXPECTED_STRING"],
+    ["", "EMPTY_ID"], [" ", "INVALID_ID_CHARACTERS"], ["patch id", "INVALID_ID_CHARACTERS"], ["patch\tid", "INVALID_ID_CHARACTERS"], ["patch\nid", "INVALID_ID_CHARACTERS"],
+    ["patch\u0000id", "INVALID_ID_CHARACTERS"], ["patch\u007fid", "INVALID_ID_CHARACTERS"], ["patch\u0080id", "INVALID_ID_CHARACTERS"], ["patch\u200bid", "INVALID_ID_CHARACTERS"], ["patch\ud800id", "INVALID_ID_CHARACTERS"],
+    ["x".repeat(1025), "ID_TOO_LONG"], ["é".repeat(513), "ID_TOO_LONG"],
+  ] as const)("rejects malformed IDs in both readers without echoing them (case %#)", async (id, reason) => {
+    const raw = savedFixture(); raw.data.environmentStagedChanges = { id, environmentId: t.environmentId, status: "STAGED", patch: {} };
+    const report = inspectSavedDevtestConfiguration(raw);
+    expect(report).toMatchObject({ status: "UNKNOWN", staged: "UNKNOWN", reasons: ["INCOMPLETE_RESPONSE"], diagnostic: { field: "data.environmentStagedChanges.id", reason }, authorizedToDeploy: false });
+    expect(JSON.stringify(report)).not.toMatch(/synthetic-private/);
+    const x = setup(); x.state.data.environmentStagedChanges.id = id;
+    await expect(x.control.inspect()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    expect(x.provider.stage).not.toHaveBeenCalled(); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("still rejects an absent patch ID instead of fabricating one", async () => {
+    const raw = savedFixture(); raw.data.environmentStagedChanges = { environmentId: t.environmentId, status: "STAGED", patch: {} };
+    expect(inspectSavedDevtestConfiguration(raw)).toMatchObject({ status: "UNKNOWN", diagnostic: { field: "data.environmentStagedChanges.id", reason: "MISSING_FIELD" } });
+    const x = setup(); delete x.state.data.environmentStagedChanges.id;
+    await expect(x.control.inspect()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    expect(x.provider.stage).not.toHaveBeenCalled(); expect(x.provider.commit).not.toHaveBeenCalled();
+  });
+  it("preserves opaque patch identity throughout the synthetic review/stage/save flow", async () => {
+    const x = setup(), id = "Opaque:Patch/+_=-.Case"; x.state.data.environmentStagedChanges.id = id;
+    const review = await x.control.inspect(); expect(review.patchId).toBe(id);
+    const save = await x.control.stage(review.reviewId); expect(save.patchId).toBe(id);
+    expect(await x.control.save(save.reviewId)).toMatchObject({ state: "SAVED_WITHOUT_DEPLOYMENT", staged: "EMPTY", newDeployments: 0, api: "UNCHANGED", authorizedToDeploy: false });
+    expect(x.provider.stage).toHaveBeenCalledOnce(); expect(x.provider.commit).toHaveBeenCalledOnce();
+  });
+  it.each(["stage", "save"] as const)("still blocks an exact opaque ID change before %s", async action => {
+    const x = setup(); x.state.data.environmentStagedChanges.id = "Opaque:Patch/+_=-.Case";
+    let review = await x.control.inspect(); if (action === "save") review = await x.control.stage(review.reviewId);
+    x.state.data.environmentStagedChanges.id = "opaque:patch/+_=-.case";
+    await expect(x.control[action](review.reviewId)).rejects.toMatchObject({ code: "CHANGESET_CHANGED" });
+    expect(x.provider.commit).not.toHaveBeenCalled(); expect(x.provider.stage).toHaveBeenCalledTimes(action === "save" ? 1 : 0);
   });
 });
 
@@ -192,7 +239,7 @@ describe("sanitized saved-configuration rejection details", () => {
     ["data.environmentStagedChanges.environmentId", "TARGET_MISMATCH", (s: any) => { s.data.environmentStagedChanges.environmentId = apiId; }],
     ["data.environmentStagedChanges.id", "MISSING_FIELD", (s: any) => { delete s.data.environmentStagedChanges.id; }],
     ["data.environmentStagedChanges.id", "NULL_VALUE", (s: any) => { s.data.environmentStagedChanges.id = null; }],
-    ["data.environmentStagedChanges.id", "INVALID_UUID", (s: any) => { s.data.environmentStagedChanges.id = "synthetic-private-id"; }],
+    ["data.environmentStagedChanges.id", "EXPECTED_STRING", (s: any) => { s.data.environmentStagedChanges.id = { privateValue: "synthetic-private-id" }; }],
     ["data.environmentStagedChanges.status", "MISSING_FIELD", (s: any) => { delete s.data.environmentStagedChanges.status; }],
     ["data.environmentStagedChanges.status", "NULL_VALUE", (s: any) => { s.data.environmentStagedChanges.status = null; }],
     ["data.environmentStagedChanges.status", "UNSUPPORTED_STATUS", (s: any) => { s.data.environmentStagedChanges.status = "synthetic-private-status"; }],

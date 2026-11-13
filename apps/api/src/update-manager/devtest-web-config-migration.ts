@@ -33,7 +33,7 @@ export const SAVED_CONFIGURATION_FIELDS: readonly string[] = Object.freeze([
   ...["api", "web"].flatMap(key => [`data.${key}`, `data.${key}.serviceId`, `data.${key}.environmentId`, `data.${key}.activeDeployments`, `data.${key}.activeDeployments[0]`, `data.${key}.activeDeployments[0].id`, `data.${key}.activeDeployments[0].status`, `data.${key}.activeDeployments[0].meta`, `data.${key}.activeDeployments[0].meta.commitHash`]),
   "data.environmentStagedChanges", "data.environmentStagedChanges.environmentId", "data.environmentStagedChanges.id", "data.environmentStagedChanges.status", "data.environmentStagedChanges.patch",
 ]);
-export const SAVED_CONFIGURATION_ISSUES = ["MISSING_FIELD", "NULL_VALUE", "EXPECTED_OBJECT", "EXPECTED_ARRAY", "INVALID_UUID", "INVALID_SHA", "TARGET_MISMATCH", "EXPECTED_SINGLE_ACTIVE_DEPLOYMENT", "DEPLOYMENT_NOT_SUCCESS", "DUPLICATE_ACTIVE_DEPLOYMENT", "GRAPHQL_ERRORS_FIELD_PRESENT", "UNSUPPORTED_STATUS", "IN_PROGRESS", "COMMITTED_PATCH_NOT_EMPTY", "VALIDATION_FAILED"] as const;
+export const SAVED_CONFIGURATION_ISSUES = ["MISSING_FIELD", "NULL_VALUE", "EXPECTED_OBJECT", "EXPECTED_ARRAY", "EXPECTED_STRING", "EMPTY_ID", "ID_TOO_LONG", "INVALID_ID_CHARACTERS", "INVALID_UUID", "INVALID_SHA", "TARGET_MISMATCH", "EXPECTED_SINGLE_ACTIVE_DEPLOYMENT", "DEPLOYMENT_NOT_SUCCESS", "DUPLICATE_ACTIVE_DEPLOYMENT", "GRAPHQL_ERRORS_FIELD_PRESENT", "UNSUPPORTED_STATUS", "IN_PROGRESS", "COMMITTED_PATCH_NOT_EMPTY", "VALIDATION_FAILED"] as const;
 type SavedConfigurationIssue = typeof SAVED_CONFIGURATION_ISSUES[number];
 export type SavedConfigurationDiagnostic = Readonly<{ field: string; reason: SavedConfigurationIssue }>;
 /** Never project provider-supplied paths, values, messages or extra properties. */
@@ -50,6 +50,16 @@ class SavedResponseFailure extends MigrationFailure {
 const rejectSavedResponse: ResponseReject = (code, field, reason) => { throw new SavedResponseFailure(code, field, reason); };
 const fieldIssue = (parent: Record<string, any>, key: string, invalid: SavedConfigurationIssue): SavedConfigurationIssue => !Object.hasOwn(parent, key) ? "MISSING_FIELD" : parent[key] === null ? "NULL_VALUE" : invalid;
 const objectIssue = (value: unknown): SavedConfigurationIssue => value === undefined ? "MISSING_FIELD" : value === null ? "NULL_VALUE" : "EXPECTED_OBJECT";
+// Railway's patch ID is opaque: preserve it exactly, without UUID inference,
+// trimming, case folding or coercion. The size/character bounds are local
+// input hygiene, not an assumed provider identifier alphabet or encoding.
+function opaquePatchIdIssue(value: unknown): SavedConfigurationIssue | null {
+  if (typeof value !== "string") return "EXPECTED_STRING";
+  if (value.length === 0) return "EMPTY_ID";
+  if (Buffer.byteLength(value, "utf8") > 1024) return "ID_TOO_LONG";
+  if (/[\s\p{Cc}\p{Cf}\p{Cs}]/u.test(value)) return "INVALID_ID_CHARACTERS";
+  return null;
+}
 type Active = { id: string; sha: string };
 type Snapshot = { config: Record<string, any>; patch: Record<string, any>; patchId: string | null; api: Active; web: Active; webRestartPolicy: "ON_FAILURE" | "ALWAYS" | "NEVER"; deployments: string[] };
 function active(v: unknown, serviceId: string, binding: "api" | "web", reject: ResponseReject): Active {
@@ -111,7 +121,7 @@ function snapshot(raw: unknown, allowApplying = false): Snapshot {
   let patch: Record<string, any> = {}, patchId: string | null = null;
   if (d.environmentStagedChanges !== null) {
     const p = d.environmentStagedChanges;
-    if (!object(p) || !uuid(p.id) || p.environmentId !== t.environmentId || !(p.status === "STAGED" || allowApplying && p.status === "APPLYING") || !object(p.patch)) return fail("INVALID_RESPONSE");
+    if (!object(p) || opaquePatchIdIssue(p.id) !== null || p.environmentId !== t.environmentId || !(p.status === "STAGED" || allowApplying && p.status === "APPLYING") || !object(p.patch)) return fail("INVALID_RESPONSE");
     patch = normalizeStagedPatch(p.patch); patchId = p.id;
     if (!Object.keys(patch).length) patchId = null;
   }
@@ -180,7 +190,8 @@ export function inspectSavedDevtestConfiguration(raw: unknown, observedAt = new 
       const path = "data.environmentStagedChanges";
       if (!object(p)) return rejectSavedResponse("WRONG_TARGET", path, objectIssue(p));
       if (p.environmentId !== DEVTEST_MIGRATION_TARGET.environmentId) return rejectSavedResponse("WRONG_TARGET", `${path}.environmentId`, fieldIssue(p, "environmentId", "TARGET_MISMATCH"));
-      if (!uuid(p.id)) return rejectSavedResponse("INVALID_RESPONSE", `${path}.id`, fieldIssue(p, "id", "INVALID_UUID"));
+      const idIssue = opaquePatchIdIssue(p.id);
+      if (idIssue) return rejectSavedResponse("INVALID_RESPONSE", `${path}.id`, fieldIssue(p, "id", idIssue));
       if (!["STAGED", "COMMITTED"].includes(p.status)) return rejectSavedResponse("INVALID_RESPONSE", `${path}.status`, fieldIssue(p, "status", p.status === "APPLYING" ? "IN_PROGRESS" : "UNSUPPORTED_STATUS"));
       if (!object(p.patch)) return rejectSavedResponse("INVALID_RESPONSE", `${path}.patch`, fieldIssue(p, "patch", "EXPECTED_OBJECT"));
       evaluatingField = `${path}.patch`;
