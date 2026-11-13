@@ -2,8 +2,10 @@ import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 const fixture = vi.hoisted(() => ({ request: vi.fn() }));
 vi.mock('node:https', () => ({ request: fixture.request }));
+vi.mock('node:dns/promises', () => ({ lookup: async () => [{ address: '8.8.8.8', family: 4 }] }));
 import { isTrustedClientIphoneConfiguration, readClientIphoneConfiguration } from './railway-oauth-transport';
-import { CLIENT_IPHONE as p, clientTarget as t } from './client-iphone-policy';
+import { CLIENT_IPHONE as p, clientTarget as t, inspectClientIphoneConfiguration } from './client-iphone-policy';
+import { collectClientIphoneRouteHealth } from './https-health-collector';
 
 // Exercise the real fixed transport with HTTPS fully replaced, not the injected
 // fetch seam. Only synthetic credentials/errors are used; no sockets are opened.
@@ -34,16 +36,100 @@ function mockClientConfiguration() {
   const internal:any={data:{environment:scope.environment,apiService:raw.data.apiService,api,apiSnapshot:{id:'isolated-api-snapshot',variables:{PORT:'8080',PRIVATE_FIXTURE:'isolated-private-secret'}},privateNetworks:[{publicId:'isolated-network',projectId:t.projectId,environmentId:t.environmentId,dnsName:'railway',deletedAt:null}]}};
   const endpoint:any={data:{privateNetworkEndpoint:{publicId:'isolated-endpoint',serviceInstanceId:api.id,dnsName:'isolated-api',newDnsName:null,syncStatus:'ACTIVE',deletedAt:null}}};
   const failures:any={};
+  const health:any={status:200,contentType:'application/json',cacheControl:'no-store',body:JSON.stringify({status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'}}),after:()=>{}};
   fixture.request.mockImplementation((url,options,callback)=>{
+    if (typeof url === 'object') {
+      expect(url).toMatchObject({hostname:'romantic-respect-production-2bb8.up.railway.app',method:'GET',path:'/api/v1/health/ready',family:4,rejectUnauthorized:true,minVersion:'TLSv1.2',agent:false});
+      expect(url.headers.authorization).toBeUndefined();expect(url.headers['Project-Access-Token']).toBeUndefined();
+      const req:any=new EventEmitter();req.end=()=>queueMicrotask(()=>{const res:any=new EventEmitter();res.statusCode=health.status;res.headers={'content-type':health.contentType,'cache-control':health.cacheControl};res.destroy=()=>{};options(res);res.emit('data',Buffer.from(health.body));res.emit('end');health.after();});return req;
+    }
     expect(url).toBe('https://backboard.railway.com/graphql/v2');
     expect(options).toMatchObject({method:'POST',rejectUnauthorized:true,minVersion:'TLSv1.2',timeout:10000});
     const req:any=new EventEmitter();req.destroy=vi.fn();
     req.end=(body:string)=>queueMicrotask(()=>{const request=JSON.parse(body);requests.push(request);const kind=request.query.includes('ClientInternalApiEndpoint')?'endpoint':request.query.includes('ClientInternalApiRoute')?'internal':request.query.includes('ClientIphoneConfigurationSnapshot')?'raw':'settings';const res:any=new EventEmitter();res.statusCode=failures[kind]??200;callback(res);res.emit('data',Buffer.from(JSON.stringify({raw,settings,internal,endpoint}[kind])));res.emit('end');});
     return req;
   });
-  return {raw,settings,requests,internal,endpoint,failures};
+  return {raw,settings,requests,internal,endpoint,failures,health};
 }
+function missingPortFixture() {
+  const f=mockClientConfiguration();f.raw.data.variablesForServiceDeployment.API_PROXY_UPSTREAM='http://isolated-api.railway.internal:8080/';
+  delete f.internal.data.apiSnapshot.variables.PORT;
+  f.internal.data.api.domains={serviceDomains:[{domain:'balanced-solace-production-8717.up.railway.app',targetPort:8080}]};
+  return f;
+}
+const release={baseline:p.baseline,candidate:p.candidate};
 describe('Client fixed Railway transport diagnostics without live access', () => {
+  it('seals the exact missing-PORT fallback only after one Web ready GET and stable complete Railway rereads',async()=>{
+    const f=missingPortFixture();const first=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);
+    expect(first.status).toBe('MATCH');expect(first.staged).toBe('EMPTY');expect(first.authorizedToDeploy).toBe(false);expect(isTrustedClientIphoneConfiguration(first)).toBe(true);expect(isTrustedClientIphoneConfiguration({...first})).toBe(false);
+    expect(fixture.request).toHaveBeenCalledTimes(9);expect(f.requests).toHaveLength(8);expect(f.requests.every(q=>!q.query.includes('mutation'))).toBe(true);
+    expect(f.requests[2].query).toContain('domains { serviceDomains { domain targetPort } }');expect(f.requests.slice(4)).toEqual([f.requests[0],f.requests[1],f.requests[2],f.requests[3]]);
+    expect(JSON.stringify(first)).not.toContain('isolated-');expect(JSON.stringify(first)).not.toContain('8080');
+    // Fresh observation timestamps do not invalidate a still-identical review.
+    expect((await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release)).configurationDigest).toBe(first.configurationDigest);
+    f.endpoint.data.privateNetworkEndpoint.publicId='new-endpoint';
+    const changed=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);expect(changed.status).toBe('MATCH');expect(changed.configurationDigest).not.toBe(first.configurationDigest);
+    f.internal.data.apiSnapshot.variables.PORT='8080';const explicit=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);expect(explicit.status).toBe('MATCH');expect(explicit.configurationDigest).not.toBe(changed.configurationDigest);
+  });
+  it.each([undefined,{baseline:p.candidate,candidate:p.candidate},{baseline:p.baseline,candidate:'f'.repeat(40)}])('does not probe or apply the exception outside the exact approved release (%#)',async pair=>{
+    missingPortFixture();const r=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',pair);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');expect(fixture.request).toHaveBeenCalledTimes(4);
+  });
+  it.each([null,8080,'','08080','65536','3000'])('never falls back for an explicit invalid or contradictory PORT (%#)',async port=>{
+    const f=missingPortFixture();f.internal.data.apiSnapshot.variables.PORT=port;const r=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);expect(r.status).toBe('UNKNOWN');expect(fixture.request).toHaveBeenCalledTimes(4);
+  });
+  it.each([
+    (f:any)=>delete f.internal.data.api.domains,(f:any)=>f.internal.data.api.domains.serviceDomains=[],
+    (f:any)=>f.internal.data.api.domains.serviceDomains.push(structuredClone(f.internal.data.api.domains.serviceDomains[0])),
+    (f:any)=>f.internal.data.api.domains.serviceDomains[0].domain='foreign.invalid',
+    ...[null,'8080',0,65536,8081].map(port=>(f:any)=>f.internal.data.api.domains.serviceDomains[0].targetPort=port),
+    ...[null,8080,'3000','08080',''].map(port=>(f:any)=>f.internal.data.apiSnapshot.variables.API_PORT=port),
+    (f:any)=>f.internal.data.apiService.projectId='foreign',(f:any)=>f.internal.data.environment.id='foreign',
+    (f:any)=>f.internal.data.api.serviceId=t.webServiceId,(f:any)=>f.internal.data.api.activeDeployments[0].meta.commitHash=p.candidate,
+    (f:any)=>f.internal.data.apiSnapshot.id='foreign', (f:any)=>f.endpoint.data.privateNetworkEndpoint.serviceInstanceId='foreign',
+    (f:any)=>f.endpoint.data.privateNetworkEndpoint.syncStatus='PENDING',
+    (f:any)=>f.raw.data.web.activeDeployments[0].meta.commitHash=p.candidate,
+    (f:any)=>f.raw.data.environmentStagedChanges={},(f:any)=>f.settings.data.serviceInstance.buildCommand='unapproved',
+  ])('keeps missing, ambiguous, foreign or contradictory provider evidence blocked (%#)',async change=>{
+    const f=missingPortFixture();change(f);const r=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(r.authorizedToDeploy).toBe(false);
+  });
+  it.each([
+    (f:any)=>f.health.status=503,(f:any)=>f.health.status=302,(f:any)=>f.health.body='{}',
+    (f:any)=>f.health.body='not-json',(f:any)=>f.health.contentType='text/html',
+    (f:any)=>f.health.cacheControl='max-age=0',(f:any)=>f.health.cacheControl='x-no-store',
+  ])('blocks unsuccessful, redirected, malformed or cacheable Web health without retry (%#)',async change=>{
+    const f=missingPortFixture();change(f);const r=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(fixture.request).toHaveBeenCalledTimes(5);
+  });
+  it.each([
+    (f:any)=>f.raw.data.api.activeDeployments[0].id='changed',
+    (f:any)=>f.raw.data.variablesForServiceDeployment.API_PROXY_UPSTREAM='http://foreign.railway.internal:8080/',
+    (f:any)=>f.raw.data.environment.config.services[t.webServiceId].variables.changed={value:'isolated-private'},
+    (f:any)=>f.settings.data.serviceInstance.healthcheckTimeout=120,
+    (f:any)=>f.internal.data.api.domains.serviceDomains[0].targetPort=8081,
+    (f:any)=>f.internal.data.apiSnapshot.variables.PORT='8080',
+    (f:any)=>f.endpoint.data.privateNetworkEndpoint.publicId='changed',
+    (f:any)=>f.raw.data.environmentStagedChanges={},
+  ])('blocks before/after drift in every proof input (%#)',async change=>{
+    const f=missingPortFixture();f.health.after=()=>change(f);const r=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);expect(r.status).toBe('UNKNOWN');expect(r.reasons).toContain('CLIENT_API_ROUTE_UNVERIFIED');expect(r.configurationDigest).toBeNull();expect(fixture.request).toHaveBeenCalledTimes(9);
+  });
+  it.each(['raw','settings','internal','endpoint'])('blocks a failed post-health %s read without retry',async key=>{
+    const f=missingPortFixture();f.health.after=()=>f.failures[key]=403;const r=await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release);expect(r.status).toBe('UNKNOWN');expect(r.configurationDigest).toBeNull();expect(fixture.request).toHaveBeenCalledTimes(9);
+  });
+  it('blocks expired observations and untrusted injected reads',async()=>{
+    const f=missingPortFixture();let clock:ReturnType<typeof vi.spyOn>|undefined;f.health.after=()=>{clock=vi.spyOn(Date,'now').mockReturnValue(Date.now()+31000);};
+    try {expect((await readClientIphoneConfiguration('isolated-fixture',undefined,'project',release)).status).toBe('UNKNOWN');}finally{clock?.mockRestore();}
+    fixture.request.mockClear();const r=await readClientIphoneConfiguration('isolated-fixture',async(_url,init)=>{const query=JSON.parse(String(init?.body)).query;return new Response(JSON.stringify(query.includes('ClientInternalApiEndpoint')?f.endpoint:query.includes('ClientInternalApiRoute')?f.internal:query.includes('ClientIphoneConfigurationSnapshot')?f.raw:f.settings));},'project',release);
+    expect(r.status).toBe('UNKNOWN');expect(isTrustedClientIphoneConfiguration(r)).toBe(false);expect(fixture.request).not.toHaveBeenCalled();
+  });
+  it('rejects forged or cloned health evidence, and binds accepted provenance without raw response values',async()=>{
+    const f=missingPortFixture(),observedAt=new Date().toISOString(),health=await collectClientIphoneRouteHealth();
+    const evidence={raw:f.internal,endpoint:f.endpoint,fallback:{release,health,after:{snapshot:structuredClone(f.raw),settings:structuredClone(f.settings),raw:structuredClone(f.internal),endpoint:structuredClone(f.endpoint)}}};
+    const first=inspectClientIphoneConfiguration(f.raw,f.settings,observedAt,evidence);expect(first.status).toBe('MATCH');expect(isTrustedClientIphoneConfiguration(first)).toBe(false);
+    const cloned={...evidence,fallback:{...evidence.fallback,health:{...health}}};expect(inspectClientIphoneConfiguration(f.raw,f.settings,observedAt,cloned).status).toBe('UNKNOWN');
+    // Object property order is immaterial; all observed values remain bound.
+    const reverse=(v:any):any=>Array.isArray(v)?v.map(reverse):v&&typeof v==='object'?Object.fromEntries(Object.entries(v).reverse().map(([k,x])=>[k,reverse(x)])):v;
+    evidence.fallback.after=reverse(evidence.fallback.after);expect(inspectClientIphoneConfiguration(f.raw,f.settings,observedAt,evidence).configurationDigest).toBe(first.configurationDigest);
+    f.internal.data.apiSnapshot.variables.API_PORT='8080';evidence.fallback.after.raw=structuredClone(f.internal);const changed=inspectClientIphoneConfiguration(f.raw,f.settings,observedAt,evidence);expect(changed.status).toBe('MATCH');expect(changed.configurationDigest).not.toBe(first.configurationDigest);
+  });
   it('permits only the fixed Client read requests with the Project Token and seals sanitized provider evidence', async () => {
     const f=mockClientConfiguration();
     const r = await readClientIphoneConfiguration('isolated-fixture', undefined, 'project');

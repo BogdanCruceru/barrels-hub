@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { inspectReadonlyStagedChanges } from './devtest-web-config-migration';
+import { isTrustedClientIphoneRouteHealth } from './https-health-collector';
 
 // Product Owner approval applies to this exact CSS/test patch and Web rollback,
 // never to general Client releases, data restoration or DevTest credentials.
@@ -26,6 +27,26 @@ function normalizeClientProxy(value: unknown) {
   return clientHttpsProxy.test(value) ? Object.freeze({ kind: 'HTTPS', canonical: 'https://' + CLIENT_API_HOST + '/' }) : null;
 }
 const proofId = (v: unknown): v is string => typeof v === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(v);
+export type ClientIphoneRelease = Readonly<{ baseline: string; candidate: string }>;
+export const isExactClientIphoneRelease = (v: ClientIphoneRelease | undefined) => v?.baseline === CLIENT_IPHONE.baseline && v.candidate === CLIENT_IPHONE.candidate;
+export type ClientInternalRouteEvidence = { raw: unknown; endpoint: unknown; fallback?: { release: ClientIphoneRelease; health: unknown; after: { snapshot: unknown; settings: unknown; raw: unknown; endpoint: unknown } } };
+// Provider objects stay in memory. Only their canonical digest enters the
+// fingerprint; response ordering alone must not invalidate a confirmation.
+function evidenceDigest(value: unknown): string {
+  const sorted = (v: any): any => Array.isArray(v) ? v.map(sorted) : object(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+  return createHash('sha256').update(JSON.stringify(sorted(value))).digest('hex');
+}
+function missingPortProof(raw: any, settings: any, evidence: ClientInternalRouteEvidence | undefined, observedAt: string) {
+  const f = evidence?.fallback, health = f?.health;
+  if (!f || !isExactClientIphoneRelease(f.release) || !isTrustedClientIphoneRouteHealth(health) || health.status !== 'PASS') return null;
+  const start = Date.parse(observedAt), sampled = Date.parse(health.observedAt), expiry = Date.parse(health.expiresAt), now = Date.now();
+  if (![start, sampled, expiry].every(Number.isFinite) || start > sampled || sampled > now || now - start > 30000 || now >= expiry || expiry - sampled !== 30000) return null;
+  const before = { snapshot: raw, settings, raw: evidence.raw, endpoint: evidence.endpoint };
+  try {
+    if (evidenceDigest(before) !== evidenceDigest(f.after)) return null;
+    return Object.freeze({ source: 'AUTHENTICATED_RAILWAY_TARGET_PORT_AND_WEB_READY' as const, baseline: f.release.baseline, candidate: f.release.candidate, stableConfigurationDigest: evidenceDigest(before), health: Object.freeze({ source: health.source, path: health.path, httpStatus: health.httpStatus, contract: health.contract, noStore: health.noStore, runtimeAttribution: health.runtimeAttribution }) });
+  } catch { return null; }
+}
 /** Only this authenticated, fixed-scope read may select an endpoint lookup.
  * The returned identifier never supplies a service/project/environment target. */
 export function clientPrivateNetwork(raw: any) {
@@ -35,7 +56,7 @@ export function clientPrivateNetwork(raw: any) {
   const n = d.privateNetworks[0];
   return n?.projectId === t.projectId && n.environmentId === t.environmentId && n.dnsName === 'railway' && n.deletedAt === null && proofId(n.publicId) ? n : null;
 }
-function normalizeClientPrivateProxy(value: unknown, snapshot: any, evidence: any) {
+function normalizeClientPrivateProxy(value: unknown, snapshot: any, evidence: any, fallback: ReturnType<typeof missingPortProof>) {
   if (typeof value !== 'string' || value.length > 2048 || !/^http:\/\/[a-z0-9-]+\.railway\.internal:[1-9][0-9]{0,4}\/?$/.test(value)) return null;
   const network = clientPrivateNetwork(evidence?.raw), d = evidence?.raw?.data, endpointRaw = evidence?.endpoint;
   if (!network || !object(endpointRaw) || Object.hasOwn(endpointRaw, 'errors')) return null;
@@ -50,12 +71,23 @@ function normalizeClientPrivateProxy(value: unknown, snapshot: any, evidence: an
   if (!object(e) || !proofId(e.publicId) || e.serviceInstanceId !== api.id || e.syncStatus !== 'ACTIVE' || e.deletedAt !== null || !(e.newDnsName === null || e.newDnsName === e.dnsName) || typeof e.dnsName !== 'string' || !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(e.dnsName)) return null;
   const host = e.dnsName + '.' + network.dnsName + '.internal';
   if (Object.hasOwn(vars, 'RAILWAY_PRIVATE_DOMAIN') && vars.RAILWAY_PRIVATE_DOMAIN !== host) return null;
-  // Require the explicit PORT used by this approved API baseline. No guessed
-  // default, domain targetPort or future variable can establish its listener.
-  if (typeof vars.PORT !== 'string' || !/^[1-9][0-9]{0,4}$/.test(vars.PORT) || Number(vars.PORT) > 65535) return null;
-  const canonical = 'http://' + host + ':' + vars.PORT + '/';
+  let port: string, portProof: object | undefined;
+  if (Object.hasOwn(vars, 'PORT')) {
+    // Present null/malformed/contradictory values never use the exception.
+    if (typeof vars.PORT !== 'string' || !/^[1-9][0-9]{0,4}$/.test(vars.PORT) || Number(vars.PORT) > 65535) return null;
+    port = vars.PORT;
+  } else {
+    const domains = api.domains?.serviceDomains;
+    if (!fallback || !Array.isArray(domains) || domains.length !== 1 || domains[0]?.domain !== CLIENT_API_HOST || !Number.isSafeInteger(domains[0].targetPort) || domains[0].targetPort < 1 || domains[0].targetPort > 65535) return null;
+    port = String(domains[0].targetPort);
+    // This immutable API also recognizes API_PORT when PORT is absent. Never
+    // hide a contradictory explicit listener behind successful Web readiness.
+    if (Object.hasOwn(vars, 'API_PORT') && vars.API_PORT !== port) return null;
+    portProof = Object.freeze({ ...fallback, apiDomain: CLIENT_API_HOST, targetPort: domains[0].targetPort });
+  }
+  const canonical = 'http://' + host + ':' + port + '/';
   if (value !== canonical && value + '/' !== canonical) return null;
-  return Object.freeze({ kind: 'RAILWAY_PRIVATE_HTTP', canonical, projectId: t.projectId, environmentId: t.environmentId, apiServiceId: t.apiServiceId, apiDeploymentId: deployment.id, apiSha: CLIENT_IPHONE.baseline, apiSnapshotId: deployment.snapshotId, apiInstanceId: api.id, privateNetworkId: network.publicId, endpointId: e.publicId });
+  return Object.freeze({ kind: 'RAILWAY_PRIVATE_HTTP', canonical, projectId: t.projectId, environmentId: t.environmentId, apiServiceId: t.apiServiceId, apiDeploymentId: deployment.id, apiSha: CLIENT_IPHONE.baseline, apiSnapshotId: deployment.snapshotId, apiInstanceId: api.id, privateNetworkId: network.publicId, endpointId: e.publicId, ...(portProof ? { portProof } : {}) });
 }
 export type ClientRejectedUriDiagnostic = Readonly<{
   form: 'HTTPS_URL' | 'HTTP_URL' | 'OTHER_SCHEME' | 'AUTHORITY' | 'SCHEME_RELATIVE' | 'UNKNOWN';
@@ -161,7 +193,7 @@ export function matchesClientIphoneDiff(compare: any, base: string, candidate: s
 
 /** Sanitized inspection only. The authenticated transport, not caller JSON,
  * seals its result. Required response fields cannot be inferred from absence. */
-export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, observedAt = new Date().toISOString(), internalRouteEvidence?: { raw: unknown; endpoint: unknown }) {
+export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, observedAt = new Date().toISOString(), internalRouteEvidence?: ClientInternalRouteEvidence) {
   const t = clientTarget, reasons: string[] = [], diagnostics: ClientConfigurationDiagnostic[] = [];
   const result = (digest: string | null = null) => Object.freeze({ targetId: t.id, projectId: t.projectId, environmentId: t.environmentId, serviceId: t.webServiceId, status: reasons.length ? 'UNKNOWN' as const : 'MATCH' as const, reasons: Object.freeze([...reasons]), diagnostics: Object.freeze([...diagnostics]), observedAt, configurationDigest: digest, webDeploymentId: CLIENT_IPHONE.webId, webSha: CLIENT_IPHONE.baseline, apiDeploymentId: CLIENT_IPHONE.apiId, apiSha: CLIENT_IPHONE.baseline, staged: reasons.includes('STAGED_CHANGES') ? 'UNKNOWN' : 'EMPTY', authorizedToDeploy: false as const });
   const d = raw?.data, s = settingsRaw?.data;
@@ -183,7 +215,7 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
   const rendered = d.variablesForServiceDeployment;
   const apiHost = CLIENT_API_HOST;
   const apiProxy = object(rendered) && typeof rendered.API_PROXY_UPSTREAM === 'string' ? rendered.API_PROXY_UPSTREAM : null;
-  const normalizedProxy = normalizeClientProxy(apiProxy) ?? normalizeClientPrivateProxy(apiProxy, d, internalRouteEvidence), proxyMatches = normalizedProxy !== null;
+  const normalizedProxy = normalizeClientProxy(apiProxy) ?? normalizeClientPrivateProxy(apiProxy, d, internalRouteEvidence, missingPortProof(raw, settingsRaw, internalRouteEvidence, observedAt)), proxyMatches = normalizedProxy !== null;
   const apiUrl = object(rendered) ? rendered.VITE_API_URL : null;
   const apiUrlMatches = apiUrl === '/api/v1' || apiUrl === 'https://' + apiHost + '/api/v1' || apiUrl === 'https://romantic-respect-production-2bb8.up.railway.app/api/v1' || apiUrl === 'https://hub.foodstation.ro/api/v1';
   if (!proxyMatches || !apiUrlMatches) {
@@ -228,6 +260,8 @@ export function inspectClientIphoneConfiguration(raw: any, settingsRaw: any, obs
     const provenInheritedTimeout = key === 'healthcheckTimeout' && settings.healthcheckTimeout === null && timeoutEvidence?.source === 'ACTIVE_DEPLOYMENT_META' && value === effectiveTimeout;
     if (Object.hasOwn(settings, key) && JSON.stringify(value) !== JSON.stringify(settings[key]) && !provenInheritedTimeout) reasons.push('CONFIGURATION_CONFLICT');
   }
-  const digest = reasons.length ? null : createHash('sha256').update(JSON.stringify({ policy: normalizedProxy?.kind === 'RAILWAY_PRIVATE_HTTP' ? 'CLIENT_IPHONE_CONFIGURATION_V3' : 'CLIENT_IPHONE_CONFIGURATION_V2', target: t, baseline: CLIENT_IPHONE.baseline, webDeploymentId: CLIENT_IPHONE.webId, apiDeploymentId: CLIENT_IPHONE.apiId, web, settings, apiRoute: { source: 'RENDERED_VARIABLES', proxy: normalizedProxy, apiUrl }, healthcheckTimeout: timeoutEvidence })).digest('hex');
+  const policy = normalizedProxy?.kind === 'RAILWAY_PRIVATE_HTTP' ? 'portProof' in normalizedProxy ? 'CLIENT_IPHONE_CONFIGURATION_V4' : 'CLIENT_IPHONE_CONFIGURATION_V3' : 'CLIENT_IPHONE_CONFIGURATION_V2';
+  const fingerprint = { policy, target: t, baseline: CLIENT_IPHONE.baseline, webDeploymentId: CLIENT_IPHONE.webId, apiDeploymentId: CLIENT_IPHONE.apiId, web, settings, apiRoute: { source: 'RENDERED_VARIABLES', proxy: normalizedProxy, apiUrl }, healthcheckTimeout: timeoutEvidence };
+  const digest = reasons.length ? null : policy === 'CLIENT_IPHONE_CONFIGURATION_V4' ? evidenceDigest(fingerprint) : createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex');
   return result(digest);
 }

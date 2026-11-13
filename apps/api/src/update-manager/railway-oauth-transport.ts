@@ -2,7 +2,8 @@ import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-re
 import { request as httpsRequest } from "node:https";
 import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, inspectSavedDevtestConfiguration, type SavedConfigurationObservation, type MigrationProvider } from "./devtest-web-config-migration";
 
-import { CLIENT_IPHONE, clientPrivateNetwork, inspectClientIphoneConfiguration, clientTarget, type ClientConfigurationDiagnostic, type ClientTransportDiagnostic } from './client-iphone-policy';
+import { CLIENT_IPHONE, clientPrivateNetwork, inspectClientIphoneConfiguration, clientTarget, isExactClientIphoneRelease, type ClientIphoneRelease, type ClientInternalRouteEvidence, type ClientConfigurationDiagnostic, type ClientTransportDiagnostic } from './client-iphone-policy';
+import { collectClientIphoneRouteHealth } from './https-health-collector';
 const clientConfigurationProofs = new WeakSet<object>();
 export const isTrustedClientIphoneConfiguration = (v: unknown) => !!v && typeof v === 'object' && clientConfigurationProofs.has(v);
 const TOKEN_URL = "https://backboard.railway.com/oauth/token";
@@ -208,7 +209,7 @@ const CLIENT_IPHONE_SNAPSHOT = MIGRATION_SNAPSHOT.replace("query DevtestConfigur
 const CLIENT_INTERNAL_API = `query ClientInternalApiRoute($environmentId: String!, $api: String!, $deploymentId: String!) {
   environment(id: $environmentId) { id projectId }
   apiService: service(id: $api) { id projectId }
-  api: serviceInstance(serviceId: $api, environmentId: $environmentId) { id serviceId environmentId activeDeployments { id status meta snapshotId } }
+  api: serviceInstance(serviceId: $api, environmentId: $environmentId) { id serviceId environmentId domains { serviceDomains { domain targetPort } } activeDeployments { id status meta snapshotId } }
   apiSnapshot: deploymentSnapshot(deploymentId: $deploymentId) { id variables }
   privateNetworks(environmentId: $environmentId) { publicId projectId environmentId dnsName deletedAt }
 }`;
@@ -232,7 +233,7 @@ const CLIENT_PROJECT_CONFIGURATION_BODIES = Object.freeze([
   JSON.stringify({ query: WEB_SETTINGS_QUERY, variables: { serviceId: clientTarget.webServiceId, environmentId: clientTarget.environmentId } }),
   JSON.stringify({ query: CLIENT_INTERNAL_API, variables: clientInternalVariables }),
 ]);
-export async function readClientIphoneConfiguration(token: string, fetcher: Fetcher = fixedFetch, credentialKind: "bearer" | "project" = "bearer") {
+export async function readClientIphoneConfiguration(token: string, fetcher: Fetcher = fixedFetch, credentialKind: "bearer" | "project" = "bearer", release?: ClientIphoneRelease) {
   const t = clientTarget, observedAt = new Date().toISOString();
   let report: ReturnType<typeof inspectClientIphoneConfiguration>;
   const failed = (diagnostics: ClientConfigurationDiagnostic[]) => Object.freeze({ ...inspectClientIphoneConfiguration(null, null, observedAt), diagnostics: Object.freeze(diagnostics.map(v => Object.freeze(v))) });
@@ -251,7 +252,7 @@ export async function readClientIphoneConfiguration(token: string, fetcher: Fetc
         httpStatus: error instanceof PermissionDenied ? error.statusCode : error instanceof ProviderReadFailure ? error.httpStatus : null,
         ...(error instanceof PermissionDenied || error instanceof ProviderReadFailure ? {} : { transport: error instanceof ProviderTransportFailure ? error.diagnostic : Object.freeze({ phase: 'UNKNOWN' as const, code: transportErrorCode(error) }) }) });
     });
-    let internalRouteEvidence: { raw: unknown; endpoint: unknown } | undefined;
+    let internalRouteEvidence: ClientInternalRouteEvidence | undefined;
     if (!diagnostics.length) {
       const snapshot: any = (reads[0] as PromiseFulfilledResult<unknown>).value;
       const proxy = snapshot?.data?.variablesForServiceDeployment?.API_PROXY_UPSTREAM;
@@ -259,6 +260,21 @@ export async function readClientIphoneConfiguration(token: string, fetcher: Fetc
         try {
           const raw = await get(CLIENT_INTERNAL_API, clientInternalVariables), network = clientPrivateNetwork(raw);
           if (network) internalRouteEvidence = { raw, endpoint: await get(CLIENT_INTERNAL_ENDPOINT, { environmentId: t.environmentId, api: t.apiServiceId, privateNetworkId: network.publicId }) };
+          const vars = (raw as any)?.data?.apiSnapshot?.variables;
+          if (internalRouteEvidence && fetcher === fixedFetch && isExactClientIphoneRelease(release) && vars && typeof vars === 'object' && !Array.isArray(vars) && !Object.hasOwn(vars, 'PORT')) {
+            const health = await collectClientIphoneRouteHealth();
+            if (health.status === 'PASS') {
+              // Re-read the complete configuration and identities once after
+              // the GET. Any error/drift leaves the missing-PORT route blocked.
+              const after = await Promise.all([
+                get(CLIENT_IPHONE_SNAPSHOT, { projectId: t.projectId, environmentId: t.environmentId, web: t.webServiceId, api: t.apiServiceId, input: { projectId: t.projectId, environmentId: t.environmentId } }),
+                get(WEB_SETTINGS_QUERY, { serviceId: t.webServiceId, environmentId: t.environmentId }),
+                get(CLIENT_INTERNAL_API, clientInternalVariables),
+                get(CLIENT_INTERNAL_ENDPOINT, { environmentId: t.environmentId, api: t.apiServiceId, privateNetworkId: network.publicId }),
+              ]);
+              internalRouteEvidence.fallback = { release: Object.freeze({ ...release! }), health, after: { snapshot: after[0], settings: after[1], raw: after[2], endpoint: after[3] } };
+            }
+          }
         } catch { /* Missing/denied evidence blocks the route; no retry or raw error. */ }
       }
     }

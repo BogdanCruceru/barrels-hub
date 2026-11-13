@@ -5,6 +5,7 @@ vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
 import { persistentClientApplicationSession, revokePersistentClientApplicationSession, authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
+import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth } from './https-health-collector';
 
 function answer(status: number, body: string, contentType = "application/json") {
   mocks.request.mockImplementation((_options, cb) => {
@@ -32,6 +33,21 @@ function memoryVault() {
 describe("HTTPS health collector with mocked DNS and HTTPS", () => {
   beforeEach(() => { mocks.lookup.mockReset().mockResolvedValue([{ address: "8.8.8.8", family: 4 }]); mocks.request.mockReset(); });
   afterEach(() => vi.useRealTimers());
+  it('seals only a single fixed Client Web ready GET with TLS, exact protocol contract and no-store',async()=>{
+    answerAuth([{status:200,body:JSON.stringify({status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'},private:'isolated-private-body'}),cacheControl:'private, no-store'}]);
+    const r=await collectClientIphoneRouteHealth();expect(r).toMatchObject({source:'FIXED_CLIENT_WEB_HTTPS_TLS',path:'/api/v1/health/ready',status:'PASS',httpStatus:200,noStore:true,runtimeAttribution:'NOT_ATTESTED'});
+    expect(isTrustedClientIphoneRouteHealth(r)).toBe(true);expect(isTrustedClientIphoneRouteHealth({...r})).toBe(false);expect(Object.isFrozen(r)).toBe(true);expect(Date.parse(r.expiresAt)-Date.parse(r.observedAt)).toBe(30000);
+    expect(mocks.lookup).toHaveBeenCalledWith('romantic-respect-production-2bb8.up.railway.app',{all:true,family:4});
+    const options=mocks.request.mock.calls[0]![0];expect(options).toMatchObject({protocol:'https:',hostname:'romantic-respect-production-2bb8.up.railway.app',servername:'romantic-respect-production-2bb8.up.railway.app',path:'/api/v1/health/ready',method:'GET',family:4,port:443,rejectUnauthorized:true,minVersion:'TLSv1.2',agent:false});
+    const cb=vi.fn();options.lookup('ignored',{},cb);expect(cb).toHaveBeenCalledWith(null,'8.8.8.8',4);expect(options.headers.authorization).toBeUndefined();expect(mocks.request).toHaveBeenCalledTimes(1);expect(JSON.stringify(r)).not.toContain('isolated-private');
+  });
+  it.each(['dns','tls','redirect','size','contract','no-store'])('keeps Client route health UNKNOWN on %s without retry',async mode=>{
+    const body=JSON.stringify({status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'}});
+    answerAuth([{status:mode==='redirect'?302:200,body:mode==='size'?'x'.repeat(65537):mode==='contract'?'{}':body,cacheControl:mode==='no-store'?'x-no-store':'no-store'}]);
+    if(mode==='dns')mocks.lookup.mockResolvedValue([{address:'127.0.0.1',family:4}]);
+    if(mode==='tls')mocks.request.mockImplementation(()=>{const req=new EventEmitter() as any;req.end=()=>queueMicrotask(()=>req.emit('error',Object.assign(Error('isolated-private-error'),{code:'CERT_HAS_EXPIRED'})));return req;});
+    const r=await collectClientIphoneRouteHealth();expect(r.status).toBe('UNKNOWN');expect(mocks.request).toHaveBeenCalledTimes(mode==='dns'?0:1);expect(JSON.stringify(r)).not.toContain('isolated-private');
+  });
   it('uses a disposable renewable DevTest login and revokes its synthetic session',async()=>{
     const userId='11111111-1111-1111-1111-111111111111',token=`e30.${Buffer.from(JSON.stringify({userId})).toString('base64url')}.c2ln`;
     answerAuth([{status:401,body:'{"error":"auth_invalid"}'},{status:200,body:JSON.stringify({accessToken:token,principal:{userId}}),cookie:'__Host-barrels_refresh=rt1.k1.SYNTHETIC; Path=/; HttpOnly; Secure; SameSite=Lax'},{status:204,body:''}]);

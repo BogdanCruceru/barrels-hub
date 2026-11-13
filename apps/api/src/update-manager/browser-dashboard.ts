@@ -1,4 +1,5 @@
 import { readClientIphoneConfiguration } from "./railway-oauth-transport";
+import { CLIENT_IPHONE } from "./client-iphone-policy";
 import { createClientProjectCredentialControl, requireValidClientProjectCredential } from "./devtest-project-credential";
 import { createWindowsClientCredentialVault, createWindowsClientProjectCredentialVault } from "./windows-credential-vault";
 import { requestWindowsClientCredentials, requestWindowsClientProjectToken } from "./windows-devtest-prompt";
@@ -64,7 +65,7 @@ export async function requestDevtestApplicationSession(input: NodeJS.ReadStream 
 export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: { persistentViewer?: boolean; persistentDevtestSession?: boolean; persistentDevtestProjectCredential?: boolean; persistentClientIphone?: boolean }) {
   const live = !process.env.VITEST && (options?.persistentDevtestProjectCredential === true || process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1");
   const clientCredentials = !process.env.VITEST && options?.persistentClientIphone ? createClientProjectCredentialControl(createWindowsClientProjectCredentialVault(), requestWindowsClientProjectToken) : undefined;
-  const readClientConfiguration = clientCredentials ? async () => { const credential = await clientCredentials.acquireExisting(); return readClientIphoneConfiguration(credential, undefined, 'project'); } : undefined;
+  const readClientConfiguration = clientCredentials ? async () => { const credential = await clientCredentials.acquireExisting(); return readClientIphoneConfiguration(credential, undefined, 'project', { baseline: CLIENT_IPHONE.baseline, candidate: CLIENT_IPHONE.candidate }); } : undefined;
   const oauth = options?.persistentViewer ? createPersistentBrowserOAuth(createWindowsViewerCredentialVault(), readClientConfiguration) : createBrowserOAuth(undefined, undefined, false, readClientConfiguration);
   const vault = options?.persistentDevtestSession ? createWindowsDevtestCredentialVault() : undefined;
   const appSession = vault ? (signal?: AbortSignal) => persistentDevtestApplicationSession(vault, requestWindowsDevtestCredentials, signal) : (signal?: AbortSignal) => requestDevtestApplicationSession(process.stdin, process.stderr, signal);

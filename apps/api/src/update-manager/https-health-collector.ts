@@ -42,7 +42,7 @@ async function read(host: string, path: string, signal: AbortSignal, prefixOnly 
       const chunks: Buffer[] = []; let size = 0, finished = false;
       res.on("data", (chunk: Buffer) => { if (finished) return; size += chunk.length; if (prefixOnly && size >= 4096) { chunks.push(chunk.subarray(0, Math.max(0,4096-(size-chunk.length)))); finished=true; res.destroy(); resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8") }); } else if (size > MAX_BYTES) { finished=true; res.destroy(); reject(new Error("TOO_LARGE")); } else chunks.push(chunk); });
       res.on("error", () => reject(new Error("RESPONSE_ERROR")));
-      res.on("end", () => { if (!finished) { finished=true; resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8"), ...(post ? { cacheControl, refreshCookie } : {}) }); } });
+      res.on("end", () => { if (!finished) { finished=true; resolve({ status, contentType: typeof res.headers["content-type"] === "string" ? res.headers["content-type"] : "", body: Buffer.concat(chunks).toString("utf8"), cacheControl, ...(post ? { refreshCookie } : {}) }); } });
     });
     req.on("error", () => reject(new Error(signal.aborted ? "TIMEOUT" : "NETWORK")));
     req.end(post?.body);
@@ -63,6 +63,24 @@ async function postDevtestAuth(path: "/api/v1/auth/refresh" | "/api/v1/auth/logi
 function authJson(raw: Raw): Record<string, unknown> | null {
   if (!/^application\/json(?:\s*;|$)/i.test(raw.contentType)) return null;
   try { const value: unknown = JSON.parse(raw.body); return value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null; } catch { return null; }
+}
+const clientRouteHealthProofs = new WeakSet<object>();
+export const isTrustedClientIphoneRouteHealth = (value: unknown): value is ClientRouteHealth => !!value && typeof value === 'object' && clientRouteHealthProofs.has(value);
+type ClientRouteHealth = Readonly<{ source: 'FIXED_CLIENT_WEB_HTTPS_TLS'; path: '/api/v1/health/ready'; status: 'PASS' | 'UNKNOWN'; observedAt: string; expiresAt: string; httpStatus: number | null; contract: 'reassign-v19-uuid-v1/reassignment-terminal-v1' | null; noStore: boolean; runtimeAttribution: 'NOT_ATTESTED' }>;
+/** One credential-free GET through the fixed Client Web host. Functional
+ * readiness corroborates configuration; it does not attest a runtime SHA. */
+export async function collectClientIphoneRouteHealth(): Promise<ClientRouteHealth> {
+  const observedAt = new Date().toISOString(), controller = new AbortController(), timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let httpStatus: number | null = null, contract: ClientRouteHealth['contract'] = null, noStore = false;
+  try {
+    const raw = await read(HOSTS['client-production']!.web, '/api/v1/health/ready', controller.signal), body = authJson(raw), protocols = body?.protocols as Record<string, unknown> | undefined;
+    httpStatus = raw.status;
+    noStore = raw.cacheControl?.split(',').some(v => v.trim().toLowerCase() === 'no-store') === true;
+    if (body?.status === 'ready' && protocols?.reassignment === 'reassign-v19-uuid-v1' && protocols.reconciliation === 'reassignment-terminal-v1') contract = 'reassign-v19-uuid-v1/reassignment-terminal-v1';
+  } catch { /* No raw transport errors or response data leave the probe. */ }
+  finally { clearTimeout(timer); controller.abort(); }
+  const proof: ClientRouteHealth = Object.freeze({ source: 'FIXED_CLIENT_WEB_HTTPS_TLS', path: '/api/v1/health/ready', status: httpStatus === 200 && contract && noStore ? 'PASS' : 'UNKNOWN', observedAt, expiresAt: new Date(Date.parse(observedAt) + 30000).toISOString(), httpStatus, contract, noStore, runtimeAttribution: 'NOT_ATTESTED' });
+  clientRouteHealthProofs.add(proof); return proof;
 }
 function tokenIdentity(value: unknown): { token: string; userId: string } | null {
   if (typeof value !== "string" || value.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
