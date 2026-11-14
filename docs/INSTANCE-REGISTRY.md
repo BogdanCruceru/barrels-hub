@@ -11,9 +11,13 @@ The Product Owner approved only status, deployment history and non-sensitive met
 | Commercial | `e46cb947-e96d-4fbe-8812-cefb98b64425` | `05f0f479-ad4a-4594-a747-465f008784bb` | `bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d` | `a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1` |
 
 
+## Client Production Web update — 2026-11-14
+
+For the unchanged Client project/environment/services above, Web is now `2bdd69898676d6129fb0fd9cca08e9769fcc5f91`; API remains `155039f0f8dc0459cdfb87ae109901376e760b7f`. The existing iPhone operation reached **VERIFIED_SUCCESS**, with no duplicate deployment or rollback. See the [canonical final record](CLIENT-IPHONE-WEB-POLICY.md#final-reconciliation--2026-11-14) for deployment IDs, checks, physical acceptance and journal totals. The 2026-11-05 table below is retained as history; this Web-only result adds no new schema, backup or full-recovery evidence.
+
 ## Client Production recovery evidence — 2026-11-06
 
-The v20 PostgreSQL archive and all 20 Storage objects are retained in the protected [backup location](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06). Isolated PostgreSQL 17 restoration succeeded only with Supabase Vault excluded; application login, original ownership and full Supabase recovery remain unverified. This is dated recovery evidence, not an assertion of current deployment or current data after 2026-11-06.
+The v20 PostgreSQL archive and all 20 Storage objects are retained in the protected [backup location](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06). Isolated PostgreSQL 17 restoration succeeded only with Supabase Vault excluded; application login against the restored copy, original ownership and full Supabase recovery remain unverified. This is dated recovery evidence, not an assertion of current deployment or current data after 2026-11-06.
 
 
 ## Verified service snapshot — 2026-11-05

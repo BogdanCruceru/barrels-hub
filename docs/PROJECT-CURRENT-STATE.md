@@ -1,8 +1,14 @@
 # Barrel Hub — operational current state
 
+## Client Production iPhone Web update — 2026-11-14
+
+The approved iPhone patch is installed and its existing Update Manager operation is **VERIFIED_SUCCESS**. Web is `2bdd69898676d6129fb0fd9cca08e9769fcc5f91`; API remains `155039f0f8dc0459cdfb87ae109901376e760b7f`. Ordinary LOGIN, `/api/v1/me`, public Web, health and authenticated smoke passed, separately from the Product Owner's physical iPhone PASS. The existing journal has one dispatch and one reconciliation event; no duplicate deployment or rollback occurred. See the [final Client record](CLIENT-IPHONE-WEB-POLICY.md#final-reconciliation--2026-11-14) for exact identities and scope.
+
+This supersedes the older Client deployment snapshot below only for this Web patch. It neither certifies restored-database login or PostgreSQL/Vault/Storage recovery nor authorizes another release. The checkpoint limits below remain unchanged. This update documents already confirmed evidence without new live checks.
+
 ## Client Production checkpoint — 2026-11-06
 
-A protected PostgreSQL archive and 20/20 Storage objects were checked against restored metadata. Isolated PostgreSQL restoration is **partial overall**: the app schemas/data restored, but Supabase Vault was excluded; a fresh login and full provider recovery are unverified. See [backup and restore evidence](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06).
+A protected PostgreSQL archive and 20/20 Storage objects were checked against restored metadata. Isolated PostgreSQL restoration is **partial overall**: the app schemas/data restored, but Supabase Vault was excluded; a fresh application login against the restored copy and full provider recovery are unverified. See [backup and restore evidence](BACKUP-RESTORE.md#client-production-v20-checkpoint-and-restore--2026-11-06).
 
 
 ## Operational snapshot — 2026-11-05
