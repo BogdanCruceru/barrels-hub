@@ -1,5 +1,11 @@
 # Browser dashboard candidate
 
+## Single-operator dashboard — 2026-11-14
+
+The main view shows **Update Manager** with a discreet Railway connection indicator, **Alege instanța**, **Alege actualizarea**, a short current-status message and the single primary **Verifică și instalează** action, in that order. An unresolved operation shows **Verifică rezultatul** below it and keeps another installation blocked. Connection or credential setup is also offered contextually when needed, through the existing controls and handlers.
+
+**Detalii tehnice și diagnostic** is closed by default. It retains all connection/credential controls, GitHub/Railway observations, exact SHAs and deployments, advanced preparation and migration controls, journal/history and recovery diagnostics. The main view uses plain-language summaries; **Vezi explicația completă** opens the full sanitized diagnostic. The layout adapts to smaller windows. Final confirmation, evidence gates, authentication, execution, reconciliation, recovery policies and journal behavior are unchanged. UI checks use isolated synthetic providers and temporary journals; they do not repeat a hosted verification or authorize a deployment.
+
 ## DevTest GitHub Actions evidence — local implementation 2026-11-13
 
 Workflow registration, 2026-11-13: `main` advanced normally from `54a24caffe9a78d099be2a1e47170567337cb7ce` to `bc80afd43c812eece810c6783eccfe8040e8cb5d`, adding only `.github/workflows/devtest-web-compatibility.yml` byte-for-byte from CI `8bb506d93a015f24b458f9449504988b4b1c20c3`. All 89 existing file entries and ancestry were preserved. Authenticated GitHub Actions API confirmed workflow ID `417408759`, state `active`, repository Actions enabled and the exact approved workflow blob/digest on `main`. Manual dispatch is now available; the job remains restricted to the dedicated CI branch and a required exact `candidate_sha`. No dispatch, candidate selection or permission change was performed; run counts on `main` and CI both remained zero. All six Railway deployment histories and active versions were unchanged; no service follows `main`. The journal was not accessed. A distinct approved future Web candidate is still absent; nonsecret API/verifier variables were not changed or verified by this registration.
