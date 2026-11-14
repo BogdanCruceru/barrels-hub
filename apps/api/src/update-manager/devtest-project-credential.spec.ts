@@ -3,10 +3,17 @@ import { EventEmitter } from "node:events";
 import type { request as httpsRequest } from "node:https";
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
-import { createClientProjectCredentialControl, validateClientProjectCredential, createDevtestProjectCredentialControl, validateDevtestProjectCredential } from "./devtest-project-credential";
+import { createClientProjectCredentialControl, validateClientProjectCredential, createCommercialProjectCredentialControl, validateCommercialProjectCredential, createDevtestProjectCredentialControl, validateDevtestProjectCredential } from "./devtest-project-credential";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 
 const secret = () => randomBytes(24).toString("base64url");
+it('binds Commercial credentials to its environment and never accepts the other two projects',async()=>{
+ const t=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='commercial')!,value=secret(),capture:any={};
+ expect(await validateCommercialProjectCredential(value,undefined,requester(200,{data:{projectToken:{projectId:t.projectId,environmentId:t.environmentId}}},capture))).toBe('VALID');
+ expect(JSON.parse(capture.body).query).toBe('query { projectToken { projectId environmentId } }');expect(capture.options.headers['Project-Access-Token']===value).toBe(true);expect(capture.body.includes(value)).toBe(false);
+ for(const other of APPROVED_READ_ONLY_TARGETS.filter(t=>t.id!=='commercial'))expect(await validateCommercialProjectCredential(value,undefined,requester(200,{data:{projectToken:{projectId:other.projectId,environmentId:other.environmentId}}},{}))).toBe('WRONG_TARGET');
+ const stored=memoryVault(),control=createCommercialProjectCredentialControl(stored.vault,async()=>value,async()=> 'WRONG_TARGET');await expect(control.replace()).rejects.toThrow('CREDENTIAL_WRONG_TARGET');expect(stored.stored()).toBeNull();
+});
 function memoryVault(initial: string | null = null) {
   let stored = initial, locked = false;
   const vault: ViewerCredentialVault = {

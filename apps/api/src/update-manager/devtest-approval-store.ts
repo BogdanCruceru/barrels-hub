@@ -1,3 +1,4 @@
+import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, lstatSync, existsSync, accessSync, constants } from "node:fs";
@@ -7,6 +8,7 @@ import { consumeDevtestReconciliationReview } from "./devtest-execution-coordina
 
 const target = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "development-test")!;
 const clientTarget = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "client-production")!;
+const commercialTarget = APPROVED_READ_ONLY_TARGETS.find(x => x.id === "commercial")!;
 const clientWebAction = "PREPARE_CLIENT_WEB_ONLY";
 const devtestWebAction = "PREPARE_DEVTEST_WEB_ONLY";
 const sharedWebAction = "EXECUTE_WEB_ONLY";
@@ -170,6 +172,7 @@ export class DevtestApprovalStore {
   }
   /** One transaction creates a target-bound approval and a new durable operation. */
   recordWebOnlyOperation(targetId: unknown, sha: string, expiresAt: number, evidenceHash: string, baseline: WebBaseline, now = Date.now()) {
+    if(targetId==='commercial'&&(sha!==COMMERCIAL_IPHONE.candidate||baseline.apiSha!==COMMERCIAL_IPHONE.baseline||baseline.webSha!==COMMERCIAL_IPHONE.baseline))throw Error('INVALID_APPROVAL');
     const fixed = approvedWebOnlyTarget(targetId);
     if (!fixed || this.version !== 5 || !shaPattern.test(sha) || !/^[a-f0-9]{64}$/.test(evidenceHash) || !validBaseline(baseline) || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) || expiresAt <= now || expiresAt > now + 120000) throw Error("INVALID_APPROVAL");
     const approvalId = randomUUID(), intentId = randomUUID(), scopeKey = `${fixed.id}:${sharedWebAction}:${sha}:${intentId}`;
@@ -386,7 +389,7 @@ export function readDevtestPendingOperations(file: string) {
     const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; reapprovalAvailableAt?: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
     for (const row of rows) {
       if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(version >= 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : []), ...(version === 5 ? ["DISPATCH_RECORDED", "VERIFIED_SUCCESS"] : [])].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
-      const sharedTarget = version === 5 && row.action === sharedWebAction ? [target, clientTarget].find(fixed => row.project_id === fixed.projectId && row.environment_id === fixed.environmentId && row.api_service_id === fixed.apiServiceId && row.web_service_id === fixed.webServiceId) : undefined;
+      const sharedTarget = version === 5 && row.action === sharedWebAction ? [target, clientTarget, commercialTarget].find(fixed => row.project_id === fixed.projectId && row.environment_id === fixed.environmentId && row.api_service_id === fixed.apiServiceId && row.web_service_id === fixed.webServiceId) : undefined;
       if (version === 5 && row.action === sharedWebAction && !sharedTarget) return result("UNKNOWN");
       if (row.action === clientWebAction && row.project_id === clientTarget.projectId && row.environment_id === clientTarget.environmentId && row.api_service_id === clientTarget.apiServiceId && row.web_service_id === clientTarget.webServiceId) { if (row.dispatch_at !== null || row.provider_deployment_id !== null || row.api_sha !== null) return result("UNKNOWN"); continue; }
       if (!sharedTarget && (row.project_id !== target.projectId || row.environment_id !== target.environmentId || row.api_service_id !== target.apiServiceId || row.web_service_id !== target.webServiceId || !["DEPLOY_EXACT_SHA", devtestWebAction].includes(String(row.action)))) return result("UNKNOWN");
@@ -395,6 +398,7 @@ export function readDevtestPendingOperations(file: string) {
       const baseline = row.api_sha === null ? null : { apiSha: row.api_sha as string, apiDeploymentId: row.api_deployment_id as string, webSha: row.web_sha as string, webDeploymentId: row.web_deployment_id as string };
       if (baseline && (![devtestWebAction, sharedWebAction].includes(String(row.action)) || !validBaseline(baseline))) return result("UNKNOWN");
       if (sharedTarget && !baseline) return result("UNKNOWN");
+      if (sharedTarget?.id === "commercial" && (row.sha !== COMMERCIAL_IPHONE.candidate || baseline?.webSha !== COMMERCIAL_IPHONE.baseline || baseline.apiSha !== COMMERCIAL_IPHONE.baseline)) return result("UNKNOWN");
       if (row.state === "VERIFIED_SUCCESS" || row.state === "RECONCILED_SUCCESS" || row.state === "RECONCILED_FAILURE") {
         if ((version !== 4 && version !== 5) || ![devtestWebAction, sharedWebAction].includes(String(row.action)) || !baseline || !row.dispatch_at || !row.provider_deployment_id) return result("UNKNOWN");
         const terminal=db.prepare("SELECT id,observed_at,outcome,provider_deployment_id,evidence_hash FROM web_reconciliation_events WHERE attempt_id=? AND outcome IN ('VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE') LIMIT 2").all(row.id);

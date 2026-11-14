@@ -1,4 +1,6 @@
+import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { commercialTarget,commercialBaseline,commercialPrivateNetwork,commercialConfigurationDigest,inspectCommercialIphoneConfiguration } from './commercial-iphone-policy';
 import { request as httpsRequest } from "node:https";
 import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, inspectSavedDevtestConfiguration, type SavedConfigurationObservation, type MigrationProvider } from "./devtest-web-config-migration";
 
@@ -77,7 +79,7 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const sha = /^[a-f0-9]{40}$/;
 // A progressing Client Web receipt is an observation, never installation or
 // reconciliation success. Other targets/SHAs and API states retain their gates.
-const clientWebDeploying = (targetId: string, status: unknown, commit: unknown) => targetId === 'client-production' && status === 'DEPLOYING' && commit === CLIENT_IPHONE.candidate;
+const clientWebDeploying = (targetId: string, status: unknown, commit: unknown) => status==='DEPLOYING' && (targetId==='client-production'&&commit===CLIENT_IPHONE.candidate||targetId==='commercial'&&commit===COMMERCIAL_IPHONE.candidate);
 type Fetcher = typeof fetch;
 type Active = { id: string; sha: string; state: string };
 export const OAUTH_DIAGNOSTICS = ["TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAILED", "TOKEN_MISSING", "TOKEN_TYPE_INVALID", "TOKEN_SCOPE_INVALID", "TOKEN_EXPIRATION_INVALID", "REFRESH_TOKEN_UNEXPECTED", "PERMISSION_DENIED", "GRAPHQL_FAILED", "IDENTITY_MISMATCH", "INCOMPLETE_RESPONSE"] as const;
@@ -131,12 +133,13 @@ const fixedFetch: Fetcher = (input, init) => fixedApiFetch(input, init, false);
 // Private capability: only the Client configuration collector selects this
 // adapter; the shared OAuth adapter remains Bearer-only.
 const fixedClientProjectFetch: Fetcher = (input, init) => fixedApiFetch(input, init, true);
-async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean): Promise<Response> {
+const fixedCommercialProjectFetch: Fetcher = (input,init)=>fixedApiFetch(input,init,'commercial');
+async function fixedApiFetch(input: Parameters<Fetcher>[0], init: Parameters<Fetcher>[1], clientProject: boolean|'commercial'): Promise<Response> {
   if (input !== API_URL || !init || init.method !== "POST" || typeof init.body !== "string" || !init.headers || typeof init.headers !== "object" || init.redirect !== "error") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   const headers = init.headers as Record<string, string>;
   if (clientProject) {
     if (Object.keys(headers).sort().join(',') !== 'Project-Access-Token,content-type' || !/^[\x21-\x7e]{1,8192}$/.test(headers['Project-Access-Token'] ?? '') || headers['content-type'] !== 'application/json') throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
-    if (!CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) && !isClientEndpointBody(init.body)) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
+    if (clientProject==='commercial'?!isCommercialConfigurationBody(init.body):!CLIENT_PROJECT_CONFIGURATION_BODIES.includes(init.body) && !isClientEndpointBody(init.body)) throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_SHAPE_REJECTED');
   } else if (Object.keys(headers).sort().join(",") !== "authorization,content-type" || !/^Bearer [^\r\n]{1,8192}$/.test(headers.authorization ?? "") || headers["content-type"] !== "application/json") throw new ProviderTransportFailure('REQUEST_VALIDATION', 'REQUEST_HEADERS_REJECTED');
   try { return await new Promise<Response>((resolve, reject) => {
     const req = fixedHttpsRequest(API_URL, { method: "POST", headers, signal: init.signal ?? undefined, timeout: 10_000, rejectUnauthorized: true, minVersion: "TLSv1.2" }, res => {
@@ -620,3 +623,35 @@ export async function readTrustedWebOnlyHistory(token: string, targetId: unknown
   return report;
 }
 export function readTrustedDevtestWebHistory(token: string) { return readTrustedWebOnlyHistory(token, "development-test"); }
+
+const COMMERCIAL_SNAPSHOT=CLIENT_IPHONE_SNAPSHOT.replace('ClientIphoneConfigurationSnapshot','CommercialIphoneConfigurationSnapshot').replace('api: serviceInstance(serviceId: $api, environmentId: $environmentId) { serviceId environmentId activeDeployments', 'api: serviceInstance(serviceId: $api, environmentId: $environmentId) { serviceId environmentId domains { serviceDomains { domain targetPort } } activeDeployments');
+const COMMERCIAL_INTERNAL=CLIENT_INTERNAL_API.replace('ClientInternalApiRoute','CommercialInternalApiRoute');
+const COMMERCIAL_ENDPOINT=CLIENT_INTERNAL_ENDPOINT.replace('ClientInternalApiEndpoint','CommercialInternalApiEndpoint');
+const commercialConfigurationProofs=new WeakSet<object>();
+export const isTrustedCommercialIphoneConfiguration=(v:unknown)=>!!v&&typeof v==='object'&&commercialConfigurationProofs.has(v);
+function isCommercialConfigurationBody(body:string){
+  try{const q=JSON.parse(body),v=q.variables,t=commercialTarget;
+    if(Object.keys(q).sort().join(',')!=='query,variables'||!v||typeof v!=='object')return false;
+    if(q.query===COMMERCIAL_SNAPSHOT)return body===JSON.stringify({query:COMMERCIAL_SNAPSHOT,variables:{projectId:t.projectId,environmentId:t.environmentId,web:t.webServiceId,api:t.apiServiceId,input:{projectId:t.projectId,environmentId:t.environmentId}}});
+    if(q.query===WEB_SETTINGS_QUERY)return body===JSON.stringify({query:WEB_SETTINGS_QUERY,variables:{serviceId:t.webServiceId,environmentId:t.environmentId}});
+    if(v.environmentId!==t.environmentId||v.api!==t.apiServiceId)return false;
+    if(q.query===COMMERCIAL_INTERNAL)return /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v.deploymentId??'')&&body===JSON.stringify({query:COMMERCIAL_INTERNAL,variables:{environmentId:t.environmentId,api:t.apiServiceId,deploymentId:v.deploymentId}});
+    return q.query===COMMERCIAL_ENDPOINT&&/^[A-Za-z0-9_-]{1,128}$/.test(v.privateNetworkId??'')&&body===JSON.stringify({query:COMMERCIAL_ENDPOINT,variables:{environmentId:t.environmentId,api:t.apiServiceId,privateNetworkId:v.privateNetworkId}});
+  }catch{return false;}
+}
+/** Fixed Commercial reads only; no Client routing/PORT exemption is inherited. */
+export async function readCommercialIphoneConfiguration(token:string,fetcher:Fetcher=fixedCommercialProjectFetch){
+  const t=commercialTarget,observedAt=new Date().toISOString();let report=inspectCommercialIphoneConfiguration(null,null,observedAt);
+  try{
+    if(!/^[\x21-\x7e]{1,8192}$/.test(token)){report=Object.freeze({...report,reasons:Object.freeze(['CREDENTIAL_UNAVAILABLE'])});commercialConfigurationProofs.add(report);return report;}
+    const get=(query:string,variables:object)=>json(fetcher,API_URL,{method:'POST',headers:{'Project-Access-Token':token,'content-type':'application/json'},body:JSON.stringify({query,variables})});
+    const sample=async()=>{const [raw,settings]=await Promise.all([get(COMMERCIAL_SNAPSHOT,{projectId:t.projectId,environmentId:t.environmentId,web:t.webServiceId,api:t.apiServiceId,input:{projectId:t.projectId,environmentId:t.environmentId}}),get(WEB_SETTINGS_QUERY,{serviceId:t.webServiceId,environmentId:t.environmentId})]);let internal:{raw:any;endpoint:any}|undefined;
+      const b=commercialBaseline(raw),proxy=(raw as any)?.data?.variablesForServiceDeployment?.API_PROXY_UPSTREAM;
+      if(b&&typeof proxy==='string'&&/^http:\/\/[a-z0-9-]+\.railway\.internal:[1-9][0-9]{0,4}\/?$/.test(proxy)){const route=await get(COMMERCIAL_INTERNAL,{environmentId:t.environmentId,api:t.apiServiceId,deploymentId:b.api.id}),network=commercialPrivateNetwork(route);if(network)internal={raw:route,endpoint:await get(COMMERCIAL_ENDPOINT,{environmentId:t.environmentId,api:t.apiServiceId,privateNetworkId:network.publicId})};}
+      return {raw,settings,internal};};
+    const before=await sample(),after=await sample();
+    if(commercialConfigurationDigest(before)!==commercialConfigurationDigest(after))report=Object.freeze({...report,reasons:Object.freeze(['CONFIGURATION_CHANGED'])});
+    else report=inspectCommercialIphoneConfiguration(after.raw,after.settings,observedAt,after.internal);
+  }catch{report=Object.freeze({...report,reasons:Object.freeze(['READ_FAILED'])});}
+  commercialConfigurationProofs.add(report);return report;
+}

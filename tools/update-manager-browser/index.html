@@ -59,7 +59,7 @@
   document.getElementById('release-candidate-view').addEventListener('click',showCandidate);
   let pendingGeneration=0,pendingShared=new Set();const pendingArea=document.getElementById('pending-operations');
   const clearPending=()=>{pendingGeneration++;pendingShared=new Set();pendingArea.textContent='UNKNOWN — jurnal neverificat.';document.getElementById('pending-review').textContent='UNKNOWN — nicio operație verificată.'};
-  async function refreshPending(){clearPending();const generation=pendingGeneration;try{const r=await fetch('/devtest-pending',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();if(generation!==pendingGeneration)return;if(d.authorizedToDeploy!==false||!['NO_JOURNAL','AVAILABLE'].includes(d.status)||!Array.isArray(d.operations)||d.operations.length>100||d.status==='NO_JOURNAL'&&d.operations.length)throw Error();pendingArea.replaceChildren();if(!d.operations.length){text(pendingArea,'p',d.status==='NO_JOURNAL'?'Nu există jurnal local.':'Nu există operații nereconciliate.');return;}for(const o of d.operations){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(o.id)||!/^[a-f0-9]{40}$/.test(o.sha)||!['PREPARED_NOT_EXECUTED','DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(o.state)||!Number.isFinite(Date.parse(o.createdAt))||!Number.isFinite(Date.parse(o.approvalExpiresAt)))throw Error();if(o.targetId){if(!['development-test','client-production'].includes(o.targetId))throw Error();pendingShared.add(o.id);}text(pendingArea,'p',(o.targetId||'development-test')+'; '+o.state+' — '+o.id+'; SHA '+o.sha+'; creat '+o.createdAt+'; aprobare anterioară expiră '+o.approvalExpiresAt+'; REVIZUIRE NECESARĂ.');if(o.dispatchAt!==undefined){if(!['DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(o.state)||o.dispatchProvenance!=='LOCAL_UNVERIFIED'||!Number.isFinite(Date.parse(o.dispatchAt))||o.providerDeploymentId!==null&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(o.providerDeploymentId))throw Error();text(pendingArea,'p','Înregistrare locală neverificată; prag înainte de cerere '+o.dispatchAt+'; ID furnizor '+(o.providerDeploymentId||'UNKNOWN')+'. Nu confirmă un deployment.');}}}catch{if(generation===pendingGeneration)clearPending()}}
+  async function refreshPending(){clearPending();const generation=pendingGeneration;try{const r=await fetch('/devtest-pending',{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();if(generation!==pendingGeneration)return;if(d.authorizedToDeploy!==false||!['NO_JOURNAL','AVAILABLE'].includes(d.status)||!Array.isArray(d.operations)||d.operations.length>100||d.status==='NO_JOURNAL'&&d.operations.length)throw Error();pendingArea.replaceChildren();if(!d.operations.length){text(pendingArea,'p',d.status==='NO_JOURNAL'?'Nu există jurnal local.':'Nu există operații nereconciliate.');return;}for(const o of d.operations){if(!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(o.id)||!/^[a-f0-9]{40}$/.test(o.sha)||!['PREPARED_NOT_EXECUTED','DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(o.state)||!Number.isFinite(Date.parse(o.createdAt))||!Number.isFinite(Date.parse(o.approvalExpiresAt)))throw Error();if(o.targetId){if(!['development-test','client-production','commercial'].includes(o.targetId))throw Error();pendingShared.add(o.id);}text(pendingArea,'p',(o.targetId||'development-test')+'; '+o.state+' — '+o.id+'; SHA '+o.sha+'; creat '+o.createdAt+'; aprobare anterioară expiră '+o.approvalExpiresAt+'; REVIZUIRE NECESARĂ.');if(o.dispatchAt!==undefined){if(!['DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(o.state)||o.dispatchProvenance!=='LOCAL_UNVERIFIED'||!Number.isFinite(Date.parse(o.dispatchAt))||o.providerDeploymentId!==null&&!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(o.providerDeploymentId))throw Error();text(pendingArea,'p','Înregistrare locală neverificată; prag înainte de cerere '+o.dispatchAt+'; ID furnizor '+(o.providerDeploymentId||'UNKNOWN')+'. Nu confirmă un deployment.');}}}catch{if(generation===pendingGeneration)clearPending()}}
   let generation=0, timer, approvalId=null, approvalTimer;
   let liveGeneration=0, liveTimer, currentDev=null; const liveArea=document.getElementById('live-results');
   let releaseGeneration=0, releaseTimer; const releaseArea=document.getElementById('release-results');
@@ -89,7 +89,7 @@
     const generation=releaseGeneration;
     try{const r=await fetch('/release-safety'+(sha?'?candidate='+sha:''),{credentials:'same-origin',cache:'no-store'});if(!r.ok)throw new Error();const d=await r.json();if(generation!==releaseGeneration)return;if(d.verdict!=='BLOCKED'||d.authorizedToDeploy!==false||d.plan?.authorizedToDeploy!==false||d.safety?.authorizedToDeploy!==false)throw new Error();
       releaseArea.replaceChildren();text(releaseArea,'p','VERDICT: BLOCKED — fără autorizare de deployment.');text(releaseArea,'p',d.candidate?'Candidat MANUAL_UNAPPROVED: '+d.candidate.sha:'Candidat: UNKNOWN — niciun SHA furnizat.');
-      let expiry=Infinity; for(const [i,o] of (d.observations??[]).entries()){const start=Date.parse(o.observedAt),end=Date.parse(o.expiresAt);const valid=o.instanceId===['development-test','client-production'][i]&&o.provenance==='VERIFIED'&&o.source==='RAILWAY_OAUTH'&&Number.isFinite(start)&&start<=Date.now()&&Number.isFinite(end)&&end>Date.now()&&end-start<=30000&&/^[a-f0-9]{40}$/.test(o.api)&&/^[a-f0-9]{40}$/.test(o.web);if(valid){expiry=Math.min(expiry,end);text(releaseArea,'p',o.instanceId+' — VERIFIED '+o.observedAt+' proiect '+o.projectId+' mediu '+o.environmentId+' API '+o.apiServiceId+' deployment '+o.apiDeploymentId+' SHA '+o.api+' Web '+o.webServiceId+' deployment '+o.webDeploymentId+' SHA '+o.web);}else text(releaseArea,'p',(o.instanceId??'instanță')+' — UNKNOWN');}
+      let expiry=Infinity; for(const [i,o] of (d.observations??[]).entries()){const start=Date.parse(o.observedAt),end=Date.parse(o.expiresAt);const valid=o.instanceId===['development-test','client-production','commercial'][i]&&o.provenance==='VERIFIED'&&o.source==='RAILWAY_OAUTH'&&Number.isFinite(start)&&start<=Date.now()&&Number.isFinite(end)&&end>Date.now()&&end-start<=30000&&/^[a-f0-9]{40}$/.test(o.api)&&/^[a-f0-9]{40}$/.test(o.web);if(valid){expiry=Math.min(expiry,end);text(releaseArea,'p',o.instanceId+' — VERIFIED '+o.observedAt+' proiect '+o.projectId+' mediu '+o.environmentId+' API '+o.apiServiceId+' deployment '+o.apiDeploymentId+' SHA '+o.api+' Web '+o.webServiceId+' deployment '+o.webDeploymentId+' SHA '+o.web);}else text(releaseArea,'p',(o.instanceId??'instanță')+' — UNKNOWN');}
       text(releaseArea,'h3','Verificări de siguranță'); for(const c of d.safety.checks??[])text(releaseArea,'p',c.id+': '+c.status+' — '+c.detail);
       text(releaseArea,'h3','Comparație Git istorică — NOT LIVE VERIFIED'); for(const role of ['api','web']){const g=d.safety.historicalGit?.[role];text(releaseArea,'p',role.toUpperCase()+': '+(g?g.ancestry+' / '+(g.reason||'analiză istorică'):'UNKNOWN'));for(const f of g?.riskAnalysis?.findings??[])text(releaseArea,'p',f.path+' — '+f.signals.join(', '));}
       text(releaseArea,'h3','Plan de release');for(const step of d.plan.steps??[])text(releaseArea,'p',step.id+': '+step.status+' — '+step.stop);
@@ -315,12 +315,12 @@
     const connect=$('operator-connect'),config=$('operator-config'),credential=$('operator-credential'),explain=$('operator-explain');
     connect.hidden=localEnded||connected||pending;connect.disabled=localEnded||oneBusy||resultBusy||$('connect').disabled;
     config.hidden=localEnded||target.value!=='development-test'||!operatorNotice.includes('Conectează configurația DevTest');config.disabled=localEnded||oneBusy||resultBusy||$('connect-devtest-config').disabled;
-    const credentialAction=/(?:Introducerea tokenului|Timpul de introducere a tokenului|Railway a respins tokenul|Tokenul nu aparține|Credențiala Railway nu a fost|Validarea tokenului nu a putut|Tokenul a trecut validarea)/.test(operatorNotice);
-    credential.hidden=localEnded||!['development-test','client-production'].includes(target.value)||!credentialAction;credential.disabled=localEnded||oneBusy||resultBusy||$('devtest-project-credential-replace').disabled;
+    const credentialAction=/(?:Introducerea tokenului|Timpul de introducere a tokenului|Railway a respins tokenul|Tokenul nu aparține|Credențiala Railway nu a fost|Validarea tokenului nu a putut|Tokenul a trecut validarea|Configurează accesul Railway Commercial)/.test(operatorNotice);
+    credential.hidden=localEnded||!['development-test','client-production','commercial'].includes(target.value)||!credentialAction;credential.disabled=localEnded||oneBusy||resultBusy||$('devtest-project-credential-replace').disabled;
     explain.hidden=localEnded||!operatorNotice||!/(?:BLOCKED|UNKNOWN|RECONCILIATION_REQUIRED)/.test(operatorNotice);explain.disabled=false;
     $('operator-context-actions').hidden=[connect,config,credential,explain].every(button=>button.hidden);
   }
-  const setButton = () => { oneClick.textContent=target.value==='commercial'?'Verifică actualizarea':'Verifică și instalează';verify.disabled = localEnded || !selected || !!controller || syncPending || oneBusy || resultBusy;devtestCheck.disabled=localEnded || target.value!=='development-test' || !configuration || !!controller || oneBusy || resultBusy;oneClick.disabled=localEnded || !configuration || !updates.value || !!controller || syncPending || oneBusy || resultBusy || oneLocked || pendingState!=='READY' || pendingOperations.some(item=>(item.targetId||'development-test')===target.value);for(const action of oneRecovery.querySelectorAll('button'))action.disabled=localEnded||oneBusy||resultBusy;syncOperatorControls(); };
+  const setButton = () => { oneClick.textContent='Verifică și instalează';verify.disabled = localEnded || !selected || !!controller || syncPending || oneBusy || resultBusy;devtestCheck.disabled=localEnded || target.value!=='development-test' || !configuration || !!controller || oneBusy || resultBusy;oneClick.disabled=localEnded || !configuration || !updates.value || !!controller || syncPending || oneBusy || resultBusy || oneLocked || pendingState!=='READY' || pendingOperations.some(item=>(item.targetId||'development-test')===target.value);for(const action of oneRecovery.querySelectorAll('button'))action.disabled=localEnded||oneBusy||resultBusy;syncOperatorControls(); };
   const reset = () => {
     generation++; if(controller)controller.abort(); controller=null; syncPending=false; last=null; oneLocked=false;operatorNotice='';progress=null;$('operator-progress').hidden=true;oneResult.replaceChildren();oneResult.hidden=true;empty.hidden=false;clearTimeout(githubTimer);clearTimeout(railwayTimer);clearTimeout(backupTimer);clearTimeout(settingsTimer);clearTimeout(historyTimer);clearTimeout(sharedRecoveryTimer);clearTimeout(sharedApprovalTimer);
     githubBadge.textContent='GitHub: neverificat'; result.textContent='Nicio verificare efectuată.';showPreparationDiagnostic();diagnostics.textContent='UNKNOWN — nicio verificare curentă.';setButton();
@@ -334,8 +334,8 @@
   const read = async (path, signal) => {
     try { const response=await fetch(path,{credentials:'same-origin',cache:'no-store',signal}); return response.ok ? await response.json() : null; } catch { return null; }
   };
-  const credentialPrefix = () => target.value === 'client-production' ? '/client-project-credential/' : '/devtest-project-credential/';
-  const appSessionPrefix = () => target.value === 'client-production' ? '/client-app-session/' : '/devtest-app-session/';
+  const credentialPrefix = () => target.value==='commercial'?'/commercial-project-credential/':target.value === 'client-production' ? '/client-project-credential/' : '/devtest-project-credential/';
+  const appSessionPrefix = () => target.value==='commercial'?'/commercial-app-session/':target.value === 'client-production' ? '/client-app-session/' : '/devtest-app-session/';
   $('devtest-session-revoke').addEventListener('click',async()=>{
     if(localEnded)return;const button=$('devtest-session-revoke'),status=$('devtest-session-status');button.disabled=true;
     try { const response=await fetch(appSessionPrefix()+'revoke',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}),data=response.ok?await response.json():null;
@@ -367,8 +367,8 @@
   projectButtons[1].addEventListener('click',()=>void manageProjectCredential('remove'));
   async function refreshCredentialControls() {
     const selectedTarget=target.value||'development-test', panel=$('devtest-project-credential-controls');panel.hidden=true;$('devtest-session-controls').hidden=true;
-    if(!['development-test','client-production'].includes(selectedTarget))return;
-    panel.querySelector('h2').textContent='Accesul de instalare '+(selectedTarget==='client-production'?'Client Production':'DevTest');
+    if(!['development-test','client-production','commercial'].includes(selectedTarget))return;
+    panel.querySelector('h2').textContent='Accesul de instalare '+(selectedTarget==='commercial'?'Commercial':selectedTarget==='client-production'?'Client Production':'DevTest');
     const [project,app]=await Promise.all([read(credentialPrefix()+'status'),read(appSessionPrefix()+'status')]);
     if(localEnded||(target.value||'development-test')!==selectedTarget)return;
     panel.hidden=!(project?.authorizedToDeploy===false&&project.available===true);
@@ -434,7 +434,7 @@
     if(!selected)return;
     const item=selected;if(!await waitForRef(item.selection) || n!==generation || selected!==item){if(n===generation){selected=null;setButton();empty.textContent='Ref-ul aprobat nu este disponibil. Reîncearcă.';}return;}
     syncing=true;changeAdvanced($('web-source'),item.sourcePatchSha);changeAdvanced($('web-candidate'),item.sha);changeAdvanced($('release-scope'),item.scope);changeAdvanced(advancedRef,item.selection);syncing=false;syncPending=false;setButton();
-    empty.textContent=target.value==='commercial'?'Candidat Commercial pentru verificare. Instalarea live este dezactivată.':'Apasă „Verifică și instalează”. Vei confirma separat instalarea.';
+    empty.textContent='Apasă „Verifică și instalează”. Vei confirma separat instalarea.';
   });
   const sameTarget = (value, expected) => value?.id===expected.id && value.projectId===expected.projectId && value.environmentId===expected.environmentId && value.apiServiceId===expected.apiServiceId && value.webServiceId===expected.webServiceId;
   const stopLabels={TARGET_SPECIFIC_CANDIDATE_UNVERIFIED:'Sursa candidatului nu este verificată.',GITHUB_EVIDENCE_REQUIRED:'Sursa GitHub nu este verificată.',RAILWAY_EVIDENCE_REQUIRED:'Versiunile Railway nu sunt verificate.',PATCH_INCLUSION_UNVERIFIED:'Includerea corecției nu este verificată independent.',CURRENT_TARGET_UNVERIFIED:'Versiunile curente Railway nu sunt verificate.',RELEASE_APPROVAL_MISSING:'Lipsește aprobarea separată pentru release.',OPERATOR_APPROVAL_REQUIRED:'Lipsește aprobarea explicită a operatorului.',LOCAL_INTENT_MISSING:'Nu există o intenție locală pentru această operație.',RECONCILIATION_REQUIRED:'O operație anterioară necesită reconciliere.',REAL_EXECUTOR_DISABLED:'Execuția reală este dezactivată.',CANDIDATE_ALREADY_ACTIVE:'Versiunea sursei este deja activă pe Web.',WEB_ONLY_CHANGE_SCOPE_UNVERIFIED:'Lista completă a modificărilor nu a putut fi verificată.',WEB_ONLY_CHANGE_SCOPE_INVALID:'Actualizarea conține modificări în afara domeniului Web permis.',WEB_COMPATIBILITY_UNVERIFIED:'Compatibilitatea acestei actualizări cu API-ul și datele DevTest nu este verificată. Este necesară o dovadă independentă pentru acest candidat.',INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED:'Lipsesc dovezi independente de recuperare; backupul și restaurarea trebuie verificate pentru DevTest.',RECOVERY_UNVERIFIED:'Calea de recuperare nu este verificată.',BACKUP_UNVERIFIED:'Backupul actual nu este verificat.',RESTORE_UNVERIFIED:'Restaurarea nu este verificată.',SCHEMA_UNVERIFIED:'Compatibilitatea schemei nu este verificată.',WEB_CONFIGURATION_UNVERIFIED:'Configurația Web nu este verificată.',AUTHENTICATED_HEALTH_VERIFICATION_UNAVAILABLE:'Verificarea autentificată a sănătății Web nu este disponibilă.'};
@@ -460,6 +460,12 @@
     LEGACY_CONFIG_FILE:'Calea legacy railway.toml nu este confirmată ca fiind eliminată.',
     CONFIGURATION_CONFLICT:'Setările native și câmpurile efective ale serviciului nu coincid.'
   };
+  function commercialConfigurationDetails(policy){
+    if(policy?.restorePolicy!=='COMMERCIAL_IPHONE_WEB_ROLLBACK_V1'||policy.profile!=='COMMERCIAL_IPHONE_WEB_ONLY'||policy.configuration==='PASS')return [];
+    const reasons={...clientConfigurationReasons,CREDENTIAL_UNAVAILABLE:'Configurează accesul Railway Commercial folosind dialogul local mascat.',COMMERCIAL_API_ROUTE_UNVERIFIED:'Ruta către API-ul Commercial nu este demonstrată. Sunt necesare endpointul autentificat, portul și legătura cu serviciul API activ.',EFFECTIVE_CONFIGURATION_UNVERIFIED:'Configurația efectivă nu este demonstrată. Câmpurile declarate sau valorile implicite nu sunt suficiente.',CONFIGURATION_CHANGED:'Configurația s-a schimbat în timpul citirii. Reia verificarea după stabilizarea ei.',READ_FAILED:'Configurația Railway nu a putut fi citită. Verifică accesul Commercial și conexiunea.'};
+    const unavailable='Configurație Commercial — motiv indisponibil în raport; instalarea rămâne blocată.';
+    return Array.isArray(policy.configurationReasons)&&policy.configurationReasons.length>0&&policy.configurationReasons.length<=64?policy.configurationReasons.map(code=>typeof code==='string'&&Object.hasOwn(reasons,code)?'Configurație Commercial — '+code+': '+reasons[code].replaceAll('Client','Commercial'):unavailable):[unavailable];
+  }
   function clientConfigurationDetails(policy){
     if(policy?.restorePolicy!=='CLIENT_IPHONE_WEB_ROLLBACK_V1'||!['CLIENT_IPHONE_WEB_ONLY','CLIENT_WEB_ONLY_STRICT'].includes(policy.profile)||policy.configuration==='PASS')return [];
     const unavailable='Configurație Client — motiv indisponibil în raport; instalarea rămâne blocată.';
@@ -488,6 +494,15 @@
     return [...new Set(details)];
   }
   function stopLabel(code,policy){
+    if(policy?.restorePolicy==='COMMERCIAL_IPHONE_WEB_ROLLBACK_V1'){
+      if(['BACKUP_UNVERIFIED','RESTORE_UNVERIFIED','SCHEMA_UNVERIFIED','WEB_COMPATIBILITY_UNVERIFIED'].includes(code))return '';
+      if(code==='INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED'){
+        if(policy.source!=='PASS'||policy.files!=='PASS')return 'Politica Commercial acceptă numai corecția iPhone aprobată, pe baseline-ul exact. Sursa și diferența completă trebuie confirmate.';
+        if(policy.configuration!=='PASS')return commercialConfigurationDetails(policy).map(operatorText).join(' ');
+        if(policy.rollback!=='PROVIDER_AVAILABLE')return 'Rollbackul Web Commercial anterior nu este confirmat. Instalarea rămâne blocată.';
+        return 'Verificarea publică sau dovezile Commercial sunt incomplete ori expirate. Reia verificarea; nu este solicitat un restore PostgreSQL pentru acest patch.';
+      }
+    }
     if(policy?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'){
       if(['BACKUP_UNVERIFIED','RESTORE_UNVERIFIED','SCHEMA_UNVERIFIED','WEB_COMPATIBILITY_UNVERIFIED'].includes(code))return '';
       if(code==='INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED'){
@@ -524,7 +539,7 @@
     return response.json();
   };
   function operatorText(message){
-    let value=message.replace(/^(?:BLOCKED|UNKNOWN|RECONCILIATION_REQUIRED)\s*—\s*/,'').replace(/^Autentificare Client — fază [A-Z_]+, HTTP (?:\d{3}|indisponibil), cod [A-Z_]+\.\s*/,'').replace(/^Configurație Client — [A-Z_]+:\s*/,'').replace('Acest status nu stabilește singur cauza refuzului. ','').replaceAll('deployment','instalare').replaceAll('Deployment','Instalare');
+    let value=message.replace(/^(?:BLOCKED|UNKNOWN|RECONCILIATION_REQUIRED)\s*—\s*/,'').replace(/^Autentificare (?:Client|Commercial) — fază [A-Z_]+, HTTP (?:\d{3}|indisponibil), cod [A-Z_]+\.\s*/,'').replace(/^Configurație (?:Client|Commercial) — [A-Z_]+:\s*/,'').replace('Acest status nu stabilește singur cauza refuzului. ','').replaceAll('deployment','instalare').replaceAll('Deployment','Instalare');
     if(value.includes('Web verificat; API neschimbat; health și smoke autentificat verificate.'))return (value.startsWith('SIMULAT')?'Simulare — ':'')+'Actualizare instalată și verificată';
     value=value.replace('rezultatul sau verificările post-instalare sunt neconcludente.','Rezultatul actualizării nu este încă verificat.').replace('Fără retry automat.','Fără reîncercare automată.');
     if(value.length>360){const sentences=value.match(/[^.!?]+[.!?]+(?:\s|$)/g);value=sentences?.slice(0,2).join(' ').trim()||'Verificarea nu a putut fi finalizată.';if(value.length>360)value='Verificarea nu a putut fi finalizată.';value+=' Vezi explicația completă pentru pașii următori.';}
@@ -539,7 +554,7 @@
     const area=$('operator-progress');area.hidden=!progress||localEnded;if(area.hidden)return;
     for(const item of area.querySelectorAll('[data-step]')){const step=progress.steps[item.dataset.step];item.dataset.state=step.state;item.querySelector('small').textContent=step.text;if(step.state==='active')item.setAttribute('aria-current','step');else item.removeAttribute('aria-current');}
     area.setAttribute('aria-busy',String(Object.values(progress.steps).some(step=>step.state==='active')));
-    $('operator-progress-context').textContent=progress.source==='journal'?(progress.targetId==='client-production'?'Client Production':'Development/Test')+(progress.steps.result.state==='done'?': operația existentă a fost verificată. Fără o nouă instalare.':': operație recuperată din jurnal. Rezultatul trebuie verificat; aprobarea nu se reia.'):'';
+    $('operator-progress-context').textContent=progress.source==='journal'?(progress.targetId==='commercial'?'Report & Track Commercial':progress.targetId==='client-production'?'Client Production':'Development/Test')+(progress.steps.result.state==='done'?': operația existentă a fost verificată. Fără o nouă instalare.':': operație recuperată din jurnal. Rezultatul trebuie verificat; aprobarea nu se reia.'):'';
   }
   function pauseProgress(){if(!progress||localEnded)return;for(const [step,value]of Object.entries(progress.steps))if(value.state==='active')progress.steps[step]={state:'attention',text:'Oprită; vezi mesajul de mai sus'};renderProgress();}
   function restoreProgress(){
@@ -556,7 +571,7 @@
     oneRecovery.hidden=pendingState!=='READY'||pendingOperations.length===0;
     if(oneRecovery.hidden)return;
     for(const operation of pendingOperations){
-      const label=operation.targetId==='client-production'?'Client Production':'Development/Test';
+      const label=operation.targetId==='commercial'?'Report & Track Commercial':operation.targetId==='client-production'?'Client Production':'Development/Test';
       add(oneRecovery,'p',label+': există o actualizare al cărei rezultat trebuie verificat.');technical.hidden=false;add(technical,'p',label+' — '+operation.state+'; operație '+operation.id+'; candidat '+operation.sha+'. Rezultatul nu este încă verificat.');
       if(!operation.targetId||!operation.baseline||!operation.dispatchAt){add(oneRecovery,'p','Dovezile locale sunt incomplete; consultă detaliile tehnice.');continue;}
       const action=add(oneRecovery,'button','Verifică rezultatul');action.type='button';action.disabled=localEnded||oneBusy||resultBusy;action.addEventListener('click',()=>void verifyExisting({id:operation.targetId,candidate:operation.sha,operationId:operation.id,simulated:false},true));
@@ -565,7 +580,7 @@
   async function loadRecovery(){
     if(localEnded)return;const revision=++pendingRevision;pendingState='LOADING';renderRecovery();setButton();
     const data=await read('/devtest-pending');if(localEnded||revision!==pendingRevision)return;
-    const valid=data&&data.authorizedToDeploy===false&&['NO_JOURNAL','AVAILABLE'].includes(data.status)&&Array.isArray(data.operations)&&data.operations.length<=100&&(data.status!=='NO_JOURNAL'||data.operations.length===0)&&data.operations.every(item=>item&&uuid(item.id)&&sha(item.sha)&&['PREPARED_NOT_EXECUTED','DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(item.state)&&(!item.targetId||['development-test','client-production'].includes(item.targetId)));
+    const valid=data&&data.authorizedToDeploy===false&&['NO_JOURNAL','AVAILABLE'].includes(data.status)&&Array.isArray(data.operations)&&data.operations.length<=100&&(data.status!=='NO_JOURNAL'||data.operations.length===0)&&data.operations.every(item=>item&&uuid(item.id)&&sha(item.sha)&&['PREPARED_NOT_EXECUTED','DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(item.state)&&(!item.targetId||['development-test','client-production','commercial'].includes(item.targetId)));
     if(!valid){pendingState='UNKNOWN';pendingOperations=[];}else{pendingState='READY';pendingOperations=data.operations.filter(item=>['DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(item.state));}
     renderRecovery();restoreProgress();setButton();
   }
@@ -613,10 +628,11 @@
     if(!['SESSION_BOUND','PROVIDER_CORROBORATED'].includes(report.baselineProvenance))reasons.push('Referința Web anterioară nu a putut fi coroborată. Verifică istoricul deploymenturilor Railway.');
     if(report.health!=='SCOPED_CHECKS_VERIFIED'&&report.deploymentLinkedSmoke!=='PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED')reasons.push('Verificarea publică Web nu a putut fi corelată cu deploymentul. Verifică accesul la aplicația Web.');
     if(report.authenticatedSmoke!=='VERIFIED'){
-      const authDetail=targetId==='client-production'&&report.appSessionDiagnostic==='SESSION_AUTH_UNAVAILABLE'?clientAuthDetail(report.appAuthDiagnostic):null;
+      const authDetail=['client-production','commercial'].includes(targetId)&&report.appSessionDiagnostic==='SESSION_AUTH_UNAVAILABLE'?clientAuthDetail(report.appAuthDiagnostic):null;
       reasons.push(authDetail??(Object.prototype.hasOwnProperty.call(sessionMessages,report.appSessionDiagnostic)?sessionMessages[report.appSessionDiagnostic]:'Verificarea autentificată nu a putut fi confirmată. Verifică accesul la aplicație și reia verificarea.'));
     }else if(report.health!=='SCOPED_CHECKS_VERIFIED'&&report.deploymentLinkedSmoke==='PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED')reasons.push('Starea completă de sănătate Web nu a putut fi confirmată. Reia verificarea.');
     if(!reasons.length)reasons.push('Rezultatul nu a fost confirmat în jurnal. Reia verificarea operației existente.');
+    if(targetId==='commercial')return reasons.map(message=>message.replaceAll('DevTest','Commercial').replaceAll('Client Production','Commercial').replaceAll('Autentificare Client —','Autentificare Commercial —'));
     return targetId==='client-production' ? reasons.map(message=>message.replaceAll('DevTest','Client Production')) : reasons;
   }
   async function inspectOneResult(context,automatic){
@@ -632,7 +648,7 @@
       for(let attempt=0;attempt<60;attempt++){
         const report=await oneRequest('/web-only-result?id='+encodeURIComponent(context.operationId));if(localEnded||revision!==generation)return;
         if(report?.authorizedToDeploy!==false||report.targetId!==context.id)throw Error('UNKNOWN');
-        if(report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED'&&(automatic||context.id==='client-production')){progressStep('install','active','Instalare în curs');progressStep('result','waiting','După finalizarea instalării');oneMessage('Deployment în curs; se verifică automat rezultatul.');await delay(5000);if(localEnded||revision!==generation)return;continue;}
+        if(report.providerDisposition==='IN_PROGRESS_LOCAL_RECEIPT_UNVERIFIED'&&(automatic||['client-production','commercial'].includes(context.id))){progressStep('install','active','Instalare în curs');progressStep('result','waiting','După finalizarea instalării');oneMessage('Deployment în curs; se verifică automat rezultatul.');await delay(5000);if(localEnded||revision!==generation)return;continue;}
         if(report.providerDisposition==='ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED'&&report.web==='OBSERVED_MATCH_NOT_POST_VERIFIED')progressStep('install','done','Versiunea instalată este confirmată');
         if(report.providerDisposition==='PROVIDER_FAILED_LOCAL_RECEIPT_UNVERIFIED')progressStep('install','attention','Instalare eșuată în Railway');
         progressStep('result','active','Se verifică aplicația și rezultatul');
@@ -646,7 +662,6 @@
   oneClick.addEventListener('click',async()=>{
     if(oneClick.disabled||oneBusy||!configuration)return;
     const id=target.value, selection=updates.value, expected=configuration.target, n=generation, context={id,candidate:null,operationId:null,simulated:false};
-    if(id==='commercial'){verify.click();return;}
     oneBusy=true;target.disabled=true;updates.disabled=true;beginProgress(id);progressStep('check','active','Se verifică actualizarea');setButton();oneMessage('Se verifică automat sursa, serviciile și recuperarea…');
     try{
       if(id==='development-test'&&!await devtestInvalidation)throw Error('FRESH_REVIEW_REQUIRED');if(n!==generation||localEnded)return;
@@ -667,22 +682,22 @@
           if(config?.state==='DISCONNECTED'||config?.state==='FAILED')reason+=' Conectează configurația DevTest numai dacă sesiunea ei a expirat.';
         }
         pauseProgress();const message='BLOCKED — '+(reason||oneErrors.SAFETY_EVIDENCE_REQUIRED);oneMessage(message);
-        if(id==='client-production'&&review.recovery?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'){
-          const details=clientConfigurationDetails(review.recovery);if(details.length)add(oneResult,'p',operatorText(details[0]));showResultDiagnostic(message,details);
+        if(id==='commercial'&&review.recovery?.restorePolicy==='COMMERCIAL_IPHONE_WEB_ROLLBACK_V1'||id==='client-production'&&review.recovery?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'){
+          const details=id==='commercial'?commercialConfigurationDetails(review.recovery):clientConfigurationDetails(review.recovery);if(details.length)add(oneResult,'p',operatorText(details[0]));showResultDiagnostic(message,details);
         }
         return;
       }
       if(typeof review.reviewId!=='string'||!/^[a-f0-9]{64}$/.test(review.reviewId))throw Error('UNKNOWN');
       if(!sha(review.currentWebSha)||!sha(review.currentApiSha))throw Error('UNKNOWN');
       context.candidate=review.candidateSha;context.simulated=review.executionMode==='OFFLINE_TEST_FAKE';
-      if(['LIVE_DEVTEST_CONFIGURED','LIVE_CLIENT_IPHONE_CONFIGURED'].includes(review.executionMode)){
+      if(['LIVE_DEVTEST_CONFIGURED','LIVE_CLIENT_IPHONE_CONFIGURED','LIVE_COMMERCIAL_IPHONE_CONFIGURED'].includes(review.executionMode)){
         oneMessage(review.credentialMode==='WINDOWS_PROTECTED'?'Se verifică accesul Railway. Dacă este necesar, completează fereastra locală mascată.':'Deschide terminalul lansatorului Update Manager și introdu tokenul de proiect DevTest; acesta nu este afișat. Verificarea continuă automat.');
         const collected=await oneRequest('/web-only-oneclick/credential',true,review.reviewId);
         if(n!==generation||localEnded)return;
         if(collected?.state!=='CREDENTIAL_COLLECTED'||collected.authorizedToDeploy!==false||!sameTarget(collected.target,expected)||collected.candidateSha!==review.candidateSha||collected.currentWebSha!==review.currentWebSha||collected.currentApiSha!==review.currentApiSha||collected.api!=='UNCHANGED')throw Error('PREPARATION_REVIEW_REQUIRED');
       }
       const kind=context.simulated?'SIMULATĂ':'REALĂ';
-      const recoveryMessage=id==='client-production'&&review.recovery?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'?' Politică Client limitată corecției iPhone aprobate și revenirii Web; nu certifică backup sau restore PostgreSQL/Storage.':id!=='development-test'?'':review.recovery?.restorePolicy==='DEVTEST_STATIC_ICONS_EXCEPTION'?' Candidat eligibil: doar pictograme PNG statice verificate. Restore baza de date: NOT_TESTED; backupul și datele Storage nu sunt certificate.':' Restore baza de date: NOT_TESTED; obiectele de test excluse.';
+      const recoveryMessage=id==='commercial'&&review.recovery?.restorePolicy==='COMMERCIAL_IPHONE_WEB_ROLLBACK_V1'?' Politică Commercial limitată exact corecției iPhone și rollbackului Web. Nu certifică restaurarea PostgreSQL sau Storage.':id==='client-production'&&review.recovery?.restorePolicy==='CLIENT_IPHONE_WEB_ROLLBACK_V1'?' Politică Client limitată corecției iPhone aprobate și revenirii Web; nu certifică backup sau restore PostgreSQL/Storage.':id!=='development-test'?'':review.recovery?.restorePolicy==='DEVTEST_STATIC_ICONS_EXCEPTION'?' Candidat eligibil: doar pictograme PNG statice verificate. Restore baza de date: NOT_TESTED; backupul și datele Storage nu sunt certificate.':' Restore baza de date: NOT_TESTED; obiectele de test excluse.';
       progressStep('check','done','Verificările inițiale au trecut');progressStep('confirmation','active','Așteaptă confirmarea ta');oneMessage('Actualizarea este pregătită pentru confirmare. Instalarea începe numai după aprobarea ta.');
       await new Promise(resolve=>{const timeout=setTimeout(resolve,100);requestAnimationFrame(()=>requestAnimationFrame(()=>{clearTimeout(timeout);resolve();}));});if(localEnded||n!==generation)return;
       if(!confirm('Confirmi o singură instalare '+kind+' WEB_ONLY?\nȚintă: '+id+'\nProiect: '+expected.projectId+'\nMediu: '+expected.environmentId+'\nWeb: '+expected.webServiceId+' / '+review.currentWebSha+'\nCandidat: '+review.candidateSha+'\nAPI neschimbat: '+expected.apiServiceId+' / '+review.currentApiSha+'\nRecuperare: deploymentul Web anterior verificat; revenirea necesită aprobare separată.'+recoveryMessage+(context.simulated?'\nNu se trimite un deployment real.':'\nSe poate trimite un deployment real către Railway.'))) {try{await oneRequest('/web-only-oneclick/cancel',true,review.reviewId)}catch{}progressStep('confirmation','attention','Anulată de operator');oneMessage('Operație anulată; nu s-a trimis deployment.');return;}
@@ -698,9 +713,9 @@
     }catch(error){pauseProgress();oneMessage('BLOCKED — '+(oneErrors[error?.message]||'Verificarea nu a putut fi finalizată.'));}
     finally{oneBusy=false;if(!localEnded){target.disabled=false;updates.disabled=!configuration||!(configuration.candidates.length||configuration.devRefs.length);}setButton();}
   });
-  // Both targets use the same authenticated server-side Web-only boundary.
+  // Fixed targets reuse the authenticated server-side Web-only boundary.
   function renderSharedFlow() {
-    if(!last || !['development-test','client-production'].includes(last.expected?.id))return;
+    if(!last || !['development-test','client-production','commercial'].includes(last.expected?.id))return;
     const context=last, id=context.expected.id, candidate=context.kind==='devtest'?context.candidateSha:context.update?.sha, selection=context.kind==='devtest'?(updates.value||'source'):context.update?.selection;
     const area=add(result,'section','');add(area,'h4','Verifică → Revizuiește → Aprobă → Instalează → Verifică rezultatul');
     const check=add(area,'button','Verifică pregătirea comună Web-only');check.type='button';check.disabled=!sha(candidate)||!selection||!context.github||!context.railway||!!(context.shared?.approved&&Date.parse(context.shared.approvalExpiresAt)>Date.now()&&Date.parse(context.shared.verificationExpiresAt)>Date.now());
@@ -713,6 +728,7 @@
     clearTimeout(sharedRecoveryTimer);clearTimeout(sharedApprovalTimer);
     const s=context.shared;if(!s){add(area,'p','Pregătirea comună: UNKNOWN. Execuția reală este dezactivată.');const disabled=add(area,'button','Instalează Web — dezactivat');disabled.type='button';disabled.disabled=true;return;}
     if(id==='client-production')for(const detail of clientConfigurationDetails(s.webOnlyPolicy))add(area,'p',detail);
+    if(id==='commercial')for(const detail of commercialConfigurationDetails(s.webOnlyPolicy))add(area,'p',detail);
     add(area,'p','Țintă: '+id+'; candidat: '+candidate+'; Web curent: '+(s.currentWebSha||'UNKNOWN')+'; API curent: '+(s.currentApiSha||'UNKNOWN')+' — UNCHANGED.');
     if(s.existingPreparation&&!s.approved)add(area,'p','Există o pregătire locală anterioară; o nouă aprobare explicită necesită aceleași identități și dovezi verificate.');
     if(id==='development-test'){
@@ -722,7 +738,7 @@
       if(current)sharedRecoveryTimer=setTimeout(()=>{if(last===context && context.shared===s)render();},Math.max(0,expiry-Date.now())+1);
     }
     add(area,'p','Înainte de instalare: '+(s.stops.join(', ')||'UNKNOWN')+'. După instalare: identificare deployment, Web, API, sănătate și smoke autentificat.');
-    const simulated=s.executionMode==='OFFLINE_TEST_FAKE', live=['development-test','client-production'].includes(id)&&['LIVE_DEVTEST_CONFIGURED','LIVE_CLIENT_IPHONE_CONFIGURED'].includes(s.executionMode)&&s.liveConfigured===true;
+    const simulated=s.executionMode==='OFFLINE_TEST_FAKE', live=['development-test','client-production','commercial'].includes(id)&&['LIVE_DEVTEST_CONFIGURED','LIVE_CLIENT_IPHONE_CONFIGURED','LIVE_COMMERCIAL_IPHONE_CONFIGURED'].includes(s.executionMode)&&s.liveConfigured===true;
     add(area,'p',simulated?'SIMULAT — NU SE EXECUTĂ DEPLOYMENT.':live?'Mod real configurat pentru ținta selectată; instalarea necesită confirmare separată și toate verificările.':'Execuția reală este dezactivată. authorizedToDeploy=false.');
     const post=async path=>{const r=await fetch(path,{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'});return r.ok?await r.json():null;};
     if(s.confirmationAvailable&&!s.approved){const approve=add(area,'button','Aprobă pregătirea comună Web-only');approve.type='button';approve.addEventListener('click',async()=>{
@@ -843,7 +859,7 @@
     add(diagnostics,'p','API '+last.expected.apiServiceId+': UNCHANGED; SHA '+(r?last.apiSha:'UNKNOWN')+'; Web '+last.expected.webServiceId+': PROPOSED_ONLY; SHA '+(r?last.webSha:'UNKNOWN'));
     add(diagnostics,'p','PATCH_INCLUSION: UNKNOWN; COMPATIBILITY: UNKNOWN; APPROVED_FOR_RELEASE: false; authorizedToDeploy=false.');
     const liveStops=new Set(last.stops || ['SAFETY_EVIDENCE_UNKNOWN']);if(!g)liveStops.add('TARGET_SPECIFIC_CANDIDATE_UNVERIFIED');if(!r)liveStops.add('CURRENT_TARGET_UNVERIFIED');
-    add(diagnostics,'p','STOP: '+[...liveStops].join(', '));if(last.expected.id==='commercial'){pauseProgress();oneMessage('BLOCKED — '+(!g?(last.githubError||'Sursa candidatului nu este verificată.')+' ':!r?'Versiunile Commercial nu sunt confirmate. ':'')+'Instalarea Commercial este dezactivată. Sunt necesare validările specifice instanței și aprobarea politicii de recuperare.');showPreparationDiagnostic();}renderSharedFlow();
+    add(diagnostics,'p','STOP: '+[...liveStops].join(', '));if(last.expected.id==='commercial'){pauseProgress();oneMessage('BLOCKED — '+(!g?(last.githubError||'Sursa candidatului nu este verificată.')+' ':!r?'Versiunile Commercial nu sunt confirmate. ':'')+'Verificarea informativă nu autorizează instalarea. Folosește verificarea completă, cu politica Commercial exactă și confirmare separată.');showPreparationDiagnostic();}renderSharedFlow();
   }
   verify.addEventListener('click',async()=>{
     if(localEnded || controller || !selected || !configuration)return;
@@ -866,7 +882,7 @@
       const railway= viewOk && sessionValid && status.state==='CONNECTED' && live?.instanceId===chosenTarget && live.projectId===expected.projectId && live.environmentId===expected.environmentId && live.provenance==='VERIFIED' && live.source==='RAILWAY_OAUTH' && live.authorizedToDeploy===false && live.services?.api?.serviceId===expected.apiServiceId && live.services?.web?.serviceId===expected.webServiceId && view.railway?.provenance==='VERIFIED' && view.railway.source==='RAILWAY_OAUTH' && view.railway.observedAt===live.observedAt && view.railway.expiresAt===live.expiresAt && fresh(view.railway.observedAt,view.railway.expiresAt) && sha(view.services.api.currentSha) && sha(view.services.web.currentSha) && view.services.api.currentSha===live.services.api.sha && view.services.web.currentSha===live.services.web.sha ? view.railway : null;
       const requiredStops=['PATCH_INCLUSION_UNVERIFIED','RELEASE_APPROVAL_MISSING','BACKUP_UNVERIFIED','RESTORE_UNVERIFIED','SCHEMA_UNVERIFIED','WEB_CONFIGURATION_UNVERIFIED'];
       const requiredChecks=['migration_review','backup','recovery','schema_compatibility','provider_permissions','application_permissions'];
-      const commercialPreview=chosenTarget==='commercial'&&preview?.preparationOnly===true&&preview.authorizedToDeploy===false&&preview.verdict==='BLOCKED'&&sameTarget(preview.target,expected)&&preview.selection===item.selection&&preview.sourcePatchSha===item.sourcePatchSha&&preview.targetReleaseSha===item.sha&&preview.services?.api?.id===expected.apiServiceId&&preview.services?.web?.id===expected.webServiceId&&preview.services.api.action==='UNCHANGED'&&preview.services.web.action==='PROPOSED_ONLY'&&Array.isArray(preview.stops)&&['COMMERCIAL_RECOVERY_APPROVAL_REQUIRED','COMMERCIAL_RELEASE_EVIDENCE_REQUIRED','REAL_EXECUTOR_DISABLED','RELEASE_APPROVAL_MISSING'].every(code=>preview.stops.includes(code));
+      const commercialPreview=chosenTarget==='commercial'&&preview?.preparationOnly===true&&preview.authorizedToDeploy===false&&preview.verdict==='BLOCKED'&&sameTarget(preview.target,expected)&&preview.selection===item.selection&&preview.sourcePatchSha===item.sourcePatchSha&&preview.targetReleaseSha===item.sha&&preview.services?.api?.id===expected.apiServiceId&&preview.services?.web?.id===expected.webServiceId&&preview.services.api.action==='UNCHANGED'&&preview.services.web.action==='PROPOSED_ONLY'&&Array.isArray(preview.stops)&&['INDEPENDENT_RECOVERY_EVIDENCE_REQUIRED','WEB_CONFIGURATION_UNVERIFIED','RELEASE_APPROVAL_MISSING'].every(code=>preview.stops.includes(code));
       const previewOk=commercialPreview||chosenTarget!=='commercial'&&preview && sameTarget(preview.target,expected) && preview.selection===item.selection && preview.sourcePatchSha===item.sourcePatchSha && preview.targetReleaseSha===item.sha && preview.verdict==='BLOCKED' && preview.authorizedToDeploy===false && preview.services?.api?.id===expected.apiServiceId && preview.services?.web?.id===expected.webServiceId && preview.services.api.action==='UNCHANGED' && preview.services.web.action==='PROPOSED_ONLY' && Array.isArray(preview.stops) && requiredStops.every(stop=>preview.stops.includes(stop)) && Array.isArray(preview.safetyChecks) && requiredChecks.every(id=>preview.safetyChecks.some(check=>check.id===id)) && preview.safetyChecks.every(check=>['PASS','UNKNOWN','BLOCKED'].includes(check.status));
       const matchingPreview=previewOk && (!githubCurrent || preview.targetCandidateProvenance==='VERIFIED_SOURCE' && preview.github?.ref===item.ref && preview.github.sha===item.sha && preview.github.observedAt===githubCurrent.observedAt && preview.github.expiresAt===githubCurrent.expiresAt) && (!railway || preview.railway?.provenance==='VERIFIED' && preview.railway.source==='RAILWAY_OAUTH' && preview.railway.observedAt===railway.observedAt && preview.railway.expiresAt===railway.expiresAt && preview.services.api.currentSha===view.services.api.currentSha && preview.services.web.currentSha===view.services.web.currentSha);
       last={label:target.selectedOptions[0].textContent,update:item,expected,commercialPatch:commercialPreview&&preview.patchInTargetCandidate==='VERIFIED_EXACT_CSS_TEST_PATCH',github:githubCurrent,railway:matchingPreview?railway:null,apiSha:viewOk?view.services.api.currentSha:null,webSha:viewOk?view.services.web.currentSha:null,stops:matchingPreview?preview.stops:null,

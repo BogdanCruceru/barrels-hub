@@ -1,4 +1,5 @@
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
+import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 
 // Contract: https://docs.railway.com/integrations/api/manage-services
 const URL = "https://backboard.railway.com/graphql/v2";
@@ -17,6 +18,7 @@ export function buildExactShaRequest(input: { projectId: unknown; environmentId:
 /** Web-only path: registry identity is selected server-side and cannot name an API. */
 export function buildWebOnlyExactShaRequest(input: { targetId: unknown; projectId: unknown; environmentId: unknown; serviceId: unknown; sha: unknown }): Request | null {
   const fixed = approvedWebOnlyTarget(input.targetId);
+  if(input.targetId==='commercial'&&input.sha!==COMMERCIAL_IPHONE.candidate)return null;
   if (!fixed || input.projectId !== fixed.projectId || input.environmentId !== fixed.environmentId || input.serviceId !== fixed.webServiceId || typeof input.sha !== "string" || !/^[a-f0-9]{40}$/.test(input.sha)) return null;
   return serialize(fixed.webServiceId, fixed.environmentId, input.sha);
 }

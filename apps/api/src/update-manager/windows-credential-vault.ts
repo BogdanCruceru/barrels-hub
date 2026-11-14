@@ -25,7 +25,7 @@ const validToken = (value: string) => typeof value === "string" && value.length 
 const missing = (error: unknown) => typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 
 /** Fixed-purpose vault; directory and protector are injectable only for isolated tests. */
-function createCredentialVault(base: string, purpose: "railway-viewer" | "devtest-session" | "devtest-project-token" | "client-project-token" | "client-session", protection: Protection): ViewerCredentialVault {
+function createCredentialVault(base: string, purpose: "railway-viewer" | "devtest-session" | "devtest-project-token" | "client-project-token" | "commercial-project-token" | "client-session", protection: Protection): ViewerCredentialVault {
   if (!isAbsolute(base)) throw Error("VAULT_UNAVAILABLE");
   const dir = join(base, "BarrelHub", "UpdateManager", "CredentialVault"), file = join(dir, `${purpose}.dat`);
   const lockName = `\\\\.\\pipe\\barrelhub-vault-${createHash("sha256").update(base.toLowerCase() + ":" + purpose).digest("hex").slice(0, 32)}`;
@@ -112,3 +112,6 @@ export function createClientCredentialVault(base: string, protection: Protection
 export function createClientProjectCredentialVault(base: string, protection: Protection = windowsProtection) { return createCredentialVault(base, 'client-project-token', protection); }
 export function createWindowsClientCredentialVault() { if (process.platform !== 'win32') throw Error('VAULT_UNAVAILABLE'); return createClientCredentialVault(join(homedir(), 'AppData', 'Local')); }
 export function createWindowsClientProjectCredentialVault() { if (process.platform !== 'win32') throw Error('VAULT_UNAVAILABLE'); return createClientProjectCredentialVault(join(homedir(), 'AppData', 'Local')); }
+
+export function createCommercialProjectCredentialVault(base:string,protection:Protection=windowsProtection){return createCredentialVault(base,'commercial-project-token',protection)}
+export function createWindowsCommercialProjectCredentialVault(){if(process.platform!=='win32')throw Error('VAULT_UNAVAILABLE');return createCommercialProjectCredentialVault(join(homedir(),'AppData','Local'))}

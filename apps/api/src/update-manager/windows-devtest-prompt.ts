@@ -84,8 +84,8 @@ function requestDialog<T>(script: string, maxOutput: number, errors: { start: st
 }
 
 /** Initial sign-in is graphical; credentials travel only through a private pipe. */
-export function requestWindowsDevtestCredentials(signal?: AbortSignal, start: Start = defaultStart, client = false): Promise<Credentials> {
-  return requestDialog(client ? appScript.replace("Conectare Development/Test", "Conectare Client Production") : appScript, 4096, { start: "APPLICATION_DIALOG_START_FAILED", process: "APPLICATION_DIALOG_PROCESS_FAILED", cancelled: "APPLICATION_DIALOG_CANCELLED", timeout: "APPLICATION_DIALOG_TIMEOUT", invalid: "APPLICATION_DIALOG_INVALID_RESPONSE" }, parsed => {
+export function requestWindowsDevtestCredentials(signal?: AbortSignal, start: Start = defaultStart, client: boolean|'commercial' = false): Promise<Credentials> {
+  return requestDialog(client==='commercial'?appScript.replace("Conectare Development/Test","Conectare Report & Track Commercial"):client ? appScript.replace("Conectare Development/Test", "Conectare Client Production") : appScript, 4096, { start: "APPLICATION_DIALOG_START_FAILED", process: "APPLICATION_DIALOG_PROCESS_FAILED", cancelled: "APPLICATION_DIALOG_CANCELLED", timeout: "APPLICATION_DIALOG_TIMEOUT", invalid: "APPLICATION_DIALOG_INVALID_RESPONSE" }, parsed => {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
     const item = parsed as Record<string, unknown>;
     if (Object.keys(item).sort().join(",") !== "pin,username" || typeof item.username !== "string" || !/^[A-Za-z0-9]+(?:[._-][A-Za-z0-9]+)*$/.test(item.username) || item.username.length < 3 || item.username.length > 50 || typeof item.pin !== "string" || !/^\d{4}$/.test(item.pin)) return;
@@ -94,8 +94,8 @@ export function requestWindowsDevtestCredentials(signal?: AbortSignal, start: St
 }
 
 /** One-time project-token entry; the dashboard never receives the value. */
-export function requestWindowsDevtestProjectToken(signal?: AbortSignal, start: Start = defaultStart, client = false): Promise<string> {
-  return requestDialog(client ? projectScript.replaceAll("Development/Test", "Client Production").replaceAll("DevTest", "Client Production") : projectScript, 16384, { start: "CREDENTIAL_UNAVAILABLE", process: "CREDENTIAL_UNAVAILABLE", cancelled: "CREDENTIAL_CANCELLED", timeout: "CREDENTIAL_TIMEOUT", invalid: "CREDENTIAL_UNAVAILABLE" }, parsed => {
+export function requestWindowsDevtestProjectToken(signal?: AbortSignal, start: Start = defaultStart, client: boolean|'commercial' = false): Promise<string> {
+  return requestDialog(client==='commercial' ? projectScript.replaceAll("Development/Test","Report & Track Commercial").replaceAll("DevTest","Commercial") : client ? projectScript.replaceAll("Development/Test", "Client Production").replaceAll("DevTest", "Client Production") : projectScript, 16384, { start: "CREDENTIAL_UNAVAILABLE", process: "CREDENTIAL_UNAVAILABLE", cancelled: "CREDENTIAL_CANCELLED", timeout: "CREDENTIAL_TIMEOUT", invalid: "CREDENTIAL_UNAVAILABLE" }, parsed => {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
     const item = parsed as Record<string, unknown>, credential = item.credential;
     if (Object.keys(item).join(",") !== "credential" || typeof credential !== "string" || credential.length < 1 || credential.length > 8192 || !/^[\x21-\x7e]+$/.test(credential)) return;
@@ -105,3 +105,6 @@ export function requestWindowsDevtestProjectToken(signal?: AbortSignal, start: S
 
 export function requestWindowsClientCredentials(signal?: AbortSignal, start: Start = defaultStart) { return requestWindowsDevtestCredentials(signal, start, true); }
 export function requestWindowsClientProjectToken(signal?: AbortSignal, start: Start = defaultStart) { return requestWindowsDevtestProjectToken(signal, start, true); }
+
+export function requestWindowsCommercialCredentials(signal?:AbortSignal,start:Start=defaultStart){return requestWindowsDevtestCredentials(signal,start,'commercial')}
+export function requestWindowsCommercialProjectToken(signal?:AbortSignal,start:Start=defaultStart){return requestWindowsDevtestProjectToken(signal,start,'commercial')}

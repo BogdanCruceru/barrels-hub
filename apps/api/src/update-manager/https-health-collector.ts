@@ -91,8 +91,8 @@ function checkedAuthJson(raw: Raw, source: 'PROBE' | 'REFRESH' | 'LOGIN'): Recor
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw fail('BODY_INVALID');
   return value as Record<string, unknown>;
 }
-async function postDevtestAuth(path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string, signal?: AbortSignal, targetId: "development-test" | "client-production" = "development-test"): Promise<Raw> {
-  if (targetId !== "development-test" && targetId !== "client-production") throw Error("APPLICATION_AUTH_UNAVAILABLE");
+async function postDevtestAuth(path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string, signal?: AbortSignal, targetId: "development-test" | "client-production" | "commercial" = "development-test"): Promise<Raw> {
+  if (targetId !== "development-test" && targetId !== "client-production" && targetId !== "commercial") throw Error("APPLICATION_AUTH_UNAVAILABLE");
   const controller = new AbortController(), abort = () => controller.abort();
   if (signal?.aborted && path !== "/api/v1/auth/logout") throw Error("APPLICATION_AUTH_UNAVAILABLE");
   if (path !== "/api/v1/auth/logout") signal?.addEventListener("abort", abort, { once: true });
@@ -138,7 +138,8 @@ export function authenticateDevtestApplication(credentials: DevtestCredentials, 
   return authenticateApplication(credentials, signal, persistCookie, targetId, 'PROBE_RENEWABLE');
 }
 
-async function authenticateApplication(credentials: DevtestCredentials, signal: AbortSignal | undefined, persistCookie: ((cookie: string) => Promise<void>) | undefined, targetId: "development-test" | "client-production", profile: 'PROBE_RENEWABLE' | 'CLIENT_IPHONE_NORMAL_LOGIN'): Promise<DevtestAppSession> {
+async function authenticateApplication(credentials: DevtestCredentials, signal: AbortSignal | undefined, persistCookie: ((cookie: string) => Promise<void>) | undefined, targetId: "development-test" | "client-production" | "commercial", profile: 'PROBE_RENEWABLE' | 'CLIENT_IPHONE_NORMAL_LOGIN' | 'COMMERCIAL_IPHONE_NORMAL_LOGIN'): Promise<DevtestAppSession> {
+  if(targetId==='commercial'&&(profile!=='COMMERCIAL_IPHONE_NORMAL_LOGIN'||persistCookie))throw Error('APPLICATION_AUTH_UNAVAILABLE');
   if (profile === 'CLIENT_IPHONE_NORMAL_LOGIN' && (targetId !== 'client-production' || persistCookie)) throw Error('APPLICATION_AUTH_UNAVAILABLE');
   const username = credentials.username.toLowerCase();
   if (username.length < 3 || username.length > 50 || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(username) || !/^\d{4}$/.test(credentials.pin) || signal?.aborted) throw authFailure('LOGIN', null, signal?.aborted ? 'CANCELLED' : 'CREDENTIAL_FORMAT_INVALID');
@@ -179,15 +180,15 @@ async function authenticateApplication(credentials: DevtestCredentials, signal: 
   }
 }
 
-/** Only the approved Client iPhone flow selects ordinary LOGIN up front.
+/** Exact approved iPhone flows select ordinary LOGIN on their own fixed host.
  * Credentials and the resulting bearer stay transient; /me still must pass. */
-export async function requestClientIphoneApplicationSession(provider: (signal?: AbortSignal) => Promise<DevtestCredentials>, signal?: AbortSignal): Promise<DevtestAppSession> {
+async function requestIphoneApplicationSession(provider: (signal?: AbortSignal) => Promise<DevtestCredentials>, signal: AbortSignal|undefined,targetId:'client-production'|'commercial'): Promise<DevtestAppSession> {
   let credentials: DevtestCredentials | null = null, authenticating = false;
   try {
     if (signal?.aborted) throw Error('APPLICATION_DIALOG_CANCELLED');
     credentials = await provider(signal);
     authenticating = true;
-    return await authenticateApplication(credentials, signal, undefined, 'client-production', 'CLIENT_IPHONE_NORMAL_LOGIN');
+    return await authenticateApplication(credentials, signal, undefined, targetId, targetId==='commercial'?'COMMERCIAL_IPHONE_NORMAL_LOGIN':'CLIENT_IPHONE_NORMAL_LOGIN');
   } catch (error) {
     const dialogs: Record<string, string> = { APPLICATION_DIALOG_START_FAILED:'SESSION_DIALOG_START_FAILED', APPLICATION_DIALOG_PROCESS_FAILED:'SESSION_DIALOG_PROCESS_FAILED', APPLICATION_DIALOG_CANCELLED:'SESSION_DIALOG_CANCELLED', APPLICATION_DIALOG_TIMEOUT:'SESSION_DIALOG_TIMEOUT', APPLICATION_DIALOG_INVALID_RESPONSE:'SESSION_DIALOG_INVALID_RESPONSE' };
     const diagnostic = signal?.aborted ? 'SESSION_CANCELLED' : authenticating ? 'SESSION_AUTH_UNAVAILABLE' : error instanceof Error && Object.hasOwn(dialogs,error.message) ? dialogs[error.message]! : 'SESSION_DIALOG_UNAVAILABLE';
@@ -350,3 +351,6 @@ export async function collectHttpsHealth(targetId: unknown, role: unknown) {
 export function persistentClientApplicationSession(vault: ViewerCredentialVault, provider: (signal?: AbortSignal) => Promise<DevtestCredentials>, signal?: AbortSignal) { return persistentDevtestApplicationSession(vault, provider, signal, 'client-production'); }
 
 export function revokePersistentClientApplicationSession(vault: ViewerCredentialVault) { return revokePersistentDevtestApplicationSession(vault,'client-production'); }
+
+export function requestClientIphoneApplicationSession(provider:(signal?:AbortSignal)=>Promise<DevtestCredentials>,signal?:AbortSignal){return requestIphoneApplicationSession(provider,signal,'client-production')}
+export function requestCommercialIphoneApplicationSession(provider:(signal?:AbortSignal)=>Promise<DevtestCredentials>,signal?:AbortSignal){return requestIphoneApplicationSession(provider,signal,'commercial')}

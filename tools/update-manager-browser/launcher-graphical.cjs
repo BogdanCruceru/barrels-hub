@@ -26,7 +26,7 @@ async function runGraphical(deps = {}) {
     const start = deps.startDashboard || require((deps.buildDashboard || buildDashboard)()).startBrowserDashboard;
     const html = deps.html ?? fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
     const credential = crypto.randomBytes(32).toString('base64url');
-    server = await start(credential, html, { expiresAt: Date.now() + 120000, strong: true }, { persistentViewer: true, persistentDevtestSession: true, persistentDevtestProjectCredential: true, persistentClientIphone: true });
+    server = await start(credential, html, { expiresAt: Date.now() + 120000, strong: true }, { persistentViewer: true, persistentDevtestSession: true, persistentDevtestProjectCredential: true, persistentClientIphone: true, persistentCommercialIphone: true });
     const address = server.address();
     if (!address || typeof address === 'string' || address.address !== '127.0.0.1' || !Number.isInteger(address.port) || address.port < 1 || address.port > 65535) throw Error('LISTENER_INVALID');
     const origin = `http://127.0.0.1:${address.port}`;

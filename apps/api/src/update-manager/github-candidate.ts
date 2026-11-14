@@ -292,9 +292,9 @@ async function collectVerifiedWebOnlyDiff(targetId: unknown, candidateProof: unk
 
 /** Compatibility wrapper for the existing DevTest dashboard. */
 export function readVerifiedWebOnlyDiff(targetId: unknown,candidateProof: unknown,railwayProof: unknown,selection: string,sessionExpiresAt: number,validSession:()=>boolean){
-  return collectVerifiedWebOnlyDiff(targetId,candidateProof,railwayProof,selection,sessionExpiresAt,validSession);
+  return collectVerifiedWebOnlyDiff(targetId,candidateProof,railwayProof,selection,sessionExpiresAt,validSession,targetId==='commercial');
 }
-/** Planning only. The executable target allowlist remains unchanged. */
+/** Exact Commercial inventory proof; separate release and recovery gates remain mandatory. */
 export function readVerifiedCommercialIphoneDiff(candidateProof: unknown,railwayProof: unknown,selection: string,sessionExpiresAt: number,validSession:()=>boolean){
   return collectVerifiedWebOnlyDiff('commercial',candidateProof,railwayProof,selection,sessionExpiresAt,validSession,true);
 }

@@ -4,13 +4,20 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createClientCredentialVault, createClientProjectCredentialVault, createDevtestCredentialVault, createDevtestProjectCredentialVault, createViewerCredentialVault } from "./windows-credential-vault";
+import { createClientCredentialVault, createClientProjectCredentialVault, createCommercialProjectCredentialVault, createDevtestCredentialVault, createDevtestProjectCredentialVault, createViewerCredentialVault } from "./windows-credential-vault";
 
 const roots: string[] = [];
 const root = () => { const value=mkdtempSync(join(tmpdir(),"um-viewer-vault-test-")); roots.push(value); return value; };
 afterEach(() => { for (const value of roots.splice(0)) rmSync(value,{recursive:true,force:true}); });
 
 describe("Windows viewer credential vault with synthetic values",()=>{
+  it('isolates the Commercial project credential across restart, replacement and removal',async()=>{
+    const base=root(),protection={protect:(v:Buffer)=>Buffer.from(v.map(b=>b^0xaa)),unprotect:(v:Buffer)=>Buffer.from(v.map(b=>b^0xaa))};
+    const commercial=createCommercialProjectCredentialVault(base,protection),client=createClientProjectCredentialVault(base,protection),devtest=createDevtestProjectCredentialVault(base,protection);
+    await client.save('synthetic-client');await devtest.save('synthetic-devtest');await commercial.save('synthetic-commercial');
+    expect(await createCommercialProjectCredentialVault(base,protection).load()).toBe('synthetic-commercial');expect(readFileSync(join(base,'BarrelHub','UpdateManager','CredentialVault','commercial-project-token.dat')).includes(Buffer.from('synthetic-commercial'))).toBe(false);
+    await commercial.save('synthetic-replacement');expect(await commercial.load()).toBe('synthetic-replacement');await commercial.clear();expect(await commercial.load()).toBeNull();expect(await client.load()).toBe('synthetic-client');expect(await devtest.load()).toBe('synthetic-devtest');
+  });
   it.skipIf(process.platform!=="win32")("protects, restores, rotates and revokes across instances",async()=>{
     const base=root(),first=createViewerCredentialVault(base),token='synthetic-viewer-refresh-token-1';
     expect(await first.load()).toBeNull();await first.save(token);

@@ -3,11 +3,20 @@ import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 import { PassThrough } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { requestWindowsDevtestCredentials, requestWindowsDevtestProjectToken } from "./windows-devtest-prompt";
+import { requestWindowsDevtestCredentials, requestWindowsDevtestProjectToken, requestWindowsCommercialCredentials, requestWindowsCommercialProjectToken } from "./windows-devtest-prompt";
 
 function child() { const process = new EventEmitter() as any; process.stdout = new PassThrough(); process.kill = vi.fn(); return process; }
 afterEach(()=>vi.useRealTimers());
 describe.skipIf(process.platform!=="win32")("graphical DevTest sign-in with synthetic input",()=>{
+  it('labels both Commercial dialogs explicitly and retains masked private-pipe input',async()=>{
+    for(const kind of ['application','project']){
+      const fake=child(),start=vi.fn(()=>fake),value=randomBytes(24).toString('base64url');
+      const result=kind==='project'?requestWindowsCommercialProjectToken(undefined,start as never):requestWindowsCommercialCredentials(undefined,start as never);
+      const args=start.mock.calls[0] as unknown as [string,string[]],script=Buffer.from(args[1][args[1].indexOf('-EncodedCommand')+1]!,'base64').toString('utf16le');
+      expect(script).toContain('Report & Track Commercial');expect(script).not.toContain('Client Production');expect(script).toContain('UseSystemPasswordChar');
+      fake.stdout.write(JSON.stringify(kind==='project'?{credential:value}:{username:'synthetic.commercial',pin:'2468'}));fake.emit('close',0);await result;expect(JSON.stringify(start.mock.calls)).not.toContain(value);expect(JSON.stringify(start.mock.calls)).not.toContain('synthetic.commercial');
+    }
+  });
   it("receives a masked-dialog result over a private pipe without putting it in arguments",async()=>{
     const fake=child(),start=vi.fn(()=>fake),result=requestWindowsDevtestCredentials(undefined,start as never);
     fake.stdout.write(JSON.stringify({username:'synthetic.operator',pin:'2468'}));fake.emit('close',0);

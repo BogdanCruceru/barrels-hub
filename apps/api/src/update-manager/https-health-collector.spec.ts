@@ -5,7 +5,7 @@ vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
 import { persistentClientApplicationSession, revokePersistentClientApplicationSession, authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
-import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth, applicationAuthDiagnostic, sanitizeApplicationAuthDiagnostic, requestClientIphoneApplicationSession } from './https-health-collector';
+import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth, applicationAuthDiagnostic, sanitizeApplicationAuthDiagnostic, requestClientIphoneApplicationSession, requestCommercialIphoneApplicationSession } from './https-health-collector';
 
 function answer(status: number, body: string, contentType = "application/json") {
   mocks.request.mockImplementation((_options, cb) => {
@@ -38,6 +38,18 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
   const authUser='11111111-1111-1111-1111-111111111111',authToken=`e30.${Buffer.from(JSON.stringify({sub:authUser})).toString('base64url')}.c2ln`;
   const authCookie='__Host-barrels_refresh=rt1.k1.SYNTHETIC; Path=/; HttpOnly; Secure; SameSite=Lax',authBody=JSON.stringify({accessToken:authToken,principal:{userId:authUser}}),probe={status:401,body:'{"error":"auth_invalid"}'};
   const provider=()=>Promise.resolve({username:'synthetic.operator',pin:'2468'});
+  it('keeps Commercial normal LOGIN and authenticated smoke on its own fixed Web host',async()=>{
+    answerAuth([{status:200,body:authBody},{status:200,body:JSON.stringify({userId:authUser,displayName:'Synthetic',roles:['STAFF'],locationIds:[]})}]);
+    const session=await requestCommercialIphoneApplicationSession(provider);
+    expect(mocks.request).toHaveBeenCalledOnce();expect(mocks.request.mock.calls[0]![0]).toMatchObject({hostname:'report-track-web-production.up.railway.app',path:'/api/v1/auth/login',method:'POST'});
+    expect(mocks.request.mock.calls[0]![0].headers.cookie).toBeUndefined();
+    const smoke=await collectAuthenticatedWebSmoke('commercial',session);expect(smoke.status).toBe('AUTHENTICATED_SMOKE_OK');expect(isTrustedAuthenticatedWebSmoke(smoke)).toBe(true);
+    expect(mocks.request.mock.calls[1]![0]).toMatchObject({hostname:'report-track-web-production.up.railway.app',path:'/api/v1/me'});expect(JSON.stringify(smoke)).not.toContain(authToken);await session.dispose!();
+  });
+  it('does not accept a rejected Commercial LOGIN or reuse the Client session',async()=>{
+    answerAuth([{status:403,body:'{"private":"SYNTHETIC_PRIVATE"}'}]);const error=await requestCommercialIphoneApplicationSession(provider).catch(v=>v);
+    expect(applicationAuthDiagnostic(error)).toEqual({phase:'LOGIN',httpStatus:403,code:'HTTP_AUTH_REJECTED'});expect(mocks.request).toHaveBeenCalledOnce();expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');
+  });
   it('selects ordinary Client LOGIN explicitly, keeps the bearer transient and still requires authenticated /me',async()=>{
     answerAuth([{status:200,body:authBody},{status:200,body:JSON.stringify({userId:authUser,displayName:'Synthetic',roles:['STAFF'],locationIds:[]})}]);
     const credentials=vi.fn(provider),session=await requestClientIphoneApplicationSession(credentials);
@@ -291,7 +303,7 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
     for(const id of ["development-test","client-production"]){const proof=await collectAuthenticatedWebSmoke(id,credential);expect(proof).toMatchObject({status:"AUTHENTICATED_SMOKE_OK",targetId:id,authorizedToDeploy:false});expect(isTrustedAuthenticatedWebSmoke(proof)).toBe(true);expect(JSON.stringify(proof)).not.toContain(credential.token);}
     expect(mocks.request.mock.calls.map(call=>call[0].hostname)).toEqual(["barrelsweb-production.up.railway.app","romantic-respect-production-2bb8.up.railway.app"]);
     expect(mocks.request.mock.calls.every(call=>call[0].path==="/api/v1/me" && call[0].method==="GET" && call[0].rejectUnauthorized===true)).toBe(true);
-    expect((await collectAuthenticatedWebSmoke("commercial",credential)).status).toBe("UNKNOWN");expect(mocks.request).toHaveBeenCalledTimes(2);
+    expect((await collectAuthenticatedWebSmoke("commercial",credential)).status).toBe("AUTHENTICATED_SMOKE_OK");expect(mocks.request).toHaveBeenCalledTimes(3);expect(mocks.request.mock.calls[2]![0].hostname).toBe('report-track-web-production.up.railway.app');
   });
   it("refuses invalid sessions, wrong principals and inaccessible authenticated endpoints", async () => {
     const credential={token:"synthetic.header.signature",userId:"11111111-1111-1111-1111-111111111111"};

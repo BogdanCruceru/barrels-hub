@@ -96,3 +96,8 @@ export function validateDevtestProjectCredential(credential: string, signal?: Ab
 export function validateClientProjectCredential(credential: string, signal?: AbortSignal, requester: typeof httpsRequest = httpsRequest): Promise<Check> { return validateProjectCredentialFor(clientTarget, credential, signal, requester); }
 export function requireValidClientProjectCredential(credential: string, signal?: AbortSignal) { return requireValidDevtestProjectCredential(credential, signal, validateClientProjectCredential); }
 export function createClientProjectCredentialControl(vault: ViewerCredentialVault, prompt: Prompt, validate: Validator = validateClientProjectCredential) { return createDevtestProjectCredentialControl(vault, prompt, validate); }
+
+const commercialCredentialTarget=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='commercial')!;
+export function validateCommercialProjectCredential(credential:string,signal?:AbortSignal,requester:typeof httpsRequest=httpsRequest):Promise<Check>{return validateProjectCredentialFor(commercialCredentialTarget,credential,signal,requester)}
+export function requireValidCommercialProjectCredential(credential:string,signal?:AbortSignal){return requireValidDevtestProjectCredential(credential,signal,validateCommercialProjectCredential)}
+export function createCommercialProjectCredentialControl(vault:ViewerCredentialVault,prompt:Prompt,validate:Validator=validateCommercialProjectCredential){return createDevtestProjectCredentialControl(vault,prompt,validate)}
