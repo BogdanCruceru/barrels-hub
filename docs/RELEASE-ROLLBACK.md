@@ -1,0 +1,48 @@
+# Controlled release and rollback
+
+## Update Manager standard distribution workflow
+
+Product Owner policy, 2026-11-14: use Update Manager as the preferred distribution tool for updates that are actually supported and eligible for the selected instance. This procedure preserves existing executor, evidence, recovery and exact-target approval gates; it does not authorize a live operation. See [recorded successes and limitations](PROJECT-CURRENT-STATE.md) and the [instance registry](INSTANCE-REGISTRY.md).
+
+### A. Development
+
+Codex inspects the existing architecture and Git state, implements the approved change on an isolated branch, runs relevant tests and security review, and prepares the GitHub candidate identified by its full immutable SHA. Record scope, affected services and compatibility evidence. Check automatic deployment triggers before any separately authorized push; a branch name or local commit alone is not a release.
+
+### B. Validation
+
+Development/Test is the normal first validation instance. Update Manager verifies the exact instance and candidate, compatibility, current target configuration, pending changes and applicable recovery evidence. Missing, conflicting or unreadable mandatory evidence blocks installation.
+
+Use GitHub Actions results only when the workflow and producer are approved, the evidence is authenticated and bound to the exact candidate and required inputs, and actual coverage matches the change. The existing [compatibility workflow](../.github/workflows/devtest-web-compatibility.yml) is manually dispatched; its presence or a local PASS is not live compatibility evidence. Classes without required evidence and approved policy remain blocked. Do not generalize eligibility from another class or previous release.
+
+### C. Installation
+
+When an approved graphical version is installed and the target/change is eligible:
+
+1. The operator opens Update Manager from the Desktop and selects the instance and update.
+2. The operator chooses **Verifică și instalează**.
+3. After the checks pass, the operator confirms the exact operation once.
+4. Update Manager installs only the approved candidate and verifies the result automatically, retaining its separate backend preparation, authorization and execution gates.
+
+Connection or masked sign-in prompts may be needed. Ordinary eligible installation does not require the operator to use PowerShell or Codex. The simplified local interface shows progress through verification, confirmation, installation and result verification; technical details and diagnostics are hidden initially. Its actual installed version must be verified separately.
+
+### D. Reconciliation
+
+Record VERIFIED_SUCCESS only after all mandatory checks for that exact operation pass. If evidence is incomplete or inconclusive, retain the existing operation in the durable journal. **Verifică rezultatul** resumes checking that operation without creating another operation or dispatching a new deployment.
+
+Investigate the real cause of a blocker. Do not repeat a deployment to resolve uncertain verification. There is no automatic retry, redeploy or rollback without the separate authorization required for that action; preserve the existing journal and unresolved-operation safeguards.
+
+### E. Instance protection and recovery
+
+Development/Test, Client Production and Commercial retain separate deployments, PostgreSQL databases, Storage, credentials and domains. Revalidate exact project, environment and service IDs before an authorized action. Client Production contains real customer data and Storage; a Development/Test approval or waiver does not transfer to Client or Commercial.
+
+The Client iPhone recovery exception applies only to Web candidate `2bdd69898676d6129fb0fd9cca08e9769fcc5f91` from baseline `155039f0f8dc0459cdfb87ae109901376e760b7f`: the reviewed CSS/test patch, unchanged API, verified native Web configuration/routing, no pending changes and provider-confirmed baseline Web rollback. It does not establish general Client eligibility. Complete Client PostgreSQL/Vault/Storage recovery remains uncertified; other changes retain their applicable backup and recovery gates.
+
+A Web rollback is not a data restore and may restore earlier service configuration. Before proposing it, verify availability, target, compatibility and material configuration differences. Its execution needs separate exact-target authorization. After an authorized rollback, verify Web/API connectivity, authentication, navigation and relevant logs. A code rollback never substitutes for verified data recovery; destructive database operations require impact inspection, a verified backup, a reviewed recovery plan and exact-target approval.
+
+Commercial has not been validated for live installation through Update Manager. Unsupported targets or changes stay blocked until approved support, compatibility and recovery evidence exist. Any alternative live procedure requires separate exact-target authorization and must preserve applicable safeguards.
+
+### F. Operation and credentials
+
+Use the existing local Windows-protected token/session mechanisms; never document secret values. Preserve the distinction between implemented, locally tested, deployed, VERIFIED_SUCCESS and Product Owner-accepted evidence. In particular, local simplified UI/progress commit `69828623394ac1667f747f2806f17e91c9b1a046` does not prove that version is installed or that a new operation passed.
+
+The older [initial external-test deployment guide](10-external-test-deployment.md) remains available for its historical/bootstrap scope. It does not replace this procedure for supported updates or authorize changes to existing instances.
