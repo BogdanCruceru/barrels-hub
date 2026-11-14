@@ -1,0 +1,52 @@
+{
+  "format": "COMMERCIAL_WEB_SETTINGS_PROPOSAL_V1",
+  "state": "LOCAL_ONLY_NOT_STAGED",
+  "requiresSeparateAuthorization": true,
+  "target": {
+    "projectId": "e46cb947-e96d-4fbe-8812-cefb98b64425",
+    "environmentId": "05f0f479-ad4a-4594-a747-465f008784bb",
+    "serviceId": "a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1"
+  },
+  "release": {
+    "baseline": "e24a1e8c81245eeaf079917c59baa5cb4422b29b",
+    "candidate": "1b91a58c6ec763222b8a13518cacca103efb5445"
+  },
+  "expectedBefore": {
+    "rootDirectory": null,
+    "startCommand": null,
+    "healthcheckPath": null,
+    "healthcheckTimeout": null,
+    "restartPolicyMaxRetries": 10
+  },
+  "update": {
+    "rootDirectory": "/",
+    "startCommand": "caddy run --config /etc/caddy/Caddyfile --adapter caddyfile",
+    "healthcheckPath": "/",
+    "healthcheckTimeout": 60,
+    "restartPolicyMaxRetries": 3
+  },
+  "application": {
+    "existingTool": "railway.update_service",
+    "staged": false,
+    "configurationTakesEffectOnNextDeployment": true,
+    "useOnlyExistingAuthorizedConnection": true
+  },
+  "guards": {
+    "stagedChangesMustBeZero": true,
+    "verifyEntireFiveFieldChangeBeforeSaving": true,
+    "requireExactBeforeValues": true,
+    "stopOnConcurrentOrUnrelatedChanges": true,
+    "verifyFullConfigurationDiffAfterSaving": true,
+    "deploymentMustNotBeTriggered": true,
+    "preserveAllOtherSettingsVariablesAndResources": true,
+    "doNotUseAcceptDeploy": true,
+    "noAutomaticRetry": true
+  },
+  "deploymentInvariant": {
+    "webDeploymentId": "05f2bac2-e1fc-4941-86e8-41f5719069dd",
+    "apiServiceId": "bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d",
+    "apiDeploymentId": "7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8",
+    "webAndApiSha": "e24a1e8c81245eeaf079917c59baa5cb4422b29b",
+    "newDeploymentCount": 0
+  }
+}

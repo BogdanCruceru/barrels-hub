@@ -1,4 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const transport=vi.hoisted(()=>({request:vi.fn()}));
 vi.mock('node:https',()=>({request:transport.request}));
@@ -34,6 +36,27 @@ async function missingPortFixture(){
  return f;
 }
 describe('Commercial exact-release configuration with synthetic authenticated-source shapes',()=>{
+ it('keeps the observed unset settings and ten-retry baseline blocked, then accepts only the reviewed five-field saved update',()=>{
+  const proposal=JSON.parse(readFileSync(resolve('../../tools/update-manager-browser/commercial-iphone-settings.changeset.json'),'utf8'));
+  expect(proposal.state).toBe('LOCAL_ONLY_NOT_STAGED');expect(proposal.requiresSeparateAuthorization).toBe(true);expect(proposal.target).toEqual({projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId});expect(proposal.release).toEqual({baseline:p.baseline,candidate:p.candidate});
+  expect(Object.keys(proposal.update).sort()).toEqual(['healthcheckPath','healthcheckTimeout','restartPolicyMaxRetries','rootDirectory','startCommand']);expect(proposal.application).toMatchObject({existingTool:'railway.update_service',staged:false,configurationTakesEffectOnNextDeployment:true});
+  const f=fixture(),active=f.raw.data.web.activeDeployments[0];delete f.native.source.rootDirectory;delete f.native.configFile;f.native.deploy={runtime:'V2'};Object.assign(f.settings.data.serviceInstance,proposal.expectedBefore);active.meta.serviceManifest={deploy:{startCommand:null,healthcheckPath:null,healthcheckTimeout:null,restartPolicyMaxRetries:10}};
+  const before=f.assess();for(const field of ['ROOT_DIRECTORY','START_COMMAND','HEALTHCHECK_PATH','HEALTHCHECK_TIMEOUT'])expect(before.configurationChecks.find(c=>c.field===field)?.status).toBe('MISSING_EVIDENCE');expect(before.configurationChecks.find(c=>c.field==='RESTART_RETRIES')?.status).toBe('MISMATCH');
+  const history=structuredClone(active),unrelated=structuredClone({source:f.native.source,build:f.native.build,runtime:f.native.deploy.runtime});
+  Object.assign(f.native.source,{rootDirectory:proposal.update.rootDirectory});Object.assign(f.native.deploy,{startCommand:proposal.update.startCommand,healthcheckPath:proposal.update.healthcheckPath,healthcheckTimeout:proposal.update.healthcheckTimeout,restartPolicyMaxRetries:proposal.update.restartPolicyMaxRetries});Object.assign(f.settings.data.serviceInstance,proposal.update);
+  expect(f.assess().status).toBe('MATCH');expect(f.assess().configurationChecks.find(c=>c.field==='RESTART_RETRIES')).toMatchObject({status:'PASS',source:'MATCHING_EVIDENCE',historicalManifest:'PREVIOUS_DEPLOYMENT'});expect(active).toEqual(history);expect({...f.native.source,rootDirectory:undefined}).toEqual({...unrelated.source,rootDirectory:undefined});expect(f.native.build).toEqual(unrelated.build);expect(f.native.deploy.runtime).toBe(unrelated.runtime);
+  const first=f.assess().configurationDigest;active.meta.serviceManifest.deploy.restartPolicyMaxRetries=11;expect(f.assess().status).toBe('UNKNOWN');active.meta.serviceManifest.deploy.restartPolicyMaxRetries=3;expect(f.assess().status).toBe('MATCH');expect(f.assess().configurationDigest).not.toBe(first);
+ });
+ it.each(['native-missing','service-null','service-old','unreviewed-count','api-changed','staged'] as const)('does not hide incomplete or conflicting current settings behind a historical snapshot (%s)',mode=>{
+  const f=fixture();f.raw.data.web.activeDeployments[0].meta.serviceManifest={deploy:{restartPolicyMaxRetries:10}};
+  if(mode==='native-missing')delete f.native.deploy.restartPolicyMaxRetries;
+  if(mode==='service-null')f.settings.data.serviceInstance.restartPolicyMaxRetries=null;
+  if(mode==='service-old')f.settings.data.serviceInstance.restartPolicyMaxRetries=10;
+  if(mode==='unreviewed-count')f.native.deploy.restartPolicyMaxRetries=f.settings.data.serviceInstance.restartPolicyMaxRetries=10;
+  if(mode==='api-changed')f.raw.data.api.activeDeployments[0].meta.commitHash=p.candidate;
+  if(mode==='staged')f.raw.data.environmentStagedChanges={id:'test-patch',environmentId:t.environmentId,status:'STAGED',patch:{services:{[t.webServiceId]:{deploy:{healthcheckTimeout:61}}}}};
+  expect(f.assess().status).toBe('UNKNOWN');expect(f.assess().configurationDigest).toBeNull();
+ });
  it('accepts the complete native configuration and sanitizes its fingerprint',()=>{const f=fixture(),r=f.assess();expect(r).toMatchObject({status:'MATCH',staged:'EMPTY',authorizedToDeploy:false});expect(r.configurationDigest).toMatch(/^[a-f0-9]{64}$/);expect(JSON.stringify(r)).not.toContain('DO_NOT_EXPOSE');});
  it('accepts omitted native overrides only with explicit independently authenticated service values',()=>{
   const f=fixture();delete f.native.configFile;delete f.native.build;delete f.native.deploy;delete f.native.source.rootDirectory;

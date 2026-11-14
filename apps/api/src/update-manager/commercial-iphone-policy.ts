@@ -52,7 +52,7 @@ function privateRoute(proxy:any,snapshot:any,evidence:any,fallback:ReturnType<ty
   if(Object.hasOwn(vars,'API_PORT')&&vars.API_PORT!==port||matches.length!==1||matches[0].targetPort!==Number(port))return false;
   return proxy==='http://'+host+':'+port||proxy==='http://'+host+':'+port+'/';
 }
-type ConfigurationCheck = Readonly<{ field: string; status: 'PASS'|'MISSING_EVIDENCE'|'CONTRADICTORY_EVIDENCE'|'MISMATCH'; source: 'MATCHING_EVIDENCE'|'NATIVE_SETTINGS'|'SERVICE_SETTINGS'|'ACTIVE_MANIFEST'|null }>;
+type ConfigurationCheck = Readonly<{ field: string; status: 'PASS'|'MISSING_EVIDENCE'|'CONTRADICTORY_EVIDENCE'|'MISMATCH'; source: 'MATCHING_EVIDENCE'|'NATIVE_SETTINGS'|'SERVICE_SETTINGS'|'ACTIVE_MANIFEST'|null; historicalManifest?: 'PREVIOUS_DEPLOYMENT' }>;
 function configurationSettings(w:any,settings:any,active:any,observedAt:string){
   const meta=active.meta;
   const reasons:string[]=[],checks:ConfigurationCheck[]=[];
@@ -79,6 +79,12 @@ function configurationSettings(w:any,settings:any,active:any,observedAt:string){
   type Entry={source:Exclude<ConfigurationCheck['source'],null|'MATCHING_EVIDENCE'>;value:any};
   const entries=(nativeValue:any,serviceValue:any,manifestValue:any):Entry[]=>legacy?[{source:'ACTIVE_MANIFEST',value:nativeValue},{source:'SERVICE_SETTINGS',value:serviceValue}]:[{source:'NATIVE_SETTINGS',value:nativeValue},{source:'SERVICE_SETTINGS',value:serviceValue},{source:'ACTIVE_MANIFEST',value:manifestValue}];
   const evaluate=(field:string,reason:string,values:Entry[],expected:(v:any)=>boolean,normalize:(v:any)=>any=v=>v,inheritNull=true)=>{
+    // The observed immutable Commercial baseline has 10 retries. A config-only
+    // save must not rewrite that historical snapshot. Two explicit current
+    // settings must independently prove the approved 3 before it can be ignored.
+    if(!legacy&&field==='RESTART_RETRIES'&&values.some(v=>v.source==='NATIVE_SETTINGS'&&v.value===3)&&values.some(v=>v.source==='SERVICE_SETTINGS'&&v.value===3)&&values.some(v=>v.source==='ACTIVE_MANIFEST'&&v.value===10)){
+      checks.push(Object.freeze({field,status:'PASS',source:'MATCHING_EVIDENCE',historicalManifest:'PREVIOUS_DEPLOYMENT'}));return;
+    }
     const present=values.filter(v=>v.value!==undefined&&(!inheritNull||v.value!==null)).map(v=>({...v,value:normalize(v.value)}));
     const valid=present.filter(v=>expected(v.value));
     if(!present.length)record(field,reason,'MISSING_EVIDENCE');

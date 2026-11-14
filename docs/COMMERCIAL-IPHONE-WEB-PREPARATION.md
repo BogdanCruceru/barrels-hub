@@ -59,7 +59,29 @@ The existing diagnostic lists PASS, MISSING_EVIDENCE, CONTRADICTORY_EVIDENCE or 
 
 The preceding read-only diagnosis confirmed the saved token's Commercial project/environment identity, baseline Web/API deployments and the first route rejection: snapshot PORT was absent while the authenticated targetPort and URI port were 8080. It also reported legacy/Dockerfile/root/Caddy/pre-deploy/health/restart reason codes. Raw provider responses were deliberately not retained, so those codes alone cannot establish which hosted settings actually need changing. This local implementation made no new live check and declares no particular Railway change necessary without explicit mismatch evidence.
 
-The shortest remaining path is one consolidated read-only eligibility check with this version and existing Commercial access. All configuration groups and the newly approved health/stability proof are assessed together. Missing/conflicting proof keeps BLOCKED with the full report; do not change fields speculatively. Only a fully eligible result can precede a separately authorized single exact-SHA Web installation and its existing final confirmation. Full PostgreSQL/Storage restoration remains NOT_TESTED.
+The initial local verifier correction still required a consolidated read-only comparison. That comparison is now recorded below; the confirmed five-field configuration proposal must be separately authorized before it is saved. Missing/conflicting proof still keeps BLOCKED. Only a fully eligible result can precede a separately authorized single exact-SHA Web installation and its existing final confirmation. Full PostgreSQL/Storage restoration remains NOT_TESTED.
+
+## Confirmed saved settings and one pending changeset — 2026-11-14
+
+An authorized, scoped read-only comparison used the existing Commercial credential/collector and connector. No credential was displayed or changed. Web `05f2bac2-e1fc-4941-86e8-41f5719069dd` and API `7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8` remained SUCCESS at baseline `e24a1e8c81245eeaf079917c59baa5cb4422b29b`; the two snapshots were stable and staged was empty. These dated observations must be rechecked before any future write.
+
+| Field | Authenticated saved setting / active manifest | Required future setting | Classification |
+| --- | --- | --- | --- |
+| rootDirectory | service null; native and manifest values absent | `/` | Missing explicit proof; no root default assumed |
+| startCommand | service null; native absent; active manifest null | `caddy run --config /etc/caddy/Caddyfile --adapter caddyfile` | Missing explicit proof; repository image CMD alone does not certify saved configuration |
+| healthcheckPath | service null; native absent; active manifest null | `/` | Missing explicit proof |
+| healthcheckTimeout | service null; native absent; active manifest null | 60 | Missing explicit proof; no timeout default assumed |
+| restartPolicyMaxRetries | service and active manifest 10; native override absent | 3 | Real mismatch with the approved policy |
+
+The validator correctly blocks those current values. Config-file absence, Dockerfile selection, cleared build command, empty pre-deploy and ON_FAILURE were confirmed; they do not need rewriting. The source branch, Dockerfile path, variables, domains, regions and other settings are preserved.
+
+The single reviewable proposal is [commercial-iphone-settings.changeset.json](../tools/update-manager-browser/commercial-iphone-settings.changeset.json). It is **LOCAL_ONLY_NOT_STAGED**, not executed by any application route. Its five update fields are the five values above. After separate authorization, resolve the existing authorized Railway connection and pass only the fixed target IDs, five update fields and explicit `staged: false` to the existing `railway.update_service` tool. Its documented contract applies these configuration fields on the next deployment; none of the immediate-effect regions/limits/endpoint/tracing/CDN fields is included. Never use accept-deploy or infer deployment permission from this proposal.
+
+Before that separate save, verify the exact target, before-values, baseline deployment IDs/SHAs, staged zero and entire five-field diff. Stop on concurrent/unrelated changes or uncertain non-deploying semantics. After saving, compare the full configuration, confirm only those five changes, unchanged Web/API IDs/SHAs, zero new deployments and staged zero. No automatic retry. The recorded before-values are review/rollback inputs, not a restore certificate. Before a write, review the provider-supported inverse for restoring the former unset values and retry count without deployment; do not invent null-clearing semantics. Until any save, rollback simply means not using this local proposal.
+
+A demonstrated local comparison defect was also corrected: after a config-only save, the immutable active deployment manifest still records its original retry count 10. The exact Commercial validator may prefer two explicit agreeing current values of 3 (native config and ServiceInstance) over that historical 10, marking the manifest as PREVIOUS_DEPLOYMENT. The raw manifest remains unchanged and stays in the fingerprint. A missing current source, disagreement, another historical count, staged changes or different API still blocks. This rule applies only to this retry field and exact Commercial baseline/release path; it does not ignore other metadata conflicts or relax Client/DevTest policies.
+
+Next: separately authorize the single configuration-only save, then run one consolidated eligibility check with the corrected Update Manager. The existing route/health/stability, complete diff, Web rollback, explicit install confirmation, durable journal and post-deployment checks remain mandatory. This preparation performed no hosted write, staging, deployment, push or real journal mutation, and did not repeat accepted iPhone tests.
 
 ## Validation and publication boundary
 
