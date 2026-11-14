@@ -1,8 +1,27 @@
-# Commercial iPhone Web candidate — local preparation, 2026-11-14
+# Commercial iPhone Web update — preparation and final result, 2026-11-14
+
+## Final reconciliation and iPhone acceptance — 2026-11-14
+
+**Status: VERIFIED_SUCCESS for this exact Commercial iPhone update only.** This closeout read the existing SQLite journal read-only; it did not run another authentication, reconciliation, test, deployment or hosted check.
+
+| Evidence | Final result | Source and limit |
+| --- | --- | --- |
+| Web deployment | SUCCESS; f72bc053-5d42-47b0-8aeb-bfb9dd6dc6dd; SHA 1b91a58c6ec763222b8a13518cacca103efb5445 | Confirmed deployment result supplied by the operator; the journal independently matches this receipt and exact candidate. No fresh Railway read in this closeout. |
+| API | e24a1e8c81245eeaf079917c59baa5cb4422b29b, unchanged | Operator-confirmed final result and the recorded API baseline; no API deployment or live read in this closeout. |
+| Reconciliation | VERIFIED_SUCCESS; operation 0c4abf54-72c2-42f3-9443-767e4a722203 | Independently confirmed by read-only SQLite: one dispatch and one matching VERIFIED_SUCCESS event, observed_at 2026-11-14T21:15:53.319Z. The dashboard success message is operator-reported. |
+| Physical iPhone acceptance | PASS; automatic input zoom corrected | Product Owner confirmation, separate from deployment SUCCESS and the technical reconciliation result; not a new device test performed during documentation. |
+
+The same existing operation was closed; no reinstallation, duplicate dispatch or rollback was performed during the final reconciliation. This documentation query left the real journal byte-identical. The durable event records the outcome, receipt and evidence digest, not individual HTTP traces or the physical-device acceptance. No credentials, authentication response, cookie or token are included here.
+
+The earlier LOGIN HTTP 401 attempt and the out-of-scope dispatch remain historical records below. Their pending-state statements are superseded by this final result; this does not establish a new root-cause diagnosis or an authentication-code change. No previous incident is erased or retroactively authorized.
+
+Recovery remains strictly COMMERCIAL_IPHONE_WEB_ROLLBACK_V1 for baseline e24a1e8c81245eeaf079917c59baa5cb4422b29b and candidate 1b91a58c6ec763222b8a13518cacca103efb5445. The previously verified Web rollback is the approved recovery path, with current availability requiring revalidation before any future authorized use. Web rollback is not a database/Storage restore, does not undo data writes and may restore older service configuration. Full PostgreSQL/Storage restoration remains NOT_TESTED. No new restore certificate, broader Commercial eligibility, credential permission or authority for another release is implied.
+
+GitHub and Project Sources synchronization are **PENDING**. The six documents changed by this closeout are docs/COMMERCIAL-IPHONE-WEB-PREPARATION.md, docs/AI-PROJECT-CONTEXT.md, docs/PROJECT-CURRENT-STATE.md, docs/INSTANCE-REGISTRY.md, docs/RELEASE-ROLLBACK.md and tools/update-manager-browser/README.md. Publish/synchronize only through a separately authorized workflow; the local commit alone is neither a push nor proof of Project Sources synchronization.
 
 ## Candidate and verified local scope
 
-Commercial baseline: `e24a1e8c81245eeaf079917c59baa5cb4422b29b`. The operator supplied this as the active Web/API SHA, staged zero and Web rollback available. This task verified the local source and did not repeat a hosted check; those supplied observations are not fresh deployment/configuration evidence.
+Historical preparation baseline: `e24a1e8c81245eeaf079917c59baa5cb4422b29b`. The operator supplied this as the active Web/API SHA, staged zero and Web rollback available. This task verified the local source and did not repeat a hosted check; those supplied observations are not fresh deployment/configuration evidence.
 
 The isolated candidate is `1b91a58c6ec763222b8a13518cacca103efb5445`, a single direct child of that Commercial baseline, on local branch `codex/commercial-web-ios-zoom-20261114`, worktree `.commercial-web-ios-candidate-20261114`. Its complete diff contains only:
 
@@ -59,9 +78,11 @@ The existing diagnostic lists PASS, MISSING_EVIDENCE, CONTRADICTORY_EVIDENCE or 
 
 The preceding read-only diagnosis confirmed the saved token's Commercial project/environment identity, baseline Web/API deployments and the first route rejection: snapshot PORT was absent while the authenticated targetPort and URI port were 8080. It also reported legacy/Dockerfile/root/Caddy/pre-deploy/health/restart reason codes. Raw provider responses were deliberately not retained, so those codes alone cannot establish which hosted settings actually need changing. This local implementation made no new live check and declares no particular Railway change necessary without explicit mismatch evidence.
 
-The initial local verifier correction still required a consolidated read-only comparison. That comparison is now recorded below; the confirmed five-field configuration proposal must be separately authorized before it is saved. Missing/conflicting proof still keeps BLOCKED. Only a fully eligible result can precede a separately authorized single exact-SHA Web installation and its existing final confirmation. Full PostgreSQL/Storage restoration remains NOT_TESTED.
+The initial verifier correction was followed by the recorded read-only comparison and configuration save. The before-save blocker and proposal below are historical; do not repeat that save or install again for the completed operation. Missing/conflicting evidence still blocks any future separately authorized operation. Full PostgreSQL/Storage restoration remains NOT_TESTED.
 
-## Confirmed saved settings and one pending changeset — 2026-11-14
+<a id="confirmed-saved-settings-and-one-pending-changeset--2026-11-14"></a>
+
+## Historical before-save settings and proposed changeset — 2026-11-14
 
 An authorized, scoped read-only comparison used the existing Commercial credential/collector and connector. No credential was displayed or changed. Web `05f2bac2-e1fc-4941-86e8-41f5719069dd` and API `7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8` remained SUCCESS at baseline `e24a1e8c81245eeaf079917c59baa5cb4422b29b`; the two snapshots were stable and staged was empty. These dated observations must be rechecked before any future write.
 
@@ -81,9 +102,11 @@ Before that separate save, verify the exact target, before-values, baseline depl
 
 A demonstrated local comparison defect was also corrected: after a config-only save, the immutable active deployment manifest still records its original retry count 10. The exact Commercial validator may prefer two explicit agreeing current values of 3 (native config and ServiceInstance) over that historical 10, marking the manifest as PREVIOUS_DEPLOYMENT. The raw manifest remains unchanged and stays in the fingerprint. A missing current source, disagreement, another historical count, staged changes or different API still blocks. This rule applies only to this retry field and exact Commercial baseline/release path; it does not ignore other metadata conflicts or relax Client/DevTest policies.
 
-Next: use the separately authorized Commercial skipDeploys path below for the single configuration-only save, then run one consolidated eligibility check with the corrected Update Manager. The existing route/health/stability, complete diff, Web rollback, explicit install confirmation, durable journal and post-deployment checks remain mandatory. This preparation performed no hosted write, staging, deployment, push or real journal mutation, and did not repeat accepted iPhone tests.
+Historical next step before the recorded save: use the separately authorized Commercial skipDeploys path below for the single configuration-only save, then run one consolidated eligibility check with the corrected Update Manager. The existing route/health/stability, complete diff, Web rollback, explicit install confirmation, durable journal and post-deployment checks remain mandatory. This preparation performed no hosted write, staging, deployment, push or real journal mutation, and did not repeat accepted iPhone tests.
 
 ## Commercial configuration-only save — local implementation 2026-11-14
+
+The following describes the one-time protocol used for the recorded configuration save; it is not an instruction to replay the completed proposal or installation.
 
 The existing graphical technical menu now has **Configurare Web Commercial fără deployment**. It reuses the local operator session, PKCE OAuth callback, exact member-scope validation, grant inventory reader, CSRF checks, mutation lock and bounded DevTest review/stage/save protocol. Commercial gets a separate nonpersistent configuration session. Viewer OAuth, DevTest member OAuth, Client sessions and the Commercial deployment Project Token cannot supply this capability. No credential is exported, stored additionally or copied into SQLite. Starting consent or reading status never stages or saves settings. A future operator authorization must cover the Commercial member project grant if it is not already available; this local implementation did not change any live permissions.
 
@@ -109,7 +132,7 @@ The operator explicitly authorized a restart and one reconciliation of existing 
 
 The existing result pipeline corroborated Web deployment f72bc053-5d42-47b0-8aeb-bfb9dd6dc6dd SUCCESS at 1b91a58c6ec763222b8a13518cacca103efb5445, API unchanged at e24a1e8c81245eeaf079917c59baa5cb4422b29b and public Web shell/asset availability. Commercial application authentication failed at phase LOGIN, HTTP 401, sanitized code HTTP_AUTH_REJECTED. That status alone does not establish whether credentials, account state or another application policy caused the refusal. No credentials, raw response or authentication token were retained. Authenticated /api/v1/me smoke was not available; complete scoped post-install health/smoke therefore remained unconfirmed.
 
-The single attempt ended RECONCILIATION_REQUIRED without automatic retry. Read-only SQL confirmed DISPATCH_RECORDED, the same deployment receipt, one dispatch and zero reconciliation events. The real journal bytes matched before and after; no success event or manual journal edit was made. The four protected changes and all 23 worktrees were preserved. No new deployment, redeployment, rollback, push, Railway/Supabase configuration change or application-data/Storage mutation was performed. A valid Commercial application sign-in and a separately authorized result-only attempt are the remaining requirements; never reinstall or create another operation to resolve this authentication failure.
+That earlier attempt ended RECONCILIATION_REQUIRED without automatic retry. Read-only SQL confirmed DISPATCH_RECORDED, the same deployment receipt, one dispatch and zero reconciliation events. The real journal bytes matched before and after; no success event or manual journal edit was made. The four protected changes and all 23 worktrees were preserved. No new deployment, redeployment, rollback, push, Railway/Supabase configuration change or application-data/Storage mutation was performed. At that earlier checkpoint, valid Commercial sign-in and a separately authorized result-only attempt were still required. The final result above now closes the same operation; do not reinstall or create a duplicate.
 
 ## Validation and publication boundary
 

@@ -2,9 +2,15 @@
 
 ## Standard update distribution — 2026-11-14
 
-Update Manager is the preferred standard for supported, eligible instance updates, using the [release and reconciliation workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Development/Test and the exact Client iPhone Web update have real VERIFIED_SUCCESS records; the Client physical iPhone acceptance is separately recorded below. Commercial live installation through Update Manager is not validated. The simplified operator UI and automatic progress are implemented locally at 69828623394ac1667f747f2806f17e91c9b1a046; their installation on the operator's Desktop is not established by this documentation.
+Update Manager is the preferred standard for supported, eligible instance updates, using the [release and reconciliation workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Development/Test and the exact Client iPhone Web update have real VERIFIED_SUCCESS records; the Client physical iPhone acceptance is separately recorded below. The exact Commercial iPhone operation is now VERIFIED_SUCCESS, with separately reported physical iPhone PASS; other Commercial changes are not automatically eligible. The simplified operator UI and automatic progress are implemented locally at 69828623394ac1667f747f2806f17e91c9b1a046; their installation on the operator's Desktop is not established by this documentation.
 
 Approved GitHub Actions evidence applies only to the exact candidate and covered change class. Uncovered classes remain blocked pending approved evidence and policy. The Client iPhone recovery exception is limited to that exact patch; full PostgreSQL/Vault/Storage recovery remains uncertified. See the [backup boundaries](BACKUP-RESTORE.md) and [instance registry](INSTANCE-REGISTRY.md).
+
+## Report & Track Commercial iPhone Web update — 2026-11-14
+
+Web is confirmed SUCCESS at 1b91a58c6ec763222b8a13518cacca103efb5445 (deployment f72bc053-5d42-47b0-8aeb-bfb9dd6dc6dd); API remains e24a1e8c81245eeaf079917c59baa5cb4422b29b. Read-only SQLite confirms operation 0c4abf54-72c2-42f3-9443-767e4a722203 as VERIFIED_SUCCESS with one dispatch and one reconciliation event. The Product Owner separately confirmed physical iPhone PASS and the dashboard success message. No reinstallation or rollback occurred during reconciliation. This supersedes the older Commercial Web snapshot only; historical incident and failed-authentication records remain intact. See the [canonical final result](COMMERCIAL-IPHONE-WEB-PREPARATION.md#final-reconciliation-and-iphone-acceptance--2026-11-14).
+
+The exact Commercial Web rollback exception does not certify full PostgreSQL/Storage restoration or other releases. The deployment/API/physical-acceptance results are operator-confirmed; only the journal was independently read for this documentation closeout. No live operation or journal write was repeated. GitHub/Project Sources synchronization remains pending.
 
 ## Client Production iPhone Web update — 2026-11-14
 

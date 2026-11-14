@@ -2,7 +2,7 @@
 
 ## Update Manager distribution scope — 2026-11-14
 
-Update Manager is the preferred distribution tool only for supported and eligible updates; use the [standard workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow) and revalidate the exact target before each authorized action. A real Development/Test Web operation and the exact Client iPhone Web operation have VERIFIED_SUCCESS evidence; this does not establish general eligibility for either instance. Client Production contains real data and Storage, and its exact iPhone exception does not waive recovery requirements for other changes. Commercial remains a separate instance and is not validated for live installation through Update Manager. The instance bindings below remain distinct.
+Update Manager is the preferred distribution tool only for supported and eligible updates; use the [standard workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow) and revalidate the exact target before each authorized action. A real Development/Test Web operation and the exact Client iPhone Web operation have VERIFIED_SUCCESS evidence; this does not establish general eligibility for either instance. Client Production contains real data and Storage, and its exact iPhone exception does not waive recovery requirements for other changes. Commercial remains separate; only its exact iPhone operation now has VERIFIED_SUCCESS and Product Owner physical iPhone PASS. This does not validate other Commercial updates or full data restoration. The instance bindings below remain distinct.
 
 ## Approved Update Manager read-only targets — 2026-11-07
 
@@ -14,6 +14,10 @@ The Product Owner approved only status, deployment history and non-sensitive met
 | Client Production | `a8c01a79-56d9-4e44-a50b-b9f5d406b381` | `864f7470-3b98-467a-9f60-e0042c87df99` | `c0e77764-8416-4994-8c87-d42384cc60f8` | `e0d6b60a-98f9-443a-a48d-e12c2acf970e` |
 | Commercial | `e46cb947-e96d-4fbe-8812-cefb98b64425` | `05f0f479-ad4a-4594-a747-465f008784bb` | `bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d` | `a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1` |
 
+
+## Commercial Web update — 2026-11-14
+
+For the unchanged Commercial project/environment/services above, Web is now 1b91a58c6ec763222b8a13518cacca103efb5445 (deployment f72bc053-5d42-47b0-8aeb-bfb9dd6dc6dd, confirmed SUCCESS); API remains e24a1e8c81245eeaf079917c59baa5cb4422b29b. Read-only SQLite confirms VERIFIED_SUCCESS for operation 0c4abf54-72c2-42f3-9443-767e4a722203, one dispatch and one reconciliation event. Physical iPhone PASS is a separate Product Owner confirmation. No reinstallation or rollback occurred during reconciliation. See the [canonical final record and evidence boundaries](COMMERCIAL-IPHONE-WEB-PREPARATION.md#final-reconciliation-and-iphone-acceptance--2026-11-14). The dated 2026-11-05 snapshot below remains historical; no schema, Storage, full-restore or other-instance status is advanced by this Web-only closeout.
 
 ## Client Production Web update — 2026-11-14
 
