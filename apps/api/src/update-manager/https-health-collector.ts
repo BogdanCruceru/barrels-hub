@@ -134,7 +134,12 @@ function tokenIdentity(value: unknown): { token: string; userId: string } | null
   } catch { return null; }
 }
 /** Fixed DevTest login contract; a trusted caller may protect a renewable cookie. */
-export async function authenticateDevtestApplication(credentials: DevtestCredentials, signal?: AbortSignal, persistCookie?: (cookie: string) => Promise<void>, targetId: "development-test" | "client-production" = "development-test"): Promise<DevtestAppSession> {
+export function authenticateDevtestApplication(credentials: DevtestCredentials, signal?: AbortSignal, persistCookie?: (cookie: string) => Promise<void>, targetId: "development-test" | "client-production" = "development-test"): Promise<DevtestAppSession> {
+  return authenticateApplication(credentials, signal, persistCookie, targetId, 'PROBE_RENEWABLE');
+}
+
+async function authenticateApplication(credentials: DevtestCredentials, signal: AbortSignal | undefined, persistCookie: ((cookie: string) => Promise<void>) | undefined, targetId: "development-test" | "client-production", profile: 'PROBE_RENEWABLE' | 'CLIENT_IPHONE_NORMAL_LOGIN'): Promise<DevtestAppSession> {
+  if (profile === 'CLIENT_IPHONE_NORMAL_LOGIN' && (targetId !== 'client-production' || persistCookie)) throw Error('APPLICATION_AUTH_UNAVAILABLE');
   const username = credentials.username.toLowerCase();
   if (username.length < 3 || username.length > 50 || !/^[a-z0-9]+(?:[._-][a-z0-9]+)*$/.test(username) || !/^\d{4}$/.test(credentials.pin) || signal?.aborted) throw authFailure('LOGIN', null, signal?.aborted ? 'CANCELLED' : 'CREDENTIAL_FORMAT_INVALID');
   const post = (path: "/api/v1/auth/refresh" | "/api/v1/auth/login" | "/api/v1/auth/logout", body: string, renewable: boolean, cookie?: string) => postDevtestAuth(path, body, renewable, cookie, signal, targetId);
@@ -145,14 +150,17 @@ export async function authenticateDevtestApplication(credentials: DevtestCredent
     try { return (await post("/api/v1/auth/logout", "{}", true, cookie)).status === 204; } catch { return false; }
   };
   try {
-    // A credential-free probe distinguishes the API's disabled and active modes.
-    // Never fall back to legacy when an active renewable login is rejected.
-    const probe = await authPost('REFRESH_PROBE', () => post("/api/v1/auth/refresh", "{}", true), signal);
-    if (![401,404].includes(probe.status)) throw authHttpFailure('REFRESH_PROBE', probe);
-    if (!/\bno-store\b/i.test(probe.cacheControl ?? "")) throw authFailure('RESPONSE_VALIDATION', probe.status, 'PROBE_NO_STORE_MISSING');
-    const probeBody = checkedAuthJson(probe, 'PROBE');
-    const renewable = probe.status === 401 && probeBody?.error === "auth_invalid";
-    if (!renewable && !(probe.status === 404 && probeBody?.error === "renewable_sessions_unavailable")) throw authFailure('RESPONSE_VALIDATION', probe.status, 'PROBE_MODE_UNVERIFIED');
+    // Client iPhone explicitly uses the API's ordinary bearer login. It does
+    // not attempt a cookie flow or fall back after any rejected auth request.
+    let renewable = false;
+    if (profile === 'PROBE_RENEWABLE') {
+      const probe = await authPost('REFRESH_PROBE', () => post("/api/v1/auth/refresh", "{}", true), signal);
+      if (![401,404].includes(probe.status)) throw authHttpFailure('REFRESH_PROBE', probe);
+      if (!/\bno-store\b/i.test(probe.cacheControl ?? "")) throw authFailure('RESPONSE_VALIDATION', probe.status, 'PROBE_NO_STORE_MISSING');
+      const probeBody = checkedAuthJson(probe, 'PROBE');
+      renewable = probe.status === 401 && probeBody?.error === "auth_invalid";
+      if (!renewable && !(probe.status === 404 && probeBody?.error === "renewable_sessions_unavailable")) throw authFailure('RESPONSE_VALIDATION', probe.status, 'PROBE_MODE_UNVERIFIED');
+    }
     const login = await authPost('LOGIN', () => post("/api/v1/auth/login", JSON.stringify({ username, pin: credentials.pin }), renewable), signal);
     refreshCookie = login.refreshCookie;
     if (![200,201].includes(login.status)) throw authHttpFailure('LOGIN', login);
@@ -169,6 +177,23 @@ export async function authenticateDevtestApplication(credentials: DevtestCredent
     const detail = applicationAuthDiagnostic(error);
     throw detail ? authFailure(detail.phase, detail.httpStatus, detail.code) : Error("APPLICATION_AUTH_UNAVAILABLE");
   }
+}
+
+/** Only the approved Client iPhone flow selects ordinary LOGIN up front.
+ * Credentials and the resulting bearer stay transient; /me still must pass. */
+export async function requestClientIphoneApplicationSession(provider: (signal?: AbortSignal) => Promise<DevtestCredentials>, signal?: AbortSignal): Promise<DevtestAppSession> {
+  let credentials: DevtestCredentials | null = null, authenticating = false;
+  try {
+    if (signal?.aborted) throw Error('APPLICATION_DIALOG_CANCELLED');
+    credentials = await provider(signal);
+    authenticating = true;
+    return await authenticateApplication(credentials, signal, undefined, 'client-production', 'CLIENT_IPHONE_NORMAL_LOGIN');
+  } catch (error) {
+    const dialogs: Record<string, string> = { APPLICATION_DIALOG_START_FAILED:'SESSION_DIALOG_START_FAILED', APPLICATION_DIALOG_PROCESS_FAILED:'SESSION_DIALOG_PROCESS_FAILED', APPLICATION_DIALOG_CANCELLED:'SESSION_DIALOG_CANCELLED', APPLICATION_DIALOG_TIMEOUT:'SESSION_DIALOG_TIMEOUT', APPLICATION_DIALOG_INVALID_RESPONSE:'SESSION_DIALOG_INVALID_RESPONSE' };
+    const diagnostic = signal?.aborted ? 'SESSION_CANCELLED' : authenticating ? 'SESSION_AUTH_UNAVAILABLE' : error instanceof Error && Object.hasOwn(dialogs,error.message) ? dialogs[error.message]! : 'SESSION_DIALOG_UNAVAILABLE';
+    const detail = diagnostic === 'SESSION_AUTH_UNAVAILABLE' ? applicationAuthDiagnostic(error) : null;
+    throw Object.assign(Error('APPLICATION_AUTH_UNAVAILABLE'), { diagnostic, ...(detail ? { authDiagnostic: detail } : {}) });
+  } finally { credentials = null; }
 }
 
 /** A renewable session is stored only in the supplied protected Windows vault. */

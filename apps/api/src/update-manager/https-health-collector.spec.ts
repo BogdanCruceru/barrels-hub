@@ -5,7 +5,7 @@ vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
 import { persistentClientApplicationSession, revokePersistentClientApplicationSession, authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
-import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth, applicationAuthDiagnostic, sanitizeApplicationAuthDiagnostic } from './https-health-collector';
+import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth, applicationAuthDiagnostic, sanitizeApplicationAuthDiagnostic, requestClientIphoneApplicationSession } from './https-health-collector';
 
 function answer(status: number, body: string, contentType = "application/json") {
   mocks.request.mockImplementation((_options, cb) => {
@@ -38,6 +38,42 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
   const authUser='11111111-1111-1111-1111-111111111111',authToken=`e30.${Buffer.from(JSON.stringify({sub:authUser})).toString('base64url')}.c2ln`;
   const authCookie='__Host-barrels_refresh=rt1.k1.SYNTHETIC; Path=/; HttpOnly; Secure; SameSite=Lax',authBody=JSON.stringify({accessToken:authToken,principal:{userId:authUser}}),probe={status:401,body:'{"error":"auth_invalid"}'};
   const provider=()=>Promise.resolve({username:'synthetic.operator',pin:'2468'});
+  it('selects ordinary Client LOGIN explicitly, keeps the bearer transient and still requires authenticated /me',async()=>{
+    answerAuth([{status:200,body:authBody},{status:200,body:JSON.stringify({userId:authUser,displayName:'Synthetic',roles:['STAFF'],locationIds:[]})}]);
+    const credentials=vi.fn(provider),session=await requestClientIphoneApplicationSession(credentials);
+    expect(credentials).toHaveBeenCalledOnce();expect(mocks.request).toHaveBeenCalledOnce();
+    const login=mocks.request.mock.calls[0]![0];expect(login).toMatchObject({hostname:'romantic-respect-production-2bb8.up.railway.app',path:'/api/v1/auth/login',method:'POST',rejectUnauthorized:true,minVersion:'TLSv1.2'});
+    for(const key of ['cookie','origin','x-barrels-session','authorization'])expect(Object.hasOwn(login.headers,key)).toBe(false);
+    expect(isTrustedAuthenticatedWebSmoke(session)).toBe(false);
+    const smoke=await collectAuthenticatedWebSmoke('client-production',session);expect(smoke.status).toBe('AUTHENTICATED_SMOKE_OK');expect(isTrustedAuthenticatedWebSmoke(smoke)).toBe(true);
+    expect(JSON.stringify(smoke)).not.toContain(authToken);expect(await session.dispose!()).toBe(true);expect(mocks.request).toHaveBeenCalledTimes(2);
+  });
+  it.each([401,403,404,500])('stops ordinary Client LOGIN at HTTP %s without trying another mode',async status=>{
+    answerAuth([{status,body:'{"private":"SYNTHETIC_PRIVATE_BODY"}'}]);
+    const error=await requestClientIphoneApplicationSession(provider).catch(value=>value);
+    expect(error.diagnostic).toBe('SESSION_AUTH_UNAVAILABLE');expect(applicationAuthDiagnostic(error)).toEqual({phase:'LOGIN',httpStatus:status,code:[401,403].includes(status)?'HTTP_AUTH_REJECTED':'HTTP_ERROR'});expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');expect(mocks.request).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ['json','SYNTHETIC_PRIVATE_BODY','LOGIN_JSON_INVALID'],['token','{}','LOGIN_TOKEN_INVALID'],['principal',JSON.stringify({accessToken:authToken,principal:{userId:'22222222-2222-2222-2222-222222222222'}}),'LOGIN_PRINCIPAL_MISMATCH'],
+  ])('rejects an invalid ordinary Client %s response without accepting a session',async(_mode,body,code)=>{
+    answerAuth([{status:200,body}]);const error=await requestClientIphoneApplicationSession(provider).catch(value=>value);expect(applicationAuthDiagnostic(error)).toEqual({phase:'RESPONSE_VALIDATION',httpStatus:200,code});expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');expect(JSON.stringify(error)).not.toContain(authToken);expect(mocks.request).toHaveBeenCalledOnce();
+  });
+  it('reports a normal Client network failure without retry or exposing the transport',async()=>{
+    answerAuth([{status:0,body:'',networkError:true}]);const error=await requestClientIphoneApplicationSession(provider).catch(value=>value);expect(applicationAuthDiagnostic(error)).toEqual({phase:'LOGIN',httpStatus:null,code:'NETWORK_ERROR'});expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');expect(mocks.request).toHaveBeenCalledOnce();
+  });
+  it('bounds ordinary Client LOGIN and distinguishes an expired local sign-in attempt',async()=>{
+    vi.useFakeTimers();answerAuth([{status:0,body:'',stall:true}]);const failure=requestClientIphoneApplicationSession(provider).catch(value=>value);await vi.advanceTimersByTimeAsync(8001);const error=await failure;expect(applicationAuthDiagnostic(error)).toEqual({phase:'LOGIN',httpStatus:null,code:'TIMEOUT'});expect(mocks.request).toHaveBeenCalledOnce();
+  });
+  it.each(['APPLICATION_DIALOG_START_FAILED','APPLICATION_DIALOG_CANCELLED','APPLICATION_DIALOG_TIMEOUT','APPLICATION_DIALOG_INVALID_RESPONSE','SYNTHETIC_PRIVATE_FAILURE'])('preserves the ordinary Client dialog failure %s before any authentication request',async code=>{
+    const error=await requestClientIphoneApplicationSession(async()=>{throw Error(code)}).catch(value=>value);expect(error.message).toBe('APPLICATION_AUTH_UNAVAILABLE');expect(error.diagnostic).toBe(code==='SYNTHETIC_PRIVATE_FAILURE'?'SESSION_DIALOG_UNAVAILABLE':code.replace('APPLICATION_','SESSION_'));expect(applicationAuthDiagnostic(error)).toBeNull();expect(JSON.stringify(error)).not.toContain('SYNTHETIC_PRIVATE');expect(mocks.request).not.toHaveBeenCalled();
+  });
+  it('keeps the renewable Client probe fail-closed rather than treating HTTP 403 as session expiry',async()=>{
+    answerAuth([{status:403,body:'{"error":"request_forbidden"}'}]);const error=await authenticateDevtestApplication(await provider(),undefined,undefined,'client-production').catch(value=>value);
+    expect(applicationAuthDiagnostic(error)).toEqual({phase:'REFRESH_PROBE',httpStatus:403,code:'HTTP_AUTH_REJECTED'});expect(mocks.request).toHaveBeenCalledOnce();
+  });
+  it('still refuses a wrong or expired bearer at the Client authenticated-smoke boundary',async()=>{
+    answerAuth([{status:200,body:authBody},{status:401,body:'{}'}]);const session=await requestClientIphoneApplicationSession(provider);const smoke=await collectAuthenticatedWebSmoke('client-production',session);expect(smoke.status).toBe('BLOCKED');expect(isTrustedAuthenticatedWebSmoke(smoke)).toBe(false);expect(mocks.request).toHaveBeenCalledTimes(2);
+  });
   it.each([
     [500,'HTTP_ERROR'],[401,'HTTP_AUTH_REJECTED'],[403,'HTTP_AUTH_REJECTED'],
     [404,'RENEWABLE_SESSIONS_UNAVAILABLE'],[409,'AUTH_SESSION_LIMIT_REACHED'],[503,'AUTH_VERIFICATION_UNAVAILABLE'],

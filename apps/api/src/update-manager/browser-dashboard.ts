@@ -3,7 +3,7 @@ import { CLIENT_IPHONE } from "./client-iphone-policy";
 import { createClientProjectCredentialControl, requireValidClientProjectCredential } from "./devtest-project-credential";
 import { createWindowsClientCredentialVault, createWindowsClientProjectCredentialVault } from "./windows-credential-vault";
 import { requestWindowsClientCredentials, requestWindowsClientProjectToken } from "./windows-devtest-prompt";
-import { persistentClientApplicationSession, revokePersistentClientApplicationSession } from "./https-health-collector";
+import { requestClientIphoneApplicationSession, revokePersistentClientApplicationSession } from "./https-health-collector";
 /** Local browser dashboard; provider observations and live execution have separate gates. */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -72,7 +72,7 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
   const projectCredentials = live && options?.persistentDevtestProjectCredential ? createDevtestProjectCredentialControl(createWindowsDevtestProjectCredentialVault(), requestWindowsDevtestProjectToken) : undefined;
   const projectProvider = projectCredentials ? projectCredentials.acquire : async (signal?: AbortSignal) => { const credential = await requestDevtestProjectToken(process.stdin, process.stderr, signal); await requireValidDevtestProjectCredential(credential, signal); return credential; };
 
-  const client = clientCredentials ? { enabled: true, clientIphone: true as const, projectCredentials: clientCredentials, projectCredentialCheck: requireValidClientProjectCredential, revokeAppSession: () => revokePersistentClientApplicationSession(createWindowsClientCredentialVault()), appSession: (signal?: AbortSignal) => persistentClientApplicationSession(createWindowsClientCredentialVault(), requestWindowsClientCredentials, signal) } : undefined;
+  const client = clientCredentials ? { enabled: true, clientIphone: true as const, projectCredentials: clientCredentials, projectCredentialCheck: requireValidClientProjectCredential, revokeAppSession: () => revokePersistentClientApplicationSession(createWindowsClientCredentialVault()), appSession: (signal?: AbortSignal) => requestClientIphoneApplicationSession(requestWindowsClientCredentials, signal) } : undefined;
   return createLocalStatusServer(passphrase, html, fixtureReader, oauth, pin, undefined, undefined, live ? projectProvider : undefined, { enabled: live, appSession, client, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) });
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: { persistentViewer?: boolean; persistentDevtestSession?: boolean; persistentDevtestProjectCredential?: boolean; persistentClientIphone?: boolean }) {
