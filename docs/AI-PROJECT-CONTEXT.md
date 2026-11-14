@@ -1,5 +1,11 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Standard update distribution — 2026-11-14
+
+For future AI and operator guidance, Update Manager is the preferred standard for supported, eligible updates: develop and test in an isolated branch, identify the GitHub candidate by exact SHA, validate the selected instance and its compatibility/recovery evidence, then use the graphical operator workflow with one exact-operation confirmation. Use the [canonical release and reconciliation procedure](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow); do not recommend a manual deployment as a bypass for an unsupported or blocked operation.
+
+Real Development/Test and the exact Client iPhone Web operation reached VERIFIED_SUCCESS; the Product Owner separately accepted the Client iPhone behavior. The simplified dashboard and automatic progress are implemented locally at 69828623394ac1667f747f2806f17e91c9b1a046; that commit alone does not prove the installed Desktop launcher contains this UI or certify a new live update. Commercial live installation through Update Manager remains unvalidated. GitHub Actions evidence is usable only for approved workflows and the exact change classes they actually cover; missing evidence or policy keeps other classes blocked. The exact Client iPhone recovery exception does not generalize, and complete Client PostgreSQL/Vault/Storage recovery remains uncertified.
+
 ## Client reconciliation authentication diagnostic — local update 2026-11-14
 
 **Client iPhone update completed — 2026-11-14: VERIFIED_SUCCESS.** The separately authorized result-only API check passed ordinary LOGIN, `/api/v1/me`, public Web, health and authenticated smoke for the existing operation, with one dispatch and one reconciliation event. The API stayed unchanged and the Product Owner's physical iPhone acceptance is PASS. No duplicate deployment or rollback occurred. See the single [final reconciliation record and exact identities](CLIENT-IPHONE-WEB-POLICY.md#final-reconciliation--2026-11-14). This proves only the approved patch; PostgreSQL/Vault/Storage recovery limits remain unchanged.

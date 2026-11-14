@@ -1,5 +1,9 @@
 # Instance registry
 
+## Update Manager distribution scope — 2026-11-14
+
+Update Manager is the preferred distribution tool only for supported and eligible updates; use the [standard workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow) and revalidate the exact target before each authorized action. A real Development/Test Web operation and the exact Client iPhone Web operation have VERIFIED_SUCCESS evidence; this does not establish general eligibility for either instance. Client Production contains real data and Storage, and its exact iPhone exception does not waive recovery requirements for other changes. Commercial remains a separate instance and is not validated for live installation through Update Manager. The instance bindings below remain distinct.
+
 ## Approved Update Manager read-only targets — 2026-11-07
 
 The Product Owner approved only status, deployment history and non-sensitive metadata reads for the exact project/environment/API/Web bindings below. This is not deployment, redeploy, rollback, settings or database authorization. The executable registry is `apps/api/src/update-manager/approved-read-only-targets.ts`; the synthetic fixture remains separate. Provider identity and access must still be checked. Active deployment remains UNKNOWN unless independently evidenced.

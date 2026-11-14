@@ -1,5 +1,11 @@
 # Barrel Hub — operational current state
 
+## Standard update distribution — 2026-11-14
+
+Update Manager is the preferred standard for supported, eligible instance updates, using the [release and reconciliation workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Development/Test and the exact Client iPhone Web update have real VERIFIED_SUCCESS records; the Client physical iPhone acceptance is separately recorded below. Commercial live installation through Update Manager is not validated. The simplified operator UI and automatic progress are implemented locally at 69828623394ac1667f747f2806f17e91c9b1a046; their installation on the operator's Desktop is not established by this documentation.
+
+Approved GitHub Actions evidence applies only to the exact candidate and covered change class. Uncovered classes remain blocked pending approved evidence and policy. The Client iPhone recovery exception is limited to that exact patch; full PostgreSQL/Vault/Storage recovery remains uncertified. See the [backup boundaries](BACKUP-RESTORE.md) and [instance registry](INSTANCE-REGISTRY.md).
+
 ## Client Production iPhone Web update — 2026-11-14
 
 The approved iPhone patch is installed and its existing Update Manager operation is **VERIFIED_SUCCESS**. Web is `2bdd69898676d6129fb0fd9cca08e9769fcc5f91`; API remains `155039f0f8dc0459cdfb87ae109901376e760b7f`. Ordinary LOGIN, `/api/v1/me`, public Web, health and authenticated smoke passed, separately from the Product Owner's physical iPhone PASS. The existing journal has one dispatch and one reconciliation event; no duplicate deployment or rollback occurred. See the [final Client record](CLIENT-IPHONE-WEB-POLICY.md#final-reconciliation--2026-11-14) for exact identities and scope.
