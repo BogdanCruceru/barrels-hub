@@ -146,6 +146,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   it.each([{width:1366,height:768},{width:900,height:620},{width:390,height:700}])('keeps the operator layout ordered and all technical tools collapsed at $width px',async viewport=>{
     await exercise(viewport,async page=>{
       expect(await page.locator('#advanced').getAttribute('open')).toBeNull();expect(await page.locator('#workflow-details').getAttribute('open')).toBeNull();
+      expect(await page.locator('#advanced details[open]').count()).toBe(0);expect(await page.locator('#operator-progress').isHidden()).toBe(true);
       expect(await page.getByRole('heading',{name:'Update Manager',exact:true}).count()).toBe(1);expect(await page.getByLabel('Alege instanța',{exact:true}).isVisible()).toBe(true);expect(await page.getByLabel('Alege actualizarea',{exact:true}).isVisible()).toBe(true);
       const boxes=await Promise.all(['#primary-target','#primary-update','#operator-status','#primary-oneclick'].map(id=>page.locator(id).boundingBox()));expect(boxes.every(Boolean)).toBe(true);for(let i=1;i<boxes.length;i++)expect(boxes[i]!.y).toBeGreaterThan(boxes[i-1]!.y);
       expect(boxes.at(-1)!.y+boxes.at(-1)!.height).toBeLessThan(viewport.height);expect(await page.locator('button.primary').count()).toBe(1);
@@ -163,6 +164,30 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       let starts=0;fixture.connected=false;await page.route('**/oauth/start',async route=>{starts++;await route.fulfill({status:403,body:'OAUTH_UNAVAILABLE'})});
       await page.evaluate(()=>document.getElementById('check-oauth')!.click());await expect.poll(async()=>await page.locator('#operator-connect').isVisible()).toBe(true);
       expect(await page.locator('#advanced').getAttribute('open')).toBeNull();await page.locator('#operator-connect').click();await expect.poll(()=>starts).toBe(1);expect(fixture.liveCalls).toHaveLength(0);
+    });
+  },30000);
+  it('recovers a recorded operation after restart and serializes result checks without dispatching',async()=>{
+    await exercise({width:900,height:620},async page=>{
+      const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now(),digest='d'.repeat(64),snapshot={apiSha:'b'.repeat(40),apiDeploymentId:'11111111-1111-4111-8111-111111111111',webSha:'c'.repeat(40),webDeploymentId:'22222222-2222-4222-8222-222222222222'};
+      const store=new DevtestApprovalStore(fixture.journalPath,{newVersion:5});const operation=store.recordWebOnlyOperation(t.id,'a'.repeat(40),now+30000,digest,snapshot,now-3000);store.claimWebOnlyIntent(t.id,operation.intentId,operation.approvalId,'a'.repeat(40),digest,now+30000,now-2000);store.recordWebOnlyReceipt(t.id,operation.intentId,operation.approvalId,'a'.repeat(40),digest,'33333333-3333-4333-8333-333333333333');store.close();const journalBefore=readFileSync(fixture.journalPath);
+      let checks=0,audits=0,release=()=>{};const wait=new Promise<void>(done=>{release=done});fixture.release=release;
+      await page.route('**/web-only-result?*',async route=>{checks++;await wait;await route.fulfill({json:{targetId:t.id,authorizedToDeploy:false,providerDisposition:'ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED',web:'OBSERVED_MATCH_NOT_POST_VERIFIED',api:'MATCHES_DECLARED_BASELINE_UNVERIFIED',baselineProvenance:'PROVIDER_CORROBORATED',health:'UNKNOWN',deploymentLinkedSmoke:'PUBLIC_SHELL_ASSET_MATCH_LOCAL_RECEIPT_UNVERIFIED',authenticatedSmoke:'UNKNOWN',appSessionDiagnostic:'SESSION_DIALOG_TIMEOUT'}})});
+      await page.route('**/web-only-reconcile?*',async route=>{audits++;await route.abort()});
+      await page.reload();fixture.connected=true;await expect.poll(()=>page.locator('#operator-progress-context').innerText()).toContain('operație recuperată din jurnal');await page.locator('#primary-target').selectOption(t.id);
+      await expect.poll(()=>page.locator('#operation-diagnostics').textContent()).toContain(operation.intentId);
+      expect(checks).toBe(0);expect(await page.locator('#primary-oneclick').isDisabled()).toBe(true);expect(await page.locator('#advanced details[open]').count()).toBe(0);expect(await page.locator('#operator-progress [data-state="done"]').count()).toBe(0);expect(await page.locator('#operator-progress [data-step="install"]').getAttribute('data-state')).toBe('recorded');
+      await page.locator('#oneclick-recovery button').evaluate(button=>{button.dispatchEvent(new MouseEvent('click',{bubbles:true}));button.dispatchEvent(new MouseEvent('click',{bubbles:true}))});
+      await expect.poll(()=>checks).toBe(1);expect(await page.locator('#oneclick-recovery button:not(:disabled)').count()).toBe(0);expect(await page.locator('#primary-target').isDisabled()).toBe(true);expect(await page.locator('#operator-progress [data-step="result"]').getAttribute('data-state')).toBe('active');release();
+      await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain('două minute');expect(await page.locator('#oneclick-recovery').getByRole('button',{name:'Verifică rezultatul'}).isVisible()).toBe(true);expect(await page.locator('#operator-progress [data-step="result"]').getAttribute('data-state')).toBe('attention');expect(await page.locator('#operator-progress').getAttribute('aria-busy')).toBe('false');expect(await page.locator('#primary-oneclick').isDisabled()).toBe(true);
+      expect(checks).toBe(1);expect(audits).toBe(0);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.requests.some(path=>path.startsWith('/web-only-oneclick')||path==='/web-only-install')).toBe(false);expect(readFileSync(fixture.journalPath).equals(journalBefore)).toBe(true);expect(readDevtestPendingOperations(fixture.journalPath).operations[0]?.state).toBe('DISPATCH_RECORDED');
+      if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,'progress-reconciliation.png'),fullPage:true});
+    });
+  },30000);
+  it('stops progress on a read error without showing unknown states or claiming installation',async()=>{
+    await exercise({width:390,height:700},async page=>{
+      let reads=0;await page.route('**/web-only-oneclick?*',async route=>{reads++;await route.fulfill({status:403,body:'RAILWAY_SESSION_REQUIRED'})});await selectClient(page);await page.locator('#primary-oneclick').click();
+      await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain('Conectează Railway');expect(await page.locator('#operator-progress [data-step="check"]').getAttribute('data-state')).toBe('attention');for(const name of ['confirmation','install','result'])expect(await page.locator('#operator-progress [data-step="'+name+'"]').getAttribute('data-state')).toBe('waiting');expect(await page.locator('#primary-dashboard').innerText()).not.toContain('UNKNOWN');expect(await page.locator('#operator-progress').getAttribute('aria-busy')).toBe('false');expect(reads).toBe(1);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.journalCalls).toBe(0);
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,'progress-error-mobile.png'),fullPage:true});
     });
   },30000);
   it.each([
@@ -205,6 +230,8 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       await page.locator('#oneclick-recovery').getByRole('button',{name:'Verifică rezultatul',exact:true}).click();
       await expect.poll(async()=>await page.locator('#result-diagnostics').evaluate(el=>el.textContent??''),{timeout:15000}).toContain(mode==='success'?'Web verificat':mode==='timeout'?'a depășit timpul disponibil':'RECONCILIATION_REQUIRED');
       expect(checks).toBe(mode==='timeout'?60:mode==='success'?2:1);expect(audits).toBe(mode==='success'?1:0);
+      expect(await page.locator('#operator-progress [data-step="result"]').getAttribute('data-state')).toBe(mode==='success'?'done':'attention');
+      if(mode==='success'){expect(await page.locator('#oneclick-result').innerText()).toBe('Actualizare instalată și verificată');expect(await page.locator('#operator-progress-context').innerText()).toContain('operația existentă a fost verificată');}
       expect(await page.evaluate(()=>(window as any).resultDelays.length)).toBe(mode==='timeout'?60:mode==='success'?1:0);
       expect(fixture.liveCalls).toHaveLength(0);expect(fixture.credentialReads).toBe(0);expect(fixture.requests.some(path=>path==='/web-only-oneclick'||path==='/web-only-install')).toBe(false);
       expect(await page.locator('#primary-oneclick').isDisabled()).toBe(true);
@@ -223,17 +250,33 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   it("verifies, confirms once, dispatches and checks the simulated DevTest result automatically",async()=>{
     await exercise({width:1440,height:900},async page=>{
       const t=APPROVED_READ_ONLY_TARGETS.find(value=>value.id==='development-test')!,now=Date.now();fixture.devtestRefEnabled=true;fixture.railwayMode='different';fixture.autoDeploy=true;
+      await page.evaluate(()=>document.getElementById('check-oauth')!.click());await expect.poll(()=>page.locator('#operator-connection').innerText()).toBe('Railway conectat');
       fixture.recovery={provenance:'VERIFIED',targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,candidateSha:devSource,observedAt:new Date(now).toISOString(),expiresAt:new Date(now+120000).toISOString(),evidenceDigest:'a'.repeat(64),webOnlyPolicy:{profile:'DEVTEST_WEB_ONLY',source:'PASS',files:'PASS',rollback:'PROVIDER_AVAILABLE'},checks:['backup_coverage','backup_integrity','object_storage','restore_test','schema_compatibility','web_configuration','recovery_and_rollback'].map(id=>({id,status:'PASS'}))};
       await page.locator('#workflow-details').evaluate(element=>{(element as HTMLDetailsElement).open=false});
       await page.locator('#primary-target').selectOption('development-test');await expect.poll(async()=>await page.locator('#primary-update option[value="test-web-candidate"]').count()).toBe(1);await page.locator('#primary-update').selectOption('test-web-candidate');
       const button=page.getByRole('button',{name:'Verifică și instalează'});await expect.poll(async()=>await button.isEnabled()).toBe(true);
+      let releaseReview=()=>{},releaseDispatch=()=>{},releaseResult=()=>{},releaseAudit=()=>{},dispatches=0,resultReads=0,audits=0;
+      const reviewWait=new Promise<void>(done=>{releaseReview=done}),dispatchWait=new Promise<void>(done=>{releaseDispatch=done}),resultWait=new Promise<void>(done=>{releaseResult=done}),auditWait=new Promise<void>(done=>{releaseAudit=done});fixture.release=()=>{releaseReview();releaseDispatch();releaseResult();releaseAudit()};
+      await page.route('**/web-only-oneclick?*',async route=>{await reviewWait;await route.continue()});
+      await page.route('**/web-only-oneclick',async route=>{dispatches++;await dispatchWait;await route.continue()});
+      await page.route('**/web-only-result?*',async route=>{resultReads++;await resultWait;await route.continue()});
+      await page.route('**/web-only-reconcile?*',async route=>{audits++;await auditWait;await route.continue()});
+      await page.evaluate(()=>{(window as any).operatorProgressTrace=[];new MutationObserver(()=>{(window as any).operatorProgressTrace.push(Array.from(document.querySelectorAll('#operator-progress [data-step]'),item=>item.getAttribute('data-state')))}).observe(document.getElementById('operator-progress')!,{attributes:true,subtree:true})});
       let dialogs=0,summary='';page.on('dialog',async dialog=>{dialogs++;summary=dialog.message();expect(fixture.projectPromptReads).toBe(1);await dialog.accept()});await button.click();
+      const step=(name:string)=>page.locator('#operator-progress [data-step="'+name+'"]');
+      expect(await step('check').getAttribute('data-state')).toBe('active');for(const name of ['confirmation','install','result'])expect(await step(name).getAttribute('data-state')).toBe('waiting');expect(dispatches).toBe(0);releaseReview();
+      await expect.poll(()=>dispatches).toBe(1);expect(await step('confirmation').getAttribute('data-state')).toBe('done');expect(await step('install').getAttribute('data-state')).toBe('active');expect(resultReads).toBe(0);releaseDispatch();
+      await expect.poll(()=>resultReads).toBe(1);expect(await step('install').getAttribute('data-state')).toBe('recorded');expect(await step('result').getAttribute('data-state')).toBe('active');expect(await page.locator('#primary-dashboard').innerText()).not.toContain('Actualizare instalată și verificată');if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,'progress-checking-result.png'),fullPage:true});releaseResult();
+      await expect.poll(()=>audits).toBe(1);expect(await step('install').getAttribute('data-state')).toBe('done');expect(await step('result').getAttribute('data-state')).toBe('active');expect(readDevtestPendingOperations(fixture.journalPath).operations[0]?.state).toBe('DISPATCH_RECORDED');releaseAudit();
       await expect.poll(async()=>await page.locator('#result-diagnostics').evaluate(el=>el.textContent??''),{timeout:10000}).toContain('Web verificat');
       expect(dialogs).toBe(1);for(const value of [t.projectId,t.environmentId,t.webServiceId,t.apiServiceId,devSource,'Recuperare','NOT_TESTED'])expect(summary).toContain(value);
       expect(fixture.liveCalls).toHaveLength(1);expect(fixture.liveCalls[0]).toMatchObject({targetId:'development-test',projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,sha:devSource});expect(fixture.liveCalls[0].serviceId).not.toBe(t.apiServiceId);
       expect(fixture.appSessionReads).toBe(1);expect(fixture.appSmokeReads).toBe(1);expect(readDevtestPendingOperations(fixture.journalPath).operations).toHaveLength(0);expect(await button.isDisabled()).toBe(true);
       expect(fixture.requests.some(path=>path==='/oauth/start'||path==='/oauth/devtest-config/start')).toBe(false);
-      expect(await page.locator('#oneclick-result').innerText()).toContain('Actualizarea a fost verificată și aplicația funcționează');expect(await page.locator('#advanced').getAttribute('open')).toBeNull();
+      expect(await page.locator('#oneclick-result').innerText()).toBe('Actualizare instalată și verificată');expect(await page.locator('#advanced').getAttribute('open')).toBeNull();
+      expect(await page.evaluate(()=>(window as any).operatorProgressTrace)).toContainEqual(['done','active','waiting','waiting']);for(const name of ['check','confirmation','install','result'])expect(await step(name).getAttribute('data-state')).toBe('done');expect(await page.locator('#operator-progress').innerText()).not.toContain('%');expect(dispatches).toBe(1);expect(resultReads).toBe(1);expect(audits).toBe(1);
+      const journal=new DatabaseSync(fixture.journalPath,{readOnly:true});try{expect(journal.prepare('SELECT count(*) AS count FROM web_dispatches').get()?.count).toBe(1);expect(journal.prepare('SELECT count(*) AS count FROM web_reconciliation_events').get()?.count).toBe(1)}finally{journal.close()}
+      if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,'progress-success.png'),fullPage:true});
       expect(await page.locator('#result-diagnostics').evaluate(el=>el.textContent??'')).not.toContain('synthetic-app-token');
     },true,false,'development-test',true);
   },30000);
@@ -245,6 +288,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Verifică și instalează'}).click();await expect.poll(async()=>await page.locator('#result-diagnostics').evaluate(el=>el.textContent??'')).toContain('Operație anulată');
       expect(fixture.liveFake.calls()).toHaveLength(0);expect(fixture.credentialReads).toBe(0);
       expect(await page.locator('#oneclick-result').innerText()).toContain('Operație anulată');expect(await page.locator('#advanced').getAttribute('open')).toBeNull();expect(fixture.journalCalls).toBe(0);
+      expect(await page.locator('#operator-progress [data-step="confirmation"]').innerText()).toContain('Anulată de operator');expect(await page.locator('#operator-progress [data-step="install"]').getAttribute('data-state')).toBe('waiting');expect(await page.locator('#operator-progress [data-step="result"]').getAttribute('data-state')).toBe('waiting');expect(await page.locator('#operator-progress').getAttribute('aria-busy')).toBe('false');
       const attack=await page.request.post(new URL('/web-only-oneclick',page.url()).href,{headers:{Origin:'https://unauthorized.invalid','X-Update-Manager-Request':'1'},data:''});expect(attack.status()).toBe(403);
     },false,true,'development-test');
   },30000);
