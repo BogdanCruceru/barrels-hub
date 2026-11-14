@@ -1,4 +1,5 @@
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
+import { COMMERCIAL_CONFIG_PATCH } from './commercial-web-config-migration';
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
 import { commercialTarget,commercialBaseline,commercialPrivateNetwork,commercialConfigurationDigest,inspectCommercialIphoneConfiguration,isExactCommercialIphoneRelease,type CommercialIphoneRelease,type CommercialInternalRouteEvidence } from './commercial-iphone-policy';
 import { collectCommercialIphoneRouteHealth } from './https-health-collector';
@@ -87,6 +88,9 @@ export const OAUTH_DIAGNOSTICS = ["TOKEN_EXCHANGE_FAILED", "TOKEN_VALIDATION_FAI
 export type OAuthDiagnostic = typeof OAUTH_DIAGNOSTICS[number];
 export const DEVTEST_GRANT_STATUSES = ["DEVTEST_GRANTED", "DEVTEST_NOT_GRANTED", "INSUFFICIENT_PERMISSION", "TOKEN_UNAUTHENTICATED", "API_ERROR", "INVALID_RESPONSE"] as const;
 export type DevtestGrantStatus = typeof DEVTEST_GRANT_STATUSES[number];
+export const COMMERCIAL_GRANT_STATUSES = ['COMMERCIAL_GRANTED','COMMERCIAL_NOT_GRANTED','INSUFFICIENT_PERMISSION','TOKEN_UNAUTHENTICATED','API_ERROR','INVALID_RESPONSE'] as const;
+export type CommercialGrantStatus = typeof COMMERCIAL_GRANT_STATUSES[number];
+export type ConfigurationGrantStatus = DevtestGrantStatus | CommercialGrantStatus;
 export type ActiveReport = { status: "UNKNOWN" | "BLOCKED"; provenance: "UNVERIFIED"; authorizedToDeploy: false; observedAt: string | null; diagnostics: OAuthDiagnostic[]; services: { api: Active | null; web: Active | null } };
 class PermissionDenied extends Error { constructor(readonly statusCode: 401 | 403) { super("PROVIDER_ACCESS_DENIED"); } }
 type ProviderReadReason = "TIMEOUT" | "HTTP_ERROR" | "RESPONSE_TOO_LARGE" | "INVALID_JSON";
@@ -313,6 +317,23 @@ export function createDevtestMigrationProvider(token: string, valid: () => boole
   });
 }
 
+/** Member OAuth only, supplied by the separate Commercial configuration session.
+ * Fixed queries and target; never accepts Project-Access-Token or deploy flags. */
+export function createCommercialMigrationProvider(token:string,valid:()=>boolean,fetcher:Fetcher=fixedFetch):MigrationProvider {
+  const t=commercialTarget;
+  const request=async(query:string,variables:object)=>{
+    if(!valid()||!/^[\x21-\x7e]{1,8192}$/.test(token))throw new MigrationFailure('SESSION_REQUIRED');
+    try{return await json(fetcher,API_URL,{method:'POST',headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},body:JSON.stringify({query,variables})});}
+    catch{throw new MigrationFailure('PROVIDER_UNAVAILABLE');}
+  };
+  const query=MIGRATION_SNAPSHOT.replace('DevtestConfigurationMigrationSnapshot','CommercialConfigurationMigrationSnapshot').replace('restartPolicyType activeDeployments','restartPolicyType rootDirectory startCommand healthcheckPath healthcheckTimeout restartPolicyMaxRetries builder dockerfilePath buildCommand preDeployCommand railwayConfigFile activeDeployments');
+  return Object.freeze({
+    read:()=>request(query,{environmentId:t.environmentId,web:t.webServiceId,api:t.apiServiceId,input:{projectId:t.projectId,environmentId:t.environmentId}}),
+    stage:()=>request(`mutation StageCommercialWebConfiguration($environmentId: String!, $input: EnvironmentConfig!) { environmentStageChanges(environmentId: $environmentId, input: $input, merge: true) { id status } }`,{environmentId:t.environmentId,input:COMMERCIAL_CONFIG_PATCH}),
+    commit:()=>request(`mutation SaveCommercialWebConfigurationWithoutDeploy($environmentId: String!) { environmentPatchCommitStaged(environmentId: $environmentId, commitMessage: "Save approved Commercial Web iPhone settings without deployment", skipDeploys: true) }`,{environmentId:t.environmentId}),
+  });
+}
+
 /** Uses only the existing fixed snapshot query; never stage/commit or CLI credentials. */
 export async function readSavedDevtestConfiguration(token: string, fetcher: Fetcher = fixedFetch): Promise<SavedConfigurationObservation> {
   const observedAt = new Date().toISOString();
@@ -373,11 +394,11 @@ export async function readDevtestWebDeploymentEvidence(token: string, fetcher: F
 }
 
 /** Project only fixed diagnostic categories; never return provider identities. */
-export async function checkDevtestProjectGrant(token: string, fetcher: Fetcher = fetch): Promise<DevtestGrantStatus> {
+async function checkConfigurationProjectGrant(token: string, fetcher: Fetcher, commercial=false): Promise<ConfigurationGrantStatus> {
   if (typeof token !== "string" || !token || token.length > 8192) return "TOKEN_UNAUTHENTICATED";
-  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === "development-test")!;
+  const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === (commercial ? 'commercial' : "development-test"))!;
   try {
-    return await projectedJson<DevtestGrantStatus>(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: DEVTEST_GRANT_QUERY }) }, raw => {
+    return await projectedJson<ConfigurationGrantStatus>(fetcher, API_URL, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ query: DEVTEST_GRANT_QUERY }) }, raw => {
       if (!object(raw)) return "INVALID_RESPONSE";
       if (Object.hasOwn(raw, "errors")) {
         if (Array.isArray(raw.errors) && raw.errors.length > 0 && raw.errors.every(error => object(error) && object(error.extensions) && error.extensions.code === "FORBIDDEN")) return "INSUFFICIENT_PERMISSION";
@@ -393,11 +414,13 @@ export async function checkDevtestProjectGrant(token: string, fetcher: Fetcher =
           if (project.id.toLowerCase() === target.projectId.toLowerCase()) foundDevtest = true;
         }
       }
-      return foundDevtest ? "DEVTEST_GRANTED" : "DEVTEST_NOT_GRANTED";
+      return commercial ? foundDevtest ? 'COMMERCIAL_GRANTED' : 'COMMERCIAL_NOT_GRANTED' : foundDevtest ? "DEVTEST_GRANTED" : "DEVTEST_NOT_GRANTED";
     });
   } catch (error) { return error instanceof PermissionDenied ? error.statusCode === 401 ? "TOKEN_UNAUTHENTICATED" : "INSUFFICIENT_PERMISSION" : "API_ERROR"; }
 }
+export const checkDevtestProjectGrant = (token:string,fetcher:Fetcher=fetch):Promise<DevtestGrantStatus> => checkConfigurationProjectGrant(token,fetcher) as Promise<DevtestGrantStatus>;
 export const checkTrustedDevtestProjectGrant = (token: string): Promise<DevtestGrantStatus> => checkDevtestProjectGrant(token, fixedFetch);
+export const checkCommercialProjectGrant = (token:string,fetcher:Fetcher=fixedFetch):Promise<CommercialGrantStatus> => checkConfigurationProjectGrant(token,fetcher,true) as Promise<CommercialGrantStatus>;
 
 /** Fixed endpoint and format; network errors never escape as raw provider errors. */
 export function createRailwayOAuthTransport(fetcher: Fetcher = fetch) {

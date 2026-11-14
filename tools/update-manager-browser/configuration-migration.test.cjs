@@ -32,6 +32,7 @@ test('isolated migration UI reviews, stages and confirms a no-deploy save withou
     await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     const page = await context.newPage(); page.on('dialog', dialog => dialog.accept());
     await page.goto(origin);
+    await page.locator('#advanced > summary').click();
     await page.getByText('Migrare configurație Web Development/Test', { exact: true }).click();
     const stage = page.getByRole('button', { name: 'Completează stagingul', exact: true }), save = page.getByRole('button', { name: 'Salvează fără deployment', exact: true });
     assert.equal(await stage.isDisabled(), true); assert.equal(await save.isDisabled(), true); assert.equal(calls.length, 0);

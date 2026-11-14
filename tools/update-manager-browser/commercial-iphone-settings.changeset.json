@@ -26,8 +26,9 @@
     "restartPolicyMaxRetries": 3
   },
   "application": {
-    "existingTool": "railway.update_service",
-    "staged": false,
+    "existingMechanism": "UPDATE_MANAGER_COMMERCIAL_CONFIG",
+    "stage": { "operation": "environmentStageChanges", "merge": true },
+    "save": { "operation": "environmentPatchCommitStaged", "skipDeploys": true },
     "configurationTakesEffectOnNextDeployment": true,
     "useOnlyExistingAuthorizedConnection": true
   },

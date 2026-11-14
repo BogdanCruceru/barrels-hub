@@ -53,7 +53,7 @@ function privateRoute(proxy:any,snapshot:any,evidence:any,fallback:ReturnType<ty
   return proxy==='http://'+host+':'+port||proxy==='http://'+host+':'+port+'/';
 }
 type ConfigurationCheck = Readonly<{ field: string; status: 'PASS'|'MISSING_EVIDENCE'|'CONTRADICTORY_EVIDENCE'|'MISMATCH'; source: 'MATCHING_EVIDENCE'|'NATIVE_SETTINGS'|'SERVICE_SETTINGS'|'ACTIVE_MANIFEST'|null; historicalManifest?: 'PREVIOUS_DEPLOYMENT' }>;
-function configurationSettings(w:any,settings:any,active:any,observedAt:string){
+export function inspectCommercialConfigurationSettings(w:any,settings:any,active:any,observedAt:string){
   const meta=active.meta;
   const reasons:string[]=[],checks:ConfigurationCheck[]=[];
   const record=(field:string,reason:string,status:ConfigurationCheck['status'],source:ConfigurationCheck['source']=null)=>{checks.push(Object.freeze({field,status,source}));if(status!=='PASS')reasons.push(reason)};
@@ -130,7 +130,7 @@ export function inspectCommercialIphoneConfiguration(raw:any,settingsRaw:any,obs
   if(!publicProxy&&!privateRoute(proxy,raw,internal,fallback))reasons.push('COMMERCIAL_API_ROUTE_UNVERIFIED');
   if(!['/api/v1','https://report-track-api-production.up.railway.app/api/v1','https://report-track-web-production.up.railway.app/api/v1'].includes(vars.VITE_API_URL))reasons.push('COMMERCIAL_API_ROUTE_UNVERIFIED');
   if(w.source?.repo!=='BogdanCruceru/barrels-hub'||w.source.branch!=='commercial/v20-tls-release-20261105')reasons.push('SOURCE_CHANGED');
-  const evaluated=configurationSettings(w,settings,b.web,observedAt);reasons.push(...evaluated.reasons);checks.push(...evaluated.checks);
+  const evaluated=inspectCommercialConfigurationSettings(w,settings,b.web,observedAt);reasons.push(...evaluated.reasons);checks.push(...evaluated.checks);
   const stableInternal=internal?{raw:internal.raw,endpoint:internal.endpoint}:null;
   return result(reasons.length?null:commercialConfigurationDigest({profile:'COMMERCIAL_IPHONE_CONFIGURATION_V2',target:t,release:COMMERCIAL_IPHONE,raw,settingsRaw,internal:stableInternal,portProof:fallback}));
 }

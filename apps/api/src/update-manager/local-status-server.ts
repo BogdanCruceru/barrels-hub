@@ -29,7 +29,15 @@ type ReviewDraft = { intentId: string; report: ReturnType<typeof reconcileDevtes
 type SharedWebApproval = WebApproval & { targetId: string; generation: number };
 type SharedSnapshot = { targetId: string; selection: string; sha: string; githubProof: unknown; railwayProof: unknown; recoveryContext: Record<string, unknown>; localObservation: unknown; reviewedEvidenceHash?: string };
 type Session = { token: string; expires: number; githubGeneration: number; railwayGeneration: number; sharedGeneration?: number; sharedSnapshot?: SharedSnapshot; sharedApproval?: SharedWebApproval; sharedOperation?: SharedWebApproval; sharedOneClickBusy?: boolean; sharedOneClickReview?: { id: string; snapshot: SharedSnapshot; generation: number; credential?: string; credentialExpiresAt?: number; credentialTimer?: ReturnType<typeof setTimeout>; credentialAbort?: AbortController }; sharedLive?: { capability: object; expiresAt: number; approval: SharedWebApproval }; sharedReview?: { intentId: string; targetId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean }; githubSelection?: string; githubProof?: unknown; railwayProof?: unknown; recoveryContext?: Record<string, unknown>; localObservation?: unknown; intentId?: string; github?: { sha: string; observedAt: string; expiresAt: string }; railway?: { apiId: string; apiSha: string; webId: string; webSha: string; observedAt: string; expiresAt: string }; approval?: { id: string; sha: string; expiresAt: number; evidenceHash: string }; devtestWebApproval?: WebApproval; devtestOperation?: WebApproval; devtestReview?: ReviewDraft; devtestLive?: { capability: object; expiresAt: number; approval: WebApproval }; clientWebApproval?: { id: string; sha: string; source: string; selection: string; expiresAt: number; evidenceHash: string }; releaseGithub?: Record<string, unknown>; releaseGithubCandidates?: Record<string, Record<string, unknown>>; releaseGithubGeneration?: Record<string, number>; releaseRailway?: Record<string, unknown>; releaseRailwayGeneration?: Record<string, number> };
-export type BrowserOAuthHooks = DevtestMigrationHooks & { readCommercialConfiguration?:(valid:()=>boolean,expires:number)=>Promise<unknown>;readClientConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown>; readSavedDevtestConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown> } & { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; ensure?: (valid: () => boolean) => Promise<void>; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; devtestConfigDiagnostic?: () => DevtestGrantStatus | null; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
+export type CommercialMigrationHooks = {
+  beginCommercialConfig?:(valid:()=>boolean)=>Promise<string>;
+  commercialConfigState?:()=>"DISCONNECTED"|"PENDING"|"CONNECTED"|"FAILED";
+  commercialConfigDiagnostic?:()=>import('./railway-oauth-transport').CommercialGrantStatus|null;
+  inspectCommercialMigration?:(valid:()=>boolean,expires:number)=>Promise<MigrationReview>;
+  stageCommercialMigration?:(review:string,valid:()=>boolean,expires:number)=>Promise<MigrationReview>;
+  saveCommercialMigration?:(review:string,valid:()=>boolean,expires:number)=>Promise<MigrationSaved>;
+};
+export type BrowserOAuthHooks = DevtestMigrationHooks & CommercialMigrationHooks & { readCommercialConfiguration?:(valid:()=>boolean,expires:number)=>Promise<unknown>;readClientConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown>; readSavedDevtestConfiguration?: (valid: () => boolean, expires: number) => Promise<unknown> } & { begin: (valid: () => boolean) => Promise<string>; close: () => void; state: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; ensure?: (valid: () => boolean) => Promise<void>; beginDevtestConfig?: (valid: () => boolean) => Promise<string>; devtestConfigState?: () => "DISCONNECTED" | "PENDING" | "CONNECTED" | "FAILED"; devtestConfigDiagnostic?: () => DevtestGrantStatus | null; read: (instanceId: string, valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebSettings?: (valid: () => boolean, operatorExpiresAt: number) => Promise<unknown>; readWebHistory?: (valid: () => boolean, operatorExpiresAt: number, targetId?: string) => Promise<unknown> };
 export type DevtestMigrationHooks = {
   inspectDevtestMigration?: (valid: () => boolean, expires: number) => Promise<MigrationReview>;
   stageDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationReview>;
@@ -182,7 +190,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const sharedResult = /^\/web-only-result\?id=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(req.url ?? "");
     const sharedReview = /^\/web-only-reconcile\?id=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(req.url ?? "");
     const configMigration = /^\/oauth\/devtest-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
-    if (req.method !== "GET" && !(req.method === "POST" && (configMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || (req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke") || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
+    const commercialConfigMigration = /^\/oauth\/commercial-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
+    if (req.method !== "GET" && !(req.method === "POST" && (configMigration || commercialConfigMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/oauth/commercial-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || (req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke") || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
@@ -547,16 +556,18 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     }
     if (req.method === "POST") {
       if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
-      if (configMigration) {
-        const owner = session, action = configMigration[1], review = configMigration[2];
-        const valid = () => session === owner && Date.now() < owner.expires && oauth?.state() === "CONNECTED" && oauth.devtestConfigState?.() === "CONNECTED";
-        if (!valid() || !oauth?.inspectDevtestMigration || !oauth.stageDevtestMigration || !oauth.saveDevtestMigration) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
+      if (configMigration || commercialConfigMigration) {
+        const match=(configMigration??commercialConfigMigration)!, commercial=!!commercialConfigMigration;
+        const owner = session, action = match[1], review = match[2];
+        const inspect=commercial?oauth?.inspectCommercialMigration:oauth?.inspectDevtestMigration, stage=commercial?oauth?.stageCommercialMigration:oauth?.stageDevtestMigration, save=commercial?oauth?.saveCommercialMigration:oauth?.saveDevtestMigration;
+        const valid = () => session === owner && Date.now() < owner.expires && oauth?.state() === "CONNECTED" && (commercial?oauth.commercialConfigState?.():oauth.devtestConfigState?.()) === "CONNECTED";
+        if (!valid() || !inspect || !stage || !save) return send(res, 403, "RAILWAY_SESSION_REQUIRED");
         if (action === "review" ? !!review : !review) return send(res, 400, "INVALID_REQUEST");
         if (configMigrationBusy || projectCredentialsBusy || owner.sharedOneClickBusy || owner.devtestOperation || resultChecks.size) return send(res, 409, "OPERATION_IN_PROGRESS");
         configMigrationBusy = true;
         if (action !== "review") invalidateCredentialConfirmations(owner);
         try {
-          const result = action === "review" ? await oauth.inspectDevtestMigration(valid, owner.expires) : action === "stage" ? await oauth.stageDevtestMigration(review!, valid, owner.expires) : await oauth.saveDevtestMigration(review!, valid, owner.expires);
+          const result = action === "review" ? await inspect(valid, owner.expires) : action === "stage" ? await stage(review!, valid, owner.expires) : await save(review!, valid, owner.expires);
           if (req.aborted || res.destroyed) return;
           if (!valid()) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
           return send(res, 200, JSON.stringify(result), "application/json; charset=utf-8");
@@ -589,6 +600,14 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
           if (session !== owner || Date.now() >= owner.expires) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
           return send(res, 200, JSON.stringify({ state: ["REVOKED", "NOT_CONFIGURED", "UNKNOWN"].includes(state) ? state : "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8");
         } finally { appSessionInProgress = false; }
+      }
+      if (req.url === "/oauth/commercial-config/start") {
+        const owner=session,valid=()=>session===owner&&Date.now()<owner.expires&&oauth?.state()==='CONNECTED';
+        if(!valid()||!oauth?.beginCommercialConfig)return send(res,403,'RAILWAY_SESSION_REQUIRED');
+        if(configMigrationBusy||projectCredentialsBusy||owner.sharedOneClickBusy||owner.devtestOperation||resultChecks.size)return send(res,409,'OPERATION_IN_PROGRESS');
+        invalidateCredentialConfirmations(owner);
+        try{const authorizationUrl=await oauth.beginCommercialConfig(valid);if(!valid())return send(res,401,'SESSION_REQUIRED_OR_INVALID');const t=APPROVED_READ_ONLY_TARGETS.find(t=>t.id==='commercial')!;return send(res,200,JSON.stringify({authorizationUrl,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.webServiceId,authorizedToDeploy:false}),'application/json; charset=utf-8');}
+        catch{return send(res,503,'OAUTH_UNAVAILABLE');}
       }
       if (req.url === "/oauth/devtest-config/start") {
         const owner = session, valid = () => session === owner && Date.now() < owner.expires && oauth?.state() === "CONNECTED";
@@ -858,6 +877,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (oauth.ensure) await oauth.ensure(valid).catch(() => {});
       if (!valid() || req.aborted || res.destroyed) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
       return send(res, 200, JSON.stringify({ state: oauth.state(), authorizedToDeploy: false }), "application/json; charset=utf-8");
+    }
+    if(req.url==='/oauth/commercial-config/status'&&oauth?.commercialConfigState){
+      const reason=oauth.commercialConfigDiagnostic?.(),allowed=['COMMERCIAL_GRANTED','COMMERCIAL_NOT_GRANTED','INSUFFICIENT_PERMISSION','TOKEN_UNAUTHENTICATED','API_ERROR','INVALID_RESPONSE'];
+      return send(res,200,JSON.stringify({state:oauth.commercialConfigState(),diagnostic:reason&&allowed.includes(reason)?reason:null,authorizedToDeploy:false}),'application/json; charset=utf-8');
     }
     if (req.url === "/oauth/devtest-config/status" && oauth?.devtestConfigState) {
       const state = oauth.devtestConfigState(), reason = oauth.devtestConfigDiagnostic?.();

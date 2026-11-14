@@ -1,7 +1,7 @@
 import { readClientIphoneConfiguration } from "./railway-oauth-transport";
 import { createServer, type Server } from "node:http";
 import { createSimulatedOAuth } from "./railway-oauth-simulation";
-import { DEVTEST_GRANT_STATUSES, readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type DevtestGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
+import { COMMERCIAL_GRANT_STATUSES, DEVTEST_GRANT_STATUSES, readActiveDeployments, readDevtestWebSettings, readDevtestWebHistory, readWebOnlyHistory, type ConfigurationGrantStatus, type OAuthDiagnostic } from "./railway-oauth-transport";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
 import { MigrationFailure, type DevtestConfigMigration, type SavedConfigurationObservation } from "./devtest-web-config-migration";
 
@@ -12,12 +12,12 @@ const TOKEN_ENDPOINT = "https://backboard.railway.com/oauth/token";
 type TokenExchange = (request: Readonly<{ endpoint: string; body: string }>) => Promise<unknown>;
 type Session = { token: string; expiresAt: number };
 
-export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { verifyGrant: (token: string) => Promise<DevtestGrantStatus>; migration?: (token: string, valid: () => boolean) => DevtestConfigMigration; readSavedConfiguration?: (token: string) => Promise<SavedConfigurationObservation> }, persistentViewer?: ViewerCredentialVault) {
+export function createLocalOAuthSession(clientId: string, exchange: TokenExchange, clock: () => number = Date.now, reader = readActiveDeployments, sessionValid: () => boolean = () => true, settingsReader?: typeof readDevtestWebSettings, historyReader?: typeof readDevtestWebHistory, sharedHistoryReader?: typeof readWebOnlyHistory, configOnly?: { target?: 'commercial'; verifyGrant: (token: string) => Promise<ConfigurationGrantStatus>; migration?: (token: string, valid: () => boolean) => DevtestConfigMigration; readSavedConfiguration?: (token: string) => Promise<SavedConfigurationObservation> }, persistentViewer?: ViewerCredentialVault) {
   if (!/^rlwy_oaci_[A-Za-z0-9]+$/.test(clientId) || typeof exchange !== "function") throw new Error("INVALID_CONFIGURATION");
-  if (configOnly && (typeof configOnly.verifyGrant !== "function" || !settingsReader)) throw new Error("INVALID_CONFIGURATION");
+  if (configOnly && (typeof configOnly.verifyGrant !== "function" || !settingsReader && configOnly.target !== 'commercial')) throw new Error("INVALID_CONFIGURATION");
   if (configOnly && persistentViewer) throw new Error("INVALID_CONFIGURATION");
   let server: Server | undefined, session: Session | undefined, disposed = false, cancelPending: (() => void) | undefined, diagnostic: OAuthDiagnostic | null = null;
-  let grantStatus: DevtestGrantStatus | null = null;
+  let grantStatus: ConfigurationGrantStatus | null = null;
   let closing: Promise<void> = Promise.resolve();
   let expireTimer: ReturnType<typeof setTimeout> | undefined;
   let migration: { owner: Session; control: DevtestConfigMigration } | undefined;
@@ -63,10 +63,11 @@ export function createLocalOAuthSession(clientId: string, exchange: TokenExchang
   const verifyGrant = async (token: string) => {
     try {
       const result = await configOnly!.verifyGrant(token);
-      grantStatus = DEVTEST_GRANT_STATUSES.includes(result) ? result : "INVALID_RESPONSE";
+      const statuses:readonly string[]=configOnly!.target==='commercial'?COMMERCIAL_GRANT_STATUSES:DEVTEST_GRANT_STATUSES;
+      grantStatus = statuses.includes(result) ? result : "INVALID_RESPONSE";
     } catch { grantStatus = "API_ERROR"; }
-    if (grantStatus === "DEVTEST_GRANTED") return true;
-    diagnostic = grantStatus === "INSUFFICIENT_PERMISSION" ? "PERMISSION_DENIED" : grantStatus === "TOKEN_UNAUTHENTICATED" ? "TOKEN_VALIDATION_FAILED" : grantStatus === "DEVTEST_NOT_GRANTED" ? "IDENTITY_MISMATCH" : grantStatus === "INVALID_RESPONSE" ? "INCOMPLETE_RESPONSE" : "GRAPHQL_FAILED";
+    if (grantStatus === (configOnly!.target==='commercial'?'COMMERCIAL_GRANTED':"DEVTEST_GRANTED")) return true;
+    diagnostic = grantStatus === "INSUFFICIENT_PERMISSION" ? "PERMISSION_DENIED" : grantStatus === "TOKEN_UNAUTHENTICATED" ? "TOKEN_VALIDATION_FAILED" : grantStatus === "DEVTEST_NOT_GRANTED" || grantStatus === 'COMMERCIAL_NOT_GRANTED' ? "IDENTITY_MISMATCH" : grantStatus === "INVALID_RESPONSE" ? "INCOMPLETE_RESPONSE" : "GRAPHQL_FAILED";
     return false;
   };
   const close = async () => { disposed = true; clear(); const current = server; cancelPending?.(); current?.closeAllConnections(); await closing; };

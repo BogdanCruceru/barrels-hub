@@ -191,6 +191,47 @@
     try { const response=await post('/oauth/start'); if(!response.ok) throw new Error(); const data=await response.json(); const url=new URL(data.authorizationUrl); if(data.authorizedToDeploy!==false || url.origin!=='https://backboard.railway.com' || url.pathname!=='/oauth/auth') throw new Error(); if(popup) popup.location.replace(url.href); else throw new Error(); document.getElementById('oauth-status').textContent='Finalizează autentificarea în browser, apoi solicită statusul Railway.'; }
     catch { if(popup) popup.close(); document.getElementById('oauth-status').textContent='UNKNOWN — autentificarea nu a putut fi inițiată.'; }
   });
+  const commercialPanel=document.createElement('details');
+  commercialPanel.innerHTML='<summary>Configurare Web Commercial fără deployment</summary><p>Exclusiv cele cinci setări aprobate pentru corecția iPhone. Sesiune separată, păstrată numai în memorie.</p><button id="commercial-config-connect" type="button">Autorizează configurația Commercial</button><div class="controls"><button id="commercial-config-review" type="button">Verifică changesetul Commercial</button><button id="commercial-config-stage" type="button" disabled>Pregătește stagingul Commercial</button><button id="commercial-config-save" type="button" disabled>Salvează Commercial fără deployment</button></div><p id="commercial-config-message" role="status" aria-live="polite">Nicio setare Commercial nu a fost salvată.</p><dl id="commercial-config-settings"></dl>';
+  document.getElementById('migration-review').closest('details').after(commercialPanel);
+  let commercialReview=null,commercialBusy=false,commercialTimer,commercialGeneration=0;
+  const commercialElement=key=>document.getElementById('commercial-config-'+key);
+  const clearCommercialReview=()=>{commercialReview=null;clearTimeout(commercialTimer);commercialElement('stage').disabled=true;commercialElement('save').disabled=true;};
+  const commercialMessages={SESSION_REQUIRED:'Conectează sesiunea separată de configurare Commercial.',BUSY:'Există o operație în curs.',INVALID_RESPONSE:'Railway nu a furnizat dovezi complete.',WRONG_TARGET:'Ținta Commercial sau baseline-ul nu corespunde.',DEPLOYMENT_CHANGED:'Deploymenturile sau istoricul s-au schimbat.',UNAUTHORIZED_CHANGESET:'Changesetul conține diferențe neaprobate.',REVIEW_EXPIRED:'Verificarea a expirat sau a fost deja folosită.',CHANGESET_CHANGED:'Configurația s-a schimbat după verificare.',RESULT_UNCERTAIN:'Rezultatul nu este confirmat. Nu repeta automat operația.',PROVIDER_UNAVAILABLE:'Railway nu a putut fi verificat.',ALREADY_SAVED:'Configurația a fost deja salvată în această sesiune.'};
+  for(const action of ['review','stage','save'])commercialElement(action).addEventListener('click',async()=>{
+    if(commercialBusy)return;const reviewed=commercialReview,status=commercialElement('message');
+    if(action!=='review'&&(!reviewed||reviewed.action!==(action==='stage'?'STAGE':'SAVE')||Date.now()>=reviewed.expiresAt)){clearCommercialReview();status.textContent=commercialMessages.REVIEW_EXPIRED;return;}
+    if(action==='save'&&!window.confirm('Salvezi exclusiv cele cinci setări Web Commercial verificate, fără deployment? API-ul, variabilele și datele rămân neschimbate.'))return;
+    clearCommercialReview();commercialBusy=true;commercialElement('review').disabled=true;status.textContent='Se verifică operația de configurare Commercial…';
+    try{
+      const r=await post('/oauth/commercial-config/migration/'+action+(action==='review'?'':'?review='+reviewed.reviewId));if(r.status===401||r.status===403)throw Error('SESSION_REQUIRED');const d=await r.json();
+      if(!r.ok)throw Error(Object.hasOwn(commercialMessages,d.reason)?d.reason:'INVALID_RESPONSE');
+      if(d.authorizedToDeploy!==false)throw Error('INVALID_RESPONSE');
+      if(d.state==='SAVED_WITHOUT_DEPLOYMENT'&&d.webDeploymentId==='05f2bac2-e1fc-4941-86e8-41f5719069dd'&&d.webSha==='e24a1e8c81245eeaf079917c59baa5cb4422b29b'&&d.api==='UNCHANGED'&&d.newDeployments===0&&d.staged==='EMPTY'){status.textContent='Configurație Commercial salvată fără deployment. Web/API neschimbate; staged gol.';return;}
+      const settings=d.settings;
+      if(d.state!=='REVIEWED'||!['STAGE','SAVE'].includes(d.action)||!/^[a-f0-9]{64}$/.test(d.reviewId)||!Number.isFinite(d.expiresAt)||d.expiresAt<=Date.now()||!settings||settings.projectId!=='e46cb947-e96d-4fbe-8812-cefb98b64425'||settings.environmentId!=='05f0f479-ad4a-4594-a747-465f008784bb'||settings.serviceId!=='a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1'||settings.baseline!=='e24a1e8c81245eeaf079917c59baa5cb4422b29b'||settings.candidate!=='1b91a58c6ec763222b8a13518cacca103efb5445')throw Error('WRONG_TARGET');
+      commercialReview=d;commercialElement(d.action==='STAGE'?'stage':'save').disabled=false;
+      const fields=commercialElement('settings');fields.textContent='';for(const [key,label]of Object.entries({projectId:'Proiect',environmentId:'Mediu',serviceId:'Serviciu Web',baseline:'Baseline',candidate:'Candidat',rootDirectory:'Director rădăcină',startCommand:'Pornire Caddy',healthcheckPath:'Healthcheck',healthcheckTimeout:'Timeout (secunde)',restartPolicyMaxRetries:'Maximum restarturi'})){text(fields,'dt',label);text(fields,'dd',String(settings[key]));}
+      status.textContent=d.action==='STAGE'?'Staged este gol. Sunt pregătite numai cele cinci setări aprobate.':'Changesetul complet a fost verificat. Salvarea recitește întreaga stare și folosește skipDeploys: true.';
+      commercialTimer=setTimeout(()=>{clearCommercialReview();status.textContent=commercialMessages.REVIEW_EXPIRED;},Math.max(0,d.expiresAt-Date.now())+1);
+    }catch(e){clearCommercialReview();status.textContent=Object.hasOwn(commercialMessages,e.message)?commercialMessages[e.message]:'Configurarea Commercial nu a putut fi confirmată.';}finally{commercialBusy=false;commercialElement('review').disabled=false;}
+  });
+  const closeCommercial=()=>{commercialGeneration++;clearCommercialReview();commercialElement('message').textContent='Sesiunea Commercial este închisă.';};
+  window.addEventListener('update-manager-session-ended',closeCommercial);document.getElementById('logout').addEventListener('click',closeCommercial);
+  commercialElement('connect').addEventListener('click',async()=>{
+    if(commercialBusy)return;clearCommercialReview();const generation=++commercialGeneration,status=commercialElement('message'),popup=window.open('about:blank','_blank');
+    if(!popup){status.textContent='Browserul a blocat autorizarea Commercial.';return;}popup.opener=null;
+    try{
+      const r=await post('/oauth/commercial-config/start');if(!r.ok)throw Error();const d=await r.json(),url=new URL(d.authorizationUrl);
+      if(d.authorizedToDeploy!==false||d.projectId!=='e46cb947-e96d-4fbe-8812-cefb98b64425'||d.environmentId!=='05f0f479-ad4a-4594-a747-465f008784bb'||d.serviceId!=='a1c2b06e-bf2a-4ed2-bf83-d741bcd991c1'||url.origin!=='https://backboard.railway.com'||url.pathname!=='/oauth/auth'||url.searchParams.get('scope')!=='openid project:member'||url.searchParams.get('prompt')!=='consent'||url.searchParams.get('code_challenge_method')!=='S256'||url.searchParams.get('redirect_uri')!=='http://127.0.0.1:43187/oauth/callback')throw Error();
+      popup.location.replace(url.href);status.textContent='Autorizează numai proiectul Commercial aprobat. Accesul de membru poate permite modificări în proiectele acordate.';
+      let remaining=180;const poll=async()=>{if(generation!==commercialGeneration)return;try{
+        const r=await fetch('/oauth/commercial-config/status',{credentials:'same-origin',cache:'no-store'}),d=r.ok?await r.json():null;if(!d||d.authorizedToDeploy!==false||!['CONNECTED','PENDING','FAILED','DISCONNECTED'].includes(d.state))throw Error();
+        if(d.state==='CONNECTED'){status.textContent='Configurația Commercial este conectată. Verifică changesetul înainte de staging sau salvare.';return;}
+        if(d.state!=='PENDING'||remaining--<=0){status.textContent='Autorizarea Commercial nu este confirmată. Nicio setare nu a fost salvată.';return;}setTimeout(poll,1000);
+      }catch{if(generation===commercialGeneration)status.textContent='Sesiunea Commercial nu a putut fi verificată.';}};setTimeout(poll,500);
+    }catch{popup.close();status.textContent='Conectează întâi Railway; autorizarea Commercial nu a pornit.';}
+  });
   let migrationReview=null,migrationBusy=false,migrationTimer;
   function clearMigration(){migrationReview=null;clearTimeout(migrationTimer);document.getElementById('migration-stage').disabled=true;document.getElementById('migration-save').disabled=true;}
   const migrationReasons={SESSION_REQUIRED:'Reconectează configurația DevTest cu accesul deja acordat.',BUSY:'Există o operație în curs.',INVALID_RESPONSE:'Railway nu a furnizat dovezi complete.',WRONG_TARGET:'Identitatea proiectului, mediului sau serviciului nu corespunde.',DEPLOYMENT_CHANGED:'Deploymentul Web, API-ul sau istoricul deploymenturilor s-a schimbat.',UNAUTHORIZED_CHANGESET:'Changesetul nu conține exclusiv câmpurile aprobate. Nu a fost salvat.',REVIEW_EXPIRED:'Verificarea a expirat sau a fost deja folosită. Verifică din nou changesetul.',CHANGESET_CHANGED:'Configurația sau changesetul s-a schimbat după verificare.',RESULT_UNCERTAIN:'Rezultatul operației nu este confirmat. Nu repeta stagingul sau salvarea automat.',PROVIDER_UNAVAILABLE:'Railway nu a putut fi citit. Nicio salvare confirmată.',ALREADY_SAVED:'Configurația a fost deja salvată în această sesiune.'};
