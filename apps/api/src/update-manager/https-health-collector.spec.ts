@@ -5,7 +5,7 @@ vi.mock("node:dns/promises", () => ({ lookup: mocks.lookup }));
 vi.mock("node:https", () => ({ request: mocks.request }));
 import { persistentClientApplicationSession, revokePersistentClientApplicationSession, authenticateDevtestApplication, persistentDevtestApplicationSession, revokePersistentDevtestApplicationSession, collectHttpsHealth, collectDevtestWebSmoke, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke, isTrustedDevtestWebSmoke, isPublicHealthAddress } from "./https-health-collector";
 import type { ViewerCredentialVault } from "./windows-credential-vault";
-import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth, applicationAuthDiagnostic, sanitizeApplicationAuthDiagnostic, requestClientIphoneApplicationSession, requestCommercialIphoneApplicationSession } from './https-health-collector';
+import { collectClientIphoneRouteHealth, isTrustedClientIphoneRouteHealth, collectCommercialIphoneRouteHealth, isTrustedCommercialIphoneRouteHealth, applicationAuthDiagnostic, sanitizeApplicationAuthDiagnostic, requestClientIphoneApplicationSession, requestCommercialIphoneApplicationSession } from './https-health-collector';
 
 function answer(status: number, body: string, contentType = "application/json") {
   mocks.request.mockImplementation((_options, cb) => {
@@ -38,6 +38,16 @@ describe("HTTPS health collector with mocked DNS and HTTPS", () => {
   const authUser='11111111-1111-1111-1111-111111111111',authToken=`e30.${Buffer.from(JSON.stringify({sub:authUser})).toString('base64url')}.c2ln`;
   const authCookie='__Host-barrels_refresh=rt1.k1.SYNTHETIC; Path=/; HttpOnly; Secure; SameSite=Lax',authBody=JSON.stringify({accessToken:authToken,principal:{userId:authUser}}),probe={status:401,body:'{"error":"auth_invalid"}'};
   const provider=()=>Promise.resolve({username:'synthetic.operator',pin:'2468'});
+  it('seals Commercial ready proof only for its own fixed HTTPS Web host and contract',async()=>{
+    answerAuth([{status:200,body:JSON.stringify({status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'}})}]);
+    const proof=await collectCommercialIphoneRouteHealth();expect(proof).toMatchObject({status:'PASS',source:'FIXED_COMMERCIAL_WEB_HTTPS_TLS',noStore:true,httpStatus:200});expect(isTrustedCommercialIphoneRouteHealth(proof)).toBe(true);expect(isTrustedCommercialIphoneRouteHealth({...proof})).toBe(false);expect(isTrustedClientIphoneRouteHealth(proof)).toBe(false);expect(mocks.request).toHaveBeenCalledOnce();expect(mocks.request.mock.calls[0]![0]).toMatchObject({hostname:'report-track-web-production.up.railway.app',path:'/api/v1/health/ready',method:'GET',rejectUnauthorized:true,minVersion:'TLSv1.2'});
+  });
+  it.each(['redirect','http','contract','cache','network','private-dns'])('leaves Commercial readiness unverified on %s without retry',async mode=>{
+    if(mode==='private-dns')mocks.lookup.mockResolvedValue([{address:'127.0.0.1',family:4}]);
+    answerAuth([{status:mode==='redirect'?302:mode==='http'?503:200,body:JSON.stringify(mode==='contract'?{private:'SYNTHETIC_PRIVATE'}:{status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'}}),cacheControl:mode==='cache'?'public':'no-store',networkError:mode==='network'}]);
+    const proof=await collectCommercialIphoneRouteHealth();expect(proof.status).toBe('UNKNOWN');expect(mocks.request).toHaveBeenCalledTimes(mode==='private-dns'?0:1);expect(JSON.stringify(proof)).not.toContain('SYNTHETIC_PRIVATE');
+  });
+  it('bounds Commercial readiness and never repeats a timed-out GET',async()=>{vi.useFakeTimers();answerAuth([{status:0,body:'',stall:true}]);const pending=collectCommercialIphoneRouteHealth();await vi.advanceTimersByTimeAsync(8001);expect((await pending).status).toBe('UNKNOWN');expect(mocks.request).toHaveBeenCalledOnce();});
   it('keeps Commercial normal LOGIN and authenticated smoke on its own fixed Web host',async()=>{
     answerAuth([{status:200,body:authBody},{status:200,body:JSON.stringify({userId:authUser,displayName:'Synthetic',roles:['STAFF'],locationIds:[]})}]);
     const session=await requestCommercialIphoneApplicationSession(provider);

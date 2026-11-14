@@ -1,4 +1,5 @@
 import { readCommercialIphoneConfiguration } from './railway-oauth-transport';
+import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { createCommercialProjectCredentialControl,requireValidCommercialProjectCredential } from './devtest-project-credential';
 import { createWindowsCommercialProjectCredentialVault } from './windows-credential-vault';
 import { requestWindowsCommercialCredentials,requestWindowsCommercialProjectToken } from './windows-devtest-prompt';
@@ -71,7 +72,7 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
   const live = !process.env.VITEST && (options?.persistentDevtestProjectCredential === true || process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1");
   const clientCredentials = !process.env.VITEST && options?.persistentClientIphone ? createClientProjectCredentialControl(createWindowsClientProjectCredentialVault(), requestWindowsClientProjectToken) : undefined;
   const commercialCredentials=!process.env.VITEST&&options?.persistentCommercialIphone?createCommercialProjectCredentialControl(createWindowsCommercialProjectCredentialVault(),requestWindowsCommercialProjectToken):undefined;
-  const readCommercialConfiguration=commercialCredentials?async()=>readCommercialIphoneConfiguration(await commercialCredentials.acquireExisting().catch(()=>'')):undefined;
+  const readCommercialConfiguration=commercialCredentials?async()=>readCommercialIphoneConfiguration(await commercialCredentials.acquireExisting().catch(()=>''),undefined,{baseline:COMMERCIAL_IPHONE.baseline,candidate:COMMERCIAL_IPHONE.candidate}):undefined;
   const readClientConfiguration = clientCredentials ? async () => { const credential = await clientCredentials.acquireExisting(); return readClientIphoneConfiguration(credential, undefined, 'project', { baseline: CLIENT_IPHONE.baseline, candidate: CLIENT_IPHONE.candidate }); } : undefined;
   const oauth = options?.persistentViewer ? createPersistentBrowserOAuth(createWindowsViewerCredentialVault(), readClientConfiguration,readCommercialConfiguration) : createBrowserOAuth(undefined, undefined, false, readClientConfiguration,readCommercialConfiguration);
   const vault = options?.persistentDevtestSession ? createWindowsDevtestCredentialVault() : undefined;

@@ -2,6 +2,8 @@
 export const COMMERCIAL_IPHONE = Object.freeze({
   baseline: 'e24a1e8c81245eeaf079917c59baa5cb4422b29b',
   candidate: '1b91a58c6ec763222b8a13518cacca103efb5445',
+  // Approval limit only. The fallback value must come from Railway targetPort.
+  approvedApiTargetPort: 8080,
   selection: 'commercial-web-ios-1b91a58',
   ref: 'refs/heads/candidate/commercial-web-ios-1b91a58',
   files: Object.freeze({

@@ -1,6 +1,7 @@
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { APPROVED_READ_ONLY_TARGETS, approvedWebOnlyTarget } from "./approved-read-only-targets";
-import { commercialTarget,commercialBaseline,commercialPrivateNetwork,commercialConfigurationDigest,inspectCommercialIphoneConfiguration } from './commercial-iphone-policy';
+import { commercialTarget,commercialBaseline,commercialPrivateNetwork,commercialConfigurationDigest,inspectCommercialIphoneConfiguration,isExactCommercialIphoneRelease,type CommercialIphoneRelease,type CommercialInternalRouteEvidence } from './commercial-iphone-policy';
+import { collectCommercialIphoneRouteHealth } from './https-health-collector';
 import { request as httpsRequest } from "node:https";
 import { DEVTEST_MIGRATION_ADDITIONS, DEVTEST_MIGRATION_TARGET, MigrationFailure, inspectSavedDevtestConfiguration, type SavedConfigurationObservation, type MigrationProvider } from "./devtest-web-config-migration";
 
@@ -639,8 +640,8 @@ function isCommercialConfigurationBody(body:string){
     return q.query===COMMERCIAL_ENDPOINT&&/^[A-Za-z0-9_-]{1,128}$/.test(v.privateNetworkId??'')&&body===JSON.stringify({query:COMMERCIAL_ENDPOINT,variables:{environmentId:t.environmentId,api:t.apiServiceId,privateNetworkId:v.privateNetworkId}});
   }catch{return false;}
 }
-/** Fixed Commercial reads only; no Client routing/PORT exemption is inherited. */
-export async function readCommercialIphoneConfiguration(token:string,fetcher:Fetcher=fixedCommercialProjectFetch){
+/** Fixed Commercial reads only; the missing-PORT policy is exact-release scoped. */
+export async function readCommercialIphoneConfiguration(token:string,fetcher:Fetcher=fixedCommercialProjectFetch,release?:CommercialIphoneRelease){
   const t=commercialTarget,observedAt=new Date().toISOString();let report=inspectCommercialIphoneConfiguration(null,null,observedAt);
   try{
     if(!/^[\x21-\x7e]{1,8192}$/.test(token)){report=Object.freeze({...report,reasons:Object.freeze(['CREDENTIAL_UNAVAILABLE'])});commercialConfigurationProofs.add(report);return report;}
@@ -649,9 +650,16 @@ export async function readCommercialIphoneConfiguration(token:string,fetcher:Fet
       const b=commercialBaseline(raw),proxy=(raw as any)?.data?.variablesForServiceDeployment?.API_PROXY_UPSTREAM;
       if(b&&typeof proxy==='string'&&/^http:\/\/[a-z0-9-]+\.railway\.internal:[1-9][0-9]{0,4}\/?$/.test(proxy)){const route=await get(COMMERCIAL_INTERNAL,{environmentId:t.environmentId,api:t.apiServiceId,deploymentId:b.api.id}),network=commercialPrivateNetwork(route);if(network)internal={raw:route,endpoint:await get(COMMERCIAL_ENDPOINT,{environmentId:t.environmentId,api:t.apiServiceId,privateNetworkId:network.publicId})};}
       return {raw,settings,internal};};
-    const before=await sample(),after=await sample();
+    const before=await sample();
+    const vars=before.internal?.raw?.data?.apiSnapshot?.variables;
+    const missingPort=object(vars)&&!Object.hasOwn(vars,'PORT');
+    const health=fetcher===fixedCommercialProjectFetch&&isExactCommercialIphoneRelease(release)&&before.internal&&missingPort?await collectCommercialIphoneRouteHealth():null;
+    const after=await sample();
     if(commercialConfigurationDigest(before)!==commercialConfigurationDigest(after))report=Object.freeze({...report,reasons:Object.freeze(['CONFIGURATION_CHANGED'])});
-    else report=inspectCommercialIphoneConfiguration(after.raw,after.settings,observedAt,after.internal);
+    else {
+      const internal:CommercialInternalRouteEvidence|undefined=before.internal?{...before.internal,...(health?.status==='PASS'?{fallback:{release:Object.freeze({baseline:release!.baseline,candidate:release!.candidate}),health,after}}:{})}:undefined;
+      report=inspectCommercialIphoneConfiguration(before.raw,before.settings,observedAt,internal);
+    }
   }catch{report=Object.freeze({...report,reasons:Object.freeze(['READ_FAILED'])});}
   commercialConfigurationProofs.add(report);return report;
 }

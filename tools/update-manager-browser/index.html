@@ -464,7 +464,15 @@
     if(policy?.restorePolicy!=='COMMERCIAL_IPHONE_WEB_ROLLBACK_V1'||policy.profile!=='COMMERCIAL_IPHONE_WEB_ONLY'||policy.configuration==='PASS')return [];
     const reasons={...clientConfigurationReasons,CREDENTIAL_UNAVAILABLE:'Configurează accesul Railway Commercial folosind dialogul local mascat.',COMMERCIAL_API_ROUTE_UNVERIFIED:'Ruta către API-ul Commercial nu este demonstrată. Sunt necesare endpointul autentificat, portul și legătura cu serviciul API activ.',EFFECTIVE_CONFIGURATION_UNVERIFIED:'Configurația efectivă nu este demonstrată. Câmpurile declarate sau valorile implicite nu sunt suficiente.',CONFIGURATION_CHANGED:'Configurația s-a schimbat în timpul citirii. Reia verificarea după stabilizarea ei.',READ_FAILED:'Configurația Railway nu a putut fi citită. Verifică accesul Commercial și conexiunea.'};
     const unavailable='Configurație Commercial — motiv indisponibil în raport; instalarea rămâne blocată.';
-    return Array.isArray(policy.configurationReasons)&&policy.configurationReasons.length>0&&policy.configurationReasons.length<=64?policy.configurationReasons.map(code=>typeof code==='string'&&Object.hasOwn(reasons,code)?'Configurație Commercial — '+code+': '+reasons[code].replaceAll('Client','Commercial'):unavailable):[unavailable];
+    const details=Array.isArray(policy.configurationReasons)&&policy.configurationReasons.length>0&&policy.configurationReasons.length<=64?policy.configurationReasons.map(code=>typeof code==='string'&&Object.hasOwn(reasons,code)?'Configurație Commercial — '+code+': '+reasons[code].replaceAll('Client','Commercial'):unavailable):[unavailable];
+    const fields={RESPONSE:'răspunsul complet',CONFIG_FILE:'configurația legacy',BUILDER:'selecția Dockerfile',DOCKERFILE_PATH:'calea Dockerfile',ROOT_DIRECTORY:'directorul rădăcină',BUILD_COMMAND:'comanda build',START_COMMAND:'pornirea Caddy',PRE_DEPLOY_COMMAND:'pre-deploy',HEALTHCHECK_PATH:'calea healthcheck',HEALTHCHECK_TIMEOUT:'timeoutul healthcheck',RESTART_POLICY:'politica de restart',RESTART_RETRIES:'încercările de restart'};
+    const states={PASS:'confirmat',MISSING_EVIDENCE:'dovezi insuficiente; instalarea rămâne blocată',CONTRADICTORY_EVIDENCE:'sursele se contrazic; nu modifica setările fără clarificare',MISMATCH:'valoarea confirmată diferă de politica aprobată'};
+    const sources={MATCHING_EVIDENCE:'surse concordante',NATIVE_SETTINGS:'setări native',SERVICE_SETTINGS:'setări explicite ale serviciului',ACTIVE_MANIFEST:'manifestul deploymentului activ'};
+    if(Array.isArray(policy.configurationChecks)&&policy.configurationChecks.length<=16)for(const c of policy.configurationChecks){
+      if(!c||typeof c.field!=='string'||typeof c.status!=='string'||!Object.hasOwn(fields,c.field)||!Object.hasOwn(states,c.status)||!(c.source===null||typeof c.source==='string'&&Object.hasOwn(sources,c.source))){details.push(unavailable);continue;}
+      details.push('Commercial — '+fields[c.field]+': '+states[c.status]+(c.source===null?'':' ('+sources[c.source]+')')+'.');
+    }
+    return details;
   }
   function clientConfigurationDetails(policy){
     if(policy?.restorePolicy!=='CLIENT_IPHONE_WEB_ROLLBACK_V1'||!['CLIENT_IPHONE_WEB_ONLY','CLIENT_WEB_ONLY_STRICT'].includes(policy.profile)||policy.configuration==='PASS')return [];

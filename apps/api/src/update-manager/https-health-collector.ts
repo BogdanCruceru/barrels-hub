@@ -122,6 +122,23 @@ export async function collectClientIphoneRouteHealth(): Promise<ClientRouteHealt
   const proof: ClientRouteHealth = Object.freeze({ source: 'FIXED_CLIENT_WEB_HTTPS_TLS', path: '/api/v1/health/ready', status: httpStatus === 200 && contract && noStore ? 'PASS' : 'UNKNOWN', observedAt, expiresAt: new Date(Date.parse(observedAt) + 30000).toISOString(), httpStatus, contract, noStore, runtimeAttribution: 'NOT_ATTESTED' });
   clientRouteHealthProofs.add(proof); return proof;
 }
+const commercialRouteHealthProofs = new WeakSet<object>();
+type CommercialRouteHealth = Omit<ClientRouteHealth, 'source'> & { readonly source: 'FIXED_COMMERCIAL_WEB_HTTPS_TLS' };
+export const isTrustedCommercialIphoneRouteHealth = (value: unknown): value is CommercialRouteHealth => !!value && typeof value === 'object' && commercialRouteHealthProofs.has(value);
+/** Same bounded HTTPS/ready contract, on the separate fixed Commercial host. */
+export async function collectCommercialIphoneRouteHealth(): Promise<CommercialRouteHealth> {
+  const observedAt = new Date().toISOString(), controller = new AbortController(), timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let httpStatus: number | null = null, contract: CommercialRouteHealth['contract'] = null, noStore = false;
+  try {
+    const raw = await read(HOSTS.commercial!.web, '/api/v1/health/ready', controller.signal), body = authJson(raw), protocols = body?.protocols as Record<string, unknown> | undefined;
+    httpStatus = raw.status;
+    noStore = raw.cacheControl?.split(',').some(v => v.trim().toLowerCase() === 'no-store') === true;
+    if (body?.status === 'ready' && protocols?.reassignment === 'reassign-v19-uuid-v1' && protocols.reconciliation === 'reassignment-terminal-v1') contract = 'reassign-v19-uuid-v1/reassignment-terminal-v1';
+  } catch { /* No response values or transport errors leave this collector. */ }
+  finally { clearTimeout(timer); controller.abort(); }
+  const proof: CommercialRouteHealth = Object.freeze({ source: 'FIXED_COMMERCIAL_WEB_HTTPS_TLS', path: '/api/v1/health/ready', status: httpStatus === 200 && contract && noStore ? 'PASS' : 'UNKNOWN', observedAt, expiresAt: new Date(Date.parse(observedAt) + 30000).toISOString(), httpStatus, contract, noStore, runtimeAttribution: 'NOT_ATTESTED' });
+  commercialRouteHealthProofs.add(proof); return proof;
+}
 function tokenIdentity(value: unknown): { token: string; userId: string } | null {
   if (typeof value !== "string" || value.length > 8192 || !/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(value)) return null;
   try {
