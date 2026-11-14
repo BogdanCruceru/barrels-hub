@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial iPhone preparation — 2026-11-14
+
+The isolated Commercial CSS/test candidate is prepared locally from its exact Commercial baseline. Update Manager now exposes authenticated **read-only preparation** for it; Commercial live execution, credential/session enrollment and journal/reconciliation writes remain disabled. No Client exception is inherited. WebKit validation is blocked by the local browser environment, and Commercial recovery approval plus fresh target/configuration/rollback and publication safety evidence are still required. See the single [Commercial preparation record](COMMERCIAL-IPHONE-WEB-PREPARATION.md).
+
 ## Standard update distribution — 2026-11-14
 
 For future AI and operator guidance, Update Manager is the preferred standard for supported, eligible updates: develop and test in an isolated branch, identify the GitHub candidate by exact SHA, validate the selected instance and its compatibility/recovery evidence, then use the graphical operator workflow with one exact-operation confirmation. Use the [canonical release and reconciliation procedure](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow); do not recommend a manual deployment as a bypass for an unsupported or blocked operation.

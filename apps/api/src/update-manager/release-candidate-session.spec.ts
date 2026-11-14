@@ -4,17 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { createLocalStatusServer } from "./local-status-server";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 
-const f = vi.hoisted(() => ({ github: null as any, client: null as any, clientCandidate: null as any, commercial: null as any, railway: {} as Record<string, any>, trusted: new WeakSet<object>(), calls: 0, rejectGithub: false }));
-vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (id: string, selection?: string) => { f.calls++; return id === 'commercial' ? f.commercial : id === 'client-production' ? selection && selection !== 'source' ? f.clientCandidate : f.client : f.github; }, isTrustedGithubCandidate: (x: unknown) => !f.rejectGithub && (x === f.github || x === f.client || x === f.clientCandidate || x === f.commercial) }));
+const f = vi.hoisted(() => ({ github: null as any, client: null as any, clientCandidate: null as any, commercial: null as any, commercialDiff:null as any, trustedDiffs:new WeakSet<object>(), railway: {} as Record<string, any>, trusted: new WeakSet<object>(), calls: 0, rejectGithub: false }));
+vi.mock("./github-candidate", () => ({ readVerifiedGitHubCandidate: async (id: string, selection?: string) => { f.calls++; return id === 'commercial' ? f.commercial : id === 'client-production' ? selection && selection !== 'source' ? f.clientCandidate : f.client : f.github; }, isTrustedGithubCandidate: (x: unknown) => !f.rejectGithub && (x === f.github || x === f.client || x === f.clientCandidate || x === f.commercial),readVerifiedCommercialIphoneDiff:async()=>f.commercialDiff,isTrustedWebOnlyDiff:(x:object)=>f.trustedDiffs.has(x) }));
 vi.mock("./browser-oauth", () => ({ isTrustedBrowserObservation: (x: object) => f.trusted.has(x) }));
 const servers: ReturnType<typeof createLocalStatusServer>[] = [], pass = "synthetic-operator-password-12345", sha = "a".repeat(40);
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(servers.splice(0).map(s => new Promise<void>(done => s.close(() => done())))); });
 async function setup(file?: string) {
   const now = Date.now(), observedAt = new Date(now).toISOString(), expiresAt = new Date(now + 25000).toISOString();
-  f.calls = 0; f.trusted = new WeakSet(); f.railway = {}; f.rejectGithub = false;
+  f.calls = 0; f.trusted = new WeakSet(); f.trustedDiffs=new WeakSet();f.commercialDiff=null;f.railway = {}; f.rejectGithub = false;
   f.github = { instanceId: "development-test", status: "VERIFIED_SOURCE", repository: "BogdanCruceru/barrels-hub", ref: "refs/heads/codex/approval-no-self-20261030", sha, observedAt, expiresAt, approvedForRelease: false, authorizedToDeploy: false };
   f.commercial = { ...f.github, instanceId: 'commercial', ref: 'refs/heads/commercial/v20-tls-release-20261105' };
   f.client = { ...f.github, instanceId: 'client-production', ref: 'refs/heads/client/approval-safety-20261030' };
@@ -39,13 +40,25 @@ async function setup(file?: string) {
 }
 
 describe("session-bound release candidate view", () => {
+  it('prepares the exact Commercial patch with separate evidence and no executable route',async()=>{
+    const s=await setup(),c=COMMERCIAL_IPHONE,t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='commercial')!,r=f.railway.commercial;
+    f.commercial={...f.commercial,ref:c.ref,sha:c.candidate};r.services.api.sha=c.baseline;r.services.web.sha=c.baseline;
+    await s.get('/release-candidate-source/commercial?selection='+c.selection);await s.get('/live-status/commercial');
+    const p={status:'WEB_FILES_ONLY',commercialIphone:true,targetId:t.id,projectId:t.projectId,environmentId:t.environmentId,webServiceId:t.webServiceId,apiServiceId:t.apiServiceId,baseSha:c.baseline,candidateSha:c.candidate,ref:c.ref,apiSourceSha:c.baseline,apiSourceDeploymentId:r.services.api.id,expiresAt:r.expiresAt};f.commercialDiff=p;f.trustedDiffs.add(p);
+    const url='/web-only-preview?target=commercial&source='+c.candidate+'&candidate='+c.candidate+'&selection='+c.selection;
+    let report=JSON.parse((await s.get(url)).body);expect(report).toMatchObject({preparationOnly:true,patchInTargetCandidate:'VERIFIED_EXACT_CSS_TEST_PATCH',authorizedToDeploy:false,verdict:'BLOCKED',services:{api:{currentSha:c.baseline,action:'UNCHANGED'}}});
+    expect(report.stops).toEqual(expect.arrayContaining(['COMMERCIAL_RECOVERY_APPROVAL_REQUIRED','COMMERCIAL_RELEASE_EVIDENCE_REQUIRED','REAL_EXECUTOR_DISABLED']));
+    for(const bad of [{...p},{...p,baseSha:'a'.repeat(40)},{...p,apiSourceSha:'a'.repeat(40)}]){f.commercialDiff=bad;if(bad.baseSha!==c.baseline||bad.apiSourceSha!==c.baseline)f.trustedDiffs.add(bad);report=JSON.parse((await s.get(url)).body);expect(report.patchInTargetCandidate).toBe('UNKNOWN');expect(report.stops).toContain('PATCH_INCLUSION_UNVERIFIED');}
+    f.commercialDiff=p;r.services.api.sha='c'.repeat(40);report=JSON.parse((await s.get(url)).body);expect(report.patchInTargetCandidate).toBe('UNKNOWN');
+    expect((await s.get('/web-only-oneclick?target=commercial&selection='+c.selection)).status).toBe(404);expect((await s.get('/web-only-preflight?target=commercial&selection='+c.selection+'&candidate='+c.candidate)).status).toBe(404);expect((await s.post('/web-only-oneclick')).status).not.toBe(200);
+  });
   it("exposes only the configured named choice to an authenticated session", async () => {
     const s = await setup();
     expect((await s.send('/release-candidate-refs/client-production','GET',{ 'sec-fetch-site':'same-origin','sec-fetch-mode':'cors','sec-fetch-dest':'empty' })).status).toBe(401);
     const client=JSON.parse((await s.get('/release-candidate-refs/client-production')).body);
     expect(client.candidates).toEqual([{instanceId:'client-production',selection:'client-web-ios-2bdd6989',label:'Corecție zoom iPhone',scope:'WEB_ONLY',sha:'2bdd69898676d6129fb0fd9cca08e9769fcc5f91',sourcePatchSha:'f2b73e6992f38c5693dbb401bc4f339f3b630551',ref:'refs/heads/candidate/client-web-ios-2bdd6989'}]);
     expect(JSON.parse((await s.get('/release-candidate-refs/development-test')).body).candidates).toEqual([]);
-    expect(JSON.parse((await s.get('/release-candidate-refs/commercial')).body).candidates).toEqual([]);
+    expect(JSON.parse((await s.get('/release-candidate-refs/commercial')).body).candidates[0]).toMatchObject({instanceId:'commercial',sha:COMMERCIAL_IPHONE.candidate,ref:COMMERCIAL_IPHONE.ref});
   });
   it("keeps GitHub proof distinct from missing Railway evidence in the Web preview", async () => {
     const s=await setup(), id='client-production', key='client-web-ios-2bdd6989', candidate=f.clientCandidate.sha;

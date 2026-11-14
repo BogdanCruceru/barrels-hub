@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { readRailwayStatus } from "./railway-read-only";
 import { createBrowserReleaseSafety } from "./browser-release-safety";
-import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff } from "./github-candidate";
+import { readVerifiedGitHubCandidate, isTrustedGithubCandidate, readVerifiedDevtestWebDiff, readVerifiedWebOnlyDiff, readVerifiedCommercialIphoneDiff, isTrustedWebOnlyDiff } from "./github-candidate";
+import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { isTrustedBrowserObservation, isTrustedBrowserWebSettings, isTrustedBrowserWebHistory, isTrustedBrowserSavedConfiguration } from "./browser-oauth";
 import { DEVTEST_GRANT_STATUSES, type DevtestGrantStatus } from "./railway-oauth-transport";
 import { APPROVED_GITHUB_CANDIDATE_REFS, APPROVED_READ_ONLY_TARGETS, approvedGitHubRef, approvedWebOnlyTarget, namedReleaseCandidates } from "./approved-read-only-targets";
@@ -275,6 +276,17 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       invalidateSharedSelection(session, webOnly[1]!, selection, webOnly[3]!);
       if (session.devtestWebApproval && (webOnly[1] !== "development-test" || selection !== session.devtestWebApproval.selection || webOnly[3] !== session.devtestWebApproval.sha)) session.devtestWebApproval = undefined;
       const plan = previewWebOnlyRelease(webOnly[1]!, webOnly[2]!, webOnly[3]!);
+      if(plan && webOnly[1]==='commercial'){
+        const owner=session,id='commercial',valid=()=>session===owner&&Date.now()<owner.expires&&oauth?.state()==='CONNECTED';
+        const source=verifiedGithubProof(owner,id,selection,webOnly[3]!),observation=owner.releaseRailway?.[id],rail=railwayValid(observation,id,owner)?observation:null;
+        const diff=source&&rail&&webOnly[2]===COMMERCIAL_IPHONE.candidate ? await readVerifiedCommercialIphoneDiff(source,rail,selection,owner.expires,valid).catch(()=>null) : null;
+        if(session!==owner||Date.now()>=owner.expires)return send(res,401,'SESSION_REQUIRED_OR_INVALID');
+        const github=verifiedGithubProof(owner,id,selection,webOnly[3]!);
+        const current=valid()&&railwayValid(rail,id,owner)&&rail===owner.releaseRailway?.[id]?rail:null;
+        const exact=!!(selection===COMMERCIAL_IPHONE.selection&&webOnly[3]===COMMERCIAL_IPHONE.candidate&&github&&current&&current.services.api.sha===COMMERCIAL_IPHONE.baseline&&current.services.web.sha===COMMERCIAL_IPHONE.baseline&&diff&&isTrustedWebOnlyDiff(diff)&&diff.status==='WEB_FILES_ONLY'&&'commercialIphone' in diff&&diff.commercialIphone===true&&diff.targetId===id&&diff.projectId===plan.target.projectId&&diff.environmentId===plan.target.environmentId&&diff.webServiceId===plan.target.webServiceId&&diff.apiServiceId===plan.target.apiServiceId&&diff.baseSha===current.services.web.sha&&diff.candidateSha===github.sha&&diff.ref===github.ref&&diff.apiSourceSha===current.services.api.sha&&diff.apiSourceDeploymentId===current.services.api.id&&Date.now()<Date.parse(diff.expiresAt));
+        const stops=[...(!github?['TARGET_SPECIFIC_CANDIDATE_UNVERIFIED']:[]),...(!current?['CURRENT_TARGET_UNVERIFIED']:[]),...(!exact?['PATCH_INCLUSION_UNVERIFIED']:[]),'COMMERCIAL_RECOVERY_APPROVAL_REQUIRED','COMMERCIAL_RELEASE_EVIDENCE_REQUIRED','REAL_EXECUTOR_DISABLED','RELEASE_APPROVAL_MISSING'];
+        return send(res,200,JSON.stringify({...plan,selection,preparationOnly:true,patchInTargetCandidate:exact?'VERIFIED_EXACT_CSS_TEST_PATCH':'UNKNOWN',targetCandidateProvenance:github?'VERIFIED_SOURCE':'LOCAL_UNVERIFIED',github:github?{ref:github.ref,sha:github.sha,observedAt:github.observedAt,expiresAt:github.expiresAt}:null,railway:current?{source:'RAILWAY_OAUTH',provenance:'VERIFIED',observedAt:current.observedAt,expiresAt:current.expiresAt}:{provenance:'UNKNOWN',observedAt:null,expiresAt:null},services:{api:{...plan.services.api,currentSha:current?.services.api.sha??null},web:{...plan.services.web,currentSha:current?.services.web.sha??null}},stops}),'application/json; charset=utf-8');
+      }
       if (!plan || webOnly[1] !== "client-production") return send(res, 200, JSON.stringify(plan ? { ...plan, selection } : null), "application/json; charset=utf-8");
       const snapshot = clientWebSnapshot(session, webOnly[2]!, webOnly[3]!, selection), proof = verifiedGithubProof(session, "client-production", selection, webOnly[3]!);
       const github = proof ? { ref: proof.ref, sha: proof.sha, observedAt: proof.observedAt, expiresAt: new Date(Math.min(Date.parse(proof.expiresAt), session.expires)).toISOString() } : null;

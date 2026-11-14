@@ -1,5 +1,9 @@
 # Browser dashboard candidate
 
+## Commercial iPhone preparation — 2026-11-14
+
+Commercial now exposes only **Verifică actualizarea** for its own exact CSS/test candidate, using existing authenticated GitHub/Railway planning reads. The private repository/ref, complete two-file comparison, exact Commercial SHA/baseline/API and proof provenance are checked separately from release eligibility. Live installation, credential collection, journal intentions and reconciliation enrollment remain disabled; the Client iPhone exception is not inherited. The candidate is local/unpublished and its WebKit regression is blocked by the local browser environment. See the single [candidate, validation, recovery proposal and publication gates](../../docs/COMMERCIAL-IPHONE-WEB-PREPARATION.md).
+
 ## Single-operator dashboard — 2026-11-14
 
 The main view shows **Update Manager** with a discreet Railway connection indicator, **Alege instanța**, **Alege actualizarea**, a short current-status message and the single primary **Verifică și instalează** action, in that order. An unresolved operation shows **Verifică rezultatul** below it and keeps another installation blocked. Connection or credential setup is also offered contextually when needed, through the existing controls and handlers.

@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
 import { describe, expect, it, vi } from "vitest";
 import { APPROVED_READ_ONLY_TARGETS } from "./approved-read-only-targets";
+import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { createLocalStatusServer } from "./local-status-server";
 import { DevtestApprovalStore, readDevtestPendingOperations } from "./devtest-approval-store";
 import { createExactShaHttpTestDouble } from "./railway-exact-sha-http";
@@ -143,6 +144,18 @@ function syntheticSavedConfiguration(now: number,freshFor=25000,reviewFor=300000
 }
 
 describe("simplified dashboard in Chrome with synthetic providers", () => {
+  it('offers only read-only Commercial preparation even when its source and inventory are verified',async()=>{
+    await exercise({width:900,height:700},async page=>{
+      const c=COMMERCIAL_IPHONE,t=APPROVED_READ_ONLY_TARGETS.find(x=>x.id==='commercial')!,now=Date.now(),times={observedAt:new Date(now).toISOString(),expiresAt:new Date(now+25000).toISOString()},railway={source:'RAILWAY_OAUTH',provenance:'VERIFIED',...times};let dialogs=0;
+      const paths:string[]=[];page.on('request',request=>paths.push(new URL(request.url()).pathname));page.on('dialog',dialog=>{dialogs++;void dialog.dismiss()});
+      await page.route('**/release-candidate-source/commercial?*',route=>route.fulfill({json:{instanceId:t.id,selection:c.selection,repository:'BogdanCruceru/barrels-hub',ref:c.ref,sha:c.candidate,status:'VERIFIED_SOURCE',...times,approvedForRelease:false,authorizedToDeploy:false}}));
+      await page.route('**/live-status/commercial',route=>route.fulfill({json:{instanceId:t.id,projectId:t.projectId,environmentId:t.environmentId,...railway,authorizedToDeploy:false,services:{api:{serviceId:t.apiServiceId,id:'11111111-1111-4111-8111-111111111111',sha:c.baseline,state:'SUCCESS'},web:{serviceId:t.webServiceId,id:'22222222-2222-4222-8222-222222222222',sha:c.baseline,state:'SUCCESS'}}}}));
+      await page.route('**/release-candidate-view?*',route=>route.fulfill({json:{target:t,scope:'WEB_ONLY',candidate:{selection:c.selection,sha:c.candidate,ref:c.ref,provenance:'VERIFIED_SOURCE',...times},railway,services:{api:{serviceId:t.apiServiceId,currentSha:c.baseline,action:'UNCHANGED'},web:{serviceId:t.webServiceId,currentSha:c.baseline,action:'PROPOSED_ONLY'}},verdict:'BLOCKED',approvedForRelease:false,authorizedToDeploy:false}}));
+      await page.route('**/web-only-preview?*',route=>route.fulfill({json:{target:t,selection:c.selection,sourcePatchSha:c.candidate,targetReleaseSha:c.candidate,preparationOnly:true,patchInTargetCandidate:'VERIFIED_EXACT_CSS_TEST_PATCH',targetCandidateProvenance:'VERIFIED_SOURCE',github:{ref:c.ref,sha:c.candidate,...times},railway,services:{api:{id:t.apiServiceId,currentSha:c.baseline,action:'UNCHANGED'},web:{id:t.webServiceId,currentSha:c.baseline,action:'PROPOSED_ONLY'}},stops:['COMMERCIAL_RECOVERY_APPROVAL_REQUIRED','COMMERCIAL_RELEASE_EVIDENCE_REQUIRED','REAL_EXECUTOR_DISABLED','RELEASE_APPROVAL_MISSING'],verdict:'BLOCKED',authorizedToDeploy:false}}));
+      await page.locator('#primary-target').selectOption(t.id);await expect.poll(()=>page.locator('#primary-update option[value="'+c.selection+'"]').count()).toBe(1);await page.locator('#primary-update').selectOption(c.selection);await expect.poll(()=>page.locator('#primary-oneclick').isEnabled()).toBe(true);expect(await page.locator('#primary-oneclick').innerText()).toBe('Verifică actualizarea');await page.locator('#primary-oneclick').click();
+      await expect.poll(()=>page.locator('#oneclick-result').innerText()).toContain('Instalarea Commercial este dezactivată');expect(await page.locator('#advanced').getAttribute('open')).toBeNull();await openAdvanced(page);expect(await page.locator('#primary-result').innerText()).toContain('Corecția CSS și testul corespund exact candidatului Commercial');expect(await page.locator('#primary-result').innerText()).toContain('excepția Client nu se aplică');expect(dialogs).toBe(0);expect(fixture.liveCalls).toHaveLength(0);expect(fixture.journalCalls).toBe(0);expect(fixture.projectPromptReads).toBe(0);expect(fixture.appSessionReads).toBe(0);expect(paths.some(p=>p.startsWith('/web-only-oneclick')||p==='/web-only-confirm'||p==='/web-only-install'||p.includes('credential/replace'))).toBe(false);
+    });
+  },30000);
   it.each([{width:1366,height:768},{width:900,height:620},{width:390,height:700}])('keeps the operator layout ordered and all technical tools collapsed at $width px',async viewport=>{
     await exercise(viewport,async page=>{
       expect(await page.locator('#advanced').getAttribute('open')).toBeNull();expect(await page.locator('#workflow-details').getAttribute('open')).toBeNull();
@@ -1002,7 +1015,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
   it("verifies the fixed Client Web candidate and preserves advanced controls", async () => {
     await exercise({width:1440,height:900},async page=>{
       expect(await page.locator("#advanced").getAttribute("open")).toBeNull();
-      expect(await page.locator('#primary-target option[value="commercial"]').getAttribute("hidden")).not.toBeNull();
+      expect(await page.locator('#primary-target option[value="commercial"]').getAttribute("hidden")).toBeNull();
       await page.locator("#primary-target").selectOption("development-test");
       await expect.poll(async()=>await page.locator('#primary-update option[value="devtest-web-readiness-b11f5ff"]').count()).toBe(1);
       expect(await page.locator("#primary-verify").isDisabled()).toBe(true);
@@ -1022,7 +1035,7 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(await page.locator("#web-target").inputValue()).toBe("client-production");expect(await page.locator("#web-candidate").inputValue()).toBe(candidate);expect(await page.locator("#release-ref").inputValue()).toBe(selection);expect(await page.locator("#release-scope").inputValue()).toBe("WEB_ONLY");
       await page.locator("#web-target").selectOption("commercial");
       await expect.poll(async()=>await page.locator("#primary-target").inputValue()).toBe("commercial");
-      await expect.poll(async()=>await page.locator("#primary-empty").innerText()).toContain("Nu există actualizări");
+      await expect.poll(()=>page.locator('#primary-update option[value="'+COMMERCIAL_IPHONE.selection+'"]').count()).toBe(1);expect(await page.locator('#primary-oneclick').isDisabled()).toBe(true);expect(await page.locator('#primary-oneclick').innerText()).toBe('Verifică actualizarea');
       expect(await page.locator("#primary-result").innerText()).not.toContain(candidate.slice(0,8));
     });
   },45000);

@@ -1,3 +1,4 @@
+import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 export type ApprovedTarget = Readonly<{ id: string; projectId: string; environmentId: string; apiServiceId: string; webServiceId: string }>;
 const entries: ApprovedTarget[] = [
   { id: "development-test", projectId: "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941", environmentId: "d1e67287-4880-47c7-aae5-f98f48141298", apiServiceId: "c1bb2912-88df-49d1-9d47-d8de2338050c", webServiceId: "424378c4-f2a9-48b1-a95c-620871339aa8" },
@@ -35,6 +36,7 @@ export const APPROVED_GITHUB_SOURCE_REFS: Readonly<Record<string, string | null>
 export const APPROVED_GITHUB_CANDIDATE_REFS: Readonly<Record<string, Readonly<Record<string, string>>>> = Object.freeze({
   "development-test": Object.freeze({ "devtest-web-readiness-b11f5ff": "refs/heads/candidate/devtest-web-readiness-b11f5ff" }),
   "client-production": Object.freeze({ "client-web-ios-2bdd6989": "refs/heads/candidate/client-web-ios-2bdd6989" }),
+  commercial: Object.freeze({ [COMMERCIAL_IPHONE.selection]: COMMERCIAL_IPHONE.ref }),
 });
 export function approvedGitHubRef(instanceId: string, selection = "source"): string | null {
   if (!Object.hasOwn(APPROVED_GITHUB_SOURCE_REFS, instanceId)) return null;
@@ -45,6 +47,7 @@ export function approvedGitHubRef(instanceId: string, selection = "source"): str
 
 /** Named discovery choices are configuration, not proof of publication or release approval. */
 const namedCandidates = Object.freeze([
+  Object.freeze({instanceId:'commercial',selection:COMMERCIAL_IPHONE.selection,label:'Corecție zoom iPhone',scope:'WEB_ONLY' as const,sha:COMMERCIAL_IPHONE.candidate,sourcePatchSha:COMMERCIAL_IPHONE.candidate}),
   Object.freeze({
     instanceId: "client-production", selection: "client-web-ios-2bdd6989",
     label: "Corecție zoom iPhone", scope: "WEB_ONLY" as const,
