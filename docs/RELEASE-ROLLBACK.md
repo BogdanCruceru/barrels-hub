@@ -39,7 +39,9 @@ The Client iPhone recovery exception applies only to Web candidate `2bdd69898676
 
 A Web rollback is not a data restore and may restore earlier service configuration. Before proposing it, verify availability, target, compatibility and material configuration differences. Its execution needs separate exact-target authorization. After an authorized rollback, verify Web/API connectivity, authentication, navigation and relevant logs. A code rollback never substitutes for verified data recovery; destructive database operations require impact inspection, a verified backup, a reviewed recovery plan and exact-target approval.
 
-Commercial has not been validated for live installation through Update Manager. Unsupported targets or changes stay blocked until approved support, compatibility and recovery evidence exist. Any alternative live procedure requires separate exact-target authorization and must preserve applicable safeguards.
+The Commercial exception `COMMERCIAL_IPHONE_WEB_ROLLBACK_V1` applies only to Web candidate `1b91a58c6ec763222b8a13518cacca103efb5445` from baseline `e24a1e8c81245eeaf079917c59baa5cb4422b29b`, with unchanged API, verified configuration/routing, no pending changes and verified Web rollback. The [exact operation](COMMERCIAL-IPHONE-WEB-PREPARATION.md#final-reconciliation-and-iphone-acceptance--2026-11-14) reached VERIFIED_SUCCESS, separately from physical iPhone PASS. Full Commercial PostgreSQL/Storage restore remains NOT_TESTED. Neither this exception nor the Client exception makes another Commercial update eligible; revalidate current rollback availability before any separately authorized use.
+
+Unsupported targets or changes stay blocked until approved support, compatibility and recovery evidence exist. Any alternative live procedure requires separate exact-target authorization and must preserve applicable safeguards. Retain earlier incidents and failed attempts as history; a later successful reconciliation does not retroactively authorize an earlier out-of-scope dispatch.
 
 ### F. Operation and credentials
 
