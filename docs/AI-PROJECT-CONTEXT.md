@@ -6,13 +6,16 @@ Update Manager is the preferred standard for supported, eligible instance update
 
 Real Development/Test and the exact Client iPhone Web operation reached VERIFIED_SUCCESS; the Product Owner separately accepted the Client iPhone behavior. These exact-operation records do not prove general instance eligibility. The graphical launcher and local Windows-protected credential/session mechanisms are implemented in the Update Manager work. The simplified dashboard and automatic progress at local commit `69828623394ac1667f747f2806f17e91c9b1a046` are distinct from proof that this version is installed on the operator's Desktop.
 
-Use GitHub Actions evidence only from approved workflows/producers, authenticated and bound to the exact candidate and required inputs, with coverage matching the change. Workflow availability and local tests alone do not make uncovered classes eligible. Commercial live installation remains unvalidated. The exact Client iPhone exception does not generalize; complete Client PostgreSQL/Vault/Storage recovery remains uncertified.
+Use GitHub Actions evidence only from approved workflows/producers, authenticated and bound to the exact candidate and required inputs, with coverage matching the change. Workflow availability and local tests alone do not make uncovered classes eligible. The exact Commercial iPhone update reached VERIFIED_SUCCESS on 2026-11-14, with separate Product Owner physical iPhone PASS; this does not validate other Commercial releases. Full Commercial PostgreSQL/Storage restore remains NOT_TESTED. The exact Client iPhone exception does not generalize; complete Client PostgreSQL/Vault/Storage recovery remains uncertified.
 
 ## Canonical guides and scope
 
 - [Release, reconciliation and recovery boundaries](RELEASE-ROLLBACK.md)
 - [Recorded Update Manager state and evidence limits](PROJECT-CURRENT-STATE.md)
 - [Distinct instance bindings and eligibility](INSTANCE-REGISTRY.md)
+- [Commercial iPhone final result, provenance and recovery limits](COMMERCIAL-IPHONE-WEB-PREPARATION.md)
 - [Existing system design](04-system-design.md), [roles and permissions](03-roles-and-permissions.md), and [confirmed business decisions](09-business-decisions.md)
 
 This focused policy integration comes from documentation commit `607e7213f7ade1e766a41e1d9092d5d4d267cf04`. The target main base for this integration, `bc80afd43c812eece810c6783eccfe8040e8cb5d`, did not contain these five canonical documents or the full Update Manager implementation. This documentation publication transfers no updater or application code and does not install a launcher. Existing guides and history are preserved; their initial-deployment instructions are not current release authority for existing instances. Recheck real source and target state before any separately authorized live action.
+
+The Commercial closeout supplement is integrated from documentation commit `1889322ec6edaaf66e3d11d35aac6214572232d2` onto main base `2adbc22e417fe15f135520d7dc5bece01bbf391e`. Its dated result supersedes the earlier Commercial-unvalidated statement only for that exact operation. The original integration provenance above, other-instance records and implementation limits remain in place; no missing updater code or technical README is transferred.

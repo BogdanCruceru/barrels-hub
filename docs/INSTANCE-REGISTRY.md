@@ -20,6 +20,10 @@ These instances retain separate deployments, databases, Storage, credentials and
 
 - **Development/Test:** validate the exact candidate, current configuration and applicable compatibility/recovery evidence; a prior success or unrelated CI result does not waive the gates.
 - **Client Production:** contains real data and Storage. Only the exact approved iPhone Web patch has the scoped recovery exception recorded in the [release procedure](RELEASE-ROLLBACK.md#e-instance-protection-and-recovery). Other changes retain their own recovery gates; complete PostgreSQL/Vault/Storage recovery remains uncertified.
-- **Commercial:** remains separate and unvalidated for live installation through Update Manager.
+- **Commercial:** remains separate. Only the exact iPhone Web operation has a recorded VERIFIED_SUCCESS and separate physical iPhone PASS, under its own approved Web rollback exception. Full PostgreSQL/Storage restore remains NOT_TESTED; other Commercial changes retain their own evidence, recovery and approval gates.
+
+## Commercial iPhone operation - recorded result, 2026-11-14
+
+For the unchanged Commercial bindings above, Web deployment `f72bc053-5d42-47b0-8aeb-bfb9dd6dc6dd` is recorded SUCCESS at `1b91a58c6ec763222b8a13518cacca103efb5445`; API remains `e24a1e8c81245eeaf079917c59baa5cb4422b29b`. Operation `0c4abf54-72c2-42f3-9443-767e4a722203` reached VERIFIED_SUCCESS with one dispatch and one reconciliation event. The [canonical result](COMMERCIAL-IPHONE-WEB-PREPARATION.md#final-reconciliation-and-iphone-acceptance--2026-11-14) distinguishes journal evidence from operator-confirmed deployment/API status and physical acceptance. This dated Web-only record advances no schema, Storage, full-restore or other-instance status.
 
 Current deployment SHAs must come from fresh target evidence. The dated Web/API identities in [current state](PROJECT-CURRENT-STATE.md) are historical operation records and must not be substituted for that check.
