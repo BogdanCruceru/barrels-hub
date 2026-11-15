@@ -1,11 +1,15 @@
 # Project orientation: Barrel Hub and Report & Track
 
 - Context status: MAINTAINED
-- Last context review: 2026-10-22
+- Last context review: 2026-11-15 (local BEGIN correction; older hosted snapshots not reverified)
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 
 The real repository and infrastructure state override historical values recorded in documentation.
+
+## Local BEGIN correction — 2026-11-15
+
+`codex/fix-begin-phase-safe-logs`, from immutable base `b11f5ff60486771beafc87734e4f55bef94d020d`, separates unconfirmed PostgreSQL BEGIN from transactional callback execution. Before the callback starts, BEGIN failure discards the client without false `database_rollback_unknown`; genuine statement/COMMIT/ROLLBACK uncertainty remains fenced. Safe fixed-category/phase/code diagnostics identify the first unresolved marker and attachment `recover_stale` versus `process_next`. Schema v20, API/auth contracts and worker processing/retry behavior are unchanged. See [implementation, tests and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md#begin-phase-correction--local-only-2026-11-15). This is a local candidate for separately approved Development/Test validation; no hosted access/change, push, deployment or restart occurred. The initial November incident trigger remains unconfirmed. Older hosted records below retain their dated provenance; Project Sources refresh is pending.
 
 ## Local UX-2 handoff — 2026-10-22
 

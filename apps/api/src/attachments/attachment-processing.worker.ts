@@ -8,7 +8,7 @@ import {
 import { PROCESSING_RECOVERY_INTERVAL_SECONDS } from "./attachment-processing.policy";
 import { ATTACHMENT_RUNTIME, type AttachmentRuntime } from "./attachment-runtime.provider";
 import { drainBounded, jitteredDelay } from "./attachment-worker.utils";
-import type { ReleaseState } from "../release/release-state";
+import { safeReleaseErrorCode, type ReleaseState } from "../release/release-state";
 
 export const PROCESSING_FIRST_CYCLE_MS = 1_000;
 export const PROCESSING_AFTER_JOB_MS = 1_000;
@@ -63,14 +63,17 @@ export class AttachmentProcessingWorker implements OnApplicationBootstrap, OnApp
   private async runCycle(): Promise<void> {
     if (!this.runtime.enabled || this.stopping) return;
     let nextDelay = PROCESSING_IDLE_MS;
+    let phase: "recover_stale" | "process_next" = "process_next";
     try {
       const now = this.clock();
       if (now >= this.nextRecoveryAt) {
+        phase = "recover_stale";
         await this.runtime.processingService.recoverStaleProcessing();
         this.nextRecoveryAt =
           now + jitteredDelay(PROCESSING_RECOVERY_INTERVAL_SECONDS * 1_000, this.random);
       }
       if (this.stopping) return;
+      phase = "process_next";
       const result = await this.runtime.processingService.processNext();
       this.consecutiveErrors = 0;
       nextDelay =
@@ -93,8 +96,9 @@ export class AttachmentProcessingWorker implements OnApplicationBootstrap, OnApp
         ] ?? 300_000;
       this.consecutiveErrors += 1;
       nextDelay = jitteredDelay(backoff, this.random);
-      const code = error instanceof Error ? error.name : "UNKNOWN_ERROR";
-      this.logger.error(`Attachment processing cycle failed (${code}).`);
+      this.logger.error({
+        event: "attachment_processing_cycle_failed", phase, code: safeReleaseErrorCode(error),
+      });
     } finally {
       if (!this.stopping) this.schedule(nextDelay);
     }

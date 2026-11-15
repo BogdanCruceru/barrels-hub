@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## BEGIN correction — local candidate, 2026-11-15
+
+The focused `codex/fix-begin-phase-safe-logs` candidate based on `b11f5ff60486771beafc87734e4f55bef94d020d` removes false uncertainty only before the transaction callback begins and adds safe diagnostics. See [behavior, isolated PostgreSQL evidence and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md#begin-phase-correction--local-only-2026-11-15). It remains v20-compatible without schema/config/API/auth changes. Local rollback is a reviewed history-preserving revert; no DB rollback is required and the old false-drain risk returns. Never clear genuine unresolved operations as rollback cleanup. No push/deployment/restart or hosted validation is authorized by the local result; Development/Test must be validated first under separate exact-target approval.
+
 ## PostgreSQL connection recovery — DevTest API released, 2026-10-27
 
 See [pre-SQL recovery policy, verification limits and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md). The local correction retries only acquisition before application SQL submission; unresolved outcomes and controlled drain remain closed. Published API-only to Development/Test at 18818b663c69b187ca6bb013e3864070c2f9423a; see [release and rollback evidence](EAUTHPROTOCOL-DEVTEST-API-RELEASE-20261027.md). Web and other instances are unchanged. Real isolated PostgreSQL integration and POSIX process-signal verification passed (eight distinct cases); see the linked evidence and remaining limitations. No migration/configuration change or automatic replay is authorized. Dated hosted snapshots below are historical evidence, not current deployment verification.

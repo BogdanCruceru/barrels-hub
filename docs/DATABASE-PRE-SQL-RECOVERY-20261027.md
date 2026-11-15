@@ -1,5 +1,53 @@
 # PostgreSQL pre-SQL connection recovery — local implementation, 2026-10-27
 
+## BEGIN phase correction — local only, 2026-11-15
+
+Source: `codex/fix-begin-phase-safe-logs`, isolated from immutable base `b11f5ff60486771beafc87734e4f55bef94d020d`. The original working tree and its pre-existing changes were preserved. This section supersedes the older generic post-submission statement below only for an unconfirmed `BEGIN` before the callback starts. The October release evidence remains historical. This work makes no claim about current hosted versions and changes no hosted instance.
+
+### Confirmed defect and narrow correction
+
+Previously, `transactionUntracked()` caught a failed `BEGIN` together with callback/COMMIT failures and always attempted `ROLLBACK`. If that rollback also failed on the broken connection, it called `markUnresolved("database_rollback_unknown")` although the business callback had never run. ReleaseState then entered permanent process-local DRAINING, potentially followed by `attachment_cycle_failed_during_drain`. Two distinct unresolved categories do not prove two uncertain transactions.
+
+The transaction now tracks `begin`, `callback` and `commit` explicitly. An unconfirmed `BEGIN` propagates the original error and discards the checked-out client exactly once, without invoking the callback or sending `ROLLBACK`. This also covers a real empty transaction whose BEGIN acknowledgement is lost: the connection is destroyed rather than reused; no business SQL has run. A subsequent independent request may acquire another connection through the existing mechanism.
+
+| Failure boundary | Behavior |
+|---|---|
+| BEGIN before callback, including lost acknowledgement | Discard client; original error; no callback, rollback, replay or new unresolved category |
+| Callback error, confirmed ROLLBACK | Original error; discard client; no new unresolved category |
+| COMMIT error/lost acknowledgement | Preserve `database_commit_unknown`, DRAINING and existing one ROLLBACK attempt |
+| Unconfirmed ROLLBACK after callback started | Preserve `database_rollback_unknown` and DRAINING |
+| Uncertain individual SQL statement | Existing `database_statement_outcome_unknown` classification remains unchanged |
+
+There is no new retry of BEGIN, SQL, callback, COMMIT or ROLLBACK, no automatic ReleaseState reset/restart, and no reopening of an independently unresolved release. Existing checkout-only retry limits and worker processing/backoff logic are unchanged. The original November 14–15 infrastructure/connection trigger remains unconfirmed; demonstrating this defect does not prove that it triggered that incident.
+
+### Safe diagnostics
+
+- `release_unresolved`: fixed allowlisted `category`, `first`, process `phase` at marking, and distinct category count `unresolved`. A category is logged only on its first occurrence. Use `first: true` to identify the initiating marker; a synchronous stop failure can emit a secondary log before the initiating log is written. Unknown category text is replaced with `unclassified` in logs; internal gate/deduplication behavior is unchanged.
+- `database_operation_failed`: `phase` is `statement`, `begin`, `callback`, `commit` or `rollback`; `code` is an uppercase five-character SQLSTATE in a recognized PostgreSQL class, an allowlisted transport code, or `unclassified`. The helper is diagnostic only and cannot change uncertainty classification.
+- `attachment_processing_cycle_failed`: `phase` separates `recover_stale` from `process_next`, using the same safe code helper. No processing/retry policy changes.
+
+These new diagnostics contain no SQL, parameters, raw error message/name/stack, payload, user identity or connection credentials. Database/ReleaseState diagnostic failure cannot replace the transaction error or prevent gate closure. Expected database constraint failures can also produce safe coded logs; a log alone is not an unresolved outcome.
+
+### Local verification and limits
+
+The new failed-BEGIN regression was first run against the unmodified base DatabaseService: all three selected variants failed as expected because the old code sent `ROLLBACK` after `BEGIN` failed. Candidate validation uses synthetic data only: fresh PostgreSQL 17.11, tmpfs-only data, internal Docker network, no published ports or persistent volume, and the existing `allowRemote: false` harness with `bh103.disposable_cluster=on`. The runner connects only to loopback in that container's namespace. No real database URL, credentials or environment file is used.
+
+The cached Linux image supplies unchanged dependency versions (Node 22.23.3, pg 8.23.0, Vitest 4.1.10). Current source is mounted read-only and API/contracts are freshly compiled inside the disposable runner; the cached application's old compiled code is not the artifact under test.
+
+Real PostgreSQL: **13/13 PASS, zero skipped**, in `database-connection-recovery.postgres.spec.ts` and `release-safety.postgres.spec.ts`. Coverage includes actual connection termination before BEGIN; real BEGIN followed by an injected lost acknowledgement before the callback; callback write with confirmed rollback; real rollback with lost acknowledgement; autocommitted SQL and COMMIT with lost acknowledgement; exact SQL/callback counts; acquisition recovery; readiness; default verify on v20; actual built-process SIGTERM/drain and tagged-connection closure. Lost-acknowledgement faults are injected at explicit boundaries after real PostgreSQL execution, not a reproduction of a provider outage.
+
+Final focused regressions: **302/302 PASS across 11 files, zero skipped**. They cover database recovery/transactions/service, processing and cleanup workers, attachment processing service, Push delivery, ReleaseState/maintenance, readiness and authentication dependency handling. API TypeScript no-emit check, Nest production build and contracts build **PASS**. Together with real PostgreSQL, this is **315 distinct passing tests**; the expected failing baseline control and diagnostic reruns are not added to that count.
+
+The attachment service fixture explicitly initializes its new temporary PGlite database and deletes synthetic Task/cycle rows in one transaction for the existing deferred cyclic v19 constraints. This fixes test setup/cleanup only, without weakening constraints or changing processing behavior. Initial fixture failures and the expected failing baseline control were preserved separately from the final passing results. No required test remains unexecuted. These results establish local behavior, not hosted Development/Test acceptance or reproduction of the original provider fault.
+
+### Compatibility, risk, rollback and remaining gate
+
+Schema v20 is unchanged: no migration, schema/ledger change, API contract, authentication, permission, Web or configuration change. Runtime edits are limited to DatabaseService, ReleaseState and AttachmentProcessingWorker. Risk is limited but material because the shared transaction boundary changes; all uncertainty fences after business work begins remain conservative. This correction addresses false BEGIN classification, not PostgreSQL/provider availability or other genuine uncertain operations.
+
+Local rollback is a reviewed `git revert` of this focused commit on its isolated branch, returning the changed files to base `b11f5ff60486771beafc87734e4f55bef94d020d` without rewriting history. It needs no database action and reintroduces the old false-drain risk. It never reconciles a real uncertain operation. Any future hosted rollback must use separately approved v20-compatible code and retain uncertain-operation evidence.
+
+No hosted Development/Test validation, Client Production/Commercial change, push, merge, deployment or Railway restart is authorized or performed in this local task. Hosted validation and promotion require separate exact-target approval. No monitoring service or configuration is implemented: `/health` is liveness/configuration evidence, while availability requires fresh `/health/ready`; neither by itself proves authenticated-session success. Project Sources refresh remains pending separate publication authorization.
+
 ## Scope and safety boundary
 
 Implementation initially local; now deployed API-only in Development/Test at 18818b663c69b187ca6bb013e3864070c2f9423a, deployment a98b263b-e808-4cfc-9494-cfa118e37630. See [verified release](EAUTHPROTOCOL-DEVTEST-API-RELEASE-20261027.md). The implementation/testing scope below is historical evidence; hosted validation and its limits are recorded separately. No hosted calls, schema changes, credentials, environment configuration, Web/PWA or worker implementation changes. Existing unknown-outcome protections and ReleaseState are unchanged.
@@ -13,7 +61,7 @@ The original failure source in Supavisor/SCRAM remains unconfirmed. The addresse
 - Only explicit transient acquisition codes qualify: 08001, 08006, 08P01, 57P01/2/3, ECONNRESET, ECONNREFUSED, EPIPE, ETIMEDOUT, EAI_AGAIN. Other errors, including invalid authentication, server rejection 08004, unknown classification and 08007, are returned without retry.
 - A native pool timeout with no qualifying code is returned without retry. A future request can acquire a connection again.
 - No retry after controlled drain starts, including during backoff. Already accepted continuations keep the existing ReleaseState admission semantics.
-- No instruction or transaction callback is replayed. Connection errors after query invocation retain the previous conservative unknown-outcome classification. COMMIT/ROLLBACK protections remain intact.
+- No instruction or transaction callback is replayed. Connection errors after business SQL invocation retain the previous conservative unknown-outcome classification. The local 2026-11-15 correction above excludes only unconfirmed BEGIN before callback execution. COMMIT/ROLLBACK protections remain intact.
 - Failed checked-out clients are discarded exactly once; normal successful clients return to the pool. Client and idle-pool asynchronous error events have handlers. Logs contain fixed categories/stages and attempt counts, never raw errors, SQL, values or connection URLs.
 - Readiness checks the database and schema again after a pre-SQL outage. An existing unresolved/draining release remains closed. No reset or automatic restart is introduced.
 - Existing Push uncertainty is preserved: a successful external send followed by a failed receipt write must not be converted into another send. Attachment protections are unchanged.
