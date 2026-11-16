@@ -1,7 +1,8 @@
 import { EventEmitter } from 'node:events';
 import { ConfigService } from '@nestjs/config';
+import { Logger } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DatabaseService } from './database.service';
+import { DatabaseService, type DatabaseTransaction } from './database.service';
 import { ReleaseState } from '../release/release-state';
 import { HealthController } from '../health.controller';
 
@@ -17,6 +18,64 @@ function fixture() {
 afterEach(()=>{vi.useRealTimers();vi.restoreAllMocks();});
 
 describe('pre-SQL PostgreSQL recovery',()=>{
+  it.each(['08P01', '08006', undefined])('discards a failed BEGIN without invoking or replaying the callback (%s)', async code => {
+    const h = fixture();
+    const error = Object.assign(new Error('private failure payload'), { code });
+    const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    h.client.query.mockRejectedValue(error);
+    const work = vi.fn();
+    await expect(h.db.transaction(work)).rejects.toBe(error);
+    expect(work).not.toHaveBeenCalled();
+    expect(h.pool.connect).toHaveBeenCalledTimes(1);
+    expect(h.client.query.mock.calls.map(call => call[0])).toEqual(['BEGIN']);
+    expect(h.client.release).toHaveBeenCalledExactlyOnceWith(true);
+    expect(h.client.listenerCount('error')).toBe(0);
+    expect(h.state.ready).toBe(true);
+    expect(log).toHaveBeenCalledWith({ event: 'database_operation_failed', phase: 'begin', code: code ?? 'unclassified' });
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private failure payload');
+    expect(await h.state.drain(0)).toEqual({ status: 'COMPLETE', pending: 0, unresolved: 0 });
+  });
+  it('does not clear an independently unresolved release when BEGIN fails', async () => {
+    const h = fixture();
+    const error = fault('08006');
+    h.client.query.mockImplementation(async () => {
+      h.state.markUnresolved('database_statement_outcome_unknown');
+      throw error;
+    });
+    const work = vi.fn();
+    await expect(h.db.transaction(work)).rejects.toBe(error);
+    expect(work).not.toHaveBeenCalled();
+    expect(h.client.query).toHaveBeenCalledTimes(1);
+    expect(h.state.draining).toBe(true);
+    expect(await h.state.drain(0)).toEqual({ status: 'INCOMPLETE', pending: 0, unresolved: 1 });
+  });
+  it('keeps a confirmed callback rollback recoverable without replaying business SQL', async () => {
+    const h = fixture();
+    const error = fault('23505');
+    const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const work = vi.fn(async (tx: DatabaseTransaction) => { await tx.query('INSERT synthetic'); throw error; });
+    await expect(h.db.transaction(work)).rejects.toBe(error);
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(h.client.query.mock.calls.map(call => call[0])).toEqual(['BEGIN', 'INSERT synthetic', 'ROLLBACK']);
+    expect(h.client.release).toHaveBeenCalledExactlyOnceWith(true);
+    expect(h.state.ready).toBe(true);
+    expect(log).toHaveBeenCalledWith({ event: 'database_operation_failed', phase: 'callback', code: '23505' });
+  });
+  it('preserves the original error and uncertainty if rollback and diagnostic logging fail', async () => {
+    const h = fixture();
+    const error = fault('23505');
+    vi.spyOn(Logger.prototype, 'error').mockImplementation(() => { throw new Error('logger unavailable'); });
+    h.client.query.mockImplementation(async (sql: string) => {
+      if (sql === 'ROLLBACK') throw fault('08006');
+      return { rows: [] };
+    });
+    const work = vi.fn(async (tx: DatabaseTransaction) => { await tx.query('INSERT synthetic'); throw error; });
+    await expect(h.db.transaction(work)).rejects.toBe(error);
+    expect(work).toHaveBeenCalledTimes(1);
+    expect(h.client.query.mock.calls.map(call => call[0])).toEqual(['BEGIN', 'INSERT synthetic', 'ROLLBACK']);
+    expect(h.client.release).toHaveBeenCalledExactlyOnceWith(true);
+    expect(await h.state.drain(0)).toEqual({ status: 'INCOMPLETE', pending: 0, unresolved: 1 });
+  });
   it('retries acquisition only and executes SQL exactly once after recovery',async()=>{
     vi.useFakeTimers();const h=fixture();h.pool.connect.mockRejectedValueOnce(fault('08P01'));
     const query=h.db.query("SELECT nextval('synthetic')");

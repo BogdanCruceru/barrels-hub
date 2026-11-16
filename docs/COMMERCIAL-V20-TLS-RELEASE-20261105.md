@@ -1,6 +1,8 @@
 # Commercial v20 TLS release candidate — local only
 
-This candidate builds on the full Commercial integration `f1e4f56`, guarded migration `a962699`, and verified TLS `c99aae0`. The currently deployed API is `a2312c37`, with Commercial LEGACY v18; Web remains on `4fe2a92`. No deployment or live migration is authorized by this document.
+**Historical preparation as of 2026-11-05.** Do not rerun this migration sequence for the no-migration [Commercial BEGIN integration of 2026-11-16](COMMERCIAL-BEGIN-SAFE-LOGS-20261116.md), which starts from `e24a1e8` and preserves the startup contract below. The new patch is locally tested only and requires its own release authorization.
+
+This candidate builds on the full Commercial integration `f1e4f56`, guarded migration `a962699`, and verified TLS `c99aae0`. At that preparation, the recorded API was `a2312c37`, with Commercial LEGACY v18, and Web `4fe2a92`. These are historical observations, not freshly verified deployment state. No deployment or live migration is authorized by this document.
 
 ## Startup contract
 

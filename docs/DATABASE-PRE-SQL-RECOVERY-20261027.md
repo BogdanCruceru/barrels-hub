@@ -1,5 +1,9 @@
 # PostgreSQL pre-SQL connection recovery — local implementation, 2026-10-27
 
+## Commercial BEGIN phase correction — local, 2026-11-16
+
+The validated reference `56494d3` is narrowly integrated onto Commercial baseline `e24a1e8`, preserving TLS/CA verification, read-only LEGACY v20 startup and Push after-listen ordering. Unconfirmed BEGIN before callback execution discards the empty transaction connection and propagates the error without ROLLBACK or a false unknown-rollback marker. Real statement/COMMIT/ROLLBACK uncertainty after business work remains fenced; no SQL/callback/COMMIT retry or automatic gate reset is added. Diagnostics use fixed categories/phases and safe error codes, never raw payloads. See [runtime scope, 257 current local tests, reference-evidence reuse and rollback](COMMERCIAL-BEGIN-SAFE-LOGS-20261116.md). This section supersedes only the generic post-submission statement below for the pre-callback BEGIN boundary; the October evidence remains historical. No hosted installation is asserted.
+
 ## Scope and safety boundary
 
 Implementation initially local; now deployed API-only in Development/Test at 18818b663c69b187ca6bb013e3864070c2f9423a, deployment a98b263b-e808-4cfc-9494-cfa118e37630. See [verified release](EAUTHPROTOCOL-DEVTEST-API-RELEASE-20261027.md). The implementation/testing scope below is historical evidence; hosted validation and its limits are recorded separately. No hosted calls, schema changes, credentials, environment configuration, Web/PWA or worker implementation changes. Existing unknown-outcome protections and ReleaseState are unchanged.
@@ -13,7 +17,7 @@ The original failure source in Supavisor/SCRAM remains unconfirmed. The addresse
 - Only explicit transient acquisition codes qualify: 08001, 08006, 08P01, 57P01/2/3, ECONNRESET, ECONNREFUSED, EPIPE, ETIMEDOUT, EAI_AGAIN. Other errors, including invalid authentication, server rejection 08004, unknown classification and 08007, are returned without retry.
 - A native pool timeout with no qualifying code is returned without retry. A future request can acquire a connection again.
 - No retry after controlled drain starts, including during backoff. Already accepted continuations keep the existing ReleaseState admission semantics.
-- No instruction or transaction callback is replayed. Connection errors after query invocation retain the previous conservative unknown-outcome classification. COMMIT/ROLLBACK protections remain intact.
+- No instruction or transaction callback is replayed. Connection errors after business SQL invocation retain the previous conservative unknown-outcome classification; the local BEGIN correction above excludes only unconfirmed BEGIN before callback execution. COMMIT/ROLLBACK protections remain intact.
 - Failed checked-out clients are discarded exactly once; normal successful clients return to the pool. Client and idle-pool asynchronous error events have handlers. Logs contain fixed categories/stages and attempt counts, never raw errors, SQL, values or connection URLs.
 - Readiness checks the database and schema again after a pre-SQL outage. An existing unresolved/draining release remains closed. No reset or automatic restart is introduced.
 - Existing Push uncertainty is preserved: a successful external send followed by a failed receipt write must not be converted into another send. Attachment protections are unchanged.

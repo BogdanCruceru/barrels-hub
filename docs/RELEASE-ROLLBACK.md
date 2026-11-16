@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Commercial BEGIN/safe diagnostics — local only, 2026-11-16
+
+The narrow integration of `56494d3` onto Commercial baseline `e24a1e8` changes no schema and retains verified TLS, read-only LEGACY v20 startup and Push ordering. See [local tests, exact scope and remaining release/recovery gates](COMMERCIAL-BEGIN-SAFE-LOGS-20261116.md). No hosted operation is authorized here. Keep the isolated local commit unselected or prepare a reviewed revert for local rollback; preserve other worktrees. Any future hosted rollback to e24a1e8 needs fresh artifact/config/schema compatibility checks, safe shutdown of the candidate and separate authorization. No automatic rollback, reverse migration or data/Push replay is introduced. Prior Client/iPhone recovery exceptions do not authorize Commercial API installation.
+
 ## PostgreSQL connection recovery — DevTest API released, 2026-10-27
 
 See [pre-SQL recovery policy, verification limits and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md). The local correction retries only acquisition before application SQL submission; unresolved outcomes and controlled drain remain closed. Published API-only to Development/Test at 18818b663c69b187ca6bb013e3864070c2f9423a; see [release and rollback evidence](EAUTHPROTOCOL-DEVTEST-API-RELEASE-20261027.md). Web and other instances are unchanged. Real isolated PostgreSQL integration and POSIX process-signal verification passed (eight distinct cases); see the linked evidence and remaining limitations. No migration/configuration change or automatic replay is authorized. Dated hosted snapshots below are historical evidence, not current deployment verification.

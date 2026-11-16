@@ -18,6 +18,7 @@ import { commercialV20Startup, verifyCommercialLegacyV20 } from "./commercial-v2
 import { migrateCommercialSchema } from "./migrate-commercial-v20";
 import { PushDeliveryService } from "../push/push-delivery.service";
 import { WebPushSender } from "../push/web-push.sender";
+import { ReleaseState } from "../release/release-state";
 
 const harness = new PostgresTestHarness({ allowRemote: false, prefixRoot: "bh103_tlsv20", sourceConnectionString: process.env.BH103_V14_POSTGRES_URL });
 describe.skipIf(!harness.target.allowed)("Commercial v20 startup over synthetic TLS", () => {
@@ -116,6 +117,65 @@ describe.skipIf(!harness.target.allowed)("Commercial v20 startup over synthetic 
     expect(await securedDatabase.schemaState()).toMatchObject({ origin: "LEGACY", version: 20 });
     expect((await securedDatabase.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(ledger);
     expect((await securedDatabase.query("SELECT * FROM users ORDER BY id")).rows).toEqual(users);
+
+    // Exercise the ported transaction boundary through the real verified TLS
+    // connection, after the unchanged Commercial read-only startup contract.
+    await initial.query("CREATE TABLE commercial_begin_probe(id integer PRIMARY KEY)");
+    const scenarios = ["begin_failed", "begin_ack_lost", "callback_rollback", "commit_ack_lost", "rollback_ack_lost"] as const;
+    for (const [index, scenario] of scenarios.entries()) {
+      const guarded = new DatabaseService(new ConfigService({
+        DATA_STORE: "postgres", DATABASE_URL: target.toString(), DATABASE_TLS_MODE: "verify-full",
+        DATABASE_TLS_CA_PEM: ca, COMMERCIAL_STARTUP_MODE: "verify-legacy-v20",
+        DEMO_USERS_ENABLED: "false", ATTACHMENTS_ENABLED: "false",
+      }));
+      await guarded.onModuleInit();
+      const release = new ReleaseState(); release.serve(); guarded.attachRelease(release);
+      try {
+        const guardedPool = (guarded as unknown as { pool: Pool }).pool;
+        const client = await guardedPool.connect();
+        const query = client.query.bind(client);
+        vi.spyOn(guardedPool, "connect").mockImplementationOnce((async () => client) as never);
+        const dispose = vi.spyOn(client, "release");
+        const statements: string[] = [];
+        vi.spyOn(client, "query").mockImplementation((async (sql: string, values?: unknown[]) => {
+          statements.push(sql);
+          if (sql === "BEGIN" && scenario === "begin_failed")
+            throw Object.assign(new Error("synthetic failure before BEGIN execution"), { code: "ECONNRESET" });
+          const result = await query(sql, values);
+          if ((sql === "BEGIN" && scenario === "begin_ack_lost") ||
+              (sql === "COMMIT" && scenario === "commit_ack_lost") ||
+              (sql === "ROLLBACK" && scenario === "rollback_ack_lost"))
+            throw Object.assign(new Error("synthetic lost acknowledgement"), { code: "08006" });
+          return result;
+        }) as never);
+        const callback = vi.fn(async (tx: { query(sql: string, values?: readonly unknown[]): Promise<unknown> }) => {
+          await tx.query("INSERT INTO commercial_begin_probe VALUES($1)", [index]);
+          if (scenario === "callback_rollback" || scenario === "rollback_ack_lost")
+            throw Object.assign(new Error("synthetic callback failure"), { code: "23505" });
+        });
+        const beforeCallback = scenario === "begin_failed" || scenario === "begin_ack_lost";
+        const uncertain = scenario === "commit_ack_lost" || scenario === "rollback_ack_lost";
+        const code = scenario === "begin_failed" ? "ECONNRESET" :
+          scenario === "callback_rollback" || scenario === "rollback_ack_lost" ? "23505" : "08006";
+        await expect(guarded.transaction(callback)).rejects.toMatchObject({ code });
+        expect(callback).toHaveBeenCalledTimes(beforeCallback ? 0 : 1);
+        expect(statements).toEqual(beforeCallback ? ["BEGIN"] : scenario === "commit_ack_lost" ?
+          ["BEGIN", "INSERT INTO commercial_begin_probe VALUES($1)", "COMMIT", "ROLLBACK"] :
+          ["BEGIN", "INSERT INTO commercial_begin_probe VALUES($1)", "ROLLBACK"]);
+        expect(dispose).toHaveBeenCalledExactlyOnceWith(true);
+        expect(release.ready).toBe(!uncertain);
+        expect(await guarded.readiness()).toBe(!uncertain);
+        expect((await initial.query("SELECT count(*)::int AS n FROM commercial_begin_probe WHERE id=$1", [index])).rows[0]!.n)
+          .toBe(scenario === "commit_ack_lost" ? 1 : 0);
+        expect(await release.drain(0)).toEqual({
+          status: uncertain ? "INCOMPLETE" : "COMPLETE", pending: 0, unresolved: uncertain ? 1 : 0,
+        });
+      } finally {
+        // Only the synthetic fixture's cleanup bypasses its deliberately closed gate.
+        Object.assign(guarded, { release: undefined });
+        await guarded.onApplicationShutdown();
+      }
+    }
     // These mutations are confined to a rollback-only transaction on the disposable fixture.
     const fixture = await (initial as unknown as { pool: Pool }).pool.connect();
     const executor = { query: (sql: string, values?: readonly unknown[]) => fixture.query(sql, values ? [...values] : undefined),

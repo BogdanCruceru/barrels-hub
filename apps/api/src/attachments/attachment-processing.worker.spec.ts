@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Logger } from "@nestjs/common";
 import {
   AttachmentProcessingWorker,
   PROCESSING_ERROR_BACKOFF_MS,
@@ -39,6 +40,55 @@ afterEach(() => {
 });
 
 describe("AttachmentProcessingWorker", () => {
+  it.each(['recover_stale', 'process_next'] as const)('reports only the safe code and %s stage without changing backoff', async phase => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const error = Object.assign(new Error('private SQL, user and credential payload'), { code: '08P01', name: 'private error name' });
+    const h = enabledRuntime();
+    const operation = phase === 'recover_stale' ? h.recoverStaleProcessing : h.processNext;
+    operation.mockRejectedValue(error);
+    const state = new ReleaseState(); state.serve();
+    const worker = new AttachmentProcessingWorker(h.runtime); worker.attachRelease(state);
+    await worker.onApplicationBootstrap();
+    await vi.advanceTimersByTimeAsync(PROCESSING_FIRST_CYCLE_MS);
+    expect(log).toHaveBeenCalledWith({ event: 'attachment_processing_cycle_failed', phase, code: '08P01' });
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private');
+    expect(operation).toHaveBeenCalledTimes(1);
+    if (phase === 'recover_stale') expect(h.processNext).not.toHaveBeenCalled();
+    expect(state.ready).toBe(true);
+    await vi.advanceTimersByTimeAsync(PROCESSING_ERROR_BACKOFF_MS[0] - 1);
+    expect(operation).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(operation).toHaveBeenCalledTimes(2);
+    await worker.onApplicationShutdown();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it('preserves the first database cause and secondary drain marker without scheduling another cycle', async () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(Logger.prototype, 'error').mockImplementation(() => {});
+    const state = new ReleaseState(); state.serve();
+    const processNext = vi.fn(async () => {
+      state.markUnresolved('database_rollback_unknown');
+      throw Object.assign(new Error('private failure'), { code: '08006' });
+    });
+    const h = enabledRuntime({ processNext });
+    const worker = new AttachmentProcessingWorker(h.runtime); worker.attachRelease(state);
+    await worker.onApplicationBootstrap();
+    await vi.advanceTimersByTimeAsync(PROCESSING_FIRST_CYCLE_MS);
+    expect(log.mock.calls.map(call => call[0])).toContainEqual({
+      event: 'release_unresolved', category: 'database_rollback_unknown', first: true, phase: 'SERVING', unresolved: 1,
+    });
+    expect(log.mock.calls.map(call => call[0])).toContainEqual({
+      event: 'release_unresolved', category: 'attachment_cycle_failed_during_drain', first: false, phase: 'DRAINING', unresolved: 2,
+    });
+    expect(log).toHaveBeenCalledWith({ event: 'attachment_processing_cycle_failed', phase: 'process_next', code: '08006' });
+    expect(JSON.stringify(log.mock.calls)).not.toContain('private failure');
+    expect(await state.drain(0)).toEqual({ status: 'INCOMPLETE', pending: 0, unresolved: 2 });
+    expect(vi.getTimerCount()).toBe(0);
+    expect(processNext).toHaveBeenCalledTimes(1);
+    await worker.onApplicationShutdown();
+  });
   it('stops before claiming after recovery finishes during coordinated drain',async()=>{
     vi.useFakeTimers();let finish!:()=>void;
     const h=enabledRuntime({recoverStaleProcessing:vi.fn(async()=>{await new Promise<void>(resolve=>{finish=resolve;});return {failed:0,released:0};})});

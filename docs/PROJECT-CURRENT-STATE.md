@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Commercial BEGIN integration — local only, 2026-11-16
+
+The isolated `codex/commercial-begin-safe-logs-20261116` candidate starts at Commercial `e24a1e8` and ports only BEGIN-phase handling and safe diagnostics from `56494d3`. Commercial TLS, read-only LEGACY v20 startup, Push after-listen ordering and all other baseline features are retained; no schema/configuration/Web/authentication change. Current local evidence: 257/257 focused tests PASS, typecheck/build and diff/security review PASS. The accepted 315-test reference evidence is reused, not counted again as new tests. This task performed no hosted calls or changes; no installation is claimed. See [implementation evidence, recovery limits and separate release gates](COMMERCIAL-BEGIN-SAFE-LOGS-20261116.md). Earlier instance snapshots below are dated history, not a fresh hosted-state certification.
+
 ## Local UX-2 candidate — 2026-10-22
 
 The local-only `work/ux-2-compaction` branch starts at UX-1 `9b60a235e36b0c8fc40ce46cf1252c63917f1b35`, excluding experimental Push `825d823`. ACK is at y=505–554 px in the identical captured 390×900 scenario (previously 889–938); Tasks/Workload show two complete mobile cards and three desktop cards. Inbox retains all records/actions while grouping actions before information with stable component identity. Desktop navigation is in normal page flow, with an active managerial Workload destination. No backend/schema/auth/worker/Push/instance change. Relevant Web regressions 277 PASS + Chromium 10 PASS; typecheck/build PASS. See [current UX-2 behavior, measurements and acceptance limits](05-ui-spec.md#ux-2--compactare-și-prioritizare-locală-2026-10-22). Local commit is not push, deployment or physical-device acceptance. Earlier local UX-1 and hosted checkpoints below are historical evidence.
