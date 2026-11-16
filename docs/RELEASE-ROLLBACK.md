@@ -1,5 +1,11 @@
 # Controlled release and rollback
 
+## Controlled API maintenance through Update Manager — local, 2026-11-16
+
+The [Commercial API runbook](UPDATE-MANAGER-API-COMMERCIAL-20261116.md) extends the existing workflow for one exact API profile. It requires explicit maintenance/recovery acceptance, one direct SIGTERM, COMPLETE/0/0 plus natural process EXITED, verified intentional old-deployment removal, then one exact API dispatch and authenticated/readiness/worker checks. Default Railway replacement or configuration-only restart-policy changes are not substitutes. Incomplete/uncertain closure or relaunch stops the sequence. Native transport has local simulated validation only and needs its first authorized read-only Commercial preflight.
+
+Do not retry or roll back an uncertain operation automatically. Preserve the same SQLite journal across software recovery; restoring an older journal can remove durable duplicate-prevention records. API rollback to the verified compatible prior artifact requires separate authorization and safe shutdown of the failed generation. It reintroduces the old defect and does not reverse data, Push or Storage effects. Local implementation does not authorize publication, Desktop activation or Commercial deployment.
+
 ## Update Manager standard distribution workflow
 
 Product Owner policy, 2026-11-14: use Update Manager as the preferred distribution tool for updates that are actually supported and eligible for the selected instance. This runbook does not expand executor support, waive target-specific gates or authorize a live operation. Development/Test is the normal first validation target. The recorded Development/Test operation and exact Client and Commercial iPhone Web operations reached VERIFIED_SUCCESS; the Product Owner separately accepted the physical iPhone behavior for each production patch. See the [DevTest operator record](../tools/update-manager-browser/README.md#local-graphical-and-protected-session-candidate--2026-11-11) and [Client final reconciliation](CLIENT-IPHONE-WEB-POLICY.md#final-reconciliation--2026-11-14), with the [Commercial final record](COMMERCIAL-IPHONE-WEB-PREPARATION.md#final-reconciliation-and-iphone-acceptance--2026-11-14) retaining its separate instance/evidence limits.

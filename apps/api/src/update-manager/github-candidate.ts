@@ -9,6 +9,7 @@ import { collectGitHubCompatibility } from "./github-compatibility-evidence";
 import { DEVTEST_EVIDENCE_FILES } from './github-evidence-pins';
 import { matchesClientIphoneDiff } from './client-iphone-policy';
 import { createHash } from 'node:crypto';
+import { API_CHANGED_FILES, COMMERCIAL_API_BEGIN as apiProfile } from './api-release-profile';
 
 const REPO = "BogdanCruceru/barrels-hub", REPO_ID = 1332089315, REF = "refs/heads/codex/approval-no-self-20261030";
 const REPO_PATH = "/repos/BogdanCruceru/barrels-hub";
@@ -21,6 +22,35 @@ const REVIEWED_WEB_INPUTS = Object.freeze({ dockerfile: "e2da41984f56ab70af4a30a
 type Evidence = { status: "VERIFIED_SOURCE" | "NOT_PUBLISHED" | "UNKNOWN" | "CONFIGURATION_REQUIRED"; approvedForRelease: false; authorizedToDeploy: false; repository: string; ref: string | null; sha: string | null; observedAt: string | null; expiresAt: string | null; instanceId: string };
 const verifiedCandidates = new WeakSet<object>();
 const verifiedWebDiffs = new WeakSet<object>();
+const verifiedApiSources = new WeakSet<object>();
+export const isTrustedApiSource = (v: unknown) => !!v && typeof v === 'object' && verifiedApiSources.has(v);
+export function matchesApiSourceComparison(v: any): boolean {
+  return !!v && v.base_commit?.sha === apiProfile.baseline && v.merge_base_commit?.sha === apiProfile.baseline &&
+    v.status === 'ahead' && v.total_commits === 1 && v.ahead_by === 1 && v.behind_by === 0 &&
+    Array.isArray(v.commits) && v.commits.length === 1 && v.commits[0]?.sha === apiProfile.candidate &&
+    Array.isArray(v.files) && v.files.length === API_CHANGED_FILES.length &&
+    v.files.every((f: any) => f && typeof f.filename === 'string' &&
+      f.status === (f.filename === 'docs/COMMERCIAL-BEGIN-SAFE-LOGS-20261116.md' ? 'added' : 'modified')) &&
+    JSON.stringify(v.files.map((f: any) => f.filename).sort()) === JSON.stringify(API_CHANGED_FILES);
+}
+/** Reuses fixed GCM/TLS GitHub readers; this is API evidence, never Web CI evidence. */
+export async function collectVerifiedApiSource() {
+  const start = Date.now(); let token: string | undefined;
+  try {
+    const proof = await readVerifiedGitHubCandidate(apiProfile.targetId, apiProfile.id);
+    if (!isTrustedGithubCandidate(proof) || proof.status !== 'VERIFIED_SOURCE' || proof.sha !== apiProfile.candidate) return null;
+    token = await credential();
+    const comparison = await api(`${REPO_PATH}/compare/${apiProfile.baseline}...${apiProfile.candidate}?per_page=100`, token, 2 * 1024 * 1024);
+    const after = await api(`${REPO_PATH}/git/ref/${apiProfile.ref.slice(5)}`, token);
+    if (!matchesApiSourceComparison(comparison) || !assessGitHubResponses({ id: REPO_ID, full_name: REPO, private: true }, after, after, apiProfile.ref) ||
+        after.object.sha !== apiProfile.candidate || Date.now() >= start + 30_000) return null;
+    const result = Object.freeze({ profileId: apiProfile.id, sha: apiProfile.candidate, observedAt: start,
+      evidence: 'SOURCE_VERIFIED_LOCAL_TEST_EVIDENCE_REQUIRES_OPERATOR_ACCEPTANCE',
+      compatibilityHash: createHash('sha256').update(JSON.stringify({ candidate: apiProfile.candidate, baseline: apiProfile.baseline,
+        files: API_CHANGED_FILES, localTests: { focused: 240, postgresTls: 17 }, referenceTests: 315 })).digest('hex') });
+    verifiedApiSources.add(result); return result;
+  } catch { return null; } finally { token = undefined; }
+}
 export const isTrustedGithubCandidate = (value: unknown) => !!value && typeof value === "object" && verifiedCandidates.has(value);
 export const isTrustedDevtestWebDiff = (value: unknown) => !!value && typeof value === "object" && verifiedWebDiffs.has(value);
 export const isTrustedWebOnlyDiff = isTrustedDevtestWebDiff;

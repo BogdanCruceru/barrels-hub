@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Commercial API Update Manager — local candidate, 2026-11-16
+
+Controlled API maintenance is implemented locally within the existing Update Manager for exact Commercial candidate `70ec476ccbc87f20f92b3692dec3d8181b0bf664` from `e24a1e8c81245eeaf079917c59baa5cb4422b29b`. This does not change any hosted API/Web version or prove the installed Desktop version contains the feature. The [canonical API runbook](UPDATE-MANAGER-API-COMMERCIAL-20261116.md) records shared-journal duplicate protection, one signal/drain/exit/remove/dispatch sequence, read-only restart reconciliation, synthetic-test limits and mandatory native/recovery/authorization gates. Existing Web updates remain supported. No new Commercial checkpoint, CI API artifact, real native SSH shutdown proof or FULL RESTORE PASS is claimed. Commercial installation remains BLOCKED until its own current evidence and separate authorization exist.
+
 ## Standard update distribution — 2026-11-14
 
 Update Manager is the preferred standard for supported, eligible instance updates, using the [release and reconciliation workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Development/Test and the exact Client iPhone Web update have real VERIFIED_SUCCESS records; the Client physical iPhone acceptance is separately recorded below. The exact Commercial iPhone operation is now VERIFIED_SUCCESS, with separately reported physical iPhone PASS; other Commercial changes are not automatically eligible. The simplified operator UI and automatic progress are implemented locally at 69828623394ac1667f747f2806f17e91c9b1a046; their installation on the operator's Desktop is not established by this documentation.

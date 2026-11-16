@@ -1,5 +1,11 @@
 # Update Manager: offline preflight
 
+## Controlled API support — local, 2026-11-16
+
+Later stages now include a native API runtime and sealed simulator for one exact Commercial profile. The original offline CLI and historical disabled boundary below are unchanged; they are not the API execution entry point. `api-release-profile`, `api-release-journal`, `api-execution-coordinator`, `api-release-controller`, `api-maintenance-runtime`, `api-process-transport`, `api-railway-observation` and `api-recovery-profile` reuse the authenticated browser/server and existing durable store. Reads do not upgrade a journal; the explicit API extension preserves the Web schema and shared pending-operation guards. Mutation permits are single-use and journal-bound; restart reconciliation never replays signals/removals/dispatches.
+
+Only Commercial `e24a1e8...` → `70ec476...` is admitted. The [canonical runbook](../../../../docs/UPDATE-MANAGER-API-COMMERCIAL-20261116.md) defines exact identities, native-proof/recovery gates, tests and rollback. The feature is locally implemented/tested, not activated in the installed Desktop application or proven by a real native Railway operation. Public readiness never substitutes for authenticated `/me`, successful process closure or worker safety.
+
 ## Disabled DevTest execution boundary
 
 `railway-exact-sha-disabled.ts` is a non-executable transport skeleton: it validates the exact DevTest project, environment, service and full commit SHA, then returns a descriptive `serviceInstanceDeployV2` operation and `NOT_SENT`. It imports no network client, accepts no write credentials and exposes no dashboard route. Every request remains BLOCKED regardless of any supplied authorization claim. The separate `railway-exact-sha-http.ts` contains a fixed-endpoint HTTPS implementation, but its production call path is disabled: only its sealed in-memory test requester can be exercised. A future real call requires a separately authorized and reviewed boundary, independent safety evidence, authenticated approval and durable replay protection.

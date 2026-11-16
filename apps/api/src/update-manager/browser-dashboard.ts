@@ -1,4 +1,7 @@
 import { readCommercialIphoneConfiguration } from './railway-oauth-transport';
+import { createNativeApiRuntime } from './api-maintenance-runtime';
+import type { ApiSshConfiguration } from './api-process-transport';
+import type { ApiRecoveryConfiguration } from './api-recovery-profile';
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
 import { createCommercialProjectCredentialControl,requireValidCommercialProjectCredential } from './devtest-project-credential';
 import { createWindowsCommercialProjectCredentialVault } from './windows-credential-vault';
@@ -68,10 +71,13 @@ export async function requestDevtestApplicationSession(input: NodeJS.ReadStream 
 }
 
 /** Live mode is explicit process opt-in; the credential is requested lazily. */
-export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: { persistentViewer?: boolean; persistentDevtestSession?: boolean; persistentDevtestProjectCredential?: boolean; persistentClientIphone?: boolean; persistentCommercialIphone?:boolean }) {
+export type BrowserDashboardOptions = {persistentViewer?:boolean;persistentDevtestSession?:boolean;persistentDevtestProjectCredential?:boolean;
+  persistentClientIphone?:boolean;persistentCommercialIphone?:boolean;persistentCommercialApi?:boolean;
+  apiExecutionEnabled?:boolean;apiSsh?:ApiSshConfiguration;apiRecovery?:ApiRecoveryConfiguration};
+export function createBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: BrowserDashboardOptions) {
   const live = !process.env.VITEST && (options?.persistentDevtestProjectCredential === true || process.env.UPDATE_MANAGER_DEVTEST_WEB_LIVE === "1");
   const clientCredentials = !process.env.VITEST && options?.persistentClientIphone ? createClientProjectCredentialControl(createWindowsClientProjectCredentialVault(), requestWindowsClientProjectToken) : undefined;
-  const commercialCredentials=!process.env.VITEST&&options?.persistentCommercialIphone?createCommercialProjectCredentialControl(createWindowsCommercialProjectCredentialVault(),requestWindowsCommercialProjectToken):undefined;
+  const commercialCredentials=!process.env.VITEST&&(options?.persistentCommercialIphone||options?.persistentCommercialApi)?createCommercialProjectCredentialControl(createWindowsCommercialProjectCredentialVault(),requestWindowsCommercialProjectToken):undefined;
   const readCommercialConfiguration=commercialCredentials?async()=>readCommercialIphoneConfiguration(await commercialCredentials.acquireExisting().catch(()=>''),undefined,{baseline:COMMERCIAL_IPHONE.baseline,candidate:COMMERCIAL_IPHONE.candidate}):undefined;
   const readClientConfiguration = clientCredentials ? async () => { const credential = await clientCredentials.acquireExisting(); return readClientIphoneConfiguration(credential, undefined, 'project', { baseline: CLIENT_IPHONE.baseline, candidate: CLIENT_IPHONE.candidate }); } : undefined;
   const oauth = options?.persistentViewer ? createPersistentBrowserOAuth(createWindowsViewerCredentialVault(), readClientConfiguration,readCommercialConfiguration) : createBrowserOAuth(undefined, undefined, false, readClientConfiguration,readCommercialConfiguration);
@@ -82,9 +88,14 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
 
   const client = clientCredentials ? { enabled: true, clientIphone: true as const, projectCredentials: clientCredentials, projectCredentialCheck: requireValidClientProjectCredential, revokeAppSession: () => revokePersistentClientApplicationSession(createWindowsClientCredentialVault()), appSession: (signal?: AbortSignal) => requestClientIphoneApplicationSession(requestWindowsClientCredentials, signal) } : undefined;
   const commercial=commercialCredentials?{enabled:true,commercialIphone:true as const,projectCredentials:commercialCredentials,projectCredentialCheck:requireValidCommercialProjectCredential,appSession:(signal?:AbortSignal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal)}:undefined;
-  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, pin, undefined, undefined, live ? projectProvider : undefined, { enabled: live, appSession, client, commercial, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) });
+  const ssh=options?.apiSsh??(process.env.UPDATE_MANAGER_API_SSH_IDENTITY&&process.env.UPDATE_MANAGER_API_KNOWN_HOSTS?{identityFile:process.env.UPDATE_MANAGER_API_SSH_IDENTITY,knownHostsFile:process.env.UPDATE_MANAGER_API_KNOWN_HOSTS}:undefined);
+  const recovery=options?.apiRecovery??(process.env.UPDATE_MANAGER_API_RECOVERY_RECEIPT&&process.env.UPDATE_MANAGER_API_RECOVERY_SHA256?{receiptFile:process.env.UPDATE_MANAGER_API_RECOVERY_RECEIPT,receiptSha256:process.env.UPDATE_MANAGER_API_RECOVERY_SHA256}:undefined);
+  const apiRuntime=!process.env.VITEST&&options?.persistentCommercialApi&&commercialCredentials?createNativeApiRuntime({
+    credentials:()=>commercialCredentials.acquireExisting(),appSession:(signal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal),
+    ssh,recovery,executionEnabled:options.apiExecutionEnabled===true}):undefined;
+  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, pin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) });
 }
-export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: { persistentViewer?: boolean; persistentDevtestSession?: boolean; persistentDevtestProjectCredential?: boolean; persistentClientIphone?: boolean; persistentCommercialIphone?:boolean }) {
+export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: BrowserDashboardOptions) {
   const server = createBrowserDashboard(passphrase, html, pin, options);
   await new Promise<void>((ok, fail) => { server.once("error", fail); server.listen(0, "127.0.0.1", () => { server.removeListener("error", fail); ok(); }); });
   return server;

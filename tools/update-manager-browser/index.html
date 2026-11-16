@@ -361,7 +361,10 @@
     explain.hidden=localEnded||!operatorNotice||!/(?:BLOCKED|UNKNOWN|RECONCILIATION_REQUIRED)/.test(operatorNotice);explain.disabled=false;
     $('operator-context-actions').hidden=[connect,config,credential,explain].every(button=>button.hidden);
   }
-  const setButton = () => { oneClick.textContent='Verifică și instalează';verify.disabled = localEnded || !selected || !!controller || syncPending || oneBusy || resultBusy;devtestCheck.disabled=localEnded || target.value!=='development-test' || !configuration || !!controller || oneBusy || resultBusy;oneClick.disabled=localEnded || !configuration || !updates.value || !!controller || syncPending || oneBusy || resultBusy || oneLocked || pendingState!=='READY' || pendingOperations.some(item=>(item.targetId||'development-test')===target.value);for(const action of oneRecovery.querySelectorAll('button'))action.disabled=localEnded||oneBusy||resultBusy;syncOperatorControls(); };
+  const apiEnabled=document.documentElement.dataset.apiReleaseSupported==='true';
+  let apiPending=[],apiPendingUnknown=apiEnabled;
+  const apiChoice=()=>target.value==='commercial'&&updates.value==='commercial-api-begin-70ec476'&&configuration?.candidates.some(c=>c.scope==='API_ONLY'&&c.selection===updates.value&&c.sha==='70ec476ccbc87f20f92b3692dec3d8181b0bf664');
+  const setButton = () => { oneClick.textContent='Verifică și instalează';verify.disabled = localEnded || !selected || !!controller || syncPending || oneBusy || resultBusy;devtestCheck.disabled=localEnded || target.value!=='development-test' || !configuration || !!controller || oneBusy || resultBusy;oneClick.disabled=localEnded || !configuration || !updates.value || !!controller || syncPending || oneBusy || resultBusy || oneLocked || pendingState!=='READY' || pendingOperations.some(item=>(item.targetId||'development-test')===target.value)||(target.value==='commercial'&&(apiPendingUnknown||apiPending.length>0));for(const action of oneRecovery.querySelectorAll('button'))action.disabled=localEnded||oneBusy||resultBusy;syncOperatorControls(); };
   const reset = () => {
     generation++; if(controller)controller.abort(); controller=null; syncPending=false; last=null; oneLocked=false;operatorNotice='';progress=null;$('operator-progress').hidden=true;oneResult.replaceChildren();oneResult.hidden=true;empty.hidden=false;clearTimeout(githubTimer);clearTimeout(railwayTimer);clearTimeout(backupTimer);clearTimeout(settingsTimer);clearTimeout(historyTimer);clearTimeout(sharedRecoveryTimer);clearTimeout(sharedApprovalTimer);
     githubBadge.textContent='GitHub: neverificat'; result.textContent='Nicio verificare efectuată.';showPreparationDiagnostic();diagnostics.textContent='UNKNOWN — nicio verificare curentă.';setButton();
@@ -454,7 +457,7 @@
     const data=await read('/release-candidate-refs/'+encodeURIComponent(id));
     if(n!==choicesGeneration || target.value!==id)return;
     if(!data || data.authorizedToDeploy!==false || data.instanceId!==id || data.target?.id!==id || !Array.isArray(data.refs) || !Array.isArray(data.candidates)) { empty.textContent='Lista actualizărilor nu este disponibilă. Reîncearcă selectarea instanței.'; return; }
-    const valid=data.candidates.filter(c=>c.instanceId===id && /^[a-z0-9-]+$/.test(c.selection) && typeof c.label==='string' && c.label.length<=100 && c.scope==='WEB_ONLY' && sha(c.sha) && sha(c.sourcePatchSha) && data.refs.some(r=>r.selection===c.selection && r.ref===c.ref && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')));
+    const valid=data.candidates.filter(c=>c.instanceId===id && /^[a-z0-9-]+$/.test(c.selection) && typeof c.label==='string' && c.label.length<=100 && (c.scope==='WEB_ONLY'||id==='commercial'&&c.scope==='API_ONLY'&&c.selection==='commercial-api-begin-70ec476'&&c.sha==='70ec476ccbc87f20f92b3692dec3d8181b0bf664') && sha(c.sha) && sha(c.sourcePatchSha) && data.refs.some(r=>r.selection===c.selection && r.ref===c.ref && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')));
     const devRefs=id==='development-test'?data.refs.filter(r=>r.selection!=='source' && /^[a-z0-9-]+$/.test(r.selection) && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')):[];
     configuration={target:data.target,candidates:valid,refs:data.refs,devRefs};setButton();
     for(const item of valid){const option=add(updates,'option',item.label);option.value=item.selection;}
@@ -472,6 +475,8 @@
     if(localEnded)return;
     if(target.value==='development-test'){reset();selected=null;devtestInvalidation=fetch('/devtest-web-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}).then(r=>r.ok,()=>false);empty.textContent=updates.value?'Apasă „Verifică și instalează”. Vei confirma separat instalarea.':'Alege o actualizare pentru a continua.';return;}
     reset();const n=generation;selected=configuration?.candidates.find(item=>item.selection===updates.value) || null;syncPending=!!selected;setButton();
+    if(apiChoice()){syncPending=false;setButton();result.textContent='Actualizare API Commercial: verificările, mentenanța și jurnalul sunt obligatorii.';await loadApiRecovery();return;}
+
     if(!selected)return;
     const item=selected;if(!await waitForRef(item.selection) || n!==generation || selected!==item){if(n===generation){selected=null;setButton();empty.textContent='Ref-ul aprobat nu este disponibil. Reîncearcă.';}return;}
     syncing=true;changeAdvanced($('web-source'),item.sourcePatchSha);changeAdvanced($('web-candidate'),item.sha);changeAdvanced($('release-scope'),item.scope);changeAdvanced(advancedRef,item.selection);syncing=false;syncPending=false;setButton();
@@ -631,7 +636,7 @@
     const data=await read('/devtest-pending');if(localEnded||revision!==pendingRevision)return;
     const valid=data&&data.authorizedToDeploy===false&&['NO_JOURNAL','AVAILABLE'].includes(data.status)&&Array.isArray(data.operations)&&data.operations.length<=100&&(data.status!=='NO_JOURNAL'||data.operations.length===0)&&data.operations.every(item=>item&&uuid(item.id)&&sha(item.sha)&&['PREPARED_NOT_EXECUTED','DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(item.state)&&(!item.targetId||['development-test','client-production','commercial'].includes(item.targetId)));
     if(!valid){pendingState='UNKNOWN';pendingOperations=[];}else{pendingState='READY';pendingOperations=data.operations.filter(item=>['DISPATCH_RECORDED','RECONCILIATION_REQUIRED'].includes(item.state));}
-    renderRecovery();restoreProgress();setButton();
+    renderRecovery();restoreProgress();setButton();await loadApiRecovery();
   }
   async function verifyExisting(context,checkConnection=false){
     if(localEnded||oneBusy||resultBusy)return;resultBusy=true;target.disabled=true;updates.disabled=true;setButton();
@@ -640,7 +645,7 @@
       if(!progress||progress.targetId!==context.id)beginProgress(context.id,'journal');
       oneRecovery.hidden=true;oneLocked=true;setButton();oneMessage('Se verifică rezultatul existent. Dacă este solicitată, conectează-te la aplicația instanței selectate.');
       await inspectOneResult(context,false);
-    }finally{resultBusy=false;if(!localEnded){target.disabled=oneBusy;updates.disabled=oneBusy||!configuration||!(configuration.candidates.length||configuration.devRefs.length);}setButton();}
+    }finally{resultBusy=false;if(!localEnded){target.disabled=oneBusy;updates.disabled=oneBusy||!configuration||!(configuration.candidates.length||configuration.devRefs.length);}setButton();await loadApiRecovery();}
   }
   function showReconcile(context,message,details=[]){
     oneRecovery.replaceChildren();oneRecovery.hidden=false;oneLocked=true;setButton();oneMessage(message+' Fără retry automat.');
@@ -708,7 +713,90 @@
       showReconcile(context,'RECONCILIATION_REQUIRED — verificarea automată a depășit timpul disponibil.');
     }catch(error){if(localEnded||revision!==generation)return;const message=Object.prototype.hasOwnProperty.call(resultErrors,error?.message)?resultErrors[error.message]:'Rezultatul nu a putut fi verificat. Verifică sesiunea Railway și reia verificarea.';showReconcile(context,'RECONCILIATION_REQUIRED — '+message);}
   }
+  const apiRequest=async(path,post=false,extra={})=>{
+    const response=await fetch(path,{method:post?'POST':'GET',headers:post?{'X-Update-Manager-Request':'1',...extra}:{},credentials:'same-origin',cache:'no-store',redirect:'error'});
+    if(!response.ok)throw Error('API_CHECK_BLOCKED');const data=await response.json();
+    if(data.scope!=='API_ONLY'||data.targetId!=='commercial'||data.candidate!=='70ec476ccbc87f20f92b3692dec3d8181b0bf664'||data.authorizedToDeploy!==false)throw Error('API_RESPONSE_INVALID');
+    return data;
+  };
+  function apiRecoveryControl(id){
+    const existing=oneRecovery.querySelector('[data-api-recovery]');if(existing)existing.remove();
+    const box=document.createElement('div');box.dataset.apiRecovery='1';
+    add(box,'p','Actualizarea API are o operațiune în jurnal. Nu porni altă instalare.');
+    const check=add(box,'button','Verifică rezultatul API');check.type='button';
+    check.addEventListener('click',async()=>{
+      if(oneBusy||localEnded)return;oneBusy=true;setButton();
+      try{await apiRequest('/api-release/reconcile?id='+encodeURIComponent(id),true);await waitApiResult(id,generation)}
+      catch{oneMessage('RECONCILIATION_REQUIRED — verificarea API nu este disponibilă. Nicio operațiune găzduită nu este repetată.')}
+      finally{oneBusy=false;await loadApiRecovery();setButton()}
+    });oneRecovery.appendChild(box);oneRecovery.hidden=false;
+  }
+  async function loadApiRecovery(){
+    if(localEnded||!apiEnabled)return;
+    try{
+      const data=await apiRequest('/api-release/pending');if(localEnded)return;
+      if(!['AVAILABLE','NO_JOURNAL'].includes(data.status)||!Array.isArray(data.operations)||data.operations.length>100||
+        !data.operations.every(op=>uuid(op.id)&&op.candidate==='70ec476ccbc87f20f92b3692dec3d8181b0bf664'))throw Error('API_PENDING_UNVERIFIED');
+      apiPending=data.operations;apiPendingUnknown=false;
+      const existing=oneRecovery.querySelector('[data-api-recovery]');if(existing)existing.remove();
+      if(target.value==='commercial'&&apiPending[0])apiRecoveryControl(apiPending[0].id);
+    }catch{apiPendingUnknown=true}
+    setButton();
+  }
+  async function waitApiResult(id,revision){
+    const deadline=Date.now()+15*60*1000;
+    while(!localEnded&&revision===generation&&Date.now()<deadline){
+      const data=await apiRequest('/api-release/result?id='+encodeURIComponent(id));
+      if(data.state==='VERIFIED_SUCCESS'){
+        progressStep('install','done','API instalat');progressStep('result','done','Readiness, sesiune și workere verificate');
+        oneMessage((data.mode==='SIMULATED'?'SIMULAT — ':'')+'Actualizare API instalată și verificată. Web neschimbat.');
+        await loadApiRecovery();return;
+      }
+      if(data.state!=='RUNNING'){
+        pauseProgress();oneMessage('RECONCILIATION_REQUIRED — actualizarea API este oprită pentru verificare. Fără al doilea semnal, dispatch sau rollback automat.');
+        showResultDiagnostic('API: '+String(data.reason||data.state));apiRecoveryControl(id);return;
+      }
+      const step=data.operation?.steps?.at(-1)?.kind;
+      progressStep('install','active',step==='SIGNAL'?'Se verifică drain-ul și ieșirea procesului':step==='REMOVE'?'Se verifică oprirea deploymentului vechi':step==='DISPATCH'?'Se verifică noul API':'Operațiune API în curs');
+      await new Promise(resolve=>setTimeout(resolve,1500));
+    }
+    if(!localEnded){pauseProgress();oneMessage('RECONCILIATION_REQUIRED — intervalul de verificare a expirat. Nu se repetă instalarea API.');apiRecoveryControl(id)}
+  }
+  async function runApiInstall(){
+    if(oneClick.disabled||oneBusy||localEnded)return;const revision=generation;let operationId=null;
+    oneBusy=true;target.disabled=true;updates.disabled=true;beginProgress('commercial');progressStep('check','active','Se verifică API, recuperarea și oprirea sigură');setButton();
+    try{
+      const review=await apiRequest('/api-release/prepare');if(localEnded||revision!==generation)return;
+      if(review.state!=='REVIEW_REQUIRED'){
+        pauseProgress();oneMessage('BLOCKED — actualizarea API necesită dovezi și configurare înaintea mentenanței.');
+        showResultDiagnostic('API: '+String(review.reason),Array.isArray(review.stops)?review.stops:[]);
+        if(review.reason==='API_JOURNAL_UPGRADE_REQUIRED'||review.stops?.includes('API_JOURNAL_UPGRADE_REQUIRED')){
+          const button=add(oneRecovery,'button','Pregătește jurnalul API');button.type='button';oneRecovery.hidden=false;
+          button.addEventListener('click',async()=>{
+            if(!confirm('Confirmi extinderea locală a jurnalului pentru suport API? Istoricul se păstrează. Nu se oprește și nu se instalează niciun serviciu.'))return;
+            try{await apiRequest('/api-release/enable-journal',true,{'X-Update-Manager-Api-Consent':'ENABLE_API_JOURNAL_V1'});button.remove();oneMessage('Jurnalul API este pregătit. Reia verificarea actualizării.')}
+            catch{oneMessage('BLOCKED — jurnalul API nu poate fi pregătit; verifică operațiunile existente.');}
+          });
+        }
+        return;
+      }
+      progressStep('check','done','Dovezi verificate');progressStep('confirmation','active','Confirmă mentenanța Commercial');
+      const limits=review.recovery?.limits?.join(', ')||'limitele profilului Commercial';
+      if(!confirm('Confirmi o singură actualizare API Commercial?\nAPI: '+review.baseline.apiSha+' → '+review.candidate+'\nWeb rămâne: '+review.baseline.webSha+
+        '\nConfirmi că utilizatorii sunt anunțați și fereastra de mentenanță este deschisă (maximum 90 minute).'+
+        '\nCheckpoint: '+review.recovery?.checkpointAt+'\nAccepți pentru acest release limitele profilului Commercial: '+limits+
+        '\nSe reutilizează dovezile locale 240+17 și patchul de referință; acestea nu sunt GitHub Actions API PASS.'+
+        '\nLa incertitudine se oprește procedura; nu există retry sau rollback automat.'+(review.mode==='SIMULATED'?'\nSIMULARE: fără operațiuni Railway reale.':''))){pauseProgress();oneMessage('Actualizarea API a fost anulată înaintea opririi.');return;}
+      const approved=await apiRequest('/api-release/confirm',true,{'X-Update-Manager-Review':review.challenge,'X-Update-Manager-Api-Consent':'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED'});
+      operationId=approved.id;apiPending=[{id:operationId}];progressStep('confirmation','done','Fereastră și operațiune confirmate');
+      await apiRequest('/api-release/install?id='+encodeURIComponent(operationId),true);
+      await waitApiResult(operationId,revision);
+    }catch{
+      pauseProgress();oneMessage('RECONCILIATION_REQUIRED — rezultatul verificării sau operațiunii API este neconfirmat. Nu se repetă automat.');if(operationId)apiRecoveryControl(operationId);
+    }finally{oneBusy=false;if(!localEnded){target.disabled=false;updates.disabled=!configuration||!(configuration.candidates.length||configuration.devRefs.length)}await loadApiRecovery();setButton()}
+  }
   oneClick.addEventListener('click',async()=>{
+    if(apiChoice()){await runApiInstall();return;}
     if(oneClick.disabled||oneBusy||!configuration)return;
     const id=target.value, selection=updates.value, expected=configuration.target, n=generation, context={id,candidate:null,operationId:null,simulated:false};
     oneBusy=true;target.disabled=true;updates.disabled=true;beginProgress(id);progressStep('check','active','Se verifică actualizarea');setButton();oneMessage('Se verifică automat sursa, serviciile și recuperarea…');

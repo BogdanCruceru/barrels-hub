@@ -1,5 +1,13 @@
 # Database and object backup / isolated restore
 
+## Approved code-only local-checkpoint profile — 2026-11-16
+
+The Product Owner approved an opt-in, release-specific recovery profile for API/Web code-only changes without migration, schema change or destructive work. An encrypted 7z archive, Google Drive destination and a new independent external copy per release are not mandatory when a complete verified local checkpoint and the loss/compromise risk of that copy are explicitly accepted for the exact release. Unknown disk encryption and missing independent custody stay recorded as limits, not technical PASS. Default custody rules below remain applicable outside that scoped acceptance.
+
+Each acceptance must bind instance/service, baseline/candidate, checkpoint identity/coverage/integrity, recovery limits and authorized operation/window. Confidentiality, restricted access, credential protection, isolation, backup preservation, integrity/provenance, rollback compatibility and uncertain-operation safeguards remain mandatory. A concrete external legal/contractual conflict blocks the release and is not waived by an internal risk decision.
+
+This records the revised general policy, not the separate Client acceptance or an automatic Commercial waiver. The [Commercial API implementation](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#commercial-recovery-receipt) requires its own reviewed, hash-pinned receipt and actual protected file/catalog checks. No new Commercial backup or recovery acceptance was established here. Checksums/catalog readability do not prove FULL RESTORE PASS, Vault/ownership/authentication/Storage recovery or coverage of post-snapshot writes.
+
 ## Approved Client iPhone Web exception — 2026-11-13
 
 For exact candidate `2bdd69898676d6129fb0fd9cca08e9769fcc5f91` from baseline `155039f0f8dc0459cdfb87ae109901376e760b7f`, the Product Owner approved Web rollback instead of a new PostgreSQL restore per patch. The [target-specific Update Manager policy](CLIENT-IPHONE-WEB-POLICY.md) requires the complete immutable CSS/test diff, unchanged API, fresh native Web configuration/routing, no staged changes and provider-reported baseline rollback availability. This is not general Client release approval or full database/Vault/Storage recovery evidence; restore remains NOT_TESTED. Web rollback does not undo data writes and may also restore service configuration. Its execution needs separate exact-target authorization. Other Client releases retain their strict recovery gates. The local implementation and isolated tests performed no hosted operation or real journal change.

@@ -1,0 +1,174 @@
+import { createHash, X509Certificate } from 'node:crypto';
+import { fixedHttps } from './railway-exact-sha-http';
+import { approvedWebOnlyTarget } from './approved-read-only-targets';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, type ApiBaseline } from './api-release-profile';
+import type { ApiOperation } from './api-release-journal';
+
+const target = approvedWebOnlyTarget(profile.targetId)!;
+const object = (v: any): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v);
+const stable = (v: any): any => Array.isArray(v) ? v.map(stable) : object(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, stable(v[k])])) : v;
+export const apiConfigurationHash = (v: unknown) => createHash('sha256').update(JSON.stringify(stable(v))).digest('hex');
+const empty = (v: any): boolean => v === null || Array.isArray(v) && v.length === 0 || object(v) && Object.values(v).every(empty);
+const settings = 'buildCommand startCommand preDeployCommand rootDirectory healthcheckPath healthcheckTimeout restartPolicyType restartPolicyMaxRetries builder dockerfilePath railwayConfigFile numReplicas watchPatterns';
+const deployment = 'id projectId environmentId serviceId status deploymentStopped canRollback canRedeploy meta snapshotId instances { id status }';
+const observationQuery = `query ApiReleaseObservation($projectId:String!,$environmentId:String!,$api:String!,$web:String!,$input:DeploymentListInput!) {
+  service(id:$api){id projectId repoTriggers{edges{node{id}} pageInfo{hasNextPage}}}
+  webService:service(id:$web){id projectId repoTriggers{edges{node{id}} pageInfo{hasNextPage}}}
+  environment(id:$environmentId){id projectId}
+  environmentStagedChanges(environmentId:$environmentId)
+  api:serviceInstance(serviceId:$api,environmentId:$environmentId){serviceId environmentId ${settings} activeDeployments{${deployment}}}
+  web:serviceInstance(serviceId:$web,environmentId:$environmentId){serviceId environmentId activeDeployments{id status meta}}
+  variables(projectId:$projectId,environmentId:$environmentId,serviceId:$api)
+  deployments(input:$input,first:50){edges{node{id status serviceId environmentId createdAt}} pageInfo{hasNextPage}}
+}`;
+
+/** Existing TLS/project-token boundary; values stay private to this collector. */
+export async function apiRailwayRequest(credentials: () => Promise<string>, query: string, variables: Record<string, unknown>, revalidate?:()=>boolean) {
+  let token = '';
+  const request = (q: string, v: Record<string, unknown>) => ({ url: 'https://backboard.railway.com/graphql/v2', method: 'POST' as const,
+    contentType: 'application/json' as const, body: JSON.stringify({ query: q, variables: v }) });
+  try {
+    token = await credentials();
+    if (typeof token !== 'string' || !/^[^\s\x00-\x1f\x7f]{1,8192}$/.test(token)) throw Error('API_PROJECT_CREDENTIAL_REQUIRED');
+    const identity = await fixedHttps(request('query { projectToken { projectId environmentId } }', {}), token, undefined, 'project');
+    if (identity.kind !== 'response' || identity.status !== 200) throw Error('API_PROJECT_IDENTITY_UNVERIFIED');
+    const identityBody = JSON.parse(identity.body);
+    if (identityBody.errors || identityBody.data?.projectToken?.projectId !== target.projectId || identityBody.data?.projectToken?.environmentId !== target.environmentId)
+      throw Error('API_PROJECT_IDENTITY_UNVERIFIED');
+    if(revalidate&&!revalidate())throw Error('API_AUTHORIZATION_EXPIRED');
+    const reply = await fixedHttps(request(query, variables), token, undefined, 'project');
+    if (reply.kind !== 'response' || reply.status !== 200) throw Error('API_PROVIDER_UNCERTAIN');
+    const body = JSON.parse(reply.body); if (!object(body) || Object.hasOwn(body, 'errors') || !object(body.data)) throw Error('API_PROVIDER_UNCERTAIN');
+    return body.data;
+  } catch { throw Error('API_PROVIDER_UNCERTAIN'); } finally { token = ''; }
+}
+export async function readApiRailway(credentials: () => Promise<string>, oldId?: string) {
+  const data = await apiRailwayRequest(credentials, observationQuery, { projectId: target.projectId, environmentId: target.environmentId,
+    api: target.apiServiceId, web: target.webServiceId, input: { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.apiServiceId } });
+  if (data.service?.id !== target.apiServiceId || data.service?.projectId !== target.projectId ||
+      data.webService?.id !== target.webServiceId || data.webService?.projectId !== target.projectId ||
+      data.environment?.id !== target.environmentId || data.environment?.projectId !== target.projectId ||
+      data.api?.serviceId !== target.apiServiceId || data.api?.environmentId !== target.environmentId ||
+      data.web?.serviceId !== target.webServiceId || data.web?.environmentId !== target.environmentId) throw Error('API_IDENTITY_UNVERIFIED');
+  if (oldId) {
+    if (!apiUuid(oldId)) throw Error('API_IDENTITY_UNVERIFIED');
+    const old = await apiRailwayRequest(credentials, `query ApiOld($id:String!){old:deployment(id:$id){${deployment}} snapshot:deploymentSnapshot(deploymentId:$id){id variables variablesRedacted}}`, { id: oldId });
+    data.old = old.old; data.snapshot = old.snapshot;
+  }
+  return data;
+}
+export function apiEnvironmentStable(data: any, allowDeploymentId?: string): boolean {
+  const trigger = (s: any) => Array.isArray(s?.repoTriggers?.edges) && s.repoTriggers.edges.length === 0 && s.repoTriggers.pageInfo?.hasNextPage === false;
+  const history = data?.deployments;
+  return trigger(data.service) && trigger(data.webService) && empty(data.environmentStagedChanges) &&
+    Array.isArray(history?.edges) && history.pageInfo?.hasNextPage === false &&
+    history.edges.every((e: any) => e?.node?.environmentId === target.environmentId && e.node.serviceId === target.apiServiceId &&
+      (e.node.id === allowDeploymentId || !['WAITING','QUEUED','BUILDING','DEPLOYING','INITIALIZING','REMOVING'].includes(e.node.status)));
+}
+export function apiOldIdentity(old: any, baseline: ApiBaseline): boolean {
+  return old?.id === baseline.deploymentId && old.projectId === target.projectId && old.environmentId === target.environmentId &&
+    old.serviceId === target.apiServiceId && old.meta?.commitHash === profile.baseline && Array.isArray(old.instances) &&
+    old.instances.length === 1 && old.instances[0]?.id === baseline.instanceId && !['FAILED','CRASHED'].includes(old.status);
+}
+export function apiWebUnchanged(data: any, baseline?: ApiBaseline): boolean {
+  const web = data?.web?.activeDeployments;
+  return Array.isArray(web) && web.length === 1 && apiUuid(web[0]?.id) && web[0].status === 'SUCCESS' &&
+    web[0].meta?.commitHash === profile.web && (!baseline || web[0].id === baseline.webDeploymentId);
+}
+/** Snapshot/current equality is computed privately, never from browser booleans. */
+export function inspectApiConfiguration(data: any): string | null {
+  const a = data?.api, old = data?.old, snapshot = data?.snapshot, variables = data?.variables;
+  if (!object(a) || !object(old?.meta?.serviceManifest) || !object(snapshot?.variables) || snapshot.variablesRedacted !== false ||
+      !object(variables) || Object.values(variables).some(v => typeof v !== 'string') ||
+      apiConfigurationHash(snapshot.variables) !== apiConfigurationHash(variables) ||
+      variables.DATA_STORE !== 'postgres' || variables.DATABASE_TLS_MODE !== 'verify-full' || !variables.DATABASE_TLS_CA_PEM ||
+      variables.COMMERCIAL_STARTUP_MODE !== 'verify-legacy-v20' || ![undefined,'verify'].includes(variables.API_SCHEMA_POLICY) ||
+      ![undefined,'normal'].includes(variables.API_RELEASE_MODE) || variables.WEB_PUSH_ENABLED !== 'true' ||
+      variables.WEB_PUSH_DELIVERY_ENABLED !== 'true' || ![undefined,'false'].includes(variables.ATTACHMENTS_ENABLED) ||
+      ![undefined,'false'].includes(variables.DEMO_USERS_ENABLED) || ![undefined,'report-track'].includes(variables.BRAND_PROFILE) ||
+      a.restartPolicyType !== 'ON_FAILURE' || a.restartPolicyMaxRetries !== 10 || (a.numReplicas ?? 1) !== 1 ||
+      a.railwayConfigFile || !empty(a.preDeployCommand)) return null;
+  try {
+    const ca = new X509Certificate(variables.DATABASE_TLS_CA_PEM);
+    if (!ca.ca || Date.parse(ca.validFrom) > Date.now() || Date.parse(ca.validTo) <= Date.now() || variables.NODE_TLS_REJECT_UNAUTHORIZED === '0') return null;
+  } catch { return null; }
+  const manifest = old.meta.serviceManifest;
+  if (!object(manifest.build) || !object(manifest.deploy) || manifest.build.builder !== a.builder ||
+      (manifest.build.buildCommand ?? null) !== (a.buildCommand ?? null) || (manifest.deploy.startCommand ?? null) !== (a.startCommand ?? null) ||
+      (manifest.deploy.restartPolicyType ?? 'ON_FAILURE') !== a.restartPolicyType ||
+      (manifest.deploy.restartPolicyMaxRetries ?? 10) !== a.restartPolicyMaxRetries) return null;
+  return apiConfigurationHash({ variables, settings: Object.fromEntries(settings.split(' ').map(key => [key, a[key] ?? null])), manifest });
+}
+
+export type ApiDrain = Readonly<{ operationId: string; status: 'COMPLETE' | 'UNVERIFIED'; pending: number | null; unresolved: number | null;
+  oldInstance: string; processExit: 'EXITED' | 'UNVERIFIED'; relaunch: boolean; contradictions: boolean; signalMarkers: number;
+  appCloseEvidence: 'COMPOSITE_ONLY'; numericExitCodeVerified: false }>;
+/** In-memory projection only. Raw provider messages/attributes are never retained. */
+export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any): ApiDrain {
+  const result: ApiDrain = { operationId: operation.id, status: 'UNVERIFIED', pending: null, unresolved: null,
+    oldInstance: operation.baseline.instanceId, processExit: 'UNVERIFIED', relaunch: false, contradictions: false,
+    signalMarkers: 0, appCloseEvidence: 'COMPOSITE_ONLY', numericExitCodeVerified: false };
+  const signal = operation.steps.find(s => s.kind === 'SIGNAL');
+  if (!signal || !Array.isArray(rows) || rows.length >= 500 || !apiOldIdentity(old, operation.baseline)) return { ...result, contradictions: true };
+  let markers = 0, drain: any = null, markerTime = Infinity, contradictions = false;
+  for (const row of rows) {
+    const tags = row?.tags, time = Date.parse(row?.timestamp);
+    if (!tags || tags.projectId !== target.projectId || tags.environmentId !== target.environmentId || tags.serviceId !== target.apiServiceId ||
+        tags.deploymentId !== operation.baseline.deploymentId || tags.deploymentInstanceId !== operation.baseline.instanceId || !Number.isFinite(time) ||
+        time < signal.recordedAt || time > Date.now() + 5000) { contradictions = true; continue; }
+    const fields: Record<string, unknown> = {}, keys = new Set<string>();
+    const add = (key: string, value: unknown) => { if (keys.has(key)) contradictions = true; keys.add(key); fields[key] = value; };
+    if (typeof row.message === 'string' && row.message.trim().startsWith('{')) {
+      try { const message = JSON.parse(row.message); if (object(message)) for (const [k,v] of Object.entries(message)) add(k,v); }
+      catch { contradictions = true; }
+    }
+    if (Array.isArray(row.attributes)) for (const attribute of row.attributes) {
+      if (typeof attribute?.key !== 'string') { contradictions = true; continue; }
+      let value: unknown = attribute.value; try { value = JSON.parse(attribute.value); } catch {}
+      add(attribute.key, value);
+    }
+    if (fields.event === 'release_operator_signal' && fields.operation === operation.id) { markers++; markerTime = Math.min(markerTime, time); }
+    if (fields.event === 'release_drain') {
+      if (drain || fields.status !== 'COMPLETE' || fields.pending !== 0 || fields.unresolved !== 0 || time < markerTime) contradictions = true;
+      drain = fields;
+    }
+    if (fields.level === 'error' || fields.level === 'ERROR' || fields.event === 'release_unresolved' || fields.event === 'database_operation_failed' || fields.event === 'attachment_processing_cycle_failed' ||
+        fields.status === 'INCOMPLETE' || (typeof row.message === 'string' && /shutdown failed|release gate CLOSED|Ciclul Web Push delivery a eșuat|Starting Nest application|Nest application successfully started|Schema LEGACY v20 verificata|\bERROR\b|\bFATAL\b/i.test(row.message))) contradictions = true;
+  }
+  const relaunch = ['CRASHED','RESTARTING'].includes(old.instances[0].status);
+  const exited = old.instances[0].status === 'EXITED' && old.deploymentStopped === true;
+  return { ...result, signalMarkers: markers, contradictions, relaunch,
+    processExit: exited ? 'EXITED' : 'UNVERIFIED', pending: drain?.pending ?? null, unresolved: drain?.unresolved ?? null,
+    status: drain && markers === 1 && !contradictions && !relaunch && exited ? 'COMPLETE' : 'UNVERIFIED' };
+}
+export async function readApiDrain(credentials: () => Promise<string>, operation: ApiOperation) {
+  const signal = operation.steps.find(s => s.kind === 'SIGNAL'); if (!signal) throw Error('API_SIGNAL_RECORD_MISSING');
+  const data = await apiRailwayRequest(credentials, `query ApiDrain($id:String!,$start:DateTime!,$end:DateTime!){deploymentLogs(deploymentId:$id,startDate:$start,endDate:$end,limit:500){timestamp message attributes{key value} tags{projectId environmentId serviceId deploymentId deploymentInstanceId}}}`, {
+    id: operation.baseline.deploymentId, start: new Date(signal.recordedAt).toISOString(), end: new Date().toISOString(),
+  });
+  const observed = await readApiRailway(credentials, operation.baseline.deploymentId);
+  if (!apiWebUnchanged(observed, operation.baseline) || !apiEnvironmentStable(observed) ||
+      !Array.isArray(observed.api.activeDeployments) || observed.api.activeDeployments.some((d: any) => d.id !== operation.baseline.deploymentId)) throw Error('API_LIFECYCLE_DRIFT');
+  return inspectApiDrain(data.deploymentLogs, operation, observed.old);
+}
+
+export async function readApiStartupLogs(credentials:()=>Promise<string>,deploymentId:string,instanceId:string,start:number):Promise<boolean>{
+  const data=await apiRailwayRequest(credentials,`query ApiStartupLogs($id:String!,$start:DateTime!,$end:DateTime!){deploymentLogs(deploymentId:$id,startDate:$start,endDate:$end,limit:500){timestamp message attributes{key value} tags{projectId environmentId serviceId deploymentId deploymentInstanceId}}}`,
+    {id:deploymentId,start:new Date(start).toISOString(),end:new Date().toISOString()});
+  const rows=data.deploymentLogs;if(!Array.isArray(rows)||!rows.length||rows.length>=500)return false;
+  let schema=false;
+  for(const row of rows){
+    if(row?.tags?.projectId!==target.projectId||row.tags.environmentId!==target.environmentId||row.tags.serviceId!==target.apiServiceId||
+      row.tags.deploymentId!==deploymentId||row.tags.deploymentInstanceId!==instanceId||!Number.isFinite(Date.parse(row.timestamp))||Date.parse(row.timestamp)<start)return false;
+    const fields:Record<string,unknown>={};
+    if(Array.isArray(row.attributes))for(const a of row.attributes){
+      if(typeof a?.key!=='string'||Object.hasOwn(fields,a.key))return false;
+      let v=a.value;try{v=JSON.parse(v)}catch{}fields[a.key]=v;
+    }
+    const message=typeof row.message==='string'?row.message:typeof fields.message==='string'?fields.message:'';
+    if(/Schema LEGACY v20 verificata/.test(message))schema=true;
+    if(fields.level==='error'||fields.level==='ERROR'||['release_unresolved','database_operation_failed','attachment_processing_cycle_failed'].includes(String(fields.event))||
+      /shutdown failed|release gate CLOSED|Ciclul Web Push delivery a eșuat|\bERROR\b|\bFATAL\b/.test(message))return false;
+  }
+  return schema;
+}

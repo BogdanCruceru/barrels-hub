@@ -1,0 +1,61 @@
+import type { DevtestApprovalStore } from './devtest-approval-store';
+import { ApiExecutionCoordinator } from './api-execution-coordinator';
+import type { ApiRuntime } from './api-maintenance-runtime';
+import type { readApiReleaseOperations } from './api-release-journal';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid } from './api-release-profile';
+
+export type ApiControllerContext = { owner: object; valid: () => boolean };
+/** Invoked ONLY after the existing local server's peer/session/CSRF checks. */
+export class ApiReleaseController {
+  private coordinator?: ApiExecutionCoordinator;
+  private owner?: object;
+  private approvedId?: string;
+  private jobs = new Map<string,{pending:boolean;result?:unknown}>();
+  private generation=0;
+  invalidate(){this.generation++;this.owner=undefined;this.approvedId=undefined;this.coordinator=undefined;}
+  constructor(private readonly options:{runtime:ApiRuntime;store:()=>DevtestApprovalStore;read:()=>ReturnType<typeof readApiReleaseOperations>}){}
+  private get(){return this.coordinator??=new ApiExecutionCoordinator(this.options.store().apiOnly(),this.options.runtime)}
+  busy(){return [...this.jobs.values()].some(job=>job.pending)}
+  async handle(path:string,method:string,headers:Record<string,string|readonly string[]|undefined>,context:ApiControllerContext){
+    const response=(status:number,body:unknown)=>({status,body:{scope:'API_ONLY',targetId:profile.targetId,candidate:profile.candidate,authorizedToDeploy:false,...body as object}});
+    if(!context.valid())return response(403,{state:'BLOCKED',reason:'API_LOCAL_SESSION_REQUIRED'});
+    const action=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile)(?:\?id=([a-f0-9-]{36}))?$/.exec(path);
+    if(!action)return response(404,{state:'BLOCKED',reason:'API_ROUTE_INVALID'});
+    const name=action[1],id=action[2];
+    if((['pending','prepare','result'].includes(name!)?'GET':'POST')!==method)return response(405,{state:'BLOCKED',reason:'API_METHOD_INVALID'});
+    if(name==='pending'){
+      const state=this.options.read();return response(200,{...state,operations:state.operations.filter(op=>op.status!=='VERIFIED_SUCCESS'),mode:this.options.runtime.mode});
+    }
+    if(name==='result'){
+      if(!apiUuid(id))return response(400,{reason:'API_OPERATION_ID_REQUIRED'});
+      const operation=this.options.read().operations.find(op=>op.id===id),job=this.jobs.get(id);
+      if(!operation)return response(404,{state:'BLOCKED',reason:'API_OPERATION_MISSING'});
+      return response(200,job?.result??{state:job?.pending?'RUNNING':'RECONCILIATION_REQUIRED',id,operation,mode:this.options.runtime.mode});
+    }
+    if(this.busy())return response(409,{state:'BLOCKED',reason:'API_OPERATION_IN_PROGRESS'});
+    if(name==='enable-journal'){
+      if(headers['x-update-manager-api-consent']!=='ENABLE_API_JOURNAL_V1')return response(403,{state:'BLOCKED',reason:'API_JOURNAL_CONFIRMATION_REQUIRED'});
+      this.options.store().apiOnly().enable('ENABLE_API_JOURNAL_V1');return response(200,{state:'JOURNAL_ENABLED',installation:'NOT_STARTED'});
+    }
+    if(!this.options.read().available)return response(409,{state:'BLOCKED',reason:'API_JOURNAL_UPGRADE_REQUIRED'});
+    if(name==='prepare'){
+      this.owner=context.owner;this.approvedId=undefined;
+      const generation=this.generation;return response(200,await this.get().prepare(()=>context.valid()&&generation===this.generation));
+    }
+    if(name==='confirm'){
+      if(context.owner!==this.owner)return response(403,{state:'BLOCKED',reason:'API_REVIEW_SESSION_MISMATCH'});
+      const review=headers['x-update-manager-review'],consent=headers['x-update-manager-api-consent'];
+      if(typeof review!=='string'||typeof consent!=='string')return response(403,{state:'BLOCKED',reason:'API_CONFIRMATION_REQUIRED'});
+      const operation=this.get().confirm(review,consent,context.valid);this.approvedId=operation.id;
+      return response(200,{state:'PREPARED_NOT_EXECUTED',id:operation.id,windowEnds:operation.windowEnds,mode:this.options.runtime.mode});
+    }
+    if(!apiUuid(id))return response(400,{state:'BLOCKED',reason:'API_OPERATION_ID_REQUIRED'});
+    if(name==='install'&&(context.owner!==this.owner||id!==this.approvedId))return response(403,{state:'BLOCKED',reason:'API_WINDOW_CONFIRMATION_REQUIRED'});
+    if(!this.options.read().operations.some(op=>op.id===id))return response(404,{state:'BLOCKED',reason:'API_OPERATION_MISSING'});
+    const job:{pending:boolean;result?:unknown}={pending:true};this.jobs.set(id,job);
+    const generation=this.generation,valid=()=>context.valid()&&generation===this.generation;
+    const work=name==='install'?this.get().execute(id,valid):this.get().reconcile(id,valid);
+    void work.then(result=>{job.result=result;job.pending=false},()=>{job.result={state:'RECONCILIATION_REQUIRED',reason:'API_JOURNAL_OR_OPERATION_UNCERTAIN',id};job.pending=false});
+    return response(202,{state:'RUNNING',id,mode:this.options.runtime.mode});
+  }
+}

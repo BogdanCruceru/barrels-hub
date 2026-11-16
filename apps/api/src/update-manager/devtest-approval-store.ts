@@ -1,4 +1,6 @@
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
+import { ApiReleaseJournal, hasValidApiJournal, isCompletedApiOperation, readApiReleaseOperations } from './api-release-journal';
+import { API_ACTION } from './api-release-profile';
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, lstatSync, existsSync, accessSync, constants } from "node:fs";
@@ -25,6 +27,7 @@ const validBaseline = (b: WebBaseline) => !!b && shaPattern.test(b.apiSha) && sh
 export class DevtestApprovalStore {
   private db: DatabaseSync;
   private version: 1 | 2 | 3 | 4 | 5 = 1;
+  apiOnly() { return new ApiReleaseJournal(this.db, this.version, () => this.assertNoPendingWeb('commercial')); }
   /** Any unresolved DevTest Web-affecting intent blocks another candidate or scope. */
   private assertNoPendingDevtestWeb() {
     const query = this.version === 4 ? "SELECT attempts.id FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id WHERE approvals.id IS NULL OR ((approvals.project_id=? OR approvals.environment_id=? OR approvals.web_service_id=?) AND (attempts.state NOT IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=attempts.id AND e.outcome=attempts.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=attempts.id AND x.outcome IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE'))=1))) LIMIT 1" : "SELECT attempts.id FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id WHERE approvals.id IS NULL OR approvals.project_id=? OR approvals.environment_id=? OR approvals.web_service_id=? LIMIT 1";
@@ -167,8 +170,8 @@ export class DevtestApprovalStore {
   private assertNoPendingWeb(targetId: unknown, exceptId = "") {
     const fixed = approvedWebOnlyTarget(targetId);
     if (!fixed || this.version !== 5) throw Error("JOURNAL_UPGRADE_REQUIRED");
-    const pending = this.db.prepare("SELECT a.id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id WHERE p.id IS NULL OR ((p.project_id=? OR p.environment_id=? OR p.web_service_id=?) AND a.id<>? AND (a.state NOT IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=a.id AND e.outcome=a.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=a.id AND x.outcome IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE'))=1))) LIMIT 1").get(fixed.projectId, fixed.environmentId, fixed.webServiceId, exceptId);
-    if (pending) throw Error("INTENT_BLOCKED");
+    const pending = this.db.prepare("SELECT a.id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id WHERE p.id IS NULL OR ((p.project_id=? OR p.environment_id=? OR p.web_service_id=?) AND a.id<>? AND (a.state NOT IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=a.id AND e.outcome=a.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=a.id AND x.outcome IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE'))=1))) ").all(fixed.projectId, fixed.environmentId, fixed.webServiceId, exceptId);
+    if (pending.some(row => !isCompletedApiOperation(this.db, String(row.id)))) throw Error("INTENT_BLOCKED");
   }
   /** One transaction creates a target-bound approval and a new durable operation. */
   recordWebOnlyOperation(targetId: unknown, sha: string, expiresAt: number, evidenceHash: string, baseline: WebBaseline, now = Date.now()) {
@@ -389,6 +392,10 @@ export function readDevtestPendingOperations(file: string) {
     const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; reapprovalAvailableAt?: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
     for (const row of rows) {
       if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(version >= 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : []), ...(version === 5 ? ["DISPATCH_RECORDED", "VERIFIED_SUCCESS"] : [])].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
+      if (version === 5 && row.action === API_ACTION) {
+        if (!hasValidApiJournal(db) || !new ApiReleaseJournal(db, 5, () => { throw Error('READ_ONLY'); }).inspect(String(row.id))) return result("UNKNOWN");
+        continue; // API operations have their own read-only view in the same journal.
+      }
       const sharedTarget = version === 5 && row.action === sharedWebAction ? [target, clientTarget, commercialTarget].find(fixed => row.project_id === fixed.projectId && row.environment_id === fixed.environmentId && row.api_service_id === fixed.apiServiceId && row.web_service_id === fixed.webServiceId) : undefined;
       if (version === 5 && row.action === sharedWebAction && !sharedTarget) return result("UNKNOWN");
       if (row.action === clientWebAction && row.project_id === clientTarget.projectId && row.environment_id === clientTarget.environmentId && row.api_service_id === clientTarget.apiServiceId && row.web_service_id === clientTarget.webServiceId) { if (row.dispatch_at !== null || row.provider_deployment_id !== null || row.api_sha !== null) return result("UNKNOWN"); continue; }
@@ -429,4 +436,13 @@ export function readDefaultDevtestPendingOperations() {
     }
     return readDevtestPendingOperations(join(base,"BarrelHub","UpdateManager","DevTest","release-intents.sqlite"));
   } catch { return { status: "UNKNOWN" as const, operations: [], authorizedToDeploy: false as const }; }
+}
+
+/** Same protected path and read-only validation as Web; no real journal migration. */
+export function readDefaultApiPendingOperations() {
+ const existing=readDefaultDevtestPendingOperations();
+ if(existing.status!=="AVAILABLE")return{status:existing.status,available:false,operations:[]};
+ const base=process.env.LOCALAPPDATA;
+ if(!base)return{status:"UNKNOWN",available:false,operations:[]};
+ return readApiReleaseOperations(join(base,"BarrelHub","UpdateManager","DevTest","release-intents.sqlite"));
 }

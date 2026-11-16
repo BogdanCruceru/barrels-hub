@@ -17,7 +17,11 @@ import { previewWebOnlyRelease } from "./release-plan";
 import { assessPreReleaseSafety } from "./pre-release-safety";
 import { collectHttpsHealth, collectDevtestWebSmoke, collectWebOnlySmoke, collectAuthenticatedWebSmoke, applicationAuthDiagnostic, type ApplicationAuthDiagnostic } from "./https-health-collector";
 import { isExactShaHttpTestDouble } from "./railway-exact-sha-http";
-import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations } from "./devtest-approval-store";
+import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations, readDefaultApiPendingOperations } from "./devtest-approval-store";
+import { ApiReleaseController } from './api-release-controller';
+import type { ApiRuntime } from './api-maintenance-runtime';
+import type { readApiReleaseOperations } from './api-release-journal';
+import { COMMERCIAL_API_BEGIN } from './api-release-profile';
 import { bindDevtestOperatorApproval, bindDevtestReconciliationReview, confirmDevtestWebInstall, executeDevtestWebOnly, inspectDevtestExecution, inspectDevtestWebOnly, reconcileDevtestWebOnly } from "./devtest-execution-coordinator";
 import type { DevtestProjectCredentialControl } from "./devtest-project-credential";
 import { MIGRATION_ERRORS, MigrationFailure, type MigrationReview, type MigrationSaved } from "./devtest-web-config-migration";
@@ -43,7 +47,7 @@ export type DevtestMigrationHooks = {
   stageDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationReview>;
   saveDevtestMigration?: (review: string, valid: () => boolean, expires: number) => Promise<MigrationSaved>;
 };
-export type LiveOptions = { clientIphone?: true; commercialIphone?:true;enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> ; client?: LiveOptions;commercial?:LiveOptions };
+export type LiveOptions = { apiRuntime?:ApiRuntime;apiPendingReader?:()=>ReturnType<typeof readApiReleaseOperations>; clientIphone?: true; commercialIphone?:true;enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> ; client?: LiveOptions;commercial?:LiveOptions };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
 export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions) {
@@ -55,6 +59,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   let configMigrationBusy = false;
   const resultChecks = new Map<string, AbortController>();
   let store: DevtestApprovalStore | undefined;
+  const apiController = liveOptions?.apiRuntime ? new ApiReleaseController({runtime:liveOptions.apiRuntime,
+    store:()=>store??=storeFactory(),read:liveOptions.apiPendingReader??readDefaultApiPendingOperations}) : undefined;
+  const dashboardHtml=apiController?html.replace('<html','<html data-api-release-supported="true"'):html;
   // A project credential is requested only for an explicit live review.
   // Live configuration is target-bound and still needs a separate,
   // short-lived operator confirmation and all coordinator gates.
@@ -164,14 +171,14 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   };
   const clearOneClickReview = (owner: Session) => { const review = owner.sharedOneClickReview; if (review) { review.credentialAbort?.abort(); review.credentialAbort = undefined; if (review.credentialTimer) clearTimeout(review.credentialTimer); review.credential = undefined; review.credentialExpiresAt = undefined; owner.sharedOneClickReview = undefined; } };
   const invalidateShared = (owner: Session) => { clearOneClickReview(owner); if (owner.sharedApproval) { owner.sharedApproval = undefined; owner.sharedLive = undefined; owner.sharedSnapshot = undefined; owner.sharedGeneration = (owner.sharedGeneration ?? 0) + 1; } };
-  const invalidateCredentialConfirmations = (owner: Session) => { clearOneClickReview(owner); owner.sharedApproval = undefined; owner.sharedLive = undefined; owner.sharedSnapshot = undefined; owner.sharedGeneration = (owner.sharedGeneration ?? 0) + 1; owner.approval = undefined; owner.devtestWebApproval = undefined; owner.devtestLive = undefined; owner.clientWebApproval = undefined; owner.sharedReview = undefined; owner.devtestReview = undefined; };
+  const invalidateCredentialConfirmations = (owner: Session) => { apiController?.invalidate(); clearOneClickReview(owner); owner.sharedApproval = undefined; owner.sharedLive = undefined; owner.sharedSnapshot = undefined; owner.sharedGeneration = (owner.sharedGeneration ?? 0) + 1; owner.approval = undefined; owner.devtestWebApproval = undefined; owner.devtestLive = undefined; owner.clientWebApproval = undefined; owner.sharedReview = undefined; owner.devtestReview = undefined; };
   const credentialError = (error: unknown) => error instanceof Error && ["TERMINAL_UNAVAILABLE", "CREDENTIAL_CANCELLED", "CREDENTIAL_TIMEOUT", "CREDENTIAL_REJECTED", "CREDENTIAL_WRONG_TARGET", "CREDENTIAL_VALIDATION_UNAVAILABLE", "CREDENTIAL_SAVE_FAILED"].includes(error.message) ? error.message : "CREDENTIAL_UNAVAILABLE";
   const appSessionFailures = new Set(["SESSION_VAULT_UNAVAILABLE", "SESSION_DIALOG_UNAVAILABLE", "SESSION_DIALOG_START_FAILED", "SESSION_DIALOG_PROCESS_FAILED", "SESSION_DIALOG_CANCELLED", "SESSION_DIALOG_TIMEOUT", "SESSION_DIALOG_INVALID_RESPONSE", "SESSION_AUTH_UNAVAILABLE", "SESSION_CANCELLED"]);
   const invalidateSharedSelection = (owner: Session, id: string, selection?: string, sha?: string | null) => {
     const approval = owner.sharedApproval;
     if (approval && (approval.targetId !== id || selection !== undefined && approval.selection !== selection || sha !== undefined && approval.sha !== sha)) invalidateShared(owner);
   };
-  const invalidate = () => { if (session) clearOneClickReview(session); projectCredentialAbort?.abort(); for (const controller of resultChecks.values()) controller.abort(); session = null; if (expiryTimer) clearTimeout(expiryTimer); expiryTimer = undefined; oauth?.close(); };
+  const invalidate = () => { apiController?.invalidate(); if (session) clearOneClickReview(session); projectCredentialAbort?.abort(); for (const controller of resultChecks.values()) controller.abort(); session = null; if (expiryTimer) clearTimeout(expiryTimer); expiryTimer = undefined; oauth?.close(); };
   const send = (res: ServerResponse, status: number, body: string, contentType = "text/plain; charset=utf-8") => {
     res.writeHead(status, { "Content-Type": contentType, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", "X-Frame-Options": "DENY" }); res.end(body);
   };
@@ -191,7 +198,8 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const sharedReview = /^\/web-only-reconcile\?id=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(req.url ?? "");
     const configMigration = /^\/oauth\/devtest-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
     const commercialConfigMigration = /^\/oauth\/commercial-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
-    if (req.method !== "GET" && !(req.method === "POST" && (configMigration || commercialConfigMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/oauth/commercial-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || (req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke") || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
+    const apiAction=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile)(?:\?id=[a-f0-9-]{36})?$/.test(req.url??'');
+    if (req.method !== "GET" && !(req.method === "POST" && ((apiAction && apiController) || configMigration || commercialConfigMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/oauth/commercial-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || (req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke") || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
     const site = req.headers["sec-fetch-site"], mode = req.headers["sec-fetch-mode"], dest = req.headers["sec-fetch-dest"];
@@ -199,7 +207,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (!(site === "none" || (pin && site === "same-origin")) || mode !== "navigate" || dest !== "document" || origin !== undefined) return send(res, 403, "NAVIGATION_METADATA_INVALID");
       if (pin && session && Date.now() >= session.expires) invalidate();
       const navigationCookie = /^um_session=([a-f0-9]{64})$/.exec(req.headers.cookie ?? "");
-      if (pin && session && navigationCookie && equal(Buffer.from(navigationCookie[1]!), Buffer.from(session.token))) return send(res, 200, html, "text/html; charset=utf-8");
+      if (pin && session && navigationCookie && equal(Buffer.from(navigationCookie[1]!), Buffer.from(session.token))) return send(res, 200, dashboardHtml, "text/html; charset=utf-8");
       if (pin && (pinConsumed || Date.now() >= pin.expiresAt)) return send(res, 403, "PIN_EXPIRED");
       if (pin && lockedUntil && Date.now() >= lockedUntil) { failures = 0; lockedUntil = 0; }
       if (failures >= 5) return send(res, 403, "LOGIN_RATE_LIMITED");
@@ -215,22 +223,33 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       invalidate(); failures = 0; pinConsumed = !!pin; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime, githubGeneration: 0, railwayGeneration: 0 };
       expiryTimer = setTimeout(invalidate, lifetime); expiryTimer.unref();
       res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=900`);
-      return send(res, 200, html, "text/html; charset=utf-8");
+      return send(res, 200, dashboardHtml, "text/html; charset=utf-8");
     }
     if (site !== "same-origin" || !["cors", "same-origin"].includes(String(mode)) || dest !== "empty") return send(res, 403, "FETCH_METADATA_INVALID");
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    if(apiController?.busy()&&!apiAction&&(req.method==='POST'&&req.url!=='/logout'||sharedResult||sharedReview||oneClickPreflight))return send(res,409,'API_MAINTENANCE_IN_PROGRESS');
+    if(apiAction&&req.method==='GET'){
+      if(!apiController)return send(res,404,'API_SUPPORT_NOT_ENABLED');
+      const owner=session;
+      try{const reply=await apiController.handle(req.url!,'GET',req.headers,{owner,valid:()=>session===owner&&Date.now()<owner.expires&&(req.url?.startsWith('/api-release/pending')||req.url?.startsWith('/api-release/result')||oauth?.state()==='CONNECTED')});
+        return send(res,reply.status,JSON.stringify(reply.body),'application/json; charset=utf-8');}
+      catch{return send(res,503,'API_EVIDENCE_UNAVAILABLE')}
+    }
     if ((req.url === "/devtest-app-session/status" || req.url === "/client-app-session/status" || req.url === "/commercial-app-session/status") && req.method === "GET") return send(res, 200, JSON.stringify({ available: typeof liveForTarget(req.url.startsWith("/commercial-")?"commercial":req.url.startsWith("/client-") ? "client-production" : "development-test")?.revokeAppSession === "function", authorizedToDeploy: false }), "application/json; charset=utf-8");
     if ((req.url === "/devtest-project-credential/status" || req.url === "/client-project-credential/status" || req.url === "/commercial-project-credential/status") && req.method === "GET") return send(res, 200, JSON.stringify({ available: !!liveForTarget(req.url.startsWith("/commercial-")?"commercial":req.url.startsWith("/client-") ? "client-production" : "development-test")?.projectCredentials, authorizedToDeploy: false }), "application/json; charset=utf-8");
     if ((projectCredentialsBusy || configMigrationBusy) && (oneClickPreflight || sharedPreflight || sharedResult || sharedReview || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || ["/web-only-oneclick", "/web-only-oneclick/credential", "/web-only-approval", "/web-only-confirm", "/web-only-install", "/devtest-web-live-confirm", "/devtest-web-install"].includes(req.url ?? ""))) return send(res, 409, "OPERATION_IN_PROGRESS");
+    if(apiAction&&(projectCredentialsBusy||configMigrationBusy||appSessionInProgress)&&!req.url?.startsWith('/api-release/pending')&&!req.url?.startsWith('/api-release/result'))return send(res,409,'OPERATION_IN_PROGRESS');
     const candidateRefs = /^\/release-candidate-refs\/(development-test|client-production|commercial)$/.exec(req.url ?? "");
     if (candidateRefs && req.method === "GET") {
       const id = candidateRefs[1]!, source = approvedGitHubRef(id), entries = Object.entries(APPROVED_GITHUB_CANDIDATE_REFS[id] ?? {}).map(([selection, ref]) => ({ selection, ref }));
       invalidateSharedSelection(session, id);
       if (id !== "development-test") session.devtestWebApproval = undefined;
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === id)!;
-      return send(res, 200, JSON.stringify({ instanceId: id, target, refs: [...(source ? [{ selection: "source", ref: source }] : []), ...entries], candidates: namedReleaseCandidates(id), authorizedToDeploy: false }), "application/json; charset=utf-8");
+      return send(res, 200, JSON.stringify({ instanceId: id, target, refs: [...(source ? [{ selection: "source", ref: source }] : []), ...entries,
+        ...(apiController&&id==='commercial'?[{selection:COMMERCIAL_API_BEGIN.id,ref:COMMERCIAL_API_BEGIN.ref}]:[])],
+        candidates: namedReleaseCandidates(id,!!apiController), authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
     const candidateSource = /^\/release-candidate-source\/(development-test|client-production|commercial)(?:\?selection=([a-z0-9-]+))?$/.exec(req.url ?? "");
     if (candidateSource && req.method === "GET") {
@@ -556,6 +575,13 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     }
     if (req.method === "POST") {
       if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
+      if(apiAction){
+        if(!apiController)return send(res,404,'API_SUPPORT_NOT_ENABLED');
+        const owner=session;
+        try{const reply=await apiController.handle(req.url!,'POST',req.headers,{owner,valid:()=>session===owner&&Date.now()<owner.expires&&oauth?.state()==='CONNECTED'});
+          return send(res,reply.status,JSON.stringify(reply.body),'application/json; charset=utf-8');}
+        catch{return send(res,409,'API_OPERATION_BLOCKED')}
+      }
       if (configMigration || commercialConfigMigration) {
         const match=(configMigration??commercialConfigMigration)!, commercial=!!commercialConfigMigration;
         const owner = session, action = match[1], review = match[2];

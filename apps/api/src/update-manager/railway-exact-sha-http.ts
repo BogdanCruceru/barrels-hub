@@ -17,7 +17,7 @@ export function isExactShaHttpTestDouble(value: unknown): value is TestHttp {
 }
 
 /** Fixed Railway endpoint; no redirect following, retries, or raw response logging. */
-async function fixedHttps(request: Request, token: string, requester: typeof httpsRequest = httpsRequest, tokenType: "bearer" | "project" = "bearer"): Promise<Reply> {
+export async function fixedHttps(request: Request, token: string, requester: typeof httpsRequest = httpsRequest, tokenType: "bearer" | "project" = "bearer"): Promise<Reply> {
   return await new Promise(resolve => {
     let settled = false;
     const finish = (reply: Reply) => { if (!settled) { settled = true; clearTimeout(timer); resolve(reply); } };

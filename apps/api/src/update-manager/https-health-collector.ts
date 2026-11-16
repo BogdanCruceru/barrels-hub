@@ -298,6 +298,23 @@ type AuthenticatedSmoke = Readonly<{ status: "AUTHENTICATED_SMOKE_OK" | "BLOCKED
 const authenticatedSmokeProofs = new WeakSet<object>();
 export const isTrustedAuthenticatedWebSmoke = (value: unknown): value is AuthenticatedSmoke => !!value && typeof value === "object" && authenticatedSmokeProofs.has(value);
 
+const apiReadyProofs = new WeakSet<object>();
+export const isTrustedApiReadiness = (v: unknown) => !!v && typeof v === 'object' && apiReadyProofs.has(v);
+/** Public readiness is collected separately from authenticated /me acceptance. */
+export async function collectCommercialApiReadiness() {
+  const started = Date.now(), controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const replies = await Promise.all([HOSTS.commercial!.api, HOSTS.commercial!.web].map(host => read(host, '/api/v1/health/ready', controller.signal)));
+    const ready = replies.map(reply => {
+      if (reply.status !== 200 || !/^application\/json(?:\s*;|$)/i.test(reply.contentType)) return false;
+      try { const body = JSON.parse(reply.body); return body.status === 'ready' && body.protocols?.reassignment === 'reassign-v19-uuid-v1' && body.protocols?.reconciliation === 'reassignment-terminal-v1'; } catch { return false; }
+    });
+    const proof = Object.freeze({ observedAt: started, direct: ready[0] === true, proxy: ready[1] === true });
+    apiReadyProofs.add(proof); return proof;
+  } catch { return null; } finally { clearTimeout(timer); controller.abort(); }
+}
+
 /** Existing app session only; no login, refresh, secret persistence or arbitrary origin. */
 export async function collectAuthenticatedWebSmoke(targetId: unknown, credential: { token: string; userId: string } | null): Promise<AuthenticatedSmoke> {
   const fixed = approvedWebOnlyTarget(targetId), started = Date.now(), controller = new AbortController();

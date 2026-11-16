@@ -1,4 +1,5 @@
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
+import { COMMERCIAL_API_BEGIN } from './api-release-profile';
 export type ApprovedTarget = Readonly<{ id: string; projectId: string; environmentId: string; apiServiceId: string; webServiceId: string }>;
 const entries: ApprovedTarget[] = [
   { id: "development-test", projectId: "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941", environmentId: "d1e67287-4880-47c7-aae5-f98f48141298", apiServiceId: "c1bb2912-88df-49d1-9d47-d8de2338050c", webServiceId: "424378c4-f2a9-48b1-a95c-620871339aa8" },
@@ -39,6 +40,7 @@ export const APPROVED_GITHUB_CANDIDATE_REFS: Readonly<Record<string, Readonly<Re
   commercial: Object.freeze({ [COMMERCIAL_IPHONE.selection]: COMMERCIAL_IPHONE.ref }),
 });
 export function approvedGitHubRef(instanceId: string, selection = "source"): string | null {
+  if (instanceId === COMMERCIAL_API_BEGIN.targetId && selection === COMMERCIAL_API_BEGIN.id) return COMMERCIAL_API_BEGIN.ref;
   if (!Object.hasOwn(APPROVED_GITHUB_SOURCE_REFS, instanceId)) return null;
   if (selection === "source") return APPROVED_GITHUB_SOURCE_REFS[instanceId] ?? null;
   const refs = APPROVED_GITHUB_CANDIDATE_REFS[instanceId];
@@ -55,8 +57,11 @@ const namedCandidates = Object.freeze([
     sourcePatchSha: "f2b73e6992f38c5693dbb401bc4f339f3b630551",
   }),
 ]);
-export function namedReleaseCandidates(instanceId: string) {
-  return namedCandidates.filter(candidate => candidate.instanceId === instanceId).map(candidate => ({
+export function namedReleaseCandidates(instanceId: string, includeApi = false) {
+  const web = namedCandidates.filter(candidate => candidate.instanceId === instanceId).map(candidate => ({
     ...candidate, ref: approvedGitHubRef(candidate.instanceId, candidate.selection),
   })).filter(candidate => candidate.ref !== null);
+  return [...web, ...(includeApi && instanceId === COMMERCIAL_API_BEGIN.targetId ? [{instanceId,
+    selection:COMMERCIAL_API_BEGIN.id,label:'Corecție API BEGIN și loguri sigure',scope:'API_ONLY' as const,
+    sha:COMMERCIAL_API_BEGIN.candidate,sourcePatchSha:COMMERCIAL_API_BEGIN.candidate,ref:COMMERCIAL_API_BEGIN.ref}] : [])];
 }
