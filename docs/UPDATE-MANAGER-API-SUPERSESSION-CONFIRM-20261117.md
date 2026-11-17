@@ -1,5 +1,13 @@
 # Commercial administrative recovery confirmation — 2026-11-17
 
+## Desktop delivery and owner handoff — 2026-11-17
+
+The separately authorized pinned commit `5ccbaaa750b6c46bf49e4ebc9b0311ed98d13138` is now published and active via the Desktop shortcut. The six Railway service sources tracked other branches, the checked workflow was manual, and all six active deployment IDs and statuses matched before and after publication. The previous `b38427e` installation and its verified shortcut copy remain available for rollback with current state.
+
+Desktop launch and Railway viewer connection passed. The journal passed read-only integrity and byte-hash checks, with three prior Web confirmations and the original `STOPPED / RECONCILIATION_REQUIRED` operation retaining `SIGNAL=UNKNOWN`. `UNKNOWN_SUPERSEDED` remained absent at handoff. Existing DPAPI credentials were retained. Four files matched their original hashes and the viewer credential was renewed by the normal connected startup. The protected local installation receipt records the shortcut and rollback paths.
+
+At 22:08 Europe/Bucharest the installed verifier returned a trusted compound cold-stop recovery review for Commercial e24 G2, deployment `ea6c848f-ac9a-424c-9d11-cb12cd124e0c` and sole running replica `2786701c-03ea-4868-9348-61dbfa140a61`. Commercial is selected in Update Manager. The owner clicks **Verifică recuperarea generației API**, checks the displayed G2 ID and presses **OK**. The installed version collects fresh evidence after OK and appends only if the same recovery still passes. The owner's normal API installation is a separate action after the manager reports the recovery recorded. No hosted mutations or journal supersession were performed during delivery.
+
 ## Scope and verified state
 
 This is a local correction, not a Desktop delivery or real-journal reconciliation. Installed manager remains `b38427efe1f46756ac3d40555c39d00a23e0a98e`. The existing Commercial baseline G2 is deployment `ea6c848f-ac9a-424c-9d11-cb12cd124e0c`, replica `2786701c-03ea-4868-9348-61dbfa140a61`, application `e24a1e8c81245eeaf079917c59baa5cb4422b29b`. The prior recovery's technical and authenticated checks are reused. A fresh read-only Railway overview in this task confirms that same SUCCESS deployment, one running replica, no pending work/failures and unchanged Commercial Web. No Stop, signal, Remove, restart or deployment was sent. Candidate `70ec476...` is not installed.

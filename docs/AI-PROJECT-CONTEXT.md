@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial recovery confirmation — Desktop delivered, 2026-11-17
+
+Update Manager `5ccbaaa750b6c46bf49e4ebc9b0311ed98d13138` is published on `codex/fix-api-supersession-confirm-20261117` and installed on Desktop. Commercial e24 G2 remains the sole active API generation. The installed verifier passed a fresh read-only recovery review. The owner still needs to use **Verifică recuperarea generației API** and confirm the append. The real journal and original UNKNOWN SIGNAL were verified intact before handoff. See the [delivery record and owner action](UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md#desktop-delivery-and-owner-handoff--2026-11-17). The local-correction entry below records its earlier authorization boundary.
+
 ## Commercial recovery confirmation — current local follow-up, 2026-11-17
 
 Commercial e24 G2 is running at deployment `ea6c848f-ac9a-424c-9d11-cb12cd124e0c`; its earlier technical/authenticated checks are reused and a fresh overview confirms one replica, no pending work and unchanged Web. The real journal remains byte-identical, original f63ec923 remains STOPPED/SIGNAL UNKNOWN, and UNKNOWN_SUPERSEDED is absent after the failed confirmation. [The focused diagnosis and local correction](UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md) addresses proof expiry while the confirmation dialog is open, preserves the 30-second evidence gate, binds a fresh post-consent review to the same generation/configuration/checkpoint and exposes safe refusal codes. The historical HTTP refusal code was not retained; expiry is reproduced, not asserted retrospectively as the only possible cause. Publication, Desktop delivery and real-journal confirmation remain separately unauthorized. No Railway mutation or candidate installation occurred in this follow-up. Older stopped-G1/no-replacement paragraphs below retain their dated provenance and do not describe G2's current running state.
