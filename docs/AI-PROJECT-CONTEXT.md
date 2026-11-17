@@ -2,7 +2,7 @@
 
 ## Commercial API stop and durable progress — 2026-11-17
 
-Commercial API e24 G2 is stopped. Operator attempt `3e55420c-9d36-4bf2-b0f7-7c8e67601268` has one native Stop claim recorded as REMOVE/UNKNOWN and no Dispatch. Railway shows the stopped deployment retained in active references and zero running replicas. Scoped drain evidence reports zero pending and unresolved work. Process exit remains unverified. A local Update Manager correction can continue the same attempt after exact terminal Railway removal of the deployment and replica, fresh drain readback and the existing safety checks. Current Desktop remains on `75b033b`. Separate approval is required for delivery and for the one planned removal. See the [incident record and continuation procedure](UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#commercial-g2-retirement-and-continuation). The earlier READY entry below predates this Stop.
+Update Manager Desktop `7f6adf8` was published on its dedicated branch and installed. After the single approved Railway Remove, direct readback showed Commercial e24 G2 and its exact replica REMOVED, with no active API generation. The scoped drain was COMPLETE with zero pending and unresolved work. The previous baseline remained eligible for redeploy and rollback. Attempt `3e55420c-9d36-4bf2-b0f7-7c8e67601268` retains the historical REMOVE/UNKNOWN Stop claim and has no Dispatch. The installed UI offered dispatch-only continuation for the owner. See the [operational receipt and handoff](UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#commercial-g2-retirement-completed). The earlier READY entry below predates the Stop and retirement.
 
 ## Commercial native API confirmation and session — Desktop delivered, 2026-11-17
 
