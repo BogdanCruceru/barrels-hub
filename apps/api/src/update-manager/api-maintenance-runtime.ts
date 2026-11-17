@@ -13,14 +13,15 @@ export type ApiPreflight = Readonly<{ profileId: string; observedAt: number; bas
   recoveryExpiresAt: number; compatibilityHash: string; recoverySummary: unknown;
   checks: Record<'source'|'compatibility'|'identity'|'configuration'|'rollback'|'recovery'|'schema'|'workers'|'ssh', 'PASS'|'UNKNOWN'> & {operator?:'PASS'|'UNKNOWN'};
   processControl?: 'OPERATOR_CONSOLE_V1' }>;
-export type ApiOperatorStep = Readonly<{ kind:'OPERATOR_CONSOLE_V1';operationId:string;command:string;expiresAt:number }>;
+export type ApiOperatorStep = Readonly<{ kind:'OPERATOR_CONSOLE_V1';operationId:string;command:string;issuedAt:number;expiresAt:number }>;
 export type ApiPostcheck = Readonly<{ operationId: string; deploymentId: string; candidate: string; readiness: boolean;
   authenticated: boolean; workers: boolean; configuration: boolean; webUnchanged: boolean; oldRemoved: boolean; singleGeneration: boolean }>;
 export interface ApiRuntime {
   readonly mode: 'LIVE' | 'SIMULATED';
+  readonly assistedCommandMs?: number;
   trusted(value: unknown): boolean;
   preflight(): Promise<ApiPreflight>;
-  signal(operation: ApiOperation, permit:ApiMutationPermit, valid?:()=>boolean): Promise<'ACKNOWLEDGED'|'UNKNOWN'>;
+  signal(operation: ApiOperation, permit:ApiMutationPermit, valid?:()=>boolean, sessionExpiresAt?:number): Promise<'ACKNOWLEDGED'|'UNKNOWN'>;
   waitForDrain(operation: ApiOperation): Promise<ApiDrain>;
   safeBoundary(operation: ApiOperation, step: 'REMOVE'|'DISPATCH'): Promise<boolean>;
   remove(operation: ApiOperation, permit:ApiMutationPermit, valid?:()=>boolean): Promise<'ACKNOWLEDGED'|'UNKNOWN'>;

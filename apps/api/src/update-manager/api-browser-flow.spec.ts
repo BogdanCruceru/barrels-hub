@@ -35,6 +35,25 @@ async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={}
  return{page,simulation,file,store,origin};
 }
 describe('API graphical flow — real local browser, simulated Railway, temporary journal',()=>{
+ it('does not install or invent an operation when confirmation is blocked by the session deadline',async()=>{
+  const h=await setup();h.page.on('dialog',d=>d.accept());
+  await h.page.route('**/api-release/confirm',route=>route.fulfill({json:{scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,
+    state:'BLOCKED',reason:'API_ASSISTED_SESSION_TOO_SHORT'}}));
+  await h.page.click('#primary-oneclick');
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toMatch(/sesiunea locală nu mai permite/i);
+  expect(readApiReleaseOperations(h.file).operations).toEqual([]);expect(h.simulation.calls()).toEqual(['PREFLIGHT']);
+ });
+ it('shows structured signal uncertainty after read-only reconciliation without claiming a no-effect result',async()=>{
+  const h=await setup({signal:'UNKNOWN'});h.page.on('dialog',d=>d.accept());await h.page.click('#primary-oneclick');
+  await h.page.waitForFunction(()=>document.getElementById('oneclick-recovery')!.textContent!.includes('Verifică rezultatul API'));
+  await h.page.route('**/api-release/result?*',route=>route.fulfill({json:{scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,
+    state:'RECONCILIATION_REQUIRED',reason:'API_NO_CONFIRMED_DISPATCH_RECEIPT',mode:'SIMULATED',diagnostic:{readOnly:true,status:'SIGNAL_UNCONFIRMED',
+      oldIdentity:true,oldStatus:'SUCCESS',oldProcess:'RUNNING',webUnchanged:true,signalMarkers:0,drain:'UNVERIFIED',processExit:'UNVERIFIED',commandExpired:true}}}));
+  await h.page.getByRole('button',{name:'Verifică rezultatul API',exact:true}).click();
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain('Semnalul SIGTERM nu este confirmat');
+  expect(await h.page.locator('#oneclick-result').innerText()).toContain('Nu există un deployment confirmat de verificat');
+  expect(h.simulation.calls().filter(c=>c==='SIGNAL')).toHaveLength(1);expect(h.simulation.calls()).not.toContain('DISPATCH');
+ });
  it('filters only confirmations on the selected instance and resets the previous API choice',async()=>{
   const h=await setup();
   await h.page.route('**/release-candidate-refs/*',async route=>{
@@ -65,14 +84,16 @@ describe('API graphical flow — real local browser, simulated Railway, temporar
  });
  it('renders a synthetic assisted packet without a success checkbox or exposing it after completion',async()=>{
   const h=await setup();let complete=false;
+  const issuedAt=Date.now();
   const command=`node -e 'eval(Buffer.from("${Buffer.from("throw Error('SIMULATED_ONLY_NEVER_EXECUTE')").toString('base64')}","base64").toString())'`;
   await h.page.route('**/api-release/result?*',route=>{
    const id=new URL(route.request().url()).searchParams.get('id');return route.fulfill({json:{scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,mode:'SIMULATED',
-    state:complete?'VERIFIED_SUCCESS':'RUNNING',operation:{steps:[{kind:'SIGNAL'}]},...(complete?{}:{operatorStep:{kind:'OPERATOR_CONSOLE_V1',operationId:id,command,expiresAt:Date.now()+60000}})}});
+    state:complete?'VERIFIED_SUCCESS':'RUNNING',operation:{steps:[{kind:'SIGNAL'}]},...(complete?{}:{operatorStep:{kind:'OPERATOR_CONSOLE_V1',operationId:id,command,issuedAt,expiresAt:issuedAt+600000}})}});
   });
   h.page.on('dialog',d=>d.accept());await h.page.click('#primary-oneclick');
   const field=h.page.getByRole('textbox',{name:'Comanda unică pentru consola API Commercial'});await field.waitFor();
   expect(await field.inputValue()).toBe(command);expect(await field.getAttribute('readonly')).not.toBeNull();
+  expect(await h.page.getByRole('timer').innerText()).toMatch(/Timp rămas: (10:00|09:5\d).*10 minute/);
   expect(await h.page.getByRole('button',{name:'Copiază comanda unică'}).isEnabled()).toBe(true);expect(await h.page.getByText('Nu o repeta la eroare sau deconectare.',{exact:false}).count()).toBe(1);
   complete=true;await h.page.waitForFunction(()=>document.getElementById('oneclick-result')!.textContent!.includes('Actualizare API instalată și verificată'));
   expect(await field.count()).toBe(0);expect(h.simulation.calls().filter(c=>c==='DISPATCH')).toHaveLength(1);
@@ -83,6 +104,17 @@ describe('API graphical flow — real local browser, simulated Railway, temporar
   h.page.on('dialog',d=>d.accept());await h.page.click('#primary-oneclick');
   await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toMatch(/Rezultatul verificării sau operațiunii API este neconfirmat/i);
   expect(await h.page.getByRole('button',{name:'Copiază comanda unică'}).count()).toBe(0);
+ });
+ it('counts down the fixed expiry and disables copying without refreshing the command',async()=>{
+  const h=await setup(),issuedAt=Date.now()-598000,expiresAt=issuedAt+600000;
+  const command=`node -e 'eval(Buffer.from("eA==","base64").toString())'`;
+  await h.page.route('**/api-release/result?*',route=>{const id=new URL(route.request().url()).searchParams.get('id');return route.fulfill({json:{scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,
+    mode:'SIMULATED',state:'RUNNING',operatorStep:{kind:'OPERATOR_CONSOLE_V1',operationId:id,command,issuedAt,expiresAt}}})});
+  h.page.on('dialog',d=>d.accept());await h.page.click('#primary-oneclick');
+  await h.page.getByRole('timer').waitFor();
+  await expect.poll(()=>h.page.getByRole('button',{name:'Copiază comanda unică'}).isDisabled(),{timeout:5000}).toBe(true);
+  expect(await h.page.getByRole('timer').innerText()).toContain('00:00');
+  expect(h.simulation.calls().filter(c=>c==='SIGNAL')).toHaveLength(1);
  });
  it('requires explicit Commercial maintenance/recovery confirmation and displays simulated API-only success',async()=>{
   const h=await setup();let dialogs=0;h.page.on('dialog',async dialog=>{dialogs++;expect(dialog.message()).toContain(p.candidate);expect(dialog.message()).toContain('fereastra de mentenanță');await dialog.accept()});

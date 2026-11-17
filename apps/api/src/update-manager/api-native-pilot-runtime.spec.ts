@@ -76,10 +76,53 @@ async function approve(h:ReturnType<typeof setup>){
   return h.coordinator.confirm(review.challenge,'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>true);
 }
 async function begin(h:ReturnType<typeof setup>){
-  const op=await approve(h),work=h.coordinator.execute(op.id,()=>true);
+  const op=await approve(h),work=h.coordinator.execute(op.id,()=>true,Date.now()+15*60000);
   await vi.waitFor(()=>expect(h.runtime.operatorStep?.(op.id)).not.toBeNull());return{op,work};
 }
 describe('Commercial native pilot — provider/SQL mocked, same temporary durable journal',()=>{
+  it('provides a full ten-minute assisted command independently of the two-minute start authorization',async()=>{
+    vi.useFakeTimers();const h=setup(),{op,work}=await begin(h),packet=h.runtime.operatorStep!(op.id)!;
+    expect(packet.expiresAt-Date.now()).toBeGreaterThan(590000);
+    expect(packet.expiresAt-packet.issuedAt).toBe(600000);
+    expect(packet.expiresAt).toBeGreaterThan(op.startBy);
+    await vi.advanceTimersByTimeAsync(9*60000);
+    expect(h.runtime.operatorStep!(op.id)).not.toBeNull();expect(f.mutations).toEqual([]);
+    await vi.advanceTimersByTimeAsync(61000);
+    expect((await work).state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual([]);
+  });
+  it.each([undefined,0,11*60000])('blocks an insufficient session budget %s before creating a release attempt',async remaining=>{
+    const h=setup(),context={owner:{},valid:()=>true,expiresAt:remaining===undefined?undefined:Date.now()+remaining};
+    const controller=new ApiReleaseController({runtime:h.runtime,store:()=>h.store,read:()=>readApiReleaseOperations(h.file)});
+    expect((await controller.handle('/api-release/prepare','GET',{},context)).body).toMatchObject({state:'BLOCKED',reason:'API_ASSISTED_SESSION_TOO_SHORT'});
+    expect(h.store.apiOnly().list()).toEqual([]);expect(f.mutations).toEqual([]);
+  });
+  it('checks the session again at confirmation without renewing it or recording an approval',async()=>{
+    const h=setup(),context={owner:{},valid:()=>true,expiresAt:Date.now()+15*60000};
+    const controller=new ApiReleaseController({runtime:h.runtime,store:()=>h.store,read:()=>readApiReleaseOperations(h.file)});
+    const review:any=(await controller.handle('/api-release/prepare','GET',{},context)).body;
+    expect(review.state).toBe('REVIEW_REQUIRED');context.expiresAt=Date.now()+11*60000;
+    const result=await controller.handle('/api-release/confirm','POST',{'x-update-manager-review':review.challenge,'x-update-manager-api-consent':'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED'},context);
+    expect(result.body).toMatchObject({state:'BLOCKED',reason:'API_ASSISTED_SESSION_TOO_SHORT'});expect(h.store.apiOnly().list()).toEqual([]);
+  });
+  it('refuses an insufficient operation or recovery window instead of issuing a shortened command',async()=>{
+    const h=setup();f.recovery.expiresAt=Date.now()+11*60000;
+    expect(await h.coordinator.prepare(()=>true)).toMatchObject({state:'BLOCKED',stops:expect.arrayContaining(['API_ASSISTED_RECOVERY_TIME_REQUIRED'])});
+    expect(h.store.apiOnly().list()).toEqual([]);expect(h.runtime.operatorStep!('11111111-1111-4111-8111-111111111111')).toBeNull();
+  });
+  it('checks the remaining session before claiming SIGNAL even when called without the controller',async()=>{
+    const h=setup(),op=await approve(h);
+    expect(await h.coordinator.execute(op.id,()=>true,Date.now()+11*60000)).toMatchObject({state:'RECONCILIATION_REQUIRED',reason:'API_ASSISTED_TIME_REQUIRED'});
+    expect(h.store.apiOnly().inspect(op.id)?.steps).toEqual([]);expect(f.mutations).toEqual([]);
+  });
+  it('withdraws a ten-minute command on disconnect and does not reissue after reconciliation',async()=>{
+    vi.useFakeTimers();const h=setup(),op=await approve(h);let valid=true;
+    const work=h.coordinator.execute(op.id,()=>valid,Date.now()+15*60000);
+    await vi.waitFor(()=>expect(h.runtime.operatorStep!(op.id)).not.toBeNull());
+    await vi.advanceTimersByTimeAsync(8*60000);valid=false;await vi.advanceTimersByTimeAsync(1000);
+    expect((await work).state).toBe('RECONCILIATION_REQUIRED');expect(h.runtime.operatorStep!(op.id)).toBeNull();
+    await h.coordinator.reconcile(op.id,()=>true);expect(f.mutations).toEqual([]);
+    expect(await h.coordinator.execute(op.id,()=>true,Date.now()+15*60000)).toMatchObject({state:'BLOCKED'});
+  });
   it('keeps Web journal readers compatible and same-target Web admission blocked until durable API success',async()=>{
     const h=setup(),{op,work}=await begin(h);
     const webBaseline={apiSha:COMMERCIAL_IPHONE.baseline,webSha:COMMERCIAL_IPHONE.baseline,
@@ -122,13 +165,15 @@ describe('Commercial native pilot — provider/SQL mocked, same temporary durabl
     expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('BLOCKED');expect(f.mutations).toEqual(['REMOVE']);
   });
   it('expires a handed-off command, keeps the durable fence after manager restart and never reissues it',async()=>{
-    vi.useFakeTimers();const h=setup(),op=await approve(h),work=h.coordinator.execute(op.id,()=>true);
+    vi.useFakeTimers();const h=setup(),op=await approve(h),work=h.coordinator.execute(op.id,()=>true,Date.now()+15*60000);
     await vi.waitFor(()=>expect(h.runtime.operatorStep?.(op.id)).not.toBeNull());
     const restarted=setup().runtime,other=new ApiExecutionCoordinator(h.store.apiOnly(),restarted);
     expect(restarted.operatorStep!(op.id)).toBeNull();expect((await other.execute(op.id,()=>true)).state).toBe('BLOCKED');
-    await vi.advanceTimersByTimeAsync(121000);expect((await work).state).toBe('RECONCILIATION_REQUIRED');
+    await vi.advanceTimersByTimeAsync(601000);expect((await work).state).toBe('RECONCILIATION_REQUIRED');
     expect(f.mutations).toEqual([]);expect(h.store.apiOnly().inspect(op.id)?.steps[0]?.outcome).toBe('UNKNOWN');
-    expect((await other.reconcile(op.id,()=>true)).state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual([]);
+    const result=await other.reconcile(op.id,()=>true);
+    expect(result.state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual([]);
+    expect(result).toMatchObject({reason:'API_NO_CONFIRMED_DISPATCH_RECEIPT',diagnostic:{readOnly:true,status:'SIGNAL_UNCONFIRMED',oldProcess:'RUNNING',signalMarkers:0}});
   });
   it.each(['remove','dispatch'] as const)('does not retry an uncertain %s after restart or reconciliation',async stage=>{
     const h=setup(),{op,work}=await begin(h);f[stage]='UNKNOWN';f.drain='COMPLETE';expect((await work).state).toBe('RECONCILIATION_REQUIRED');
@@ -153,10 +198,10 @@ describe('Commercial native pilot — provider/SQL mocked, same temporary durabl
   });
   it('revalidates the operator session after awaited metadata before exposing any command',async()=>{
     const h=setup(),op=await approve(h);let valid=true;f.readHook=()=>{valid=false};
-    expect((await h.coordinator.execute(op.id,()=>valid)).state).toBe('RECONCILIATION_REQUIRED');expect(h.runtime.operatorStep!(op.id)).toBeNull();expect(f.mutations).toEqual([]);
+    expect((await h.coordinator.execute(op.id,()=>valid,Date.now()+15*60000)).state).toBe('RECONCILIATION_REQUIRED');expect(h.runtime.operatorStep!(op.id)).toBeNull();expect(f.mutations).toEqual([]);
   });
   it('exposes the held packet only to the approving local owner and withdraws it on session invalidation',async()=>{
-    vi.useFakeTimers();const h=setup(),owner={},context={owner,valid:()=>true};
+    vi.useFakeTimers();const h=setup(),owner={},context={owner,valid:()=>true,expiresAt:Date.now()+15*60000};
     const controller=new ApiReleaseController({runtime:h.runtime,store:()=>h.store,read:()=>readApiReleaseOperations(h.file)});
     const review:any=(await controller.handle('/api-release/prepare','GET',{},context)).body;
     const approved:any=(await controller.handle('/api-release/confirm','POST',{'x-update-manager-review':review.challenge,

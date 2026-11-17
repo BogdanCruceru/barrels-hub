@@ -233,7 +233,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     if(apiAction&&req.method==='GET'){
       if(!apiController)return send(res,404,'API_SUPPORT_NOT_ENABLED');
       const owner=session;
-      try{const reply=await apiController.handle(req.url!,'GET',req.headers,{owner,valid:()=>session===owner&&Date.now()<owner.expires&&(req.url?.startsWith('/api-release/pending')||req.url?.startsWith('/api-release/result')||oauth?.state()==='CONNECTED')});
+      try{const reply=await apiController.handle(req.url!,'GET',req.headers,{owner,expiresAt:owner.expires,valid:()=>session===owner&&Date.now()<owner.expires&&(req.url?.startsWith('/api-release/pending')||req.url?.startsWith('/api-release/result')||oauth?.state()==='CONNECTED')});
         return send(res,reply.status,JSON.stringify(reply.body),'application/json; charset=utf-8');}
       catch{return send(res,503,'API_EVIDENCE_UNAVAILABLE')}
     }
@@ -604,7 +604,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if(apiAction){
         if(!apiController)return send(res,404,'API_SUPPORT_NOT_ENABLED');
         const owner=session;
-        try{const reply=await apiController.handle(req.url!,'POST',req.headers,{owner,valid:()=>session===owner&&Date.now()<owner.expires&&oauth?.state()==='CONNECTED'});
+        try{const reply=await apiController.handle(req.url!,'POST',req.headers,{owner,expiresAt:owner.expires,valid:()=>session===owner&&Date.now()<owner.expires&&oauth?.state()==='CONNECTED'});
           return send(res,reply.status,JSON.stringify(reply.body),'application/json; charset=utf-8');}
         catch{return send(res,409,'API_OPERATION_BLOCKED')}
       }

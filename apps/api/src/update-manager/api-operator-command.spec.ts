@@ -7,7 +7,7 @@ import { COMMERCIAL_API_BEGIN as p } from './api-release-profile';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 
 const instance='22222222-2222-4222-8222-222222222222',deployment='11111111-1111-4111-8111-111111111111',id='44444444-4444-4444-8444-444444444444';
-function fixture(change='none'){
+function fixture(change='none',durationMs=60000){
   const t=approvedWebOnlyTarget('commercial')!,events:string[]=[],files=new Set<string>(),out:string[]=[],err:string[]=[];
   let clock=Date.now();
   const env:Record<string,string>={RAILWAY_PROJECT_ID:t.projectId,RAILWAY_ENVIRONMENT_ID:t.environmentId,RAILWAY_SERVICE_ID:t.apiServiceId,
@@ -31,7 +31,7 @@ function fixture(change='none'){
   };
   const kill=vi.fn(()=>{events.push('signal');if(change==='signal_error')throw Error('synthetic signal failure')});
   const command=buildApiProcessCommand(instance,deployment,p.baseline,{operationId:id,process:{kind:'OPERATOR_CONSOLE_V1',instanceId:instance},
-    approvedAt:Date.now()-1000,windowEnds:Date.now()+(change==='expired'?-1:60000),evidenceHash:'a'.repeat(64),environmentHash,environmentKeys:keys});
+    approvedAt:Date.now()-1000,windowEnds:Date.now()+(change==='expired'?-1:durationMs),evidenceHash:'a'.repeat(64),environmentHash,environmentKeys:keys});
   const script=Buffer.from(/Buffer\.from\("([A-Za-z0-9+/=]+)"/.exec(command)![1]!,'base64').toString();
   const run=async()=>{
     const proc={pid:900,kill,stdout:{write:(s:string)=>out.push(s)},stderr:{write:(s:string)=>err.push(s)},exitCode:0};
@@ -43,9 +43,13 @@ function fixture(change='none'){
     };
     await new Script(script).runInNewContext({require:req,process:proc,Buffer,Date:class extends Date{static override now(){return clock}}});return proc;
   };
-  return{run,kill,files,events,out,err,command};
+  return{run,kill,files,events,out,err,command,advance:(ms:number)=>{clock+=ms}};
 }
 describe('Single assisted packet — synthetic procfs; no real signal or hosted execution',()=>{
+  it('allows execution near the ten-minute deadline but refuses execution at expiry',async()=>{
+    const timely=fixture('none',600000);timely.advance(599999);expect((await timely.run()).exitCode).toBe(0);expect(timely.kill).toHaveBeenCalledOnce();
+    const expired=fixture('none',600000);expired.advance(600000);expect((await expired.run()).exitCode).toBe(1);expect(expired.kill).not.toHaveBeenCalled();
+  });
   it('durably fences before one marker and one direct SIGTERM without SQL, credentials or a shell retry',async()=>{
     const f=fixture();expect((await f.run()).exitCode).toBe(0);expect(f.kill).toHaveBeenCalledExactlyOnceWith(9,'SIGTERM');
     expect(f.events).toEqual(['claim','fence','fsync','close','marker','signal']);expect(f.out.join('')).toContain('ACKNOWLEDGED');

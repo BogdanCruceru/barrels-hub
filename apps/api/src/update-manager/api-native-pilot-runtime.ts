@@ -3,6 +3,7 @@ import { COMMERCIAL_API_BEGIN as profile, apiUuid, type ApiBaseline } from './ap
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { consumeApiMutationPermit } from './api-release-journal';
 import { buildApiProcessCommand } from './api-process-transport';
+import { API_ASSISTED_COMMAND_MS, API_ASSISTED_DRAIN_MS } from './api-maintenance-timing';
 import { inspectCommercialDatabase, isApiDatabaseInspection } from './api-commercial-inspection';
 import { collectVerifiedApiSource, isTrustedApiSource } from './github-candidate';
 import { collectCommercialApiReadiness, isTrustedApiReadiness, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke } from './https-health-collector';
@@ -19,7 +20,7 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
   let handoff:{step:ApiOperatorStep;valid:()=>boolean}|undefined;
   const sourceValid=(source:Awaited<ReturnType<typeof collectVerifiedApiSource>>)=>!!source&&isTrustedApiSource(source)&&source.observedAt<=Date.now()&&source.observedAt+30000>Date.now();
   const runtime:ApiRuntime={
-    mode:'LIVE',trusted:v=>!!v&&typeof v==='object'&&proofs.has(v),
+    mode:'LIVE',assistedCommandMs:API_ASSISTED_COMMAND_MS,trusted:v=>!!v&&typeof v==='object'&&proofs.has(v),
     async preflight(){
       const observedAt=Date.now(),checks:ApiPreflight['checks']={source:'UNKNOWN',compatibility:'UNKNOWN',identity:'UNKNOWN',configuration:'UNKNOWN',
         rollback:'UNKNOWN',recovery:'UNKNOWN',schema:'UNKNOWN',workers:'UNKNOWN',ssh:'UNKNOWN',operator:'UNKNOWN'};
@@ -53,19 +54,22 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
       return seal({profileId:profile.id,observedAt,baseline,checks,checkpointHash,compatibilityHash,recoverySummary,recoveryExpiresAt,processControl:'OPERATOR_CONSOLE_V1' as const});
     },
     operatorStep(id){return handoff?.step.operationId===id&&handoff.valid()&&Date.now()<handoff.step.expiresAt?handoff.step:null},
-    async signal(operation,permit,valid=()=>true){
+    async signal(operation,permit,valid=()=>true,sessionExpiresAt){
       if(!valid()||!options.executionEnabled||!consumeApiMutationPermit(permit,operation,'SIGNAL'))return 'UNKNOWN';
       try{
         const data=await readApiRailway(options.credentials,operation.baseline.deploymentId),env=apiOperatorEnvironment(data);
         if(!valid()||!env||!apiOldIdentity(data.old,operation.baseline)||!apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||
           data.old.instances[0].status!=='RUNNING'||inspectNativePilotConfiguration(data)!==operation.baseline.configurationHash)return 'UNKNOWN';
-        const expiresAt=Math.min(Date.now()+120000,operation.startBy,operation.windowEnds);
-        if(Date.now()>=expiresAt)return 'UNKNOWN';
+        const issuedAt=Date.now(),expiresAt=issuedAt+API_ASSISTED_COMMAND_MS;
+        // startBy authorizes STARTING the one-use handoff, not its execution expiry.
+        // Never issue a shortened packet or rely on a session auto-renewal.
+        if(issuedAt>=operation.startBy||expiresAt+API_ASSISTED_DRAIN_MS>operation.windowEnds||
+          !Number.isSafeInteger(sessionExpiresAt)||expiresAt+API_ASSISTED_DRAIN_MS>sessionExpiresAt!)return 'UNKNOWN';
         const command=buildApiProcessCommand(operation.baseline.instanceId,operation.baseline.deploymentId,profile.baseline,
           {operationId:operation.id,process:operation.baseline.process,approvedAt:operation.approvedAt,windowEnds:expiresAt,
             evidenceHash:operation.evidenceHash,environmentHash:env.hash,environmentKeys:env.keys});
-        handoff={valid,step:Object.freeze({kind:'OPERATOR_CONSOLE_V1',operationId:operation.id,command,expiresAt})};
-        const drainDeadline=Math.min(expiresAt+60000,operation.windowEnds);
+        handoff={valid,step:Object.freeze({kind:'OPERATOR_CONSOLE_V1',operationId:operation.id,command,issuedAt,expiresAt})};
+        const drainDeadline=expiresAt+API_ASSISTED_DRAIN_MS;
         while(valid()&&Date.now()<drainDeadline){
           const drain=await readApiDrain(options.credentials,operation);
           if(drain.contradictions||drain.relaunch)return 'UNKNOWN';
@@ -153,8 +157,19 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
             after.api.activeDeployments[0].instances?.length===1&&after.api.activeDeployments[0].instances[0].id===candidate.instances[0].id&&after.api.activeDeployments[0].instances[0].status==='RUNNING'});
       }finally{clearInterval(cancellation);abort.abort();await app?.dispose?.().catch(()=>false)}
     },
-    async diagnose(operation){const data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
-      return {readOnly:true,oldIdentity:apiOldIdentity(data.old,operation.baseline),oldStatus:data.old?.status,webUnchanged:apiWebUnchanged(data,operation.baseline)}}
+    async diagnose(operation){
+      const data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
+      const identity=apiOldIdentity(data.old,operation.baseline),signal=operation.steps.find(s=>s.kind==='SIGNAL');
+      const drain=signal?await readApiDrain(options.credentials,operation):null;
+      return {readOnly:true,status:!identity?'IDENTITY_DRIFT':!signal?'NO_SIGNAL_CLAIM':drain?.signalMarkers===0?'SIGNAL_UNCONFIRMED':
+          drain?.status==='COMPLETE'?'STOPPED_BEFORE_DISPATCH':'DRAIN_OR_EXIT_UNCONFIRMED',
+        oldIdentity:identity,oldStatus:data.old?.status,oldProcess:identity?data.old.instances[0].status:'UNKNOWN',
+        webUnchanged:apiWebUnchanged(data,operation.baseline),signalMarkers:drain?.signalMarkers??null,
+        drain:drain?.status??'UNVERIFIED',processExit:drain?.processExit??'UNVERIFIED',
+        relaunch:drain?.relaunch??false,contradictions:drain?.contradictions??false,
+        // Conservative upper bound also covers older two-minute packets. Not proof of no effect.
+        commandExpired:Date.now()>=operation.startBy+API_ASSISTED_COMMAND_MS};
+    }
   };
   return Object.freeze(runtime);
 }

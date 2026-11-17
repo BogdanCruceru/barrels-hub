@@ -1,5 +1,7 @@
 # Commercial API: initial setup for a personal Update Manager operation
 
+**Superseded after the first personal attempt:** [the current blocker and local ten-minute correction](UPDATE-MANAGER-API-ASSISTED-TIMEOUT-20261117.md) retain operation f63ec923-6ac8-4047-b802-e3a8341ab87b with UNKNOWN SIGNAL and no dispatch. The READY/zero-operation statements below describe the earlier 17:08 setup snapshot only. Do not start another update; the real journal remains unchanged by diagnosis and the new manager is not installed.
+
 **2026-11-17 — READY FOR USER-INITIATED API UPDATE at the observed preflight. The API candidate has NOT been installed.** This record supersedes earlier configuration/activation/recovery-pending statements for this exact release; their dated evidence remains history. Readiness expires and must be collected again by the manager when the Product Owner starts the operation.
 
 ## Scope and authority

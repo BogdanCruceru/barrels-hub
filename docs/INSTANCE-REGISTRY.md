@@ -1,5 +1,9 @@
 # Instance registry
 
+## Commercial first API attempt — 2026-11-17
+
+Authenticated read-only observation at 17:29 Europe/Bucharest confirmed the same API e24a1e8, deployment 7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8, replica 577f833c-65c7-4f18-9019-3d8f7a451985 RUNNING, direct/proxy readiness PASS and unchanged Web 1b91a58. Attempt f63ec923-6ac8-4047-b802-e3a8341ab87b is STOPPED/RECONCILIATION_REQUIRED with one UNKNOWN SIGNAL and no REMOVE/DISPATCH. [The incident and local correction](UPDATE-MANAGER-API-ASSISTED-TIMEOUT-20261117.md) supersede the earlier setup readiness; no hosted modification, Desktop replacement or real-journal write occurred during diagnosis. OS-process continuity/no-effect remains unproven, so another attempt stays BLOCKED.
+
 ## Commercial API initial configuration — 2026-11-17
 
 The separately authorized [initial setup](COMMERCIAL-API-USER-SETUP-20261117.md) saved only five next-deployment API lifecycle settings: direct Node start, `/api/v1/health/ready`, health timeout 300 seconds, drain 60 seconds and overlap 0. No deployment occurred: API remains e24a1e8c81245eeaf079917c59baa5cb4422b29b, deployment 7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8, replica 577f833c-65c7-4f18-9019-3d8f7a451985; its effective old manifest is unchanged. Commercial Web remains 1b91a58c6ec763222b8a13518cacca103efb5445, deployment f72bc053-5d42-47b0-8aeb-bfb9dd6dc6dd. Installed manager a452f9a has local Commercial execution opt-in and a preserved core-v5/API-v1 journal with zero API attempts. The 17:08 preflight passed all required checks for the owner to initiate exact 70ec476; this does not claim an installed candidate, completed shutdown or FULL RESTORE PASS. Other instance bindings and hosted configurations were not changed.

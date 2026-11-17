@@ -3,8 +3,9 @@ import { ApiExecutionCoordinator } from './api-execution-coordinator';
 import type { ApiRuntime } from './api-maintenance-runtime';
 import type { readApiReleaseOperations } from './api-release-journal';
 import { COMMERCIAL_API_BEGIN as profile, apiUuid } from './api-release-profile';
+import { hasAssistedSessionBudget } from './api-maintenance-timing';
 
-export type ApiControllerContext = { owner: object; valid: () => boolean };
+export type ApiControllerContext = { owner: object; valid: () => boolean; expiresAt?:number };
 /** Invoked ONLY after the existing local server's peer/session/CSRF checks. */
 export class ApiReleaseController {
   private coordinator?: ApiExecutionCoordinator;
@@ -35,6 +36,9 @@ export class ApiReleaseController {
         ...(operatorStep?{operatorStep}:{})});
     }
     if(this.busy())return response(409,{state:'BLOCKED',reason:'API_OPERATION_IN_PROGRESS'});
+    if(['prepare','confirm','install'].includes(name!)&&this.options.runtime.assistedCommandMs!==undefined&&
+      !hasAssistedSessionBudget(context.expiresAt))return response(200,{state:'BLOCKED',reason:'API_ASSISTED_SESSION_TOO_SHORT',
+        stops:['API_ASSISTED_SESSION_TOO_SHORT'],assisted:true});
     if(name==='enable-journal'){
       if(headers['x-update-manager-api-consent']!=='ENABLE_API_JOURNAL_V1')return response(403,{state:'BLOCKED',reason:'API_JOURNAL_CONFIRMATION_REQUIRED'});
       this.options.store().apiOnly().enable('ENABLE_API_JOURNAL_V1');return response(200,{state:'JOURNAL_ENABLED',installation:'NOT_STARTED'});
@@ -56,7 +60,7 @@ export class ApiReleaseController {
     if(!this.options.read().operations.some(op=>op.id===id))return response(404,{state:'BLOCKED',reason:'API_OPERATION_MISSING'});
     const job:{pending:boolean;result?:unknown}={pending:true};this.jobs.set(id,job);
     const generation=this.generation,valid=()=>context.valid()&&generation===this.generation;
-    const work=name==='install'?this.get().execute(id,valid):this.get().reconcile(id,valid);
+    const work=name==='install'?this.get().execute(id,valid,context.expiresAt):this.get().reconcile(id,valid);
     void work.then(result=>{job.result=result;job.pending=false},()=>{job.result={state:'RECONCILIATION_REQUIRED',reason:'API_JOURNAL_OR_OPERATION_UNCERTAIN',id};job.pending=false});
     return response(202,{state:'RUNNING',id,mode:this.options.runtime.mode});
   }
