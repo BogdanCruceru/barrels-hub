@@ -1,5 +1,13 @@
 # Commercial administrative recovery confirmation — 2026-11-17
 
+## Confirmation and session fix Desktop delivery — 2026-11-17
+
+The separately approved commit `943338d9f1f6cec160f0eb9ba396174f2c1da50c` is published on `codex/fix-commercial-api-confirm-session-20261117` and installed on Desktop. None of the six Railway services follows that branch. The repository workflow is manual. Railway status before and after publication showed the same deployment IDs and no pending work. Nine focused checks passed again. The older Web preview assertion failed identically at 5ccbaaa and 943338d. The accepted simulated Web regressions and 170-test implementation run were reused.
+
+At 22:37 Europe/Bucharest the installed code passed the read-only preflight for the existing e24 G2 generation and recovered replica. The journal was byte-identical before and after Desktop launch, preserving `UNKNOWN_SUPERSEDED` and the historical UNKNOWN SIGNAL. The encrypted credentials were retained. The viewer credential was refreshed during normal startup, and four other files matched their prior hashes. The protected installation receipt includes the verified previous shortcut for reverting the Desktop source while retaining current state.
+
+The new Desktop session launched and connected to Railway. The Commercial API offer was selected and the install button enabled. The owner can press **Verifică și instalează**, review e24 to 70ec476 and confirm once. The code refreshes evidence after OK. If the available session drops below 22 minutes before confirmation completes, close and reopen Update Manager. The recovery acceptance expires at 23:59:59 Europe/Bucharest and must also cover that reservation. Ignore the older console-assistance wording on this offer. The verified path is native. No candidate mutation or new journal entry was issued during delivery.
+
 ## Native installation confirmation and session — 2026-11-17
 
 At 22:14:40 Europe/Bucharest the owner recorded `UNKNOWN_SUPERSEDED` for `f63ec923-6ac8-4047-b802-e3a8341ab87b` against e24 G2, deployment `ea6c848f-ac9a-424c-9d11-cb12cd124e0c`, replica `2786701c-03ea-4868-9348-61dbfa140a61`. The follow-up read-only inspection passed SQLite integrity and foreign-key checks. It found only that original API attempt, still `STOPPED / RECONCILIATION_REQUIRED`, its one historical `SIGNAL=UNKNOWN` and the appended supersession. No new approval/attempt, mutation claim or API event was present. Railway confirmed API e24 G2 and Web remained active with zero pending work and no new candidate deployment. The older G1 history remains historical evidence.

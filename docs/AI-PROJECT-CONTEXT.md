@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial native API confirmation and session — Desktop delivered, 2026-11-17
+
+Update Manager `943338d9f1f6cec160f0eb9ba396174f2c1da50c` is published on its dedicated branch and installed on Desktop. The exact Commercial baseline, current recovery profile, journal reconciliation, viewer connection, and available API offer passed verification. The operator can initiate the update from a fresh session. See the [installation and handoff record](UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md#confirmation-and-session-fix-desktop-delivery--2026-11-17).
+
 ## Commercial native API confirmation and session — local correction, 2026-11-17
 
 The owner completed the prior administrative reconciliation at 22:14 Europe/Bucharest. The subsequent installation stopped at confirmation. A read-only journal inspection found the original UNKNOWN SIGNAL and its valid UNKNOWN_SUPERSEDED record, with no new API operation or mutation claim. Railway still showed the same e24 G2 and Commercial Web. The [confirmation incident and local correction](UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md#native-installation-confirmation-and-session--2026-11-17) records the reproduced expired-proof refusal, the separate 15-minute Desktop expiry, and the bounded fix. Desktop remains on 5ccbaaa until separately approved delivery. The recorded recovery is complete and remains binding to that same generation.
