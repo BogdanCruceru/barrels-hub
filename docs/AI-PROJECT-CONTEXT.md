@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Authenticated Console transport feasibility — 2026-11-17
+
+The [focused Console review](UPDATE-MANAGER-CONSOLE-FEASIBILITY-20261117.md) stops before executable integration: public schema introspection exposes a five-minute shell-token mechanism, and Railway's pinned SDK documents WSS exec for Sandbox, but normal Commercial-service authorization/routing/result evidence remains unverified. The existing coordinator/journal/drain guards and SSH transport remain unchanged. A separately authorized, one-attempt read-only native probe is the smallest next validation; an operator-assisted handoff is only a bounded design alternative, not an existing trusted input or manual-release bypass. No token/session, signal, real journal access, code change or hosted mutation occurred; accepted suites/backup are reused. No new support request is needed.
+
 ## Commercial v20 checkpoint — 2026-11-17
 
 The separately approved single retry produced a protected local Commercial checkpoint: PostgreSQL export/catalog/full decode PASS, LEGACY v20 verified from the archive, empty Storage/attachment snapshot matching the reused read-only inventory, and 40/40 file checksums PASS. Native-console input was confirmed before the one export; `verify-full` and the existing CA were preserved. The earlier failed attempt remains intact. See [the exact checkpoint and recovery limits](BACKUP-RESTORE.md#commercial-v20-checkpoint--2026-11-17). FULL RESTORE PASS is not demonstrated; exact-release recovery acceptance and Railway SSH host trust remain separate gates. The installed Update Manager, its real journal and all hosted instances/configurations remain unchanged by this preparation.
