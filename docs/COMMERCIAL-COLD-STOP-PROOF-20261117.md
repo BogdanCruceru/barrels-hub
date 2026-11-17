@@ -1,0 +1,39 @@
+# Commercial cold-stop proof correction — 2026-11-17
+
+**LOCAL CORRECTION / TESTS PASS; baseline is still stopped.** The Product Owner authorized this focused correction and its manager-only publication/Desktop installation, but no further hosted action or real-journal supersession. Source branch: `codex/fix-commercial-cold-stop-proof-20261117`. Exact delivered SHA and state-protection evidence belong to the protected Desktop installation receipt, not a test result.
+
+## Verified Railway distinction
+
+Official [deployment API documentation](https://docs.railway.com/integrations/api/manage-deployments#stop-a-deployment) distinguishes stopping a running deployment from removing it from history. The [deployment-actions documentation](https://docs.railway.com/deployments/deployment-actions#restart-a-crashed-deployment) states that Success can persist after successful process exit. Fresh authenticated schema introspection confirms **STOPPED, EXITED and REMOVED are distinct replica enum values**; SUCCESS and REMOVED are deployment statuses. Enum descriptions do not supply an independent numeric exit code. No alias STOPPED=EXITED is introduced.
+
+Fresh authenticated observation again found original Commercial e24 deployment `7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8`, original replica `577f833c-65c7-4f18-9019-3d8f7a451985`, deploymentStopped=true, deployment SUCCESS and replica STOPPED, with its retained activeDeployments reference. The separate Railway service overview corroborated **zero running replicas**, one total replica and zero pending work. Its high-level online/Success label was not used as process-liveness proof. No alternative generation or relaunch was found.
+
+The corrected read-only collector returned **RAILWAY_COLD_STOP_COMPOSITE_V1** on real Railway data at 20:39 Europe/Bucharest. It explicitly records graceful=false, processExitVerified=false and no replacement yet. This proves the bounded administrative cold-stop conditions, not drain COMPLETE, app.close, a numeric exit code, or historical no-effect. Remove is not required to obtain this cold proof and was not performed.
+
+## Minimal implementation and limits
+
+`api-cold-recovery.ts` accepts only the fixed f63ec923 Commercial recovery and original G1/replica. It reads the already executed Stop's protected, non-linked claim/acknowledgment receipts. It then requires two fresh, identical authenticated complete-instance observations separated by at least one second, settled acknowledgment, stopped=true, all original instances in explicit stopped terminal states, strict original identity/configuration/Web, no pending/unknown deployment work, no unexpected replica/generation, and no contradictory/relaunch log evidence. SUCCESS, STOPPED, a receipt or an empty list alone is insufficient. Unknown/error results return no proof, with no retry or mutation.
+
+The only permitted successor is one distinct, running **e24** deployment/replica on the exact Commercial project/environment/API service. A retained stopped G1 reference is projected out **only inside the private cold-recovery preflight**, after sealed cold proof and revalidation. Ordinary preflight and normal update execution do not receive this exception. New G2 still requires exact source/configuration, rollback, recovery, TLS/v20, readiness and zero-work evidence before supersession.
+
+The existing append-only audit JSON now has two distinct, mutually exclusive forms: the legacy actual-exit proof or `oldColdStop`. The cold form never writes oldExited=true and retains the original STOPPED/RECONCILIATION_REQUIRED / SIGNAL UNKNOWN row and claims. It binds both generations and fresh timestamps. No SQLite schema/version migration, reset, DELETE or status rewrite was added. The real journal still has no supersession table/receipt because G2 has not been started or verified.
+
+Normal signal/drain/retirement/dispatch/postcheck code is byte-identical to 466676a. Its COMPLETE/0/0, actual-exit, no-overlap, one-use claim, uncertainty and explicit-confirmation requirements remain intact. Cold proof cannot satisfy a normal update or independently authorize e24/70ec476 dispatch. Web/catalog/filtering/auth/DPAPI/BEGIN/Push/application code and dependencies were not changed. No hosted setting, Stop, SIGTERM, Remove, restart, deployment or PostgreSQL write occurred in this correction task.
+
+## Validation
+
+**211 distinct relevant tests PASS in nine suites**: 29 cold-proof cases; existing and new runtime/supersession/parser/coordinator cases; browser flow, selector, Web and native-effect boundary regressions. Typecheck and build PASS. Tests use synthetic receipts/provider responses and temporary SQLite; none simulates a Railway observation as real. A synthetic restart fixture was corrected to the actual Nest startup message used by the unchanged parser. Existing accepted large application/checkpoint suites were reused.
+
+Security/data review checked exact scope and successor identity, sealed evidence, receipt path/junction rejection, absent/unknown states, relaunch/extra replicas, missing acknowledgment, stale/forged proof, history errors/truncation, single-use dispatch fences, append-only audit and preservation of normal rules. The real cold proof is read-only evidence; it expires and must be recollected at execution. It is not stored as a reusable authority.
+
+## Separately authorized continuation — prepared, not executed
+
+1. Do not repeat Stop or the original SIGNAL. Recollect the cold proof and current identity, saved native configuration, Web, queue, zero PostgreSQL/Push/Storage work, existing recovery acceptance and rollback availability. Reuse the checkpoint; no new export is required merely by this code correction.
+2. After exact hosted authorization, perform the still-unused **single `serviceInstanceDeployV2`** for Commercial service `bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d`, environment `05f0f479-ad4a-4594-a747-465f008784bb`, commit `e24a1e8c81245eeaf079917c59baa5cb4422b29b`. Use current direct-Node/readiness/300/60/0 settings, not old deploymentRedeploy configuration. Record the intent/receipt before any second action. Unknown result means STOP/read-only reconciliation; never resend.
+3. Verify one distinct G2 and replica, G1 still compound-stopped, exact e24 SHA and effective manifest, unchanged variables/TLS/CA/schema/Push/Web/passive data, authenticated application access and zero relevant work. No claim of full recovery is added.
+4. Only after all checks pass and separate journal authorization, use **Verifică recuperarea generației API** and its explicit confirmation to append UNKNOWN_SUPERSEDED with the cold proof. Original uncertainty remains. This does not install 70ec476.
+5. The owner later initiates 70ec476 through Update Manager. Normal graceful-shutdown proof remains mandatory; absence stops that future operation without another dispatch or automatic rollback. This first real native lifecycle is not certified by the cold proof or local tests.
+
+No new hosted operation is authorized by manager publication/installation. The Nov17 recovery acceptance still expires at 23:59:59 Europe/Bucharest; FULL RESTORE, Vault, ownership, authentication/Storage restoration, post-snapshot writes and the sole local-copy limits remain unchanged. Preserve current SQLite/DPAPI on Desktop rollback; older 466676a may conservatively block a future cold-form receipt rather than replay it. Never restore an older journal or viewer refresh credential. API rollback is separately authorized and cannot reverse PostgreSQL/Push effects.
+
+After delivery and authorization, allow about 15–30 minutes for one e24 startup, authenticated checks and audited reconciliation, then 10–20 minutes for the owner's candidate update if every gate passes. No continuous-availability or notification requirement is added for this unused pilot.

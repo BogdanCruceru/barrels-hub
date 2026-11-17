@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Focused cold-stop proof correction — 2026-11-17
+
+The [cold-only correction and continuation plan](COMMERCIAL-COLD-STOP-PROOF-20261117.md) recognizes the acknowledged administrative Stop through a compound proof, never by aliasing STOPPED to EXITED or claiming COMPLETE. It is implemented/tested locally with 211 affected cases and real read-only cold-proof PASS. Normal update rules remain unchanged. Its manager-only publication/Desktop delivery is separately authorized; the protected installation receipt supplies the exact delivered SHA/status. Original G1 remains stopped, f63ec923 SIGNAL UNKNOWN and the real journal remain unchanged, and e24/70ec476 dispatch plus real-journal supersession are not performed/authorized by this correction. No Remove is needed for the verified cold proof. Earlier verifier-blocked statements below describe the pre-correction state, not permission to repeat Stop.
+
 ## Commercial cold recovery — current STOP boundary, 2026-11-17
 
 **Commercial API is intentionally stopped; recovery BLOCKED, no replacement deployed.** One separately authorized deploymentStop of original e24 G1 was acknowledged at 20:10 Europe/Bucharest. Railway reports deploymentStopped=true, replica STOPPED and the same G1 reference still in activeDeployments/SUCCESS. The installed 466676a verifier requires EXITED and an empty list, so the bounded exit check failed and no e24/70ec476 dispatch or journal supersession occurred. Original f63ec923 SIGNAL UNKNOWN and the real journal remain identical. [The exact cold-stop evidence and minimum correction boundary](COMMERCIAL-COLD-RECOVERY-STOPPED-20261117.md) supersede earlier running-G1/readiness/remaining-time statements. Do not repeat Stop, restart or infer OS exit from the mismatching status. Other instances and Commercial Web remain unchanged; no graceful/full-restore PASS is claimed. No implementation change is authorized by this record.

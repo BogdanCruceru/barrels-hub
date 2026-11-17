@@ -3,11 +3,13 @@ import { tmpdir } from 'node:os';
 import { join,resolve,sep } from 'node:path';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 const f=vi.hoisted(()=>({source:null as any,ready:null as any,recovery:null as any,database:null as any,data:null as any,
-  cfg:true,stable:true,auth:true,logs:true,dbTrusted:true,sourceTrusted:true,previous:null as any,readHook:null as null|(()=>void),
+  cfg:true,stable:true,auth:true,logs:true,dbTrusted:true,sourceTrusted:true,previous:null as any,coldProof:null as any,readHook:null as null|(()=>void),
   drain:'WAIT',remove:'OK',dispatch:'OK',mutations:[] as string[],databaseReads:0,candidateSnapshotDrift:false,candidateManifestDrift:false}));
 vi.mock('./github-candidate',()=>({collectVerifiedApiSource:async()=>f.source,isTrustedApiSource:(v:any)=>f.sourceTrusted&&v===f.source}));
 vi.mock('./api-recovery-profile',()=>({collectApiRecovery:async()=>f.recovery}));
 vi.mock('./api-commercial-inspection',()=>({inspectCommercialDatabase:async()=>{f.databaseReads++;return f.database},isApiDatabaseInspection:(v:any)=>f.dbTrusted&&v===f.database}));
+vi.mock('./api-cold-recovery',()=>({collectCommercialColdStop:async()=>f.coldProof,isTrustedColdStop:(p:any)=>!!p&&p===f.coldProof,
+  projectColdRecoveryData:(d:any,op:any,p:any)=>p===f.coldProof&&p.replacementDeploymentId?{...d,api:{...d.api,activeDeployments:d.api.activeDeployments.filter((v:any)=>v.id!==op.baseline.deploymentId)}}:null}));
 vi.mock('./https-health-collector',()=>({collectCommercialApiReadiness:async()=>f.ready,isTrustedApiReadiness:(v:any)=>v===f.ready,
   collectAuthenticatedWebSmoke:async()=>({status:f.auth?'AUTHENTICATED_SMOKE_OK':'UNKNOWN'}),isTrustedAuthenticatedWebSmoke:()=>true}));
 vi.mock('./api-railway-observation',()=>({
@@ -66,7 +68,7 @@ beforeEach(()=>{
     instances:[{id:'22222222-2222-4222-8222-222222222222',status:'RUNNING'}]};
   f.data={old,api:{activeDeployments:[old]},web:{activeDeployments:[{id:'33333333-3333-4333-8333-333333333333',meta:{commitHash:p.web}}]},
     snapshot:{variables:{SYNTHETIC_CONFIG:'private-fixture'},variablesRedacted:false},variables:{SYNTHETIC_CONFIG:'private-fixture'}};
-  f.cfg=f.stable=f.auth=f.logs=f.dbTrusted=f.sourceTrusted=true;f.previous=null;f.readHook=null;f.drain='WAIT';f.remove=f.dispatch='OK';f.mutations=[];f.databaseReads=0;
+  f.cfg=f.stable=f.auth=f.logs=f.dbTrusted=f.sourceTrusted=true;f.previous=f.coldProof=null;f.readHook=null;f.drain='WAIT';f.remove=f.dispatch='OK';f.mutations=[];f.databaseReads=0;
   f.candidateSnapshotDrift=f.candidateManifestDrift=false;
 });
 afterEach(()=>{vi.useRealTimers();for(const s of stores.splice(0))s.close();for(const root of roots.splice(0)){
@@ -102,6 +104,21 @@ describe('Automatic Commercial API — native provider mocked, temporary existin
     const {h,old}=recoveredFixture(),proof=await h.runtime.supersession!(old);
     expect(proof).toMatchObject({previousId:old.id,oldExited:true,unusedBusiness:true,nextBaseline:{deploymentId:f.data.old.id}});
     expect(h.runtime.trusted(proof)).toBe(true);expect(f.mutations).toEqual([]);
+  });
+  it('uses a sealed cold proof for recovery only, retaining ordinary preflight and drain requirements',async()=>{
+    const {h,old}=recoveredFixture();f.previous.instances[0].status='STOPPED';f.data.api.activeDeployments.push(f.previous);
+    expect((await h.coordinator.prepare(()=>true)).state).toBe('BLOCKED');
+    f.coldProof={kind:'RAILWAY_COLD_STOP_COMPOSITE_V1',operationId:old.id,oldDeploymentId:old.baseline.deploymentId,oldInstanceId:old.baseline.instanceId,
+      firstObservedAt:Date.now()-2000,observedAt:Date.now(),stopAcknowledgedAt:Date.now()-600000,replacementDeploymentId:f.data.old.id,
+      runningReplicas:0,graceful:false,processExitVerified:false,evidenceHash:'f'.repeat(64)};
+    const proof=await h.runtime.supersession!(old);expect(proof).toMatchObject({oldColdStop:f.coldProof,unusedBusiness:true});
+    expect(proof?.oldExited).toBeUndefined();expect(h.runtime.trusted(proof)).toBe(true);expect(f.mutations).toEqual([]);
+  });
+  it('refuses a STOPPED reference without the cold proof, and an extra replacement despite a cold proof',async()=>{
+    const {h,old}=recoveredFixture();f.previous.instances[0].status='STOPPED';expect(await h.runtime.supersession!(old)).toBeNull();
+    f.coldProof={replacementDeploymentId:f.data.old.id,observedAt:Date.now()};
+    f.data.api.activeDeployments.push({...f.data.old,id:'55555555-5555-4555-8555-555555555555'});
+    expect(await h.runtime.supersession!(old)).toBeNull();expect(f.mutations).toEqual([]);
   });
   it.each(['old_running','same_generation','business','sql_work','history','wrong_operation'])('blocks supersession on %s',async issue=>{
     const {h,old}=recoveredFixture();if(issue==='old_running')f.previous.instances[0].status='RUNNING';

@@ -5,6 +5,7 @@ import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, managedProcess, nativeProcess, type ApiBaseline } from './api-release-profile';
 import type { ApiSupersessionProof } from './api-maintenance-runtime';
 import { API_ASSISTED_COMMAND_MS } from './api-maintenance-timing';
+import { validColdStopProof } from './api-cold-recovery';
 
 export type ApiStep = 'SIGNAL' | 'REMOVE' | 'DISPATCH';
 export type ApiStepResult = 'RECORDED' | 'CONFIRMED' | 'UNKNOWN';
@@ -44,7 +45,8 @@ function supersession(db:DatabaseSync,operation:ApiOperation):ApiSupersessionPro
     operation.steps[0].outcome!=='UNKNOWN'||db.prepare('SELECT state FROM attempts WHERE id=?').get(operation.id)?.state!=='RECONCILIATION_REQUIRED'||
     p.previousId!==operation.id||p.previousEvidenceHash!==operation.evidenceHash||!apiDigest(p.evidenceHash)||
     !apiDigest(p.checkpointHash)||!validApiBaseline(p.nextBaseline)||!nativeProcess(p.nextBaseline.process)||p.nextBaseline.storageObjects!==0||
-    p.nextBaseline.deploymentId===operation.baseline.deploymentId||p.nextBaseline.instanceId===operation.baseline.instanceId||p.unusedBusiness!==true||p.oldExited!==true||
+    p.nextBaseline.deploymentId===operation.baseline.deploymentId||p.nextBaseline.instanceId===operation.baseline.instanceId||p.unusedBusiness!==true||
+    !((p.oldExited===true&&p.oldColdStop===undefined)||(p.oldExited===undefined&&validColdStopProof(p.oldColdStop,operation,p.nextBaseline,Number(row.approved_at))))||
     !Number.isSafeInteger(p.observedAt)||!Number.isSafeInteger(row.approved_at)||p.observedAt<operation.startBy+API_ASSISTED_COMMAND_MS||
     Number(row.approved_at)<p.observedAt||Number(row.approved_at)>p.observedAt+30000)throw Error('API_SUPERSESSION_UNVERIFIED');
   return p;

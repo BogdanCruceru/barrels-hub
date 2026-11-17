@@ -1,5 +1,9 @@
 # Instance registry
 
+## Commercial cold-proof correction — 2026-11-17
+
+Read-only inspection still finds G1 e24 / 7b8d1ebb / 577f833c administratively stopped, zero running replicas and unchanged Web f72bc053/1b91a58. The [cold-only verifier correction](COMMERCIAL-COLD-STOP-PROOF-20261117.md) passed locally and on fresh read-only provider evidence. No new API generation, Stop/Remove, hosted change or journal supersession occurred; original UNKNOWN SIGNAL is retained. Exact corrected Desktop delivery belongs to its protected receipt. The new proof does not certify graceful closure or the owner's future 70ec476 update.
+
 ## Commercial API cold Stop — current state, 2026-11-17
 
 The separately authorized single Stop of e24 deployment 7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8 was acknowledged. Provider observation at 20:13 Europe/Bucharest reports deploymentStopped=true, original replica 577f833c-65c7-4f18-9019-3d8f7a451985 STOPPED, and the same G1 entry retained in activeDeployments/SUCCESS. No new API deployment exists; current API recovery/readiness is BLOCKED. [The actual recovery record](COMMERCIAL-COLD-RECOVERY-STOPPED-20261117.md) supersedes earlier RUNNING and preparation estimates. Commercial Web remains f72bc053/1b91a58; DevTest/Client service IDs/deployments remain unchanged and online. Installed manager remains 466676a; f63ec923 SIGNAL UNKNOWN and its journal are unchanged. Stop must not be repeated.

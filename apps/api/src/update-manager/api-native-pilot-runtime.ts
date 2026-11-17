@@ -1,6 +1,8 @@
 import type { ApiRuntime, ApiPreflight, ApiOperatorStep, NativeApiRuntimeOptions } from './api-maintenance-runtime';
 import { COMMERCIAL_API_BEGIN as profile, apiUuid, nativeProcess, type ApiBaseline } from './api-release-profile';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
+import { collectCommercialColdStop,isTrustedColdStop,projectColdRecoveryData,type ApiColdStopProof } from './api-cold-recovery';
+import type { ApiOperation } from './api-release-journal';
 import { consumeApiMutationPermit } from './api-release-journal';
 import { buildApiProcessCommand } from './api-process-transport';
 import { API_ASSISTED_COMMAND_MS, API_ASSISTED_DRAIN_MS } from './api-maintenance-timing';
@@ -27,22 +29,24 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
   const sourceValid=(source:Awaited<ReturnType<typeof collectVerifiedApiSource>>)=>!!source&&isTrustedApiSource(source)&&source.observedAt<=Date.now()&&source.observedAt+30000>Date.now();
   const configuration=automatic?inspectAutomaticApiConfiguration:inspectNativePilotConfiguration;
   const processControl=automatic?'RAILWAY_NATIVE_V1' as const:'OPERATOR_CONSOLE_V1' as const;
-  const runtime:ApiRuntime={
-    mode:'LIVE',...(!automatic?{assistedCommandMs:API_ASSISTED_COMMAND_MS}:{}),trusted:v=>!!v&&typeof v==='object'&&proofs.has(v),
-    async preflight(){
+  const preflight=async(cold?:{operation:ApiOperation;proof:ApiColdStopProof}):Promise<ApiPreflight>=>{
       const observedAt=Date.now(),checks:ApiPreflight['checks']={source:'UNKNOWN',compatibility:'UNKNOWN',identity:'UNKNOWN',configuration:'UNKNOWN',
         rollback:'UNKNOWN',recovery:'UNKNOWN',schema:'UNKNOWN',workers:'UNKNOWN',ssh:'UNKNOWN',operator:'UNKNOWN'};
       let baseline={} as ApiBaseline,checkpointHash='',compatibilityHash='',recoverySummary:unknown=null,recoveryExpiresAt=0;
       let bootstrapRequired=false;
       if(options.executionEnabled)try{
-        const [source,initial,ready]=await Promise.all([collectVerifiedApiSource(),readApiRailway(options.credentials),collectCommercialApiReadiness()]);
+        const [source,initialRaw,ready]=await Promise.all([collectVerifiedApiSource(),readApiRailway(options.credentials,cold?.operation.baseline.deploymentId),collectCommercialApiReadiness()]);
+        const initial=cold?projectColdRecoveryData(initialRaw,cold.operation,cold.proof):initialRaw;
+        if(!initial)throw Error('API_COLD_RECOVERY_UNVERIFIED');
         if(sourceValid(source)){checks.source=checks.compatibility='PASS';compatibilityHash=source!.compatibilityHash}
         const active=initial.api.activeDeployments;
         if(!Array.isArray(active)||active.length!==1||active[0].meta?.commitHash!==profile.baseline||active[0].status!=='SUCCESS'||
           !apiUuid(active[0].id)||active[0].instances?.length!==1||!apiUuid(active[0].instances[0].id)||active[0].instances[0].status!=='RUNNING'||
           !apiWebUnchanged(initial)||!apiEnvironmentStable(initial)||!isTrustedApiReadiness(ready)||!ready?.direct||!ready.proxy||ready.observedAt+30000<=Date.now())throw Error('API_BASELINE_UNVERIFIED');
         checks.identity='PASS';
-        const data=await readApiRailway(options.credentials,active[0].id),configurationHash=configuration(data);
+        const raw=await readApiRailway(options.credentials,active[0].id),data=cold?projectColdRecoveryData(raw,cold.operation,cold.proof):raw;
+        if(!data)throw Error('API_COLD_RECOVERY_UNVERIFIED');
+        const configurationHash=configuration(data);
         if(data.old?.id!==active[0].id||data.old.instances?.length!==1||data.old.instances[0].id!==active[0].instances[0].id||data.old.instances[0].status!=='RUNNING'||
           data.api.activeDeployments?.length!==1||data.api.activeDeployments[0].id!==active[0].id)throw Error('API_BASELINE_UNVERIFIED');
         if(!configurationHash){bootstrapRequired=automatic;throw Error('API_NATIVE_CONFIGURATION_REQUIRED')}checks.configuration='PASS';
@@ -61,7 +65,10 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
           process:{kind:processControl,instanceId:active[0].instances[0].id}};
       }catch{/* Required evidence stays UNKNOWN. No errors, variables or credentials are returned. */}
       return seal({profileId:profile.id,observedAt,baseline,checks,checkpointHash,compatibilityHash,recoverySummary,recoveryExpiresAt,processControl,bootstrapRequired});
-    },
+    };
+  const runtime:ApiRuntime={
+    mode:'LIVE',...(!automatic?{assistedCommandMs:API_ASSISTED_COMMAND_MS}:{}),trusted:v=>!!v&&typeof v==='object'&&proofs.has(v),
+    preflight:()=>preflight(),
     operatorStep(id){return handoff?.step.operationId===id&&handoff.valid()&&Date.now()<handoff.step.expiresAt?handoff.step:null},
     async signal(operation,permit,valid=()=>true,sessionExpiresAt){
       if(automatic)return 'UNKNOWN';
@@ -199,20 +206,26 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
     async supersession(operation){
       if(!automatic||operation.id!=='f63ec923-6ac8-4047-b802-e3a8341ab87b'||operation.status!=='STOPPED'||
         operation.steps.length!==1||operation.steps[0]?.kind!=='SIGNAL'||operation.steps[0].outcome!=='UNKNOWN'||Date.now()<operation.startBy+API_ASSISTED_COMMAND_MS)return null;
-      const current=await runtime.preflight();
+      const before=await readApiRailway(options.credentials,operation.baseline.deploymentId);
+      const needsCold=before.old?.instances?.[0]?.status!=='EXITED'||before.api.activeDeployments?.some((d:any)=>d.id===operation.baseline.deploymentId);
+      const cold=needsCold?await collectCommercialColdStop(options.credentials,operation):null;
+      if(needsCold&&(!cold||!isTrustedColdStop(cold)||!cold.replacementDeploymentId))return null;
+      const current=await preflight(cold?{operation,proof:cold}:undefined);
       if(!runtime.trusted(current)||current.processControl!=='RAILWAY_NATIVE_V1'||
         ['source','compatibility','identity','configuration','rollback','recovery','schema','workers'].some(k=>current.checks[k as keyof typeof current.checks]!=='PASS')||
         current.baseline.deploymentId===operation.baseline.deploymentId||current.baseline.instanceId===operation.baseline.instanceId)return null;
       const data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
-      if(!apiOldIdentity(data.old,operation.baseline)||data.old.deploymentStopped!==true||data.old.instances[0].status!=='EXITED'||
-        !apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||data.api.activeDeployments.length!==1||
-        data.api.activeDeployments[0].id!==current.baseline.deploymentId||inspectNativePilotConfiguration(data)!==operation.baseline.configurationHash)return null;
-      const [database,history]=await Promise.all([inspectCommercialDatabase(data.variables,true),readApiDrain(options.credentials,operation,current.baseline.deploymentId)]);
+      const projected=cold?projectColdRecoveryData(data,operation,cold):data;
+      if(!projected||!apiOldIdentity(data.old,operation.baseline)||data.old.deploymentStopped!==true||(!cold&&data.old.instances[0].status!=='EXITED')||
+        !apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||projected.api.activeDeployments.length!==1||
+        projected.api.activeDeployments[0].id!==current.baseline.deploymentId||inspectNativePilotConfiguration(data)!==operation.baseline.configurationHash)return null;
+      const [database,history]=await Promise.all([inspectCommercialDatabase(data.variables,true),cold?Promise.resolve({contradictions:false,relaunch:false,coldEvidenceHash:cold.evidenceHash}):readApiDrain(options.credentials,operation,current.baseline.deploymentId)]);
       if(!isApiDatabaseInspection(database)||database.unusedBusiness!==true||database.uncertainWork||database.outboxWork||database.activeTransactions||database.preparedTransactions||
         history.contradictions||history.relaunch||current.observedAt+30000<=Date.now())return null;
-      return seal({previousId:operation.id,previousEvidenceHash:operation.evidenceHash,observedAt:Date.now(),nextBaseline:current.baseline,
+      if(cold&&cold.observedAt+30000<=Date.now())return null;
+      return seal({previousId:operation.id,previousEvidenceHash:operation.evidenceHash,observedAt:cold?.observedAt??Date.now(),nextBaseline:current.baseline,
         evidenceHash:apiConfigurationHash({previous:operation.evidenceHash,next:current.baseline,databaseObservedAt:database.observedAt,history}),
-        checkpointHash:current.checkpointHash,unusedBusiness:true as const,oldExited:true as const});
+        checkpointHash:current.checkpointHash,unusedBusiness:true as const,...(cold?{oldColdStop:cold}:{oldExited:true as const})});
     }
   };
   return Object.freeze(runtime);

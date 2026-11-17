@@ -8,6 +8,7 @@ import { buildApiProcessCommand, runApiSsh, type ApiSshConfiguration, type Proce
 import { apiRailwayRequest, readApiRailway, apiEnvironmentStable, inspectApiConfiguration, apiOldIdentity, apiWebUnchanged,
   readApiDrain, readApiStartupLogs, type ApiDrain } from './api-railway-observation';
 import { createAssistedCommercialAdapter, createAutomaticCommercialAdapter } from './api-native-pilot-runtime';
+import type { ApiColdStopProof } from './api-cold-recovery';
 
 export type ApiPreflight = Readonly<{ profileId: string; observedAt: number; baseline: ApiBaseline; checkpointHash: string;
   recoveryExpiresAt: number; compatibilityHash: string; recoverySummary: unknown;
@@ -17,7 +18,8 @@ export type ApiOperatorStep = Readonly<{ kind:'OPERATOR_CONSOLE_V1';operationId:
 export type ApiPostcheck = Readonly<{ operationId: string; deploymentId: string; candidate: string; readiness: boolean;
   authenticated: boolean; workers: boolean; configuration: boolean; webUnchanged: boolean; oldRemoved: boolean; singleGeneration: boolean }>;
 export type ApiSupersessionProof=Readonly<{previousId:string;previousEvidenceHash:string;observedAt:number;nextBaseline:ApiBaseline;
-  evidenceHash:string;checkpointHash:string;unusedBusiness:true;oldExited:true}>;
+  evidenceHash:string;checkpointHash:string;unusedBusiness:true}> &
+  (Readonly<{oldExited:true;oldColdStop?:never}>|Readonly<{oldExited?:never;oldColdStop:ApiColdStopProof}>);
 export interface ApiRuntime {
   readonly mode: 'LIVE' | 'SIMULATED';
   readonly assistedCommandMs?: number;

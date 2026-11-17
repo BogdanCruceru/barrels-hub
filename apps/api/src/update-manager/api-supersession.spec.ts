@@ -83,4 +83,13 @@ describe('One narrow supersession — simulated generation proof; temporary SQLi
  it('refuses any downstream stage and never turns a historical operation into VERIFIED_SUCCESS',()=>{
   const h=setup(true),before=h.original();expect(()=>h.journal.supersedeUnknown(h.proof(),'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE')).toThrow();expect(h.original()).toBe(before);
  });
+ it('records cold-stop evidence explicitly without inventing oldExited=true or changing original rows',()=>{
+  const h=setup(),before=h.original(),at=Date.now(),proof:any=h.proof();delete proof.oldExited;
+  proof.oldColdStop={kind:'RAILWAY_COLD_STOP_COMPOSITE_V1',operationId:h.old.id,oldDeploymentId:h.old.baseline.deploymentId,oldInstanceId:h.old.baseline.instanceId,
+   firstObservedAt:at-2000,observedAt:at-1000,stopAcknowledgedAt:at-60000,replacementDeploymentId:h.next.deploymentId,runningReplicas:0,graceful:false,processExitVerified:false,evidenceHash:'a'.repeat(64)};
+  h.journal.supersedeUnknown(proof,'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE');expect(h.original()).toBe(before);
+  expect(h.journal.list()[0]?.administrativeDisposition).toBe('UNKNOWN_SUPERSEDED');
+  const db=new DatabaseSync(h.file,{readOnly:true});try{const stored=JSON.parse(String(db.prepare('SELECT proof_json FROM api_release_supersessions').get()?.proof_json));
+   expect(stored.oldExited).toBeUndefined();expect(stored.oldColdStop).toMatchObject({graceful:false,processExitVerified:false});}finally{db.close()}
+ });
 });
