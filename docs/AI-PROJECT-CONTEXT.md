@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Update Manager UX — local candidate
+
+The offer selector independently reconciles installed Web and API updates for each instance against confirmed journal receipts and fresh Railway evidence. Valid `UNKNOWN_SUPERSEDED` history is preserved and excluded from the unresolved set. The dashboard shows evidence-based progress, last verification time and terminal outcomes through a read-only observation. See [selector and progress behavior](../tools/update-manager-browser/README.md#update-selection-and-operation-progress). This local UX change leaves Desktop and Railway unchanged.
+
 ## Commercial API stop and durable progress — 2026-11-17
 
 Update Manager Desktop `7f6adf8` was published on its dedicated branch and installed. After the single approved Railway Remove, direct readback showed Commercial e24 G2 and its exact replica REMOVED, with no active API generation. The scoped drain was COMPLETE with zero pending and unresolved work. The previous baseline remained eligible for redeploy and rollback. Attempt `3e55420c-9d36-4bf2-b0f7-7c8e67601268` retains the historical REMOVE/UNKNOWN Stop claim and has no Dispatch. The installed UI offered dispatch-only continuation for the owner. See the [operational receipt and handoff](UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#commercial-g2-retirement-completed). The earlier READY entry below predates the Stop and retirement.

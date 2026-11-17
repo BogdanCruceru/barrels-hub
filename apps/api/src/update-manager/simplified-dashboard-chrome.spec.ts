@@ -280,7 +280,12 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       const step=(name:string)=>page.locator('#operator-progress [data-step="'+name+'"]');
       expect(await step('check').getAttribute('data-state')).toBe('active');for(const name of ['confirmation','install','result'])expect(await step(name).getAttribute('data-state')).toBe('waiting');expect(dispatches).toBe(0);releaseReview();
       await expect.poll(()=>dispatches).toBe(1);expect(await step('confirmation').getAttribute('data-state')).toBe('done');expect(await step('install').getAttribute('data-state')).toBe('active');expect(resultReads).toBe(0);releaseDispatch();
-      await expect.poll(()=>resultReads).toBe(1);expect(await step('install').getAttribute('data-state')).toBe('recorded');expect(await step('result').getAttribute('data-state')).toBe('active');expect(await page.locator('#primary-dashboard').innerText()).not.toContain('Actualizare instalată și verificată');if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,'progress-checking-result.png'),fullPage:true});releaseResult();
+      await expect.poll(()=>resultReads).toBe(1);
+      await expect.poll(()=>step('install').getAttribute('data-state')).toBe('done'); // Exact Railway receipt already active.
+      expect(await step('result').getAttribute('data-state')).toBe('active');
+      expect(await page.locator('#operator-progress .progress-activity').isVisible()).toBe(true);
+      expect(await page.locator('#operator-progress-checked').innerText()).toContain('Ultima verificare la');
+      expect(await page.locator('#primary-dashboard').innerText()).not.toContain('Actualizare instalată și verificată');if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,'progress-checking-result.png'),fullPage:true});releaseResult();
       await expect.poll(()=>audits).toBe(1);expect(await step('install').getAttribute('data-state')).toBe('done');expect(await step('result').getAttribute('data-state')).toBe('active');expect(readDevtestPendingOperations(fixture.journalPath).operations[0]?.state).toBe('DISPATCH_RECORDED');releaseAudit();
       await expect.poll(async()=>await page.locator('#result-diagnostics').evaluate(el=>el.textContent??''),{timeout:10000}).toContain('Web verificat');
       expect(dialogs).toBe(1);for(const value of [t.projectId,t.environmentId,t.webServiceId,t.apiServiceId,devSource,'Recuperare','NOT_TESTED'])expect(summary).toContain(value);
@@ -288,6 +293,9 @@ describe("simplified dashboard in Chrome with synthetic providers", () => {
       expect(fixture.appSessionReads).toBe(1);expect(fixture.appSmokeReads).toBe(1);expect(readDevtestPendingOperations(fixture.journalPath).operations).toHaveLength(0);expect(await button.isDisabled()).toBe(true);
       expect(fixture.requests.some(path=>path==='/oauth/start'||path==='/oauth/devtest-config/start')).toBe(false);
       expect(await page.locator('#oneclick-result').innerText()).toBe('Actualizare instalată și verificată');expect(await page.locator('#advanced').getAttribute('open')).toBeNull();
+      expect(await page.locator('#operator-progress-state').innerText()).toBe('SUCCESS');
+      expect(await page.locator('#operator-progress .progress-activity').isVisible()).toBe(false);
+      expect(await page.locator('#operator-progress [data-step="stop"]').count()).toBe(0);
       expect(await page.evaluate(()=>(window as any).operatorProgressTrace)).toContainEqual(['done','active','waiting','waiting']);for(const name of ['check','confirmation','install','result'])expect(await step(name).getAttribute('data-state')).toBe('done');expect(await page.locator('#operator-progress').innerText()).not.toContain('%');expect(dispatches).toBe(1);expect(resultReads).toBe(1);expect(audits).toBe(1);
       const journal=new DatabaseSync(fixture.journalPath,{readOnly:true});try{expect(journal.prepare('SELECT count(*) AS count FROM web_dispatches').get()?.count).toBe(1);expect(journal.prepare('SELECT count(*) AS count FROM web_reconciliation_events').get()?.count).toBe(1)}finally{journal.close()}
       if(process.env.UM_TEST_VISUAL_DIR)await page.screenshot({path:join(process.env.UM_TEST_VISUAL_DIR,'progress-success.png'),fullPage:true});

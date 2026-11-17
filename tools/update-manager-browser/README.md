@@ -2,7 +2,15 @@
 
 ## Native automatic Desktop delivered — 2026-11-17
 
-Installed/published source is now exact 466676ab9d81005725d34e32256f84e79e3a3581. The [delivery record](../../docs/UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md) documents preserved SQLite/current DPAPI, five launcher checks and actual connected launch. The offer still has obsolete assisted-Console wording; the selected backend is native automatic, with no manual packet. Commercial is correctly blocked pending separately authorized native e24 baseline recovery and append-only UNKNOWN_SUPERSEDED acceptance. No real-journal recovery or hosted operation was performed. Preserve current journal/credentials on Desktop rollback; do not restore old refresh tokens. Earlier local-only/assisted/installed-version paragraphs are historical.
+The native Desktop delivery is recorded in [the installation history](../../docs/UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md). See the [Commercial handoff](../../docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#commercial-g2-retirement-completed) for the later retirement and dispatch-only continuation. For Desktop rollback, use the preceding launcher with the current journal and credentials.
+
+### Update selection and operation progress
+
+The simplified selector filters each instance and Web/API role independently. To hide an offer, the successful local receipt must match the active Railway SHA and deployment ID. A validated administrative `UNKNOWN_SUPERSEDED` record remains in history and no longer blocks availability of later confirmed updates. Unresolved, corrupt, stale or mismatched evidence remains visible. When every configured offer is confirmed, the selector shows **Toate actualizările sunt la zi**.
+
+The progress panel shows only the applicable Web or API steps. It uses local review/confirmation, durable claims and receipts, authenticated current Railway state or the exact Web history entry, and the existing verified result. A dispatch receipt or active Railway deployment alone does not establish application verification. Confirmed stops and verified app checks are marked complete separately. The latest read time, an indeterminate activity indicator and `SUCCESS`, `BLOCKED` or `UNKNOWN` display the current evidence. Reduced-motion preference disables the animation. The Commercial API offer describes the automatic flow.
+
+The progress reader is GET-only and observes the same operation after reconnecting. It neither opens application sign-in nor sends Stop, Remove or Dispatch. The existing operator action still handles definitive result verification and reconciliation. Tests use a local dashboard with temporary SQLite and simulated provider responses.
 
 ## Automatic native API — current local source, 2026-11-17
 

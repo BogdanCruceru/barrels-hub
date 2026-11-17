@@ -391,7 +391,7 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
     const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
     const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; reapprovalAvailableAt?: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
     const confirmed: {targetId:string;scope:'WEB_ONLY'|'API_ONLY';sha:string;deploymentId:string}[]=[];
-    const unresolvedTargets=new Set<string>();
+    const unresolvedApiTargets=new Set<string>();
     for (const row of rows) {
       if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(version >= 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : []), ...(version === 5 ? ["DISPATCH_RECORDED", "VERIFIED_SUCCESS"] : [])].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
       if (version === 5 && row.action === API_ACTION) {
@@ -400,7 +400,7 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
           if(isCompletedApiOperation(db,String(row.id))){
             const api=new ApiReleaseJournal(db,5,()=>{throw Error('READ_ONLY')}).inspect(String(row.id))!;
             confirmed.push({targetId:'commercial',scope:'API_ONLY',sha:api.candidate,deploymentId:api.steps.find(s=>s.kind==='DISPATCH')!.deploymentId!});
-          }else unresolvedTargets.add('commercial');
+          }else if(!isSupersededApiOperation(db,String(row.id)))unresolvedApiTargets.add('commercial');
         }
         continue; // API operations have their own read-only view in the same journal.
       }
@@ -431,7 +431,8 @@ export function readDevtestPendingOperations(file: string, includeConfirmed = fa
       operations.push({ id: row.id, ...(sharedTarget ? { targetId: sharedTarget.id } : {}), state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(reapprovalAvailableAt ? { reapprovalAvailableAt } : {}), ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
     }
     return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const,
-      ...(includeConfirmed?{confirmed,unresolvedTargets:[...unresolvedTargets,...operations.map(o=>o.targetId??'development-test')]}:{}) };
+      ...(includeConfirmed?{confirmed,unresolvedApiTargets:[...unresolvedApiTargets],
+        unresolvedWebTargets:[...new Set(operations.map(o=>o.targetId??'development-test'))]}:{}) };
   } catch { return result("UNKNOWN"); } finally { db?.close(); }
 }
 

@@ -62,8 +62,9 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   let configMigrationBusy = false;
   const resultChecks = new Map<string, AbortController>();
   let store: DevtestApprovalStore | undefined;
+  const readApiOperations = liveOptions?.apiPendingReader??readDefaultApiPendingOperations;
   const apiController = liveOptions?.apiRuntime ? new ApiReleaseController({runtime:liveOptions.apiRuntime,
-    store:()=>store??=storeFactory(),read:liveOptions.apiPendingReader??readDefaultApiPendingOperations}) : undefined;
+    store:()=>store??=storeFactory(),read:readApiOperations}) : undefined;
   const dashboardHtml=apiController?html.replace('<html','<html data-api-release-supported="true"'):html;
   // A project credential is requested only for an explicit live review.
   // Live configuration is target-bound and still needs a separate,
@@ -76,13 +77,15 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const live = liveForTarget(id);
     return !live?.enabled ? 'OFFLINE_ONLY' as const : isExactShaHttpTestDouble(live.fake) ? 'OFFLINE_TEST_FAKE' as const : live.fake === undefined && (id === 'development-test' || id==='client-production'&&live.clientIphone === true || id==='commercial'&&live.commercialIphone===true) && typeof credentialForTarget(id) === 'function' && typeof live.projectCredentialCheck === 'function' ? id === 'development-test' ? 'LIVE_DEVTEST_CONFIGURED' as const : id==='commercial'?'LIVE_COMMERCIAL_IPHONE_CONFIGURED' as const:'LIVE_CLIENT_IPHONE_CONFIGURED' as const : 'OFFLINE_ONLY' as const;
   };
-  const railwayValid = (value: unknown, id: string, owner: Session): value is Record<string, any> => {
+  const railwayObservationValid = (value: unknown, id: string, owner: Session): value is Record<string, any> => {
     const t = APPROVED_READ_ONLY_TARGETS.find(x => x.id === id), r = value as Record<string, any> | null;
     if (!t || !r || !isTrustedBrowserObservation(r, id) || oauth?.state() !== "CONNECTED") return false;
     const start = Date.parse(r.observedAt), end = Date.parse(r.expiresAt), api = r.services?.api, web = r.services?.web;
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/, sha = /^[a-f0-9]{40}$/;
-    return r.instanceId === id && r.projectId === t.projectId && r.environmentId === t.environmentId && r.provenance === "VERIFIED" && r.source === "RAILWAY_OAUTH" && r.authorizedToDeploy === false && Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000 && end <= owner.expires && api?.serviceId === t.apiServiceId && web?.serviceId === t.webServiceId && uuid.test(api?.id ?? "") && uuid.test(web?.id ?? "") && api.id !== web.id && sha.test(api?.sha ?? "") && sha.test(web?.sha ?? "") && api.state === "SUCCESS" && web.state === "SUCCESS";
+    return r.instanceId === id && r.projectId === t.projectId && r.environmentId === t.environmentId && r.provenance === "VERIFIED" && r.source === "RAILWAY_OAUTH" && r.authorizedToDeploy === false && Number.isFinite(start) && Number.isFinite(end) && start <= Date.now() && end > Date.now() && end > start && end - start <= 30000 && end <= owner.expires && api?.serviceId === t.apiServiceId && web?.serviceId === t.webServiceId && uuid.test(api?.id ?? "") && uuid.test(web?.id ?? "") && api.id !== web.id && sha.test(api?.sha ?? "") && sha.test(web?.sha ?? "");
   };
+  const railwayValid = (value: unknown, id: string, owner: Session): value is Record<string, any> =>
+    railwayObservationValid(value,id,owner) && value.services.api.state==="SUCCESS" && value.services.web.state==="SUCCESS";
   // The journal is a local preparation record; this snapshot is never release authority.
   const githubProof = (owner: Session, id: string, selection: string) => selection === "source" ? owner.releaseGithub?.[id] : owner.releaseGithubCandidates?.[id]?.[selection];
   const verifiedGithubProof = (owner: Session, id: string, selection: string, sha: string | null) => {
@@ -232,6 +235,43 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const cookie = req.headers.cookie ?? "", match = /^um_session=([a-f0-9]{64})$/.exec(cookie);
     if (session && Date.now() >= session.expires) invalidate();
     if (!session || !match || !equal(Buffer.from(match[1]!), Buffer.from(session.token))) return send(res, 401, "SESSION_REQUIRED_OR_INVALID");
+    const operationProgress = /^\/operation-progress\/(web|api)\?id=([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/.exec(req.url??'');
+    if(operationProgress&&req.method==='GET'){
+      const [,role,id]=operationProgress,owner=session;
+      const valid=()=>session===owner&&Date.now()<owner.expires&&oauth?.state()==='CONNECTED';
+      const reply=(state:string,observedAt:string|null=null)=>send(res,200,JSON.stringify({id,role,state,observedAt,authorizedToDeploy:false}),'application/json; charset=utf-8');
+      try{
+        const web=role==='web'?pendingReader().operations.find(op=>op.id===id):undefined;
+        const api=role==='api'&&apiController?readApiOperations().operations.find(op=>op.id===id&&!op.administrativeDisposition):undefined;
+        const target=approvedWebOnlyTarget(api?'commercial':web?.targetId);
+        const receipt=api?.steps.find(step=>step.kind==='DISPATCH'&&step.outcome==='CONFIRMED');
+        const deploymentId=receipt?.deploymentId??web?.providerDeploymentId, sha=api?.candidate??web?.sha;
+        const dispatchAt=receipt?.recordedAt??Date.parse(web?.dispatchAt??'');
+        if(!target||!deploymentId||!sha||!Number.isFinite(dispatchAt)||!valid()||!oauth)return reply('UNKNOWN');
+        const [rail,history]=await Promise.all([
+          oauth.read(target.id,valid,owner.expires),
+          role==='web'&&oauth.readWebHistory?oauth.readWebHistory(valid,owner.expires,target.id).catch(()=>null):null,
+        ]);
+        if(!valid())return reply('UNKNOWN');
+        const statuses=['WAITING','NEEDS_APPROVAL','QUEUED','INITIALIZING','BUILDING','DEPLOYING','FAILED','CRASHED'];
+        const observation=railwayObservationValid(rail,target.id,owner)?rail:null;
+        const active=observation?.services[role!];
+        if(active?.id===deploymentId&&active?.sha===sha){
+          if(active.state==='SUCCESS')return reply('ACTIVE',observation!.observedAt);
+          if(statuses.includes(active.state))return reply(active.state,observation!.observedAt);
+        }
+        const h=history as Record<string,any>|null;
+        const start=Date.parse(h?.observedAt),end=Date.parse(h?.expiresAt),now=Date.now();
+        if(h&&isTrustedBrowserWebHistory(h)&&h.targetId===target.id&&h.projectId===target.projectId&&
+          h.environmentId===target.environmentId&&h.serviceId===target.webServiceId&&h.authorizedToDeploy===false&&
+          h.source==='RAILWAY_OAUTH'&&h.provenance==='VERIFIED'&&start<=now&&end>now&&end<=owner.expires&&end-start<=30000&&
+          Array.isArray(h.recent)&&h.recent.length<=50){
+          const matches=h.recent.filter(item=>item?.id===deploymentId&&item.sha===sha&&Date.parse(item.createdAt)>=dispatchAt&&Date.parse(item.createdAt)<=now);
+          if(matches.length===1&&statuses.includes(matches[0].status))return reply(matches[0].status,h.observedAt);
+        }
+        return reply('UNKNOWN');
+      }catch{return reply('UNKNOWN')}
+    }
     if(apiController?.busy()&&!apiAction&&(req.method==='POST'&&req.url!=='/logout'||sharedResult||sharedReview||oneClickPreflight))return send(res,409,'API_MAINTENANCE_IN_PROGRESS');
     if(apiAction&&req.method==='GET'){
       if(!apiController)return send(res,404,'API_SUPPORT_NOT_ENABLED');
@@ -255,9 +295,10 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       try{
         const journal=pendingReader(true);
         if(journal.status==='AVAILABLE'&&'confirmed' in journal&&Array.isArray(journal.confirmed)&&
-          'unresolvedTargets' in journal&&Array.isArray(journal.unresolvedTargets)&&!journal.unresolvedTargets.includes(id)&&oauth?.state()==='CONNECTED'){
+          'unresolvedApiTargets' in journal&&Array.isArray(journal.unresolvedApiTargets)&&
+          'unresolvedWebTargets' in journal&&Array.isArray(journal.unresolvedWebTargets)&&oauth?.state()==='CONNECTED'){
           const rail=await oauth.read(id,valid,owner.expires);
-          if(valid()&&railwayValid(rail,id,owner)){
+          if(valid()&&railwayObservationValid(rail,id,owner)){
             const choices:Array<{selection:string;scope:'WEB_ONLY'|'API_ONLY';sha:string}>=namedReleaseCandidates(id,!!apiController).map(c=>({selection:c.selection,scope:c.scope,sha:c.sha}));
             if(id==='development-test')for(const entry of entries){
               const source=await readVerifiedGitHubCandidate(id,entry.selection);
@@ -267,9 +308,11 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
                 !Number.isFinite(start)||!Number.isFinite(end)||start>Date.now()||end<=Date.now()||end-start>30000)throw Error('CHOICES_UNVERIFIED');
               choices.push({selection:entry.selection,scope:'WEB_ONLY',sha:source.sha!});
             }
-            if(!valid()||!railwayValid(rail,id,owner))throw Error('CHOICES_EXPIRED');
+            if(!valid()||!railwayObservationValid(rail,id,owner))throw Error('CHOICES_EXPIRED');
             for(const choice of choices){const role=choice.scope==='API_ONLY'?'api':'web',active=rail.services[role];
-              if(journal.confirmed.some(row=>row.targetId===id&&row.scope===choice.scope&&row.sha===choice.sha&&row.deploymentId===active.id&&row.sha===active.sha))confirmedSelections.push(choice.selection);
+              const unresolved=role==='api'?journal.unresolvedApiTargets:journal.unresolvedWebTargets;
+              if(!unresolved.includes(id)&&active.state==='SUCCESS'&&active.sha===choice.sha&&
+                journal.confirmed.some(row=>row.targetId===id&&row.scope===choice.scope&&row.sha===choice.sha&&row.deploymentId===active.id))confirmedSelections.push(choice.selection);
             }
             availabilityStatus='VERIFIED';
           }

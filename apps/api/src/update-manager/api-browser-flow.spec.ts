@@ -120,6 +120,9 @@ describe('API graphical flow — real local browser, simulated Railway, temporar
   expect(h.simulation.calls().filter(c=>c==='REMOVE')).toHaveLength(1);expect(h.simulation.calls().filter(c=>c==='DISPATCH')).toHaveLength(1);
   expect(await h.page.getByRole('textbox',{name:'Comanda unică pentru consola API Commercial'}).count()).toBe(0);
   expect(readApiReleaseOperations(h.file).operations[0]?.status).toBe('VERIFIED_SUCCESS');
+  expect(await h.page.locator('#operator-progress-state').innerText()).toBe('SUCCESS');
+  expect(await h.page.locator('#operator-progress [data-step="stop"]').getAttribute('data-state')).toBe('done');
+  expect(await h.page.locator('#operator-progress .progress-activity').isVisible()).toBe(false);
  });
  it('allows native admission late in a bounded Desktop session and rejects requests after expiry',async()=>{
   const h=await setup({},true),now=Date.now();
@@ -146,8 +149,38 @@ describe('API graphical flow — real local browser, simulated Railway, temporar
   h.page.on('dialog',d=>d.accept());await h.page.click('#primary-oneclick');
   await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain('Verificarea de după OK');
   expect(await h.page.locator('#oneclick-result').innerText()).not.toMatch(/RECONCILIATION_REQUIRED|RAW_DIAGNOSTIC/);
+  expect(await h.page.locator('#operator-progress-state').innerText()).toBe('BLOCKED');
   expect(installations).toBe(0);expect(readApiReleaseOperations(h.file).operations).toEqual([]);
  });
+ it('shows a long observed API build after reconnect on mobile without another hosted action',async()=>{
+  const h=await setup({},true);
+  await h.page.setViewportSize({width:360,height:760});
+  const id='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const common={scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false};
+  const steps=[{kind:'REMOVE',outcome:'CONFIRMED'},{kind:'DISPATCH',outcome:'CONFIRMED'}];
+  let current='BUILDING',reads=0;
+  const mutationRequests:string[]=[];
+  h.page.on('request',r=>{if(r.method()==='POST'&&new URL(r.url()).pathname.startsWith('/api-release/'))mutationRequests.push(r.url());});
+  await h.page.route('**/api-release/pending',route=>route.fulfill({json:{...common,status:'AVAILABLE',operations:[{id,candidate:p.candidate,status:'STOPPED',steps}]}}));
+  await h.page.route('**/api-release/result?*',route=>route.fulfill({json:{...common,id,state:'RECONCILIATION_REQUIRED',operation:{steps}}}));
+  await h.page.route('**/operation-progress/api?*',route=>{
+   expect(route.request().method()).toBe('GET');reads++;
+   return route.fulfill({json:{id,role:'api',authorizedToDeploy:false,state:current,observedAt:new Date().toISOString()}});
+  });
+  await h.page.reload();await h.page.selectOption('#primary-target','commercial');
+  await expect.poll(()=>h.page.locator('#operator-progress-state').innerText()).toBe('Railway construiește versiunea nouă');
+  expect(await h.page.locator('#operator-progress [data-step="stop"]').getAttribute('data-state')).toBe('done');
+  expect(await h.page.locator('#operator-progress [data-step="result"]').getAttribute('data-state')).toBe('waiting');
+  expect(await h.page.locator('#operator-progress .progress-activity').isVisible()).toBe(true);
+  expect(await h.page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+  await expect.poll(()=>reads,{timeout:8500}).toBeGreaterThan(1);
+  current='ACTIVE';
+  await expect.poll(()=>h.page.locator('#operator-progress-state').innerText(),{timeout:8500}).toBe('UNKNOWN');
+  expect(await h.page.locator('#operator-progress [data-step="install"]').getAttribute('data-state')).toBe('done');
+  expect(await h.page.locator('#operator-progress [data-step="result"]').getAttribute('data-state')).toBe('attention');
+  expect(await h.page.locator('#operator-progress .progress-activity').isVisible()).toBe(false);
+  expect(mutationRequests).toEqual([]);expect(h.simulation.calls()).toEqual([]);
+ },25000);
  it('does not install or invent an operation when confirmation is blocked by the session deadline',async()=>{
   const h=await setup();h.page.on('dialog',d=>d.accept());
   await h.page.route('**/api-release/confirm',route=>route.fulfill({json:{scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,
