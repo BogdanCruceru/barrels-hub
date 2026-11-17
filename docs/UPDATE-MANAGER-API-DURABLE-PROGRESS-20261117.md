@@ -1,5 +1,7 @@
 # Native API progress across browser sessions
 
+This document preserves the dated incidents, verification and delivery receipts. For the completed release and future operating procedure, start with the [Update Manager close-out](../tools/update-manager-browser/README.md#technical-and-operational-close-out). The blocked status and actions preceding G2 retirement are historical.
+
 ## Commercial incident on 2026-11-17
 
 The owner started update `e24a1e8 → 70ec476`. Read-only SQLite inspection found attempt `3e55420c-9d36-4bf2-b0f7-7c8e67601268`, state STOPPED / RECONCILIATION_REQUIRED, with a single native Stop claim stored as REMOVE/UNKNOWN at 22:44:29 Europe/Bucharest. There are no SIGNAL or DISPATCH claims for this attempt. The prior f63ec923 attempt and its UNKNOWN_SUPERSEDED audit record remain intact. SQLite integrity and foreign keys passed.

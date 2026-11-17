@@ -1,8 +1,14 @@
-# Browser dashboard candidate
+# Update Manager
 
-## Native automatic Desktop delivered — 2026-11-17
+## Technical and operational close-out
 
-The native Desktop delivery is recorded in [the installation history](../../docs/UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md). See the [Commercial handoff](../../docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#commercial-g2-retirement-completed) for the later retirement and dispatch-only continuation. For Desktop rollback, use the preceding launcher with the current journal and credentials.
+**Complete as of 2026-11-18 (Europe/Bucharest).** The accepted Desktop version is `c7457dfa306d333f10793fc34141981e499a1292`, published on `codex/update-manager-evidence-progress-ux`. The launcher and Railway connection passed. All three selectors displayed **Toate actualizările sunt la zi** for their configured offers. The [instance registry](../../docs/INSTANCE-REGISTRY.md#update-manager-close-out-service-snapshot) records the observed API/Web SHAs and deployment IDs. The [Desktop delivery record](../../docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#evidence-based-ux-desktop-delivery--2026-11-18) holds the verification details.
+
+### Architecture and supported releases
+
+The Windows shortcut starts the graphical launcher and a private browser dashboard with an authenticated loopback server. GitHub supplies source evidence. Railway Viewer supplies read-only deployment evidence. Scoped credentials, protected by Windows DPAPI where persisted, remain separate from the browser and are used by the applicable execution checks. The backend binds approvals to the exact instance, service, source and recovery evidence. The same core-v5 SQLite journal, with its API-v1 extension, records authorization, claims, provider receipts and verified outcomes. A claim is committed before a hosted effect. A restart or ambiguous reply preserves that claim and requires result verification before another action.
+
+Web automation covers supported, eligible release profiles for Development/Test, Client Production and Commercial. Native API automation was delivered for the exact Commercial `e24a1e8c81245eeaf079917c59baa5cb4422b29b` → `70ec476ccbc87f20f92b3692dec3d8181b0bf664` update and reached `VERIFIED_SUCCESS`. Commercial Web `1b91a58c6ec763222b8a13518cacca103efb5445` remained unchanged and has its own verified receipt. The automatic path uses Railway and requires no routine Console command, SSH or WSS. New API profiles and other changes require their own eligibility, approval and recovery evidence.
 
 ### Update selection and operation progress
 
@@ -12,19 +18,43 @@ The progress panel shows only the applicable Web or API steps. It uses local rev
 
 The progress reader is GET-only and observes the same operation after reconnecting. It neither opens application sign-in nor sends Stop, Remove or Dispatch. The existing operator action still handles definitive result verification and reconciliation. Tests use a local dashboard with temporary SQLite and simulated provider responses.
 
-## Automatic native API — current local source, 2026-11-17
+### First Commercial API release
 
-The [automatic API runbook](../../docs/UPDATE-MANAGER-NATIVE-AUTOMATION-20261117.md) supersedes the routine assisted Console path below. The new dashboard defaults to the sealed native Commercial runtime: select/verify/confirm, one durable deploymentStop, COMPLETE/0/0 plus actual EXITED, one exact dispatch and authenticated/configuration/worker result checks. It preserves Web flows and the installed-update selector. SSH/WSS, Console commands and the legacy ten-minute budget are not prerequisites. Unknown results never trigger repeated effects or automatic rollback.
+| Incident | Verified resolution or remaining evidence limit |
+| --- | --- |
+| Staged-change query failed and generated Railway variables caused a false configuration mismatch. | Explicit GraphQL subfields and separate treatment of recognized provider variables corrected both defects. Application variables and staged changes are still checked. [Collector correction](../../docs/UPDATE-MANAGER-API-COMMERCIAL-20261116.md#railway-collector-corrections--2026-11-17) |
+| The first assisted attempt lost a reliable signal outcome. | The verified replacement baseline and explicit administrative recovery appended `UNKNOWN_SUPERSEDED` to attempt `f63ec923-6ac8-4047-b802-e3a8341ab87b`. The original `SIGNAL=UNKNOWN` remains in history. [Recovery record](../../docs/UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md#native-installation-confirmation-and-session--2026-11-17) |
+| Confirmation reused a short-lived proof. Browser session expiry was a separate risk. | Proof expiry was reproduced locally and the native flow now refreshes evidence after OK. The exact historical HTTP refusal was unavailable. Browser expiry no longer discards a durable claim or imposes a 20–22 minute session reserve. Operation authorization remains bounded. [Confirmation and session evidence](../../docs/UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md#native-installation-confirmation-and-session--2026-11-17) · [Durable progress](../../docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#native-execution-and-recovery) |
+| Railway Stop left the old deployment listed as SUCCESS with a STOPPED replica, despite a completed application drain. | One separately approved Remove established REMOVED for the exact deployment and replica with zero active entries, alongside drain COMPLETE/0/0. The numeric process exit remained unverified. The existing attempt `3e55420c-9d36-4bf2-b0f7-7c8e67601268` then completed with one owner-confirmed dispatch. The alternative retirement proof is scoped to that attempt. [Retirement and verified release](../../docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#commercial-g2-retirement-completed) |
+| Old administrative history kept both installed Commercial offers visible. | The selector now validates supersession separately from success and filters each instance and service role independently. Real Desktop readback confirmed the expected empty catalogs. [Desktop readback](../../docs/UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#evidence-based-ux-desktop-delivery--2026-11-18) |
 
-Only the exact Commercial e24a1e8 → 70ec476 API profile is enabled in source. Current Desktop remains a452f9a and the old pnpm deployment fails the effective-native-configuration gate. A separately authorized native e24 baseline recovery and owner-confirmed append-only UNKNOWN_SUPERSEDED receipt are required; the real journal was not modified. Recovery confirmation does not initiate installation. Keep the current journal/DPAPI files when publishing/installing or reverting Desktop; never restore an old journal to erase claims. All earlier dated installation/disabled/assisted paragraphs below are historical checkpoints.
+### Operator handover and evidence limits
 
-## Current Desktop delivery and selector — 2026-11-17
+Use the [standard operation and recovery procedure](../../docs/RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow) and the [Desktop and hosted rollback procedure](../../docs/RELEASE-ROLLBACK.md#update-manager-rollback). On uncertainty, reopen Update Manager if needed, connect, select the same instance and inspect the existing operation. Preserve SQLite and its claims. Keep diagnostics private. The close-out grants no future release authority.
+
+The final Desktop SHA passed 57 focused tests, typecheck, API/Desktop builds and security review. The earlier Commercial application qualification reused 240 regression and 17 isolated PostgreSQL/TLS passes. Desktop launch, connection, three selectors, journal integrity, credentials and previous shortcut were checked during delivery. The progress animation and long-running/reconnect scenarios were validated in simulation. There was no active live operation during the UX delivery check. These test counts belong to separate scopes and may overlap earlier rounds. The earlier Commercial Web preview reason-code assertion reproduced on both historical builds and was outside the final focused checks. Its current result was not re-established.
+
+Commercial recovery is limited to the accepted code-only profile for that exact release. FULL RESTORE, Vault, roles/ownership, restored authentication, Storage restoration and writes after the snapshot remain outside the proved checkpoint coverage. The documented checkpoint integrity and a successful code release do not certify those recovery paths. [Backup and recovery limits](../../docs/BACKUP-RESTORE.md#commercial-v20-checkpoint--2026-11-17)
+
+### Barrel Hub Instructor source handoff
+
+Use cumulative replacements for six affected files in Barrel Hub Instructor, retaining the earlier records. Map `COMMON-AI-PROJECT-CONTEXT.md` to the [orientation](../../docs/AI-PROJECT-CONTEXT.md#update-manager-close-out--2026-11-18) and this close-out. Map `COMMON-RELEASE-RECOVERY.md` to the release and backup guides. Map `INSTANCE-DEVTEST.md`, `INSTANCE-CLIENT-PRODUCTION.md` and `INSTANCE-COMMERCIAL.md` to their own rows and dated evidence in the current state and registry. Refresh `00-PROJECT-SOURCES-INDEX.md` to point to those records. The other Sources remain outside this close-out.
+
+A later authorized synchronization must verify the actual project inventory, retain independent originals and compare the reloaded/downloaded replacement SHA-256 before removing old copies. Transfer the documented outcomes and evidence links. Keep protected local files and credentials outside Project Sources. No Project Sources synchronization is part of this repository close-out.
+
+## Automatic native API — historical local checkpoint, 2026-11-17
+
+The [native automation design record](../../docs/UPDATE-MANAGER-NATIVE-AUTOMATION-20261117.md) explains the move away from the assisted Console path and the original stop, drain, exit, dispatch and postcheck gates. Use the close-out above and the current release runbook for operations. Older installed-version, pending-approval, assisted and runtime statements below are retained as checkpoints.
+
+At that checkpoint, only the exact Commercial e24a1e8 → 70ec476 API profile was enabled in source. Desktop was still a452f9a, and the old pnpm deployment failed the effective-native-configuration gate. The baseline recovery and administrative receipt were still pending. The completed operations and rollback procedure are recorded above.
+
+## Earlier Desktop delivery and selector — 2026-11-17
 
 Read the [Desktop installation/selector record](../../docs/UPDATE-MANAGER-DESKTOP-SELECTOR-20261117.md) before using older dated version statements. The exact installed SHA comes from the actual shortcut worktree and protected local receipt. Approved manager delivery retains current journal/DPAPI credentials and the old launcher for rollback; API execution/extension stay disabled. The selector uses fresh target-bound active deployments plus validated successful journal receipts, keeps unknown/pending work for reconciliation, and displays **Toate actualizările sunt la zi** only for an exhausted verified catalog. Selection resets on instance change; confirmed success refreshes the choices without clearing its result. No catalog, schema, release gate or hosted instance is changed.
 
 ## Native Railway API pilot — local, 2026-11-17
 
-The [Commercial native pilot runbook](../../docs/UPDATE-MANAGER-NATIVE-COMMERCIAL-PILOT-20261117.md) is the current local API procedure. Exact Commercial e24a1e8 → 70ec476 reuses the existing coordinator/journal and native Remove/deploy/result readers. One operator-assisted authenticated Console command is required for the old pnpm process. The UI shows only an operation-bound expiring packet after the durable signal claim; there is no success checkbox, free-command input, automatic Console keystroke or reissue after restart. Provider-tagged COMPLETE/0/0 plus original EXITED and intentional removal remain mandatory before dispatch. Web flows and strict legacy SSH transport are retained; this path uses neither SSH nor WSS.
+The [Commercial native pilot record](../../docs/UPDATE-MANAGER-NATIVE-COMMERCIAL-PILOT-20261117.md) describes the earlier assisted path for the old pnpm process. Exact Commercial e24a1e8 → 70ec476 reused the existing coordinator/journal and native Remove/deploy/result readers. The approved proposal exposed an operation-bound expiring packet only after its durable signal claim and required tagged COMPLETE/0/0 plus original EXITED and intentional removal. The completed path is recorded above.
 
 The API-selection explanation now appears in the main local-candidate status. Installed `10a08d9` still has its historical display limitation until separately approved publication/Desktop installation. No installed file, real journal, credential or hosted configuration is changed by local development. Current release gates include five separately prepared API lifecycle settings, accepted recovery receipt, local journal/opt-in authorization and exact maintenance approval; local tests are not Railway lifecycle proof. Never restore an old journal to downgrade after an API claim. Read the runbook before any installation.
 

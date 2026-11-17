@@ -1,10 +1,22 @@
 # Instance registry
 
+## Update Manager close-out service snapshot
+
+Observed during the 2026-11-18 Desktop delivery (Europe/Bucharest). Each listed service was `SUCCESS` and kept the same deployment through the Desktop-only release. All three environments had zero pending Railway work. DevTest and Client API commit metadata was read back by those exact deployment IDs during close-out. This dated snapshot does not replace a fresh preflight or certify data recovery.
+
+| Instance | API commit and deployment | Web commit and deployment |
+| --- | --- | --- |
+| Development/Test | `56494d3889360f4795ccc93d04aaf73e93e412e5` · `9955856d-ab23-4049-8228-8552cd8012b2` | `b11f5ff60486771beafc87734e4f55bef94d020d` · `6295f3fd-6144-4455-a10b-a34a9009f9bc` |
+| Client Production | `56494d3889360f4795ccc93d04aaf73e93e412e5` · `f312e218-3f3a-4c7c-a160-d51bad65a1ef` | `2bdd69898676d6129fb0fd9cca08e9769fcc5f91` · `9c8de668-3bb9-44a1-a912-acd2b32ab1f8` |
+| Report & Track Commercial | `70ec476ccbc87f20f92b3692dec3d8181b0bf664` · `5199ccf9-5f2e-4da0-a653-a3f8c3dcb04f` | `1b91a58c6ec763222b8a13518cacca103efb5445` · `f72bc053-5d42-47b0-8aeb-bfb9dd6dc6dd` |
+
+The matching Commercial API and Web journal receipts are VERIFIED_SUCCESS. The three selectors reported all configured updates up to date. The [Desktop release record](UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#evidence-based-ux-desktop-delivery--2026-11-18) and [close-out](../tools/update-manager-browser/README.md#technical-and-operational-close-out) separate the Desktop SHA from hosted application versions. Earlier state, eligibility and setup entries below are historical. Project, environment and service bindings remain as listed in this registry.
+
 ## Commercial cold-proof correction — 2026-11-17
 
 Read-only inspection still finds G1 e24 / 7b8d1ebb / 577f833c administratively stopped, zero running replicas and unchanged Web f72bc053/1b91a58. The [cold-only verifier correction](COMMERCIAL-COLD-STOP-PROOF-20261117.md) passed locally and on fresh read-only provider evidence. No new API generation, Stop/Remove, hosted change or journal supersession occurred; original UNKNOWN SIGNAL is retained. Exact corrected Desktop delivery belongs to its protected receipt. The new proof does not certify graceful closure or the owner's future 70ec476 update.
 
-## Commercial API cold Stop — current state, 2026-11-17
+## Commercial API cold Stop — historical state, 2026-11-17
 
 The separately authorized single Stop of e24 deployment 7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8 was acknowledged. Provider observation at 20:13 Europe/Bucharest reports deploymentStopped=true, original replica 577f833c-65c7-4f18-9019-3d8f7a451985 STOPPED, and the same G1 entry retained in activeDeployments/SUCCESS. No new API deployment exists; current API recovery/readiness is BLOCKED. [The actual recovery record](COMMERCIAL-COLD-RECOVERY-STOPPED-20261117.md) supersedes earlier RUNNING and preparation estimates. Commercial Web remains f72bc053/1b91a58; DevTest/Client service IDs/deployments remain unchanged and online. Installed manager remains 466676a; f63ec923 SIGNAL UNKNOWN and its journal are unchanged. Stop must not be repeated.
 

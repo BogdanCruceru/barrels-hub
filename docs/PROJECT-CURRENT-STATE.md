@@ -1,6 +1,14 @@
 # Barrel Hub — operational current state
 
-## Desktop delivery follow-up — 2026-11-17
+## Update Manager close-out — 2026-11-18
+
+**Complete.** The accepted Desktop build is `c7457dfa306d333f10793fc34141981e499a1292` on `codex/update-manager-evidence-progress-ux`. It launched, connected to Railway, and showed all configured offers up to date for Development/Test, Client Production and Commercial. The [service snapshot](INSTANCE-REGISTRY.md#update-manager-close-out-service-snapshot) is the latest recorded API/Web state for those three instances.
+
+Commercial API `70ec476c` and Web `1b91a58c` each have a matching VERIFIED_SUCCESS receipt. The original UNKNOWN signal and its administrative supersession remained in the shared journal. No hosted change was part of the Desktop UX delivery or this close-out. See the [technical and operational handover](../tools/update-manager-browser/README.md#technical-and-operational-close-out) and [release and rollback runbook](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow).
+
+Earlier Desktop builds, pending gates and instance snapshots below document their dated checkpoints. For current release decisions, start from the close-out and revalidate the exact target.
+
+## Earlier Desktop delivery follow-up — 2026-11-17
 
 The current [Desktop/selector record](UPDATE-MANAGER-DESKTOP-SELECTOR-20261117.md) records separately authorized manager-only publication/installation, exact-version receipt/shortcut verification, seven protected local state copies and unchanged v5 journal compatibility. Its selector filters only fresh target/deployment/SHA-bound confirmed receipts; existing Web/API policies and reconciliation remain intact. Earlier 10a08d9 installed-version sections below are historical. Commercial API execution/journal extension, five hosted settings, recovery acceptance and maintenance are not authorized by this delivery and remain disabled/pending.
 
@@ -24,7 +32,7 @@ Controlled API maintenance is implemented locally within the existing Update Man
 
 ## Standard update distribution — 2026-11-14
 
-Update Manager is the preferred standard for supported, eligible instance updates, using the [release and reconciliation workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Development/Test and the exact Client iPhone Web update have real VERIFIED_SUCCESS records; the Client physical iPhone acceptance is separately recorded below. The exact Commercial iPhone operation is now VERIFIED_SUCCESS, with separately reported physical iPhone PASS; other Commercial changes are not automatically eligible. The simplified operator UI and automatic progress are implemented locally at 69828623394ac1667f747f2806f17e91c9b1a046; their installation on the operator's Desktop is not established by this documentation.
+Update Manager is the preferred standard for supported, eligible instance updates, using the [release and reconciliation workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Development/Test and the exact Client iPhone Web update have real VERIFIED_SUCCESS records. The Client and Commercial physical iPhone acceptances are separately recorded below. The simplified UI and progress described here were local at this checkpoint. The delivered version is recorded in the close-out above.
 
 Approved GitHub Actions evidence applies only to the exact candidate and covered change class. Uncovered classes remain blocked pending approved evidence and policy. The Client iPhone recovery exception is limited to that exact patch; full PostgreSQL/Vault/Storage recovery remains uncertified. See the [backup boundaries](BACKUP-RESTORE.md) and [instance registry](INSTANCE-REGISTRY.md).
 

@@ -1,6 +1,8 @@
 # Report & Track Commercial Clean
 
-## Current Commercial state — 2026-11-05
+## Commercial deployment baseline — 2026-11-05
+
+This is the historical v20 baseline. The [Update Manager close-out snapshot](INSTANCE-REGISTRY.md#update-manager-close-out-service-snapshot) records the newer Commercial API and Web deployments. The later Web release includes separately recorded physical iPhone acceptance. Product-wide acceptance and recovery limits remain outside that exact release evidence.
 
 Report & Track Commercial is an independent LEGACY v20 deployment, not a clean reinitialization. API and Web run `e24a1e8c81245eeaf079917c59baa5cb4422b29b`; the existing administrator was retained. API uses strict verified PostgreSQL TLS and read-only v20 schema verification at startup; Push remains configured enabled. API/Web deployments succeeded and an existing authenticated administrator session was observed. A fresh login, actual Push delivery, complete approval/comment flow and physical mobile acceptance have not been independently confirmed. Integrated Dev/Test features include tasks, requests, approvals/comments, Inbox, Workload and administration, subject to these acceptance limits.
 

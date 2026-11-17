@@ -1,8 +1,10 @@
 # Project orientation: Barrel Hub and Report & Track
 
-## Update Manager UX — Desktop delivered, 2026-11-18
+## Update Manager close-out — 2026-11-18
 
-Update Manager `c7457dfa306d333f10793fc34141981e499a1292` is published on its dedicated branch and installed on Desktop. The connected dashboard displayed **Toate actualizările sunt la zi** for Development/Test, Client Production and Report & Track Commercial. The six Railway deployments and the existing SQLite journal remained unchanged. The previous launcher remains available for rollback. See [the delivery record](UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md#evidence-based-ux-desktop-delivery--2026-11-18) and [selector and progress behavior](../tools/update-manager-browser/README.md#update-selection-and-operation-progress).
+Update Manager desktop delivery is complete at `c7457dfa306d333f10793fc34141981e499a1292` on `codex/update-manager-evidence-progress-ux`. Start future work with the [technical close-out](../tools/update-manager-browser/README.md#technical-and-operational-close-out), [current project state](PROJECT-CURRENT-STATE.md#update-manager-close-out--2026-11-18) and [supported release workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). The [verified snapshot](INSTANCE-REGISTRY.md#update-manager-close-out-service-snapshot) records all three instances. Commercial API `70ec476c` and Web `1b91a58c` have separate VERIFIED_SUCCESS evidence. The delivered selector and progress panel use current Railway observations and durable journal evidence.
+
+The completed Commercial profile does not grant eligibility or authority for a different release. Preserve the SQLite history and unknown claims on restart, recheck or Desktop rollback. Earlier Update Manager installation, assisted Console, SSH-gate and pending Commercial sections below are historical. Use the [Barrel Hub Instructor source handoff](../tools/update-manager-browser/README.md#barrel-hub-instructor-source-handoff) for a separately authorized synchronization.
 
 ## Commercial API stop and durable progress — historical, 2026-11-17
 
