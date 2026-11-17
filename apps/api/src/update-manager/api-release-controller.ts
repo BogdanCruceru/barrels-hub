@@ -20,12 +20,12 @@ export class ApiReleaseController {
   async handle(path:string,method:string,headers:Record<string,string|readonly string[]|undefined>,context:ApiControllerContext){
     const response=(status:number,body:unknown)=>({status,body:{scope:'API_ONLY',targetId:profile.targetId,candidate:profile.candidate,authorizedToDeploy:false,...body as object}});
     if(!context.valid())return response(403,{state:'BLOCKED',reason:'API_LOCAL_SESSION_REQUIRED'});
-    const action=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile)(?:\?id=([a-f0-9-]{36}))?$/.exec(path);
+    const action=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile|supersede-review|supersede)(?:\?id=([a-f0-9-]{36}))?$/.exec(path);
     if(!action)return response(404,{state:'BLOCKED',reason:'API_ROUTE_INVALID'});
     const name=action[1],id=action[2];
-    if((['pending','prepare','result'].includes(name!)?'GET':'POST')!==method)return response(405,{state:'BLOCKED',reason:'API_METHOD_INVALID'});
+    if((['pending','prepare','result','supersede-review'].includes(name!)?'GET':'POST')!==method)return response(405,{state:'BLOCKED',reason:'API_METHOD_INVALID'});
     if(name==='pending'){
-      const state=this.options.read();return response(200,{...state,operations:state.operations.filter(op=>op.status!=='VERIFIED_SUCCESS'),mode:this.options.runtime.mode});
+      const state=this.options.read();return response(200,{...state,operations:state.operations.filter(op=>op.status!=='VERIFIED_SUCCESS'&&op.administrativeDisposition!=='UNKNOWN_SUPERSEDED'),mode:this.options.runtime.mode});
     }
     if(name==='result'){
       if(!apiUuid(id))return response(400,{reason:'API_OPERATION_ID_REQUIRED'});
@@ -44,6 +44,17 @@ export class ApiReleaseController {
       this.options.store().apiOnly().enable('ENABLE_API_JOURNAL_V1');return response(200,{state:'JOURNAL_ENABLED',installation:'NOT_STARTED'});
     }
     if(!this.options.read().available)return response(409,{state:'BLOCKED',reason:'API_JOURNAL_UPGRADE_REQUIRED'});
+    if(name==='supersede-review'){
+      if(!apiUuid(id))return response(400,{state:'BLOCKED',reason:'API_OPERATION_ID_REQUIRED'});
+      this.owner=context.owner;this.approvedId=undefined;
+      return response(200,await this.get().reviewSupersession(id,context.valid));
+    }
+    if(name==='supersede'){
+      const review=headers['x-update-manager-review'],consent=headers['x-update-manager-api-consent'];
+      if(context.owner!==this.owner||typeof review!=='string'||typeof consent!=='string')return response(403,{state:'BLOCKED',reason:'API_RECOVERY_CONFIRMATION_REQUIRED'});
+      const result=this.get().confirmSupersession(review,consent,context.valid);if(result.id)this.jobs.delete(result.id);
+      return response(200,result);
+    }
     if(name==='prepare'){
       this.owner=context.owner;this.approvedId=undefined;
       const generation=this.generation;return response(200,await this.get().prepare(()=>context.valid()&&generation===this.generation));

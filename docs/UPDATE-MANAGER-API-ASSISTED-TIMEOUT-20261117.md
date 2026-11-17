@@ -1,5 +1,7 @@
 # Commercial API assisted timeout and retained uncertainty — 2026-11-17
 
+**Later local source:** the [native automatic successor](UPDATE-MANAGER-NATIVE-AUTOMATION-20261117.md) retains this diagnosis and legacy timing correction but removes the assisted step from the new dashboard. Installing a ten-minute command is not a prerequisite for its automatic flow. The old operation remains UNKNOWN; a narrow append-only UNKNOWN_SUPERSEDED mechanism is now implemented/tested locally but requires a verified distinct native e24 generation and separate real-journal approval. No such recovery, push or Desktop installation has occurred. The no-effect closure discussed below is still unproven and must not be manufactured.
+
 **LOCAL FIX IMPLEMENTED / TESTED; COMMERCIAL RETRY BLOCKED.** Installed Update Manager remains `a452f9a3c6c4acac207b64a1a1e1efbf91dc2b5c`. No publication, Desktop replacement, real-journal write, signal, service stop/restart, Remove, deployment or rollback was performed by this follow-up. The earlier [17:08 setup readiness](COMMERCIAL-API-USER-SETUP-20261117.md) is historical and no longer authorizes another attempt.
 
 ## Actual operation and independent read-only evidence

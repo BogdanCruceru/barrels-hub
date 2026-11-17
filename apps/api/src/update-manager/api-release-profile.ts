@@ -16,16 +16,19 @@ export const apiDigest = (v: unknown): v is string => typeof v === 'string' && /
 export const apiSha = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{40}$/.test(v);
 export type ApiProcess = Readonly<{ pid: number; startTicks: string; executable: string; cwd: string; argv: readonly string[] }>;
 export type ApiConsoleProcess = Readonly<{ kind: 'OPERATOR_CONSOLE_V1'; instanceId: string }>;
+export type ApiNativeProcess = Readonly<{ kind: 'RAILWAY_NATIVE_V1'; instanceId: string }>;
 export const consoleProcess = (v: unknown): v is ApiConsoleProcess => !!v && typeof v === 'object' && 'kind' in v && v.kind === 'OPERATOR_CONSOLE_V1';
+export const nativeProcess = (v: unknown): v is ApiNativeProcess => !!v && typeof v === 'object' && 'kind' in v && v.kind === 'RAILWAY_NATIVE_V1';
+export const managedProcess = (v: unknown): v is ApiConsoleProcess | ApiNativeProcess => consoleProcess(v) || nativeProcess(v);
 export type ApiBaseline = Readonly<{
   deploymentId: string; instanceId: string; apiSha: string; webDeploymentId: string; webSha: string;
-  configurationHash: string; image: string; process: ApiProcess | ApiConsoleProcess; storageObjects?: number;
+  configurationHash: string; image: string; process: ApiProcess | ApiConsoleProcess | ApiNativeProcess; storageObjects?: number;
 }>;
 export function validApiBaseline(v: ApiBaseline): boolean {
   return !!v && apiUuid(v.deploymentId) && apiUuid(v.instanceId) && apiUuid(v.webDeploymentId) &&
     v.deploymentId !== v.webDeploymentId && v.apiSha === COMMERCIAL_API_BEGIN.baseline && v.webSha === COMMERCIAL_API_BEGIN.web &&
     apiDigest(v.configurationHash) && (/^sha256:[a-f0-9]{64}$/.test(v.image) || v.image === `deployment:${v.deploymentId}`) && !!v.process &&
-    (consoleProcess(v.process) ? v.process.instanceId === v.instanceId && typeof v.storageObjects === 'number' && Number.isSafeInteger(v.storageObjects) && v.storageObjects >= 0 :
+    (managedProcess(v.process) ? v.process.instanceId === v.instanceId && typeof v.storageObjects === 'number' && Number.isSafeInteger(v.storageObjects) && v.storageObjects >= 0 :
     Number.isSafeInteger(v.process.pid) && v.process.pid > 0 && /^\d{1,20}$/.test(v.process.startTicks) &&
     /^\/(?:[a-zA-Z0-9._-]+\/)*node$/.test(v.process.executable) && v.process.executable.length <= 256 &&
     ['/app', '/app/apps/api'].includes(v.process.cwd) && v.process.argv.length === 2 &&

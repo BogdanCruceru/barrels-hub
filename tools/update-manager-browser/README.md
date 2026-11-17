@@ -1,5 +1,11 @@
 # Browser dashboard candidate
 
+## Automatic native API — current local source, 2026-11-17
+
+The [automatic API runbook](../../docs/UPDATE-MANAGER-NATIVE-AUTOMATION-20261117.md) supersedes the routine assisted Console path below. The new dashboard defaults to the sealed native Commercial runtime: select/verify/confirm, one durable deploymentStop, COMPLETE/0/0 plus actual EXITED, one exact dispatch and authenticated/configuration/worker result checks. It preserves Web flows and the installed-update selector. SSH/WSS, Console commands and the legacy ten-minute budget are not prerequisites. Unknown results never trigger repeated effects or automatic rollback.
+
+Only the exact Commercial e24a1e8 → 70ec476 API profile is enabled in source. Current Desktop remains a452f9a and the old pnpm deployment fails the effective-native-configuration gate. A separately authorized native e24 baseline recovery and owner-confirmed append-only UNKNOWN_SUPERSEDED receipt are required; the real journal was not modified. Recovery confirmation does not initiate installation. Keep the current journal/DPAPI files when publishing/installing or reverting Desktop; never restore an old journal to erase claims. All earlier dated installation/disabled/assisted paragraphs below are historical checkpoints.
+
 ## Current Desktop delivery and selector — 2026-11-17
 
 Read the [Desktop installation/selector record](../../docs/UPDATE-MANAGER-DESKTOP-SELECTOR-20261117.md) before using older dated version statements. The exact installed SHA comes from the actual shortcut worktree and protected local receipt. Approved manager delivery retains current journal/DPAPI credentials and the old launcher for rollback; API execution/extension stay disabled. The selector uses fresh target-bound active deployments plus validated successful journal receipts, keeps unknown/pending work for reconciliation, and displays **Toate actualizările sunt la zi** only for an exhausted verified catalog. Selection resets on instance change; confirmed success refreshes the choices without clearing its result. No catalog, schema, release gate or hosted instance is changed.

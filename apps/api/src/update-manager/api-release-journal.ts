@@ -2,7 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, lstatSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, consoleProcess, type ApiBaseline } from './api-release-profile';
+import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, managedProcess, nativeProcess, type ApiBaseline } from './api-release-profile';
+import type { ApiSupersessionProof } from './api-maintenance-runtime';
+import { API_ASSISTED_COMMAND_MS } from './api-maintenance-timing';
 
 export type ApiStep = 'SIGNAL' | 'REMOVE' | 'DISPATCH';
 export type ApiStepResult = 'RECORDED' | 'CONFIRMED' | 'UNKNOWN';
@@ -20,6 +22,7 @@ export type ApiOperation = Readonly<{
   id: string; approvalId: string; profileId: string; candidate: string; baseline: ApiBaseline;
   evidenceHash: string; checkpointHash: string; approvedAt: number; startBy: number; windowEnds: number;
   status: 'PREPARED' | 'RUNNING' | 'STOPPED' | 'VERIFIED_SUCCESS';
+  administrativeDisposition?:'UNKNOWN_SUPERSEDED';supersededBy?:ApiBaseline;
   steps: readonly Readonly<{ kind: ApiStep; recordedAt: number; outcome: ApiStepResult; deploymentId: string | null }>[];
 }>;
 const tables = {
@@ -29,6 +32,23 @@ const tables = {
   api_release_events: "CREATE TABLE api_release_events (attempt_id TEXT NOT NULL REFERENCES api_release_operations(attempt_id), observed_at INTEGER NOT NULL, evidence_hash TEXT NOT NULL, PRIMARY KEY(attempt_id,evidence_hash))",
 };
 const normalize = (s: string) => s.replace(/\s+/g, ' ').trim();
+const supersessionSql="CREATE TABLE api_release_supersessions (previous_attempt_id TEXT PRIMARY KEY NOT NULL REFERENCES api_release_operations(attempt_id), disposition TEXT NOT NULL CHECK(disposition='UNKNOWN_SUPERSEDED'), proof_json TEXT NOT NULL, approved_at INTEGER NOT NULL)";
+function supersession(db:DatabaseSync,operation:ApiOperation):ApiSupersessionProof|null{
+  const table=db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='api_release_supersessions'").get();
+  if(!table)return null;
+  if(typeof table.sql!=='string'||normalize(table.sql)!==normalize(supersessionSql))throw Error('API_SUPERSESSION_UNVERIFIED');
+  const row=db.prepare('SELECT * FROM api_release_supersessions WHERE previous_attempt_id=?').get(operation.id);
+  if(!row)return null;
+  const p=JSON.parse(String(row.proof_json)) as ApiSupersessionProof;
+  if(row.disposition!=='UNKNOWN_SUPERSEDED'||operation.status!=='STOPPED'||operation.steps.length!==1||operation.steps[0]?.kind!=='SIGNAL'||
+    operation.steps[0].outcome!=='UNKNOWN'||db.prepare('SELECT state FROM attempts WHERE id=?').get(operation.id)?.state!=='RECONCILIATION_REQUIRED'||
+    p.previousId!==operation.id||p.previousEvidenceHash!==operation.evidenceHash||!apiDigest(p.evidenceHash)||
+    !apiDigest(p.checkpointHash)||!validApiBaseline(p.nextBaseline)||!nativeProcess(p.nextBaseline.process)||p.nextBaseline.storageObjects!==0||
+    p.nextBaseline.deploymentId===operation.baseline.deploymentId||p.nextBaseline.instanceId===operation.baseline.instanceId||p.unusedBusiness!==true||p.oldExited!==true||
+    !Number.isSafeInteger(p.observedAt)||!Number.isSafeInteger(row.approved_at)||p.observedAt<operation.startBy+API_ASSISTED_COMMAND_MS||
+    Number(row.approved_at)<p.observedAt||Number(row.approved_at)>p.observedAt+30000)throw Error('API_SUPERSESSION_UNVERIFIED');
+  return p;
+}
 export function hasValidApiJournal(db: DatabaseSync): boolean {
   try {
     return Object.entries(tables).every(([name, sql]) => {
@@ -42,7 +62,7 @@ export function hasValidApiJournal(db: DatabaseSync): boolean {
 
 /** Extends the SAME journal/approvals/attempts connection; never opens a second DB. */
 export class ApiReleaseJournal {
-  constructor(private readonly db: DatabaseSync, private readonly coreVersion: number, private readonly assertNoPending: () => void) {}
+  constructor(private readonly db: DatabaseSync, private readonly coreVersion: number, private readonly assertNoPending: (exceptId?:string) => void) {}
   available() { return this.coreVersion === 5 && hasValidApiJournal(this.db); }
   /** Explicit, transactional local upgrade only. Never invoked by a read or constructor. */
   enable(confirmation: string): void {
@@ -67,21 +87,22 @@ export class ApiReleaseJournal {
     const id = randomUUID(), approvalId = randomUUID(), startBy = Math.min(now + 120_000, windowEnds);
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.assertNoPending();
+      const recovered=this.list().find(op=>op.administrativeDisposition==='UNKNOWN_SUPERSEDED'&&JSON.stringify(op.supersededBy)===JSON.stringify(baseline));
+      this.assertNoPending(recovered?.id);
       // Includes existing Web operations. Empty queue counts are not authorization.
       const rows = this.db.prepare('SELECT a.id,a.state,p.project_id,p.environment_id,p.api_service_id,p.web_service_id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id').all();
-      if (rows.some(row => !row.project_id || ((row.project_id === target.projectId || row.environment_id === target.environmentId || row.api_service_id === target.apiServiceId || row.web_service_id === target.webServiceId) &&
-          !['VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE'].includes(String(row.state))))) throw Error('API_PENDING_OPERATION');
+      if (rows.some(row => row.id!==recovered?.id&&(!row.project_id || ((row.project_id === target.projectId || row.environment_id === target.environmentId || row.api_service_id === target.apiServiceId || row.web_service_id === target.webServiceId) &&
+          !['VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE'].includes(String(row.state)))))) throw Error('API_PENDING_OPERATION');
       this.db.prepare('INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(approvalId, profile.repository, profile.candidate,
         target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, API_ACTION,
         new Date(now).toISOString(), new Date(windowEnds).toISOString(), evidenceHash);
       this.db.prepare('INSERT INTO attempts VALUES (?,?,?,?,?)').run(id, approvalId,
-        `${target.id}:${API_ACTION}:${profile.candidate}`, 'PREPARED_NOT_EXECUTED', new Date(now).toISOString());
+        `${target.id}:${API_ACTION}:${profile.candidate}${nativeProcess(baseline.process)?':generation:'+baseline.deploymentId:''}`, 'PREPARED_NOT_EXECUTED', new Date(now).toISOString());
       const safeBaseline: ApiBaseline = {
         deploymentId: baseline.deploymentId, instanceId: baseline.instanceId, apiSha: baseline.apiSha,
         webDeploymentId: baseline.webDeploymentId, webSha: baseline.webSha, configurationHash: baseline.configurationHash,
-        image: baseline.image, ...(consoleProcess(baseline.process) ? {storageObjects:baseline.storageObjects} : {}),
-        process: consoleProcess(baseline.process) ? { kind: 'OPERATOR_CONSOLE_V1', instanceId: baseline.instanceId } :
+        image: baseline.image, ...(managedProcess(baseline.process) ? {storageObjects:baseline.storageObjects} : {}),
+        process: managedProcess(baseline.process) ? { kind: baseline.process.kind, instanceId: baseline.instanceId } :
           { pid: baseline.process.pid, startTicks: baseline.process.startTicks,
           executable: baseline.process.executable, cwd: baseline.process.cwd, argv: [...baseline.process.argv] },
       };
@@ -110,15 +131,34 @@ export class ApiReleaseJournal {
   list(): ApiOperation[] {
     if (!this.available()) return [];
     return this.db.prepare('SELECT attempt_id FROM api_release_operations ORDER BY rowid').all()
-      .map(row => this.inspect(String(row.attempt_id))).filter((v): v is ApiOperation => !!v);
+      .map(row => this.inspect(String(row.attempt_id))).filter((v): v is ApiOperation => !!v).map(op=>{
+        const recovered=supersession(this.db,op);return recovered?{...op,administrativeDisposition:'UNKNOWN_SUPERSEDED' as const,supersededBy:recovered.nextBaseline}:op;
+      });
+  }
+  /** Append only. The original state, claims, approval and uncertainty are preserved. */
+  supersedeUnknown(proof:ApiSupersessionProof,consent:string,now=Date.now()):void{
+    this.require();
+    if(consent!=='SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE'||!Number.isSafeInteger(now)||proof.observedAt>now||proof.observedAt+30000<=now)throw Error('API_SUPERSESSION_BLOCKED');
+    this.db.exec('BEGIN IMMEDIATE');
+    try{
+      const operation=this.inspect(proof.previousId);if(!operation)throw Error('API_OPERATION_MISSING');
+      if(supersession(this.db,operation))throw Error('API_SUPERSESSION_DUPLICATE');
+      this.assertNoPending(operation.id);
+      if(!this.db.prepare("SELECT 1 FROM sqlite_master WHERE name='api_release_supersessions'").get())this.db.exec(supersessionSql);
+      this.db.prepare('INSERT INTO api_release_supersessions VALUES (?,?,?,?)').run(operation.id,'UNKNOWN_SUPERSEDED',JSON.stringify(proof),now);
+      if(!supersession(this.db,operation))throw Error('API_SUPERSESSION_UNVERIFIED');
+      this.db.exec('COMMIT');
+    }catch{try{this.db.exec('ROLLBACK')}catch{}throw Error('API_SUPERSESSION_BLOCKED')}
   }
   /** The UNIQUE step is committed BEFORE its external effect. No reset/delete/retry API. */
   claim(id: string, step: ApiStep, now = Date.now()): ApiMutationPermit {
     this.require(); this.db.exec('BEGIN IMMEDIATE');
     try {
-      const operation = this.inspect(id), previous: ApiStep | null = step === 'SIGNAL' ? null : step === 'REMOVE' ? 'SIGNAL' : 'REMOVE';
+      const operation = this.inspect(id),native=!!operation&&nativeProcess(operation.baseline.process);
+      const previous: ApiStep | null = step === 'SIGNAL' ? null : step === 'REMOVE' ? (native?null:'SIGNAL') : 'REMOVE';
       if (!operation || !Number.isSafeInteger(now) || now >= operation.windowEnds ||
-          !['PREPARED','RUNNING'].includes(operation.status) || (step === 'SIGNAL' && now >= operation.startBy) ||
+          !['PREPARED','RUNNING'].includes(operation.status) || (native&&step==='SIGNAL') ||
+          ((step === 'SIGNAL'||native&&step==='REMOVE') && now >= operation.startBy) ||
           (previous && !operation.steps.some(s => s.kind === previous && s.outcome === 'CONFIRMED')) || operation.steps.some(s => s.kind === step))
         throw Error('API_STEP_BLOCKED');
       this.db.prepare('INSERT INTO api_release_steps VALUES (?,?,?,?,NULL)').run(id, step, now, 'RECORDED');
@@ -149,7 +189,8 @@ export class ApiReleaseJournal {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const operation = this.inspect(id);
-      if (!operation || operation.steps.length !== 3 || operation.steps.some(s => s.outcome !== 'CONFIRMED') ||
+      if (!operation || operation.steps.length !== (nativeProcess(operation.baseline.process)?2:3) || operation.steps.some(s => s.outcome !== 'CONFIRMED') ||
+          (nativeProcess(operation.baseline.process)&&!operation.steps.some(s=>s.kind==='REMOVE'))||
           !operation.steps.some(s => s.kind === 'DISPATCH' && apiUuid(s.deploymentId))) throw Error('API_RESULT_BLOCKED');
       if (operation.status === 'VERIFIED_SUCCESS') { this.db.exec('COMMIT'); return; }
       this.db.prepare('INSERT INTO api_release_events VALUES (?,?,?)').run(id, now, evidenceHash);
@@ -163,11 +204,16 @@ export class ApiReleaseJournal {
 /** Same durable terminal proof used by cross-scope Web admission, not a state label alone. */
 export function isCompletedApiOperation(db: DatabaseSync, id: string): boolean {
   const operation = new ApiReleaseJournal(db, 5, () => { throw Error('READ_ONLY'); }).inspect(id);
-  if (!operation || operation.status !== 'VERIFIED_SUCCESS' || operation.steps.length !== 3 ||
+  if (!operation || operation.status !== 'VERIFIED_SUCCESS' || operation.steps.length !== (nativeProcess(operation.baseline.process)?2:3) ||
+      (nativeProcess(operation.baseline.process)&&!operation.steps.some(s=>s.kind==='REMOVE'))||
       operation.steps.some(s => s.outcome !== 'CONFIRMED') || !operation.steps.some(s => s.kind === 'DISPATCH' && apiUuid(s.deploymentId))) return false;
   const events = db.prepare('SELECT evidence_hash,observed_at FROM api_release_events WHERE attempt_id=?').all(id);
   return events.length === 1 && apiDigest(events[0]!.evidence_hash) && Number.isSafeInteger(events[0]!.observed_at) &&
     Number(events[0]!.observed_at) >= Math.max(...operation.steps.map(s => s.recordedAt));
+}
+export function isSupersededApiOperation(db:DatabaseSync,id:string):boolean{
+  const operation=new ApiReleaseJournal(db,5,()=>{throw Error('READ_ONLY')}).inspect(id);
+  return !!operation&&!!supersession(db,operation);
 }
 
 /** Existing journal only. No constructor, mkdir, schema upgrade or repair. */

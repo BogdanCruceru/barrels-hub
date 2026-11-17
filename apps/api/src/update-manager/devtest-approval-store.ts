@@ -1,5 +1,5 @@
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
-import { ApiReleaseJournal, hasValidApiJournal, isCompletedApiOperation, readApiReleaseOperations } from './api-release-journal';
+import { ApiReleaseJournal, hasValidApiJournal, isCompletedApiOperation, isSupersededApiOperation, readApiReleaseOperations } from './api-release-journal';
 import { API_ACTION } from './api-release-profile';
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
@@ -27,7 +27,7 @@ const validBaseline = (b: WebBaseline) => !!b && shaPattern.test(b.apiSha) && sh
 export class DevtestApprovalStore {
   private db: DatabaseSync;
   private version: 1 | 2 | 3 | 4 | 5 = 1;
-  apiOnly() { return new ApiReleaseJournal(this.db, this.version, () => this.assertNoPendingWeb('commercial')); }
+  apiOnly() { return new ApiReleaseJournal(this.db, this.version, (exceptId) => this.assertNoPendingWeb('commercial',exceptId)); }
   /** Any unresolved DevTest Web-affecting intent blocks another candidate or scope. */
   private assertNoPendingDevtestWeb() {
     const query = this.version === 4 ? "SELECT attempts.id FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id WHERE approvals.id IS NULL OR ((approvals.project_id=? OR approvals.environment_id=? OR approvals.web_service_id=?) AND (attempts.state NOT IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=attempts.id AND e.outcome=attempts.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=attempts.id AND x.outcome IN ('RECONCILED_SUCCESS','RECONCILED_FAILURE'))=1))) LIMIT 1" : "SELECT attempts.id FROM attempts LEFT JOIN approvals ON approvals.id=attempts.approval_id WHERE approvals.id IS NULL OR approvals.project_id=? OR approvals.environment_id=? OR approvals.web_service_id=? LIMIT 1";
@@ -171,7 +171,7 @@ export class DevtestApprovalStore {
     const fixed = approvedWebOnlyTarget(targetId);
     if (!fixed || this.version !== 5) throw Error("JOURNAL_UPGRADE_REQUIRED");
     const pending = this.db.prepare("SELECT a.id FROM attempts a LEFT JOIN approvals p ON p.id=a.approval_id WHERE p.id IS NULL OR ((p.project_id=? OR p.environment_id=? OR p.web_service_id=?) AND a.id<>? AND (a.state NOT IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE') OR NOT EXISTS (SELECT 1 FROM web_reconciliation_events e JOIN web_dispatches d ON d.attempt_id=e.attempt_id WHERE e.attempt_id=a.id AND e.outcome=a.state AND e.provider_deployment_id IS NOT NULL AND e.provider_deployment_id=d.provider_deployment_id AND length(e.evidence_hash)=64 AND e.evidence_hash NOT GLOB '*[^0-9a-f]*' AND e.observed_at>=d.dispatch_at AND (SELECT COUNT(*) FROM web_reconciliation_events x WHERE x.attempt_id=a.id AND x.outcome IN ('VERIFIED_SUCCESS','RECONCILED_FAILURE'))=1))) ").all(fixed.projectId, fixed.environmentId, fixed.webServiceId, exceptId);
-    if (pending.some(row => !isCompletedApiOperation(this.db, String(row.id)))) throw Error("INTENT_BLOCKED");
+    if (pending.some(row => !isCompletedApiOperation(this.db, String(row.id))&&!isSupersededApiOperation(this.db,String(row.id)))) throw Error("INTENT_BLOCKED");
   }
   /** One transaction creates a target-bound approval and a new durable operation. */
   recordWebOnlyOperation(targetId: unknown, sha: string, expiresAt: number, evidenceHash: string, baseline: WebBaseline, now = Date.now()) {

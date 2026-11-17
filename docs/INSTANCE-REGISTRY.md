@@ -1,5 +1,9 @@
 # Instance registry
 
+## Commercial automatic API preparation — current follow-up, 2026-11-17
+
+The [local native successor](UPDATE-MANAGER-NATIVE-AUTOMATION-20261117.md) is implemented/tested but unpublished/uninstalled. Read-only observation still finds e24a1e8 at original deployment 7b8d1ebb/replica 577f833c RUNNING and unchanged Web 1b91a58; its effective pnpm/no-drain configuration is not changed by saved next-deployment settings. The historical f63ec923 operation remains STOPPED with SIGNAL UNKNOWN and no downstream claims, and its real journal is unchanged. Three locations and three Push subscriptions remain; task/delivery/attachment workload is absent at inspection. Native baseline recovery, administrative supersession and the owner's later 70ec476 update are separate future actions. No hosted instance, Desktop installation or real-journal state was changed by this task.
+
 ## Commercial first API attempt — 2026-11-17
 
 Authenticated read-only observation at 17:29 Europe/Bucharest confirmed the same API e24a1e8, deployment 7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8, replica 577f833c-65c7-4f18-9019-3d8f7a451985 RUNNING, direct/proxy readiness PASS and unchanged Web 1b91a58. Attempt f63ec923-6ac8-4047-b802-e3a8341ab87b is STOPPED/RECONCILIATION_REQUIRED with one UNKNOWN SIGNAL and no REMOVE/DISPATCH. [The incident and local correction](UPDATE-MANAGER-API-ASSISTED-TIMEOUT-20261117.md) supersede the earlier setup readiness; no hosted modification, Desktop replacement or real-journal write occurred during diagnosis. OS-process continuity/no-effect remains unproven, so another attempt stays BLOCKED.

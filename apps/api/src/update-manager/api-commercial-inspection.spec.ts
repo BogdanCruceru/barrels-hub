@@ -3,13 +3,13 @@ import { rootCertificates } from 'node:tls';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const f=vi.hoisted(()=>({queries:[] as string[],connections:0,releases:[] as boolean[],ended:0,config:null as any,
   encrypted:true,authorized:true,connectFailure:false,queryFailure:false,schema:{origin:'LEGACY',version:20},contract:null as any,execAttempt:false,
-  row:{read_only:'on',reassignments:0,push:0,attachments:0,storage:0,outbox:0,transactions:0,prepared:0} as any}));
+  row:{read_only:'on',reassignments:0,push:0,attachments:0,storage:0,outbox:0,transactions:0,prepared:0} as any,unused:{users:1,business:0,outbox:0} as any}));
 vi.mock('pg',()=>({Pool:class {
   constructor(config:any){f.config=config}
   async connect(){f.connections++;if(f.connectFailure)throw Object.assign(Error('synthetic-private-error'),{code:'28P01'});
     return {connection:{stream:{encrypted:f.encrypted,authorized:f.authorized}},query:async(s:string)=>{
       f.queries.push(s);if(f.queryFailure&&s.startsWith('SELECT'))throw Error('synthetic-private-error');
-      return {rows:s.startsWith('SELECT')?[f.row]:[]};},release:(destroy:boolean)=>f.releases.push(destroy)}}
+      return {rows:s.includes('AS business')?[f.unused]:s.startsWith('SELECT')?[f.row]:[]};},release:(destroy:boolean)=>f.releases.push(destroy)}}
   async end(){f.ended++}
 }}));
 vi.mock('../database/database-initialization',async importOriginal=>{
@@ -25,9 +25,21 @@ const variables=()=>({DATABASE_URL:'postgresql://postgres.iejwixsxkesqyfrwscdr@a
   COMMERCIAL_STARTUP_MODE:'verify-legacy-v20'});
 beforeEach(()=>{f.queries=[];f.connections=0;f.releases=[];f.ended=0;f.config=null;f.encrypted=f.authorized=true;
   f.connectFailure=f.queryFailure=f.execAttempt=false;f.schema={origin:'LEGACY',version:20};f.contract=JSON.parse(JSON.stringify(cleanBaselineContract('postgres')));
-  f.row={read_only:'on',reassignments:0,push:0,attachments:0,storage:0,outbox:0,transactions:0,prepared:0};});
+  f.row={read_only:'on',reassignments:0,push:0,attachments:0,storage:0,outbox:0,transactions:0,prepared:0};f.unused={users:1,business:0,outbox:0};});
 afterEach(()=>{if(initialTls===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=initialTls});
 describe('Commercial read-only inspection — synthetic PostgreSQL boundary, no hosted credentials',()=>{
+  it('checks frozen business work while retaining passive configuration and auth history in the narrow pilot recovery',async()=>{
+    expect(await inspectCommercialDatabase(variables(),true)).toMatchObject({unusedBusiness:true});
+    const query=f.queries.find(q=>q.includes('AS business'))!;
+    for(const table of ['tasks','task_operational_events','push_deliveries','manager_notifications','attachments','work_requests'])
+      expect(query).toContain(`public."${table}"`);
+    for(const table of ['locations','divisions','location_divisions','user_location_divisions','user_management_scopes','push_subscriptions'])
+      expect(query).not.toContain(`public."${table}"`);
+    expect(query).not.toContain('public."auth_refresh_tokens"');expect(f.queries.at(-1)).toBe('ROLLBACK');
+  });
+  it.each(['users','business','outbox'])('does not accept nonempty %s as an unused recovery profile',async field=>{
+    f.unused[field]=2;expect(await inspectCommercialDatabase(variables(),true)).toMatchObject({unusedBusiness:false});
+  });
   it('uses one verified TLS connection and a read-only transaction, then discards it without COMMIT',async()=>{
     const proof=await inspectCommercialDatabase(variables());expect(isApiDatabaseInspection(proof)).toBe(true);expect(isApiDatabaseInspection(JSON.parse(JSON.stringify(proof)))).toBe(false);
     expect(proof).toMatchObject({tls:true,schema:true,readOnly:true,uncertainWork:0,outboxWork:0,storageObjects:0});

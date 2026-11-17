@@ -1,7 +1,7 @@
 import { X509Certificate } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import { describe, expect, it } from 'vitest';
-import { inspectNativePilotConfiguration, apiOperatorEnvironment, inspectApiDrain } from './api-railway-observation';
+import { inspectNativePilotConfiguration, inspectAutomaticApiConfiguration, apiOperatorEnvironment, inspectApiDrain } from './api-railway-observation';
 import { COMMERCIAL_API_BEGIN as p } from './api-release-profile';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 
@@ -20,6 +20,23 @@ function fixture(){
       healthcheckPath:null,healthcheckTimeout:null,drainingSeconds:null,overlapSeconds:null,restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:10}}}}};
 }
 describe('Commercial pilot configuration — synthetic provider metadata',()=>{
+  it('requires native settings in the effective old manifest, not just the saved service',()=>{
+    const f:any=fixture();expect(inspectAutomaticApiConfiguration(f)).toBeNull();
+    Object.assign(f.old.meta.serviceManifest.deploy,{startCommand:f.api.startCommand,healthcheckPath:f.api.healthcheckPath,healthcheckTimeout:300,drainingSeconds:60,overlapSeconds:0});
+    expect(inspectAutomaticApiConfiguration(f)).toMatch(/^[a-f0-9]{64}$/);
+    f.old.meta.serviceManifest.deploy.drainingSeconds=0;expect(inspectAutomaticApiConfiguration(f)).toBeNull();
+  });
+  it('requires COMPLETE/0/0 and native EXITED after the recorded stop, without inventing an operator signal marker',()=>{
+    const id='44444444-4444-4444-8444-444444444444',dep='11111111-1111-4111-8111-111111111111',instance='22222222-2222-4222-8222-222222222222',at=Date.now()-1000;
+    const operation:any={id,baseline:{deploymentId:dep,instanceId:instance,process:{kind:'RAILWAY_NATIVE_V1',instanceId:instance}},steps:[{kind:'REMOVE',recordedAt:at}]};
+    const tags={projectId:t.projectId,environmentId:t.environmentId,serviceId:t.apiServiceId,deploymentId:dep,deploymentInstanceId:instance};
+    const rows=[{timestamp:new Date(at+1).toISOString(),message:JSON.stringify({event:'release_drain',status:'COMPLETE',pending:0,unresolved:0}),tags,attributes:[]}];
+    const old={id:dep,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.apiServiceId,meta:{commitHash:p.baseline},status:'SUCCESS',deploymentStopped:true,instances:[{id:instance,status:'EXITED'}]};
+    expect(inspectApiDrain(rows,operation,old)).toMatchObject({status:'COMPLETE',signalMarkers:0});
+    old.instances[0]!.status='RUNNING';expect(inspectApiDrain(rows,operation,old).status).toBe('UNVERIFIED');
+    old.instances[0]!.status='EXITED';rows[0]!.message=JSON.stringify({event:'release_drain',status:'INCOMPLETE',pending:1,unresolved:0});
+    expect(inspectApiDrain(rows,operation,old).status).toBe('UNVERIFIED');
+  });
   it('admits only the reviewed next-deployment settings and retains all application variables in the binding',()=>{
     const f=fixture();expect(inspectNativePilotConfiguration(f)).toMatch(/^[a-f0-9]{64}$/);
     const environment=apiOperatorEnvironment(f)!;expect(environment.keys).toContain('PRIVATE_APPLICATION_VARIABLE');

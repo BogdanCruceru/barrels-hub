@@ -1,5 +1,5 @@
 import type { ApiRuntime, ApiPreflight, ApiOperatorStep, NativeApiRuntimeOptions } from './api-maintenance-runtime';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, type ApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, nativeProcess, type ApiBaseline } from './api-release-profile';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { consumeApiMutationPermit } from './api-release-journal';
 import { buildApiProcessCommand } from './api-process-transport';
@@ -9,22 +9,31 @@ import { collectVerifiedApiSource, isTrustedApiSource } from './github-candidate
 import { collectCommercialApiReadiness, isTrustedApiReadiness, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke } from './https-health-collector';
 import { collectApiRecovery } from './api-recovery-profile';
 import { apiRailwayRequest, readApiRailway, apiEnvironmentStable, apiConfigurationHash, inspectNativePilotConfiguration, apiOperatorEnvironment,
-  apiOldIdentity, apiWebUnchanged, readApiDrain, readApiStartupLogs } from './api-railway-observation';
+  apiOldIdentity, apiWebUnchanged, readApiDrain, readApiStartupLogs, inspectAutomaticApiConfiguration } from './api-railway-observation';
 
 const target=approvedWebOnlyTarget(profile.targetId)!;
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 /** Constructing this fixed pilot adapter performs no I/O; no SSH/WSS implementation is used. */
 export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>):ApiRuntime {
+  return createCommercialAdapter(options,false);
+}
+export function createAutomaticCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>):ApiRuntime {
+  return createCommercialAdapter(options,true);
+}
+function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,automatic:boolean):ApiRuntime {
   const proofs=new WeakSet<object>();
   const seal=<T extends object>(v:T):T=>{proofs.add(v);return Object.freeze(v)};
   let handoff:{step:ApiOperatorStep;valid:()=>boolean}|undefined;
   const sourceValid=(source:Awaited<ReturnType<typeof collectVerifiedApiSource>>)=>!!source&&isTrustedApiSource(source)&&source.observedAt<=Date.now()&&source.observedAt+30000>Date.now();
+  const configuration=automatic?inspectAutomaticApiConfiguration:inspectNativePilotConfiguration;
+  const processControl=automatic?'RAILWAY_NATIVE_V1' as const:'OPERATOR_CONSOLE_V1' as const;
   const runtime:ApiRuntime={
-    mode:'LIVE',assistedCommandMs:API_ASSISTED_COMMAND_MS,trusted:v=>!!v&&typeof v==='object'&&proofs.has(v),
+    mode:'LIVE',...(!automatic?{assistedCommandMs:API_ASSISTED_COMMAND_MS}:{}),trusted:v=>!!v&&typeof v==='object'&&proofs.has(v),
     async preflight(){
       const observedAt=Date.now(),checks:ApiPreflight['checks']={source:'UNKNOWN',compatibility:'UNKNOWN',identity:'UNKNOWN',configuration:'UNKNOWN',
         rollback:'UNKNOWN',recovery:'UNKNOWN',schema:'UNKNOWN',workers:'UNKNOWN',ssh:'UNKNOWN',operator:'UNKNOWN'};
       let baseline={} as ApiBaseline,checkpointHash='',compatibilityHash='',recoverySummary:unknown=null,recoveryExpiresAt=0;
+      let bootstrapRequired=false;
       if(options.executionEnabled)try{
         const [source,initial,ready]=await Promise.all([collectVerifiedApiSource(),readApiRailway(options.credentials),collectCommercialApiReadiness()]);
         if(sourceValid(source)){checks.source=checks.compatibility='PASS';compatibilityHash=source!.compatibilityHash}
@@ -33,10 +42,10 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
           !apiUuid(active[0].id)||active[0].instances?.length!==1||!apiUuid(active[0].instances[0].id)||active[0].instances[0].status!=='RUNNING'||
           !apiWebUnchanged(initial)||!apiEnvironmentStable(initial)||!isTrustedApiReadiness(ready)||!ready?.direct||!ready.proxy||ready.observedAt+30000<=Date.now())throw Error('API_BASELINE_UNVERIFIED');
         checks.identity='PASS';
-        const data=await readApiRailway(options.credentials,active[0].id),configurationHash=inspectNativePilotConfiguration(data);
+        const data=await readApiRailway(options.credentials,active[0].id),configurationHash=configuration(data);
         if(data.old?.id!==active[0].id||data.old.instances?.length!==1||data.old.instances[0].id!==active[0].instances[0].id||data.old.instances[0].status!=='RUNNING'||
           data.api.activeDeployments?.length!==1||data.api.activeDeployments[0].id!==active[0].id)throw Error('API_BASELINE_UNVERIFIED');
-        if(!configurationHash)throw Error('API_NATIVE_CONFIGURATION_REQUIRED');checks.configuration='PASS';
+        if(!configurationHash){bootstrapRequired=automatic;throw Error('API_NATIVE_CONFIGURATION_REQUIRED')}checks.configuration='PASS';
         if(data.old?.canRollback===true&&data.old?.canRedeploy===true&&data.snapshot?.variablesRedacted===false)checks.rollback='PASS';
         const database=await inspectCommercialDatabase(data.variables);
         if(!isApiDatabaseInspection(database)||database.observedAt+30000<=Date.now())throw Error('API_SCHEMA_UNVERIFIED');
@@ -49,12 +58,13 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
           webDeploymentId:initial.web.activeDeployments[0].id,webSha:profile.web,configurationHash,
           image:/^sha256:[a-f0-9]{64}$/.test(active[0].meta?.imageDigest)?active[0].meta.imageDigest:`deployment:${active[0].id}`,
           storageObjects,
-          process:{kind:'OPERATOR_CONSOLE_V1',instanceId:active[0].instances[0].id}};
+          process:{kind:processControl,instanceId:active[0].instances[0].id}};
       }catch{/* Required evidence stays UNKNOWN. No errors, variables or credentials are returned. */}
-      return seal({profileId:profile.id,observedAt,baseline,checks,checkpointHash,compatibilityHash,recoverySummary,recoveryExpiresAt,processControl:'OPERATOR_CONSOLE_V1' as const});
+      return seal({profileId:profile.id,observedAt,baseline,checks,checkpointHash,compatibilityHash,recoverySummary,recoveryExpiresAt,processControl,bootstrapRequired});
     },
     operatorStep(id){return handoff?.step.operationId===id&&handoff.valid()&&Date.now()<handoff.step.expiresAt?handoff.step:null},
     async signal(operation,permit,valid=()=>true,sessionExpiresAt){
+      if(automatic)return 'UNKNOWN';
       if(!valid()||!options.executionEnabled||!consumeApiMutationPermit(permit,operation,'SIGNAL'))return 'UNKNOWN';
       try{
         const data=await readApiRailway(options.credentials,operation.baseline.deploymentId),env=apiOperatorEnvironment(data);
@@ -80,35 +90,50 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
         return 'UNKNOWN';
       }catch{return 'UNKNOWN'}finally{handoff=undefined}
     },
-    async waitForDrain(operation){return seal(await readApiDrain(options.credentials,operation))},
+    async waitForDrain(operation){
+      if(!automatic)return seal(await readApiDrain(options.credentials,operation));
+      const end=Math.min(Date.now()+90000,operation.windowEnds);
+      let drain=await readApiDrain(options.credentials,operation);
+      while(drain.status!=='COMPLETE'&&!drain.contradictions&&!drain.relaunch&&Date.now()<end){
+        await sleep(1000);drain=await readApiDrain(options.credentials,operation);
+      }
+      return seal(drain);
+    },
     async safeBoundary(operation,step){
       const storageObjects=operation.baseline.storageObjects;
       if(!options.executionEnabled||Date.now()>=operation.windowEnds||typeof storageObjects!=='number'||!Number.isSafeInteger(storageObjects)||storageObjects<0)return false;
       const [data,source,recovery]=await Promise.all([readApiRailway(options.credentials,operation.baseline.deploymentId),collectVerifiedApiSource(),collectApiRecovery(options.recovery,storageObjects)]);
       if(!sourceValid(source)||!recovery||recovery.hash!==operation.checkpointHash||recovery.expiresAt<=Date.now()||
         !apiOldIdentity(data.old,operation.baseline)||!apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||
-        inspectNativePilotConfiguration(data)!==operation.baseline.configurationHash||data.old.instances[0].status!=='EXITED'||
-        data.old.deploymentStopped!==true||!(data.old.canRollback===true||data.old.canRedeploy===true)||!Array.isArray(data.api.activeDeployments))return false;
+        configuration(data)!==operation.baseline.configurationHash||
+        !(data.old.canRollback===true||data.old.canRedeploy===true)||!Array.isArray(data.api.activeDeployments))return false;
+      if(automatic&&step==='REMOVE'){
+        if(data.old.instances[0].status!=='RUNNING'||data.old.deploymentStopped===true||data.api.activeDeployments.length!==1||
+          data.api.activeDeployments[0].id!==operation.baseline.deploymentId)return false;
+        const database=await inspectCommercialDatabase(data.variables);
+        return isApiDatabaseInspection(database)&&database.storageObjects===storageObjects&&database.uncertainWork===0&&database.outboxWork===0&&database.activeTransactions===0&&database.preparedTransactions===0;
+      }
+      if(data.old.instances[0].status!=='EXITED'||data.old.deploymentStopped!==true)return false;
       const drain=await readApiDrain(options.credentials,operation);
       if(drain.status!=='COMPLETE'||drain.contradictions||drain.relaunch)return false;
       if(step==='REMOVE')return data.api.activeDeployments.every((d:any)=>d.id===operation.baseline.deploymentId);
-      if(data.old.status!=='REMOVED'||data.api.activeDeployments.length!==0)return false;
+      if((!automatic&&data.old.status!=='REMOVED')||data.api.activeDeployments.length!==0)return false;
       const database=await inspectCommercialDatabase(data.variables);
       return isApiDatabaseInspection(database)&&database.storageObjects===storageObjects&&database.uncertainWork===0&&database.outboxWork===0&&database.activeTransactions===0&&database.preparedTransactions===0;
     },
     async remove(operation,permit,valid=()=>true){
       if(!valid()||!options.executionEnabled||!consumeApiMutationPermit(permit,operation,'REMOVE'))return 'UNKNOWN';
-      const response=await apiRailwayRequest(options.credentials,'mutation ApiRemove($id:String!){deploymentRemove(id:$id)}',
+      const response=await apiRailwayRequest(options.credentials,automatic?'mutation ApiNativeStop($id:String!){deploymentStop(id:$id)}':'mutation ApiRemove($id:String!){deploymentRemove(id:$id)}',
         {id:operation.baseline.deploymentId},()=>valid()&&Date.now()<operation.windowEnds);
-      return Object.keys(response).length===1&&response.deploymentRemove===true?'ACKNOWLEDGED':'UNKNOWN';
+      return Object.keys(response).length===1&&response[automatic?'deploymentStop':'deploymentRemove']===true?'ACKNOWLEDGED':'UNKNOWN';
     },
     async waitForRemoval(operation){
       const end=Math.min(Date.now()+60000,operation.windowEnds);
       while(Date.now()<end){
         const data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
         if(!apiOldIdentity(data.old,operation.baseline)||!apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||data.old.instances[0].status!=='EXITED')return false;
-        if(data.old.status==='REMOVED'&&data.old.deploymentStopped===true&&data.api.activeDeployments.length===0&&
-          (data.old.canRedeploy===true||data.old.canRollback===true)&&inspectNativePilotConfiguration(data)===operation.baseline.configurationHash)return true;
+        if((automatic||data.old.status==='REMOVED')&&data.old.deploymentStopped===true&&data.api.activeDeployments.length===0&&
+          (data.old.canRedeploy===true||data.old.canRollback===true)&&configuration(data)===operation.baseline.configurationHash)return true;
         await sleep(1000);
       }return false;
     },
@@ -123,7 +148,7 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
       while(valid()&&Date.now()<end){
         data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
         const active=data.api.activeDeployments;
-        if(!apiOldIdentity(data.old,operation.baseline)||data.old.status!=='REMOVED'||data.old.instances[0].status!=='EXITED'||
+        if(!apiOldIdentity(data.old,operation.baseline)||(!automatic&&data.old.status!=='REMOVED')||data.old.deploymentStopped!==true||data.old.instances[0].status!=='EXITED'||
           !apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data,deploymentId)||!Array.isArray(active)||active.length>1||
           active.some((d:any)=>d.id!==deploymentId||d.meta?.commitHash!==profile.candidate||['FAILED','CRASHED','REMOVED'].includes(d.status)))throw Error('API_POSTCHECK_IDENTITY_FAILED');
         if(active.length===1&&active[0].status==='SUCCESS')break;await sleep(1500);
@@ -149,8 +174,8 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
           readiness:!!ready&&isTrustedApiReadiness(ready)&&ready.observedAt+30000>Date.now()&&ready.direct&&ready.proxy,
           authenticated:isTrustedAuthenticatedWebSmoke(authenticated)&&authenticated.status==='AUTHENTICATED_SMOKE_OK',
           workers:isApiDatabaseInspection(database)&&database.uncertainWork===0&&database.outboxWork===0&&database.activeTransactions===0&&database.preparedTransactions===0&&database.storageObjects===operation.baseline.storageObjects&&logs,
-          configuration:inspectNativePilotConfiguration(after)===operation.baseline.configurationHash,
-          webUnchanged:apiWebUnchanged(after,operation.baseline),oldRemoved:apiOldIdentity(after.old,operation.baseline)&&after.old.status==='REMOVED'&&
+          configuration:configuration(after)===operation.baseline.configurationHash,
+          webUnchanged:apiWebUnchanged(after,operation.baseline),oldRemoved:apiOldIdentity(after.old,operation.baseline)&&(automatic||after.old.status==='REMOVED')&&
             after.old.deploymentStopped===true&&after.old.instances[0].status==='EXITED',
           singleGeneration:valid()&&apiEnvironmentStable(after,deploymentId)&&after.api.activeDeployments.length===1&&after.api.activeDeployments[0].id===deploymentId&&
             after.api.activeDeployments[0].status==='SUCCESS'&&after.api.activeDeployments[0].meta?.commitHash===profile.candidate&&
@@ -159,16 +184,35 @@ export function createAssistedCommercialAdapter(options:Omit<NativeApiRuntimeOpt
     },
     async diagnose(operation){
       const data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
-      const identity=apiOldIdentity(data.old,operation.baseline),signal=operation.steps.find(s=>s.kind==='SIGNAL');
+      const native=nativeProcess(operation.baseline.process);
+      const identity=apiOldIdentity(data.old,operation.baseline),signal=operation.steps.find(s=>s.kind===(native?'REMOVE':'SIGNAL'));
       const drain=signal?await readApiDrain(options.credentials,operation):null;
-      return {readOnly:true,status:!identity?'IDENTITY_DRIFT':!signal?'NO_SIGNAL_CLAIM':drain?.signalMarkers===0?'SIGNAL_UNCONFIRMED':
+      return {readOnly:true,status:!identity?'IDENTITY_DRIFT':!signal?'NO_SIGNAL_CLAIM':native?(drain?.status==='COMPLETE'?'STOPPED_BEFORE_DISPATCH':'NATIVE_STOP_UNCONFIRMED'):drain?.signalMarkers===0?'SIGNAL_UNCONFIRMED':
           drain?.status==='COMPLETE'?'STOPPED_BEFORE_DISPATCH':'DRAIN_OR_EXIT_UNCONFIRMED',
         oldIdentity:identity,oldStatus:data.old?.status,oldProcess:identity?data.old.instances[0].status:'UNKNOWN',
         webUnchanged:apiWebUnchanged(data,operation.baseline),signalMarkers:drain?.signalMarkers??null,
         drain:drain?.status??'UNVERIFIED',processExit:drain?.processExit??'UNVERIFIED',
         relaunch:drain?.relaunch??false,contradictions:drain?.contradictions??false,
         // Conservative upper bound also covers older two-minute packets. Not proof of no effect.
-        commandExpired:Date.now()>=operation.startBy+API_ASSISTED_COMMAND_MS};
+        commandExpired:!native&&Date.now()>=operation.startBy+API_ASSISTED_COMMAND_MS};
+    },
+    async supersession(operation){
+      if(!automatic||operation.id!=='f63ec923-6ac8-4047-b802-e3a8341ab87b'||operation.status!=='STOPPED'||
+        operation.steps.length!==1||operation.steps[0]?.kind!=='SIGNAL'||operation.steps[0].outcome!=='UNKNOWN'||Date.now()<operation.startBy+API_ASSISTED_COMMAND_MS)return null;
+      const current=await runtime.preflight();
+      if(!runtime.trusted(current)||current.processControl!=='RAILWAY_NATIVE_V1'||
+        ['source','compatibility','identity','configuration','rollback','recovery','schema','workers'].some(k=>current.checks[k as keyof typeof current.checks]!=='PASS')||
+        current.baseline.deploymentId===operation.baseline.deploymentId||current.baseline.instanceId===operation.baseline.instanceId)return null;
+      const data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
+      if(!apiOldIdentity(data.old,operation.baseline)||data.old.deploymentStopped!==true||data.old.instances[0].status!=='EXITED'||
+        !apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||data.api.activeDeployments.length!==1||
+        data.api.activeDeployments[0].id!==current.baseline.deploymentId||inspectNativePilotConfiguration(data)!==operation.baseline.configurationHash)return null;
+      const [database,history]=await Promise.all([inspectCommercialDatabase(data.variables,true),readApiDrain(options.credentials,operation,current.baseline.deploymentId)]);
+      if(!isApiDatabaseInspection(database)||database.unusedBusiness!==true||database.uncertainWork||database.outboxWork||database.activeTransactions||database.preparedTransactions||
+        history.contradictions||history.relaunch||current.observedAt+30000<=Date.now())return null;
+      return seal({previousId:operation.id,previousEvidenceHash:operation.evidenceHash,observedAt:Date.now(),nextBaseline:current.baseline,
+        evidenceHash:apiConfigurationHash({previous:operation.evidenceHash,next:current.baseline,databaseObservedAt:database.observedAt,history}),
+        checkpointHash:current.checkpointHash,unusedBusiness:true as const,oldExited:true as const});
     }
   };
   return Object.freeze(runtime);

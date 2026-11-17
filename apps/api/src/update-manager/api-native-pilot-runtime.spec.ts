@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join,resolve,sep } from 'node:path';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 const f=vi.hoisted(()=>({source:null as any,ready:null as any,recovery:null as any,database:null as any,data:null as any,
-  cfg:true,stable:true,auth:true,logs:true,dbTrusted:true,sourceTrusted:true,readHook:null as null|(()=>void),
+  cfg:true,stable:true,auth:true,logs:true,dbTrusted:true,sourceTrusted:true,previous:null as any,readHook:null as null|(()=>void),
   drain:'WAIT',remove:'OK',dispatch:'OK',mutations:[] as string[],databaseReads:0,candidateSnapshotDrift:false,candidateManifestDrift:false}));
 vi.mock('./github-candidate',()=>({collectVerifiedApiSource:async()=>f.source,isTrustedApiSource:(v:any)=>f.sourceTrusted&&v===f.source}));
 vi.mock('./api-recovery-profile',()=>({collectApiRecovery:async()=>f.recovery}));
@@ -13,9 +13,11 @@ vi.mock('./https-health-collector',()=>({collectCommercialApiReadiness:async()=>
 vi.mock('./api-railway-observation',()=>({
   readApiRailway:async(_credentials:any,id?:string)=>{
     f.readHook?.();
+    if(id===f.previous?.id)return {...f.data,old:f.previous};
     if(id==='77777777-7777-4777-8777-777777777777')return {...f.data,old:f.data.api.activeDeployments[0],snapshot:{variables:f.candidateSnapshotDrift?{CHANGED:'synthetic'}:f.data.snapshot.variables,variablesRedacted:false}};
     return f.data;
   },inspectNativePilotConfiguration:()=>f.cfg?'a'.repeat(64):null,
+  inspectAutomaticApiConfiguration:(data:any)=>f.cfg&&data.old?.meta?.serviceManifest?.deploy?.startCommand==='node apps/api/dist/main.js'&&data.old.meta.serviceManifest.deploy.drainingSeconds===60?'a'.repeat(64):null,
   apiOperatorEnvironment:()=>({hash:'b'.repeat(64),keys:['SYNTHETIC_CONFIG']}),
   apiConfigurationHash:(v:any)=>JSON.stringify(v),apiEnvironmentStable:()=>f.stable,
   apiOldIdentity:(old:any,baseline:any)=>old?.id===baseline.deploymentId&&old.instances?.length===1&&old.instances[0].id===baseline.instanceId,
@@ -24,10 +26,15 @@ vi.mock('./api-railway-observation',()=>({
     const complete=f.drain==='COMPLETE';
     if(complete){f.data.old.instances[0].status='EXITED';f.data.old.deploymentStopped=true}
     return{operationId:op.id,status:complete?'COMPLETE':'UNVERIFIED',pending:complete?0:1,unresolved:0,oldInstance:op.baseline.instanceId,
-      processExit:complete?'EXITED':'UNVERIFIED',relaunch:f.drain==='RELAUNCH',contradictions:f.drain==='CONTRADICTION',signalMarkers:complete?1:0,
+      processExit:complete?'EXITED':'UNVERIFIED',relaunch:f.drain==='RELAUNCH',contradictions:f.drain==='CONTRADICTION',signalMarkers:complete&&op.baseline.process.kind!=='RAILWAY_NATIVE_V1'?1:0,
       appCloseEvidence:'COMPOSITE_ONLY',numericExitCodeVerified:false};
   },readApiStartupLogs:async()=>f.logs,
   apiRailwayRequest:async(_credentials:any,query:string)=>{
+    if(query.includes('ApiNativeStop')){
+      f.mutations.push('STOP');f.data.old.deploymentStopped=true;f.data.old.instances[0].status='EXITED';f.data.api.activeDeployments=[];
+      if(f.remove==='RELAUNCH')f.drain='RELAUNCH';
+      if(f.remove==='UNKNOWN')throw Error('uncertain');return{deploymentStop:true};
+    }
     if(query.includes('ApiRemove')){
       f.mutations.push('REMOVE');f.data.old.status='REMOVED';f.data.api.activeDeployments=[];
       if(f.remove==='RELAUNCH')f.drain='RELAUNCH';
@@ -42,7 +49,7 @@ vi.mock('./api-railway-observation',()=>({
     if(f.dispatch==='UNKNOWN')throw Error('uncertain');return{serviceInstanceDeployV2:'77777777-7777-4777-8777-777777777777'};
   },
 }));
-import { createNativeCommercialPilotRuntime } from './api-maintenance-runtime';
+import { createNativeCommercialPilotRuntime,createAutomaticCommercialRuntime } from './api-maintenance-runtime';
 import { ApiExecutionCoordinator } from './api-execution-coordinator';
 import { DevtestApprovalStore,readDevtestPendingOperations } from './devtest-approval-store';
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
@@ -59,26 +66,91 @@ beforeEach(()=>{
     instances:[{id:'22222222-2222-4222-8222-222222222222',status:'RUNNING'}]};
   f.data={old,api:{activeDeployments:[old]},web:{activeDeployments:[{id:'33333333-3333-4333-8333-333333333333',meta:{commitHash:p.web}}]},
     snapshot:{variables:{SYNTHETIC_CONFIG:'private-fixture'},variablesRedacted:false},variables:{SYNTHETIC_CONFIG:'private-fixture'}};
-  f.cfg=f.stable=f.auth=f.logs=f.dbTrusted=f.sourceTrusted=true;f.readHook=null;f.drain='WAIT';f.remove=f.dispatch='OK';f.mutations=[];f.databaseReads=0;
+  f.cfg=f.stable=f.auth=f.logs=f.dbTrusted=f.sourceTrusted=true;f.previous=null;f.readHook=null;f.drain='WAIT';f.remove=f.dispatch='OK';f.mutations=[];f.databaseReads=0;
   f.candidateSnapshotDrift=f.candidateManifestDrift=false;
 });
 afterEach(()=>{vi.useRealTimers();for(const s of stores.splice(0))s.close();for(const root of roots.splice(0)){
   if(!resolve(root).startsWith(resolve(tmpdir())+sep+'um-api-pilot-'))throw Error('cleanup target');rmSync(root,{recursive:true,force:true});}});
-function setup(enabled=true){
+function setup(enabled=true,automatic=false){
   const root=mkdtempSync(join(tmpdir(),'um-api-pilot-'));roots.push(root);
   const file=join(root,'temporary.sqlite'),store=new DevtestApprovalStore(file,{newVersion:5});stores.push(store);store.apiOnly().enable('ENABLE_API_JOURNAL_V1');
-  const runtime=createNativeCommercialPilotRuntime({credentials:async()=> 'synthetic-project-token',appSession:async()=>({token:'synthetic-session',userId:'synthetic'}),executionEnabled:enabled});
-  return{file,store,runtime,coordinator:new ApiExecutionCoordinator(store.apiOnly(),runtime)};
+  if(automatic)Object.assign(f.data.old.meta.serviceManifest.deploy,{startCommand:'node apps/api/dist/main.js',healthcheckPath:'/api/v1/health/ready',healthcheckTimeout:300,drainingSeconds:60,overlapSeconds:0});
+  const runtime=(automatic?createAutomaticCommercialRuntime:createNativeCommercialPilotRuntime)({credentials:async()=> 'synthetic-project-token',appSession:async()=>({token:'synthetic-session',userId:'synthetic'}),executionEnabled:enabled});
+  return{file,store,runtime,automatic,coordinator:new ApiExecutionCoordinator(store.apiOnly(),runtime)};
 }
 async function approve(h:ReturnType<typeof setup>){
-  const review:any=await h.coordinator.prepare(()=>true);expect(review).toMatchObject({state:'REVIEW_REQUIRED',assisted:true});
+  const review:any=await h.coordinator.prepare(()=>true);expect(review).toMatchObject({state:'REVIEW_REQUIRED',assisted:!h.automatic});
   expect(review.checks.ssh).toBe('UNKNOWN');expect(review.checks.operator).toBe('PASS');
-  return h.coordinator.confirm(review.challenge,'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>true);
+  return h.coordinator.confirm(review.challenge,h.automatic?'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED':'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>true);
 }
 async function begin(h:ReturnType<typeof setup>){
   const op=await approve(h),work=h.coordinator.execute(op.id,()=>true,Date.now()+15*60000);
   await vi.waitFor(()=>expect(h.runtime.operatorStep?.(op.id)).not.toBeNull());return{op,work};
 }
+describe('Automatic Commercial API — native provider mocked, temporary existing journal',()=>{
+  function recoveredFixture(){
+    const h=setup(true,true),current=f.data.old,at=Date.now()-20*60000;
+    f.previous={...current,id:'66666666-6666-4666-8666-666666666666',deploymentStopped:true,instances:[{id:'99999999-9999-4999-8999-999999999999',status:'EXITED'}]};
+    f.database.unusedBusiness=true;
+    const old:any={id:'f63ec923-6ac8-4047-b802-e3a8341ab87b',candidate:p.candidate,profileId:p.id,approvalId:'88888888-8888-4888-8888-888888888888',
+      evidenceHash:'e'.repeat(64),checkpointHash:'d'.repeat(64),approvedAt:at,startBy:at+120000,windowEnds:at+90*60000,status:'STOPPED',
+      baseline:{deploymentId:f.previous.id,instanceId:f.previous.instances[0].id,configurationHash:'a'.repeat(64),webDeploymentId:f.data.web.activeDeployments[0].id},
+      steps:[{kind:'SIGNAL',outcome:'UNKNOWN',recordedAt:at+1000,deploymentId:null}]};
+    return{h,old};
+  }
+  it('issues a trusted supersession proof only for the exact expired legacy attempt and a distinct verified native generation',async()=>{
+    const {h,old}=recoveredFixture(),proof=await h.runtime.supersession!(old);
+    expect(proof).toMatchObject({previousId:old.id,oldExited:true,unusedBusiness:true,nextBaseline:{deploymentId:f.data.old.id}});
+    expect(h.runtime.trusted(proof)).toBe(true);expect(f.mutations).toEqual([]);
+  });
+  it.each(['old_running','same_generation','business','sql_work','history','wrong_operation'])('blocks supersession on %s',async issue=>{
+    const {h,old}=recoveredFixture();if(issue==='old_running')f.previous.instances[0].status='RUNNING';
+    if(issue==='same_generation')old.baseline.deploymentId=f.data.old.id;if(issue==='business')f.database.unusedBusiness=false;
+    if(issue==='sql_work')f.database.preparedTransactions=1;if(issue==='history')f.drain='CONTRADICTION';if(issue==='wrong_operation')old.id='11111111-1111-4111-8111-111111111111';
+    expect(await h.runtime.supersession!(old)).toBeNull();expect(f.mutations).toEqual([]);
+  });
+  it('stops once, verifies COMPLETE/0/0 and EXITED before one dispatch, without an assisted command',async()=>{
+    const h=setup(true,true),op=await approve(h);f.drain='COMPLETE';
+    expect(h.runtime.assistedCommandMs).toBeUndefined();
+    expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('VERIFIED_SUCCESS');
+    expect(f.mutations).toEqual(['STOP','DISPATCH']);expect(h.runtime.operatorStep!(op.id)).toBeNull();
+    expect(h.store.apiOnly().inspect(op.id)?.steps.map(s=>[s.kind,s.outcome])).toEqual([['REMOVE','CONFIRMED'],['DISPATCH','CONFIRMED']]);
+    expect(readDevtestPendingOperations(h.file)).toMatchObject({status:'AVAILABLE',operations:[]});
+    expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('BLOCKED');expect(f.mutations).toEqual(['STOP','DISPATCH']);
+  });
+  it('blocks the real legacy pnpm shape even when the next-deployment settings have been saved',async()=>{
+    const h=setup(true,true);f.data.old.meta.serviceManifest.deploy.startCommand='pnpm --filter @barrels/api start';
+    expect(await h.coordinator.prepare(()=>true)).toMatchObject({state:'BLOCKED',automatic:true,stops:expect.arrayContaining(['API_NATIVE_BASELINE_REQUIRED'])});
+    expect(h.store.apiOnly().list()).toEqual([]);expect(f.mutations).toEqual([]);
+  });
+  it('retains a prior UNKNOWN SIGNAL unchanged and refuses to supersede it merely because another generation is ready',async()=>{
+    const h=setup(true,true),old=h.store.apiOnly().prepare({...((await h.runtime.preflight()).baseline),process:{kind:'OPERATOR_CONSOLE_V1',instanceId:f.data.old.instances[0].id}},'c'.repeat(64),'d'.repeat(64),Date.now()+60000);
+    h.store.apiOnly().claim(old.id,'SIGNAL');h.store.apiOnly().stop(old.id);
+    expect(await h.coordinator.prepare(()=>true)).toMatchObject({state:'BLOCKED',stops:expect.arrayContaining(['API_RECONCILIATION_REQUIRED'])});
+    expect(h.store.apiOnly().inspect(old.id)).toMatchObject({status:'STOPPED',steps:[{kind:'SIGNAL',outcome:'UNKNOWN'}]});expect(f.mutations).toEqual([]);
+  });
+  it.each(['UNKNOWN','RELAUNCH'])('does not retry native stop after %s, restart or read-only reconciliation',async outcome=>{
+    const h=setup(true,true),op=await approve(h);f.remove=outcome;f.drain='COMPLETE';
+    expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('RECONCILIATION_REQUIRED');
+    const restarted=new ApiExecutionCoordinator(h.store.apiOnly(),createAutomaticCommercialRuntime({credentials:async()=>'',appSession:async()=>{throw Error('NO_LOGIN')},executionEnabled:true}));
+    expect((await restarted.execute(op.id,()=>true)).state).toBe('BLOCKED');await restarted.reconcile(op.id,()=>true);
+    expect(f.mutations).toEqual(['STOP']);expect(h.store.apiOnly().inspect(op.id)?.steps).toHaveLength(1);
+  });
+  it('never dispatches when native stop exits without a complete application drain',async()=>{
+    vi.useFakeTimers();const h=setup(true,true),op=await approve(h),work=h.coordinator.execute(op.id,()=>true);
+    await vi.waitFor(()=>expect(f.mutations).toEqual(['STOP']));await vi.advanceTimersByTimeAsync(91000);
+    expect((await work).state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual(['STOP']);
+  });
+  it('blocks a duplicate direct SIGNAL permit for the native protocol',async()=>{
+    const h=setup(true,true),op=await approve(h);expect(()=>h.store.apiOnly().claim(op.id,'SIGNAL')).toThrow('API_STEP_BLOCKED');
+    expect(h.store.apiOnly().inspect(op.id)?.steps).toEqual([]);expect(f.mutations).toEqual([]);
+  });
+  it.each(['authentication','workers','snapshot','manifest'])('does not accept successful health alone when %s fails',async issue=>{
+    const h=setup(true,true),op=await approve(h);f.drain='COMPLETE';
+    if(issue==='authentication')f.auth=false;if(issue==='workers')f.logs=false;if(issue==='snapshot')f.candidateSnapshotDrift=true;if(issue==='manifest')f.candidateManifestDrift=true;
+    expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual(['STOP','DISPATCH']);
+  });
+});
 describe('Commercial native pilot — provider/SQL mocked, same temporary durable journal',()=>{
   it('provides a full ten-minute assisted command independently of the two-minute start authorization',async()=>{
     vi.useFakeTimers();const h=setup(),{op,work}=await begin(h),packet=h.runtime.operatorStep!(op.id)!;

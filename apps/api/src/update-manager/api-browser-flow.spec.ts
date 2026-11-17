@@ -15,14 +15,15 @@ const chrome=join(process.env.ProgramFiles||'C:\\Program Files','Google/Chrome/A
 const resources:Array<{root:string;store:DevtestApprovalStore;server:Server;browser:Browser}>=[];
 afterEach(async()=>{for(const r of resources.splice(0)){await r.browser.close();await new Promise<void>(ok=>r.server.close(()=>ok()));try{r.store.close()}catch{};
  if(!resolve(r.root).startsWith(resolve(tmpdir())+sep+'um-api-browser-'))throw Error('cleanup target');rmSync(r.root,{recursive:true,force:true})}});
-async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={}){
+async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={},automatic=false){
  if(!existsSync(chrome))throw Error('LOCAL_CHROME_REQUIRED');
  const root=mkdtempSync(join(tmpdir(),'um-api-browser-')),file=join(root,'temporary.sqlite'),store=new DevtestApprovalStore(file,{newVersion:5});
  store.apiOnly().enable('ENABLE_API_JOURNAL_V1');
  const baseline={deploymentId:'11111111-1111-4111-8111-111111111111',instanceId:'22222222-2222-4222-8222-222222222222',apiSha:p.baseline,
   webDeploymentId:'33333333-3333-4333-8333-333333333333',webSha:p.web,configurationHash:'a'.repeat(64),image:'sha256:'+'b'.repeat(64),
   process:{pid:9,startTicks:'123',executable:'/opt/node/22/bin/node',cwd:'/app/apps/api',argv:['node','dist/main.js']}};
- const simulation=createApiRuntimeSimulation(baseline,options),password='synthetic-local-api-operator-password';
+ const {process:_process,...common}=baseline;
+ const simulation=createApiRuntimeSimulation(automatic?{...common,storageObjects:0,process:{kind:'RAILWAY_NATIVE_V1',instanceId:baseline.instanceId}}:baseline,options),password='synthetic-local-api-operator-password';
  const oauth={state:()=>'CONNECTED' as const,close:()=>{},begin:async()=>'',read:async()=>null};
  const server=createLocalStatusServer(password,readFileSync(resolve(__dirname,'../../../..','tools/update-manager-browser/index.html'),'utf8'),async()=>{throw Error('NO_PROVIDER_CALLS')},oauth,undefined,()=>store,
   ()=>readDevtestPendingOperations(file),undefined,{enabled:false,apiRuntime:simulation.runtime,apiPendingReader:()=>readApiReleaseOperations(file)});
@@ -35,6 +36,33 @@ async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={}
  return{page,simulation,file,store,origin};
 }
 describe('API graphical flow — real local browser, simulated Railway, temporary journal',()=>{
+ it.each([false,true])('keeps recovery in the existing UI with explicit consent and no hosted action; generationReady=%s',async ready=>{
+  const h=await setup(),id='f63ec923-6ac8-4047-b802-e3a8341ab87b';let recovered=false,confirmations=0,writes=0;
+  const common={scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,mode:'SIMULATED'};
+  await h.page.route('**/api-release/pending',route=>route.fulfill({json:{...common,status:'AVAILABLE',operations:recovered?[]:[{id,candidate:p.candidate,status:'STOPPED'}]}}));
+  await h.page.route('**/api-release/supersede-review?*',route=>route.fulfill({json:{...common,state:ready?'RECOVERY_REVIEW_REQUIRED':'BLOCKED',
+    challenge:'44444444-4444-4444-8444-444444444444',expiresAt:Date.now()+30000,nextBaseline:{deploymentId:'55555555-5555-4555-8555-555555555555'}}}));
+  await h.page.route('**/api-release/supersede',route=>{
+    writes++;expect(route.request().headers()['x-update-manager-api-consent']).toBe('SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE');recovered=true;
+    return route.fulfill({json:{...common,id,state:'UNKNOWN_SUPERSEDED',installation:'NOT_STARTED'}});
+  });
+  h.page.on('dialog',async d=>{confirmations++;expect(d.message()).toContain('SIGNAL=UNKNOWN');await d.accept()});
+  await h.page.reload();await h.page.selectOption('#primary-target','commercial');
+  await h.page.getByRole('button',{name:'Verifică recuperarea generației API',exact:true}).click();
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toMatch(ready?/Recuperarea administrativă este înregistrată/:/recuperarea cere o generație nouă/i);
+  expect(confirmations).toBe(ready?1:0);expect(writes).toBe(ready?1:0);expect(h.simulation.calls()).toEqual([]);
+  expect(readApiReleaseOperations(h.file).operations).toEqual([]); // UI transport mocked; journal writes are tested separately.
+ });
+ it('completes the native API flow after one confirmation without any Console command or maintenance scheduling request',async()=>{
+  const h=await setup({},true);let dialogs=0;
+  h.page.on('dialog',async d=>{dialogs++;expect(d.message()).not.toMatch(/consola Railway|utilizatorii sunt anunțați|fereastra de mentenanță|10 minute/i);await d.accept()});
+  await h.page.click('#primary-oneclick');
+  await expect.poll(async()=>JSON.stringify({text:await h.page.locator('#oneclick-result').innerText(),calls:h.simulation.calls()}),{timeout:3000}).toContain('Actualizare API instalată și verificată');
+  expect(dialogs).toBe(1);expect(h.simulation.calls()).not.toContain('SIGNAL');
+  expect(h.simulation.calls().filter(c=>c==='REMOVE')).toHaveLength(1);expect(h.simulation.calls().filter(c=>c==='DISPATCH')).toHaveLength(1);
+  expect(await h.page.getByRole('textbox',{name:'Comanda unică pentru consola API Commercial'}).count()).toBe(0);
+  expect(readApiReleaseOperations(h.file).operations[0]?.status).toBe('VERIFIED_SUCCESS');
+ });
  it('does not install or invent an operation when confirmation is blocked by the session deadline',async()=>{
   const h=await setup();h.page.on('dialog',d=>d.accept());
   await h.page.route('**/api-release/confirm',route=>route.fulfill({json:{scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,

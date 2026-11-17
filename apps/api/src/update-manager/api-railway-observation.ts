@@ -1,7 +1,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { fixedHttps } from './railway-exact-sha-http';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, consoleProcess, type ApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, consoleProcess, nativeProcess, type ApiBaseline } from './api-release-profile';
 import type { ApiOperation } from './api-release-journal';
 
 const target = approvedWebOnlyTarget(profile.targetId)!;
@@ -152,6 +152,15 @@ export function apiOperatorEnvironment(data:any):{hash:string;keys:string[]}|nul
   const projection=configurationVariables(data);if(!projection)return null;
   return {hash:apiConfigurationHash(projection.application),keys:Object.keys(projection.application).sort()};
 }
+/** Saved settings alone cannot qualify the running generation for native stop. */
+export function inspectAutomaticApiConfiguration(data:any):string|null{
+  const a=data?.api,m=data?.old?.meta?.serviceManifest?.deploy;
+  if(!m||data.old.meta.commitHash!==profile.baseline||a.startCommand!=='node apps/api/dist/main.js'||
+    a.healthcheckPath!=='/api/v1/health/ready'||a.healthcheckTimeout!==300||a.drainingSeconds!==60||a.overlapSeconds!==0||
+    m.startCommand!==a.startCommand||m.healthcheckPath!==a.healthcheckPath||m.healthcheckTimeout!==300||
+    m.drainingSeconds!==60||m.overlapSeconds!==0)return null;
+  return inspectApiConfiguration(data);
+}
 
 export type ApiDrain = Readonly<{ operationId: string; status: 'COMPLETE' | 'UNVERIFIED'; pending: number | null; unresolved: number | null;
   oldInstance: string; processExit: 'EXITED' | 'UNVERIFIED'; relaunch: boolean; contradictions: boolean; signalMarkers: number;
@@ -161,7 +170,8 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
   const result: ApiDrain = { operationId: operation.id, status: 'UNVERIFIED', pending: null, unresolved: null,
     oldInstance: operation.baseline.instanceId, processExit: 'UNVERIFIED', relaunch: false, contradictions: false,
     signalMarkers: 0, appCloseEvidence: 'COMPOSITE_ONLY', numericExitCodeVerified: false };
-  const signal = operation.steps.find(s => s.kind === 'SIGNAL');
+  const native=nativeProcess(operation.baseline.process);
+  const signal = operation.steps.find(s => s.kind === (native?'REMOVE':'SIGNAL'));
   if (!signal || !Array.isArray(rows) || rows.length >= 500 || !apiOldIdentity(old, operation.baseline)) return { ...result, contradictions: true };
   let markers = 0, drain: any = null, markerTime = Infinity, contradictions = false;
   for (const row of rows) {
@@ -180,13 +190,14 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
       let value: unknown = attribute.value; try { value = JSON.parse(attribute.value); } catch {}
       add(attribute.key, value);
     }
+    if(native&&fields.event==='release_operator_signal')contradictions=true;
     if (fields.event === 'release_operator_signal' && fields.operation === operation.id) {
       if(consoleProcess(operation.baseline.process)&&(fields.protocol!=='OPERATOR_CONSOLE_V1'||fields.evidenceHash!==operation.evidenceHash||
         !Number.isSafeInteger(fields.pid)||(fields.pid as number)<=0||typeof fields.startTicks!=='string'||!/^\d{1,20}$/.test(fields.startTicks)))contradictions=true;
       markers++; markerTime = Math.min(markerTime, time);
     }
     if (fields.event === 'release_drain') {
-      if (drain || fields.status !== 'COMPLETE' || fields.pending !== 0 || fields.unresolved !== 0 || time < markerTime) contradictions = true;
+      if (drain || fields.status !== 'COMPLETE' || fields.pending !== 0 || fields.unresolved !== 0 || (!native&&time < markerTime)) contradictions = true;
       drain = fields;
     }
     if (fields.level === 'error' || fields.level === 'ERROR' || fields.event === 'release_unresolved' || fields.event === 'database_operation_failed' || fields.event === 'attachment_processing_cycle_failed' ||
@@ -196,16 +207,17 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
   const exited = old.instances[0].status === 'EXITED' && old.deploymentStopped === true;
   return { ...result, signalMarkers: markers, contradictions, relaunch,
     processExit: exited ? 'EXITED' : 'UNVERIFIED', pending: drain?.pending ?? null, unresolved: drain?.unresolved ?? null,
-    status: drain && markers === 1 && !contradictions && !relaunch && exited ? 'COMPLETE' : 'UNVERIFIED' };
+    status: drain && markers === (native?0:1) && !contradictions && !relaunch && exited ? 'COMPLETE' : 'UNVERIFIED' };
 }
-export async function readApiDrain(credentials: () => Promise<string>, operation: ApiOperation) {
-  const signal = operation.steps.find(s => s.kind === 'SIGNAL'); if (!signal) throw Error('API_SIGNAL_RECORD_MISSING');
+export async function readApiDrain(credentials: () => Promise<string>, operation: ApiOperation,expectedActiveGeneration?:string) {
+  const signal = operation.steps.find(s => s.kind === (nativeProcess(operation.baseline.process)?'REMOVE':'SIGNAL')); if (!signal) throw Error('API_SIGNAL_RECORD_MISSING');
   const data = await apiRailwayRequest(credentials, `query ApiDrain($id:String!,$start:DateTime!,$end:DateTime!){deploymentLogs(deploymentId:$id,startDate:$start,endDate:$end,limit:500){timestamp message attributes{key value} tags{projectId environmentId serviceId deploymentId deploymentInstanceId}}}`, {
     id: operation.baseline.deploymentId, start: new Date(signal.recordedAt).toISOString(), end: new Date().toISOString(),
   });
   const observed = await readApiRailway(credentials, operation.baseline.deploymentId);
   if (!apiWebUnchanged(observed, operation.baseline) || !apiEnvironmentStable(observed) ||
-      !Array.isArray(observed.api.activeDeployments) || observed.api.activeDeployments.some((d: any) => d.id !== operation.baseline.deploymentId)) throw Error('API_LIFECYCLE_DRIFT');
+      !Array.isArray(observed.api.activeDeployments) || observed.api.activeDeployments.some((d: any) => d.id !== (expectedActiveGeneration??operation.baseline.deploymentId)) ||
+      (expectedActiveGeneration!==undefined&&(!apiUuid(expectedActiveGeneration)||observed.api.activeDeployments.length!==1))) throw Error('API_LIFECYCLE_DRIFT');
   return inspectApiDrain(data.deploymentLogs, operation, observed.old);
 }
 

@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, apiDigest, consoleProcess, type ApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, apiDigest, consoleProcess, nativeProcess, type ApiBaseline } from './api-release-profile';
 
 export type ApiSshConfiguration = Readonly<{ identityFile: string; knownHostsFile: string }>;
 export type ProcessInspection = Readonly<{ process: ApiBaseline['process']; tls: boolean; schema: boolean;
@@ -12,6 +12,7 @@ export type ApiSignalCommand = { operationId: string; process: ApiBaseline['proc
 /** No free command, host, user, PID, shell fragment or credential enters from HTTP. */
 export function buildApiProcessCommand(instanceId: string, deploymentId: string, sha: string,
   signal?: ApiSignalCommand): string {
+  if(signal&&nativeProcess(signal.process))throw Error('API_PROCESS_TARGET_INVALID');
   if (!apiUuid(instanceId) || !apiUuid(deploymentId) || (sha !== profile.baseline && sha !== profile.candidate) ||
       (signal && (!apiUuid(signal.operationId) || !Number.isSafeInteger(signal.windowEnds)))) throw Error('API_PROCESS_TARGET_INVALID');
   if (signal && consoleProcess(signal.process) && (signal.process.instanceId !== instanceId || !Number.isSafeInteger(signal.approvedAt) ||

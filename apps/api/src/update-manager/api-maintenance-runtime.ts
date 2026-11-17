@@ -1,5 +1,5 @@
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, type ApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, nativeProcess, type ApiBaseline } from './api-release-profile';
 import { consumeApiMutationPermit, type ApiOperation, type ApiMutationPermit } from './api-release-journal';
 import { collectVerifiedApiSource, isTrustedApiSource } from './github-candidate';
 import { collectCommercialApiReadiness, isTrustedApiReadiness, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke } from './https-health-collector';
@@ -7,15 +7,17 @@ import { collectApiRecovery, type ApiRecoveryConfiguration } from './api-recover
 import { buildApiProcessCommand, runApiSsh, type ApiSshConfiguration, type ProcessInspection } from './api-process-transport';
 import { apiRailwayRequest, readApiRailway, apiEnvironmentStable, inspectApiConfiguration, apiOldIdentity, apiWebUnchanged,
   readApiDrain, readApiStartupLogs, type ApiDrain } from './api-railway-observation';
-import { createAssistedCommercialAdapter } from './api-native-pilot-runtime';
+import { createAssistedCommercialAdapter, createAutomaticCommercialAdapter } from './api-native-pilot-runtime';
 
 export type ApiPreflight = Readonly<{ profileId: string; observedAt: number; baseline: ApiBaseline; checkpointHash: string;
   recoveryExpiresAt: number; compatibilityHash: string; recoverySummary: unknown;
   checks: Record<'source'|'compatibility'|'identity'|'configuration'|'rollback'|'recovery'|'schema'|'workers'|'ssh', 'PASS'|'UNKNOWN'> & {operator?:'PASS'|'UNKNOWN'};
-  processControl?: 'OPERATOR_CONSOLE_V1' }>;
+  processControl?: 'OPERATOR_CONSOLE_V1' | 'RAILWAY_NATIVE_V1';bootstrapRequired?:boolean }>;
 export type ApiOperatorStep = Readonly<{ kind:'OPERATOR_CONSOLE_V1';operationId:string;command:string;issuedAt:number;expiresAt:number }>;
 export type ApiPostcheck = Readonly<{ operationId: string; deploymentId: string; candidate: string; readiness: boolean;
   authenticated: boolean; workers: boolean; configuration: boolean; webUnchanged: boolean; oldRemoved: boolean; singleGeneration: boolean }>;
+export type ApiSupersessionProof=Readonly<{previousId:string;previousEvidenceHash:string;observedAt:number;nextBaseline:ApiBaseline;
+  evidenceHash:string;checkpointHash:string;unusedBusiness:true;oldExited:true}>;
 export interface ApiRuntime {
   readonly mode: 'LIVE' | 'SIMULATED';
   readonly assistedCommandMs?: number;
@@ -30,6 +32,7 @@ export interface ApiRuntime {
   postcheck(operation: ApiOperation, deploymentId: string, valid?:()=>boolean): Promise<ApiPostcheck>;
   diagnose(operation: ApiOperation): Promise<unknown>;
   operatorStep?(id:string): ApiOperatorStep | null;
+  supersession?(operation:ApiOperation):Promise<ApiSupersessionProof|null>;
 }
 const runtimes = new WeakSet<object>();
 export const isApiRuntime = (v: unknown): v is ApiRuntime => !!v && typeof v === 'object' && runtimes.has(v);
@@ -45,6 +48,9 @@ export type NativeApiRuntimeOptions = Readonly<{
 /** Only this fixed adapter is admitted; no caller-supplied runtime or shell executor. */
 export function createNativeCommercialPilotRuntime(options: Omit<NativeApiRuntimeOptions,'ssh'>): ApiRuntime {
   const runtime=createAssistedCommercialAdapter(options);runtimes.add(runtime);return runtime;
+}
+export function createAutomaticCommercialRuntime(options: Omit<NativeApiRuntimeOptions,'ssh'>): ApiRuntime {
+  const runtime=createAutomaticCommercialAdapter(options);runtimes.add(runtime);return runtime;
 }
 
 /** Real transport implementation. Constructing/importing it performs no I/O. */
@@ -198,23 +204,26 @@ export function createNativeApiRuntime(options: NativeApiRuntimeOptions): ApiRun
 /** Sealed simulator has NO credential/network callbacks. Never authentic Railway proof. */
 export function createApiRuntimeSimulation(baseline: ApiBaseline, options: { missing?: keyof ApiPreflight['checks'];
   signal?: 'UNKNOWN'|'THROW'; drain?: 'INCOMPLETE'|'RELAUNCH'|'THROW'; remove?: 'UNKNOWN'; dispatch?: 'UNKNOWN'|'THROW';
-  postcheck?: 'FAILED'|'THROW'; postFailure?:'authenticated'|'workers'|'configuration'|'webUnchanged'|'oldRemoved'|'singleGeneration'; boundary?: 'REMOVE'|'DISPATCH' } = {}) {
+  postcheck?: 'FAILED'|'THROW'; postFailure?:'authenticated'|'workers'|'configuration'|'webUnchanged'|'oldRemoved'|'singleGeneration'; boundary?: 'REMOVE'|'DISPATCH';supersession?:boolean } = {}) {
   const calls: string[] = [], proofs = new WeakSet<object>();
   const seal = <T extends object>(v: T): T => { proofs.add(v); return Object.freeze(v); };
   const runtime: ApiRuntime = {
     mode: 'SIMULATED', trusted: v => !!v && typeof v === 'object' && proofs.has(v),
     async preflight() { calls.push('PREFLIGHT'); const checks = Object.fromEntries(Object.keys(rawChecks()).map(k => [k, options.missing === k ? 'UNKNOWN' : 'PASS'])) as ApiPreflight['checks'];
       return seal({ profileId: profile.id, observedAt: Date.now(), baseline, checks, checkpointHash:'c'.repeat(64), recoveryExpiresAt:Date.now()+90*60_000,
-        compatibilityHash:'d'.repeat(64),recoverySummary:{fullRestore:'NOT_TESTED',source:'SIMULATED'} }); },
+        compatibilityHash:'d'.repeat(64),recoverySummary:{fullRestore:'NOT_TESTED',source:'SIMULATED'},
+        ...(nativeProcess(baseline.process)?{processControl:'RAILWAY_NATIVE_V1' as const}:{}) }); },
     async signal(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'SIGNAL'))return 'UNKNOWN';calls.push('SIGNAL'); if(options.signal==='THROW')throw Error('synthetic'); return options.signal==='UNKNOWN'?'UNKNOWN':'ACKNOWLEDGED'; },
     async waitForDrain(operation) { calls.push('DRAIN'); if(options.drain==='THROW')throw Error('synthetic'); return seal({operationId:operation.id,status:options.drain?'UNVERIFIED':'COMPLETE',pending:options.drain==='INCOMPLETE'?1:0,unresolved:0,
-      oldInstance:baseline.instanceId,processExit:options.drain==='INCOMPLETE'?'UNVERIFIED':'EXITED',relaunch:options.drain==='RELAUNCH',contradictions:false,signalMarkers:1,appCloseEvidence:'COMPOSITE_ONLY',numericExitCodeVerified:false} as ApiDrain); },
+      oldInstance:baseline.instanceId,processExit:options.drain==='INCOMPLETE'?'UNVERIFIED':'EXITED',relaunch:options.drain==='RELAUNCH',contradictions:false,signalMarkers:nativeProcess(baseline.process)?0:1,appCloseEvidence:'COMPOSITE_ONLY',numericExitCodeVerified:false} as ApiDrain); },
     async safeBoundary(_operation,step) { calls.push(`BOUNDARY_${step}`); return options.boundary!==step; },
     async remove(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'REMOVE'))return 'UNKNOWN';calls.push('REMOVE'); return options.remove==='UNKNOWN'?'UNKNOWN':'ACKNOWLEDGED'; },
     async waitForRemoval() { calls.push('REMOVED'); return true; },
     async dispatch(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'DISPATCH'))return {deploymentId:null};calls.push('DISPATCH'); if(options.dispatch==='THROW')throw Error('synthetic'); return {deploymentId:options.dispatch==='UNKNOWN'?null:'77777777-7777-4777-8777-777777777777'}; },
     async postcheck(operation,deploymentId) { calls.push('POSTCHECK'); if(options.postcheck==='THROW')throw Error('synthetic');const proof={operationId:operation.id,deploymentId,candidate:profile.candidate,readiness:options.postcheck!=='FAILED',authenticated:true,workers:true,configuration:true,webUnchanged:true,oldRemoved:true,singleGeneration:true};if(options.postFailure)proof[options.postFailure]=false;return seal(proof); },
     async diagnose() { calls.push('DIAGNOSE'); return {readOnly:true,source:'SIMULATED'}; },
+    async supersession(operation){calls.push('SUPERSESSION_READ');return options.supersession?seal({previousId:operation.id,previousEvidenceHash:operation.evidenceHash,
+      observedAt:Date.now(),nextBaseline:baseline,evidenceHash:'e'.repeat(64),checkpointHash:'c'.repeat(64),unusedBusiness:true as const,oldExited:true as const}):null;},
   };
   runtimes.add(runtime); return { runtime:Object.freeze(runtime), calls:()=>calls.slice() };
 }

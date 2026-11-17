@@ -1,17 +1,17 @@
 import { Pool, type PoolClient } from 'pg';
 import { ConfigService } from '@nestjs/config';
 import { postgresTlsOptions } from '../database/database-tls';
-import { classifySchema, CLEAN_BASELINE_APPLICATION_TABLES, cleanBaselineContract, verifyBaselineArtifact } from '../database/database-initialization';
+import { classifySchema, APPLICATION_TABLES, CLEAN_BASELINE_APPLICATION_TABLES, cleanBaselineContract, verifyBaselineArtifact } from '../database/database-initialization';
 import { readSchemaContract } from '../database/schema-contract';
 import { COMMERCIAL_API_BEGIN as profile } from './api-release-profile';
 
 export type ApiDatabaseInspection = Readonly<{ observedAt: number; tls: true; schema: true; readOnly: true;
-  uncertainWork: number; storageObjects: number; outboxWork: number; activeTransactions: number; preparedTransactions: number }>;
+  uncertainWork: number; storageObjects: number; outboxWork: number; activeTransactions: number; preparedTransactions: number;unusedBusiness?:boolean }>;
 const proofs = new WeakSet<object>();
 export const isApiDatabaseInspection = (v: unknown): v is ApiDatabaseInspection => !!v && typeof v === 'object' && proofs.has(v);
 
 /** No AppModule, worker, migration, credential prompt or real journal is constructed. */
-export async function inspectCommercialDatabase(variables: Record<string, string>): Promise<ApiDatabaseInspection> {
+export async function inspectCommercialDatabase(variables: Record<string, string>, recoveryInspection=false): Promise<ApiDatabaseInspection> {
   const url = new URL(variables.DATABASE_URL!);
   if (!(url.hostname === `db.${profile.databaseProjectRef}.supabase.co` ||
       /^[a-z0-9.-]+\.pooler\.supabase\.com$/.test(url.hostname) && decodeURIComponent(url.username) === `postgres.${profile.databaseProjectRef}`) ||
@@ -61,10 +61,27 @@ export async function inspectCommercialDatabase(variables: Record<string, string
     const row = result.rows[0];
     if (result.rows.length !== 1 || row.read_only !== 'on' || !['reassignments', 'push', 'attachments', 'storage', 'outbox', 'transactions', 'prepared']
       .every(k => Number.isSafeInteger(row[k]) && row[k] >= 0)) throw Error('API_WORK_UNVERIFIED');
+    let unusedBusiness:boolean|undefined;
+    if(recoveryInspection){
+      // Explicit passive configuration/control tables may exist in an unused pilot.
+      // Subscriptions do not prove a send: every delivery, notification, task and
+      // non-cutover outbox row must still be absent. Unknown inventory additions
+      // are counted as business work, never implicitly ignored.
+      const passive=['users','schema_migrations','audit_events','outbox_events','auth_refresh_tokens','auth_session_families',
+        'locations','divisions','location_divisions','user_location_divisions','user_management_scopes','push_subscriptions'];
+      const business=APPLICATION_TABLES.filter(t=>!passive.includes(t));
+      if(!business.length||business.some(t=>!/^\w+$/.test(t)))throw Error('API_WORK_UNVERIFIED');
+      const counts=await client.query(`SELECT (SELECT count(*)::int FROM users) AS users,
+        (${business.map(t=>`(SELECT count(*) FROM public."${t}")`).join('+')})::int AS business,
+        (SELECT count(*)::int FROM outbox_events WHERE event_type<>'push.cutover') AS outbox`);
+      const c=counts.rows[0];
+      if(!c||!['users','business','outbox'].every(k=>Number.isSafeInteger(c[k])&&c[k]>=0))throw Error('API_WORK_UNVERIFIED');
+      unusedBusiness=c.users===1&&c.business===0&&c.outbox===0&&row.storage===0;
+    }
     await client.query('ROLLBACK');
     const proof: ApiDatabaseInspection = Object.freeze({ observedAt: Date.now(), tls: true, schema: true, readOnly: true,
       uncertainWork: row.reassignments + row.push + row.attachments, storageObjects: row.storage, outboxWork: row.outbox,
-      activeTransactions: row.transactions, preparedTransactions: row.prepared });
+      activeTransactions: row.transactions, preparedTransactions: row.prepared,...(recoveryInspection?{unusedBusiness}:{} ) });
     proofs.add(proof); return proof;
   } catch { throw Error('API_DATABASE_INSPECTION_UNVERIFIED'); }
   finally { if (client) client.release(true); await pool.end(); }

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ApiReleaseJournal, ApiOperation } from './api-release-journal';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, validApiBaseline, consoleProcess } from './api-release-profile';
-import { isApiRuntime, type ApiRuntime, type ApiPreflight } from './api-maintenance-runtime';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, validApiBaseline, consoleProcess, nativeProcess } from './api-release-profile';
+import { isApiRuntime, type ApiRuntime, type ApiPreflight, type ApiSupersessionProof } from './api-maintenance-runtime';
 import { API_ASSISTED_SESSION_MIN_MS, hasAssistedSessionBudget } from './api-maintenance-timing';
 
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -13,12 +13,15 @@ export const API_REQUIRED_CHECKS = Object.freeze([
   'source', 'compatibility', 'identity', 'configuration', 'rollback', 'recovery', 'schema', 'workers', 'ssh',
 ] as const);
 type Review = { challenge: string; proof: ApiPreflight; expires: number };
-const requiredChecks=(proof:ApiPreflight):Array<keyof ApiPreflight['checks']>=>proof.processControl==='OPERATOR_CONSOLE_V1'?
+const requiredChecks=(proof:ApiPreflight):Array<keyof ApiPreflight['checks']>=>proof.processControl==='RAILWAY_NATIVE_V1'?
+  [...API_REQUIRED_CHECKS.filter(k=>k!=='ssh')]:proof.processControl==='OPERATOR_CONSOLE_V1'?
   [...API_REQUIRED_CHECKS.filter(k=>k!=='ssh'),'operator']:[...API_REQUIRED_CHECKS];
-/** One coordinator, existing durable journal. All restart recovery is read-only. */
+/** One coordinator and durable journal. Restart reconciliation is read-only;
+ * the separate, explicitly confirmed supersession only appends an audit record. */
 export class ApiExecutionCoordinator {
   private review?: Review;
   private running = false;
+  private recoveryReview?:{challenge:string;proof:ApiSupersessionProof};
   constructor(private readonly journal: ApiReleaseJournal, private readonly runtime: ApiRuntime) {
     if (!isApiRuntime(runtime)) throw Error('API_RUNTIME_UNTRUSTED');
   }
@@ -30,36 +33,58 @@ export class ApiExecutionCoordinator {
     return this.runtime.trusted(proof) && proof.profileId === profile.id && proof.observedAt <= now &&
       proof.observedAt + 30_000 > now && requiredChecks(proof).every(key => proof.checks[key] === 'PASS') &&
       (consoleProcess(proof.baseline?.process??{}) === (proof.processControl==='OPERATOR_CONSOLE_V1')) &&
+      (nativeProcess(proof.baseline?.process??{}) === (proof.processControl==='RAILWAY_NATIVE_V1')) &&
       validApiBaseline(proof.baseline) && /^[a-f0-9]{64}$/.test(proof.checkpointHash);
   }
   async prepare(validSession: () => boolean) {
     this.review = undefined;
+    this.recoveryReview=undefined;
     if (this.running || !validSession()) return this.result('BLOCKED', 'API_SESSION_OR_OPERATION_BLOCKED');
     const proof = await this.runtime.preflight();
     const stops = requiredChecks(proof).filter(key => proof.checks[key] !== 'PASS').map(key => `API_${key.toUpperCase()}_REQUIRED`);
+    if(proof.bootstrapRequired)stops.push('API_NATIVE_BASELINE_REQUIRED');
     if(proof.processControl==='OPERATOR_CONSOLE_V1'&&proof.recoveryExpiresAt<Date.now()+API_ASSISTED_SESSION_MIN_MS)
       stops.push('API_ASSISTED_RECOVERY_TIME_REQUIRED');
     if (!this.journal.available()) stops.push('API_JOURNAL_UPGRADE_REQUIRED');
-    if (this.journal.list().some(op => op.status !== 'VERIFIED_SUCCESS')) stops.push('API_RECONCILIATION_REQUIRED');
-    if (!validSession() || !this.valid(proof) || stops.length) return { ...this.result('BLOCKED', 'API_PREFLIGHT_BLOCKED'), stops, assisted:proof.processControl==='OPERATOR_CONSOLE_V1' };
+    if (this.journal.list().some(op => op.status !== 'VERIFIED_SUCCESS'&&!(op.administrativeDisposition==='UNKNOWN_SUPERSEDED'&&
+      JSON.stringify(op.supersededBy)===JSON.stringify(proof.baseline)))) stops.push('API_RECONCILIATION_REQUIRED');
+    if (!validSession() || !this.valid(proof) || stops.length) return { ...this.result('BLOCKED', 'API_PREFLIGHT_BLOCKED'), stops, assisted:proof.processControl==='OPERATOR_CONSOLE_V1',automatic:proof.processControl==='RAILWAY_NATIVE_V1' };
     const challenge = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '');
     this.review = { challenge, proof, expires: Math.min(proof.observedAt + 30_000, Date.now() + 30_000) };
     return { ...this.result('REVIEW_REQUIRED', 'API_EXPLICIT_CONFIRMATION_REQUIRED'), challenge,
       baseline: proof.baseline, checks: proof.checks, recovery: proof.recoverySummary,
-      maximumMaintenanceMinutes: 90, expiresAt: this.review.expires, assisted: proof.processControl==='OPERATOR_CONSOLE_V1' };
+      maximumMaintenanceMinutes: 90, expiresAt: this.review.expires, assisted: proof.processControl==='OPERATOR_CONSOLE_V1',automatic:proof.processControl==='RAILWAY_NATIVE_V1' };
   }
   confirm(challenge: string, acceptance: string, validSession: () => boolean, now = Date.now()) {
     const review = this.review; this.review = undefined;
     if (!review || review.challenge !== challenge || review.expires <= now || !validSession() || !this.valid(review.proof, now) ||
-        acceptance !== 'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED'||
+        acceptance !== (review.proof.processControl==='RAILWAY_NATIVE_V1'?'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED':'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED')||
         (review.proof.processControl==='OPERATOR_CONSOLE_V1'&&review.proof.recoveryExpiresAt<now+API_ASSISTED_SESSION_MIN_MS)) throw Error('API_CONFIRMATION_BLOCKED');
     return this.journal.prepare(review.proof.baseline, hash({ profile: profile.id, baseline: review.proof.baseline,
       checkpointHash: review.proof.checkpointHash, compatibility: review.proof.compatibilityHash }),
     review.proof.checkpointHash, Math.min(now + 90 * 60_000, review.proof.recoveryExpiresAt), now);
   }
   pending() {
-    return { available: this.journal.available(), operations: this.journal.list().filter(op => op.status !== 'VERIFIED_SUCCESS'),
+    return { available: this.journal.available(), operations: this.journal.list().filter(op => op.status !== 'VERIFIED_SUCCESS'&&op.administrativeDisposition!=='UNKNOWN_SUPERSEDED'),
       scope: 'API_ONLY', mode: this.runtime.mode, authorizedToDeploy: false };
+  }
+  async reviewSupersession(id:string,valid:()=>boolean){
+    this.recoveryReview=undefined;
+    this.review=undefined;
+    const operation=this.journal.inspect(id);
+    if(this.running||!valid()||!operation||this.journal.list().some(op=>op.id===id&&op.administrativeDisposition==='UNKNOWN_SUPERSEDED'))return this.result('BLOCKED','API_RECOVERY_REVIEW_BLOCKED',id);
+    const proof=await this.runtime.supersession?.(operation);
+    if(!valid()||!proof||!this.runtime.trusted(proof)||proof.previousId!==id||proof.observedAt+30000<=Date.now())
+      return this.result('BLOCKED','API_VERIFIED_NEW_GENERATION_REQUIRED',id);
+    const challenge=randomUUID();this.recoveryReview={challenge,proof};
+    return {...this.result('RECOVERY_REVIEW_REQUIRED','API_SUPERSESSION_CONFIRMATION_REQUIRED',id),challenge,nextBaseline:proof.nextBaseline,
+      disposition:'UNKNOWN_SUPERSEDED',expiresAt:proof.observedAt+30000};
+  }
+  confirmSupersession(challenge:string,consent:string,valid:()=>boolean){
+    const review=this.recoveryReview;this.recoveryReview=undefined;
+    if(this.running||!valid()||!review||review.challenge!==challenge||!this.runtime.trusted(review.proof)||review.proof.observedAt+30000<=Date.now())throw Error('API_SUPERSESSION_BLOCKED');
+    this.journal.supersedeUnknown(review.proof,consent);
+    return {...this.result('UNKNOWN_SUPERSEDED','API_HISTORICAL_UNCERTAINTY_RETAINED',review.proof.previousId),installation:'NOT_STARTED'};
   }
   async execute(id: string, validSession: () => boolean, sessionExpiresAt?:number) {
     if (this.running) return this.result('BLOCKED', 'API_OPERATION_IN_PROGRESS', id);
@@ -74,6 +99,16 @@ export class ApiExecutionCoordinator {
         operation.windowEnds<Date.now()+API_ASSISTED_SESSION_MIN_MS))throw Error('API_ASSISTED_TIME_REQUIRED');
       if (!validSession() || !this.valid(proof) || JSON.stringify(proof.baseline) !== JSON.stringify(operation.baseline) ||
           proof.checkpointHash !== operation.checkpointHash || Date.now() >= operation.startBy) throw Error('API_PREFLIGHT_DRIFT');
+      if(nativeProcess(operation.baseline.process)){
+        if(!await this.runtime.safeBoundary(operation,'REMOVE'))throw Error('API_OLD_PROCESS_UNSAFE');
+        const stopPermit=this.journal.claim(id,'REMOVE');operation=this.journal.inspect(id)!;
+        if(await this.runtime.remove(operation,stopPermit,validSession)!=='ACKNOWLEDGED')throw Error('API_REMOVE_UNCERTAIN');
+        const drain=await this.runtime.waitForDrain(operation);
+        if(!validSession()||!this.runtime.trusted(drain)||drain.operationId!==id||drain.status!=='COMPLETE'||drain.pending!==0||drain.unresolved!==0||
+          drain.oldInstance!==operation.baseline.instanceId||drain.processExit!=='EXITED'||drain.relaunch||drain.contradictions||drain.signalMarkers!==0||
+          !await this.runtime.waitForRemoval(operation))throw Error('API_DRAIN_OR_EXIT_UNCONFIRMED');
+        this.journal.confirm(id,'REMOVE');
+      }else{
       const signalPermit = this.journal.claim(id, 'SIGNAL');
       operation = this.journal.inspect(id)!;
       // SIGTERM itself closes admission and stops new worker scheduling. No
@@ -91,6 +126,7 @@ export class ApiExecutionCoordinator {
       operation = this.journal.inspect(id)!;
       if (await this.runtime.remove(operation, removePermit, validSession) !== 'ACKNOWLEDGED' || !(await this.runtime.waitForRemoval(operation))) throw Error('API_REMOVE_UNCERTAIN');
       this.journal.confirm(id, 'REMOVE');
+      }
       const safeDispatch=await this.runtime.safeBoundary(operation, 'DISPATCH');
       if (!validSession() || !safeDispatch) throw Error('API_DISPATCH_PREFLIGHT_FAILED');
       const dispatchPermit = this.journal.claim(id, 'DISPATCH');

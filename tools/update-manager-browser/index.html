@@ -730,7 +730,25 @@
       try{await apiRequest('/api-release/reconcile?id='+encodeURIComponent(id),true);await waitApiResult(id,generation)}
       catch{oneMessage('RECONCILIATION_REQUIRED — verificarea API nu este disponibilă. Nicio operațiune găzduită nu este repetată.')}
       finally{oneBusy=false;await loadApiRecovery();setButton()}
-    });oneRecovery.appendChild(box);oneRecovery.hidden=false;
+    });
+    if(id==='f63ec923-6ac8-4047-b802-e3a8341ab87b'){
+      const recover=add(box,'button','Verifică recuperarea generației API');recover.type='button';
+      recover.addEventListener('click',async()=>{
+        if(oneBusy||localEnded)return;oneBusy=true;setButton();
+        try{
+          const review=await apiRequest('/api-release/supersede-review?id='+encodeURIComponent(id));
+          if(review.state!=='RECOVERY_REVIEW_REQUIRED'){oneMessage('BLOCKED — recuperarea cere o generație nouă a API-ului vechi, oprită definitiv generația anterioară și verificări de date. Istoricul UNKNOWN rămâne păstrat. Nu s-a executat nicio oprire sau instalare.');return;}
+          if(!uuid(review.challenge)||!uuid(review.nextBaseline?.deploymentId)||review.expiresAt<=Date.now())throw Error('API_RECOVERY_RESPONSE_INVALID');
+          if(!confirm('Înregistrezi recuperarea administrativă a tentativei '+id+'?\nGenerația nouă verificată: '+review.nextBaseline.deploymentId+
+            '\nTentativa și SIGNAL=UNKNOWN se păstrează; se adaugă UNKNOWN_SUPERSEDED. Nu se declară că prima comandă nu a avut efect.\nAceasta modifică numai jurnalul local și nu instalează API-ul candidat.'))return;
+          const result=await apiRequest('/api-release/supersede',true,{'X-Update-Manager-Review':review.challenge,'X-Update-Manager-Api-Consent':'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE'});
+          if(result.state!=='UNKNOWN_SUPERSEDED'||result.id!==id)throw Error('API_RECOVERY_RESPONSE_INVALID');
+          oneMessage('Recuperarea administrativă este înregistrată. Incertitudinea și istoricul original sunt păstrate. Poți verifica separat actualizarea API; instalarea nu a început.');
+        }catch{oneMessage('BLOCKED — recuperarea administrativă nu a fost confirmată. Nu modifica jurnalul și nu repeta instalarea API.');}
+        finally{oneBusy=false;await loadApiRecovery();setButton()}
+      });
+    }
+    oneRecovery.appendChild(box);oneRecovery.hidden=false;
   }
   async function loadApiRecovery(){
     if(localEnded||!apiEnabled)return;
@@ -779,6 +797,7 @@
     if(diagnostic?.readOnly===true){
       if(diagnostic.status==='SIGNAL_UNCONFIRMED')messages.push('Semnalul SIGTERM nu este confirmat; absența marcajului nu demonstrează lipsa efectului.');
       if(diagnostic.status==='DRAIN_OR_EXIT_UNCONFIRMED')messages.push('Drain-ul sau terminarea procesului nu sunt confirmate.');
+      if(diagnostic.status==='NATIVE_STOP_UNCONFIRMED')messages.push('Oprirea nativă sau drain-ul API nu sunt confirmate. Nu se repetă oprirea și nu se pornește alt deployment.');
       if(diagnostic.status==='IDENTITY_DRIFT')messages.push('Identitatea procesului vechi nu mai corespunde; procedura rămâne blocată.');
       if(diagnostic.relaunch===true||diagnostic.contradictions===true)messages.push('Există relansare sau dovezi contradictorii. Este necesar diagnosticul înaintea oricărei continuări.');
       if(diagnostic.oldIdentity===true&&diagnostic.oldProcess==='RUNNING')messages.push('Replica veche este RUNNING acum; continuitatea procesului nu este demonstrată.');
@@ -816,6 +835,7 @@
       const review=await apiRequest('/api-release/prepare');if(localEnded||revision!==generation)return;
       if(review.state!=='REVIEW_REQUIRED'){
         pauseProgress();oneMessage('BLOCKED — actualizarea API necesită dovezi și configurare înaintea mentenanței.');
+        if(review.automatic&&review.stops?.includes('API_NATIVE_BASELINE_REQUIRED'))oneMessage('BLOCKED — versiunea API activă necesită pregătirea inițială pentru oprirea automată. Setările salvate nu schimbă procesul care rulează. Nicio oprire sau instalare nu a fost executată.');
         if(review.reason==='API_ASSISTED_SESSION_TOO_SHORT')oneMessage('BLOCKED — sesiunea locală nu mai permite pasul asistat complet de 10 minute. Redeschide numai Update Manager pentru o sesiune nouă. Nu a fost creată o operațiune API.');
         if(review.assisted&&review.stops?.includes('API_CONFIGURATION_REQUIRED'))oneMessage('BLOCKED — actualizarea API necesită dovezi și configurare înaintea mentenanței. Setările Railway pentru pornire directă, readiness și oprire grațioasă trebuie pregătite printr-o operațiune autorizată separat; nu se modifică automat.');
         showResultDiagnostic('API: '+String(review.reason),Array.isArray(review.stops)?review.stops:[]);
@@ -829,15 +849,15 @@
         }
         return;
       }
-      progressStep('check','done','Dovezi verificate');progressStep('confirmation','active','Confirmă mentenanța Commercial');
+      progressStep('check','done','Dovezi verificate');progressStep('confirmation','active',review.automatic?'Confirmă actualizarea API Commercial':'Confirmă mentenanța Commercial');
       const limits=review.recovery?.limits?.join(', ')||'limitele profilului Commercial';
       if(!confirm('Confirmi o singură actualizare API Commercial?\nAPI: '+review.baseline.apiSha+' → '+review.candidate+'\nWeb rămâne: '+review.baseline.webSha+
-        '\nConfirmi că utilizatorii sunt anunțați și fereastra de mentenanță este deschisă (maximum 90 minute).'+
+        (review.automatic?'\nConfirmi actualizarea și întreruperea temporară a instanței Commercial neutilizate (limită tehnică 90 minute).':'\nConfirmi că utilizatorii sunt anunțați și fereastra de mentenanță este deschisă (maximum 90 minute).')+
         '\nCheckpoint: '+review.recovery?.checkpointAt+'\nAccepți pentru acest release limitele profilului Commercial: '+limits+
         '\nSe reutilizează dovezile locale 240+17 și patchul de referință; acestea nu sunt GitHub Actions API PASS.'+
         (review.assisted?'\nPregătește acum consola Railway autentificată pentru API Commercial. Prima oprire necesită o singură comandă asistată, valabilă 10 minute de la emitere; restul procedurii este verificat automat.':'')+
         '\nLa incertitudine se oprește procedura; nu există retry sau rollback automat.'+(review.mode==='SIMULATED'?'\nSIMULARE: fără operațiuni Railway reale.':''))){pauseProgress();oneMessage('Actualizarea API a fost anulată înaintea opririi.');return;}
-      const approved=await apiRequest('/api-release/confirm',true,{'X-Update-Manager-Review':review.challenge,'X-Update-Manager-Api-Consent':'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED'});
+      const approved=await apiRequest('/api-release/confirm',true,{'X-Update-Manager-Review':review.challenge,'X-Update-Manager-Api-Consent':review.automatic?'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED':'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED'});
       if(approved.state==='BLOCKED'&&approved.reason==='API_ASSISTED_SESSION_TOO_SHORT'){
         pauseProgress();oneMessage('BLOCKED — sesiunea locală nu mai permite pasul asistat complet de 10 minute. Redeschide numai Update Manager pentru o sesiune nouă. Nu a fost creată o operațiune API.');return;
       }
