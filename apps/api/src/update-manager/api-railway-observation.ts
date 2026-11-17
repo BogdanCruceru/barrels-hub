@@ -15,10 +15,11 @@ const observationQuery = `query ApiReleaseObservation($projectId:String!,$enviro
   service(id:$api){id projectId repoTriggers{edges{node{id}} pageInfo{hasNextPage}}}
   webService:service(id:$web){id projectId repoTriggers{edges{node{id}} pageInfo{hasNextPage}}}
   environment(id:$environmentId){id projectId}
-  environmentStagedChanges(environmentId:$environmentId)
+  environmentStagedChanges(environmentId:$environmentId){id environmentId status variablesRedacted patch(decryptVariables:false)}
   api:serviceInstance(serviceId:$api,environmentId:$environmentId){serviceId environmentId ${settings} activeDeployments{${deployment}}}
   web:serviceInstance(serviceId:$web,environmentId:$environmentId){serviceId environmentId activeDeployments{id status meta}}
   variables(projectId:$projectId,environmentId:$environmentId,serviceId:$api)
+  configuredVariables:variables(projectId:$projectId,environmentId:$environmentId,serviceId:$api,unrendered:true)
   deployments(input:$input,first:50){edges{node{id status serviceId environmentId createdAt}} pageInfo{hasNextPage}}
 }`;
 
@@ -60,10 +61,41 @@ export async function readApiRailway(credentials: () => Promise<string>, oldId?:
 export function apiEnvironmentStable(data: any, allowDeploymentId?: string): boolean {
   const trigger = (s: any) => Array.isArray(s?.repoTriggers?.edges) && s.repoTriggers.edges.length === 0 && s.repoTriggers.pageInfo?.hasNextPage === false;
   const history = data?.deployments;
-  return trigger(data.service) && trigger(data.webService) && empty(data.environmentStagedChanges) &&
+  const staged=data?.environmentStagedChanges;
+  // A null leaf in a patch can DELETE configuration. Only the observed empty
+  // patch object is absence of changes; recursive "empty" tests are unsafe here.
+  const noStagedChanges=object(staged)&&(staged.id==='<empty>'||typeof staged.id==='string'&&/^[a-zA-Z0-9:_-]{1,128}$/.test(staged.id))&&
+    staged.environmentId===target.environmentId&&staged.status==='STAGED'&&staged.variablesRedacted===false&&
+    object(staged.patch)&&Object.keys(staged.patch).length===0;
+  return trigger(data?.service) && trigger(data?.webService) && noStagedChanges &&
     Array.isArray(history?.edges) && history.pageInfo?.hasNextPage === false &&
     history.edges.every((e: any) => e?.node?.environmentId === target.environmentId && e.node.serviceId === target.apiServiceId &&
       (e.node.id === allowDeploymentId || !['WAITING','QUEUED','BUILDING','DEPLOYING','INITIALIZING','REMOVING'].includes(e.node.status)));
+}
+// Exact provider names observed separately from unrendered application
+// definitions. Unknown names are never discarded because of a RAILWAY_ prefix.
+const generatedVariableNames=Object.freeze([
+  'RAILWAY_PUBLIC_DOMAIN','RAILWAY_PRIVATE_DOMAIN','RAILWAY_PROJECT_NAME','RAILWAY_ENVIRONMENT_NAME','RAILWAY_SERVICE_NAME',
+  'RAILWAY_PROJECT_ID','RAILWAY_ENVIRONMENT_ID','RAILWAY_SERVICE_ID','RAILWAY_STATIC_URL','RAILWAY_ENVIRONMENT',
+  'RAILWAY_SERVICE_REPORT_TRACK_WEB_URL','RAILWAY_SERVICE_REPORT_TRACK_API_URL',
+]);
+function configurationVariables(data:any){
+  const rendered=data?.variables,configured=data?.configuredVariables,snapshot=data?.snapshot;
+  if(!object(rendered)||!object(configured)||!object(snapshot?.variables)||snapshot.variablesRedacted!==false||
+    [rendered,configured,snapshot.variables].some(vars=>Object.values(vars).some(v=>typeof v!=='string'))||
+    apiConfigurationHash(configured)!==apiConfigurationHash(snapshot.variables)||
+    Object.keys(configured).some(key=>!Object.hasOwn(rendered,key)||rendered[key]!==configured[key])||
+    generatedVariableNames.some(key=>!Object.hasOwn(rendered,key)||rendered[key].length===0)||
+    rendered.RAILWAY_PROJECT_ID!==target.projectId||rendered.RAILWAY_ENVIRONMENT_ID!==target.environmentId||rendered.RAILWAY_SERVICE_ID!==target.apiServiceId)
+    return null;
+  const generated:Record<string,string>={};
+  for(const [key,value] of Object.entries(rendered)){
+    if(Object.hasOwn(configured,key))continue;
+    if(!generatedVariableNames.includes(key))return null;
+    generated[key]=value as string;
+  }
+  // Both sets remain bound to confirmation and every later safety boundary.
+  return{application:configured,generated};
 }
 export function apiOldIdentity(old: any, baseline: ApiBaseline): boolean {
   return old?.id === baseline.deploymentId && old.projectId === target.projectId && old.environmentId === target.environmentId &&
@@ -77,10 +109,10 @@ export function apiWebUnchanged(data: any, baseline?: ApiBaseline): boolean {
 }
 /** Snapshot/current equality is computed privately, never from browser booleans. */
 export function inspectApiConfiguration(data: any): string | null {
-  const a = data?.api, old = data?.old, snapshot = data?.snapshot, variables = data?.variables;
-  if (!object(a) || !object(old?.meta?.serviceManifest) || !object(snapshot?.variables) || snapshot.variablesRedacted !== false ||
-      !object(variables) || Object.values(variables).some(v => typeof v !== 'string') ||
-      apiConfigurationHash(snapshot.variables) !== apiConfigurationHash(variables) ||
+  const a = data?.api, old = data?.old, projection=configurationVariables(data);
+  if(!projection)return null;
+  const variables=projection.application;
+  if (!object(a) || !object(old?.meta?.serviceManifest) ||
       variables.DATA_STORE !== 'postgres' || variables.DATABASE_TLS_MODE !== 'verify-full' || !variables.DATABASE_TLS_CA_PEM ||
       variables.COMMERCIAL_STARTUP_MODE !== 'verify-legacy-v20' || ![undefined,'verify'].includes(variables.API_SCHEMA_POLICY) ||
       ![undefined,'normal'].includes(variables.API_RELEASE_MODE) || variables.WEB_PUSH_ENABLED !== 'true' ||
@@ -97,7 +129,8 @@ export function inspectApiConfiguration(data: any): string | null {
       (manifest.build.buildCommand ?? null) !== (a.buildCommand ?? null) || (manifest.deploy.startCommand ?? null) !== (a.startCommand ?? null) ||
       (manifest.deploy.restartPolicyType ?? 'ON_FAILURE') !== a.restartPolicyType ||
       (manifest.deploy.restartPolicyMaxRetries ?? 10) !== a.restartPolicyMaxRetries) return null;
-  return apiConfigurationHash({ variables, settings: Object.fromEntries(settings.split(' ').map(key => [key, a[key] ?? null])), manifest });
+  return apiConfigurationHash({ applicationVariables:variables,generatedVariables:projection.generated,
+    settings: Object.fromEntries(settings.split(' ').map(key => [key, a[key] ?? null])), manifest });
 }
 
 export type ApiDrain = Readonly<{ operationId: string; status: 'COMPLETE' | 'UNVERIFIED'; pending: number | null; unresolved: number | null;

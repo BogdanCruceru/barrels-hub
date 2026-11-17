@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Railway API collector correction — local, 2026-11-17
+
+The follow-up to Update Manager `2157cd5` fixes the real `EnvironmentPatch` GraphQL selection and separates configured application definitions from twelve explicitly identified generated Railway variables. Staged changes, unknown variable provenance, identity/configuration differences and uncertain results remain blocked. Focused tests, typecheck/build and the corrected collector's real read-only Commercial checks passed. See [the exact evidence and remaining gates](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#railway-collector-corrections--2026-11-17). SSH server identity, a current Commercial v20 recovery profile and separate publication/Desktop/release authorization remain outstanding. No installed version, real journal or hosted instance was changed.
+
 ## API Update Manager support — local, 2026-11-16
 
 The existing Update Manager now has a locally implemented controlled API-maintenance path, initially restricted to Commercial `e24a1e8c81245eeaf079917c59baa5cb4422b29b` → `70ec476ccbc87f20f92b3692dec3d8181b0bf664`, preserving Web `1b91a58c6ec763222b8a13518cacca103efb5445`. It reuses target/credential checks, the durable SQLite store, exact approval and result reconciliation. One direct SIGTERM requires COMPLETE/0/0 and actual EXITED before intentional removal and one API dispatch. Uncertainty is retained, never retried automatically. See the [implementation, native-proof limits and first-install gates](UPDATE-MANAGER-API-COMMERCIAL-20261116.md). This version is not installed or activated on Desktop; Commercial is not declared ready. The [revised recovery policy](BACKUP-RESTORE.md#approved-code-only-local-checkpoint-profile--2026-11-16) requires a separate Commercial checkpoint/profile and acceptance, not a transferred Client exception.

@@ -49,16 +49,17 @@ describe('API Railway evidence parsing — provider fixtures only',()=>{
   const ca=rootCertificates.find(pem=>{const cert=new X509Certificate(pem);return cert.ca&&Date.parse(cert.validFrom)<Date.now()&&Date.parse(cert.validTo)>Date.now()})!;
   const variables={DATA_STORE:'postgres',DATABASE_TLS_MODE:'verify-full',DATABASE_TLS_CA_PEM:ca,COMMERCIAL_STARTUP_MODE:'verify-legacy-v20',WEB_PUSH_ENABLED:'true',WEB_PUSH_DELIVERY_ENABLED:'true',ATTACHMENTS_ENABLED:'false',DEMO_USERS_ENABLED:'false'};
   const api={builder:'RAILPACK',buildCommand:'build',startCommand:'start',restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:10,numReplicas:1,preDeployCommand:[],railwayConfigFile:null};
-  const data={api,variables,snapshot:{variables:{...variables},variablesRedacted:false},old:{meta:{serviceManifest:{build:{builder:'RAILPACK',buildCommand:'build'},deploy:{startCommand:'start',restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:10}}}}};
+  const generated={RAILWAY_PUBLIC_DOMAIN:'api.example.invalid',RAILWAY_PRIVATE_DOMAIN:'api.railway.internal',RAILWAY_PROJECT_NAME:'synthetic',RAILWAY_ENVIRONMENT_NAME:'production',RAILWAY_SERVICE_NAME:'api',RAILWAY_PROJECT_ID:t.projectId,RAILWAY_ENVIRONMENT_ID:t.environmentId,RAILWAY_SERVICE_ID:t.apiServiceId,RAILWAY_STATIC_URL:'api.example.invalid',RAILWAY_ENVIRONMENT:'production',RAILWAY_SERVICE_REPORT_TRACK_WEB_URL:'web.example.invalid',RAILWAY_SERVICE_REPORT_TRACK_API_URL:'api.example.invalid'};
+  const data={api,variables:{...variables,...generated},configuredVariables:{...variables},snapshot:{variables:{...variables},variablesRedacted:false},old:{meta:{serviceManifest:{build:{builder:'RAILPACK',buildCommand:'build'},deploy:{startCommand:'start',restartPolicyType:'ON_FAILURE',restartPolicyMaxRetries:10}}}}};
   expect(inspectApiConfiguration(data)).toMatch(/^[a-f0-9]{64}$/);
-  expect(inspectApiConfiguration({...data,variables:{...variables,DATABASE_TLS_MODE:'require'}})).toBeNull();
+  expect(inspectApiConfiguration({...data,variables:{...data.variables,DATABASE_TLS_MODE:'require'}})).toBeNull();
   expect(inspectApiConfiguration({...data,api:{...api,numReplicas:2}})).toBeNull();
   expect(inspectApiConfiguration({...data,snapshot:{...data.snapshot,variablesRedacted:true}})).toBeNull();
-  expect(inspectApiConfiguration({...data,variables:{...variables,WEB_PUSH_DELIVERY_ENABLED:'false'}})).toBeNull();
-  expect(inspectApiConfiguration({...data,variables:{...variables,DATABASE_TLS_CA_PEM:'invalid'},snapshot:{variables:{...variables,DATABASE_TLS_CA_PEM:'invalid'},variablesRedacted:false}})).toBeNull();
+  expect(inspectApiConfiguration({...data,variables:{...data.variables,WEB_PUSH_DELIVERY_ENABLED:'false'}})).toBeNull();
+  expect(inspectApiConfiguration({...data,variables:{...data.variables,DATABASE_TLS_CA_PEM:'invalid'},configuredVariables:{...variables,DATABASE_TLS_CA_PEM:'invalid'},snapshot:{variables:{...variables,DATABASE_TLS_CA_PEM:'invalid'},variablesRedacted:false}})).toBeNull();
  });
  it('blocks queued deployments and autodeploy triggers independently of health or queue-row counts',()=>{
-  const service={repoTriggers:{edges:[],pageInfo:{hasNextPage:false}}},data={service,webService:service,environmentStagedChanges:null,deployments:{edges:[],pageInfo:{hasNextPage:false}}};
+  const service={repoTriggers:{edges:[],pageInfo:{hasNextPage:false}}},data={service,webService:service,environmentStagedChanges:{id,environmentId:t.environmentId,status:'STAGED',variablesRedacted:false,patch:{}},deployments:{edges:[],pageInfo:{hasNextPage:false}}};
   expect(apiEnvironmentStable(data)).toBe(true);
   expect(apiEnvironmentStable({...data,service:{repoTriggers:{edges:[{}],pageInfo:{hasNextPage:false}}}})).toBe(false);
   expect(apiEnvironmentStable({...data,environmentStagedChanges:{services:{changed:{startCommand:'other'}}}})).toBe(false);

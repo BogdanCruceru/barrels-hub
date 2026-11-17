@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## API Railway collector correction — local, 2026-11-17
+
+The local follow-up to `2157cd5` corrects its malformed staged GraphQL query and the false configuration mismatch between rendered Railway metadata and configured application definitions. Both baseline defects were reproduced; 191 directly relevant tests, final typecheck/build and real read-only staged/configuration checks passed. The [canonical correction record](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#railway-collector-corrections--2026-11-17) preserves the evidence limits. Application candidate `70ec476...`, hosted API `e24a1e8...` and Web `1b91a58...` remain unchanged. Local publication/Desktop readiness does not clear the independent SSH server-identity, current Commercial recovery or exact maintenance-authorization gates. No real journal was opened or upgraded by this correction.
+
 ## Commercial API Update Manager — local candidate, 2026-11-16
 
 Controlled API maintenance is implemented locally within the existing Update Manager for exact Commercial candidate `70ec476ccbc87f20f92b3692dec3d8181b0bf664` from `e24a1e8c81245eeaf079917c59baa5cb4422b29b`. This does not change any hosted API/Web version or prove the installed Desktop version contains the feature. The [canonical API runbook](UPDATE-MANAGER-API-COMMERCIAL-20261116.md) records shared-journal duplicate protection, one signal/drain/exit/remove/dispatch sequence, read-only restart reconciliation, synthetic-test limits and mandatory native/recovery/authorization gates. Existing Web updates remain supported. No new Commercial checkpoint, CI API artifact, real native SSH shutdown proof or FULL RESTORE PASS is claimed. Commercial installation remains BLOCKED until its own current evidence and separate authorization exist.
