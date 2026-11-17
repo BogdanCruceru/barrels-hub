@@ -1,7 +1,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { fixedHttps } from './railway-exact-sha-http';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, consoleProcess, nativeProcess, type ApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, consoleProcess, nativeProcess, matchesCommercialPendingRetirement, type ApiBaseline } from './api-release-profile';
 import type { ApiOperation } from './api-release-journal';
 
 const target = approvedWebOnlyTarget(profile.targetId)!;
@@ -102,6 +102,13 @@ export function apiOldIdentity(old: any, baseline: ApiBaseline): boolean {
     old.serviceId === target.apiServiceId && old.meta?.commitHash === profile.baseline && Array.isArray(old.instances) &&
     old.instances.length === 1 && old.instances[0]?.id === baseline.instanceId && !['FAILED','CRASHED'].includes(old.status);
 }
+/** Terminal Railway retirement of the pinned attempt. This proves replica removal, never an OS exit status. */
+export function apiProviderRetired(old: unknown, operation: ApiOperation): boolean {
+  return matchesCommercialPendingRetirement(operation) && operation.candidate === profile.candidate &&
+    operation.steps[0]?.kind === 'REMOVE' && !operation.steps.some(step => step.kind === 'SIGNAL') &&
+    object(old) && apiOldIdentity(old, operation.baseline) && old.status === 'REMOVED' &&
+    old.deploymentStopped === true && old.instances[0].status === 'REMOVED';
+}
 export function apiWebUnchanged(data: any, baseline?: ApiBaseline): boolean {
   const web = data?.web?.activeDeployments;
   return Array.isArray(web) && web.length === 1 && apiUuid(web[0]?.id) && web[0].status === 'SUCCESS' &&
@@ -164,7 +171,7 @@ export function inspectAutomaticApiConfiguration(data:any):string|null{
 
 export type ApiDrain = Readonly<{ operationId: string; status: 'COMPLETE' | 'UNVERIFIED'; pending: number | null; unresolved: number | null;
   oldInstance: string; processExit: 'EXITED' | 'UNVERIFIED'; relaunch: boolean; contradictions: boolean; signalMarkers: number;
-  appCloseEvidence: 'COMPOSITE_ONLY'; numericExitCodeVerified: false; oldProcess?:string }>;
+  appCloseEvidence: 'COMPOSITE_ONLY'; numericExitCodeVerified: false; oldProcess?:string; providerRetirement?: 'REMOVED' }>;
 /** In-memory projection only. Raw provider messages/attributes are never retained. */
 export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any): ApiDrain {
   const result: ApiDrain = { operationId: operation.id, status: 'UNVERIFIED', pending: null, unresolved: null,
@@ -205,9 +212,11 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
   }
   const relaunch = ['CRASHED','RESTARTING'].includes(old.instances[0].status);
   const exited = old.instances[0].status === 'EXITED' && old.deploymentStopped === true;
+  const retired = apiProviderRetired(old, operation);
   return { ...result, signalMarkers: markers, contradictions, relaunch, oldProcess:old.instances[0].status,
+    ...(retired ? { providerRetirement: 'REMOVED' as const } : {}),
     processExit: exited ? 'EXITED' : 'UNVERIFIED', pending: drain?.pending ?? null, unresolved: drain?.unresolved ?? null,
-    status: drain && markers === (native?0:1) && !contradictions && !relaunch && exited ? 'COMPLETE' : 'UNVERIFIED' };
+    status: drain && markers === (native?0:1) && !contradictions && !relaunch && (exited || retired) ? 'COMPLETE' : 'UNVERIFIED' };
 }
 export async function readApiDrain(credentials: () => Promise<string>, operation: ApiOperation,expectedActiveGeneration?:string) {
   const signal = operation.steps.find(s => s.kind === (nativeProcess(operation.baseline.process)?'REMOVE':'SIGNAL')); if (!signal) throw Error('API_SIGNAL_RECORD_MISSING');
@@ -218,7 +227,10 @@ export async function readApiDrain(credentials: () => Promise<string>, operation
   if (!apiWebUnchanged(observed, operation.baseline) || !apiEnvironmentStable(observed) ||
       !Array.isArray(observed.api.activeDeployments) || observed.api.activeDeployments.some((d: any) => d.id !== (expectedActiveGeneration??operation.baseline.deploymentId)) ||
       (expectedActiveGeneration!==undefined&&(!apiUuid(expectedActiveGeneration)||observed.api.activeDeployments.length!==1))) throw Error('API_LIFECYCLE_DRIFT');
-  return inspectApiDrain(data.deploymentLogs, operation, observed.old);
+  const drain = inspectApiDrain(data.deploymentLogs, operation, observed.old);
+  if (drain.providerRetirement === 'REMOVED' && expectedActiveGeneration === undefined &&
+      observed.api.activeDeployments.length !== 0) return { ...drain, status: 'UNVERIFIED' as const };
+  return drain;
 }
 
 export async function readApiStartupLogs(credentials:()=>Promise<string>,deploymentId:string,instanceId:string,start:number):Promise<boolean>{

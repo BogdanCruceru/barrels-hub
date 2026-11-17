@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, lstatSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, managedProcess, nativeProcess, type ApiBaseline } from './api-release-profile';
+import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, managedProcess, nativeProcess, matchesCommercialPendingRetirement, type ApiBaseline } from './api-release-profile';
 import type { ApiSupersessionProof } from './api-maintenance-runtime';
 import { API_ADMISSION_MS, API_ASSISTED_COMMAND_MS, API_OPERATION_AUTHORIZATION_MS } from './api-maintenance-timing';
 import { validColdStopProof } from './api-cold-recovery';
@@ -177,7 +177,8 @@ export class ApiReleaseJournal {
     return permit;
   }
   /** Fresh dispatch-only consent after independent drain/exit verification. Never reclaims Stop. */
-  claimNativeContinuation(id: string, expiresAt: number, evidenceHash: string, now = Date.now()): ApiMutationPermit {
+  claimNativeContinuation(id: string, expiresAt: number, evidenceHash: string, now = Date.now(),
+    proof: 'PROCESS_EXITED'|'PROVIDER_REMOVED' = 'PROCESS_EXITED'): ApiMutationPermit {
     this.require();
     if (!apiDigest(evidenceHash) || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) ||
         expiresAt <= now || expiresAt > now + API_OPERATION_AUTHORIZATION_MS) throw Error('API_STEP_BLOCKED');
@@ -185,11 +186,13 @@ export class ApiReleaseJournal {
     try {
       const operation = this.inspect(id);
       if (!operation || !nativeProcess(operation.baseline.process) || !['STOPPED','RUNNING'].includes(operation.status) ||
-          operation.steps.length !== 1 || operation.steps[0]?.kind !== 'REMOVE') throw Error('API_STEP_BLOCKED');
+          operation.steps.length !== 1 || operation.steps[0]?.kind !== 'REMOVE' ||
+          (proof==='PROVIDER_REMOVED'&&!matchesCommercialPendingRetirement(operation))) throw Error('API_STEP_BLOCKED');
       this.assertNoPending(id);
       const target = approvedWebOnlyTarget(profile.targetId)!;
       this.db.prepare('INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), profile.repository, profile.candidate,
-        target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, `API_NATIVE_DISPATCH_CONTINUATION:${id}`,
+        target.projectId, target.environmentId, target.apiServiceId, target.webServiceId,
+        `API_NATIVE_DISPATCH_CONTINUATION:${id}:${operation.steps[0].outcome}:${proof}`,
         new Date(now).toISOString(), new Date(expiresAt).toISOString(), evidenceHash);
       this.db.prepare("UPDATE api_release_steps SET outcome='CONFIRMED' WHERE attempt_id=? AND kind='REMOVE'").run(id);
       this.db.prepare('INSERT INTO api_release_steps VALUES (?,?,?,?,NULL)').run(id, 'DISPATCH', now, 'RECORDED');

@@ -2,6 +2,7 @@ import { mkdtempSync,rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join,resolve,sep } from 'node:path';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
+import { DatabaseSync } from 'node:sqlite';
 const f=vi.hoisted(()=>({source:null as any,ready:null as any,recovery:null as any,database:null as any,data:null as any,
   cfg:true,stable:true,auth:true,logs:true,dbTrusted:true,sourceTrusted:true,previous:null as any,coldProof:null as any,readHook:null as null|(()=>void),
   drain:'WAIT',remove:'OK',dispatch:'OK',stopPending:false,candidatePending:false,mutations:[] as string[],databaseReads:0,candidateSnapshotDrift:false,candidateManifestDrift:false}));
@@ -12,7 +13,10 @@ vi.mock('./api-cold-recovery',()=>({collectCommercialColdStop:async()=>f.coldPro
   projectColdRecoveryData:(d:any,op:any,p:any)=>p===f.coldProof&&p.replacementDeploymentId?{...d,api:{...d.api,activeDeployments:d.api.activeDeployments.filter((v:any)=>v.id!==op.baseline.deploymentId)}}:null}));
 vi.mock('./https-health-collector',()=>({collectCommercialApiReadiness:async()=>f.ready,isTrustedApiReadiness:(v:any)=>v===f.ready,
   collectAuthenticatedWebSmoke:async()=>({status:f.auth?'AUTHENTICATED_SMOKE_OK':'UNKNOWN'}),isTrustedAuthenticatedWebSmoke:()=>true}));
-vi.mock('./api-railway-observation',()=>({
+vi.mock('./api-railway-observation',async(importOriginal)=>{
+ const evidence=await importOriginal<typeof import('./api-railway-observation')>();
+ return {
+  apiProviderRetired:evidence.apiProviderRetired,
   readApiRailway:async(_credentials:any,id?:string)=>{
     f.readHook?.();
     if(id===f.previous?.id)return {...f.data,old:f.previous};
@@ -25,6 +29,13 @@ vi.mock('./api-railway-observation',()=>({
   apiOldIdentity:(old:any,baseline:any)=>old?.id===baseline.deploymentId&&old.instances?.length===1&&old.instances[0].id===baseline.instanceId,
   apiWebUnchanged:()=>true,
   readApiDrain:async(_credentials:any,op:any)=>{
+    if(f.drain==='PROVIDER_RETIREMENT'){
+      const t=f.data.old,recordedAt=op.steps[0].recordedAt;
+      return evidence.inspectApiDrain([{timestamp:new Date(recordedAt+1).toISOString(),
+        message:JSON.stringify({event:'release_drain',status:'COMPLETE',pending:0,unresolved:0}),
+        tags:{projectId:t.projectId,environmentId:t.environmentId,serviceId:t.serviceId,
+          deploymentId:op.baseline.deploymentId,deploymentInstanceId:op.baseline.instanceId}}],op,t);
+    }
     const complete=f.drain==='COMPLETE';
     if(complete){f.data.old.instances[0].status='EXITED';f.data.old.deploymentStopped=true}
     return{operationId:op.id,status:complete?'COMPLETE':'UNVERIFIED',pending:complete||f.drain==='LOG_ONLY'?0:1,unresolved:0,oldInstance:op.baseline.instanceId,
@@ -51,12 +62,14 @@ vi.mock('./api-railway-observation',()=>({
       instances:[{id:'88888888-8888-4888-8888-888888888888',status:'RUNNING'}]}];
     if(f.dispatch==='UNKNOWN')throw Error('uncertain');return{serviceInstanceDeployV2:'77777777-7777-4777-8777-777777777777'};
   },
-}));
+ };
+});
 import { createNativeCommercialPilotRuntime,createAutomaticCommercialRuntime } from './api-maintenance-runtime';
 import { ApiExecutionCoordinator } from './api-execution-coordinator';
 import { DevtestApprovalStore,readDevtestPendingOperations } from './devtest-approval-store';
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
-import { COMMERCIAL_API_BEGIN as p } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as p, COMMERCIAL_PENDING_RETIREMENT as pinned } from './api-release-profile';
+import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { ApiReleaseController } from './api-release-controller';
 import { readApiReleaseOperations } from './api-release-journal';
 const roots:string[]=[],stores:DevtestApprovalStore[]=[];
@@ -220,6 +233,38 @@ describe('Automatic Commercial API — native provider mocked, temporary existin
     expect((await h.coordinator.continueNativeDispatch(op.id,()=>true,Date.now()+60000,()=>true)).state).toBe('RECONCILIATION_REQUIRED');
     expect(journal.inspect(op.id)?.steps).toMatchObject([{kind:'REMOVE',outcome:'UNKNOWN'}]);
     expect(f.mutations).toEqual([]);
+  });
+  it('continues the exact attempt once after verified provider retirement and keeps the former Stop outcome in its audit',async()=>{
+    const h=setup(true,true), t=approvedWebOnlyTarget('commercial')!, old=f.data.old;
+    Object.assign(old,{id:pinned.deploymentId,projectId:t.projectId,environmentId:t.environmentId,serviceId:t.apiServiceId});
+    old.instances[0].id=pinned.instanceId;
+    const seed=await approve(h);
+    // Fixture database only: bind the randomly generated attempt to the single production-shaped policy ID.
+    const db=new DatabaseSync(h.file);
+    try {
+      db.exec('PRAGMA foreign_keys=OFF; BEGIN IMMEDIATE');
+      db.prepare('UPDATE attempts SET id=? WHERE id=?').run(pinned.attemptId,seed.id);
+      db.prepare('UPDATE api_release_operations SET attempt_id=? WHERE attempt_id=?').run(pinned.attemptId,seed.id);
+      db.exec('COMMIT; PRAGMA foreign_keys=ON');
+    } finally { db.close(); }
+    const journal=h.store.apiOnly(), id=pinned.attemptId;
+    journal.claim(id,'REMOVE');journal.stop(id);
+    old.deploymentStopped=true;old.instances[0].status='STOPPED';f.drain='PROVIDER_RETIREMENT';
+    const continueDispatch=()=>h.coordinator.continueNativeDispatch(id,()=>true,Date.now()+60000,()=>true);
+    expect((await continueDispatch()).state).toBe('RECONCILIATION_REQUIRED');
+    old.status='REMOVED';old.instances[0].status='REMOVED';
+    expect((await continueDispatch()).state).toBe('RECONCILIATION_REQUIRED'); // The active reference still exists.
+    expect(f.mutations).toEqual([]);
+    f.data.api.activeDeployments=[];
+    expect((await h.coordinator.reconcile(id,()=>true)).state).toBe('AWAITING_DISPATCH_CONFIRMATION');
+    expect((await continueDispatch()).state).toBe('VERIFIED_SUCCESS');
+    expect((await continueDispatch()).state).toBe('BLOCKED');
+    expect(f.mutations).toEqual(['DISPATCH']);
+    const audit=new DatabaseSync(h.file,{readOnly:true});
+    try {
+      const action=`API_NATIVE_DISPATCH_CONTINUATION:${id}:UNKNOWN:PROVIDER_REMOVED`;
+      expect(audit.prepare('SELECT action FROM approvals WHERE action=?').get(action)?.action).toBe(action);
+    } finally { audit.close(); }
   });
   it('blocks a duplicate direct SIGNAL permit for the native protocol',async()=>{
     const h=setup(true,true),op=await approve(h);expect(()=>h.store.apiOnly().claim(op.id,'SIGNAL')).toThrow('API_STEP_BLOCKED');

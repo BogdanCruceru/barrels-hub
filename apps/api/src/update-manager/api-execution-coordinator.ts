@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ApiReleaseJournal, ApiOperation } from './api-release-journal';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, validApiBaseline, consoleProcess, nativeProcess } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, validApiBaseline, consoleProcess, nativeProcess, matchesCommercialPendingRetirement } from './api-release-profile';
 import { isApiRuntime, type ApiRuntime, type ApiPreflight, type ApiSupersessionProof } from './api-maintenance-runtime';
 import { API_ASSISTED_SESSION_MIN_MS, API_OPERATION_AUTHORIZATION_MS, hasAssistedSessionBudget } from './api-maintenance-timing';
 import type { ApiDrain } from './api-railway-observation';
@@ -120,10 +120,12 @@ export class ApiExecutionCoordinator {
     try{this.journal.supersedeUnknown(review.proof,consent)}catch{throw Error('API_SUPERSESSION_JOURNAL_BLOCKED')}
     return {...this.result('UNKNOWN_SUPERSEDED','API_HISTORICAL_UNCERTAINTY_RETAINED',review.proof.previousId),installation:'NOT_STARTED'};
   }
-  private nativeDrainVerified(operation: ApiOperation, drain: ApiDrain): boolean {
+  private nativeDrainVerified(operation: ApiOperation, drain: ApiDrain, continuation = false): boolean {
+    const ended = drain.processExit === 'EXITED' ||
+      (continuation && drain.providerRetirement === 'REMOVED' && matchesCommercialPendingRetirement(operation));
     return this.runtime.trusted(drain) && drain.operationId === operation.id && drain.status === 'COMPLETE' &&
       drain.pending === 0 && drain.unresolved === 0 && drain.oldInstance === operation.baseline.instanceId &&
-      drain.processExit === 'EXITED' && !drain.relaunch && !drain.contradictions && drain.signalMarkers === 0;
+      ended && !drain.relaunch && !drain.contradictions && drain.signalMarkers === 0;
   }
   async execute(id: string, validSession: () => boolean, sessionExpiresAt?:number, observing=()=>true, notRevoked=observing) {
     if (this.running) return this.result('BLOCKED', 'API_OPERATION_IN_PROGRESS', id);
@@ -230,7 +232,7 @@ export class ApiExecutionCoordinator {
     let claimed = false;
     try {
       const drain = await this.runtime.waitForDrain(operation,()=>false);
-      if (!this.nativeDrainVerified(operation,drain) || !validSession())
+      if (!this.nativeDrainVerified(operation,drain,true) || !validSession())
         return this.result('RECONCILIATION_REQUIRED','API_DRAIN_OR_EXIT_UNCONFIRMED',id);
       const recoveryExpiry = await this.runtime.continuationExpiry?.(operation);
       if (!recoveryExpiry || recoveryExpiry<=Date.now() || !validSession())
@@ -241,7 +243,8 @@ export class ApiExecutionCoordinator {
       const expires = Math.min(recoveryExpiry,sessionExpiresAt,now+API_OPERATION_AUTHORIZATION_MS);
       const canDispatch = () => validSession() && observing() && Date.now()<expires;
       if (!canDispatch())return this.result('AWAITING_DISPATCH_CONFIRMATION','API_OPERATION_AUTHORIZATION_EXPIRED',id);
-      const permit = this.journal.claimNativeContinuation(id,expires,hash({id,original:operation.evidenceHash,drain,expires}),now);
+      const proof = drain.processExit === 'EXITED' ? 'PROCESS_EXITED' : 'PROVIDER_REMOVED';
+      const permit = this.journal.claimNativeContinuation(id,expires,hash({id,original:operation.evidenceHash,originalStop:operation.steps[0],drain,expires}),now,proof);
       claimed = true;
       operation=this.journal.inspect(id)!;
       const receipt=await this.runtime.dispatch(operation,permit,canDispatch);

@@ -11,7 +11,7 @@ import { collectVerifiedApiSource, isTrustedApiSource } from './github-candidate
 import { collectCommercialApiReadiness, isTrustedApiReadiness, collectAuthenticatedWebSmoke, isTrustedAuthenticatedWebSmoke } from './https-health-collector';
 import { collectApiRecovery } from './api-recovery-profile';
 import { apiRailwayRequest, readApiRailway, apiEnvironmentStable, apiConfigurationHash, inspectNativePilotConfiguration, apiOperatorEnvironment,
-  apiOldIdentity, apiWebUnchanged, readApiDrain, readApiStartupLogs, inspectAutomaticApiConfiguration } from './api-railway-observation';
+  apiOldIdentity, apiProviderRetired, apiWebUnchanged, readApiDrain, readApiStartupLogs, inspectAutomaticApiConfiguration } from './api-railway-observation';
 
 const target=approvedWebOnlyTarget(profile.targetId)!;
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
@@ -28,6 +28,8 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
   let handoff:{step:ApiOperatorStep;valid:()=>boolean}|undefined;
   const sourceValid=(source:Awaited<ReturnType<typeof collectVerifiedApiSource>>)=>!!source&&isTrustedApiSource(source)&&source.observedAt<=Date.now()&&source.observedAt+30000>Date.now();
   const configuration=automatic?inspectAutomaticApiConfiguration:inspectNativePilotConfiguration;
+  const processEnded = (old: any, operation: ApiOperation) =>
+    old.deploymentStopped === true && (old.instances[0].status === 'EXITED' || (automatic && apiProviderRetired(old, operation)));
   const processControl=automatic?'RAILWAY_NATIVE_V1' as const:'OPERATOR_CONSOLE_V1' as const;
   const preflight=async(cold?:{operation:ApiOperation;proof:ApiColdStopProof}):Promise<ApiPreflight>=>{
       const observedAt=Date.now(),checks:ApiPreflight['checks']={source:'UNKNOWN',compatibility:'UNKNOWN',identity:'UNKNOWN',configuration:'UNKNOWN',
@@ -122,7 +124,7 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
         const database=await inspectCommercialDatabase(data.variables);
         return isApiDatabaseInspection(database)&&database.storageObjects===storageObjects&&database.uncertainWork===0&&database.outboxWork===0&&database.activeTransactions===0&&database.preparedTransactions===0;
       }
-      if(data.old.instances[0].status!=='EXITED'||data.old.deploymentStopped!==true)return false;
+      if(!processEnded(data.old,operation))return false;
       const drain=await readApiDrain(options.credentials,operation);
       if(drain.status!=='COMPLETE'||drain.contradictions||drain.relaunch)return false;
       if(step==='REMOVE')return data.api.activeDeployments.every((d:any)=>d.id===operation.baseline.deploymentId);
@@ -164,7 +166,7 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
       while(valid()&&(automatic||Date.now()<end)){
         data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
         const active=data.api.activeDeployments;
-        if(!apiOldIdentity(data.old,operation.baseline)||(!automatic&&data.old.status!=='REMOVED')||data.old.deploymentStopped!==true||data.old.instances[0].status!=='EXITED'||
+        if(!apiOldIdentity(data.old,operation.baseline)||(!automatic&&data.old.status!=='REMOVED')||!processEnded(data.old,operation)||
           !apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data,deploymentId)||!Array.isArray(active)||active.length>1||
           active.some((d:any)=>d.id!==deploymentId||d.meta?.commitHash!==profile.candidate||['FAILED','CRASHED','REMOVED'].includes(d.status)))throw Error('API_POSTCHECK_IDENTITY_FAILED');
         const history=data.deployments?.edges?.find((edge:any)=>edge.node?.id===deploymentId)?.node;
@@ -195,7 +197,7 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
           workers:isApiDatabaseInspection(database)&&database.uncertainWork===0&&database.outboxWork===0&&database.activeTransactions===0&&database.preparedTransactions===0&&database.storageObjects===operation.baseline.storageObjects&&logs,
           configuration:configuration(after)===operation.baseline.configurationHash,
           webUnchanged:apiWebUnchanged(after,operation.baseline),oldRemoved:apiOldIdentity(after.old,operation.baseline)&&(automatic||after.old.status==='REMOVED')&&
-            after.old.deploymentStopped===true&&after.old.instances[0].status==='EXITED',
+            processEnded(after.old,operation),
           singleGeneration:valid()&&apiEnvironmentStable(after,deploymentId)&&after.api.activeDeployments.length===1&&after.api.activeDeployments[0].id===deploymentId&&
             after.api.activeDeployments[0].status==='SUCCESS'&&after.api.activeDeployments[0].meta?.commitHash===profile.candidate&&
             after.api.activeDeployments[0].instances?.length===1&&after.api.activeDeployments[0].instances[0].id===candidate.instances[0].id&&after.api.activeDeployments[0].instances[0].status==='RUNNING'});
@@ -213,7 +215,7 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
           drain?.status==='COMPLETE'?'STOPPED_BEFORE_DISPATCH':'DRAIN_OR_EXIT_UNCONFIRMED',
         oldIdentity:identity,oldStatus:data.old?.status,oldProcess:identity?data.old.instances[0].status:'UNKNOWN',
         webUnchanged:apiWebUnchanged(data,operation.baseline),signalMarkers:drain?.signalMarkers??null,
-        drain:drain?.status??'UNVERIFIED',processExit:drain?.processExit??'UNVERIFIED',
+        drain:drain?.status??'UNVERIFIED',processExit:drain?.processExit??'UNVERIFIED',providerRetirement:drain?.providerRetirement??null,
         relaunch:drain?.relaunch??false,contradictions:drain?.contradictions??false,
         // Conservative upper bound also covers older two-minute packets. Not proof of no effect.
         commandExpired:!native&&Date.now()>=operation.startBy+API_ASSISTED_COMMAND_MS};

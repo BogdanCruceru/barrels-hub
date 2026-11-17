@@ -24,6 +24,18 @@ export type ApiBaseline = Readonly<{
   deploymentId: string; instanceId: string; apiSha: string; webDeploymentId: string; webSha: string;
   configurationHash: string; image: string; process: ApiProcess | ApiConsoleProcess | ApiNativeProcess; storageObjects?: number;
 }>;
+// The provider retirement proof is scoped to this already claimed Commercial Stop.
+export const COMMERCIAL_PENDING_RETIREMENT = Object.freeze({
+  attemptId: '3e55420c-9d36-4bf2-b0f7-7c8e67601268',
+  deploymentId: 'ea6c848f-ac9a-424c-9d11-cb12cd124e0c',
+  instanceId: '2786701c-03ea-4868-9348-61dbfa140a61',
+});
+export function matchesCommercialPendingRetirement(operation: {id: string; baseline: ApiBaseline}): boolean {
+  const exact = COMMERCIAL_PENDING_RETIREMENT;
+  return operation.id === exact.attemptId && operation.baseline.deploymentId === exact.deploymentId &&
+    operation.baseline.instanceId === exact.instanceId && operation.baseline.apiSha === COMMERCIAL_API_BEGIN.baseline &&
+    nativeProcess(operation.baseline.process) && operation.baseline.process.instanceId === exact.instanceId;
+}
 export function validApiBaseline(v: ApiBaseline): boolean {
   return !!v && apiUuid(v.deploymentId) && apiUuid(v.instanceId) && apiUuid(v.webDeploymentId) &&
     v.deploymentId !== v.webDeploymentId && v.apiSha === COMMERCIAL_API_BEGIN.baseline && v.webSha === COMMERCIAL_API_BEGIN.web &&

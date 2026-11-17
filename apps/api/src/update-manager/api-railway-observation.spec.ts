@@ -2,7 +2,7 @@ import { X509Certificate } from 'node:crypto';
 import { rootCertificates } from 'node:tls';
 import { describe, expect, it } from 'vitest';
 import { inspectApiConfiguration, inspectApiDrain, apiEnvironmentStable } from './api-railway-observation';
-import { COMMERCIAL_API_BEGIN as p } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as p, COMMERCIAL_PENDING_RETIREMENT as target } from './api-release-profile';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { matchesApiSourceComparison } from './github-candidate';
 import { API_CHANGED_FILES } from './api-release-profile';
@@ -25,6 +25,27 @@ describe('API Railway evidence parsing — provider fixtures only',()=>{
  it('reads structured attributes when the log message is empty',()=>{
   const h=fixture();for(const row of h.rows){row.attributes=Object.entries(JSON.parse(row.message)).map(([key,value])=>({key,value:JSON.stringify(value)})) as never;row.message=''}
   expect(inspectApiDrain(h.rows,h.operation,h.old).status).toBe('COMPLETE');
+ });
+ it.each(['exact','only_stopped','removing','retained_replica','wrong_service','wrong_attempt','other_replica','missing_drain','contradiction'] as const)(
+  'accepts provider retirement only with the full pinned proof: %s',kind=>{
+  const h=fixture();
+  h.operation.id=target.attemptId;h.operation.candidate=p.candidate;h.operation.steps[0].kind='REMOVE';
+  h.operation.baseline={deploymentId:target.deploymentId,instanceId:target.instanceId,apiSha:p.baseline,
+   process:{kind:'RAILWAY_NATIVE_V1',instanceId:target.instanceId}};
+  h.old.id=target.deploymentId;h.old.status='REMOVED';h.old.instances=[{id:target.instanceId,status:'REMOVED'}];
+  h.rows.shift();h.rows[0]!.tags.deploymentId=target.deploymentId;h.rows[0]!.tags.deploymentInstanceId=target.instanceId;
+  if(kind==='only_stopped'){h.old.status='SUCCESS';h.old.instances[0]!.status='STOPPED'}
+  if(kind==='removing')h.old.status='REMOVING';
+  if(kind==='retained_replica')h.old.instances[0]!.status='STOPPED';
+  if(kind==='wrong_service')h.old.serviceId=t.webServiceId;
+  if(kind==='wrong_attempt')h.operation.id=id;
+  if(kind==='other_replica')h.old.instances.push({id:instance,status:'RUNNING'});
+  if(kind==='missing_drain')h.rows=[];
+  if(kind==='contradiction')h.rows[0]!.message=JSON.stringify({event:'release_drain',status:'COMPLETE',pending:0,unresolved:1});
+  const proof=inspectApiDrain(h.rows,h.operation,h.old);
+  expect(proof.status).toBe(kind==='exact'?'COMPLETE':'UNVERIFIED');
+  expect(proof.processExit).toBe('UNVERIFIED');
+  if(kind==='exact')expect(proof.providerRetirement).toBe('REMOVED');
  });
  it.each(['missing_marker','wrong_instance','duplicate_marker','duplicate_field','incomplete','unresolved','respawn','crashed','stale','truncated'] as const)('blocks %s',kind=>{
   const h=fixture();
