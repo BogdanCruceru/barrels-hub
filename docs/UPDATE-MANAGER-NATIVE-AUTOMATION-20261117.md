@@ -1,5 +1,7 @@
 # Automatic Commercial API updates — local source, 2026-11-17
 
+**Later delivery:** exact 466676ab9d81005725d34e32256f84e79e3a3581 is now published and installed. The [current delivery/recovery record](UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md) supersedes uninstalled/unpublished statements in this earlier local-development snapshot. Commercial G1 and its uncertain operation remain unchanged; no hosted recovery or candidate update has occurred.
+
 **IMPLEMENTED LOCALLY / TESTED; real Commercial installation BLOCKED.** This record supersedes the assisted Console procedure for the new local dashboard. Desktop still runs `a452f9a3c6c4acac207b64a1a1e1efbf91dc2b5c`. Neither `60decbc4de167b875792c1ff831894cc6475cf3c` nor this successor has been published or installed by this task. Publication, Desktop replacement, hosted recovery and real-journal supersession require separate authorization. The owner will personally initiate the subsequent API update.
 
 ## Scope and observations

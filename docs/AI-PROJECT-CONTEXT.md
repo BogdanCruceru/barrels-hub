@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Automatic Update Manager delivered — current state, 2026-11-17
+
+**466676ab9d81005725d34e32256f84e79e3a3581 is published on its approved dedicated branch and installed on Desktop.** Read the [delivery, preservation evidence and exact baseline recovery procedure](UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md). The shortcut launches the separate 466676a source; journal v5/API v1 and all three Web successes plus the original UNKNOWN SIGNAL are retained. Railway viewer renewal is preserved, with no obsolete-token restore. All six hosted deployments/configurations stayed unchanged. The new native preflight is correctly BLOCKED by G1's old effective pnpm/no-drain settings and the retained operation; no assisted command is required by the backend. An obsolete offer explanation and limited native-menu visual verification are explicitly recorded. G1 Stop, new e24 baseline dispatch, real-journal supersession and owner's 70ec476 update remain separately unauthorized. Earlier local-only/uninstalled statements below are historical.
+
 ## Automatic native API successor — current local source, 2026-11-17
 
 The [automatic API implementation and recovery record](UPDATE-MANAGER-NATIVE-AUTOMATION-20261117.md) supersedes routine assisted Console instructions below. The local dashboard uses one durable native Stop, verified COMPLETE/0/0 and actual EXITED, then one exact API dispatch; no manual command or ten-minute prerequisite is used. Existing Web/selector/DPAPI behavior is preserved. A separate append-only UNKNOWN_SUPERSEDED review is implemented for the exact historical attempt, retaining its original UNKNOWN SIGNAL. 224 affected local cases, typecheck/build and review passed; no Railway lifecycle PASS is claimed from simulation.

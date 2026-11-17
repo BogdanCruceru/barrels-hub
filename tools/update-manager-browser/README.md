@@ -1,5 +1,9 @@
 # Browser dashboard candidate
 
+## Native automatic Desktop delivered — 2026-11-17
+
+Installed/published source is now exact 466676ab9d81005725d34e32256f84e79e3a3581. The [delivery record](../../docs/UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md) documents preserved SQLite/current DPAPI, five launcher checks and actual connected launch. The offer still has obsolete assisted-Console wording; the selected backend is native automatic, with no manual packet. Commercial is correctly blocked pending separately authorized native e24 baseline recovery and append-only UNKNOWN_SUPERSEDED acceptance. No real-journal recovery or hosted operation was performed. Preserve current journal/credentials on Desktop rollback; do not restore old refresh tokens. Earlier local-only/assisted/installed-version paragraphs are historical.
+
 ## Automatic native API — current local source, 2026-11-17
 
 The [automatic API runbook](../../docs/UPDATE-MANAGER-NATIVE-AUTOMATION-20261117.md) supersedes the routine assisted Console path below. The new dashboard defaults to the sealed native Commercial runtime: select/verify/confirm, one durable deploymentStop, COMPLETE/0/0 plus actual EXITED, one exact dispatch and authenticated/configuration/worker result checks. It preserves Web flows and the installed-update selector. SSH/WSS, Console commands and the legacy ten-minute budget are not prerequisites. Unknown results never trigger repeated effects or automatic rollback.

@@ -1,5 +1,9 @@
 # Instance registry
 
+## Update Manager native Desktop delivery — 2026-11-17
+
+Update Manager 466676ab9d81005725d34e32256f84e79e3a3581 is now published on its dedicated branch and installed side by side, with a452 retained for Desktop rollback. The [delivery record](UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md) confirms preserved real journal/DPAPI and unchanged histories for all six hosted services. Commercial remains e24a1e8 at original G1 7b8d1ebb/replica 577f833c, with unchanged Web 1b91a58; five saved settings are not its effective configuration. The historical f63ec923 attempt remains STOPPED/SIGNAL UNKNOWN with no supersession table or downstream claim. Baseline recovery and candidate installation are prepared only, not performed or authorized by this delivery.
+
 ## Commercial automatic API preparation — current follow-up, 2026-11-17
 
 The [local native successor](UPDATE-MANAGER-NATIVE-AUTOMATION-20261117.md) is implemented/tested but unpublished/uninstalled. Read-only observation still finds e24a1e8 at original deployment 7b8d1ebb/replica 577f833c RUNNING and unchanged Web 1b91a58; its effective pnpm/no-drain configuration is not changed by saved next-deployment settings. The historical f63ec923 operation remains STOPPED with SIGNAL UNKNOWN and no downstream claims, and its real journal is unchanged. Three locations and three Push subscriptions remain; task/delivery/attachment workload is absent at inspection. Native baseline recovery, administrative supersession and the owner's later 70ec476 update are separate future actions. No hosted instance, Desktop installation or real-journal state was changed by this task.
