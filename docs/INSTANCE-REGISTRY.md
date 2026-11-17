@@ -1,5 +1,9 @@
 # Instance registry
 
+## Commercial API cold Stop — current state, 2026-11-17
+
+The separately authorized single Stop of e24 deployment 7b8d1ebb-a997-4ddb-9983-0dc8c510c8e8 was acknowledged. Provider observation at 20:13 Europe/Bucharest reports deploymentStopped=true, original replica 577f833c-65c7-4f18-9019-3d8f7a451985 STOPPED, and the same G1 entry retained in activeDeployments/SUCCESS. No new API deployment exists; current API recovery/readiness is BLOCKED. [The actual recovery record](COMMERCIAL-COLD-RECOVERY-STOPPED-20261117.md) supersedes earlier RUNNING and preparation estimates. Commercial Web remains f72bc053/1b91a58; DevTest/Client service IDs/deployments remain unchanged and online. Installed manager remains 466676a; f63ec923 SIGNAL UNKNOWN and its journal are unchanged. Stop must not be repeated.
+
 ## Update Manager native Desktop delivery — 2026-11-17
 
 Update Manager 466676ab9d81005725d34e32256f84e79e3a3581 is now published on its dedicated branch and installed side by side, with a452 retained for Desktop rollback. The [delivery record](UPDATE-MANAGER-NATIVE-DESKTOP-DELIVERY-20261117.md) confirms preserved real journal/DPAPI and unchanged histories for all six hosted services. Commercial remains e24a1e8 at original G1 7b8d1ebb/replica 577f833c, with unchanged Web 1b91a58; five saved settings are not its effective configuration. The historical f63ec923 attempt remains STOPPED/SIGNAL UNKNOWN with no supersession table or downstream claim. Baseline recovery and candidate installation are prepared only, not performed or authorized by this delivery.

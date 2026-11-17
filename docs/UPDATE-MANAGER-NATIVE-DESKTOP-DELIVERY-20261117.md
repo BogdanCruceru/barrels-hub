@@ -1,5 +1,7 @@
 # Native automatic Update Manager — Desktop delivery, 2026-11-17
 
+**Later recovery execution:** the [single cold Stop reached a proof mismatch](COMMERCIAL-COLD-RECOVERY-STOPPED-20261117.md). G1 is provider-stopped with replica STOPPED and a retained active reference; the installed rule expected EXITED/empty. No replacement was dispatched and no supersession was written. Earlier NOT_EXECUTED/RUNNING/remaining-time statements below are the pre-recovery delivery snapshot. Keep Stop consumed; do not automatically continue or roll back.
+
 **PUBLICATION / DESKTOP INSTALLATION PASS. COMMERCIAL API UPDATE BLOCKED.** Published and installed source is exactly `466676ab9d81005725d34e32256f84e79e3a3581`, branch `codex/update-manager-native-auto-commercial-20261117`. The source is installed separately at `C:\Dev\barrels-hub-update-manager-466676a`. This document records delivery; it does not authorize the baseline recovery below or candidate installation.
 
 ## Delivery and preservation evidence
