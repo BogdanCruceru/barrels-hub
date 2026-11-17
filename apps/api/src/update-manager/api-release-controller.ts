@@ -30,7 +30,9 @@ export class ApiReleaseController {
       if(!apiUuid(id))return response(400,{reason:'API_OPERATION_ID_REQUIRED'});
       const operation=this.options.read().operations.find(op=>op.id===id),job=this.jobs.get(id);
       if(!operation)return response(404,{state:'BLOCKED',reason:'API_OPERATION_MISSING'});
-      return response(200,job?.result??{state:job?.pending?'RUNNING':'RECONCILIATION_REQUIRED',id,operation,mode:this.options.runtime.mode});
+      const operatorStep=job?.pending&&context.owner===this.owner&&this.approvedId===id?this.options.runtime.operatorStep?.(id)??null:null;
+      return response(200,job?.result??{state:job?.pending?'RUNNING':'RECONCILIATION_REQUIRED',id,operation,mode:this.options.runtime.mode,
+        ...(operatorStep?{operatorStep}:{})});
     }
     if(this.busy())return response(409,{state:'BLOCKED',reason:'API_OPERATION_IN_PROGRESS'});
     if(name==='enable-journal'){

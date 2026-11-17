@@ -1,5 +1,7 @@
 # Commercial API: authenticated Console transport feasibility — 2026-11-17
 
+Historical programmatic-transport review. The subsequent Product Owner decision selected the [native deployment pilot with one assisted first retirement](UPDATE-MANAGER-NATIVE-COMMERCIAL-PILOT-20261117.md), now implemented/tested locally. This review does not require resuming SSH/WSS research and does not describe the current pilot's installation gates. Its unverified programmatic observations remain unverified; no success was inferred retroactively.
+
 **BLOCKED for executable integration; no application code was changed.** The authenticated dashboard Console is an available access alternative described by Railway staff. This review found a concrete programmatic lead, but did not demonstrate its operation, credential authorization or exact replica binding on the existing Commercial service. Do not replace missing native evidence with a simulator, browser keystrokes, copied terminal text or an operator's success checkbox. No duplicate support request is required.
 
 ## Scope and preserved source

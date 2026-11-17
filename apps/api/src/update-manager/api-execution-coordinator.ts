@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ApiReleaseJournal, ApiOperation } from './api-release-journal';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, validApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, validApiBaseline, consoleProcess } from './api-release-profile';
 import { isApiRuntime, type ApiRuntime, type ApiPreflight } from './api-maintenance-runtime';
 
 const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
@@ -11,6 +11,8 @@ export const API_REQUIRED_CHECKS = Object.freeze([
   'source', 'compatibility', 'identity', 'configuration', 'rollback', 'recovery', 'schema', 'workers', 'ssh',
 ] as const);
 type Review = { challenge: string; proof: ApiPreflight; expires: number };
+const requiredChecks=(proof:ApiPreflight):Array<keyof ApiPreflight['checks']>=>proof.processControl==='OPERATOR_CONSOLE_V1'?
+  [...API_REQUIRED_CHECKS.filter(k=>k!=='ssh'),'operator']:[...API_REQUIRED_CHECKS];
 /** One coordinator, existing durable journal. All restart recovery is read-only. */
 export class ApiExecutionCoordinator {
   private review?: Review;
@@ -24,22 +26,23 @@ export class ApiExecutionCoordinator {
   }
   private valid(proof: ApiPreflight, now = Date.now()) {
     return this.runtime.trusted(proof) && proof.profileId === profile.id && proof.observedAt <= now &&
-      proof.observedAt + 30_000 > now && API_REQUIRED_CHECKS.every(key => proof.checks[key] === 'PASS') &&
+      proof.observedAt + 30_000 > now && requiredChecks(proof).every(key => proof.checks[key] === 'PASS') &&
+      (consoleProcess(proof.baseline?.process??{}) === (proof.processControl==='OPERATOR_CONSOLE_V1')) &&
       validApiBaseline(proof.baseline) && /^[a-f0-9]{64}$/.test(proof.checkpointHash);
   }
   async prepare(validSession: () => boolean) {
     this.review = undefined;
     if (this.running || !validSession()) return this.result('BLOCKED', 'API_SESSION_OR_OPERATION_BLOCKED');
     const proof = await this.runtime.preflight();
-    const stops = API_REQUIRED_CHECKS.filter(key => proof.checks[key] !== 'PASS').map(key => `API_${key.toUpperCase()}_REQUIRED`);
+    const stops = requiredChecks(proof).filter(key => proof.checks[key] !== 'PASS').map(key => `API_${key.toUpperCase()}_REQUIRED`);
     if (!this.journal.available()) stops.push('API_JOURNAL_UPGRADE_REQUIRED');
     if (this.journal.list().some(op => op.status !== 'VERIFIED_SUCCESS')) stops.push('API_RECONCILIATION_REQUIRED');
-    if (!validSession() || !this.valid(proof) || stops.length) return { ...this.result('BLOCKED', 'API_PREFLIGHT_BLOCKED'), stops };
+    if (!validSession() || !this.valid(proof) || stops.length) return { ...this.result('BLOCKED', 'API_PREFLIGHT_BLOCKED'), stops, assisted:proof.processControl==='OPERATOR_CONSOLE_V1' };
     const challenge = randomUUID().replaceAll('-', '') + randomUUID().replaceAll('-', '');
     this.review = { challenge, proof, expires: Math.min(proof.observedAt + 30_000, Date.now() + 30_000) };
     return { ...this.result('REVIEW_REQUIRED', 'API_EXPLICIT_CONFIRMATION_REQUIRED'), challenge,
       baseline: proof.baseline, checks: proof.checks, recovery: proof.recoverySummary,
-      maximumMaintenanceMinutes: 90, expiresAt: this.review.expires };
+      maximumMaintenanceMinutes: 90, expiresAt: this.review.expires, assisted: proof.processControl==='OPERATOR_CONSOLE_V1' };
   }
   confirm(challenge: string, acceptance: string, validSession: () => boolean, now = Date.now()) {
     const review = this.review; this.review = undefined;

@@ -1,5 +1,11 @@
 # Browser dashboard candidate
 
+## Native Railway API pilot — local, 2026-11-17
+
+The [Commercial native pilot runbook](../../docs/UPDATE-MANAGER-NATIVE-COMMERCIAL-PILOT-20261117.md) is the current local API procedure. Exact Commercial e24a1e8 → 70ec476 reuses the existing coordinator/journal and native Remove/deploy/result readers. One operator-assisted authenticated Console command is required for the old pnpm process. The UI shows only an operation-bound expiring packet after the durable signal claim; there is no success checkbox, free-command input, automatic Console keystroke or reissue after restart. Provider-tagged COMPLETE/0/0 plus original EXITED and intentional removal remain mandatory before dispatch. Web flows and strict legacy SSH transport are retained; this path uses neither SSH nor WSS.
+
+The API-selection explanation now appears in the main local-candidate status. Installed `10a08d9` still has its historical display limitation until separately approved publication/Desktop installation. No installed file, real journal, credential or hosted configuration is changed by local development. Current release gates include five separately prepared API lifecycle settings, accepted recovery receipt, local journal/opt-in authorization and exact maintenance approval; local tests are not Railway lifecycle proof. Never restore an old journal to downgrade after an API claim. Read the runbook before any installation.
+
 ## Desktop-installed version — 2026-11-17
 
 The Desktop shortcut now launches approved SHA `10a08d9820cc4d35de95bd66e088f2c0eb71c50f` from a separate local release directory. Existing Web options, Windows-protected credentials and journal v5 are preserved; the Commercial API offer is present, with API execution and its journal extension disabled. Read the [installation/rollback record and known selection-status display issue](../../docs/UPDATE-MANAGER-API-COMMERCIAL-20261116.md#publication-and-desktop-installation--2026-11-17). Keep the prior directory because the release reuses its validated dependencies. This supersedes the earlier implementation-only Desktop status; it does not authorize an API release or certify SSH identity/full recovery.
@@ -8,7 +14,7 @@ The Desktop shortcut now launches approved SHA `10a08d9820cc4d35de95bd66e088f2c0
 
 The existing dashboard has an API-only choice for exact `70ec476ccbc87f20f92b3692dec3d8181b0bf664` from Commercial baseline `e24a1e8c81245eeaf079917c59baa5cb4422b29b`; Web profiles retain their existing flow. The same primary action checks the target/recovery evidence, requests explicit maintenance acceptance and performs the durable signal/drain/exit/remove/dispatch sequence only when separately configured and authorized. On interruption, **Verifică rezultatul** diagnoses/rechecks the existing receipt without another dispatch. Reload never restores an approval or resumes a mutation automatically.
 
-The local launcher candidate exposes this profile but keeps native execution blocked without an explicit future opt-in, existing trusted SSH credentials and a pinned Commercial recovery receipt. The installed Desktop launcher and real SQLite journal were not changed. Read the [API runbook, configuration names, proof limits and first-install gates](../../docs/UPDATE-MANAGER-API-COMMERCIAL-20261116.md) before publication/installation. No simulation is real Railway evidence; no Client recovery exception is transferred to Commercial.
+The original 16 November launcher used an explicit future opt-in, trusted SSH credentials and a pinned Commercial recovery receipt. That transport-specific prerequisite is historical; the new local native pilot above replaces it for the exact Commercial release while preserving the old strict SSH implementation. The installed Desktop launcher and real SQLite journal were not changed by this local follow-up. No simulation is real Railway evidence; no Client recovery exception is transferred to Commercial.
 
 ## Commercial iPhone exact policy — 2026-11-14
 

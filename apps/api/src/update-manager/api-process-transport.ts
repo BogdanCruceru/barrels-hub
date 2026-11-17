@@ -2,16 +2,23 @@ import { execFile } from 'node:child_process';
 import { lstatSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, type ApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, apiDigest, consoleProcess, type ApiBaseline } from './api-release-profile';
 
 export type ApiSshConfiguration = Readonly<{ identityFile: string; knownHostsFile: string }>;
 export type ProcessInspection = Readonly<{ process: ApiBaseline['process']; tls: boolean; schema: boolean;
   push: boolean; attachmentsDisabled: boolean; uncertainWork: number; storageObjects: number; stdoutPipe:boolean; signalPermission:boolean }>;
+export type ApiSignalCommand = { operationId: string; process: ApiBaseline['process']; windowEnds: number;
+  approvedAt?: number; evidenceHash?: string; environmentHash?: string; environmentKeys?: readonly string[] };
 /** No free command, host, user, PID, shell fragment or credential enters from HTTP. */
 export function buildApiProcessCommand(instanceId: string, deploymentId: string, sha: string,
-  signal?: { operationId: string; process: ApiBaseline['process']; windowEnds: number }): string {
+  signal?: ApiSignalCommand): string {
   if (!apiUuid(instanceId) || !apiUuid(deploymentId) || (sha !== profile.baseline && sha !== profile.candidate) ||
       (signal && (!apiUuid(signal.operationId) || !Number.isSafeInteger(signal.windowEnds)))) throw Error('API_PROCESS_TARGET_INVALID');
+  if (signal && consoleProcess(signal.process) && (signal.process.instanceId !== instanceId || !Number.isSafeInteger(signal.approvedAt) ||
+      signal.approvedAt! >= signal.windowEnds || !apiDigest(signal.evidenceHash) || !apiDigest(signal.environmentHash) ||
+      !Array.isArray(signal.environmentKeys) || !signal.environmentKeys.length || signal.environmentKeys.length > 128 ||
+      new Set(signal.environmentKeys).size !== signal.environmentKeys.length || signal.environmentKeys.some(k => !/^[A-Z][A-Z0-9_]{0,95}$/.test(k))))
+    throw Error('API_PROCESS_TARGET_INVALID');
   const target = approvedWebOnlyTarget(profile.targetId)!;
   const expected = { projectId: target.projectId, environmentId: target.environmentId, serviceId: target.apiServiceId,
     deploymentId, instanceId, sha, databaseProjectRef:profile.databaseProjectRef, signal: signal ?? null };
@@ -42,9 +49,26 @@ function inspect(){
  const found=inspect();
  if(expected.signal){
   if(Date.now()>=expected.signal.windowEnds)fail();
-  if(JSON.stringify(found.process)!==JSON.stringify(expected.signal.process))fail();
+  const assisted=expected.signal.process.kind==='OPERATOR_CONSOLE_V1';
+  if(assisted){
+   if(expected.signal.process.instanceId!==expected.instanceId)fail();
+   const {createHash}=require('node:crypto'),{execFileSync}=require('node:child_process');
+   const actual=Object.fromEntries([...expected.signal.environmentKeys].sort().map(k=>{if(typeof found.env[k]!=='string')fail();return[k,found.env[k]]}));
+   if(createHash('sha256').update(JSON.stringify(actual)).digest('hex')!==expected.signal.environmentHash)fail();
+   const hz=Number(execFileSync('/usr/bin/getconf',['CLK_TCK'],{encoding:'utf8',timeout:1000,maxBuffer:64}));
+   const uptime=Number(fs.readFileSync('/proc/uptime','utf8').split(' ')[0]);
+   const age=1000*(uptime-Number(found.process.startTicks)/hz);
+   if(!Number.isSafeInteger(hz)||hz<=0||!Number.isFinite(age)||age<=expected.signal.windowEnds-expected.signal.approvedAt+60000)fail();
+   if(JSON.stringify(inspect().process)!==JSON.stringify(found.process)||Date.now()>=expected.signal.windowEnds)fail();
+   const fence='/tmp/barrels-update-manager-'+expected.signal.operationId;
+   const fd=fs.openSync(fence,fs.constants.O_WRONLY|fs.constants.O_CREAT|fs.constants.O_EXCL|fs.constants.O_NOFOLLOW,0o600);
+   try{fs.writeFileSync(fd,expected.signal.evidenceHash);fs.fsyncSync(fd)}finally{fs.closeSync(fd)}
+  }else if(JSON.stringify(found.process)!==JSON.stringify(expected.signal.process))fail();
   const stdout='/proc/'+found.process.pid+'/fd/1';if(!fs.statSync(stdout).isFIFO())fail();
-  fs.writeFileSync(stdout,JSON.stringify({event:'release_operator_signal',operation:expected.signal.operationId})+'\\n');
+  if(Date.now()>=expected.signal.windowEnds||JSON.stringify(inspect().process)!==JSON.stringify(found.process))fail();
+  fs.writeFileSync(stdout,JSON.stringify({event:'release_operator_signal',operation:expected.signal.operationId,
+   ...(assisted?{protocol:'OPERATOR_CONSOLE_V1',evidenceHash:expected.signal.evidenceHash,pid:found.process.pid,startTicks:found.process.startTicks}: {})})+'\\n');
+  if(Date.now()>=expected.signal.windowEnds||JSON.stringify(inspect().process)!==JSON.stringify(found.process))fail();
   process.kill(found.process.pid,'SIGTERM');
   process.stdout.write(JSON.stringify({status:'ACKNOWLEDGED',operationId:expected.signal.operationId}));return;
  }

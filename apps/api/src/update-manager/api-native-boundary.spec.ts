@@ -16,13 +16,13 @@ vi.mock('node:https',()=>({request:(url:any,options:any,callback:any)=>{
  });return req;
 }}));
 import { DevtestApprovalStore } from './devtest-approval-store';
-import { createNativeApiRuntime } from './api-maintenance-runtime';
+import { createNativeApiRuntime,createNativeCommercialPilotRuntime } from './api-maintenance-runtime';
 import { COMMERCIAL_API_BEGIN as p } from './api-release-profile';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 const roots:string[]=[],stores:DevtestApprovalStore[]=[];
 afterEach(()=>{f.calls=[];f.wrongProject=false;f.timeout=false;for(const s of stores.splice(0))s.close();for(const d of roots.splice(0)){
  if(!resolve(d).startsWith(resolve(tmpdir())+sep+'um-api-native-'))throw Error('cleanup target');rmSync(d,{recursive:true,force:true})}});
-function dispatchFixture(){
+function dispatchFixture(pilot=false){
  const dir=mkdtempSync(join(tmpdir(),'um-api-native-'));roots.push(dir);const store=new DevtestApprovalStore(join(dir,'synthetic.sqlite'),{newVersion:5});stores.push(store);
  const j=store.apiOnly();j.enable('ENABLE_API_JOURNAL_V1');const b={deploymentId:'11111111-1111-4111-8111-111111111111',instanceId:'22222222-2222-4222-8222-222222222222',apiSha:p.baseline,
   webDeploymentId:'33333333-3333-4333-8333-333333333333',webSha:p.web,configurationHash:'a'.repeat(64),image:'sha256:'+'b'.repeat(64),
@@ -30,10 +30,19 @@ function dispatchFixture(){
  const op=j.prepare(b,'c'.repeat(64),'d'.repeat(64),Date.now()+60000);
  j.claim(op.id,'SIGNAL');j.confirm(op.id,'SIGNAL');j.claim(op.id,'REMOVE');j.confirm(op.id,'REMOVE');
  const permit=j.claim(op.id,'DISPATCH'),operation=j.inspect(op.id)!;
- const runtime=createNativeApiRuntime({credentials:async()=> 'synthetic-project-token',appSession:async()=>{throw Error('not called')},executionEnabled:true});
+ const factory=pilot?createNativeCommercialPilotRuntime:createNativeApiRuntime;
+ const runtime=factory({credentials:async()=> 'synthetic-project-token',appSession:async()=>{throw Error('not called')},executionEnabled:true});
  return{j,permit,operation,runtime};
 }
 describe('Native API serialization with sealed journal permits — HTTP mocked, no Railway execution',()=>{
+ it('serializes the assisted pilot dispatch through the same exact-project TLS boundary with no Web target or duplicate',async()=>{
+  const h=dispatchFixture(true);expect(await h.runtime.dispatch(h.operation,h.permit)).toEqual({deploymentId:'77777777-7777-4777-8777-777777777777'});
+  expect(await h.runtime.dispatch(h.operation,h.permit)).toEqual({deploymentId:null});
+  const calls=f.calls.filter(c=>!c.request.query.includes('projectToken'));expect(calls).toHaveLength(1);
+  expect(calls[0].options.rejectUnauthorized).toBe(true);expect(calls[0].options.minVersion).toBe('TLSv1.2');
+  expect(calls[0].request.variables).toEqual({serviceId:approvedWebOnlyTarget('commercial')!.apiServiceId,environmentId:approvedWebOnlyTarget('commercial')!.environmentId,commitSha:p.candidate});
+  expect(JSON.stringify(calls[0].request)).not.toContain(approvedWebOnlyTarget('commercial')!.webServiceId);
+ });
  it('validates the exact project token then serializes only Commercial API and the full approved SHA once',async()=>{
   const h=dispatchFixture();expect(await h.runtime.dispatch(h.operation,h.permit)).toEqual({deploymentId:'77777777-7777-4777-8777-777777777777'});
   expect(await h.runtime.dispatch(h.operation,h.permit)).toEqual({deploymentId:null});

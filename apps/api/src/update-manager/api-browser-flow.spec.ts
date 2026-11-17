@@ -34,6 +34,27 @@ async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={}
  return{page,simulation,file,store,origin};
 }
 describe('API graphical flow — real local browser, simulated Railway, temporary journal',()=>{
+ it('renders a synthetic assisted packet without a success checkbox or exposing it after completion',async()=>{
+  const h=await setup();let complete=false;
+  const command=`node -e 'eval(Buffer.from("${Buffer.from("throw Error('SIMULATED_ONLY_NEVER_EXECUTE')").toString('base64')}","base64").toString())'`;
+  await h.page.route('**/api-release/result?*',route=>{
+   const id=new URL(route.request().url()).searchParams.get('id');return route.fulfill({json:{scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,mode:'SIMULATED',
+    state:complete?'VERIFIED_SUCCESS':'RUNNING',operation:{steps:[{kind:'SIGNAL'}]},...(complete?{}:{operatorStep:{kind:'OPERATOR_CONSOLE_V1',operationId:id,command,expiresAt:Date.now()+60000}})}});
+  });
+  h.page.on('dialog',d=>d.accept());await h.page.click('#primary-oneclick');
+  const field=h.page.getByRole('textbox',{name:'Comanda unică pentru consola API Commercial'});await field.waitFor();
+  expect(await field.inputValue()).toBe(command);expect(await field.getAttribute('readonly')).not.toBeNull();
+  expect(await h.page.getByRole('button',{name:'Copiază comanda unică'}).isEnabled()).toBe(true);expect(await h.page.getByText('Nu o repeta la eroare sau deconectare.',{exact:false}).count()).toBe(1);
+  complete=true;await h.page.waitForFunction(()=>document.getElementById('oneclick-result')!.textContent!.includes('Actualizare API instalată și verificată'));
+  expect(await field.count()).toBe(0);expect(h.simulation.calls().filter(c=>c==='DISPATCH')).toHaveLength(1);
+ });
+ it('rejects a supplied operator packet bound to another operation',async()=>{
+  const h=await setup();await h.page.route('**/api-release/result?*',route=>route.fulfill({json:{scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,mode:'SIMULATED',state:'RUNNING',
+    operatorStep:{kind:'OPERATOR_CONSOLE_V1',operationId:'99999999-9999-4999-8999-999999999999',command:`node -e 'eval(Buffer.from("eA==","base64").toString())'`,expiresAt:Date.now()+60000}}}));
+  h.page.on('dialog',d=>d.accept());await h.page.click('#primary-oneclick');
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toMatch(/Rezultatul verificării sau operațiunii API este neconfirmat/i);
+  expect(await h.page.getByRole('button',{name:'Copiază comanda unică'}).count()).toBe(0);
+ });
  it('requires explicit Commercial maintenance/recovery confirmation and displays simulated API-only success',async()=>{
   const h=await setup();let dialogs=0;h.page.on('dialog',async dialog=>{dialogs++;expect(dialog.message()).toContain(p.candidate);expect(dialog.message()).toContain('fereastra de mentenanță');await dialog.accept()});
   await h.page.click('#primary-oneclick');await h.page.waitForFunction(()=>document.getElementById('oneclick-result')!.textContent!.includes('Actualizare API instalată și verificată'));

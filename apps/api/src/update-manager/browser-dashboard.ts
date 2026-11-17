@@ -1,5 +1,5 @@
 import { readCommercialIphoneConfiguration } from './railway-oauth-transport';
-import { createNativeApiRuntime } from './api-maintenance-runtime';
+import { createNativeCommercialPilotRuntime } from './api-maintenance-runtime';
 import type { ApiSshConfiguration } from './api-process-transport';
 import type { ApiRecoveryConfiguration } from './api-recovery-profile';
 import { COMMERCIAL_IPHONE } from './commercial-iphone-preparation';
@@ -88,11 +88,10 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
 
   const client = clientCredentials ? { enabled: true, clientIphone: true as const, projectCredentials: clientCredentials, projectCredentialCheck: requireValidClientProjectCredential, revokeAppSession: () => revokePersistentClientApplicationSession(createWindowsClientCredentialVault()), appSession: (signal?: AbortSignal) => requestClientIphoneApplicationSession(requestWindowsClientCredentials, signal) } : undefined;
   const commercial=commercialCredentials?{enabled:true,commercialIphone:true as const,projectCredentials:commercialCredentials,projectCredentialCheck:requireValidCommercialProjectCredential,appSession:(signal?:AbortSignal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal)}:undefined;
-  const ssh=options?.apiSsh??(process.env.UPDATE_MANAGER_API_SSH_IDENTITY&&process.env.UPDATE_MANAGER_API_KNOWN_HOSTS?{identityFile:process.env.UPDATE_MANAGER_API_SSH_IDENTITY,knownHostsFile:process.env.UPDATE_MANAGER_API_KNOWN_HOSTS}:undefined);
   const recovery=options?.apiRecovery??(process.env.UPDATE_MANAGER_API_RECOVERY_RECEIPT&&process.env.UPDATE_MANAGER_API_RECOVERY_SHA256?{receiptFile:process.env.UPDATE_MANAGER_API_RECOVERY_RECEIPT,receiptSha256:process.env.UPDATE_MANAGER_API_RECOVERY_SHA256}:undefined);
-  const apiRuntime=!process.env.VITEST&&options?.persistentCommercialApi&&commercialCredentials?createNativeApiRuntime({
+  const apiRuntime=!process.env.VITEST&&options?.persistentCommercialApi&&commercialCredentials?createNativeCommercialPilotRuntime({
     credentials:()=>commercialCredentials.acquireExisting(),appSession:(signal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal),
-    ssh,recovery,executionEnabled:options.apiExecutionEnabled===true}):undefined;
+    recovery,executionEnabled:options.apiExecutionEnabled===true}):undefined;
   return createLocalStatusServer(passphrase, html, fixtureReader, oauth, pin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) });
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: BrowserDashboardOptions) {

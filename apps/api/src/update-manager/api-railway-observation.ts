@@ -1,7 +1,7 @@
 import { createHash, X509Certificate } from 'node:crypto';
 import { fixedHttps } from './railway-exact-sha-http';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, type ApiBaseline } from './api-release-profile';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid, consoleProcess, type ApiBaseline } from './api-release-profile';
 import type { ApiOperation } from './api-release-journal';
 
 const target = approvedWebOnlyTarget(profile.targetId)!;
@@ -16,7 +16,7 @@ const observationQuery = `query ApiReleaseObservation($projectId:String!,$enviro
   webService:service(id:$web){id projectId repoTriggers{edges{node{id}} pageInfo{hasNextPage}}}
   environment(id:$environmentId){id projectId}
   environmentStagedChanges(environmentId:$environmentId){id environmentId status variablesRedacted patch(decryptVariables:false)}
-  api:serviceInstance(serviceId:$api,environmentId:$environmentId){serviceId environmentId ${settings} activeDeployments{${deployment}}}
+  api:serviceInstance(serviceId:$api,environmentId:$environmentId){serviceId environmentId ${settings} drainingSeconds overlapSeconds activeDeployments{${deployment}}}
   web:serviceInstance(serviceId:$web,environmentId:$environmentId){serviceId environmentId activeDeployments{id status meta}}
   variables(projectId:$projectId,environmentId:$environmentId,serviceId:$api)
   configuredVariables:variables(projectId:$projectId,environmentId:$environmentId,serviceId:$api,unrendered:true)
@@ -133,6 +133,26 @@ export function inspectApiConfiguration(data: any): string | null {
     settings: Object.fromEntries(settings.split(' ').map(key => [key, a[key] ?? null])), manifest });
 }
 
+/** Exact, separately authorized next-deployment settings; application definitions remain strict. */
+export function inspectNativePilotConfiguration(data: any): string | null {
+  const a=data?.api,manifest=data?.old?.meta?.serviceManifest;
+  if(!object(a)||!object(manifest?.deploy)||data.old.meta.commitHash!==profile.baseline||
+    a.startCommand!=='node apps/api/dist/main.js'||a.healthcheckPath!=='/api/v1/health/ready'||a.healthcheckTimeout!==300||
+    a.drainingSeconds!==60||a.overlapSeconds!==0||manifest.deploy.startCommand!=='pnpm --filter @barrels/api start'||
+    (manifest.deploy.drainingSeconds??0)!==0||(manifest.deploy.healthcheckPath??null)!==null) return null;
+  const original={...data,api:{...a,startCommand:manifest.deploy.startCommand,healthcheckPath:null,
+    healthcheckTimeout:manifest.deploy.healthcheckTimeout??null,drainingSeconds:manifest.deploy.drainingSeconds??null,
+    overlapSeconds:manifest.deploy.overlapSeconds??null}};
+  const originalHash=inspectApiConfiguration(original);
+  return originalHash?apiConfigurationHash({originalHash,pilot:{startCommand:a.startCommand,healthcheckPath:a.healthcheckPath,
+    healthcheckTimeout:a.healthcheckTimeout,drainingSeconds:a.drainingSeconds,overlapSeconds:a.overlapSeconds}}):null;
+}
+/** Hash and names only leave this collector; no application values enter a packet/journal. */
+export function apiOperatorEnvironment(data:any):{hash:string;keys:string[]}|null{
+  const projection=configurationVariables(data);if(!projection)return null;
+  return {hash:apiConfigurationHash(projection.application),keys:Object.keys(projection.application).sort()};
+}
+
 export type ApiDrain = Readonly<{ operationId: string; status: 'COMPLETE' | 'UNVERIFIED'; pending: number | null; unresolved: number | null;
   oldInstance: string; processExit: 'EXITED' | 'UNVERIFIED'; relaunch: boolean; contradictions: boolean; signalMarkers: number;
   appCloseEvidence: 'COMPOSITE_ONLY'; numericExitCodeVerified: false }>;
@@ -160,7 +180,11 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
       let value: unknown = attribute.value; try { value = JSON.parse(attribute.value); } catch {}
       add(attribute.key, value);
     }
-    if (fields.event === 'release_operator_signal' && fields.operation === operation.id) { markers++; markerTime = Math.min(markerTime, time); }
+    if (fields.event === 'release_operator_signal' && fields.operation === operation.id) {
+      if(consoleProcess(operation.baseline.process)&&(fields.protocol!=='OPERATOR_CONSOLE_V1'||fields.evidenceHash!==operation.evidenceHash||
+        !Number.isSafeInteger(fields.pid)||(fields.pid as number)<=0||typeof fields.startTicks!=='string'||!/^\d{1,20}$/.test(fields.startTicks)))contradictions=true;
+      markers++; markerTime = Math.min(markerTime, time);
+    }
     if (fields.event === 'release_drain') {
       if (drain || fields.status !== 'COMPLETE' || fields.pending !== 0 || fields.unresolved !== 0 || time < markerTime) contradictions = true;
       drain = fields;

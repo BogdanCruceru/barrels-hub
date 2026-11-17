@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { existsSync, lstatSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
-import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, type ApiBaseline } from './api-release-profile';
+import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, consoleProcess, type ApiBaseline } from './api-release-profile';
 
 export type ApiStep = 'SIGNAL' | 'REMOVE' | 'DISPATCH';
 export type ApiStepResult = 'RECORDED' | 'CONFIRMED' | 'UNKNOWN';
@@ -80,7 +80,9 @@ export class ApiReleaseJournal {
       const safeBaseline: ApiBaseline = {
         deploymentId: baseline.deploymentId, instanceId: baseline.instanceId, apiSha: baseline.apiSha,
         webDeploymentId: baseline.webDeploymentId, webSha: baseline.webSha, configurationHash: baseline.configurationHash,
-        image: baseline.image, process: { pid: baseline.process.pid, startTicks: baseline.process.startTicks,
+        image: baseline.image, ...(consoleProcess(baseline.process) ? {storageObjects:baseline.storageObjects} : {}),
+        process: consoleProcess(baseline.process) ? { kind: 'OPERATOR_CONSOLE_V1', instanceId: baseline.instanceId } :
+          { pid: baseline.process.pid, startTicks: baseline.process.startTicks,
           executable: baseline.process.executable, cwd: baseline.process.cwd, argv: [...baseline.process.argv] },
       };
       this.db.prepare('INSERT INTO api_release_operations VALUES (?,?,?,?,?,?,?)').run(id, profile.id, JSON.stringify(safeBaseline), checkpointHash, startBy, windowEnds, 'PREPARED');

@@ -1,5 +1,11 @@
 # Barrel Hub — operational current state
 
+## Native Commercial API pilot — implemented/tested locally, 2026-11-17
+
+The current [local native pilot](UPDATE-MANAGER-NATIVE-COMMERCIAL-PILOT-20261117.md) reuses Update Manager's existing API coordinator/journal and native deployment with one Product Owner-approved assisted Console command for the old pnpm process. It does not use SSH/WSS, change the exact 70ec476 API candidate or alter Web/schema/Push. Expiry/replay/process guards and independent COMPLETE/0/0, EXITED/no-relaunch, removal and one-dispatch proofs remain mandatory. Existing Web regression and journal protections are preserved. The installed Desktop version remains `10a08d9`; its journal/execution opt-ins are not enabled or accessed by this work.
+
+Commercial is still BLOCKED for installation pending separate publication/Desktop installation, five next-deployment API lifecycle settings without deployment, accepted protected recovery receipt, local activation and exact maintenance authorization. The existing v20 checkpoint/40 checksums/empty Storage and application test evidence are reused. Fresh read-only observations found unchanged hosted versions/rollback and no new business workload; they do not establish live drain or FULL RESTORE PASS. Local simulations are not native lifecycle evidence. No hosted mutation, application test rerun, backup, real journal access or Desktop installation occurred during this implementation.
+
 ## Update Manager Desktop installation — 2026-11-17
 
 The approved Update Manager SHA `10a08d9820cc4d35de95bd66e088f2c0eb71c50f` is published on its dedicated branch and installed on Desktop using a separate source directory. Launch, connection, instance/API-offer visibility and all three authenticated Railway status observations passed. Journal v5 remains byte-identical, with three successful and zero unresolved operations; API extension/execution are not enabled. The viewer session refreshed normally; prior source and shortcut are retained. The API-selection explanation is missing from the main status and is recorded as an unresolved UI limitation, without changing the approved SHA. See the [canonical installation record](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#publication-and-desktop-installation--2026-11-17). No hosted deployment or Commercial checkpoint/API release was executed.

@@ -7,10 +7,13 @@ import { collectApiRecovery, type ApiRecoveryConfiguration } from './api-recover
 import { buildApiProcessCommand, runApiSsh, type ApiSshConfiguration, type ProcessInspection } from './api-process-transport';
 import { apiRailwayRequest, readApiRailway, apiEnvironmentStable, inspectApiConfiguration, apiOldIdentity, apiWebUnchanged,
   readApiDrain, readApiStartupLogs, type ApiDrain } from './api-railway-observation';
+import { createAssistedCommercialAdapter } from './api-native-pilot-runtime';
 
 export type ApiPreflight = Readonly<{ profileId: string; observedAt: number; baseline: ApiBaseline; checkpointHash: string;
   recoveryExpiresAt: number; compatibilityHash: string; recoverySummary: unknown;
-  checks: Record<'source'|'compatibility'|'identity'|'configuration'|'rollback'|'recovery'|'schema'|'workers'|'ssh', 'PASS'|'UNKNOWN'> }>;
+  checks: Record<'source'|'compatibility'|'identity'|'configuration'|'rollback'|'recovery'|'schema'|'workers'|'ssh', 'PASS'|'UNKNOWN'> & {operator?:'PASS'|'UNKNOWN'};
+  processControl?: 'OPERATOR_CONSOLE_V1' }>;
+export type ApiOperatorStep = Readonly<{ kind:'OPERATOR_CONSOLE_V1';operationId:string;command:string;expiresAt:number }>;
 export type ApiPostcheck = Readonly<{ operationId: string; deploymentId: string; candidate: string; readiness: boolean;
   authenticated: boolean; workers: boolean; configuration: boolean; webUnchanged: boolean; oldRemoved: boolean; singleGeneration: boolean }>;
 export interface ApiRuntime {
@@ -25,6 +28,7 @@ export interface ApiRuntime {
   dispatch(operation: ApiOperation, permit:ApiMutationPermit, valid?:()=>boolean): Promise<{ deploymentId: string | null }>;
   postcheck(operation: ApiOperation, deploymentId: string, valid?:()=>boolean): Promise<ApiPostcheck>;
   diagnose(operation: ApiOperation): Promise<unknown>;
+  operatorStep?(id:string): ApiOperatorStep | null;
 }
 const runtimes = new WeakSet<object>();
 export const isApiRuntime = (v: unknown): v is ApiRuntime => !!v && typeof v === 'object' && runtimes.has(v);
@@ -37,6 +41,10 @@ export type NativeApiRuntimeOptions = Readonly<{
   /** Operator installation must explicitly enable future execution. No env-only browser opt-in. */
   executionEnabled: boolean;
 }>;
+/** Only this fixed adapter is admitted; no caller-supplied runtime or shell executor. */
+export function createNativeCommercialPilotRuntime(options: Omit<NativeApiRuntimeOptions,'ssh'>): ApiRuntime {
+  const runtime=createAssistedCommercialAdapter(options);runtimes.add(runtime);return runtime;
+}
 
 /** Real transport implementation. Constructing/importing it performs no I/O. */
 export function createNativeApiRuntime(options: NativeApiRuntimeOptions): ApiRuntime {
