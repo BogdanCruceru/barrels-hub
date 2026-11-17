@@ -1,5 +1,7 @@
 # Commercial API native Railway pilot — local implementation, 2026-11-17
 
+This is the 56c7ac3 local-pilot checkpoint. Its implementation/test evidence remains valid; subsequent [Desktop/selector delivery](UPDATE-MANAGER-DESKTOP-SELECTOR-20261117.md) supersedes publication/installed-version statements and estimates below. No Desktop installation itself authorizes hosted configuration, API execution, real API journal extension or maintenance.
+
 **IMPLEMENTED LOCALLY / TESTED; real installation remains BLOCKED by the separate steps below.** The installed Desktop version is still `10a08d9820cc4d35de95bd66e088f2c0eb71c50f`. Nothing in this work publishes or installs the new manager, enables execution, opens the real SQLite journal or changes a hosted service. The Product Owner approved one operator-assisted Console command for the first retirement; this is a local workflow decision, not permission to signal Commercial now.
 
 ## Exact scope and reason

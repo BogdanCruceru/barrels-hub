@@ -1,5 +1,7 @@
 # Commercial API: remaining installation gates — 2026-11-17
 
+The later [Desktop/selector delivery record](UPDATE-MANAGER-DESKTOP-SELECTOR-20261117.md) supersedes earlier installed-10a08d9 statements in this document. Its exact installed source/receipt is separate from Commercial eligibility: API execution, real API-journal extension, five hosted settings, recovery acceptance and maintenance remain disabled/unapproved by manager delivery.
+
 **BLOCKED for installation.** The separately authorized candidate-only publication is complete. Recovery acceptance, executor activation, journal extension and maintenance/installation remain unauthorized. No application/Update Manager test suite or checkpoint export was repeated. The installed Update Manager remains `10a08d9820cc4d35de95bd66e088f2c0eb71c50f`. This follow-up preserves the earlier preparation evidence and does not claim native SSH or lifecycle proof.
 
 ## Current path: native Railway pilot with one assisted first retirement

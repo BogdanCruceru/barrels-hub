@@ -357,7 +357,7 @@ export function openDefaultDevtestApprovalStore() {
 }
 
 /** Reads an existing journal without creating, migrating or repairing it. */
-export function readDevtestPendingOperations(file: string) {
+export function readDevtestPendingOperations(file: string, includeConfirmed = false) {
   const result = (status: "NO_JOURNAL" | "UNKNOWN", operations: never[] = []) => ({ status, operations, authorizedToDeploy: false as const });
   let db: DatabaseSync | undefined;
   try {
@@ -390,10 +390,18 @@ export function readDevtestPendingOperations(file: string) {
     const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
     const date = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)) && new Date(Date.parse(value)).toISOString() === value;
     const operations: { id: string; targetId?: string; state: string; sha: string; createdAt: string; approvalExpiresAt: string; reapprovalAvailableAt?: string; dispatchAt?: string; providerDeploymentId?: string | null; dispatchProvenance?: "LOCAL_UNVERIFIED"; baseline?: WebBaseline & { provenance: "LOCAL_UNVERIFIED" } }[] = [];
+    const confirmed: {targetId:string;scope:'WEB_ONLY'|'API_ONLY';sha:string;deploymentId:string}[]=[];
+    const unresolvedTargets=new Set<string>();
     for (const row of rows) {
       if (typeof row.id !== "string" || !uuid.test(row.id) || !["PREPARED_NOT_EXECUTED", "RECONCILIATION_REQUIRED", ...(version >= 4 ? ["RECONCILED_SUCCESS", "RECONCILED_FAILURE"] : []), ...(version === 5 ? ["DISPATCH_RECORDED", "VERIFIED_SUCCESS"] : [])].includes(String(row.state)) || typeof row.sha !== "string" || !shaPattern.test(row.sha) || row.repository !== "BogdanCruceru/barrels-hub" || !date(row.created_at) || !date(row.expires_at)) return result("UNKNOWN");
       if (version === 5 && row.action === API_ACTION) {
         if (!hasValidApiJournal(db) || !new ApiReleaseJournal(db, 5, () => { throw Error('READ_ONLY'); }).inspect(String(row.id))) return result("UNKNOWN");
+        if(includeConfirmed){
+          if(isCompletedApiOperation(db,String(row.id))){
+            const api=new ApiReleaseJournal(db,5,()=>{throw Error('READ_ONLY')}).inspect(String(row.id))!;
+            confirmed.push({targetId:'commercial',scope:'API_ONLY',sha:api.candidate,deploymentId:api.steps.find(s=>s.kind==='DISPATCH')!.deploymentId!});
+          }else unresolvedTargets.add('commercial');
+        }
         continue; // API operations have their own read-only view in the same journal.
       }
       const sharedTarget = version === 5 && row.action === sharedWebAction ? [target, clientTarget, commercialTarget].find(fixed => row.project_id === fixed.projectId && row.environment_id === fixed.environmentId && row.api_service_id === fixed.apiServiceId && row.web_service_id === fixed.webServiceId) : undefined;
@@ -410,6 +418,7 @@ export function readDevtestPendingOperations(file: string) {
         if ((version !== 4 && version !== 5) || ![devtestWebAction, sharedWebAction].includes(String(row.action)) || !baseline || !row.dispatch_at || !row.provider_deployment_id) return result("UNKNOWN");
         const terminal=db.prepare("SELECT id,observed_at,outcome,provider_deployment_id,evidence_hash FROM web_reconciliation_events WHERE attempt_id=? AND outcome IN ('VERIFIED_SUCCESS','RECONCILED_SUCCESS','RECONCILED_FAILURE') LIMIT 2").all(row.id);
         if(terminal.length!==1 || typeof terminal[0]?.id!=="string" || !uuid.test(terminal[0].id) || terminal[0].outcome!==row.state || terminal[0].provider_deployment_id!==row.provider_deployment_id || !date(terminal[0].observed_at) || Date.parse(terminal[0].observed_at)<Date.parse(row.dispatch_at as string) || Date.parse(terminal[0].observed_at)>Date.now() || typeof terminal[0].evidence_hash!=="string" || !/^[a-f0-9]{64}$/.test(terminal[0].evidence_hash)) return result("UNKNOWN");
+        if(includeConfirmed&&row.state!=='RECONCILED_FAILURE')confirmed.push({targetId:sharedTarget?.id??'development-test',scope:'WEB_ONLY',sha:row.sha,deploymentId:row.provider_deployment_id as string});
         continue;
       }
       if (row.state === "DISPATCH_RECORDED" && (!sharedTarget || !row.dispatch_at)) return result("UNKNOWN");
@@ -421,12 +430,13 @@ export function readDevtestPendingOperations(file: string) {
       }
       operations.push({ id: row.id, ...(sharedTarget ? { targetId: sharedTarget.id } : {}), state: String(row.state), sha: row.sha, createdAt: row.created_at, approvalExpiresAt: row.expires_at, ...(reapprovalAvailableAt ? { reapprovalAvailableAt } : {}), ...(baseline ? { baseline: { ...baseline, provenance: "LOCAL_UNVERIFIED" as const } } : {}), ...(typeof row.dispatch_at === "string" ? { dispatchAt: row.dispatch_at, providerDeploymentId: row.provider_deployment_id as string | null, dispatchProvenance: "LOCAL_UNVERIFIED" as const } : {}) });
     }
-    return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const };
+    return { status: "AVAILABLE" as const, operations, authorizedToDeploy: false as const,
+      ...(includeConfirmed?{confirmed,unresolvedTargets:[...unresolvedTargets,...operations.map(o=>o.targetId??'development-test')]}:{}) };
   } catch { return result("UNKNOWN"); } finally { db?.close(); }
 }
 
 /** Fixed LocalAppData path; absence never creates directories or a journal. */
-export function readDefaultDevtestPendingOperations() {
+export function readDefaultDevtestPendingOperations(includeConfirmed = false) {
   const base = process.env.LOCALAPPDATA;
   if (process.platform !== "win32" || !base || !parse(base).root) return { status: "UNKNOWN" as const, operations: [], authorizedToDeploy: false as const };
   try {
@@ -434,7 +444,7 @@ export function readDefaultDevtestPendingOperations() {
       try { const stat=lstatSync(path); if (!stat.isDirectory() || stat.isSymbolicLink()) throw Error(); accessSync(path, constants.R_OK); }
       catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return { status: "NO_JOURNAL" as const, operations: [], authorizedToDeploy: false as const }; throw error; }
     }
-    return readDevtestPendingOperations(join(base,"BarrelHub","UpdateManager","DevTest","release-intents.sqlite"));
+    return readDevtestPendingOperations(join(base,"BarrelHub","UpdateManager","DevTest","release-intents.sqlite"),includeConfirmed);
   } catch { return { status: "UNKNOWN" as const, operations: [], authorizedToDeploy: false as const }; }
 }
 

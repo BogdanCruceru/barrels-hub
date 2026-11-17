@@ -9,6 +9,7 @@ import { readApiReleaseOperations } from './api-release-journal';
 import { createLocalStatusServer } from './local-status-server';
 import { createApiRuntimeSimulation } from './api-maintenance-runtime';
 import { COMMERCIAL_API_BEGIN as p } from './api-release-profile';
+import { approvedWebOnlyTarget,namedReleaseCandidates,approvedGitHubRef } from './approved-read-only-targets';
 
 const chrome=join(process.env.ProgramFiles||'C:\\Program Files','Google/Chrome/Application/chrome.exe');
 const resources:Array<{root:string;store:DevtestApprovalStore;server:Server;browser:Browser}>=[];
@@ -34,6 +35,34 @@ async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={}
  return{page,simulation,file,store,origin};
 }
 describe('API graphical flow — real local browser, simulated Railway, temporary journal',()=>{
+ it('filters only confirmations on the selected instance and resets the previous API choice',async()=>{
+  const h=await setup();
+  await h.page.route('**/release-candidate-refs/*',async route=>{
+   const id=new URL(route.request().url()).pathname.split('/').at(-1)!,candidates=namedReleaseCandidates(id,true);
+   const data={instanceId:id,target:approvedWebOnlyTarget(id),authorizedToDeploy:false,candidates,
+    refs:[{selection:'source',ref:approvedGitHubRef(id)},...candidates.map(c=>({selection:c.selection,ref:c.ref}))]};
+   await route.fulfill({json:{...data,availabilityStatus:'VERIFIED',confirmedSelections:data.instanceId==='client-production'?data.candidates.map((c:any)=>c.selection):[]}});
+  });
+  await h.page.selectOption('#primary-target','client-production');
+  await expect.poll(()=>h.page.locator('#primary-empty').textContent()).toContain('Toate actualizările sunt la zi');
+  expect(await h.page.locator('#primary-update').inputValue()).toBe('');expect(await h.page.locator('#primary-update option').count()).toBe(1);
+  await h.page.selectOption('#primary-target','commercial');
+  await h.page.locator('#primary-update option[value="'+p.id+'"]').waitFor({state:'attached'});
+  expect(await h.page.locator('#primary-update').inputValue()).toBe('');expect(h.simulation.calls()).toEqual([]);
+ });
+ it('removes a confirmed API offer without changing the retained journal or dispatching',async()=>{
+  const h=await setup();
+  await h.page.route('**/release-candidate-refs/*',async route=>{
+   const id=new URL(route.request().url()).pathname.split('/').at(-1)!,candidates=namedReleaseCandidates(id,true);
+   const data={instanceId:id,target:approvedWebOnlyTarget(id),authorizedToDeploy:false,candidates,
+    refs:[{selection:'source',ref:approvedGitHubRef(id)},...candidates.map(c=>({selection:c.selection,ref:c.ref}))]};
+   await route.fulfill({json:{...data,availabilityStatus:'VERIFIED',confirmedSelections:data.candidates.map((c:any)=>c.selection)}});
+  });
+  await h.page.selectOption('#primary-target','client-production');await h.page.selectOption('#primary-target','commercial');
+  await expect.poll(()=>h.page.locator('#primary-empty').textContent()).toContain('Toate actualizările sunt la zi');
+  expect(await h.page.locator('#primary-update option[value="'+p.id+'"]').count()).toBe(0);expect(h.simulation.calls()).toEqual([]);
+  expect(readApiReleaseOperations(h.file).operations).toEqual([]);
+ });
  it('renders a synthetic assisted packet without a success checkbox or exposing it after completion',async()=>{
   const h=await setup();let complete=false;
   const command=`node -e 'eval(Buffer.from("${Buffer.from("throw Error('SIMULATED_ONLY_NEVER_EXECUTE')").toString('base64')}","base64").toString())'`;

@@ -446,9 +446,9 @@
     if(Array.from(advancedRef.options).some(option=>option.value===value))return Promise.resolve(true);
     return new Promise(resolve=>{let timer;const observer=new MutationObserver(()=>{if(Array.from(advancedRef.options).some(option=>option.value===value)){clearTimeout(timer);observer.disconnect();resolve(true)}});observer.observe(advancedRef,{childList:true});timer=setTimeout(()=>{observer.disconnect();resolve(false)},5000)});
   }
-  async function loadChoices(id, fromAdvanced=false) {
+  async function loadChoices(id, fromAdvanced=false, preserveResult=false) {
     if(localEnded)return;
-    const n=++choicesGeneration; reset(); selected=null; configuration=null; updates.replaceChildren();
+    const n=++choicesGeneration;if(!preserveResult)reset();selected=null;configuration=null;updates.replaceChildren();
     devtestCheck.hidden=id!=='development-test';verify.hidden=id==='development-test';
     const initial=add(updates,'option','Alege o actualizare');initial.value='';updates.disabled=true;setButton();
     if(!fromAdvanced && id){syncing=true;changeAdvanced(advancedTarget,id);syncing=false;}
@@ -457,13 +457,14 @@
     const data=await read('/release-candidate-refs/'+encodeURIComponent(id));
     if(n!==choicesGeneration || target.value!==id)return;
     if(!data || data.authorizedToDeploy!==false || data.instanceId!==id || data.target?.id!==id || !Array.isArray(data.refs) || !Array.isArray(data.candidates)) { empty.textContent='Lista actualizărilor nu este disponibilă. Reîncearcă selectarea instanței.'; return; }
-    const valid=data.candidates.filter(c=>c.instanceId===id && /^[a-z0-9-]+$/.test(c.selection) && typeof c.label==='string' && c.label.length<=100 && (c.scope==='WEB_ONLY'||id==='commercial'&&c.scope==='API_ONLY'&&c.selection==='commercial-api-begin-70ec476'&&c.sha==='70ec476ccbc87f20f92b3692dec3d8181b0bf664') && sha(c.sha) && sha(c.sourcePatchSha) && data.refs.some(r=>r.selection===c.selection && r.ref===c.ref && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')));
-    const devRefs=id==='development-test'?data.refs.filter(r=>r.selection!=='source' && /^[a-z0-9-]+$/.test(r.selection) && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')):[];
+    const confirmed=data.availabilityStatus==='VERIFIED'&&Array.isArray(data.confirmedSelections)&&data.confirmedSelections.every(value=>typeof value==='string'&&data.refs.some(r=>r.selection===value))?new Set(data.confirmedSelections):new Set();
+    const valid=data.candidates.filter(c=>!confirmed.has(c.selection)&&c.instanceId===id && /^[a-z0-9-]+$/.test(c.selection) && typeof c.label==='string' && c.label.length<=100 && (c.scope==='WEB_ONLY'||id==='commercial'&&c.scope==='API_ONLY'&&c.selection==='commercial-api-begin-70ec476'&&c.sha==='70ec476ccbc87f20f92b3692dec3d8181b0bf664') && sha(c.sha) && sha(c.sourcePatchSha) && data.refs.some(r=>r.selection===c.selection && r.ref===c.ref && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')));
+    const devRefs=id==='development-test'?data.refs.filter(r=>!confirmed.has(r.selection)&&r.selection!=='source' && /^[a-z0-9-]+$/.test(r.selection) && typeof r.ref==='string' && r.ref.startsWith('refs/heads/')):[];
     configuration={target:data.target,candidates:valid,refs:data.refs,devRefs};setButton();
     for(const item of valid){const option=add(updates,'option',item.label);option.value=item.selection;}
     for(const item of devRefs){const option=add(updates,'option','Actualizare Development/Test'+(devRefs.length>1?' — '+item.ref.slice('refs/heads/'.length).replaceAll('-',' ').replaceAll('_',' '):''));option.value=item.selection;}
     updates.disabled=valid.length===0 && devRefs.length===0;
-    empty.textContent=devRefs.length||valid.length ? 'Alege actualizarea pe care vrei să o verifici.' : id==='development-test' ? 'Nu există actualizări aprobate configurate. Verificările suplimentare sunt în detaliile tehnice.' : 'Nu există actualizări configurate pentru această instanță.';
+    empty.textContent=devRefs.length||valid.length ? 'Alege actualizarea pe care vrei să o verifici.' : data.availabilityStatus==='VERIFIED' ? 'Toate actualizările sunt la zi' : 'Nu putem confirma lista actualizărilor. Realege instanța pentru verificare.';
   }
   target.addEventListener('change',()=>void loadChoices(target.value));
   advancedTarget.addEventListener('input',()=>{if(syncing)return;target.value=advancedTarget.value;void loadChoices(target.value,true)});
@@ -707,7 +708,7 @@
         if(report.providerDisposition==='PROVIDER_FAILED_LOCAL_RECEIPT_UNVERIFIED')progressStep('install','attention','Instalare eșuată în Railway');
         progressStep('result','active','Se verifică aplicația și rezultatul');
         const complete=report.providerDisposition==='ACTIVE_MATCH_LOCAL_RECEIPT_UNVERIFIED'&&report.web==='OBSERVED_MATCH_NOT_POST_VERIFIED'&&report.api==='MATCHES_DECLARED_BASELINE_UNVERIFIED'&&report.health==='SCOPED_CHECKS_VERIFIED'&&report.authenticatedSmoke==='VERIFIED'&&['SESSION_BOUND','PROVIDER_CORROBORATED'].includes(report.baselineProvenance);
-        if(complete){const audit=await oneRequest('/web-only-reconcile?id='+encodeURIComponent(context.operationId),true);if(localEnded||revision!==generation)return;if(audit?.state==='VERIFIED_SUCCESS'&&audit.authorizedToDeploy===false){progressStep('result','done','Verificat și înregistrat în jurnal');const message=(context.simulated?'SIMULAT — ':'')+'Web verificat; API neschimbat; health și smoke autentificat verificate.';oneMessage(message);showResultDiagnostic(message);await loadRecovery();return;}}
+        if(complete){const audit=await oneRequest('/web-only-reconcile?id='+encodeURIComponent(context.operationId),true);if(localEnded||revision!==generation)return;if(audit?.state==='VERIFIED_SUCCESS'&&audit.authorizedToDeploy===false){progressStep('result','done','Verificat și înregistrat în jurnal');const message=(context.simulated?'SIMULAT — ':'')+'Web verificat; API neschimbat; health și smoke autentificat verificate.';oneMessage(message);showResultDiagnostic(message);await loadRecovery();await loadChoices(context.id,false,true);return;}}
         return showReconcile(context,'RECONCILIATION_REQUIRED — rezultatul sau verificările post-instalare sunt neconcludente.',resultDetails(report,context.id));
       }
       showReconcile(context,'RECONCILIATION_REQUIRED — verificarea automată a depășit timpul disponibil.');
@@ -768,7 +769,7 @@
         clearApiOperatorStep();
         progressStep('install','done','API instalat');progressStep('result','done','Readiness, sesiune și workere verificate');
         oneMessage((data.mode==='SIMULATED'?'SIMULAT — ':'')+'Actualizare API instalată și verificată. Web neschimbat.');
-        await loadApiRecovery();return;
+        await loadApiRecovery();await loadChoices(target.value,false,true);return;
       }
       if(data.state!=='RUNNING'){
         clearApiOperatorStep();

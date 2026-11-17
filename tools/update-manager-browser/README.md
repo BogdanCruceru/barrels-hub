@@ -1,12 +1,16 @@
 # Browser dashboard candidate
 
+## Current Desktop delivery and selector — 2026-11-17
+
+Read the [Desktop installation/selector record](../../docs/UPDATE-MANAGER-DESKTOP-SELECTOR-20261117.md) before using older dated version statements. The exact installed SHA comes from the actual shortcut worktree and protected local receipt. Approved manager delivery retains current journal/DPAPI credentials and the old launcher for rollback; API execution/extension stay disabled. The selector uses fresh target-bound active deployments plus validated successful journal receipts, keeps unknown/pending work for reconciliation, and displays **Toate actualizările sunt la zi** only for an exhausted verified catalog. Selection resets on instance change; confirmed success refreshes the choices without clearing its result. No catalog, schema, release gate or hosted instance is changed.
+
 ## Native Railway API pilot — local, 2026-11-17
 
 The [Commercial native pilot runbook](../../docs/UPDATE-MANAGER-NATIVE-COMMERCIAL-PILOT-20261117.md) is the current local API procedure. Exact Commercial e24a1e8 → 70ec476 reuses the existing coordinator/journal and native Remove/deploy/result readers. One operator-assisted authenticated Console command is required for the old pnpm process. The UI shows only an operation-bound expiring packet after the durable signal claim; there is no success checkbox, free-command input, automatic Console keystroke or reissue after restart. Provider-tagged COMPLETE/0/0 plus original EXITED and intentional removal remain mandatory before dispatch. Web flows and strict legacy SSH transport are retained; this path uses neither SSH nor WSS.
 
 The API-selection explanation now appears in the main local-candidate status. Installed `10a08d9` still has its historical display limitation until separately approved publication/Desktop installation. No installed file, real journal, credential or hosted configuration is changed by local development. Current release gates include five separately prepared API lifecycle settings, accepted recovery receipt, local journal/opt-in authorization and exact maintenance approval; local tests are not Railway lifecycle proof. Never restore an old journal to downgrade after an API claim. Read the runbook before any installation.
 
-## Desktop-installed version — 2026-11-17
+## Previous Desktop installation checkpoint — 10a08d9, 2026-11-17
 
 The Desktop shortcut now launches approved SHA `10a08d9820cc4d35de95bd66e088f2c0eb71c50f` from a separate local release directory. Existing Web options, Windows-protected credentials and journal v5 are preserved; the Commercial API offer is present, with API execution and its journal extension disabled. Read the [installation/rollback record and known selection-status display issue](../../docs/UPDATE-MANAGER-API-COMMERCIAL-20261116.md#publication-and-desktop-installation--2026-11-17). Keep the prior directory because the release reuses its validated dependencies. This supersedes the earlier implementation-only Desktop status; it does not authorize an API release or certify SSH identity/full recovery.
 

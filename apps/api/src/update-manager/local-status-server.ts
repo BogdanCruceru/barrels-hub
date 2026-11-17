@@ -247,9 +247,35 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       invalidateSharedSelection(session, id);
       if (id !== "development-test") session.devtestWebApproval = undefined;
       const target = APPROVED_READ_ONLY_TARGETS.find(t => t.id === id)!;
+      const owner=session,valid=()=>session===owner&&Date.now()<owner.expires;
+      const confirmedSelections:string[]=[];let availabilityStatus='UNKNOWN';
+      try{
+        const journal=pendingReader(true);
+        if(journal.status==='AVAILABLE'&&'confirmed' in journal&&Array.isArray(journal.confirmed)&&
+          'unresolvedTargets' in journal&&Array.isArray(journal.unresolvedTargets)&&!journal.unresolvedTargets.includes(id)&&oauth?.state()==='CONNECTED'){
+          const rail=await oauth.read(id,valid,owner.expires);
+          if(valid()&&railwayValid(rail,id,owner)){
+            const choices:Array<{selection:string;scope:'WEB_ONLY'|'API_ONLY';sha:string}>=namedReleaseCandidates(id,!!apiController).map(c=>({selection:c.selection,scope:c.scope,sha:c.sha}));
+            if(id==='development-test')for(const entry of entries){
+              const source=await readVerifiedGitHubCandidate(id,entry.selection);
+              const start=Date.parse(source.observedAt??''),end=Date.parse(source.expiresAt??'');
+              if(!isTrustedGithubCandidate(source)||source.status!=='VERIFIED_SOURCE'||source.instanceId!==id||source.ref!==entry.ref||
+                source.authorizedToDeploy!==false||source.approvedForRelease!==false||!/^[a-f0-9]{40}$/.test(source.sha??'')||
+                !Number.isFinite(start)||!Number.isFinite(end)||start>Date.now()||end<=Date.now()||end-start>30000)throw Error('CHOICES_UNVERIFIED');
+              choices.push({selection:entry.selection,scope:'WEB_ONLY',sha:source.sha!});
+            }
+            if(!valid()||!railwayValid(rail,id,owner))throw Error('CHOICES_EXPIRED');
+            for(const choice of choices){const role=choice.scope==='API_ONLY'?'api':'web',active=rail.services[role];
+              if(journal.confirmed.some(row=>row.targetId===id&&row.scope===choice.scope&&row.sha===choice.sha&&row.deploymentId===active.id&&row.sha===active.sha))confirmedSelections.push(choice.selection);
+            }
+            availabilityStatus='VERIFIED';
+          }
+        }
+      }catch{/* Discovery uncertainty never hides an update or grants execution. */}
+      if(!valid())return send(res,401,'SESSION_REQUIRED_OR_INVALID');
       return send(res, 200, JSON.stringify({ instanceId: id, target, refs: [...(source ? [{ selection: "source", ref: source }] : []), ...entries,
         ...(apiController&&id==='commercial'?[{selection:COMMERCIAL_API_BEGIN.id,ref:COMMERCIAL_API_BEGIN.ref}]:[])],
-        candidates: namedReleaseCandidates(id,!!apiController), authorizedToDeploy: false }), "application/json; charset=utf-8");
+        candidates: namedReleaseCandidates(id,!!apiController),confirmedSelections,availabilityStatus,authorizedToDeploy: false }), "application/json; charset=utf-8");
     }
     const candidateSource = /^\/release-candidate-source\/(development-test|client-production|commercial)(?:\?selection=([a-z0-9-]+))?$/.exec(req.url ?? "");
     if (candidateSource && req.method === "GET") {

@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Desktop delivery follow-up — 2026-11-17
+
+The current [Desktop/selector record](UPDATE-MANAGER-DESKTOP-SELECTOR-20261117.md) records separately authorized manager-only publication/installation, exact-version receipt/shortcut verification, seven protected local state copies and unchanged v5 journal compatibility. Its selector filters only fresh target/deployment/SHA-bound confirmed receipts; existing Web/API policies and reconciliation remain intact. Earlier 10a08d9 installed-version sections below are historical. Commercial API execution/journal extension, five hosted settings, recovery acceptance and maintenance are not authorized by this delivery and remain disabled/pending.
+
 ## Native Commercial API pilot — implemented/tested locally, 2026-11-17
 
 The current [local native pilot](UPDATE-MANAGER-NATIVE-COMMERCIAL-PILOT-20261117.md) reuses Update Manager's existing API coordinator/journal and native deployment with one Product Owner-approved assisted Console command for the old pnpm process. It does not use SSH/WSS, change the exact 70ec476 API candidate or alter Web/schema/Push. Expiry/replay/process guards and independent COMPLETE/0/0, EXITED/no-relaunch, removal and one-dispatch proofs remain mandatory. Existing Web regression and journal protections are preserved. The installed Desktop version remains `10a08d9`; its journal/execution opt-ins are not enabled or accessed by this work.
