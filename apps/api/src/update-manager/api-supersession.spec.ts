@@ -8,6 +8,7 @@ import {ApiExecutionCoordinator} from './api-execution-coordinator';
 import {createApiRuntimeSimulation,type ApiSupersessionProof} from './api-maintenance-runtime';
 import {COMMERCIAL_API_BEGIN as p,type ApiBaseline} from './api-release-profile';
 import {readApiReleaseOperations,isCompletedApiOperation} from './api-release-journal';
+import {ApiReleaseController} from './api-release-controller';
 
 const roots:string[]=[],stores:DevtestApprovalStore[]=[];
 afterEach(()=>{vi.useRealTimers();for(const s of stores.splice(0))try{s.close()}catch{};for(const d of roots.splice(0)){
@@ -33,6 +34,41 @@ function setup(downstream=false){
 async function accept(h:ReturnType<typeof setup>){const review:any=await h.coordinator.reviewSupersession(h.old.id,()=>true);
  expect(review.state).toBe('RECOVERY_REVIEW_REQUIRED');return h.coordinator.confirmSupersession(review.challenge,'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE',()=>true)}
 describe('One narrow supersession — simulated generation proof; temporary SQLite only',()=>{
+ it('binds a renewed review to the same generation and recovery checkpoint, excluding volatile observation time',async()=>{
+  vi.useFakeTimers();const h=setup(),first:any=await h.coordinator.reviewSupersession(h.old.id,()=>true);
+  await vi.advanceTimersByTimeAsync(31000);const fresh:any=await h.coordinator.reviewSupersession(h.old.id,()=>true);
+  expect(fresh.reviewBinding).toMatch(/^[a-f0-9]{64}$/);expect(fresh.reviewBinding).toBe(first.reviewBinding);expect(fresh.challenge).not.toBe(first.challenge);
+  const changed={...h.next,configurationHash:'f'.repeat(64)};
+  const other=new ApiExecutionCoordinator(h.journal,createApiRuntimeSimulation(changed,{supersession:true}).runtime);
+  const drift:any=await other.reviewSupersession(h.old.id,()=>true);expect(drift.reviewBinding).not.toBe(first.reviewBinding);
+  expect(h.journal.list()[0]?.administrativeDisposition).toBeUndefined();expect(h.simulation.calls()).toEqual(['SUPERSESSION_READ','SUPERSESSION_READ']);
+ });
+ it('returns the exact expired-proof code and permits only a newly reviewed one-use append, with the original rows unchanged',async()=>{
+  vi.useFakeTimers();const h=setup(),before=h.original();
+  const controller=new ApiReleaseController({runtime:h.simulation.runtime,store:()=>h.store,read:()=>readApiReleaseOperations(h.file)});
+  const context={owner:{},valid:()=>true},consent={'x-update-manager-api-consent':'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE'};
+  const first:any=await controller.handle('/api-release/supersede-review?id='+h.old.id,'GET',{},context);
+  await vi.advanceTimersByTimeAsync(30000);
+  const expired:any=await controller.handle('/api-release/supersede','POST',{...consent,'x-update-manager-review':first.body.challenge},context);
+  expect(expired.status).toBe(409);expect(expired.body.reason).toBe('API_SUPERSESSION_REVIEW_EXPIRED');expect(h.original()).toBe(before);
+  const fresh:any=await controller.handle('/api-release/supersede-review?id='+h.old.id,'GET',{},context);
+  expect(fresh.body.reviewBinding).toBe(first.body.reviewBinding);
+  const ok:any=await controller.handle('/api-release/supersede','POST',{...consent,'x-update-manager-review':fresh.body.challenge},context);
+  expect(ok.body.state).toBe('UNKNOWN_SUPERSEDED');expect(ok.body.installation).toBe('NOT_STARTED');expect(h.original()).toBe(before);
+  const replay:any=await controller.handle('/api-release/supersede','POST',{...consent,'x-update-manager-review':fresh.body.challenge},context);
+  expect(replay.status).toBe(409);expect(replay.body.reason).toBe('API_SUPERSESSION_REVIEW_INVALID');
+  expect(h.simulation.calls()).toEqual(['SUPERSESSION_READ','SUPERSESSION_READ']);
+ });
+ it('distinguishes owner/session and journal rejection without leaking errors or changing history',async()=>{
+  const h=setup(true),before=h.original(),context={owner:{},valid:()=>true};
+  const controller=new ApiReleaseController({runtime:h.simulation.runtime,store:()=>h.store,read:()=>readApiReleaseOperations(h.file)});
+  const review:any=await controller.handle('/api-release/supersede-review?id='+h.old.id,'GET',{},context);
+  const headers={'x-update-manager-review':review.body.challenge,'x-update-manager-api-consent':'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE'};
+  const owner:any=await controller.handle('/api-release/supersede','POST',headers,{owner:{},valid:()=>true});expect(owner.body.reason).toBe('API_RECOVERY_CONFIRMATION_REQUIRED');
+  const session:any=await controller.handle('/api-release/supersede','POST',headers,{...context,valid:()=>false});expect(session.body.reason).toBe('API_LOCAL_SESSION_REQUIRED');
+  const blocked:any=await controller.handle('/api-release/supersede','POST',headers,context);expect(blocked.body.reason).toBe('API_SUPERSESSION_JOURNAL_BLOCKED');
+  expect(h.original()).toBe(before);expect(h.journal.list()[0]?.administrativeDisposition).toBeUndefined();
+ });
  it('appends UNKNOWN_SUPERSEDED without altering original status, uncertainty, claim, approval or scope',async()=>{
   const h=setup(),before=h.original();expect(await accept(h)).toMatchObject({state:'UNKNOWN_SUPERSEDED',installation:'NOT_STARTED'});
   expect(h.original()).toBe(before);expect(h.journal.inspect(h.old.id)).toMatchObject({status:'STOPPED',steps:[{kind:'SIGNAL',outcome:'UNKNOWN'}]});

@@ -78,12 +78,16 @@ export class ApiExecutionCoordinator {
       return this.result('BLOCKED','API_VERIFIED_NEW_GENERATION_REQUIRED',id);
     const challenge=randomUUID();this.recoveryReview={challenge,proof};
     return {...this.result('RECOVERY_REVIEW_REQUIRED','API_SUPERSESSION_CONFIRMATION_REQUIRED',id),challenge,nextBaseline:proof.nextBaseline,
+      reviewBinding:hash({profileId:profile.id,previousId:id,previousEvidenceHash:proof.previousEvidenceHash,
+        nextBaseline:proof.nextBaseline,checkpointHash:proof.checkpointHash}),
       disposition:'UNKNOWN_SUPERSEDED',expiresAt:proof.observedAt+30000};
   }
   confirmSupersession(challenge:string,consent:string,valid:()=>boolean){
     const review=this.recoveryReview;this.recoveryReview=undefined;
-    if(this.running||!valid()||!review||review.challenge!==challenge||!this.runtime.trusted(review.proof)||review.proof.observedAt+30000<=Date.now())throw Error('API_SUPERSESSION_BLOCKED');
-    this.journal.supersedeUnknown(review.proof,consent);
+    if(this.running||!valid()||!review||review.challenge!==challenge||!this.runtime.trusted(review.proof))throw Error('API_SUPERSESSION_REVIEW_INVALID');
+    if(review.proof.observedAt+30000<=Date.now())throw Error('API_SUPERSESSION_REVIEW_EXPIRED');
+    if(consent!=='SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE')throw Error('API_RECOVERY_CONFIRMATION_REQUIRED');
+    try{this.journal.supersedeUnknown(review.proof,consent)}catch{throw Error('API_SUPERSESSION_JOURNAL_BLOCKED')}
     return {...this.result('UNKNOWN_SUPERSEDED','API_HISTORICAL_UNCERTAINTY_RETAINED',review.proof.previousId),installation:'NOT_STARTED'};
   }
   async execute(id: string, validSession: () => boolean, sessionExpiresAt?:number) {

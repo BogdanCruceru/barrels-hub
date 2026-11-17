@@ -52,8 +52,14 @@ export class ApiReleaseController {
     if(name==='supersede'){
       const review=headers['x-update-manager-review'],consent=headers['x-update-manager-api-consent'];
       if(context.owner!==this.owner||typeof review!=='string'||typeof consent!=='string')return response(403,{state:'BLOCKED',reason:'API_RECOVERY_CONFIRMATION_REQUIRED'});
-      const result=this.get().confirmSupersession(review,consent,context.valid);if(result.id)this.jobs.delete(result.id);
-      return response(200,result);
+      try{
+        const result=this.get().confirmSupersession(review,consent,context.valid);if(result.id)this.jobs.delete(result.id);
+        return response(200,result);
+      }catch(error){
+        const allowed=['API_SUPERSESSION_REVIEW_INVALID','API_SUPERSESSION_REVIEW_EXPIRED','API_RECOVERY_CONFIRMATION_REQUIRED','API_SUPERSESSION_JOURNAL_BLOCKED'];
+        const reason=error instanceof Error&&allowed.includes(error.message)?error.message:'API_SUPERSESSION_JOURNAL_BLOCKED';
+        return response(409,{state:'BLOCKED',reason});
+      }
     }
     if(name==='prepare'){
       this.owner=context.owner;this.approvedId=undefined;

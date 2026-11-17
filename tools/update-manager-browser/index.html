@@ -714,9 +714,22 @@
       showReconcile(context,'RECONCILIATION_REQUIRED — verificarea automată a depășit timpul disponibil.');
     }catch(error){if(localEnded||revision!==generation)return;const message=Object.prototype.hasOwnProperty.call(resultErrors,error?.message)?resultErrors[error.message]:'Rezultatul nu a putut fi verificat. Verifică sesiunea Railway și reia verificarea.';showReconcile(context,'RECONCILIATION_REQUIRED — '+message);}
   }
+  const apiRecoveryErrors={
+    API_SUPERSESSION_REVIEW_EXPIRED:'Dovada recuperării a expirat. Jurnalul nu a fost modificat; solicită o verificare nouă.',
+    API_SUPERSESSION_REVIEW_INVALID:'Revizuirea recuperării nu mai este validă. Jurnalul nu a fost modificat.',
+    API_RECOVERY_CONFIRMATION_REQUIRED:'Confirmarea recuperării nu mai corespunde sesiunii sau revizuirii.',
+    API_LOCAL_SESSION_REQUIRED:'Sesiunea locală nu mai este validă. Redeschide Update Manager pentru verificare.',
+    SESSION_REQUIRED_OR_INVALID:'Sesiunea locală a expirat. Redeschide Update Manager pentru verificare.',
+    API_SUPERSESSION_JOURNAL_BLOCKED:'Înregistrarea recuperării în jurnal nu a putut fi confirmată. Păstrează istoricul și solicită diagnosticarea; nu repeta instalarea API.',
+    API_RECOVERY_CHANGED:'Dovezile sau generația API s-au schimbat după confirmare. Jurnalul nu a fost modificat; verifică din nou recuperarea.'
+  };
   const apiRequest=async(path,post=false,extra={})=>{
     const response=await fetch(path,{method:post?'POST':'GET',headers:post?{'X-Update-Manager-Request':'1',...extra}:{},credentials:'same-origin',cache:'no-store',redirect:'error'});
-    if(!response.ok)throw Error('API_CHECK_BLOCKED');const data=await response.json();
+    if(!response.ok){
+      let reason;try{const text=await response.text();try{reason=JSON.parse(text)?.reason}catch{reason=text}}catch{}
+      throw Error(Object.prototype.hasOwnProperty.call(apiRecoveryErrors,reason)?reason:'API_CHECK_BLOCKED');
+    }
+    const data=await response.json();
     if(data.scope!=='API_ONLY'||data.targetId!=='commercial'||data.candidate!=='70ec476ccbc87f20f92b3692dec3d8181b0bf664'||data.authorizedToDeploy!==false)throw Error('API_RESPONSE_INVALID');
     return data;
   };
@@ -738,13 +751,21 @@
         try{
           const review=await apiRequest('/api-release/supersede-review?id='+encodeURIComponent(id));
           if(review.state!=='RECOVERY_REVIEW_REQUIRED'){oneMessage('BLOCKED — recuperarea cere o generație nouă a API-ului vechi, oprită definitiv generația anterioară și verificări de date. Istoricul UNKNOWN rămâne păstrat. Nu s-a executat nicio oprire sau instalare.');return;}
-          if(!uuid(review.challenge)||!uuid(review.nextBaseline?.deploymentId)||review.expiresAt<=Date.now())throw Error('API_RECOVERY_RESPONSE_INVALID');
+          if(review.id!==id||!uuid(review.challenge)||!uuid(review.nextBaseline?.deploymentId)||typeof review.reviewBinding!=='string'||
+            !/^[a-f0-9]{64}$/.test(review.reviewBinding)||!Number.isSafeInteger(review.expiresAt))throw Error('API_RECOVERY_RESPONSE_INVALID');
+          if(review.expiresAt<=Date.now())throw Error('API_SUPERSESSION_REVIEW_EXPIRED');
           if(!confirm('Înregistrezi recuperarea administrativă a tentativei '+id+'?\nGenerația nouă verificată: '+review.nextBaseline.deploymentId+
             '\nTentativa și SIGNAL=UNKNOWN se păstrează; se adaugă UNKNOWN_SUPERSEDED. Nu se declară că prima comandă nu a avut efect.\nAceasta modifică numai jurnalul local și nu instalează API-ul candidat.'))return;
-          const result=await apiRequest('/api-release/supersede',true,{'X-Update-Manager-Review':review.challenge,'X-Update-Manager-Api-Consent':'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE'});
+          // Consent may take longer than the evidence TTL. Recheck, never extend or reuse stale authority.
+          const fresh=await apiRequest('/api-release/supersede-review?id='+encodeURIComponent(id));
+          if(fresh.state!=='RECOVERY_REVIEW_REQUIRED'||fresh.id!==id||!uuid(fresh.challenge)||fresh.reviewBinding!==review.reviewBinding||
+            fresh.nextBaseline?.deploymentId!==review.nextBaseline.deploymentId||!Number.isSafeInteger(fresh.expiresAt))throw Error('API_RECOVERY_CHANGED');
+          if(fresh.expiresAt<=Date.now())throw Error('API_SUPERSESSION_REVIEW_EXPIRED');
+          const result=await apiRequest('/api-release/supersede',true,{'X-Update-Manager-Review':fresh.challenge,'X-Update-Manager-Api-Consent':'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE'});
           if(result.state!=='UNKNOWN_SUPERSEDED'||result.id!==id)throw Error('API_RECOVERY_RESPONSE_INVALID');
           oneMessage('Recuperarea administrativă este înregistrată. Incertitudinea și istoricul original sunt păstrate. Poți verifica separat actualizarea API; instalarea nu a început.');
-        }catch{oneMessage('BLOCKED — recuperarea administrativă nu a fost confirmată. Nu modifica jurnalul și nu repeta instalarea API.');}
+        }catch(error){oneMessage('BLOCKED — '+(Object.prototype.hasOwnProperty.call(apiRecoveryErrors,error?.message)?apiRecoveryErrors[error.message]:
+          'Recuperarea administrativă nu a fost confirmată. Nu modifica jurnalul și nu repeta instalarea API.'));}
         finally{oneBusy=false;await loadApiRecovery();setButton()}
       });
     }

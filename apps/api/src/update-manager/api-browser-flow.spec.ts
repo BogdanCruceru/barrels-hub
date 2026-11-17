@@ -36,11 +36,31 @@ async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={}
  return{page,simulation,file,store,origin};
 }
 describe('API graphical flow — real local browser, simulated Railway, temporary journal',()=>{
+ it('rechecks the same recovery after operator consent instead of submitting an expired proof',async()=>{
+  const h=await setup(),id='f63ec923-6ac8-4047-b802-e3a8341ab87b';let reads=0,writes=0,recovered=false,consented=false;
+  const common={scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,mode:'SIMULATED'};
+  await h.page.route('**/api-release/pending',route=>route.fulfill({json:{...common,status:'AVAILABLE',operations:recovered?[]:[{id,candidate:p.candidate,status:'STOPPED'}]}}));
+  await h.page.route('**/api-release/supersede-review?*',route=>{reads++;return route.fulfill({json:{...common,id,state:'RECOVERY_REVIEW_REQUIRED',
+   challenge:reads===1?'44444444-4444-4444-8444-444444444444':'66666666-6666-4666-8666-666666666666',reviewBinding:'a'.repeat(64),
+   expiresAt:Date.now()+30000,nextBaseline:{deploymentId:'55555555-5555-4555-8555-555555555555'}}})});
+  await h.page.route('**/api-release/supersede',route=>{
+   writes++;expect(consented).toBe(true);
+   if(reads!==2)return route.fulfill({status:409,json:{...common,state:'BLOCKED',reason:'API_SUPERSESSION_REVIEW_EXPIRED'}});
+   expect(route.request().headers()['x-update-manager-review']).toBe('66666666-6666-4666-8666-666666666666');recovered=true;
+   return route.fulfill({json:{...common,id,state:'UNKNOWN_SUPERSEDED',installation:'NOT_STARTED'}});
+  });
+  // Controlled expiry at the confirmation boundary; the real coordinator's clock boundary is tested separately.
+  h.page.on('dialog',async d=>{consented=true;await d.accept()});
+  await h.page.reload();await h.page.selectOption('#primary-target','commercial');
+  await h.page.getByRole('button',{name:'Verifică recuperarea generației API',exact:true}).click();
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain('Recuperarea administrativă este înregistrată');
+  expect(reads).toBe(2);expect(writes).toBe(1);expect(h.simulation.calls()).toEqual([]);
+ });
  it.each([false,true])('keeps recovery in the existing UI with explicit consent and no hosted action; generationReady=%s',async ready=>{
   const h=await setup(),id='f63ec923-6ac8-4047-b802-e3a8341ab87b';let recovered=false,confirmations=0,writes=0;
   const common={scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,mode:'SIMULATED'};
   await h.page.route('**/api-release/pending',route=>route.fulfill({json:{...common,status:'AVAILABLE',operations:recovered?[]:[{id,candidate:p.candidate,status:'STOPPED'}]}}));
-  await h.page.route('**/api-release/supersede-review?*',route=>route.fulfill({json:{...common,state:ready?'RECOVERY_REVIEW_REQUIRED':'BLOCKED',
+  await h.page.route('**/api-release/supersede-review?*',route=>route.fulfill({json:{...common,id,state:ready?'RECOVERY_REVIEW_REQUIRED':'BLOCKED',reviewBinding:'a'.repeat(64),
     challenge:'44444444-4444-4444-8444-444444444444',expiresAt:Date.now()+30000,nextBaseline:{deploymentId:'55555555-5555-4555-8555-555555555555'}}}));
   await h.page.route('**/api-release/supersede',route=>{
     writes++;expect(route.request().headers()['x-update-manager-api-consent']).toBe('SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE');recovered=true;
@@ -52,6 +72,40 @@ describe('API graphical flow — real local browser, simulated Railway, temporar
   await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toMatch(ready?/Recuperarea administrativă este înregistrată/:/recuperarea cere o generație nouă/i);
   expect(confirmations).toBe(ready?1:0);expect(writes).toBe(ready?1:0);expect(h.simulation.calls()).toEqual([]);
   expect(readApiReleaseOperations(h.file).operations).toEqual([]); // UI transport mocked; journal writes are tested separately.
+ });
+ it.each(['binding','generation','blocked','cancel'])('never writes when recovery changes or consent is cancelled: %s',async issue=>{
+  const h=await setup(),id='f63ec923-6ac8-4047-b802-e3a8341ab87b';let reads=0,writes=0;
+  const common={scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false};
+  await h.page.route('**/api-release/pending',route=>route.fulfill({json:{...common,status:'AVAILABLE',operations:[{id,candidate:p.candidate,status:'STOPPED'}]}}));
+  await h.page.route('**/api-release/supersede-review?*',route=>{reads++;return route.fulfill({json:{...common,id,
+   state:reads===2&&issue==='blocked'?'BLOCKED':'RECOVERY_REVIEW_REQUIRED',challenge:'44444444-4444-4444-8444-444444444444',
+   reviewBinding:(reads===2&&issue==='binding'?'b':'a').repeat(64),expiresAt:Date.now()+30000,
+   nextBaseline:{deploymentId:reads===2&&issue==='generation'?'66666666-6666-4666-8666-666666666666':'55555555-5555-4555-8555-555555555555'}}})});
+  await h.page.route('**/api-release/supersede',route=>{writes++;return route.abort()});
+  h.page.on('dialog',d=>issue==='cancel'?d.dismiss():d.accept());await h.page.reload();await h.page.selectOption('#primary-target','commercial');
+  await h.page.getByRole('button',{name:'Verifică recuperarea generației API',exact:true}).click();
+  if(issue!=='cancel')await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain('s-au schimbat după confirmare');
+  else await expect.poll(()=>h.page.getByRole('button',{name:'Verifică recuperarea generației API',exact:true}).isEnabled()).toBe(true);
+  expect(reads).toBe(issue==='cancel'?1:2);expect(writes).toBe(0);expect(h.simulation.calls()).toEqual([]);
+ });
+ it.each([
+  ['API_SUPERSESSION_REVIEW_EXPIRED','Dovada recuperării a expirat'],
+  ['SESSION_REQUIRED_OR_INVALID','Sesiunea locală a expirat'],
+  ['API_SUPERSESSION_JOURNAL_BLOCKED','Înregistrarea recuperării în jurnal nu a putut fi confirmată'],
+  ['UNTRUSTED_RAW_MESSAGE','Recuperarea administrativă nu a fost confirmată'],
+ ])('shows only allowlisted recovery diagnostics: %s',async(reason,expected)=>{
+  const h=await setup(),id='f63ec923-6ac8-4047-b802-e3a8341ab87b';let writes=0;
+  const common={scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false};
+  await h.page.route('**/api-release/pending',route=>route.fulfill({json:{...common,status:'AVAILABLE',operations:[{id,candidate:p.candidate,status:'STOPPED'}]}}));
+  await h.page.route('**/api-release/supersede-review?*',route=>route.fulfill({json:{...common,id,state:'RECOVERY_REVIEW_REQUIRED',
+   challenge:'44444444-4444-4444-8444-444444444444',reviewBinding:'a'.repeat(64),expiresAt:Date.now()+30000,
+   nextBaseline:{deploymentId:'55555555-5555-4555-8555-555555555555'}}}));
+  await h.page.route('**/api-release/supersede',route=>{writes++;return route.fulfill({status:409,json:{...common,reason,message:'PRIVATE_RAW_ERROR_DO_NOT_DISPLAY'}})});
+  h.page.on('dialog',d=>d.accept());await h.page.reload();await h.page.selectOption('#primary-target','commercial');
+  await h.page.getByRole('button',{name:'Verifică recuperarea generației API',exact:true}).click();
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain(expected);
+  expect(await h.page.locator('#oneclick-result').innerText()).not.toMatch(/PRIVATE_RAW_ERROR|UNTRUSTED_RAW_MESSAGE/);
+  expect(writes).toBe(1);expect(h.simulation.calls()).toEqual([]);
  });
  it('completes the native API flow after one confirmation without any Console command or maintenance scheduling request',async()=>{
   const h=await setup({},true);let dialogs=0;
