@@ -1,5 +1,7 @@
 # Update Manager Desktop delivery and available-update selector — 2026-11-17
 
+**Later authorized setup:** installed `a452f9a3c6c4acac207b64a1a1e1efbf91dc2b5c` is now configured for a personally initiated Commercial API operation. See the [configuration, journal-preservation and real read-only preflight record](COMMERCIAL-API-USER-SETUP-20261117.md). The disabled/unapproved statements below describe the earlier Desktop-delivery boundary; they are not the current activation state. No candidate installation occurred.
+
 This follow-up starts from local API-pilot commit `56c7ac37cb60022c56a4b75ebb567f11a9b1ba99` on `codex/update-manager-native-commercial-pilot-20261117`. The Product Owner separately authorized publication of the finalized manager on a safe dedicated branch and side-by-side Desktop installation after verification. **API execution and the real API journal extension remain disabled.** No Railway settings, application service, database, backup checkpoint or API candidate are changed by Desktop delivery.
 
 The exact published/installed SHA and post-launch result belong to the protected local `DESKTOP-INSTALL-RECEIPT.json` under `%LOCALAPPDATA%\BarrelHub\UpdateManager\InstallBackups\20261117-140504Z-native-ux-faabb4a7`, together with the actual shortcut/source identity. A missing/incomplete receipt is not installation PASS. Earlier installed-`10a08d9` sections are historical checkpoints; do not infer the current installed version from them. The prior `C:\Dev\barrels-hub-update-manager-10a08d9` source and launcher are preserved.
