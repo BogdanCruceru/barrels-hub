@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial checkpoint preparation — 2026-11-17
+
+The Raluca Cursuri connection now supplies authorized read-only Commercial database evidence: LEGACY v20 and an empty Storage/attachment catalog. The new local checkpoint attempt failed with `PASSWORD_NOT_SUPPLIED`; its zero-byte archive is invalid, no export was repeated and no current v20 backup is certified. See [the exact attempt, custody and continuation gates](BACKUP-RESTORE.md#commercial-v20-preflight-and-blocked-checkpoint-attempt--2026-11-17). SSH host trust remains separately blocked. The installed Update Manager, its real journal and all hosted instances/configurations remain unchanged by this preparation.
+
 ## Update Manager published and installed — 2026-11-17
 
 Update Manager `10a08d9820cc4d35de95bd66e088f2c0eb71c50f` is published only on `codex/fix-api-railway-evidence-20261117` and installed side by side through the existing Desktop shortcut. The original installation/dirty work, journal v5 and DPAPI configuration are preserved; API execution and journal extension remain disabled. UI Railway observations passed for all three instances and all hosted deployments stayed unchanged. A known display issue leaves the main API-selection status generic; no unapproved code correction was installed. See the [installation, exact evidence, rollback and remaining Commercial gates](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#publication-and-desktop-installation--2026-11-17). This supersedes earlier local-only installation statements; SSH trust, current Commercial recovery, API-candidate publication and maintenance authorization remain separate.
