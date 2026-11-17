@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial API stop and durable progress — 2026-11-17
+
+Commercial API e24 G2 is stopped. Operator attempt `3e55420c-9d36-4bf2-b0f7-7c8e67601268` has one native Stop claim recorded as REMOVE/UNKNOWN and no Dispatch. Railway shows the stopped deployment retained in active references and zero running replicas. Scoped drain evidence reports zero pending and unresolved work, but provider process state is STOPPED, so EXITED is unverified. The [durable native API flow and incident record](UPDATE-MANAGER-API-DURABLE-PROGRESS-20261117.md) documents session-independent bounded execution, readback after restart and dispatch-only continuation with fresh consent and proof. The earlier READY entry below predates this Stop.
+
 ## Commercial native API confirmation and session — Desktop delivered, 2026-11-17
 
 Update Manager `943338d9f1f6cec160f0eb9ba396174f2c1da50c` is published on its dedicated branch and installed on Desktop. The exact Commercial baseline, current recovery profile, journal reconciliation, viewer connection, and available API offer passed verification. The operator can initiate the update from a fresh session. See the [installation and handoff record](UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md#confirmation-and-session-fix-desktop-delivery--2026-11-17).

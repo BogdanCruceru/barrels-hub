@@ -7,9 +7,5 @@ export const hasAssistedSessionBudget = (expiresAt: number | undefined, now = Da
   Number.isSafeInteger(expiresAt) && expiresAt! >= now + API_ASSISTED_SESSION_MIN_MS;
 
 export const API_NATIVE_DESKTOP_SESSION_MS = 25 * 60_000;
-export const API_NATIVE_CONFIRMATION_MS = 5 * 60_000;
 export const API_ADMISSION_MS = 2 * 60_000;
-// Covers readback, drain, retirement, the 10-minute deployment poll and authenticated checks.
-export const API_NATIVE_EXECUTION_MIN_MS = 20 * 60_000;
-export const hasNativeSessionBudget = (expiresAt: number | undefined, reserveMs: number, now = Date.now()) =>
-  Number.isSafeInteger(expiresAt) && expiresAt! >= now + API_NATIVE_EXECUTION_MIN_MS + reserveMs;
+export const API_OPERATION_AUTHORIZATION_MS = 90 * 60_000;

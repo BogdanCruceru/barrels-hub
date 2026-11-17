@@ -26,12 +26,13 @@ export interface ApiRuntime {
   trusted(value: unknown): boolean;
   preflight(): Promise<ApiPreflight>;
   signal(operation: ApiOperation, permit:ApiMutationPermit, valid?:()=>boolean, sessionExpiresAt?:number): Promise<'ACKNOWLEDGED'|'UNKNOWN'>;
-  waitForDrain(operation: ApiOperation): Promise<ApiDrain>;
+  waitForDrain(operation: ApiOperation, observing?:()=>boolean): Promise<ApiDrain>;
   safeBoundary(operation: ApiOperation, step: 'REMOVE'|'DISPATCH'): Promise<boolean>;
   remove(operation: ApiOperation, permit:ApiMutationPermit, valid?:()=>boolean): Promise<'ACKNOWLEDGED'|'UNKNOWN'>;
-  waitForRemoval(operation: ApiOperation): Promise<boolean>;
+  waitForRemoval(operation: ApiOperation, observing?:()=>boolean): Promise<boolean>;
   dispatch(operation: ApiOperation, permit:ApiMutationPermit, valid?:()=>boolean): Promise<{ deploymentId: string | null }>;
-  postcheck(operation: ApiOperation, deploymentId: string, valid?:()=>boolean): Promise<ApiPostcheck>;
+  postcheck(operation: ApiOperation, deploymentId: string, observing?:()=>boolean, authenticatedSession?:()=>boolean): Promise<ApiPostcheck>;
+  continuationExpiry?(operation: ApiOperation):Promise<number|null>;
   diagnose(operation: ApiOperation): Promise<unknown>;
   operatorStep?(id:string): ApiOperatorStep | null;
   supersession?(operation:ApiOperation):Promise<ApiSupersessionProof|null>;
@@ -219,6 +220,7 @@ export function createApiRuntimeSimulation(baseline: ApiBaseline, options: { mis
     async waitForDrain(operation) { calls.push('DRAIN'); if(options.drain==='THROW')throw Error('synthetic'); return seal({operationId:operation.id,status:options.drain?'UNVERIFIED':'COMPLETE',pending:options.drain==='INCOMPLETE'?1:0,unresolved:0,
       oldInstance:baseline.instanceId,processExit:options.drain==='INCOMPLETE'?'UNVERIFIED':'EXITED',relaunch:options.drain==='RELAUNCH',contradictions:false,signalMarkers:nativeProcess(baseline.process)?0:1,appCloseEvidence:'COMPOSITE_ONLY',numericExitCodeVerified:false} as ApiDrain); },
     async safeBoundary(_operation,step) { calls.push(`BOUNDARY_${step}`); return options.boundary!==step; },
+    async continuationExpiry(){return Date.now()+90*60_000;},
     async remove(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'REMOVE'))return 'UNKNOWN';calls.push('REMOVE'); return options.remove==='UNKNOWN'?'UNKNOWN':'ACKNOWLEDGED'; },
     async waitForRemoval() { calls.push('REMOVED'); return true; },
     async dispatch(operation,permit) { if(!consumeApiMutationPermit(permit,operation,'DISPATCH'))return {deploymentId:null};calls.push('DISPATCH'); if(options.dispatch==='THROW')throw Error('synthetic'); return {deploymentId:options.dispatch==='UNKNOWN'?null:'77777777-7777-4777-8777-777777777777'}; },

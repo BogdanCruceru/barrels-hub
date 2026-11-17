@@ -38,12 +38,12 @@ describe('One narrow supersession — simulated generation proof; temporary SQLi
   vi.useFakeTimers();const h=setup(),before=h.original();await accept(h);
   const sessionExpiresAt=Date.now()+25*60000;
   const review:any=await h.coordinator.prepare(()=>true,sessionExpiresAt);expect(review.state).toBe('REVIEW_REQUIRED');
-  await vi.advanceTimersByTimeAsync(31000);
+  await vi.advanceTimersByTimeAsync(23*60000);
   const operation=await h.coordinator.confirm(review.challenge,'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED',()=>true,Date.now(),sessionExpiresAt);
   expect(operation.steps).toEqual([]);expect(h.original()).toBe(before);
   expect(h.simulation.calls()).toEqual(['SUPERSESSION_READ','PREFLIGHT','PREFLIGHT']);
  });
- it.each(['identity drift','session loss','insufficient time','expired intent'])('blocks native confirmation with %s before journaling',async(issue)=>{
+ it.each(['identity drift','session loss','expired intent'])('blocks native confirmation with %s before journaling',async(issue)=>{
   vi.useFakeTimers();
   const h=setup(),before=h.original();await accept(h);
   const expiration=Date.now()+25*60000;
@@ -51,13 +51,11 @@ describe('One narrow supersession — simulated generation proof; temporary SQLi
   if(!('challenge' in review))throw Error('Expected a native confirmation review');
   expect(review.state).toBe('REVIEW_REQUIRED');
   if(issue==='identity drift')Object.assign(h.next,{configurationHash:'f'.repeat(64)});
-  if(issue==='insufficient time')await vi.advanceTimersByTimeAsync(3*60000+1);
-  if(issue==='expired intent')await vi.advanceTimersByTimeAsync(5*60000);
+  if(issue==='expired intent')await vi.advanceTimersByTimeAsync(25*60000);
   const active=()=>issue!=='session loss'||h.simulation.calls().filter(c=>c==='PREFLIGHT').length<2;
   const reason={
    'identity drift':'API_CONFIRMATION_EVIDENCE_CHANGED',
    'session loss':'API_LOCAL_SESSION_REQUIRED',
-   'insufficient time':'API_NATIVE_SESSION_TOO_SHORT',
    'expired intent':'API_CONFIRMATION_EXPIRED',
   }[issue];
   await expect(h.coordinator.confirm(review.challenge,'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED',active,Date.now(),expiration)).rejects.toThrow(reason);

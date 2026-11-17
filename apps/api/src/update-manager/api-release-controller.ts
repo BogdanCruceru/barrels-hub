@@ -2,12 +2,12 @@ import type { DevtestApprovalStore } from './devtest-approval-store';
 import { ApiExecutionCoordinator } from './api-execution-coordinator';
 import type { ApiRuntime } from './api-maintenance-runtime';
 import type { readApiReleaseOperations } from './api-release-journal';
-import { COMMERCIAL_API_BEGIN as profile, apiUuid, nativeProcess } from './api-release-profile';
-import { API_NATIVE_EXECUTION_MIN_MS, hasAssistedSessionBudget, hasNativeSessionBudget } from './api-maintenance-timing';
+import { COMMERCIAL_API_BEGIN as profile, apiUuid } from './api-release-profile';
+import { hasAssistedSessionBudget } from './api-maintenance-timing';
 
 const confirmationStops = new Set([
   'API_LOCAL_SESSION_REQUIRED','API_CONFIRMATION_BLOCKED','API_CONFIRMATION_EXPIRED',
-  'API_NATIVE_SESSION_TOO_SHORT','API_NATIVE_RECOVERY_TIME_REQUIRED',
+  'API_NATIVE_RECOVERY_TIME_REQUIRED',
   'API_CONFIRMATION_EVIDENCE_UNAVAILABLE','API_CONFIRMATION_EVIDENCE_CHANGED','API_OPERATION_IN_PROGRESS',
 ]);
 
@@ -19,15 +19,19 @@ export class ApiReleaseController {
   private approvedId?: string;
   private jobs = new Map<string,{pending:boolean;result?:unknown}>();
   private generation=0;
+  private revocation=0;
+  private closed=false;
   private confirming = false;
   invalidate(){this.generation++;this.owner=undefined;this.approvedId=undefined;this.coordinator=undefined;}
+  revoke(){this.revocation++;this.invalidate();}
+  close(){this.closed=true;this.revoke();}
   constructor(private readonly options:{runtime:ApiRuntime;store:()=>DevtestApprovalStore;read:()=>ReturnType<typeof readApiReleaseOperations>}){}
   private get(){return this.coordinator??=new ApiExecutionCoordinator(this.options.store().apiOnly(),this.options.runtime)}
   busy(){return this.confirming || [...this.jobs.values()].some(job=>job.pending)}
   async handle(path:string,method:string,headers:Record<string,string|readonly string[]|undefined>,context:ApiControllerContext){
     const response=(status:number,body:unknown)=>({status,body:{scope:'API_ONLY',targetId:profile.targetId,candidate:profile.candidate,authorizedToDeploy:false,...body as object}});
     if(!context.valid())return response(403,{state:'BLOCKED',reason:'API_LOCAL_SESSION_REQUIRED'});
-    const action=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile|supersede-review|supersede)(?:\?id=([a-f0-9-]{36}))?$/.exec(path);
+    const action=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile|continue-dispatch|supersede-review|supersede)(?:\?id=([a-f0-9-]{36}))?$/.exec(path);
     if(!action)return response(404,{state:'BLOCKED',reason:'API_ROUTE_INVALID'});
     const name=action[1],id=action[2];
     if((['pending','prepare','result','supersede-review'].includes(name!)?'GET':'POST')!==method)return response(405,{state:'BLOCKED',reason:'API_METHOD_INVALID'});
@@ -42,7 +46,10 @@ export class ApiReleaseController {
       return response(200,job?.result??{state:job?.pending?'RUNNING':'RECONCILIATION_REQUIRED',id,operation,mode:this.options.runtime.mode,
         ...(operatorStep?{operatorStep}:{})});
     }
-    if(this.busy())return response(409,{state:'BLOCKED',reason:'API_OPERATION_IN_PROGRESS'});
+    if(this.busy()){
+      if(name==='reconcile'&&id&&this.jobs.get(id)?.pending)return response(202,{state:'RUNNING',id});
+      return response(409,{state:'BLOCKED',reason:'API_OPERATION_IN_PROGRESS'});
+    }
     if(['prepare','confirm','install'].includes(name!)&&this.options.runtime.assistedCommandMs!==undefined&&
       !hasAssistedSessionBudget(context.expiresAt))return response(200,{state:'BLOCKED',reason:'API_ASSISTED_SESSION_TOO_SHORT',
         stops:['API_ASSISTED_SESSION_TOO_SHORT'],assisted:true});
@@ -93,14 +100,16 @@ export class ApiReleaseController {
     if(name==='install'&&(context.owner!==this.owner||id!==this.approvedId))return response(403,{state:'BLOCKED',reason:'API_WINDOW_CONFIRMATION_REQUIRED'});
     const operation=this.options.read().operations.find(op=>op.id===id);
     if(!operation)return response(404,{state:'BLOCKED',reason:'API_OPERATION_MISSING'});
-    if(name==='install'&&nativeProcess(operation.baseline.process)&&!hasNativeSessionBudget(context.expiresAt,0))
-      return response(409,{state:'BLOCKED',reason:'API_NATIVE_SESSION_TOO_SHORT'});
+    if(name==='continue-dispatch'&&(headers['x-update-manager-api-consent']!=='API_CONTINUE_DISPATCH_ONLY'||
+       !Number.isSafeInteger(context.expiresAt)||context.expiresAt!<=Date.now()))return response(403,{state:'BLOCKED',reason:'API_CONFIRMATION_REQUIRED'});
+    const coordinator=this.get();
     const job:{pending:boolean;result?:unknown}={pending:true};this.jobs.set(id,job);
     const generation=this.generation,valid=()=>context.valid()&&generation===this.generation;
-    const work=name==='install'?this.get().execute(id,valid,context.expiresAt):this.get().reconcile(id,valid);
+    const revocation=this.revocation,observing=()=>!this.closed;
+    const work=name==='install'?coordinator.execute(id,valid,context.expiresAt,observing,()=>revocation===this.revocation):
+      name==='continue-dispatch'?coordinator.continueNativeDispatch(id,valid,context.expiresAt!,observing):
+      coordinator.reconcile(id,valid,observing);
     void work.then(result=>{job.result=result;job.pending=false},()=>{job.result={state:'RECONCILIATION_REQUIRED',reason:'API_JOURNAL_OR_OPERATION_UNCERTAIN',id};job.pending=false});
-    const pollUntil = name === 'install' && nativeProcess(operation.baseline.process)
-      ? Math.min(Date.now() + API_NATIVE_EXECUTION_MIN_MS, context.expiresAt!, operation.windowEnds) : undefined;
-    return response(202,{state:'RUNNING',id,mode:this.options.runtime.mode,pollUntil});
+    return response(202,{state:'RUNNING',id,mode:this.options.runtime.mode});
   }
 }

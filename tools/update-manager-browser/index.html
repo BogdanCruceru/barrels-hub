@@ -476,7 +476,7 @@
     if(localEnded)return;
     if(target.value==='development-test'){reset();selected=null;devtestInvalidation=fetch('/devtest-web-approval/invalidate',{method:'POST',headers:{'X-Update-Manager-Request':'1'},credentials:'same-origin',cache:'no-store'}).then(r=>r.ok,()=>false);empty.textContent=updates.value?'Apasă „Verifică și instalează”. Vei confirma separat instalarea.':'Alege o actualizare pentru a continua.';return;}
     reset();const n=generation;selected=configuration?.candidates.find(item=>item.selection===updates.value) || null;syncPending=!!selected;setButton();
-    if(apiChoice()){syncPending=false;setButton();result.textContent='Actualizare API Commercial: verificările, mentenanța și jurnalul sunt obligatorii.';oneMessage('Actualizare API Commercial: prima oprire necesită un singur pas asistat în consola Railway. Verificările, mentenanța și jurnalul sunt obligatorii; restul procedurii este verificat automat.');await loadApiRecovery();return;}
+    if(apiChoice()){syncPending=false;setButton();result.textContent='Actualizare API Commercial: verificările și jurnalul sunt obligatorii.';await loadApiRecovery();return;}
 
     if(!selected)return;
     const item=selected;if(!await waitForRef(item.selection) || n!==generation || selected!==item){if(n===generation){selected=null;setButton();empty.textContent='Ref-ul aprobat nu este disponibil. Reîncearcă.';}return;}
@@ -729,8 +729,7 @@
     API_CONFIRMATION_EVIDENCE_CHANGED:'Verificarea de după OK a găsit dovezi indisponibile sau schimbate. Actualizarea nu a pornit.',
     API_CONFIRMATION_EVIDENCE_UNAVAILABLE:'Dovezile Railway și de recuperare nu au putut fi reverificate după OK.',
     API_CONFIRMATION_JOURNAL_UNVERIFIED:'Înregistrarea confirmării locale nu a putut fi verificată. Consultă jurnalul înainte de o nouă încercare.',
-    API_NATIVE_SESSION_TOO_SHORT:'Sesiunea locală nu mai are timp suficient pentru actualizarea API. Închide și redeschide Update Manager pentru o sesiune nouă.',
-    API_NATIVE_RECOVERY_TIME_REQUIRED:'Valabilitatea profilului de recuperare este prea scurtă pentru actualizarea API.',
+    API_NATIVE_RECOVERY_TIME_REQUIRED:'Profilul de recuperare aplicabil operațiunii trebuie verificat din nou înainte de deployment.',
     API_REVIEW_SESSION_MISMATCH:'Sesiunea s-a schimbat după verificare. Reia actualizarea dintr-o sesiune nouă.',
     API_RAILWAY_SESSION_REQUIRED:'Conexiunea Railway nu mai este activă. Reconectează Railway și reia verificarea.',
     CSRF_CHECK_FAILED:'Verificarea de securitate a cererii locale a eșuat. Redeschide Update Manager.',
@@ -749,6 +748,7 @@
     if(data.scope!=='API_ONLY'||data.targetId!=='commercial'||data.candidate!=='70ec476ccbc87f20f92b3692dec3d8181b0bf664'||data.authorizedToDeploy!==false)throw Error('API_RESPONSE_INVALID');
     return data;
   };
+  let apiContinuationId=null;
   function apiRecoveryControl(id){
     const existing=oneRecovery.querySelector('[data-api-recovery]');if(existing)existing.remove();
     const box=document.createElement('div');box.dataset.apiRecovery='1';
@@ -756,10 +756,23 @@
     const check=add(box,'button','Verifică rezultatul API');check.type='button';
     check.addEventListener('click',async()=>{
       if(oneBusy||localEnded)return;oneBusy=true;setButton();
+      apiContinuationId=null;
       try{await apiRequest('/api-release/reconcile?id='+encodeURIComponent(id),true);await waitApiResult(id,generation)}
       catch{oneMessage('RECONCILIATION_REQUIRED — verificarea API nu este disponibilă. Nicio operațiune găzduită nu este repetată.')}
       finally{oneBusy=false;await loadApiRecovery();setButton()}
     });
+    if(apiContinuationId===id){
+      const dispatch=add(box,'button','Continuă doar deploymentul API');dispatch.type='button';
+      dispatch.addEventListener('click',async()=>{
+        if(oneBusy||localEnded||!confirm('Autorizezi numai deploymentul API Commercial 70ec476 pentru operațiunea '+id+'? Oprirea rămâne în jurnal și nu va fi repetată.'))return;
+        oneBusy=true;apiContinuationId=null;setButton();
+        try{
+          await apiRequest('/api-release/continue-dispatch?id='+encodeURIComponent(id),true,{'X-Update-Manager-Api-Consent':'API_CONTINUE_DISPATCH_ONLY'});
+          await waitApiResult(id,generation);
+        }catch(error){oneMessage(apiErrorMessage(error?.message)||'Rezultatul continuării este necunoscut. Deschide verificarea rezultatului API.');}
+        finally{oneBusy=false;await loadApiRecovery();setButton()}
+      });
+    }
     if(id==='f63ec923-6ac8-4047-b802-e3a8341ab87b'){
       const recover=add(box,'button','Verifică recuperarea generației API');recover.type='button';
       recover.addEventListener('click',async()=>{
@@ -834,7 +847,10 @@
     if(diagnostic?.readOnly===true){
       if(diagnostic.status==='SIGNAL_UNCONFIRMED')messages.push('Semnalul SIGTERM nu este confirmat; absența marcajului nu demonstrează lipsa efectului.');
       if(diagnostic.status==='DRAIN_OR_EXIT_UNCONFIRMED')messages.push('Drain-ul sau terminarea procesului nu sunt confirmate.');
-      if(diagnostic.status==='NATIVE_STOP_UNCONFIRMED')messages.push('Oprirea nativă sau drain-ul API nu sunt confirmate. Nu se repetă oprirea și nu se pornește alt deployment.');
+      if(diagnostic.status==='NATIVE_STOP_UNCONFIRMED'){
+        if(diagnostic.oldIdentity===true&&diagnostic.oldProcess==='STOPPED')messages.push('Railway arată replica STOPPED. Lipsește dovada EXITED necesară pentru continuare.');
+        else messages.push('Lipsesc dovezi pentru drain-ul și ieșirea procesului API.');
+      }
       if(diagnostic.status==='IDENTITY_DRIFT')messages.push('Identitatea procesului vechi nu mai corespunde; procedura rămâne blocată.');
       if(diagnostic.relaunch===true||diagnostic.contradictions===true)messages.push('Există relansare sau dovezi contradictorii. Este necesar diagnosticul înaintea oricărei continuări.');
       if(diagnostic.oldIdentity===true&&diagnostic.oldProcess==='RUNNING')messages.push('Replica veche este RUNNING acum; continuitatea procesului nu este demonstrată.');
@@ -842,11 +858,15 @@
     }
     return messages;
   }
-  async function waitApiResult(id,revision,pollUntil){
-    const now=Date.now();
-    const deadline=Number.isSafeInteger(pollUntil)?Math.min(pollUntil,now+20*60*1000):now+15*60*1000;
-    while(!localEnded&&revision===generation&&Date.now()<deadline){
+  async function waitApiResult(id,revision){
+    while(!localEnded&&revision===generation){
       const data=await apiRequest('/api-release/result?id='+encodeURIComponent(id));
+      if(data.state==='AWAITING_AUTHENTICATION'||data.state==='AWAITING_DISPATCH_CONFIRMATION'){
+        clearApiOperatorStep();pauseProgress();
+        apiContinuationId=data.state==='AWAITING_DISPATCH_CONFIRMATION'?id:null;
+        oneMessage(apiErrorMessage(data.reason)||(apiContinuationId?'Oprirea a fost verificată. Confirmă separat continuarea cu deploymentul API.':'Deploymentul este în jurnal. Redeschide Update Manager și alege Verifică rezultatul API pentru verificarea autentificată.'));
+        apiRecoveryControl(id);return;
+      }
       if(data.state==='VERIFIED_SUCCESS'){
         clearApiOperatorStep();
         progressStep('install','done','API instalat');progressStep('result','done','Readiness, sesiune și workere verificate');
@@ -864,7 +884,7 @@
       progressStep('install','active',step==='SIGNAL'?'Se verifică drain-ul și ieșirea procesului':step==='REMOVE'?'Se verifică oprirea deploymentului vechi':step==='DISPATCH'?'Se verifică noul API':'Operațiune API în curs');
       await new Promise(resolve=>setTimeout(resolve,1500));
     }
-    clearApiOperatorStep();if(!localEnded){pauseProgress();oneMessage('RECONCILIATION_REQUIRED — intervalul de verificare a expirat. Nu se repetă instalarea API.');apiRecoveryControl(id)}
+    clearApiOperatorStep();
   }
   async function runApiInstall(){
     if(oneClick.disabled||oneBusy||localEnded)return;const revision=generation;let operationId=null,confirming=false;
@@ -906,7 +926,7 @@
       operationId=approved.id;apiPending=[{id:operationId}];progressStep('confirmation','done','Fereastră și operațiune confirmate');
       const started=await apiRequest('/api-release/install?id='+encodeURIComponent(operationId),true);
       if(started.state!=='RUNNING'||started.id!==operationId)throw Error('API_RESPONSE_INVALID');
-      await waitApiResult(operationId,revision,started.pollUntil);
+      await waitApiResult(operationId,revision);
     }catch(error){
       pauseProgress();
       const message=apiErrorMessage(error?.message);

@@ -97,18 +97,20 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
         return 'UNKNOWN';
       }catch{return 'UNKNOWN'}finally{handoff=undefined}
     },
-    async waitForDrain(operation){
+    async waitForDrain(operation,observing=()=>true){
       if(!automatic)return seal(await readApiDrain(options.credentials,operation));
-      const end=Math.min(Date.now()+90000,operation.windowEnds);
       let drain=await readApiDrain(options.credentials,operation);
-      while(drain.status!=='COMPLETE'&&!drain.contradictions&&!drain.relaunch&&Date.now()<end){
+      // A terminal provider state with missing evidence is explicitly unverified.
+      // A transitional replica is observed without imposing an operation deadline.
+      while(drain.status!=='COMPLETE'&&!drain.contradictions&&!drain.relaunch&&
+        ['RUNNING','STOPPING','STOP_REQUESTED'].includes(drain.oldProcess??'')&&observing()){
         await sleep(1000);drain=await readApiDrain(options.credentials,operation);
       }
       return seal(drain);
     },
     async safeBoundary(operation,step){
       const storageObjects=operation.baseline.storageObjects;
-      if(!options.executionEnabled||Date.now()>=operation.windowEnds||typeof storageObjects!=='number'||!Number.isSafeInteger(storageObjects)||storageObjects<0)return false;
+      if(!options.executionEnabled||(!automatic&&Date.now()>=operation.windowEnds)||typeof storageObjects!=='number'||!Number.isSafeInteger(storageObjects)||storageObjects<0)return false;
       const [data,source,recovery]=await Promise.all([readApiRailway(options.credentials,operation.baseline.deploymentId),collectVerifiedApiSource(),collectApiRecovery(options.recovery,storageObjects)]);
       if(!sourceValid(source)||!recovery||recovery.hash!==operation.checkpointHash||recovery.expiresAt<=Date.now()||
         !apiOldIdentity(data.old,operation.baseline)||!apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||
@@ -134,30 +136,39 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
         {id:operation.baseline.deploymentId},()=>valid()&&Date.now()<operation.windowEnds);
       return Object.keys(response).length===1&&response[automatic?'deploymentStop':'deploymentRemove']===true?'ACKNOWLEDGED':'UNKNOWN';
     },
-    async waitForRemoval(operation){
+    async waitForRemoval(operation,observing=()=>true){
       const end=Math.min(Date.now()+60000,operation.windowEnds);
-      while(Date.now()<end){
+      while(observing()&&(automatic||Date.now()<end)){
         const data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
         if(!apiOldIdentity(data.old,operation.baseline)||!apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data)||data.old.instances[0].status!=='EXITED')return false;
+        if(!Array.isArray(data.api.activeDeployments)||data.api.activeDeployments.some((d:any)=>d.id!==operation.baseline.deploymentId)||
+          configuration(data)!==operation.baseline.configurationHash)return false;
         if((automatic||data.old.status==='REMOVED')&&data.old.deploymentStopped===true&&data.api.activeDeployments.length===0&&
           (data.old.canRedeploy===true||data.old.canRollback===true)&&configuration(data)===operation.baseline.configurationHash)return true;
         await sleep(1000);
       }return false;
     },
+    async continuationExpiry(operation){
+      if(!automatic||!options.executionEnabled||typeof operation.baseline.storageObjects!=='number')return null;
+      const recovery=await collectApiRecovery(options.recovery,operation.baseline.storageObjects);
+      return recovery?.hash===operation.checkpointHash?recovery.expiresAt:null;
+    },
     async dispatch(operation,permit,valid=()=>true){
-      if(!valid()||!options.executionEnabled||Date.now()>=operation.windowEnds||!consumeApiMutationPermit(permit,operation,'DISPATCH'))return {deploymentId:null};
+      if(!valid()||!options.executionEnabled||(!automatic&&Date.now()>=operation.windowEnds)||!consumeApiMutationPermit(permit,operation,'DISPATCH'))return {deploymentId:null};
       const response=await apiRailwayRequest(options.credentials,'mutation ApiDeploy($serviceId:String!,$environmentId:String!,$commitSha:String!){serviceInstanceDeployV2(serviceId:$serviceId,environmentId:$environmentId,commitSha:$commitSha)}',
-        {serviceId:target.apiServiceId,environmentId:target.environmentId,commitSha:profile.candidate},()=>valid()&&Date.now()<operation.windowEnds);
+        {serviceId:target.apiServiceId,environmentId:target.environmentId,commitSha:profile.candidate},()=>valid()&&(automatic||Date.now()<operation.windowEnds));
       return {deploymentId:Object.keys(response).length===1&&apiUuid(response.serviceInstanceDeployV2)?response.serviceInstanceDeployV2:null};
     },
-    async postcheck(operation,deploymentId,valid=()=>true){
+    async postcheck(operation,deploymentId,valid=()=>true,authenticatedSession=valid){
       const end=Date.now()+10*60000;let data:any;
-      while(valid()&&Date.now()<end){
+      while(valid()&&(automatic||Date.now()<end)){
         data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
         const active=data.api.activeDeployments;
         if(!apiOldIdentity(data.old,operation.baseline)||(!automatic&&data.old.status!=='REMOVED')||data.old.deploymentStopped!==true||data.old.instances[0].status!=='EXITED'||
           !apiWebUnchanged(data,operation.baseline)||!apiEnvironmentStable(data,deploymentId)||!Array.isArray(active)||active.length>1||
           active.some((d:any)=>d.id!==deploymentId||d.meta?.commitHash!==profile.candidate||['FAILED','CRASHED','REMOVED'].includes(d.status)))throw Error('API_POSTCHECK_IDENTITY_FAILED');
+        const history=data.deployments?.edges?.find((edge:any)=>edge.node?.id===deploymentId)?.node;
+        if(automatic&&history&&['FAILED','CRASHED','REMOVED','SKIPPED'].includes(history.status))throw Error('API_CANDIDATE_FAILED');
         if(active.length===1&&active[0].status==='SUCCESS')break;await sleep(1500);
       }
       const active=data?.api?.activeDeployments;
@@ -171,7 +182,8 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
         apiConfigurationHash(candidateSnapshot.snapshot.variables)!==apiConfigurationHash(data.snapshot.variables)||
         apiConfigurationHash(candidate.meta.serviceManifest)!==apiConfigurationHash(expectedManifest))throw Error('API_POSTCHECK_UNCONFIRMED');
       let app:Awaited<ReturnType<NativeApiRuntimeOptions['appSession']>>|undefined;
-      const abort=new AbortController(),cancellation=setInterval(()=>{if(!valid())abort.abort()},250);
+      if(!authenticatedSession())throw Error('API_POSTCHECK_AUTH_REQUIRED');
+      const abort=new AbortController(),cancellation=setInterval(()=>{if(!valid()||!authenticatedSession())abort.abort()},250);
       try{
         app=await options.appSession(abort.signal);
         const [database,ready,authenticated,logs]=await Promise.all([inspectCommercialDatabase(data.variables),collectCommercialApiReadiness(),
@@ -187,14 +199,17 @@ function createCommercialAdapter(options:Omit<NativeApiRuntimeOptions,'ssh'>,aut
           singleGeneration:valid()&&apiEnvironmentStable(after,deploymentId)&&after.api.activeDeployments.length===1&&after.api.activeDeployments[0].id===deploymentId&&
             after.api.activeDeployments[0].status==='SUCCESS'&&after.api.activeDeployments[0].meta?.commitHash===profile.candidate&&
             after.api.activeDeployments[0].instances?.length===1&&after.api.activeDeployments[0].instances[0].id===candidate.instances[0].id&&after.api.activeDeployments[0].instances[0].status==='RUNNING'});
-      }finally{clearInterval(cancellation);abort.abort();await app?.dispose?.().catch(()=>false)}
+      }catch(error){if(!authenticatedSession())throw Error('API_POSTCHECK_AUTH_REQUIRED');throw error}
+      finally{clearInterval(cancellation);abort.abort();await app?.dispose?.().catch(()=>false)}
     },
     async diagnose(operation){
       const data=await readApiRailway(options.credentials,operation.baseline.deploymentId);
       const native=nativeProcess(operation.baseline.process);
       const identity=apiOldIdentity(data.old,operation.baseline),signal=operation.steps.find(s=>s.kind===(native?'REMOVE':'SIGNAL'));
       const drain=signal?await readApiDrain(options.credentials,operation):null;
-      return {readOnly:true,status:!identity?'IDENTITY_DRIFT':!signal?'NO_SIGNAL_CLAIM':native?(drain?.status==='COMPLETE'?'STOPPED_BEFORE_DISPATCH':'NATIVE_STOP_UNCONFIRMED'):drain?.signalMarkers===0?'SIGNAL_UNCONFIRMED':
+      const retired=drain?.status==='COMPLETE'&&apiEnvironmentStable(data)&&apiWebUnchanged(data,operation.baseline)&&
+        Array.isArray(data.api.activeDeployments)&&data.api.activeDeployments.length===0;
+      return {readOnly:true,status:!identity?'IDENTITY_DRIFT':!signal?'NO_SIGNAL_CLAIM':native?(retired?'STOPPED_BEFORE_DISPATCH':'NATIVE_STOP_UNCONFIRMED'):drain?.signalMarkers===0?'SIGNAL_UNCONFIRMED':
           drain?.status==='COMPLETE'?'STOPPED_BEFORE_DISPATCH':'DRAIN_OR_EXIT_UNCONFIRMED',
         oldIdentity:identity,oldStatus:data.old?.status,oldProcess:identity?data.old.instances[0].status:'UNKNOWN',
         webUnchanged:apiWebUnchanged(data,operation.baseline),signalMarkers:drain?.signalMarkers??null,

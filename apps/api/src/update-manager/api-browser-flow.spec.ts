@@ -121,12 +121,15 @@ describe('API graphical flow — real local browser, simulated Railway, temporar
   expect(await h.page.getByRole('textbox',{name:'Comanda unică pentru consola API Commercial'}).count()).toBe(0);
   expect(readApiReleaseOperations(h.file).operations[0]?.status).toBe('VERIFIED_SUCCESS');
  });
- it('uses a bounded Desktop session and refuses native admission when it has too little time left',async()=>{
+ it('allows native admission late in a bounded Desktop session and rejects requests after expiry',async()=>{
   const h=await setup({},true),now=Date.now();
   expect((await h.opened!.headerValue('set-cookie'))).toMatch(/Max-Age=1500(?:;|$)/);
-  vi.setSystemTime(now+4*60000);
+  vi.setSystemTime(now+24*60000);
+  let displayed=false;
+  h.page.on('dialog',async d=>{displayed=true;await d.dismiss()});
   await h.page.click('#primary-oneclick');
-  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain('Sesiunea locală nu mai are timp suficient');
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain('a fost anulată');
+  expect(displayed).toBe(true);
   expect(readApiReleaseOperations(h.file).operations).toEqual([]);
   expect(h.simulation.calls()).toEqual(['PREFLIGHT']);
   vi.setSystemTime(now+25*60000+1000);

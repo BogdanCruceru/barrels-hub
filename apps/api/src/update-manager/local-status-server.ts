@@ -174,7 +174,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
   };
   const clearOneClickReview = (owner: Session) => { const review = owner.sharedOneClickReview; if (review) { review.credentialAbort?.abort(); review.credentialAbort = undefined; if (review.credentialTimer) clearTimeout(review.credentialTimer); review.credential = undefined; review.credentialExpiresAt = undefined; owner.sharedOneClickReview = undefined; } };
   const invalidateShared = (owner: Session) => { clearOneClickReview(owner); if (owner.sharedApproval) { owner.sharedApproval = undefined; owner.sharedLive = undefined; owner.sharedSnapshot = undefined; owner.sharedGeneration = (owner.sharedGeneration ?? 0) + 1; } };
-  const invalidateCredentialConfirmations = (owner: Session) => { apiController?.invalidate(); clearOneClickReview(owner); owner.sharedApproval = undefined; owner.sharedLive = undefined; owner.sharedSnapshot = undefined; owner.sharedGeneration = (owner.sharedGeneration ?? 0) + 1; owner.approval = undefined; owner.devtestWebApproval = undefined; owner.devtestLive = undefined; owner.clientWebApproval = undefined; owner.sharedReview = undefined; owner.devtestReview = undefined; };
+  const invalidateCredentialConfirmations = (owner: Session) => { apiController?.revoke(); clearOneClickReview(owner); owner.sharedApproval = undefined; owner.sharedLive = undefined; owner.sharedSnapshot = undefined; owner.sharedGeneration = (owner.sharedGeneration ?? 0) + 1; owner.approval = undefined; owner.devtestWebApproval = undefined; owner.devtestLive = undefined; owner.clientWebApproval = undefined; owner.sharedReview = undefined; owner.devtestReview = undefined; };
   const credentialError = (error: unknown) => error instanceof Error && ["TERMINAL_UNAVAILABLE", "CREDENTIAL_CANCELLED", "CREDENTIAL_TIMEOUT", "CREDENTIAL_REJECTED", "CREDENTIAL_WRONG_TARGET", "CREDENTIAL_VALIDATION_UNAVAILABLE", "CREDENTIAL_SAVE_FAILED"].includes(error.message) ? error.message : "CREDENTIAL_UNAVAILABLE";
   const appSessionFailures = new Set(["SESSION_VAULT_UNAVAILABLE", "SESSION_DIALOG_UNAVAILABLE", "SESSION_DIALOG_START_FAILED", "SESSION_DIALOG_PROCESS_FAILED", "SESSION_DIALOG_CANCELLED", "SESSION_DIALOG_TIMEOUT", "SESSION_DIALOG_INVALID_RESPONSE", "SESSION_AUTH_UNAVAILABLE", "SESSION_CANCELLED"]);
   const invalidateSharedSelection = (owner: Session, id: string, selection?: string, sha?: string | null) => {
@@ -201,7 +201,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
     const sharedReview = /^\/web-only-reconcile\?id=([a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12})$/.exec(req.url ?? "");
     const configMigration = /^\/oauth\/devtest-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
     const commercialConfigMigration = /^\/oauth\/commercial-config\/migration\/(review|stage|save)(?:\?review=([a-f0-9]{64}))?$/.exec(req.url ?? "");
-    const apiAction=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile|supersede-review|supersede)(?:\?id=[a-f0-9-]{36})?$/.test(req.url??'');
+    const apiAction=/^\/api-release\/(pending|prepare|enable-journal|confirm|install|result|reconcile|continue-dispatch|supersede-review|supersede)(?:\?id=[a-f0-9-]{36})?$/.test(req.url??'');
     if (req.method !== "GET" && !(req.method === "POST" && ((apiAction && apiController) || configMigration || commercialConfigMigration || (oauth && (req.url === "/oauth/start" || req.url === "/oauth/devtest-config/start" || req.url === "/oauth/commercial-config/start" || req.url === "/logout")) || approvalAction || intentAction || clientApproval || clientIntent || devtestWebApprovalAction || devtestReconciliationAction || sharedReview || (req.url === "/devtest-app-session/revoke" || req.url === "/client-app-session/revoke") || req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove" || req.url === "/web-only-oneclick" || req.url === "/web-only-oneclick/credential" || req.url === "/web-only-oneclick/cancel" || req.url === "/web-only-approval" || req.url === "/web-only-confirm" || req.url === "/web-only-install" || req.url === "/devtest-web-live-confirm" || req.url === "/devtest-web-install" || req.url === "/client-web-approval/invalidate" || req.url === "/devtest-approval/invalidate" || req.url === "/devtest-web-approval/invalidate"))) return send(res, 405, "METHOD NOT ALLOWED");
     const origin = req.headers.origin;
     if (origin !== undefined && origin !== `http://${host}`) return send(res, 403, "ORIGIN_INVALID");
@@ -631,7 +631,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
           if (!req.aborted && !res.destroyed) return send(res, 409, JSON.stringify({ state: "BLOCKED", reason: error instanceof MigrationFailure && MIGRATION_ERRORS.includes(error.code) ? error.code : "PROVIDER_UNAVAILABLE", authorizedToDeploy: false }), "application/json; charset=utf-8");
         } finally { configMigrationBusy = false; }
       }
-      if (req.url === "/logout") { invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
+      if (req.url === "/logout") { apiController?.revoke(); invalidate(); res.setHeader("Set-Cookie", "um_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0"); return send(res, 200, "SIGNED_OUT"); }
       if (req.url === "/devtest-project-credential/replace" || req.url === "/devtest-project-credential/remove" || req.url === "/client-project-credential/replace" || req.url === "/client-project-credential/remove" || req.url === "/commercial-project-credential/replace" || req.url === "/commercial-project-credential/remove") {
         const owner = session, control = liveForTarget(req.url?.startsWith("/commercial-")?"commercial":req.url?.startsWith("/client-") ? "client-production" : "development-test")?.projectCredentials;
         if (!control) return send(res, 403, "CREDENTIAL_UNAVAILABLE");
@@ -1026,7 +1026,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       return send(res, 200, JSON.stringify({ diagnostics, instanceId: report.instanceId, status: report.status, source: report.source, observedAt: report.observedAt, authorizedToDeploy: false, services: { api: project("api"), web: project("web") } }), "application/json; charset=utf-8");
     } catch { return send(res, 503, JSON.stringify({ status: "UNKNOWN", authorizedToDeploy: false }), "application/json; charset=utf-8"); }
   });
-  server.on("close", () => { invalidate(); store?.close(); store = undefined; });
+  server.on("close", () => { apiController?.close(); invalidate(); store?.close(); store = undefined; });
   return server;
 }
 

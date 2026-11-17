@@ -4,18 +4,18 @@ import { randomUUID } from 'node:crypto';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, managedProcess, nativeProcess, type ApiBaseline } from './api-release-profile';
 import type { ApiSupersessionProof } from './api-maintenance-runtime';
-import { API_ADMISSION_MS, API_ASSISTED_COMMAND_MS } from './api-maintenance-timing';
+import { API_ADMISSION_MS, API_ASSISTED_COMMAND_MS, API_OPERATION_AUTHORIZATION_MS } from './api-maintenance-timing';
 import { validColdStopProof } from './api-cold-recovery';
 
 export type ApiStep = 'SIGNAL' | 'REMOVE' | 'DISPATCH';
 export type ApiStepResult = 'RECORDED' | 'CONFIRMED' | 'UNKNOWN';
 export type ApiMutationPermit = Readonly<{ kind:'API_MUTATION_PERMIT' }>;
-const permits=new WeakMap<object,{used:boolean;id:string;step:ApiStep;journal:ApiReleaseJournal}>();
+const permits=new WeakMap<object,{used:boolean;id:string;step:ApiStep;journal:ApiReleaseJournal;expiresAt:number}>();
 export function consumeApiMutationPermit(permit:unknown,operation:ApiOperation,step:ApiStep):boolean{
   const p=permit&&typeof permit==='object'?permits.get(permit):undefined;
   if(!p||p.used||p.id!==operation.id||p.step!==step)return false;
   const stored=p.journal.inspect(p.id);
-  if(!stored||stored.status!=='RUNNING'||stored.windowEnds<=Date.now()||stored.windowEnds!==operation.windowEnds||stored.evidenceHash!==operation.evidenceHash||
+  if(!stored||stored.status!=='RUNNING'||p.expiresAt<=Date.now()||stored.windowEnds!==operation.windowEnds||stored.evidenceHash!==operation.evidenceHash||
     JSON.stringify(stored.baseline)!==JSON.stringify(operation.baseline)||!stored.steps.some(s=>s.kind===step&&s.outcome==='RECORDED'))return false;
   p.used=true;return true;
 }
@@ -84,9 +84,10 @@ export class ApiReleaseJournal {
   prepare(baseline: ApiBaseline, evidenceHash: string, checkpointHash: string, windowEnds: number, now = Date.now()): ApiOperation {
     this.require();
     if (!validApiBaseline(baseline) || !apiDigest(evidenceHash) || !apiDigest(checkpointHash) || !Number.isSafeInteger(now) ||
-        !Number.isSafeInteger(windowEnds) || windowEnds <= now || windowEnds > now + 90 * 60_000) throw Error('API_APPROVAL_INVALID');
+        !Number.isSafeInteger(windowEnds) || windowEnds <= now || windowEnds > now + API_OPERATION_AUTHORIZATION_MS) throw Error('API_APPROVAL_INVALID');
     const target = approvedWebOnlyTarget(profile.targetId)!;
-    const id = randomUUID(), approvalId = randomUUID(), startBy = Math.min(now + API_ADMISSION_MS, windowEnds);
+    const id = randomUUID(), approvalId = randomUUID();
+    const startBy = nativeProcess(baseline.process) ? windowEnds : Math.min(now + API_ADMISSION_MS, windowEnds);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const recovered=this.list().find(op=>op.administrativeDisposition==='UNKNOWN_SUPERSEDED'&&JSON.stringify(op.supersededBy)===JSON.stringify(baseline));
@@ -167,7 +168,35 @@ export class ApiReleaseJournal {
       this.db.prepare("UPDATE api_release_operations SET status='RUNNING' WHERE attempt_id=?").run(id);
       this.db.prepare("UPDATE attempts SET state='DISPATCH_RECORDED' WHERE id=?").run(id);
       this.db.exec('COMMIT');
-      const permit=Object.freeze({kind:'API_MUTATION_PERMIT' as const});permits.set(permit,{used:false,id,step,journal:this});return permit;
+      return this.permit(id, step, operation.windowEnds);
+    } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_STEP_BLOCKED'); }
+  }
+  private permit(id: string, step: ApiStep, expiresAt: number): ApiMutationPermit {
+    const permit = Object.freeze({ kind: 'API_MUTATION_PERMIT' as const });
+    permits.set(permit, { used: false, id, step, journal: this, expiresAt });
+    return permit;
+  }
+  /** Fresh dispatch-only consent after independent drain/exit verification. Never reclaims Stop. */
+  claimNativeContinuation(id: string, expiresAt: number, evidenceHash: string, now = Date.now()): ApiMutationPermit {
+    this.require();
+    if (!apiDigest(evidenceHash) || !Number.isSafeInteger(now) || !Number.isSafeInteger(expiresAt) ||
+        expiresAt <= now || expiresAt > now + API_OPERATION_AUTHORIZATION_MS) throw Error('API_STEP_BLOCKED');
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      const operation = this.inspect(id);
+      if (!operation || !nativeProcess(operation.baseline.process) || !['STOPPED','RUNNING'].includes(operation.status) ||
+          operation.steps.length !== 1 || operation.steps[0]?.kind !== 'REMOVE') throw Error('API_STEP_BLOCKED');
+      this.assertNoPending(id);
+      const target = approvedWebOnlyTarget(profile.targetId)!;
+      this.db.prepare('INSERT INTO approvals VALUES (?,?,?,?,?,?,?,?,?,?,?)').run(randomUUID(), profile.repository, profile.candidate,
+        target.projectId, target.environmentId, target.apiServiceId, target.webServiceId, `API_NATIVE_DISPATCH_CONTINUATION:${id}`,
+        new Date(now).toISOString(), new Date(expiresAt).toISOString(), evidenceHash);
+      this.db.prepare("UPDATE api_release_steps SET outcome='CONFIRMED' WHERE attempt_id=? AND kind='REMOVE'").run(id);
+      this.db.prepare('INSERT INTO api_release_steps VALUES (?,?,?,?,NULL)').run(id, 'DISPATCH', now, 'RECORDED');
+      this.db.prepare("UPDATE api_release_operations SET status='RUNNING' WHERE attempt_id=?").run(id);
+      this.db.prepare("UPDATE attempts SET state='DISPATCH_RECORDED' WHERE id=?").run(id);
+      this.db.exec('COMMIT');
+      return this.permit(id, 'DISPATCH', expiresAt);
     } catch { try { this.db.exec('ROLLBACK'); } catch {} throw Error('API_STEP_BLOCKED'); }
   }
   confirm(id: string, step: ApiStep, deploymentId: string | null = null): void {

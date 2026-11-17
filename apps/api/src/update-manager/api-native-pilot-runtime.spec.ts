@@ -4,7 +4,7 @@ import { join,resolve,sep } from 'node:path';
 import { afterEach,beforeEach,describe,expect,it,vi } from 'vitest';
 const f=vi.hoisted(()=>({source:null as any,ready:null as any,recovery:null as any,database:null as any,data:null as any,
   cfg:true,stable:true,auth:true,logs:true,dbTrusted:true,sourceTrusted:true,previous:null as any,coldProof:null as any,readHook:null as null|(()=>void),
-  drain:'WAIT',remove:'OK',dispatch:'OK',mutations:[] as string[],databaseReads:0,candidateSnapshotDrift:false,candidateManifestDrift:false}));
+  drain:'WAIT',remove:'OK',dispatch:'OK',stopPending:false,candidatePending:false,mutations:[] as string[],databaseReads:0,candidateSnapshotDrift:false,candidateManifestDrift:false}));
 vi.mock('./github-candidate',()=>({collectVerifiedApiSource:async()=>f.source,isTrustedApiSource:(v:any)=>f.sourceTrusted&&v===f.source}));
 vi.mock('./api-recovery-profile',()=>({collectApiRecovery:async()=>f.recovery}));
 vi.mock('./api-commercial-inspection',()=>({inspectCommercialDatabase:async()=>{f.databaseReads++;return f.database},isApiDatabaseInspection:(v:any)=>f.dbTrusted&&v===f.database}));
@@ -27,13 +27,14 @@ vi.mock('./api-railway-observation',()=>({
   readApiDrain:async(_credentials:any,op:any)=>{
     const complete=f.drain==='COMPLETE';
     if(complete){f.data.old.instances[0].status='EXITED';f.data.old.deploymentStopped=true}
-    return{operationId:op.id,status:complete?'COMPLETE':'UNVERIFIED',pending:complete?0:1,unresolved:0,oldInstance:op.baseline.instanceId,
+    return{operationId:op.id,status:complete?'COMPLETE':'UNVERIFIED',pending:complete||f.drain==='LOG_ONLY'?0:1,unresolved:0,oldInstance:op.baseline.instanceId,
       processExit:complete?'EXITED':'UNVERIFIED',relaunch:f.drain==='RELAUNCH',contradictions:f.drain==='CONTRADICTION',signalMarkers:complete&&op.baseline.process.kind!=='RAILWAY_NATIVE_V1'?1:0,
-      appCloseEvidence:'COMPOSITE_ONLY',numericExitCodeVerified:false};
+      appCloseEvidence:'COMPOSITE_ONLY',numericExitCodeVerified:false,oldProcess:f.data.old.instances[0].status};
   },readApiStartupLogs:async()=>f.logs,
   apiRailwayRequest:async(_credentials:any,query:string)=>{
     if(query.includes('ApiNativeStop')){
-      f.mutations.push('STOP');f.data.old.deploymentStopped=true;f.data.old.instances[0].status='EXITED';f.data.api.activeDeployments=[];
+      f.mutations.push('STOP');f.data.old.deploymentStopped=!f.stopPending;f.data.old.instances[0].status=f.stopPending?'STOPPING':'EXITED';
+      if(!f.stopPending)f.data.api.activeDeployments=[];
       if(f.remove==='RELAUNCH')f.drain='RELAUNCH';
       if(f.remove==='UNKNOWN')throw Error('uncertain');return{deploymentStop:true};
     }
@@ -46,7 +47,7 @@ vi.mock('./api-railway-observation',()=>({
     const old=f.data.old.meta.serviceManifest;
     const manifest={...old,deploy:{...old.deploy,startCommand:'node apps/api/dist/main.js',healthcheckPath:'/api/v1/health/ready',healthcheckTimeout:300,drainingSeconds:60,overlapSeconds:0}};
     if(f.candidateManifestDrift)manifest.deploy.startCommand='other';
-    f.data.api.activeDeployments=[{id:'77777777-7777-4777-8777-777777777777',status:'SUCCESS',meta:{commitHash:'70ec476ccbc87f20f92b3692dec3d8181b0bf664',serviceManifest:manifest},
+    f.data.api.activeDeployments=[{id:'77777777-7777-4777-8777-777777777777',status:f.candidatePending?'DEPLOYING':'SUCCESS',meta:{commitHash:'70ec476ccbc87f20f92b3692dec3d8181b0bf664',serviceManifest:manifest},
       instances:[{id:'88888888-8888-4888-8888-888888888888',status:'RUNNING'}]}];
     if(f.dispatch==='UNKNOWN')throw Error('uncertain');return{serviceInstanceDeployV2:'77777777-7777-4777-8777-777777777777'};
   },
@@ -60,6 +61,7 @@ import { ApiReleaseController } from './api-release-controller';
 import { readApiReleaseOperations } from './api-release-journal';
 const roots:string[]=[],stores:DevtestApprovalStore[]=[];
 beforeEach(()=>{
+  f.stopPending=false;f.candidatePending=false;
   f.source={observedAt:Date.now(),compatibilityHash:'c'.repeat(64)};f.ready={observedAt:Date.now(),direct:true,proxy:true};
   f.recovery={hash:'d'.repeat(64),summary:{checkpointAt:'synthetic'},expiresAt:Date.now()+90*60000};
   f.database={observedAt:Date.now(),tls:true,schema:true,readOnly:true,uncertainWork:0,outboxWork:0,storageObjects:0,activeTransactions:0,preparedTransactions:0};
@@ -155,9 +157,69 @@ describe('Automatic Commercial API — native provider mocked, temporary existin
     expect(f.mutations).toEqual(['STOP']);expect(h.store.apiOnly().inspect(op.id)?.steps).toHaveLength(1);
   });
   it('never dispatches when native stop exits without a complete application drain',async()=>{
-    vi.useFakeTimers();const h=setup(true,true),op=await approve(h),work=h.coordinator.execute(op.id,()=>true,Date.now()+25*60000);
-    await vi.waitFor(()=>expect(f.mutations).toEqual(['STOP']));await vi.advanceTimersByTimeAsync(91000);
-    expect((await work).state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual(['STOP']);
+    const h=setup(true,true),op=await approve(h);
+    expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('RECONCILIATION_REQUIRED');
+    expect(f.mutations).toEqual(['STOP']);
+    expect((await h.coordinator.continueNativeDispatch(op.id,()=>true,Date.now()+60000,()=>true)).reason).toBe('API_DRAIN_OR_EXIT_UNCONFIRMED');
+    expect(f.mutations).toEqual(['STOP']);
+  });
+  it('observes past the old drain and deployment timeouts, retaining the receipt across session expiry and restart',async()=>{
+    vi.useFakeTimers();
+    const h=setup(true,true),op=await approve(h);
+    let session=true;
+    f.stopPending=true;f.candidatePending=true;
+    const work=h.coordinator.execute(op.id,()=>session);
+    await vi.waitFor(()=>expect(f.mutations).toEqual(['STOP']));
+    session=false;
+    await vi.advanceTimersByTimeAsync(91000);
+    expect(h.store.apiOnly().inspect(op.id)?.steps).toMatchObject([{kind:'REMOVE',outcome:'RECORDED'}]);
+    f.source.observedAt=Date.now();f.drain='COMPLETE';f.data.api.activeDeployments=[];
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(f.mutations).toEqual(['STOP','DISPATCH']);
+    await vi.advanceTimersByTimeAsync(11*60000);
+    expect(h.store.apiOnly().inspect(op.id)?.steps).toMatchObject([{kind:'REMOVE',outcome:'CONFIRMED'},{kind:'DISPATCH',outcome:'CONFIRMED'}]);
+    f.data.api.activeDeployments[0].status='SUCCESS';
+    await vi.advanceTimersByTimeAsync(1500);
+    expect((await work).state).toBe('AWAITING_AUTHENTICATION');
+    stores.splice(stores.indexOf(h.store),1);h.store.close();
+    const reopened=new DevtestApprovalStore(h.file);stores.push(reopened);
+    const restarted=new ApiExecutionCoordinator(reopened.apiOnly(),h.runtime);
+    f.ready.observedAt=Date.now();
+    expect((await restarted.reconcile(op.id,()=>true)).state).toBe('VERIFIED_SUCCESS');
+    expect((await restarted.execute(op.id,()=>true)).state).toBe('BLOCKED');
+    expect(f.mutations).toEqual(['STOP','DISPATCH']);
+  });
+  it('continues only dispatch after process restart and a fresh consent, even after the original authorization expires',async()=>{
+    vi.useFakeTimers();
+    const h=setup(true,true),baseline=(await h.runtime.preflight()).baseline;
+    const journal=h.store.apiOnly();
+    const op=journal.prepare(baseline,'c'.repeat(64),'d'.repeat(64),Date.now()+2000);
+    journal.claim(op.id,'REMOVE');
+    journal.stop(op.id);
+    f.data.old.deploymentStopped=true;f.data.old.instances[0].status='EXITED';f.data.api.activeDeployments=[];
+    f.drain='COMPLETE';
+    await vi.advanceTimersByTimeAsync(2500);
+    stores.splice(stores.indexOf(h.store),1);h.store.close();
+    const reopened=new DevtestApprovalStore(h.file);stores.push(reopened);
+    const restarted=new ApiExecutionCoordinator(reopened.apiOnly(),h.runtime);
+    expect((await restarted.reconcile(op.id,()=>true)).state).toBe('AWAITING_DISPATCH_CONFIRMATION');
+    expect(f.mutations).toEqual([]);
+    expect((await restarted.continueNativeDispatch(op.id,()=>true,Date.now()-1,()=>true)).state).toBe('AWAITING_DISPATCH_CONFIRMATION');
+    expect(f.mutations).toEqual([]);
+    expect((await restarted.continueNativeDispatch(op.id,()=>true,Date.now()+60000,()=>true)).state).toBe('VERIFIED_SUCCESS');
+    expect((await restarted.continueNativeDispatch(op.id,()=>true,Date.now()+60000,()=>true)).state).toBe('BLOCKED');
+    expect(f.mutations).toEqual(['DISPATCH']);
+  });
+  it('keeps STOPPED with a retained reference blocked even when the drain log reports zero work',async()=>{
+    const h=setup(true,true),op=await approve(h),journal=h.store.apiOnly();
+    journal.claim(op.id,'REMOVE');journal.stop(op.id);
+    f.data.old.deploymentStopped=true;f.data.old.instances[0].status='STOPPED';
+    f.data.api.activeDeployments=[f.data.old];f.drain='LOG_ONLY';
+    const result=await h.coordinator.reconcile(op.id,()=>true);
+    expect(result).toMatchObject({state:'RECONCILIATION_REQUIRED',diagnostic:{oldProcess:'STOPPED',processExit:'UNVERIFIED'}});
+    expect((await h.coordinator.continueNativeDispatch(op.id,()=>true,Date.now()+60000,()=>true)).state).toBe('RECONCILIATION_REQUIRED');
+    expect(journal.inspect(op.id)?.steps).toMatchObject([{kind:'REMOVE',outcome:'UNKNOWN'}]);
+    expect(f.mutations).toEqual([]);
   });
   it('blocks a duplicate direct SIGNAL permit for the native protocol',async()=>{
     const h=setup(true,true),op=await approve(h);expect(()=>h.store.apiOnly().claim(op.id,'SIGNAL')).toThrow('API_STEP_BLOCKED');

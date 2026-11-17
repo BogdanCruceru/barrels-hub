@@ -164,7 +164,7 @@ export function inspectAutomaticApiConfiguration(data:any):string|null{
 
 export type ApiDrain = Readonly<{ operationId: string; status: 'COMPLETE' | 'UNVERIFIED'; pending: number | null; unresolved: number | null;
   oldInstance: string; processExit: 'EXITED' | 'UNVERIFIED'; relaunch: boolean; contradictions: boolean; signalMarkers: number;
-  appCloseEvidence: 'COMPOSITE_ONLY'; numericExitCodeVerified: false }>;
+  appCloseEvidence: 'COMPOSITE_ONLY'; numericExitCodeVerified: false; oldProcess?:string }>;
 /** In-memory projection only. Raw provider messages/attributes are never retained. */
 export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any): ApiDrain {
   const result: ApiDrain = { operationId: operation.id, status: 'UNVERIFIED', pending: null, unresolved: null,
@@ -205,7 +205,7 @@ export function inspectApiDrain(rows: unknown, operation: ApiOperation, old: any
   }
   const relaunch = ['CRASHED','RESTARTING'].includes(old.instances[0].status);
   const exited = old.instances[0].status === 'EXITED' && old.deploymentStopped === true;
-  return { ...result, signalMarkers: markers, contradictions, relaunch,
+  return { ...result, signalMarkers: markers, contradictions, relaunch, oldProcess:old.instances[0].status,
     processExit: exited ? 'EXITED' : 'UNVERIFIED', pending: drain?.pending ?? null, unresolved: drain?.unresolved ?? null,
     status: drain && markers === (native?0:1) && !contradictions && !relaunch && exited ? 'COMPLETE' : 'UNVERIFIED' };
 }
