@@ -1,5 +1,9 @@
 # Browser dashboard candidate
 
+## Desktop-installed version — 2026-11-17
+
+The Desktop shortcut now launches approved SHA `10a08d9820cc4d35de95bd66e088f2c0eb71c50f` from a separate local release directory. Existing Web options, Windows-protected credentials and journal v5 are preserved; the Commercial API offer is present, with API execution and its journal extension disabled. Read the [installation/rollback record and known selection-status display issue](../../docs/UPDATE-MANAGER-API-COMMERCIAL-20261116.md#publication-and-desktop-installation--2026-11-17). Keep the prior directory because the release reuses its validated dependencies. This supersedes the earlier implementation-only Desktop status; it does not authorize an API release or certify SSH identity/full recovery.
+
 ## Controlled Commercial API candidate — local, 2026-11-16
 
 The existing dashboard has an API-only choice for exact `70ec476ccbc87f20f92b3692dec3d8181b0bf664` from Commercial baseline `e24a1e8c81245eeaf079917c59baa5cb4422b29b`; Web profiles retain their existing flow. The same primary action checks the target/recovery evidence, requests explicit maintenance acceptance and performs the durable signal/drain/exit/remove/dispatch sequence only when separately configured and authorized. On interruption, **Verifică rezultatul** diagnoses/rechecks the existing receipt without another dispatch. Reload never restores an approval or resumes a mutation automatically.

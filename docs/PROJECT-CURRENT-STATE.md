@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Update Manager Desktop installation — 2026-11-17
+
+The approved Update Manager SHA `10a08d9820cc4d35de95bd66e088f2c0eb71c50f` is published on its dedicated branch and installed on Desktop using a separate source directory. Launch, connection, instance/API-offer visibility and all three authenticated Railway status observations passed. Journal v5 remains byte-identical, with three successful and zero unresolved operations; API extension/execution are not enabled. The viewer session refreshed normally; prior source and shortcut are retained. The API-selection explanation is missing from the main status and is recorded as an unresolved UI limitation, without changing the approved SHA. See the [canonical installation record](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#publication-and-desktop-installation--2026-11-17). No hosted deployment or Commercial checkpoint/API release was executed.
+
 ## API Railway collector correction — local, 2026-11-17
 
 The local follow-up to `2157cd5` corrects its malformed staged GraphQL query and the false configuration mismatch between rendered Railway metadata and configured application definitions. Both baseline defects were reproduced; 191 directly relevant tests, final typecheck/build and real read-only staged/configuration checks passed. The [canonical correction record](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#railway-collector-corrections--2026-11-17) preserves the evidence limits. Application candidate `70ec476...`, hosted API `e24a1e8...` and Web `1b91a58...` remain unchanged. Local publication/Desktop readiness does not clear the independent SSH server-identity, current Commercial recovery or exact maintenance-authorization gates. No real journal was opened or upgraded by this correction.

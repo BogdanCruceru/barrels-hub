@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Update Manager published and installed — 2026-11-17
+
+Update Manager `10a08d9820cc4d35de95bd66e088f2c0eb71c50f` is published only on `codex/fix-api-railway-evidence-20261117` and installed side by side through the existing Desktop shortcut. The original installation/dirty work, journal v5 and DPAPI configuration are preserved; API execution and journal extension remain disabled. UI Railway observations passed for all three instances and all hosted deployments stayed unchanged. A known display issue leaves the main API-selection status generic; no unapproved code correction was installed. See the [installation, exact evidence, rollback and remaining Commercial gates](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#publication-and-desktop-installation--2026-11-17). This supersedes earlier local-only installation statements; SSH trust, current Commercial recovery, API-candidate publication and maintenance authorization remain separate.
+
 ## Railway API collector correction — local, 2026-11-17
 
 The follow-up to Update Manager `2157cd5` fixes the real `EnvironmentPatch` GraphQL selection and separates configured application definitions from twelve explicitly identified generated Railway variables. Staged changes, unknown variable provenance, identity/configuration differences and uncertain results remain blocked. Focused tests, typecheck/build and the corrected collector's real read-only Commercial checks passed. See [the exact evidence and remaining gates](UPDATE-MANAGER-API-COMMERCIAL-20261116.md#railway-collector-corrections--2026-11-17). SSH server identity, a current Commercial v20 recovery profile and separate publication/Desktop/release authorization remain outstanding. No installed version, real journal or hosted instance was changed.
