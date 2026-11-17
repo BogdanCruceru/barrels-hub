@@ -1,8 +1,8 @@
 # Project orientation: Barrel Hub and Report & Track
 
-## Commercial checkpoint preparation — 2026-11-17
+## Commercial v20 checkpoint — 2026-11-17
 
-The Raluca Cursuri connection now supplies authorized read-only Commercial database evidence: LEGACY v20 and an empty Storage/attachment catalog. The new local checkpoint attempt failed with `PASSWORD_NOT_SUPPLIED`; its zero-byte archive is invalid, no export was repeated and no current v20 backup is certified. See [the exact attempt, custody and continuation gates](BACKUP-RESTORE.md#commercial-v20-preflight-and-blocked-checkpoint-attempt--2026-11-17). SSH host trust remains separately blocked. The installed Update Manager, its real journal and all hosted instances/configurations remain unchanged by this preparation.
+The separately approved single retry produced a protected local Commercial checkpoint: PostgreSQL export/catalog/full decode PASS, LEGACY v20 verified from the archive, empty Storage/attachment snapshot matching the reused read-only inventory, and 40/40 file checksums PASS. Native-console input was confirmed before the one export; `verify-full` and the existing CA were preserved. The earlier failed attempt remains intact. See [the exact checkpoint and recovery limits](BACKUP-RESTORE.md#commercial-v20-checkpoint--2026-11-17). FULL RESTORE PASS is not demonstrated; exact-release recovery acceptance and Railway SSH host trust remain separate gates. The installed Update Manager, its real journal and all hosted instances/configurations remain unchanged by this preparation.
 
 ## Update Manager published and installed — 2026-11-17
 
