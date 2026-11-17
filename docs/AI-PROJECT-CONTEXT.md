@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Cold-proof correction delivered — current state, 2026-11-17
+
+Update Manager `b38427efe1f46756ac3d40555c39d00a23e0a98e` is published on its dedicated branch and installed on Desktop, connected to Railway. [The exact correction/delivery record](COMMERCIAL-COLD-STOP-PROOF-20261117.md) confirms 211 relevant tests, build/typecheck/review, five launcher checks, a real read-only compound cold-stop proof, unchanged journal/current DPAPI and preserved 466676a Desktop rollback. No Stop was repeated and no hosted modification or journal supersession occurred. Commercial G1 remains stopped with zero running replicas; a single separately authorized e24 baseline dispatch, verification and explicit UNKNOWN_SUPERSEDED are the remaining preparation. The later 70ec476 update remains for the owner. Normal drain/exit rules were not relaxed, and cold proof is not graceful/EXITED evidence. Older mismatch/undelivered statements below are dated history.
+
 ## Focused cold-stop proof correction — 2026-11-17
 
 The [cold-only correction and continuation plan](COMMERCIAL-COLD-STOP-PROOF-20261117.md) recognizes the acknowledged administrative Stop through a compound proof, never by aliasing STOPPED to EXITED or claiming COMPLETE. It is implemented/tested locally with 211 affected cases and real read-only cold-proof PASS. Normal update rules remain unchanged. Its manager-only publication/Desktop delivery is separately authorized; the protected installation receipt supplies the exact delivered SHA/status. Original G1 remains stopped, f63ec923 SIGNAL UNKNOWN and the real journal remain unchanged, and e24/70ec476 dispatch plus real-journal supersession are not performed/authorized by this correction. No Remove is needed for the verified cold proof. Earlier verifier-blocked statements below describe the pre-correction state, not permission to repeat Stop.
