@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { approvedWebOnlyTarget } from './approved-read-only-targets';
 import { API_ACTION, COMMERCIAL_API_BEGIN as profile, apiDigest, apiUuid, validApiBaseline, managedProcess, nativeProcess, type ApiBaseline } from './api-release-profile';
 import type { ApiSupersessionProof } from './api-maintenance-runtime';
-import { API_ASSISTED_COMMAND_MS } from './api-maintenance-timing';
+import { API_ADMISSION_MS, API_ASSISTED_COMMAND_MS } from './api-maintenance-timing';
 import { validColdStopProof } from './api-cold-recovery';
 
 export type ApiStep = 'SIGNAL' | 'REMOVE' | 'DISPATCH';
@@ -86,7 +86,7 @@ export class ApiReleaseJournal {
     if (!validApiBaseline(baseline) || !apiDigest(evidenceHash) || !apiDigest(checkpointHash) || !Number.isSafeInteger(now) ||
         !Number.isSafeInteger(windowEnds) || windowEnds <= now || windowEnds > now + 90 * 60_000) throw Error('API_APPROVAL_INVALID');
     const target = approvedWebOnlyTarget(profile.targetId)!;
-    const id = randomUUID(), approvalId = randomUUID(), startBy = Math.min(now + 120_000, windowEnds);
+    const id = randomUUID(), approvalId = randomUUID(), startBy = Math.min(now + API_ADMISSION_MS, windowEnds);
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const recovered=this.list().find(op=>op.administrativeDisposition==='UNKNOWN_SUPERSEDED'&&JSON.stringify(op.supersededBy)===JSON.stringify(baseline));

@@ -1,9 +1,10 @@
 import { readFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { join, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { chromium, type Browser, type Page } from 'playwright-core';
 import type { Server } from 'node:http';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DevtestApprovalStore, readDevtestPendingOperations } from './devtest-approval-store';
 import { readApiReleaseOperations } from './api-release-journal';
 import { createLocalStatusServer } from './local-status-server';
@@ -13,7 +14,7 @@ import { approvedWebOnlyTarget,namedReleaseCandidates,approvedGitHubRef } from '
 
 const chrome=join(process.env.ProgramFiles||'C:\\Program Files','Google/Chrome/Application/chrome.exe');
 const resources:Array<{root:string;store:DevtestApprovalStore;server:Server;browser:Browser}>=[];
-afterEach(async()=>{for(const r of resources.splice(0)){await r.browser.close();await new Promise<void>(ok=>r.server.close(()=>ok()));try{r.store.close()}catch{};
+afterEach(async()=>{vi.useRealTimers();for(const r of resources.splice(0)){await r.browser.close();await new Promise<void>(ok=>r.server.close(()=>ok()));try{r.store.close()}catch{};
  if(!resolve(r.root).startsWith(resolve(tmpdir())+sep+'um-api-browser-'))throw Error('cleanup target');rmSync(r.root,{recursive:true,force:true})}});
 async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={},automatic=false){
  if(!existsSync(chrome))throw Error('LOCAL_CHROME_REQUIRED');
@@ -23,17 +24,19 @@ async function setup(options:Parameters<typeof createApiRuntimeSimulation>[1]={}
   webDeploymentId:'33333333-3333-4333-8333-333333333333',webSha:p.web,configurationHash:'a'.repeat(64),image:'sha256:'+'b'.repeat(64),
   process:{pid:9,startTicks:'123',executable:'/opt/node/22/bin/node',cwd:'/app/apps/api',argv:['node','dist/main.js']}};
  const {process:_process,...common}=baseline;
- const simulation=createApiRuntimeSimulation(automatic?{...common,storageObjects:0,process:{kind:'RAILWAY_NATIVE_V1',instanceId:baseline.instanceId}}:baseline,options),password='synthetic-local-api-operator-password';
+ const simulation=createApiRuntimeSimulation(automatic?{...common,storageObjects:0,process:{kind:'RAILWAY_NATIVE_V1',instanceId:baseline.instanceId}}:baseline,options);
+ const password=automatic?randomBytes(32).toString('base64url'):'synthetic-local-api-operator-password';
  const oauth={state:()=>'CONNECTED' as const,close:()=>{},begin:async()=>'',read:async()=>null};
- const server=createLocalStatusServer(password,readFileSync(resolve(__dirname,'../../../..','tools/update-manager-browser/index.html'),'utf8'),async()=>{throw Error('NO_PROVIDER_CALLS')},oauth,undefined,()=>store,
+ const pin=automatic?{strong:true as const,nativeApiDesktop:true as const,expiresAt:Date.now()+120000}:undefined;
+ const server=createLocalStatusServer(password,readFileSync(resolve(__dirname,'../../../..','tools/update-manager-browser/index.html'),'utf8'),async()=>{throw Error('NO_PROVIDER_CALLS')},oauth,pin,()=>store,
   ()=>readDevtestPendingOperations(file),undefined,{enabled:false,apiRuntime:simulation.runtime,apiPendingReader:()=>readApiReleaseOperations(file)});
  await new Promise<void>(ok=>server.listen(0,'127.0.0.1',()=>ok()));const address=server.address() as {port:number},origin=`http://127.0.0.1:${address.port}`;
  const browser=await chromium.launch({executablePath:chrome,headless:true,chromiumSandbox:true}),context=await browser.newContext({httpCredentials:{username:'operator',password,origin}});
  await context.route('**/*',route=>{if(new URL(route.request().url()).origin!==origin)return route.abort();return route.continue()});
- const page=await context.newPage();resources.push({root,store,server,browser});await page.goto(origin);
+ const page=await context.newPage();resources.push({root,store,server,browser});const opened=await page.goto(origin);
  await page.selectOption('#primary-target','commercial');await page.locator('#primary-update option[value="'+p.id+'"]').waitFor({state:'attached'});
  await page.selectOption('#primary-update',p.id);await page.waitForFunction(()=>!(document.getElementById('primary-oneclick') as HTMLButtonElement).disabled);
- return{page,simulation,file,store,origin};
+ return{page,simulation,file,store,origin,opened};
 }
 describe('API graphical flow — real local browser, simulated Railway, temporary journal',()=>{
  it('rechecks the same recovery after operator consent instead of submitting an expired proof',async()=>{
@@ -109,13 +112,38 @@ describe('API graphical flow — real local browser, simulated Railway, temporar
  });
  it('completes the native API flow after one confirmation without any Console command or maintenance scheduling request',async()=>{
   const h=await setup({},true);let dialogs=0;
-  h.page.on('dialog',async d=>{dialogs++;expect(d.message()).not.toMatch(/consola Railway|utilizatorii sunt anunțați|fereastra de mentenanță|10 minute/i);await d.accept()});
+  h.page.on('dialog',async d=>{dialogs++;expect(d.message()).not.toMatch(/consola Railway|utilizatorii sunt anunțați|fereastra de mentenanță|10 minute/i);
+   vi.setSystemTime(Date.now()+31000);await d.accept()});
   await h.page.click('#primary-oneclick');
   await expect.poll(async()=>JSON.stringify({text:await h.page.locator('#oneclick-result').innerText(),calls:h.simulation.calls()}),{timeout:3000}).toContain('Actualizare API instalată și verificată');
   expect(dialogs).toBe(1);expect(h.simulation.calls()).not.toContain('SIGNAL');
   expect(h.simulation.calls().filter(c=>c==='REMOVE')).toHaveLength(1);expect(h.simulation.calls().filter(c=>c==='DISPATCH')).toHaveLength(1);
   expect(await h.page.getByRole('textbox',{name:'Comanda unică pentru consola API Commercial'}).count()).toBe(0);
   expect(readApiReleaseOperations(h.file).operations[0]?.status).toBe('VERIFIED_SUCCESS');
+ });
+ it('uses a bounded Desktop session and refuses native admission when it has too little time left',async()=>{
+  const h=await setup({},true),now=Date.now();
+  expect((await h.opened!.headerValue('set-cookie'))).toMatch(/Max-Age=1500(?:;|$)/);
+  vi.setSystemTime(now+4*60000);
+  await h.page.click('#primary-oneclick');
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain('Sesiunea locală nu mai are timp suficient');
+  expect(readApiReleaseOperations(h.file).operations).toEqual([]);
+  expect(h.simulation.calls()).toEqual(['PREFLIGHT']);
+  vi.setSystemTime(now+25*60000+1000);
+  const status=await h.page.evaluate(async()=>(await fetch('/api-release/pending')).status);
+  expect(status).toBe(401);
+ });
+ it('reports a known confirmation refusal before any install request',async()=>{
+  const h=await setup({},true);let installations=0;
+  await h.page.route('**/api-release/confirm',route=>route.fulfill({status:409,json:{
+   scope:'API_ONLY',targetId:'commercial',candidate:p.candidate,authorizedToDeploy:false,state:'BLOCKED',
+   reason:'API_CONFIRMATION_EVIDENCE_CHANGED',message:'RAW_DIAGNOSTIC_MUST_STAY_PRIVATE',
+  }}));
+  await h.page.route('**/api-release/install?*',route=>{installations++;return route.abort()});
+  h.page.on('dialog',d=>d.accept());await h.page.click('#primary-oneclick');
+  await expect.poll(()=>h.page.locator('#oneclick-result').innerText()).toContain('Verificarea de după OK');
+  expect(await h.page.locator('#oneclick-result').innerText()).not.toMatch(/RECONCILIATION_REQUIRED|RAW_DIAGNOSTIC/);
+  expect(installations).toBe(0);expect(readApiReleaseOperations(h.file).operations).toEqual([]);
  });
  it('does not install or invent an operation when confirmation is blocked by the session deadline',async()=>{
   const h=await setup();h.page.on('dialog',d=>d.accept());

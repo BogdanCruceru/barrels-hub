@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Commercial native API confirmation and session — local correction, 2026-11-17
+
+The owner completed the prior administrative reconciliation at 22:14 Europe/Bucharest. The subsequent installation stopped at confirmation. A read-only journal inspection found the original UNKNOWN SIGNAL and its valid UNKNOWN_SUPERSEDED record, with no new API operation or mutation claim. Railway still showed the same e24 G2 and Commercial Web. The [confirmation incident and local correction](UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md#native-installation-confirmation-and-session--2026-11-17) records the reproduced expired-proof refusal, the separate 15-minute Desktop expiry, and the bounded fix. Desktop remains on 5ccbaaa until separately approved delivery. The recorded recovery is complete and remains binding to that same generation.
+
 ## Commercial recovery confirmation — Desktop delivered, 2026-11-17
 
 Update Manager `5ccbaaa750b6c46bf49e4ebc9b0311ed98d13138` is published on `codex/fix-api-supersession-confirm-20261117` and installed on Desktop. Commercial e24 G2 remains the sole active API generation. The installed verifier passed a fresh read-only recovery review. The owner still needs to use **Verifică recuperarea generației API** and confirm the append. The real journal and original UNKNOWN SIGNAL were verified intact before handoff. See the [delivery record and owner action](UPDATE-MANAGER-API-SUPERSESSION-CONFIRM-20261117.md#desktop-delivery-and-owner-handoff--2026-11-17). The local-correction entry below records its earlier authorization boundary.

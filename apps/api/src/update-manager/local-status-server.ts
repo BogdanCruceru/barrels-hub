@@ -19,6 +19,7 @@ import { collectHttpsHealth, collectDevtestWebSmoke, collectWebOnlySmoke, collec
 import { isExactShaHttpTestDouble } from "./railway-exact-sha-http";
 import { DevtestApprovalStore, openDefaultDevtestApprovalStore, readDefaultDevtestPendingOperations, readDefaultApiPendingOperations } from "./devtest-approval-store";
 import { ApiReleaseController } from './api-release-controller';
+import { API_NATIVE_DESKTOP_SESSION_MS } from './api-maintenance-timing';
 import type { ApiRuntime } from './api-maintenance-runtime';
 import type { readApiReleaseOperations } from './api-release-journal';
 import { COMMERCIAL_API_BEGIN } from './api-release-profile';
@@ -26,7 +27,7 @@ import { bindDevtestOperatorApproval, bindDevtestReconciliationReview, confirmDe
 import type { DevtestProjectCredentialControl } from "./devtest-project-credential";
 import { MIGRATION_ERRORS, MigrationFailure, type MigrationReview, type MigrationSaved } from "./devtest-web-config-migration";
 
-const lifetime = 15 * 60_000;
+const defaultSessionLifetime = 15 * 60_000;
 type Reader = typeof readRailwayStatus;
 type WebApproval = { id: string; intentId: string; sha: string; expiresAt: number; evidenceHash: string; apiSha: string; webSha: string; apiId: string; webId: string; ref: string; selection: string };
 type ReviewDraft = { intentId: string; report: ReturnType<typeof reconcileDevtestWebOnly>; baseline: { apiSha: string; apiDeploymentId: string; webSha: string; webDeploymentId: string }; sessionBound: boolean; githubGeneration: number; railwayGeneration: number };
@@ -50,9 +51,11 @@ export type DevtestMigrationHooks = {
 export type LiveOptions = { apiRuntime?:ApiRuntime;apiPendingReader?:()=>ReturnType<typeof readApiReleaseOperations>; clientIphone?: true; commercialIphone?:true;enabled: boolean; fake?: unknown; postSmoke?: (targetId: string) => Promise<unknown>; appSession?: (signal?: AbortSignal) => Promise<{ token: string; userId: string; dispose?: () => Promise<boolean> }>; revokeAppSession?: () => Promise<"REVOKED" | "NOT_CONFIGURED" | "UNKNOWN">; projectCredentials?: DevtestProjectCredentialControl; projectCredentialCheck?: (credential: string, signal?: AbortSignal) => Promise<void> ; client?: LiveOptions;commercial?:LiveOptions };
 const equal = (a: Buffer, b: Buffer) => a.length === b.length && timingSafeEqual(a, b);
 /** The caller obtains the operator's passphrase from a trusted local terminal. */
-export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions) {
+export function createLocalStatusServer(passphrase: string, html: string, reader: Reader = readRailwayStatus, oauth?: BrowserOAuthHooks, pin?: { expiresAt: number; strong?: true; nativeApiDesktop?: true }, storeFactory: () => DevtestApprovalStore = openDefaultDevtestApprovalStore, pendingReader: typeof readDefaultDevtestPendingOperations = readDefaultDevtestPendingOperations, writeCredentialProvider?: (signal?: AbortSignal) => Promise<string>, liveOptions?: LiveOptions) {
   if (pin ? (!(pin.strong === true ? /^[A-Za-z0-9_-]{43}$/ : /^\d{4}$/).test(passphrase) || !Number.isFinite(pin.expiresAt) || pin.expiresAt <= Date.now() || pin.expiresAt > Date.now() + 120_000) : (passphrase.length < 20 || Buffer.byteLength(passphrase, "utf8") > 512)) throw new Error("PASSPHRASE_LENGTH_INVALID");
   const salt = randomBytes(32), expected = scryptSync(passphrase, salt, 32);
+  const lifetime = pin?.strong === true && pin.nativeApiDesktop === true && liveOptions?.apiRuntime
+    ? API_NATIVE_DESKTOP_SESSION_MS : defaultSessionLifetime;
   let session: Session | null = null, failures = 0, pinConsumed = false, lockedUntil = 0;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined, appSessionInProgress = false;
   let projectCredentialsBusy = false, projectCredentialAbort: AbortController | undefined;
@@ -222,7 +225,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       }
       invalidate(); failures = 0; pinConsumed = !!pin; session = { token: randomBytes(32).toString("hex"), expires: Date.now() + lifetime, githubGeneration: 0, railwayGeneration: 0 };
       expiryTimer = setTimeout(invalidate, lifetime); expiryTimer.unref();
-      res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=900`);
+      res.setHeader("Set-Cookie", `um_session=${session.token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${lifetime / 1000}`);
       return send(res, 200, dashboardHtml, "text/html; charset=utf-8");
     }
     if (site !== "same-origin" || !["cors", "same-origin"].includes(String(mode)) || dest !== "empty") return send(res, 403, "FETCH_METADATA_INVALID");
@@ -603,6 +606,7 @@ export function createLocalStatusServer(passphrase: string, html: string, reader
       if (origin !== `http://${host}` || req.headers["x-update-manager-request"] !== "1" || req.headers["content-length"] !== "0" || req.headers["transfer-encoding"] !== undefined) return send(res, 403, "CSRF_CHECK_FAILED");
       if(apiAction){
         if(!apiController)return send(res,404,'API_SUPPORT_NOT_ENABLED');
+        if(oauth?.state()!=='CONNECTED')return send(res,403,'API_RAILWAY_SESSION_REQUIRED');
         const owner=session;
         try{const reply=await apiController.handle(req.url!,'POST',req.headers,{owner,expiresAt:owner.expires,valid:()=>session===owner&&Date.now()<owner.expires&&oauth?.state()==='CONNECTED'});
           return send(res,reply.status,JSON.stringify(reply.body),'application/json; charset=utf-8');}

@@ -81,9 +81,10 @@ function setup(enabled=true,automatic=false){
   return{file,store,runtime,automatic,coordinator:new ApiExecutionCoordinator(store.apiOnly(),runtime)};
 }
 async function approve(h:ReturnType<typeof setup>){
-  const review:any=await h.coordinator.prepare(()=>true);expect(review).toMatchObject({state:'REVIEW_REQUIRED',assisted:!h.automatic});
+  const sessionExpiresAt=Date.now()+25*60000;
+  const review:any=await h.coordinator.prepare(()=>true,sessionExpiresAt);expect(review).toMatchObject({state:'REVIEW_REQUIRED',assisted:!h.automatic});
   expect(review.checks.ssh).toBe('UNKNOWN');expect(review.checks.operator).toBe('PASS');
-  return h.coordinator.confirm(review.challenge,h.automatic?'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED':'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>true);
+  return h.coordinator.confirm(review.challenge,h.automatic?'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED':'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>true,Date.now(),sessionExpiresAt);
 }
 async function begin(h:ReturnType<typeof setup>){
   const op=await approve(h),work=h.coordinator.execute(op.id,()=>true,Date.now()+15*60000);
@@ -129,7 +130,7 @@ describe('Automatic Commercial API — native provider mocked, temporary existin
   it('stops once, verifies COMPLETE/0/0 and EXITED before one dispatch, without an assisted command',async()=>{
     const h=setup(true,true),op=await approve(h);f.drain='COMPLETE';
     expect(h.runtime.assistedCommandMs).toBeUndefined();
-    expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('VERIFIED_SUCCESS');
+    expect((await h.coordinator.execute(op.id,()=>true,Date.now()+25*60000)).state).toBe('VERIFIED_SUCCESS');
     expect(f.mutations).toEqual(['STOP','DISPATCH']);expect(h.runtime.operatorStep!(op.id)).toBeNull();
     expect(h.store.apiOnly().inspect(op.id)?.steps.map(s=>[s.kind,s.outcome])).toEqual([['REMOVE','CONFIRMED'],['DISPATCH','CONFIRMED']]);
     expect(readDevtestPendingOperations(h.file)).toMatchObject({status:'AVAILABLE',operations:[]});
@@ -148,13 +149,13 @@ describe('Automatic Commercial API — native provider mocked, temporary existin
   });
   it.each(['UNKNOWN','RELAUNCH'])('does not retry native stop after %s, restart or read-only reconciliation',async outcome=>{
     const h=setup(true,true),op=await approve(h);f.remove=outcome;f.drain='COMPLETE';
-    expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('RECONCILIATION_REQUIRED');
+    expect((await h.coordinator.execute(op.id,()=>true,Date.now()+25*60000)).state).toBe('RECONCILIATION_REQUIRED');
     const restarted=new ApiExecutionCoordinator(h.store.apiOnly(),createAutomaticCommercialRuntime({credentials:async()=>'',appSession:async()=>{throw Error('NO_LOGIN')},executionEnabled:true}));
     expect((await restarted.execute(op.id,()=>true)).state).toBe('BLOCKED');await restarted.reconcile(op.id,()=>true);
     expect(f.mutations).toEqual(['STOP']);expect(h.store.apiOnly().inspect(op.id)?.steps).toHaveLength(1);
   });
   it('never dispatches when native stop exits without a complete application drain',async()=>{
-    vi.useFakeTimers();const h=setup(true,true),op=await approve(h),work=h.coordinator.execute(op.id,()=>true);
+    vi.useFakeTimers();const h=setup(true,true),op=await approve(h),work=h.coordinator.execute(op.id,()=>true,Date.now()+25*60000);
     await vi.waitFor(()=>expect(f.mutations).toEqual(['STOP']));await vi.advanceTimersByTimeAsync(91000);
     expect((await work).state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual(['STOP']);
   });
@@ -165,7 +166,7 @@ describe('Automatic Commercial API — native provider mocked, temporary existin
   it.each(['authentication','workers','snapshot','manifest'])('does not accept successful health alone when %s fails',async issue=>{
     const h=setup(true,true),op=await approve(h);f.drain='COMPLETE';
     if(issue==='authentication')f.auth=false;if(issue==='workers')f.logs=false;if(issue==='snapshot')f.candidateSnapshotDrift=true;if(issue==='manifest')f.candidateManifestDrift=true;
-    expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual(['STOP','DISPATCH']);
+    expect((await h.coordinator.execute(op.id,()=>true,Date.now()+25*60000)).state).toBe('RECONCILIATION_REQUIRED');expect(f.mutations).toEqual(['STOP','DISPATCH']);
   });
 });
 describe('Commercial native pilot — provider/SQL mocked, same temporary durable journal',()=>{

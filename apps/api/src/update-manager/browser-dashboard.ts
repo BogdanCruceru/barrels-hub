@@ -92,7 +92,8 @@ export function createBrowserDashboard(passphrase: string, html: string, pin?: {
   const apiRuntime=!process.env.VITEST&&options?.persistentCommercialApi&&commercialCredentials?createAutomaticCommercialRuntime({
     credentials:()=>commercialCredentials.acquireExisting(),appSession:(signal)=>requestCommercialIphoneApplicationSession(requestWindowsCommercialCredentials,signal),
     recovery,executionEnabled:options.apiExecutionEnabled===true}):undefined;
-  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, pin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) });
+  const desktopPin = pin?.strong && apiRuntime && options?.apiExecutionEnabled ? { ...pin, nativeApiDesktop: true as const } : pin;
+  return createLocalStatusServer(passphrase, html, fixtureReader, oauth, desktopPin, undefined, undefined, live ? projectProvider : undefined, { apiRuntime, enabled: live, appSession, client, commercial, ...(live ? { projectCredentialCheck: requireValidDevtestProjectCredential } : {}), ...(vault ? { revokeAppSession: () => revokePersistentDevtestApplicationSession(vault) } : {}), ...(projectCredentials ? { projectCredentials } : {}) });
 }
 export async function startBrowserDashboard(passphrase: string, html: string, pin?: { expiresAt: number; strong?: true }, options?: BrowserDashboardOptions) {
   const server = createBrowserDashboard(passphrase, html, pin, options);

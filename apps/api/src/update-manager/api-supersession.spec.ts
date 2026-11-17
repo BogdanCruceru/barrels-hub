@@ -34,6 +34,36 @@ function setup(downstream=false){
 async function accept(h:ReturnType<typeof setup>){const review:any=await h.coordinator.reviewSupersession(h.old.id,()=>true);
  expect(review.state).toBe('RECOVERY_REVIEW_REQUIRED');return h.coordinator.confirmSupersession(review.challenge,'SUPERSEDE_UNKNOWN_WITH_VERIFIED_NATIVE_BASELINE',()=>true)}
 describe('One narrow supersession — simulated generation proof; temporary SQLite only',()=>{
+ it('confirms the native installation after the initial provider proof expires, preserving the prior recovery',async()=>{
+  vi.useFakeTimers();const h=setup(),before=h.original();await accept(h);
+  const sessionExpiresAt=Date.now()+25*60000;
+  const review:any=await h.coordinator.prepare(()=>true,sessionExpiresAt);expect(review.state).toBe('REVIEW_REQUIRED');
+  await vi.advanceTimersByTimeAsync(31000);
+  const operation=await h.coordinator.confirm(review.challenge,'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED',()=>true,Date.now(),sessionExpiresAt);
+  expect(operation.steps).toEqual([]);expect(h.original()).toBe(before);
+  expect(h.simulation.calls()).toEqual(['SUPERSESSION_READ','PREFLIGHT','PREFLIGHT']);
+ });
+ it.each(['identity drift','session loss','insufficient time','expired intent'])('blocks native confirmation with %s before journaling',async(issue)=>{
+  vi.useFakeTimers();
+  const h=setup(),before=h.original();await accept(h);
+  const expiration=Date.now()+25*60000;
+  const review=await h.coordinator.prepare(()=>true,expiration);
+  if(!('challenge' in review))throw Error('Expected a native confirmation review');
+  expect(review.state).toBe('REVIEW_REQUIRED');
+  if(issue==='identity drift')Object.assign(h.next,{configurationHash:'f'.repeat(64)});
+  if(issue==='insufficient time')await vi.advanceTimersByTimeAsync(3*60000+1);
+  if(issue==='expired intent')await vi.advanceTimersByTimeAsync(5*60000);
+  const active=()=>issue!=='session loss'||h.simulation.calls().filter(c=>c==='PREFLIGHT').length<2;
+  const reason={
+   'identity drift':'API_CONFIRMATION_EVIDENCE_CHANGED',
+   'session loss':'API_LOCAL_SESSION_REQUIRED',
+   'insufficient time':'API_NATIVE_SESSION_TOO_SHORT',
+   'expired intent':'API_CONFIRMATION_EXPIRED',
+  }[issue];
+  await expect(h.coordinator.confirm(review.challenge,'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED',active,Date.now(),expiration)).rejects.toThrow(reason);
+  expect(h.original()).toBe(before);expect(h.journal.list()).toHaveLength(1);
+  expect(h.simulation.calls()).not.toContain('REMOVE');expect(h.simulation.calls()).not.toContain('DISPATCH');
+ });
  it('binds a renewed review to the same generation and recovery checkpoint, excluding volatile observation time',async()=>{
   vi.useFakeTimers();const h=setup(),first:any=await h.coordinator.reviewSupersession(h.old.id,()=>true);
   await vi.advanceTimersByTimeAsync(31000);const fresh:any=await h.coordinator.reviewSupersession(h.old.id,()=>true);
@@ -78,16 +108,17 @@ describe('One narrow supersession — simulated generation proof; temporary SQLi
   expect(h.simulation.calls()).toEqual(['SUPERSESSION_READ']);
  });
  it('allows one new generation-bound native operation, keeps the original fence and never signals either generation',async()=>{
-  const h=setup();await accept(h);const review:any=await h.coordinator.prepare(()=>true);expect(review.state).toBe('REVIEW_REQUIRED');
-  const op=h.coordinator.confirm(review.challenge,'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED',()=>true);
+  const h=setup();await accept(h);const sessionExpiresAt=Date.now()+25*60000;
+  const review:any=await h.coordinator.prepare(()=>true,sessionExpiresAt);expect(review.state).toBe('REVIEW_REQUIRED');
+  const op=await h.coordinator.confirm(review.challenge,'API_NATIVE_UPDATE_AND_RECOVERY_LIMITS_ACCEPTED',()=>true,Date.now(),sessionExpiresAt);
   expect(()=>h.journal.prepare(h.next,'f'.repeat(64),'c'.repeat(64),Date.now()+60000)).toThrow('API_OPERATION_BLOCKED');
-  expect((await h.coordinator.execute(op.id,()=>true)).state).toBe('VERIFIED_SUCCESS');
+  expect((await h.coordinator.execute(op.id,()=>true,sessionExpiresAt)).state).toBe('VERIFIED_SUCCESS');
   expect(h.simulation.calls().filter(c=>c==='REMOVE')).toHaveLength(1);expect(h.simulation.calls().filter(c=>c==='DISPATCH')).toHaveLength(1);expect(h.simulation.calls()).not.toContain('SIGNAL');
   expect(h.journal.list()).toHaveLength(2);expect(h.journal.inspect(h.old.id)?.status).toBe('STOPPED');
  });
  it('retains recovery across restart and blocks a changed successor replica',async()=>{
   const h=setup();await accept(h);h.store.close();const reopened=new DevtestApprovalStore(h.file);stores.push(reopened);
-  const same=new ApiExecutionCoordinator(reopened.apiOnly(),h.simulation.runtime);expect((await same.prepare(()=>true)).state).toBe('REVIEW_REQUIRED');
+  const same=new ApiExecutionCoordinator(reopened.apiOnly(),h.simulation.runtime);expect((await same.prepare(()=>true,Date.now()+25*60000)).state).toBe('REVIEW_REQUIRED');
   const changed={...h.next,instanceId:'66666666-6666-4666-8666-666666666666',process:{kind:'RAILWAY_NATIVE_V1' as const,instanceId:'66666666-6666-4666-8666-666666666666'}};
   const other=new ApiExecutionCoordinator(reopened.apiOnly(),createApiRuntimeSimulation(changed).runtime);
   expect((await other.prepare(()=>true)).state).toBe('BLOCKED');expect(readApiReleaseOperations(h.file).operations[0]?.administrativeDisposition).toBe('UNKNOWN_SUPERSEDED');

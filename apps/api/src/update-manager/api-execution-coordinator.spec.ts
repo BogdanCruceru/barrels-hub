@@ -48,11 +48,11 @@ describe('API coordinator — sealed simulations and temporary SAME SQLite journ
  it('does not accept JSON as a runtime or an unconfirmed/expired maintenance window',async()=>{
   const s=setup();expect(()=>new ApiExecutionCoordinator(s.store.apiOnly(),{mode:'LIVE',trusted:()=>true} as any)).toThrow('API_RUNTIME_UNTRUSTED');
   const review:any=await s.coordinator.prepare(()=>true);
-  expect(()=>s.coordinator.confirm(review.challenge,'yes',()=>true)).toThrow('API_CONFIRMATION_BLOCKED');
+  await expect(s.coordinator.confirm(review.challenge,'yes',()=>true)).rejects.toThrow('API_CONFIRMATION_BLOCKED');
   const next:any=await s.coordinator.prepare(()=>true);
-  expect(()=>s.coordinator.confirm(next.challenge,'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>false)).toThrow();
+  await expect(s.coordinator.confirm(next.challenge,'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>false)).rejects.toThrow('API_LOCAL_SESSION_REQUIRED');
   const last:any=await s.coordinator.prepare(()=>true);
-  expect(()=>s.coordinator.confirm(last.challenge,'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>true,Date.now()+31000)).toThrow();
+  await expect(s.coordinator.confirm(last.challenge,'MAINTENANCE_WINDOW_OPEN_AND_RECOVERY_LIMITS_ACCEPTED',()=>true,Date.now()+31000)).rejects.toThrow('API_CONFIRMATION_EXPIRED');
  });
  it.each(['UNKNOWN','THROW'] as const)('stops on SIGTERM %s without Remove or deployment',async signal=>{
   const s=setup({signal}),op=await approved(s);expect(await s.coordinator.execute(op.id,()=>true)).toMatchObject({state:'RECONCILIATION_REQUIRED'});
