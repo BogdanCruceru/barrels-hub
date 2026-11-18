@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readableTaskIds } from "../authorization/task-read.policy";
 import type { DatabaseTransaction } from "../database/database.service";
 
 export const assignmentNotificationsEnabled = () =>
@@ -19,6 +20,7 @@ export async function recordAssignmentNotification(
     JOIN users u ON u.id=t.assignee_id
     WHERE t.id=$1 AND c.ended_at IS NULL AND c.assigned_at IS NOT NULL
       AND c.assignee_id=t.assignee_id AND u.active AND u.location_ids @> jsonb_build_array(t.location_id)
+      AND ($2::boolean OR c.assigning_actor_id IS DISTINCT FROM c.assignee_id)
       AND (NOT $2::boolean OR (c.assigned_at+interval '5 minutes'<=clock_timestamp()
         AND t.payload->>'status'='ASSIGNED' AND NULLIF(t.payload->>'acknowledgedAt','') IS NULL))
     FOR SHARE OF u`,
@@ -76,6 +78,42 @@ export async function recordAssignmentNotification(
       }),
     ],
   );
+}
+
+/** Called inside the same Task lock and transaction as ACKNOWLEDGE. */
+export async function recordAcknowledgementNotification(
+  tx: DatabaseTransaction,
+  taskId: string,
+  assigneeId: string,
+  locationId: string,
+  acknowledgedAt: string,
+): Promise<void> {
+  if (!assignmentNotificationsEnabled()) return;
+  const assignment = (await tx.query<{ cycle: string; author: string | null }>(`
+    SELECT c.id AS cycle,
+      COALESCE(c.assigning_actor_id, (
+        SELECT a.actor_id FROM audit_events a
+        WHERE a.resource_id=t.id AND a.resource_type='task' AND a.action='task.assigned'
+        ORDER BY a.occurred_at,a.id LIMIT 1
+      )) AS author
+    FROM tasks t JOIN task_assignment_cycles c ON c.id=t.current_assignment_cycle_id AND c.task_id=t.id
+    WHERE t.id=$1 AND c.assignee_id=$2 AND c.ended_at IS NULL`, [taskId, assigneeId])).rows[0];
+  if (!assignment?.author || assignment.author === assigneeId ||
+    !(await readableTaskIds(tx, assignment.author, [taskId])).has(taskId)) return;
+
+  const id = randomUUID();
+  const type = "TASK_ACKNOWLEDGED";
+  await tx.query(`
+    INSERT INTO manager_notifications(id,task_id,location_id,notification_type,payload,created_at)
+    SELECT $1,$2,$3,$4,$5::jsonb,$6
+    WHERE NOT EXISTS (
+      SELECT 1 FROM manager_notifications n WHERE n.task_id=$2 AND n.notification_type=$4
+        AND n.payload->>'recipientUserId'=$7 AND n.payload->>'assignmentCycleId'=$8
+    )`,
+  [id, taskId, locationId, type, JSON.stringify({
+    id, type, taskId, locationId, recipientUserId: assignment.author,
+    assignmentCycleId: assignment.cycle, readAtByUserId: {},
+  }), acknowledgedAt, assignment.author, assignment.cycle]);
 }
 
 /** No volatile timers per Task. A restart resumes from current cycles and durable dedup keys. */

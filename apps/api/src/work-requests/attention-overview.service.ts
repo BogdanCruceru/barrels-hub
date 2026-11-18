@@ -29,12 +29,14 @@ export class AttentionOverviewService {
     private readonly database: DatabaseService,
     @Optional() private readonly conversation?: TaskConversationService,
   ) {}
-  async overview(actor: AuthPrincipal, includeConversation = false): Promise<AttentionOverviewDto> {
+  async overview(
+    actor: AuthPrincipal, includeConversation = false, includeAcknowledgements = false,
+  ): Promise<AttentionOverviewDto> {
     const manager = await this.requests.listManagerNotifications(actor);
     const [tasks, justifications, assignments, requests, conversationNotices] = await Promise.all([
       this.attention.states(actor, manager),
       this.justifications.inbox(actor),
-      this.attention.inbox(actor),
+      this.attention.inbox(actor, includeAcknowledgements),
       this.requests.listInbox(actor),
       includeConversation ? this.conversation?.inbox(actor) : undefined,
     ]);
@@ -78,6 +80,7 @@ export class AttentionOverviewService {
         kind: "assignment",
         id: n.id,
         taskId: n.task.id,
+        ...(n.type === "TASK_ACKNOWLEDGED" ? { assignmentType: n.type } : {}),
         action: false,
         read: read.get(n.id) ?? false,
       });
@@ -128,7 +131,7 @@ export class AttentionOverviewService {
     actor: AuthPrincipal,
   ): Promise<MarkInformationReadResultDto> {
     const items = parseInformationSelection(input);
-    const legacy = items.some(item => item.kind !== "conversation") ? await this.overview(actor) : undefined;
+    const legacy = items.some(item => item.kind !== "conversation") ? await this.overview(actor, false, true) : undefined;
     const entries = new Map(legacy?.entries.map(e => [`${e.kind}:${e.id}`, e]));
     const conversationIds = items.filter(item => item.kind === "conversation").map(item => item.id);
     let readConversation: Set<string> | undefined;
@@ -157,7 +160,7 @@ export class AttentionOverviewService {
             const n = (
               await this.database.query<{ task_id: string }>(
                 `SELECT task_id FROM manager_notifications
-              WHERE id=$1 AND payload->>'recipientUserId'=$2 AND notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER')`,
+              WHERE id=$1 AND payload->>'recipientUserId'=$2 AND notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER','TASK_ACKNOWLEDGED')`,
                 [item.id, actor.userId],
               )
             ).rows[0];

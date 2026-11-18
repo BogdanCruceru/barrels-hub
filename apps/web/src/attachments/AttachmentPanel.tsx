@@ -450,22 +450,17 @@ export function AttachmentPanel({
     );
   }
 
-  const photoCount = targetType === "task"
-    ? availability === "enabled" && loaded && !loading && !error &&
-      (!allowTaskSourceReportRead || (sourceReportLoaded && !sourceReportLoading && !sourceReportError))
-      ? new Set([...attachments, ...(allowTaskSourceReportRead ? sourceReportAttachments : [])]
-        .filter(photo => photo.status === "AVAILABLE" &&
-          (photo.normalizedMimeType === "image/jpeg" || photo.normalizedMimeType === "image/png"))
-        .map(photo => photo.id)).size
-      : undefined
-    : loaded ? attachments.length : undefined;
-  const photoCountUnavailable =
-    targetType === "task" && (availability === "disabled" || error || (allowTaskSourceReportRead && sourceReportError));
-  const hasUploadSurface =
-    (allowRequestUpload && targetType === "request") ||
-    ((allowTaskBlockageUpload || allowTaskProgressUpload || allowTaskResolutionUpload) &&
-      targetType === "task");
-  if (availability === "disabled" && !hasUploadSurface && targetType !== "task") return null;
+  const sourceReportAvailable = !allowTaskSourceReportRead ||
+    (sourceReportLoaded && !sourceReportLoading && !sourceReportError);
+  const photoCountUnavailable = availability === "disabled" || error ||
+    (allowTaskSourceReportRead && sourceReportError);
+  const photoCount = availability === "enabled" && loaded && !loading && !error && sourceReportAvailable
+    ? new Set([...attachments, ...(allowTaskSourceReportRead ? sourceReportAttachments : [])]
+      .filter(photo => photo.status === "AVAILABLE" &&
+        (photo.normalizedMimeType === "image/jpeg" || photo.normalizedMimeType === "image/png"))
+      .map(photo => photo.id)).size
+    : photoCountUnavailable ? 0 : undefined;
+  const photoLabel = photoCount === undefined ? taskPhotoLabel : `${taskPhotoLabel} (${photoCount})`;
 
   return (
     <section className="attachment-panel">
@@ -502,7 +497,7 @@ export function AttachmentPanel({
       ) : null}
       {availability === "disabled" && targetType !== "task" ? (
         <p className="muted" role="status">
-          Fotografiile nu sunt disponibile momentan.
+          {photoLabel}. Fotografiile nu sunt disponibile momentan.
         </p>
       ) : (
         <button
@@ -530,7 +525,7 @@ export function AttachmentPanel({
           }}
           type="button"
         >
-          {taskPhotoLabel}{photoCountUnavailable ? " (număr indisponibil)" : photoCount !== undefined ? ` (${photoCount})` : ""}
+          {photoLabel}
         </button>
       )}
       {(availability !== "disabled" || targetType === "task") && expanded ? (

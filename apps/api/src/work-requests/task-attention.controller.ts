@@ -11,8 +11,12 @@ export class TaskAttentionController {
   constructor(private readonly service: TaskAttentionService, private readonly overviewService: AttentionOverviewService) {}
   @Get("attention-overview")
   @Header("Cache-Control", "no-store")
-  overview(@CurrentPrincipal() actor: AuthPrincipal, @Query("includeConversation") include?: string) {
-    return this.overviewService.overview(actor, include === "1");
+  overview(
+    @CurrentPrincipal() actor: AuthPrincipal,
+    @Query("includeConversation") includeConversation?: string,
+    @Query("includeAcknowledgements") includeAcknowledgements?: string,
+  ) {
+    return this.overviewService.overview(actor, includeConversation === "1", includeAcknowledgements === "1");
   }
   @Post("information-read")
   @Header("Cache-Control", "no-store")
@@ -24,7 +28,7 @@ export class TaskAttentionController {
   }
   @Get("task-assignment-notifications")
   @Header("Cache-Control", "no-store")
-  inbox(@CurrentPrincipal() actor: AuthPrincipal) {
-    return this.service.inbox(actor);
+  inbox(@CurrentPrincipal() actor: AuthPrincipal, @Query("includeAcknowledgements") include?: string) {
+    return this.service.inbox(actor, include === "1");
   }
 }

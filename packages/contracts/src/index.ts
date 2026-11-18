@@ -280,6 +280,7 @@ export interface TaskAssignmentDivisionOptionDto {
   code: string;
   divisionId: string;
   name: string;
+  preferred?: true;
 }
 
 export interface TaskAssignmentAssigneeOptionDto {
@@ -1415,7 +1416,7 @@ export * from "./task-justification";
 
 export interface TaskAssignmentNotificationDto {
   id: string;
-  type: "TASK_ASSIGNED" | "TASK_UNACKNOWLEDGED_REMINDER";
+  type: "TASK_ASSIGNED" | "TASK_UNACKNOWLEDGED_REMINDER" | "TASK_ACKNOWLEDGED";
   createdAt: string;
   task: TaskDto;
 }
@@ -1460,6 +1461,7 @@ export interface TaskAttentionStateDto {
 }
 export interface InboxAttentionEntryDto extends AttentionNoticeRef {
   taskId?: string;
+  assignmentType?: TaskAssignmentNotificationDto["type"];
   title?: string;
   createdAt?: string;
   action: boolean;

@@ -22,6 +22,12 @@ const labels = {
 };
 type Item = ManagerialWorkloadItemDto | TaskAssignmentNotificationDto;
 
+const assignmentLabels = {
+  TASK_ASSIGNED: "Task atribuit",
+  TASK_UNACKNOWLEDGED_REMINDER: "Task nepreluat după 5 minute",
+  TASK_ACKNOWLEDGED: "Task preluat",
+} as const;
+
 export function TaskAttention({
   token,
   workload = false,
@@ -122,7 +128,7 @@ export function TaskAttention({
       aria-label={workload ? "Workload managerial" : "Notificări de atribuire"}
       style={{ minWidth: 0, overflowWrap: "anywhere" }}
     >
-      <h2>{workload ? "Necesită intervenție" : "Atribuiri și remindere"}</h2>
+      <h2>{workload ? "Necesită intervenție" : "Atribuiri și preluări"}</h2>
       {workload && state.loaded && !state.error ? <p className="list-result-count" role="status">{shown.length} {shown.length === 1 ? "task" : "taskuri"}</p> : null}
       {workload ? (
         <div className="attention-filters">
@@ -185,7 +191,7 @@ export function TaskAttention({
             <ul className="attention-reasons" aria-label="Motive de intervenție">{item.reasons.map((reason) => <li key={reason}>{labels[reason]}</li>)}</ul>
           ) : (
             <p>
-              {item.type === "TASK_ASSIGNED" ? "Task atribuit" : "Task nepreluat după 5 minute"} ·{" "}
+              {assignmentLabels[item.type]} ·{" "}
               {new Date(item.createdAt).toLocaleString("ro-RO")}
             </p>
           )}

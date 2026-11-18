@@ -41,9 +41,17 @@ export function AppShell(): React.JSX.Element {
   const [attentionOverview, setAttentionOverview] = useState<AttentionOverviewDto>();
   const [counterErrors, setCounterErrors] = useState<string[]>([]);
   const currentCounters = loadedContext === counterContext && Boolean(auth.token);
-  const inboxSignalCount = currentCounters
-    ? attentionOverview?.actionCount ?? 0
-    : 0;
+  const inboxOverview = currentCounters ? attentionOverview : undefined;
+  const inboxEntries = inboxOverview?.entries ?? [];
+  const actionTaskIds = new Set([
+    ...(inboxOverview?.taskActions ?? []).map(({ task }) => task.id),
+    ...inboxEntries.filter(entry => entry.action).map(entry => entry.taskId),
+  ]);
+  const newCommunicationTaskIds = new Set(inboxEntries
+    .filter(entry => entry.taskId && !entry.read && !actionTaskIds.has(entry.taskId) &&
+      (entry.kind === "conversation" || entry.assignmentType === "TASK_ACKNOWLEDGED"))
+    .map(entry => entry.taskId));
+  const inboxSignalCount = (inboxOverview?.actionCount ?? 0) + newCommunicationTaskIds.size;
 
   useEffect(() => {
     const token = auth.token;
@@ -98,7 +106,7 @@ export function AppShell(): React.JSX.Element {
     };
     const tasks = singleFlight("tasks", () => getTaskSummary(token), setTaskSummary, () => setTaskSummary(null));
     const notifications = singleFlight("notifications", () => getManagerNotificationSummary(token), setNotificationSummary, () => setNotificationSummary(null));
-    const inbox = singleFlight("inbox", () => getAttentionOverview(token),
+    const inbox = singleFlight("inbox", () => getAttentionOverview(token, true),
       setAttentionOverview, () => setAttentionOverview(undefined));
     const operations = { tasks, notifications, inbox };
     const load = (key?: CounterKey, poll = false): void => {
@@ -286,7 +294,7 @@ export function AppShell(): React.JSX.Element {
         </NavLink>
         <NavLink to="/inbox">
           Inbox
-          {inboxSignalCount ? <span className="notification-badge" title="Acțiuni distincte restante" aria-label={`${inboxSignalCount} acțiuni distincte restante`}>{inboxSignalCount}</span> : null}
+          {inboxSignalCount ? <span className="notification-badge" title="Taskuri sau cereri de urmărit" aria-label={`${inboxSignalCount} taskuri sau cereri de urmărit`}>{inboxSignalCount}</span> : null}
         </NavLink>
         {auth.principal?.roles.some(role => ["EXECUTIVE_MANAGER", "LOCATION_MANAGER", "DIVISION_MANAGER"].includes(role)) ? <NavLink to="/workload">Workload</NavLink> : null}
       </nav>

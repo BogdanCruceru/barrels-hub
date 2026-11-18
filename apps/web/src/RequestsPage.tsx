@@ -355,6 +355,7 @@ interface AssignmentActionsProps {
   item: WorkRequestDto;
   loadDivisionOptions(
     locationId: string,
+    requestId: string,
     refresh?: boolean,
   ): Promise<TaskAssignmentDivisionOptionDto[]>;
   onUpdated(): void;
@@ -447,9 +448,11 @@ function AssignmentActions({
     setSelectedAssigneeId("");
     setDivisionOptionsError("");
     setDivisionOptionsLoading(true);
-    void loadDivisionOptions(item.locationId, divisionOptionsReloadKey > 0)
+    void loadDivisionOptions(item.locationId, item.id, divisionOptionsReloadKey > 0)
       .then((items) => {
-        if (active) setDivisionOptions(items);
+        if (!active) return;
+        setDivisionOptions(items);
+        setResponsibleDivisionId(items.find(option => option.preferred)?.divisionId ?? "");
       })
       .catch(() => {
         if (active) setDivisionOptionsError(divisionOptionsLoadError);
@@ -910,13 +913,13 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   }
 
   const loadDivisionOptions = useCallback(
-    (locationId: string, refresh = false): Promise<TaskAssignmentDivisionOptionDto[]> => {
+    (locationId: string, requestId: string, refresh = false): Promise<TaskAssignmentDivisionOptionDto[]> => {
       if (!auth.token) return Promise.reject(new Error("Sesiunea nu este disponibilă."));
-      const cacheKey = `${auth.token}:${locationId}`;
+      const cacheKey = `${auth.token}:${locationId}:${requestId}`;
       if (refresh) divisionOptionsCache.current.delete(cacheKey);
       const cached = divisionOptionsCache.current.get(cacheKey);
       if (cached) return cached;
-      const loading = listAssignmentDivisionOptions(auth.token, locationId).catch((caught) => {
+      const loading = listAssignmentDivisionOptions(auth.token, locationId, requestId).catch((caught) => {
         if (divisionOptionsCache.current.get(cacheKey) === loading) {
           divisionOptionsCache.current.delete(cacheKey);
         }

@@ -986,6 +986,7 @@ textarea:focus {
 .task-context dt {
   color: #58645d;
   font-size: 0.82rem;
+  line-height: 1.25;
 }
 .task-context dd {
   margin: 3px 0 0;
@@ -1023,6 +1024,9 @@ textarea:focus {
   flex-wrap: wrap;
 }
 .responsible-division-toggle {
+  display: block;
+  min-height: 44px;
+  margin-block: calc((1lh - 44px) / 2);
   background: transparent;
   border: 0;
   color: inherit;
@@ -1046,7 +1050,8 @@ textarea:focus {
   font-size: .85rem;
   font-weight: 400;
 }
-.responsible-division-editor > button { justify-self: start; }
+.responsible-division-editor select { min-width: 0; width: 100%; }
+.responsible-division-editor > button { justify-self: start; max-width: 100%; white-space: normal; }
 .task-open-button {
   margin-top: 16px;
   border-color: #aaa59d;
@@ -2381,6 +2386,10 @@ textarea:focus {
 .task-filter-chips button { border-radius: 20px; }
 /* Scoped workflow presentation; no global brand, lifecycle or visibility overrides. */
 .tasks-page, .requests-page, .workload-page, .task-attention { min-width: 0; }
+:where(.request-card, .notification-card, .task-conversation, .task-conversation-log) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .list-result-count { margin: 0 0 14px; color: inherit; opacity: .75; font-size: .9rem; }
 .task-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 14px 0; }
 .task-summary > div { min-width: 0; }
@@ -2667,7 +2676,6 @@ textarea:focus {
 .task-detail-page .request-meta { font-size: .72rem; }
 .task-detail-page .task-actions { margin-top: 8px; padding-top: 8px; }
 .task-detail-page .task-detail-description { margin: 8px 0; overflow-wrap: anywhere; }
-.task-detail-page .task-context-division:has(.responsible-division-editor) { grid-column: 1 / -1; }
 .task-authored-text { font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-authored-note > time { display: block; font-size: .85rem; }
 .task-conversation { margin: 8px 0; }

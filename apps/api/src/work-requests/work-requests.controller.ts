@@ -98,8 +98,12 @@ export class WorkRequestsController {
   }
 
   @Get("request-assignment-options/divisions")
-  requestDivisions(@Query("locationId") locationId: string, @CurrentPrincipal() principal: AuthPrincipal) {
-    return this.requests.listAssignmentDivisionOptions(locationId, principal, true);
+  requestDivisions(
+    @Query("locationId") locationId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Query("requestId") requestId?: string,
+  ): Promise<TaskAssignmentDivisionOptionDto[]> {
+    return this.requests.listAssignmentDivisionOptions(locationId, principal, true, requestId);
   }
 
   @Get("request-assignment-options/assignees")

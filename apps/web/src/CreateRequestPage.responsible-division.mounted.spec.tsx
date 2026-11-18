@@ -298,6 +298,21 @@ describe("CreateRequestPage Responsible Division assignment", () => {
     expect(apiMocks.createRequest).not.toHaveBeenCalled();
   });
 
+  it("preselects the server's membership hint and still lets the operator choose another Division", async () => {
+    apiMocks.listAssignmentDivisionOptions.mockResolvedValue([
+      { code: "DINING", divisionId: divisionA, name: "Sala de mese", preferred: true },
+      { code: "TECHNICAL", divisionId: divisionB, name: "Întreținere / Tehnic" },
+    ]);
+    const { container } = await mountPage();
+    const select = labelSelect(container, "Divizie responsabilă");
+    expect(select.value).toBe(divisionA);
+    expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenLastCalledWith("test-token", locationA, divisionA);
+    await changeValue(select, divisionB);
+    expect(select.value).toBe(divisionB);
+    expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenLastCalledWith("test-token", locationA, divisionB);
+    expect(apiMocks.createRequest).not.toHaveBeenCalled();
+  });
+
   it("displays a custom catalog name while submitting its original division ID", async () => {
     const name = "Divizie nouă / Custom";
     apiMocks.listAssignmentDivisionOptions.mockResolvedValue([

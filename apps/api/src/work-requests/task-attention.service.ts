@@ -38,7 +38,7 @@ export class TaskAttentionService {
     });
   }
 
-  async inbox(actor: AuthPrincipal): Promise<TaskAssignmentNotificationDto[]> {
+  async inbox(actor: AuthPrincipal, includeAcknowledgements = false): Promise<TaskAssignmentNotificationDto[]> {
     if (!this.database.enabled) throw new ServiceUnavailableException("Persistent Inbox required");
     return this.read(async (tx) => {
       const rows = await tx.query<{
@@ -50,13 +50,15 @@ export class TaskAttentionService {
         `
       SELECT n.id,n.task_id,n.notification_type,n.created_at FROM manager_notifications n
       JOIN tasks t ON t.id=n.task_id JOIN users u ON u.id=$1
-      JOIN task_assignment_cycles c ON c.id=t.current_assignment_cycle_id AND c.task_id=t.id
-      WHERE n.notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER')
-        AND n.payload->>'recipientUserId'=u.id::text AND t.assignee_id=u.id AND u.active
+      LEFT JOIN task_assignment_cycles c ON c.id=t.current_assignment_cycle_id AND c.task_id=t.id
+      WHERE n.payload->>'recipientUserId'=u.id::text AND u.active
         AND u.location_ids @> jsonb_build_array(t.location_id)
-        AND n.payload->>'assignmentCycleId'=c.id::text AND c.ended_at IS NULL
+        AND (($2::boolean AND n.notification_type='TASK_ACKNOWLEDGED')
+          OR (n.notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER')
+            AND t.assignee_id=u.id AND n.payload->>'assignmentCycleId'=c.id::text AND c.ended_at IS NULL
+            AND (n.notification_type<>'TASK_ASSIGNED' OR c.assigning_actor_id IS DISTINCT FROM u.id)))
       ORDER BY n.created_at DESC,n.id`,
-        [actor.userId],
+        [actor.userId, includeAcknowledgements],
       );
       const tasks = new Map(
         (await this.tasks.listReadableTasks(actor, tx)).map((task) => [task.id, task]),
@@ -101,11 +103,12 @@ export class TaskAttentionService {
           id: string;
           managerial: boolean;
           assigned_at: Date | null;
+          assigning_actor_id: string | null;
           cycle_ended: boolean;
           requests: JustificationFact[];
         }>(
           `
-        SELECT t.id,(${TASK_MANAGEMENT_READ_SQL}) AS managerial,c.assigned_at,(c.ended_at IS NOT NULL) AS cycle_ended,
+        SELECT t.id,(${TASK_MANAGEMENT_READ_SQL}) AS managerial,c.assigned_at,c.assigning_actor_id,(c.ended_at IS NOT NULL) AS cycle_ended,
           COALESCE((SELECT jsonb_agg(jsonb_build_object('id',r.id,'state',r.state,'recipient',r.recipient_user_id,
             'response',CASE WHEN a.id IS NOT NULL THEN r.response_reference ELSE NULL END,
             'tailId',e.id,'tailKind',e.kind,'tailActor',e.actor_id))
@@ -146,6 +149,7 @@ export class TaskAttentionService {
               managerial: f.managerial,
               canWrite: writes.get(key)!,
               assignedAt: f.assigned_at?.toISOString() ?? null,
+              assigningActorId: f.assigning_actor_id,
               requests: f.requests,
               resumeAwaiting: notices.some(
                 (n) =>
@@ -185,6 +189,7 @@ export function classifyTaskAttention(
     managerial: boolean;
     canWrite: boolean;
     assignedAt: string | null;
+    assigningActorId?: string | null;
     requests: JustificationFact[];
     resumeAwaiting?: boolean;
   },
@@ -199,6 +204,9 @@ export function classifyTaskAttention(
     task.status === "ADMIN_CLOSED" ||
     (task.status === "RESOLVED" && task.managerDecision === "CLOSED");
   const waiting = task.status === "ASSIGNED" && !task.acknowledgedAt;
+  const assignedAt = Date.parse(facts.assignedAt ?? "");
+  const reminderAt = assignedAt + 5 * 60_000;
+  const freshlyPublishedByActor = facts.assigningActorId === actor.userId && now < reminderAt;
   const overdue =
     !!task.dueAt &&
     Date.parse(task.dueAt) < now &&
@@ -209,8 +217,7 @@ export function classifyTaskAttention(
   if (own && waiting) reasons.push("De preluat");
   if (own && overdue) reasons.push("Termen depășit");
   if (facts.managerial) {
-    if (waiting && facts.assignedAt && Date.parse(facts.assignedAt) + 300000 <= now)
-      workloadReasons.push("unacknowledged");
+    if (waiting && reminderAt <= now) workloadReasons.push("unacknowledged");
     if (pending.length) workloadReasons.push("manual");
     if (task.status === "BLOCKED") workloadReasons.push("blocked");
     if (overdue) workloadReasons.push("overdue");
@@ -260,7 +267,9 @@ export function classifyTaskAttention(
     actions.push("Revizuiește planul");
     if (facts.managerial) workloadReasons.push("resume");
   }
-  if (facts.canWrite && waiting && !facts.requests.length) actions.push("Solicită justificare");
+  if (facts.canWrite && waiting && !facts.requests.length && (!freshlyPublishedByActor || overdue)) {
+    actions.push("Solicită justificare");
+  }
 
   const monitoring = facts.managerial && workloadReasons.length > 0;
   const priority = actions.length

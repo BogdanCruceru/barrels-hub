@@ -1256,9 +1256,13 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
   });
 
-  it.each(["TASK_ASSIGNED", "TASK_UNACKNOWLEDGED_REMINDER"] as const)(
+  it.each([
+    ["TASK_ASSIGNED", "Task atribuit"],
+    ["TASK_UNACKNOWLEDGED_REMINDER", "Task nepreluat după 5 minute"],
+    ["TASK_ACKNOWLEDGED", "Task preluat"],
+  ] as const)(
     "keeps persistent %s visible after ACK without a false empty message",
-    async (type) => {
+    async (type, label) => {
       const acknowledgedTask: TaskDto = {
         ...assignedTask,
         status: "ACKNOWLEDGED",
@@ -1276,6 +1280,7 @@ describe("RequestsPage mounted attachment integration", () => {
       await flushReact();
       const notices = mounted.container.querySelector('[aria-label="Notificări de atribuire"]');
       expect(notices?.textContent).toContain(acknowledgedTask.title);
+      expect(notices?.textContent).toContain(label);
       expect(notices?.querySelectorAll("article")).toHaveLength(1);
       expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
     },

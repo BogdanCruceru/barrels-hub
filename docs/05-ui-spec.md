@@ -2,7 +2,19 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
-## Task detail and conversation — candidatul Web v21.1
+## Task UX v21.2 — candidat local
+
+- Titlurile, descrierile și mesajele lungi se împart în rânduri în Taskuri, Cereri și Inbox. Previzualizarea conversației păstrează două rânduri, iar dialogul afișează mesajele integral cu scroll intern.
+- În detaliul Taskului, **Locație** și **Schimbă divizia** au etichetele și valorile aliniate și în timpul editării. Controlul păstrează zona tactilă de 44 px.
+- Panourile Task și Cerere numără fotografiile disponibile din metadatele la care actorul are acces. **Fotografii (0)** apare dacă lista nu poate fi obținută. Mesajul de indisponibilitate rămâne vizibil la deschiderea panoului. Încărcarea fotografiilor la crearea unei cereri folosește fluxul STAFF existent.
+- În atribuirea directă din **Creează** se preselectează unica divizie eligibilă a actorului la locația aleasă. La atribuirea unei sesizări din Inbox se folosește unica divizie eligibilă a executantului propus sau, în lipsa lui, a reporterului. Selecția se poate schimba. Sesizarea STAFF obișnuită urmează fluxul de raportare existent.
+- Inbox afișează **Task preluat** autorului atribuirii curente dacă acesta are încă acces. Conversațiile și preluările necitite contribuie la badge cu cel mult un semnal per Task, inclusiv după finalizare. Taskurile care au deja o acțiune sunt numărate o singură dată. Alte informări își păstrează contorul din Inbox.
+- În **Necesită atenție**, prioritățile și ordinea termenelor pentru Taskurile active rămân în vigoare. Activitatea operațională recentă ordonează Taskurile cu aceeași prioritate și același termen sau din grupul închis, înaintea datei de creare. Deschiderea unei fișe nu o urcă în listă. Sortările manuale și filtrele își păstrează regulile.
+- **Trimite pentru corectare** redeschide Taskul și cererea și înregistrează instrucțiunea în istoricul operațional. Decizia de a schimba acest flux este deschisă. Conversația poate fi folosită pentru comunicare în orice stare.
+
+Vezi [pregătirea release-ului Web + API](RELEASE-ROLLBACK.md#task-ux-v212--candidat-web--api-pentru-developmenttest).
+
+## Task detail and conversation — referința Web v21.1
 
 Detaliul prezintă titlul, starea, locația, divizia, responsabilul și termenul. Acțiunile principale au prioritate pe telefon, iar câmpurile scurte sunt aliniate într-un rând pe desktop când spațiul permite. Clarificarea managerială apare în contextul blocajului. Aprobările goale lasă disponibilă acțiunea de solicitare pentru executantul eligibil.
 

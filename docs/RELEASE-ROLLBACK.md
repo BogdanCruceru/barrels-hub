@@ -1,5 +1,15 @@
 # Controlled release and rollback
 
+## Task UX v21.2 — candidat Web + API pentru Development/Test
+
+Baza Web este `f334d04e765c959ee55829bb36eb8d8a647095c6`. API-ul de referință este v21 la `18c7989aa0ea7b401a2a796eae994f62f35327e5`. Candidatul folosește PostgreSQL LEGACY v21 și aceleași tabele. Aprobarea pentru v21 sau v21.1 nu autorizează publicarea candidatului v21.2.
+
+1. Înainte de aprobarea instalării, confirmă din furnizori identitatea Development/Test, starea API/Web și ledgerul v21, SHA-ul candidatului, sursele și declanșatoarele, configurația Railway în așteptare, disponibilitatea ambelor deploymenturi de revenire și dovada de recuperare aplicabilă. Verifică eligibilitatea actuală a Update Manager pentru pachetul combinat. Dacă ruta nu este eligibilă, ruta Railway pentru exact acel commit cere aprobarea ei explicită.
+2. După aprobare, publică exact candidatul. Instalează întâi API cu schema în modul `verify` și cu setările existente pentru Inbox și conversație. Web v21.1 poate rula cu acest API. Verifică readiness, autentificarea și fluxurile vechi, apoi instalează Web din același commit. Verifică afișarea pe telefon și desktop, atribuirea, preluarea și mesajele după finalizare cu date sintetice. Confirmă cererile și aprobările, numărarea fotografiilor și sortarea. Înregistrează acceptarea Product Owner separat.
+3. Pentru revenirea aprobată, reinstalează Web v21.1, apoi API-ul v21 de referință după reconfirmarea lor. Păstrează schema v21, mesajele, informările și starea de citire. Vechea interfață nu solicită informările de tip preluare. Salvările funcționale deja efectuate rămân în baza de date.
+
+**Fotografii STAFF în Development/Test.** `ATTACHMENTS_ENABLED=false` din comanda efectivă de pornire explică indisponibilitatea. Activarea pornește și procesarea și curățarea zonelor temporare. Verificarea doar în citire a găsit bucketul privat `barrels-hub-attachments`, 17 obiecte normalizate corespunzătoare celor 17 înregistrări disponibile și zero obiecte temporare ori operațiuni de curățare nepublicate. Prezența variabilelor S3 permite verificarea configurației existente. Confirmă separat conexiunea S3 a proiectului din mediul protejat, starea bucketului și a cozilor înaintea unei activări aprobate. Folosește cheia existentă dacă funcționează și schimbă doar comutatorul efectiv pe API-ul Development/Test. Verifică încărcarea, procesarea și citirea autorizată cu o fotografie sintetică din cont STAFF. Revenirea configurației la `false` oprește funcția și lucrătorii, iar datele deja scrise se păstrează.
+
 ## Task UX v21.1 — Dev/Test Web-only
 
 The Web candidate is based on `18c7989aa0ea7b401a2a796eae994f62f35327e5`. It uses the v21 API and changes the timing of the existing authorized division update by saving on selection. The diff is limited to Web and documentation, with the same API request and persistence contract.

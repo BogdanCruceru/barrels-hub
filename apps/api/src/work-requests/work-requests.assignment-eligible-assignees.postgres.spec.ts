@@ -260,6 +260,49 @@ describe.skipIf(!postgresTestHarness.target.allowed)(
       }
     }, 120_000);
 
+    it("suggests only one active membership of the reporter or proposed executor on an authorized request", async () => {
+      const created = await postgresTestHarness.createDatabase("bh103_elig_preferred");
+      let database: DatabaseService | undefined;
+      try {
+        database = postgresDatabase(created.connectionString);
+        await database.onModuleInit();
+        const { service } = serviceFixture(database);
+        const manager = await createUser(database, ["EXECUTIVE_MANAGER", "STAFF"], { locationIds: [locationId, otherLocationId] });
+        const reporter = await createUser(database, ["STAFF"]);
+        const proposed = await createUser(database, ["STAFF"]);
+        const dining = await createDivision(database, "DINING");
+        const technical = await createDivision(database, "TECHNICAL");
+        await createMembership(database, manager.id, technical);
+        await createMembership(database, reporter.id, dining);
+        await createMembership(database, reporter.id, technical, { active: false });
+        await createMembership(database, proposed.id, technical);
+        const report = {
+          description: "Sesizare sintetică.", kind: "PROBLEM_REPORT" as const, locationId,
+          title: "Divizie implicită",
+        };
+        const ordinary = await service.create(report, randomUUID(), reporter.principal);
+        const recommendation = await service.create(
+          { ...report, recommendedAssigneeId: proposed.id }, randomUUID(), reporter.principal,
+        );
+        const preferred = async (requestId?: string) => (
+          await service.listAssignmentDivisionOptions(locationId, manager.principal, true, requestId)
+        ).filter(option => option.preferred).map(option => option.divisionId);
+        expect(await preferred()).toEqual([technical]);
+        expect(await preferred(ordinary.id)).toEqual([dining]);
+        expect(await preferred(recommendation.id)).toEqual([technical]);
+        await expect(service.listAssignmentDivisionOptions(otherLocationId, manager.principal, true, ordinary.id))
+          .rejects.toMatchObject({ status: 404 });
+        await expect(service.listAssignmentDivisionOptions(locationId, reporter.principal, true, ordinary.id))
+          .rejects.toMatchObject({ status: 403 });
+        await database.query("UPDATE user_location_divisions SET active=true WHERE user_id=$1", [reporter.id]);
+        expect(await preferred(ordinary.id)).toEqual([]);
+        await database.query("UPDATE location_divisions SET active=false WHERE location_id=$1 AND division_id=$2", [locationId, dining]);
+        expect(await preferred(ordinary.id)).toEqual([technical]);
+      } finally {
+        await postgresTestHarness.closeAndDrop(created, [database]);
+      }
+    }, 120_000);
+
     it("enforces exact eligibility on all creation paths and rejects Division omission", async () => {
       const created = await postgresTestHarness.createDatabase("bh103_elig_paths");
       let database: DatabaseService | undefined;

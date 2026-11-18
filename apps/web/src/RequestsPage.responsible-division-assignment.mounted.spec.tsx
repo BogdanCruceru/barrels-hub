@@ -563,17 +563,25 @@ describe("RequestsPage new Task Responsible Division assignment", () => {
     await flushReact();
   });
 
-  it("caches options by Location for server-authorized scoped Location Manager", async () => {
+  it("keeps each authorized membership hint scoped to its request within the same Location", async () => {
+    apiMocks.listAssignmentDivisionOptions.mockImplementation(
+      async (_token: string, _locationId: string, requestId: string) => [
+        { code: "DINING", divisionId: divisionA, name: "Sala de mese", preferred: requestId === requestA },
+        { code: "TECHNICAL", divisionId: divisionB, name: "Întreținere / Tehnic", preferred: requestId === requestB },
+      ],
+    );
     const divisionManager: AuthPrincipal = { ...manager, roles: ["LOCATION_MANAGER"] };
     const mounted = await mountPage(
       [assignmentRequest(requestA, locationA), assignmentRequest(requestB, locationA)],
       divisionManager,
     );
 
-    expect(apiMocks.listAssignmentDivisionOptions).toHaveBeenCalledTimes(1);
-    expect(apiMocks.listAssignmentDivisionOptions).toHaveBeenCalledWith("test-token", locationA);
-    expect(mounted.container.querySelectorAll(".assignment-panel")).toHaveLength(2);
-    expect(mounted.container.textContent).toContain("Întreținere / Tehnic");
+    expect(apiMocks.listAssignmentDivisionOptions).toHaveBeenCalledTimes(2);
+    expect(apiMocks.listAssignmentDivisionOptions).toHaveBeenCalledWith("test-token", locationA, requestA);
+    expect(apiMocks.listAssignmentDivisionOptions).toHaveBeenCalledWith("test-token", locationA, requestB);
+    expect(labelSelect(mounted.container.querySelector(`#request-${requestA}`)!, "Divizie responsabilă").value).toBe(divisionA);
+    expect(labelSelect(mounted.container.querySelector(`#request-${requestB}`)!, "Divizie responsabilă").value).toBe(divisionB);
+    expect(apiMocks.assignRequest).not.toHaveBeenCalled();
   });
 
   it("keeps late Division responses bound to the correct request and Location", async () => {
