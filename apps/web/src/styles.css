@@ -1039,19 +1039,16 @@ textarea:focus {
 }
 .responsible-division-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .responsible-division-label { font-weight: 500; }
-.responsible-division-editor {
-  display: grid;
-  gap: 6px;
-  margin-top: 8px;
-  max-width: 560px;
+.responsible-division-menu .ant-dropdown-menu {
+  max-width: min(320px, calc(100vw - 24px));
+  max-height: min(420px, 55dvh);
+  overflow-y: auto;
 }
-.responsible-division-editor p {
-  margin: 0;
-  font-size: .85rem;
-  font-weight: 400;
+.responsible-division-menu .ant-dropdown-menu-title-content { overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .responsible-division-menu .ant-dropdown-menu-item { min-height: 44px; }
 }
-.responsible-division-editor select { min-width: 0; width: 100%; }
-.responsible-division-editor > button { justify-self: start; max-width: 100%; white-space: normal; }
+.responsible-division-panel dd p { margin: 4px 0 0; font-size: .85rem; font-weight: 400; }
 .task-open-button {
   margin-top: 16px;
   border-color: #aaa59d;

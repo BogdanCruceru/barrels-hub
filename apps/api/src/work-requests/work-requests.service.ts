@@ -57,7 +57,7 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { independentRequestAccess } from "../authorization/independent-request.policy";
-import { recordAcknowledgementNotification } from "./task-assignment-notifications";
+import { recordAcknowledgementNotification, recordTaskStartedNotifications } from "./task-assignment-notifications";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import type { DatabaseTransaction } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
@@ -878,7 +878,7 @@ export class WorkRequestsService {
     }
 
     const transition: TaskTransitionInput = parsed.data;
-    if (transition.action === "ACKNOWLEDGE" && this.repository.persistent) {
+    if (this.repository.persistent && (transition.action === "ACKNOWLEDGE" || transition.action === "START")) {
       return this.repository.withTaskForUpdate(taskId, (task, transaction) =>
         this.transitionCurrentTask(task, transition, principal, transaction));
     }
@@ -894,7 +894,7 @@ export class WorkRequestsService {
     if (!task || task.assigneeId !== principal.userId) {
       throw new NotFoundException("Taskul nu a fost găsit.");
     }
-    if (transition.action === "ACKNOWLEDGE" &&
+    if ((transition.action === "ACKNOWLEDGE" || transition.action === "START") &&
       (!principal.locationIds.includes(task.locationId) || !(await this.repository.canReadTask(principal, task, transaction)))) {
       throw new NotFoundException("Taskul nu a fost găsit.");
     }
@@ -956,6 +956,8 @@ export class WorkRequestsService {
     }, transaction);
     if (transaction && transition.action === "ACKNOWLEDGE") {
       await recordAcknowledgementNotification(transaction, saved.id, saved.assigneeId, saved.locationId, now);
+    } else if (transaction && transition.action === "START") {
+      await recordTaskStartedNotifications(transaction, saved.id, now);
     }
     return saved;
   }

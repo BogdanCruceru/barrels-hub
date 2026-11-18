@@ -1139,7 +1139,7 @@ export function respondTaskJustification(token: string, taskId: string, requestI
 }
 
 export const listManagerialWorkload = (token:string) => request<ManagerialWorkloadItemDto[]>("/managerial-workload",authorized(token));
-export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications?includeAcknowledgements=1",authorized(token));
+export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications?includeAcknowledgements=1&includeTaskStarted=1",authorized(token));
 
 
 export function getTaskConversation(token: string, taskId: string, history: boolean, before?: string, signal?: AbortSignal) {
@@ -1159,7 +1159,7 @@ export function sendTaskConversationMessage(token: string, taskId: string, input
 
 export const getAttentionOverview = (token: string, includeConversation = false) =>
   request<import("@barrels/contracts").AttentionOverviewDto>(
-    includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1" : "/attention-overview", authorized(token),
+    includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1" : "/attention-overview", authorized(token),
   );
 export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>
   request<import("@barrels/contracts").MarkInformationReadResultDto>("/information-read",{...authorized(token),method:"POST",body:JSON.stringify({items})});

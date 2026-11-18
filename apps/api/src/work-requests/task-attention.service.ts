@@ -38,7 +38,11 @@ export class TaskAttentionService {
     });
   }
 
-  async inbox(actor: AuthPrincipal, includeAcknowledgements = false): Promise<TaskAssignmentNotificationDto[]> {
+  async inbox(
+    actor: AuthPrincipal,
+    includeAcknowledgements = false,
+    includeTaskStarted = false,
+  ): Promise<TaskAssignmentNotificationDto[]> {
     if (!this.database.enabled) throw new ServiceUnavailableException("Persistent Inbox required");
     return this.read(async (tx) => {
       const rows = await tx.query<{
@@ -54,11 +58,12 @@ export class TaskAttentionService {
       WHERE n.payload->>'recipientUserId'=u.id::text AND u.active
         AND u.location_ids @> jsonb_build_array(t.location_id)
         AND (($2::boolean AND n.notification_type='TASK_ACKNOWLEDGED')
+          OR ($3::boolean AND n.notification_type='TASK_STARTED' AND (${TASK_MANAGEMENT_READ_SQL}))
           OR (n.notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER')
             AND t.assignee_id=u.id AND n.payload->>'assignmentCycleId'=c.id::text AND c.ended_at IS NULL
             AND (n.notification_type<>'TASK_ASSIGNED' OR c.assigning_actor_id IS DISTINCT FROM u.id)))
       ORDER BY n.created_at DESC,n.id`,
-        [actor.userId, includeAcknowledgements],
+        [actor.userId, includeAcknowledgements, includeTaskStarted],
       );
       const tasks = new Map(
         (await this.tasks.listReadableTasks(actor, tx)).map((task) => [task.id, task]),

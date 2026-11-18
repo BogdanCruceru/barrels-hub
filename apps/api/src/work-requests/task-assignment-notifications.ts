@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readableTaskIds } from "../authorization/task-read.policy";
+import { readableTaskIds, TASK_MANAGEMENT_READ_SQL } from "../authorization/task-read.policy";
 import type { DatabaseTransaction } from "../database/database.service";
 
 export const assignmentNotificationsEnabled = () =>
@@ -114,6 +114,29 @@ export async function recordAcknowledgementNotification(
     id, type, taskId, locationId, recipientUserId: assignment.author,
     assignmentCycleId: assignment.cycle, readAtByUserId: {},
   }), acknowledgedAt, assignment.author, assignment.cycle]);
+}
+
+/** The Task lock and ACKNOWLEDGED -> IN_PROGRESS check serialize concurrent starts. */
+export async function recordTaskStartedNotifications(
+  tx: DatabaseTransaction,
+  taskId: string,
+  startedAt: string,
+): Promise<void> {
+  if (!assignmentNotificationsEnabled()) return;
+  await tx.query(
+    `WITH recipients AS (
+      SELECT gen_random_uuid() AS id, u.id AS recipient, t.location_id
+      FROM tasks t JOIN users u ON u.active AND u.location_ids @> jsonb_build_array(t.location_id)
+      WHERE t.id=$1 AND (${TASK_MANAGEMENT_READ_SQL})
+    )
+    INSERT INTO manager_notifications(id,task_id,location_id,notification_type,payload,created_at)
+    SELECT id,$1,location_id,'TASK_STARTED',jsonb_build_object(
+      'id',id,'type','TASK_STARTED','taskId',$1::uuid,'locationId',location_id,
+      'recipientUserId',recipient,'readAtByUserId','{}'::jsonb
+    ),$2
+    FROM recipients`,
+    [taskId, startedAt],
+  );
 }
 
 /** No volatile timers per Task. A restart resumes from current cycles and durable dedup keys. */

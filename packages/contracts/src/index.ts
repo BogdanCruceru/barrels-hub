@@ -1416,7 +1416,7 @@ export * from "./task-justification";
 
 export interface TaskAssignmentNotificationDto {
   id: string;
-  type: "TASK_ASSIGNED" | "TASK_UNACKNOWLEDGED_REMINDER" | "TASK_ACKNOWLEDGED";
+  type: "TASK_ASSIGNED" | "TASK_UNACKNOWLEDGED_REMINDER" | "TASK_ACKNOWLEDGED" | "TASK_STARTED";
   createdAt: string;
   task: TaskDto;
 }

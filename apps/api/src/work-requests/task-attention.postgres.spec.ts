@@ -194,6 +194,75 @@ describe.skipIf(!harness.target.allowed)(
       expect(await attention.inbox(f.manager, true)).toEqual([]);
     });
 
+    it("publishes one start notice per authorized manager after a real executor transition", async () => {
+      const f = await fixture();
+      await db.query("UPDATE users SET roles=$2::jsonb WHERE id=$1", [
+        f.other.userId, JSON.stringify(["EXECUTIVE_MANAGER", "LOCATION_MANAGER"]),
+      ]);
+      await db.query(
+        "INSERT INTO user_management_scopes(id,user_id,location_id) VALUES($1,$2,$3)",
+        [randomUUID(), f.other.userId, f.location],
+      );
+      const requests = new WorkRequestsService(
+        new AuditService(db), new AuthorizationService(), new OrganizationService(),
+        new OutboxService(db), repo, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db),
+      );
+      const overview = new AttentionOverviewService(attention, justifications, requests, repo, db);
+      const started = () => db.query<{ id: string; recipient: string }>(
+        "SELECT id,payload->>'recipientUserId' AS recipient FROM manager_notifications WHERE task_id=$1 AND notification_type='TASK_STARTED'",
+        [f.task.id],
+      );
+
+      await requests.transitionTask(f.task.id, { action: "MARK_SEEN" }, f.actor);
+      await expect(requests.transitionTask(f.task.id, { action: "START" }, f.actor)).rejects.toMatchObject({ status: 409 });
+      expect((await started()).rows).toEqual([]);
+      await requests.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.actor);
+      expect((await started()).rows).toEqual([]);
+      await expect(requests.transitionTask(f.task.id, { action: "START" }, f.other)).rejects.toMatchObject({ status: 404 });
+      await db.query("UPDATE users SET location_ids='[]'::jsonb WHERE id=$1", [f.actor.userId]);
+      await expect(requests.transitionTask(f.task.id, { action: "START" }, f.actor)).rejects.toMatchObject({ status: 404 });
+      await db.query("UPDATE users SET location_ids=$2::jsonb WHERE id=$1", [f.actor.userId, JSON.stringify([f.location])]);
+
+      const attempts = await Promise.allSettled([
+        requests.transitionTask(f.task.id, { action: "START" }, f.actor),
+        requests.transitionTask(f.task.id, { action: "START" }, f.actor),
+      ]);
+      expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(attempts.find(result => result.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+      expect((await repo.findTaskById(f.task.id))?.status).toBe("IN_PROGRESS");
+      expect((await repo.findById(f.request.id))?.status).toBe("IN_PROGRESS");
+
+      const rows = (await started()).rows;
+      expect(rows.map(row => row.recipient).sort()).toEqual([f.manager.userId, f.other.userId].sort());
+      expect((await attention.inbox(f.manager, true)).map(item => item.type)).toEqual(["TASK_ACKNOWLEDGED"]);
+      expect((await attention.inbox(f.manager, true, true)).map(item => item.type).sort())
+        .toEqual(["TASK_ACKNOWLEDGED", "TASK_STARTED"]);
+      expect((await attention.inbox(f.actor, true, true)).some(item => item.type === "TASK_STARTED")).toBe(false);
+      expect(await requests.listManagerNotifications(f.manager)).toEqual([]);
+      const otherNotice = rows.find(row => row.recipient === f.other.userId)!;
+      expect(await overview.markInformationRead({ items: [{ kind: "assignment", id: otherNotice.id }] }, f.other))
+        .toEqual({ results: [{ kind: "assignment", id: otherNotice.id, status: "read" }] });
+
+      // The reporter still has Task read access after losing the managerial scope.
+      await db.query("UPDATE users SET roles='[\"STAFF\"]'::jsonb WHERE id=$1", [f.other.userId]);
+      expect(await attention.inbox(f.other, true, true)).toEqual([]);
+      expect(await overview.markInformationRead({ items: [{ kind: "assignment", id: otherNotice.id }] }, f.other))
+        .toEqual({ results: [{ kind: "assignment", id: otherNotice.id, status: "skipped" }] });
+    });
+
+    it("delivers the start notice when the assignee also has managerial authority", async () => {
+      const f = await fixture(true, true);
+      const requests = new WorkRequestsService(
+        new AuditService(db), new AuthorizationService(), new OrganizationService(),
+        new OutboxService(db), repo, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db),
+      );
+
+      await requests.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.actor);
+      await requests.transitionTask(f.task.id, { action: "START" }, f.actor);
+
+      expect((await attention.inbox(f.actor, true, true)).map(item => item.type)).toEqual(["TASK_STARTED"]);
+    });
+
     it("uses assigned_at rather than due_at, waits five minutes, and survives repository restart", async () => {
       const f = await fixture();
       await f.age(4.9);

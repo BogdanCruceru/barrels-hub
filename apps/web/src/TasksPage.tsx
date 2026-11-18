@@ -15,7 +15,7 @@ import type {
   TaskTransitionInput,
   TaskReassignmentReconciliationInput,
 } from "@barrels/contracts";
-import { Button, Input, Select } from "antd";
+import { Button, Dropdown, Input, type MenuProps, Select } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { importLegacyRecovery, listRecovery, reserveRecovery, terminalRecovery, releaseRecovery, watchRecovery, type RecoveryOperation } from "./reassignment-recovery-store";
 import { useSearchParams } from "react-router-dom";
@@ -198,56 +198,60 @@ function ResponsibleDivisionPanel({
     }
   }
 
+  const menuItems: MenuProps["items"] = !state || state.loading
+    ? [{ key: "loading", disabled: true, label: <span role="status">Se încarcă diviziile…</span> }]
+    : state.error
+      ? [
+          { key: "error", disabled: true, label: <span role="alert">{state.error}</span> },
+          { key: "retry", label: "Reîncarcă opțiunile" },
+        ]
+      : data?.options.length
+        ? data.options.map(option => ({ key: option.divisionId, label: responsibleDivisionLabel(option) }))
+        : [{ key: "empty", disabled: true, label: "Nu există o divizie activă configurată pentru această locație." }];
+
   return (
     <div className="task-context-division responsible-division-panel">
       <dt>
-        <button
-          aria-expanded={expanded}
-          className="responsible-division-toggle"
-          disabled={Boolean(pendingDivisionId)}
-          onClick={() => {
-            if (!expanded) loadOptions();
-            setExpanded(!expanded);
+        <Dropdown
+          autoFocus
+          classNames={{ root: "responsible-division-menu" }}
+          destroyOnHidden
+          menu={{
+            items: menuItems,
+            selectable: true,
+            selectedKeys: selectedId ? [selectedId] : [],
+            onClick({ key }) {
+              if (key === "retry") {
+                loadOptions();
+                return;
+              }
+              setExpanded(false);
+              void save(key);
+            },
           }}
-          type="button"
+          open={expanded}
+          onOpenChange={(open, info) => {
+            if (pendingRef.current || info.source === "menu") return;
+            if (open) loadOptions();
+            setExpanded(open);
+          }}
+          trigger={["click"]}
         >
-          <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> Schimbă divizia
-        </button>
+          <button
+            aria-expanded={expanded}
+            aria-haspopup="menu"
+            className="responsible-division-toggle"
+            disabled={Boolean(pendingDivisionId)}
+            type="button"
+          >
+            <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> Schimbă divizia
+          </button>
+        </Dropdown>
       </dt>
       <dd>
         <span className="responsible-division-label">{divisionLabel}</span>
-        {expanded ? (
-          <div className="responsible-division-editor">
-            {!state || state.loading ? <p className="muted" role="status">Se încarcă diviziile…</p> : null}
-            {state?.error ? <p className="error" role="alert">{state.error}</p> : null}
-            {data && !state?.loading && !state?.error ? (
-              data.options.length > 0 ? (
-                <label>
-                  Divizie disponibilă
-                  <select
-                    disabled={Boolean(pendingDivisionId)}
-                    onChange={(event) => void save(event.target.value)}
-                    value={pendingDivisionId || selectedId}
-                  >
-                    <option disabled value="">Alege divizia</option>
-                    {data.options.map((option) => (
-                      <option key={option.divisionId} value={option.divisionId}>
-                        {responsibleDivisionLabel(option)}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              ) : <p className="muted">Nu există o divizie activă configurată pentru această locație.</p>
-            ) : null}
-            {pendingDivisionId ? <p className="muted" role="status">Se salvează divizia…</p> : null}
-            {mutationError ? <p className="error" role="alert">{mutationError}</p> : null}
-            {state?.error || mutationError ? (
-              <button className="secondary compact" onClick={loadOptions} type="button">
-                Reîncarcă opțiunile
-              </button>
-            ) : null}
-          </div>
-        ) : null}
+        {pendingDivisionId ? <p className="muted" role="status">Se salvează divizia…</p> : null}
+        {mutationError ? <p className="error" role="alert">{mutationError}</p> : null}
       </dd>
     </div>
   );

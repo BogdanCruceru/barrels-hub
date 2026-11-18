@@ -2,6 +2,14 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
+## Task UX v21.3 — candidat local
+
+- **Schimbă divizia** deschide direct meniul cu diviziile eligibile. O alegere diferită se salvează imediat prin API-ul existent. Divizia confirmată rămâne afișată până la răspuns.
+- În Inbox, **Stare informări** pornește pe **Necitite** și oferă în continuare **Toate** și **Citite**. Informările din toate categoriile urmează aceeași ordine, cu necititele întâi și cu cele mai recente primele în fiecare grup. **Acțiuni de făcut** depinde de acțiunile încă necesare și de filtrul de categorie.
+- Managerii pot activa **Sunet conversații** din Inbox printr-o apăsare. Setarea durează cât pagina rămâne încărcată. Aplicația redă un semnal discret pentru informările noi ale conversațiilor detectate la o verificare în prim-plan. Informările vechi și cele primite în fundal rămân vizuale. Redarea depinde de browser și de setările dispozitivului. Livrarea Push își păstrează configurația. [Regulile browserelor pentru redarea audio](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Best_practices)
+- **Lucrul a început** apare la trecerea efectivă din **Preluat** în **În lucru**. Managerii autorizați primesc câte o informare cu marcarea existentă ca citită. Reluarea păstrează informarea existentă de reluare, iar preluarea păstrează **Task preluat**.
+- Reactivarea fotografiilor în Development/Test are o [procedură separată](RELEASE-ROLLBACK.md#reactivarea-fotografiilor-în-developmenttest).
+
 ## Task UX v21.2 — candidat local
 
 - Titlurile, descrierile și mesajele lungi se împart în rânduri în Taskuri, Cereri și Inbox. Previzualizarea conversației păstrează două rânduri, iar dialogul afișează mesajele integral cu scroll intern.

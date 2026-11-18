@@ -15,8 +15,11 @@ export class TaskAttentionController {
     @CurrentPrincipal() actor: AuthPrincipal,
     @Query("includeConversation") includeConversation?: string,
     @Query("includeAcknowledgements") includeAcknowledgements?: string,
+    @Query("includeTaskStarted") includeTaskStarted?: string,
   ) {
-    return this.overviewService.overview(actor, includeConversation === "1", includeAcknowledgements === "1");
+    return this.overviewService.overview(
+      actor, includeConversation === "1", includeAcknowledgements === "1", includeTaskStarted === "1",
+    );
   }
   @Post("information-read")
   @Header("Cache-Control", "no-store")
@@ -28,7 +31,11 @@ export class TaskAttentionController {
   }
   @Get("task-assignment-notifications")
   @Header("Cache-Control", "no-store")
-  inbox(@CurrentPrincipal() actor: AuthPrincipal, @Query("includeAcknowledgements") include?: string) {
-    return this.service.inbox(actor, include === "1");
+  inbox(
+    @CurrentPrincipal() actor: AuthPrincipal,
+    @Query("includeAcknowledgements") includeAcknowledgements?: string,
+    @Query("includeTaskStarted") includeTaskStarted?: string,
+  ) {
+    return this.service.inbox(actor, includeAcknowledgements === "1", includeTaskStarted === "1");
   }
 }

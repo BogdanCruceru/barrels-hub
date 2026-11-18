@@ -1,5 +1,11 @@
 # Current permissions — read and write are separate
 
+## Task start notices — v21.3 candidate
+
+An executor's `ACKNOWLEDGED → IN_PROGRESS` transition locks the Task and checks the current assignment, explicit Location access and canonical Task read before writing. The same transaction records one personal `TASK_STARTED` notice in `manager_notifications` for each active user with explicit Location access and existing managerial read authority over the Task. Multiple qualifying roles still produce one notice. An assignee with managerial authority qualifies for the same notice. Taking over a Task and resuming from blockage retain their existing events.
+
+Reading the notice or marking it as read requires being its recipient and still having current managerial read authority. A Task read grant from reporting or assignment alone grants no access to this notice. Web v21.3 opts in through `includeTaskStarted=1` on the existing Inbox endpoints. The notice uses the existing assignment-notification switch and read receipt. Existing Push delivery is unaffected.
+
 ## Task conversation — v21 candidate
 
 All reads, writes, Inbox projections and read receipts require a current active user with explicit access to the Task location. The user must be its current assignee, or qualify through the active location-wide Location Manager scope, exact active location and responsible-division Division Manager scope, or scoped Executive role. Organization membership, source reporting and pending suggestions grant no conversation access. Reassignment changes participants while retaining the Task's history. Each notice has one recipient at send time, and every later lookup revalidates current authority. A chat grant confers no Task-management authority. The v21 table uses owner-only privileges and PostgreSQL row-level security. Conversation responses use `Cache-Control: no-store`.

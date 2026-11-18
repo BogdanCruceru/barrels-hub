@@ -8,6 +8,7 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview } from "./api";
 import { useAuth } from "./auth";
 import { brand } from "./brand";
+import { useConversationSound } from "./conversation-sound";
 
 type CounterKey = "tasks" | "notifications" | "inbox";
 type CounterSlot = { inFlight: boolean; pending: boolean };
@@ -42,6 +43,10 @@ export function AppShell(): React.JSX.Element {
   const [counterErrors, setCounterErrors] = useState<string[]>([]);
   const currentCounters = loadedContext === counterContext && Boolean(auth.token);
   const inboxOverview = currentCounters ? attentionOverview : undefined;
+  const manager = auth.principal?.roles.some(role =>
+    ["EXECUTIVE_MANAGER", "LOCATION_MANAGER", "DIVISION_MANAGER"].includes(role),
+  );
+  const conversationSound = useConversationSound(manager && auth.token ? counterContext : undefined, inboxOverview);
   const inboxEntries = inboxOverview?.entries ?? [];
   const actionTaskIds = new Set([
     ...(inboxOverview?.taskActions ?? []).map(({ task }) => task.id),
@@ -49,7 +54,7 @@ export function AppShell(): React.JSX.Element {
   ]);
   const newCommunicationTaskIds = new Set(inboxEntries
     .filter(entry => entry.taskId && !entry.read && !actionTaskIds.has(entry.taskId) &&
-      (entry.kind === "conversation" || entry.assignmentType === "TASK_ACKNOWLEDGED"))
+      (entry.kind === "conversation" || entry.assignmentType === "TASK_ACKNOWLEDGED" || entry.assignmentType === "TASK_STARTED"))
     .map(entry => entry.taskId));
   const inboxSignalCount = (inboxOverview?.actionCount ?? 0) + newCommunicationTaskIds.size;
 
@@ -296,7 +301,7 @@ export function AppShell(): React.JSX.Element {
           Inbox
           {inboxSignalCount ? <span className="notification-badge" title="Taskuri sau cereri de urmărit" aria-label={`${inboxSignalCount} taskuri sau cereri de urmărit`}>{inboxSignalCount}</span> : null}
         </NavLink>
-        {auth.principal?.roles.some(role => ["EXECUTIVE_MANAGER", "LOCATION_MANAGER", "DIVISION_MANAGER"].includes(role)) ? <NavLink to="/workload">Workload</NavLink> : null}
+        {manager ? <NavLink to="/workload">Workload</NavLink> : null}
       </nav>
       <main className="content">
         {currentCounters && counterErrors.length > 0 ? (
@@ -304,7 +309,7 @@ export function AppShell(): React.JSX.Element {
             Contoarele nu au putut fi actualizate. Se reîncearcă automat.
           </p>
         ) : null}
-        <Outlet />
+        <Outlet context={conversationSound} />
       </main>
 
     </div>

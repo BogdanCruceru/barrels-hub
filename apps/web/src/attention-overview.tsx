@@ -3,29 +3,36 @@ import type { AttentionOverviewDto, AttentionNoticeRef } from "@barrels/contract
 import { getAttentionOverview, markInformationRead } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
 
-export function useAttentionOverview(token?: string | null, includeConversation = false) {
+export function useTaskAccessData<T>(
+  token: string | null | undefined,
+  load: (token: string) => Promise<T>,
+) {
   const [state, setState] = useState<{
     token?: string | null;
-    data?: AttentionOverviewDto;
+    data?: T;
     error: boolean;
   }>({ error: false });
+  const invalidateCurrent = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
-    let active = true,
-      running = false,
-      pending = false;
+    let active = true;
+    let running = false;
+    let pending = false;
+    let revision = 0;
     setState({ token, error: false });
+    if (!token) return;
     const refresh = async () => {
-      if (!token || !active) return;
+      if (!active) return;
       if (running) {
         pending = true;
         return;
       }
       running = true;
+      const version = revision;
       try {
-        const data = await getAttentionOverview(token, includeConversation);
-        if (active) setState({ token, data, error: false });
+        const data = await load(token);
+        if (active && version === revision) setState({ token, data, error: false });
       } catch {
-        if (active) setState({ token, error: true });
+        if (active && version === revision) setState({ token, error: true });
       } finally {
         running = false;
         if (pending && active) {
@@ -34,17 +41,31 @@ export function useAttentionOverview(token?: string | null, includeConversation 
         }
       }
     };
+    invalidateCurrent.current = () => {
+      ++revision;
+      setState({ token, error: true });
+      void refresh();
+    };
     void refresh();
     const stop = watchTaskAccess(() => void refresh());
     const changed = () => void refresh();
     window.addEventListener("barrels:notifications-changed", changed);
     return () => {
       active = false;
+      invalidateCurrent.current = undefined;
       stop();
       window.removeEventListener("barrels:notifications-changed", changed);
     };
-  }, [token, includeConversation]);
-  return state.token === token ? state : { token, error: false, data: undefined };
+  }, [token, load]);
+  return {
+    ...(state.token === token ? state : { token, error: false, data: undefined }),
+    invalidate: () => invalidateCurrent.current?.(),
+  };
+}
+
+export function useAttentionOverview(token?: string | null, includeConversation = false) {
+  const load = useCallback((token: string) => getAttentionOverview(token, includeConversation), [includeConversation]);
+  return useTaskAccessData<AttentionOverviewDto>(token, load);
 }
 export function InformationReadButton({
   token,
