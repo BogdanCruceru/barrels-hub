@@ -57,12 +57,12 @@ export function TaskJustificationReview({ taskId, token, request, onUpdated, onA
   const events = request.reviewEvents ?? [];
   if (!events.length && !request.canReview && !request.canClarify && !request.canRespondToClarification && !pending) return null;
   return <section aria-label="Analiza justificării" style={{ minWidth: 0, overflowWrap: "anywhere" }}>
-    <h5>Istoric analiză și clarificări</h5>
     <p>Analiza nu reprezintă acceptare sau respingere.</p>
+    <h5>Istoric analiză și clarificări</h5>
     <ol>{events.map(event => <li key={event.id}>
       <strong>{labels[event.kind]}</strong>
-      <p>{event.actorName} · {new Date(event.createdAt).toLocaleString("ro-RO")}</p>
-      {event.message ? <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{event.message}</p> : null}
+      <p className="task-conversation-meta"><strong>{event.actorName}</strong> · {new Date(event.createdAt).toLocaleString("ro-RO")}</p>
+      {event.message ? <p className="task-authored-text">{event.message}</p> : null}
     </li>)}</ol>
     {request.canReview ? <Button style={buttonStyle} disabled={busy || !!pending} onClick={() => void send("ANALYZED")}>Marchează analizată</Button> : null}
     {request.canClarify || request.canRespondToClarification ? <>

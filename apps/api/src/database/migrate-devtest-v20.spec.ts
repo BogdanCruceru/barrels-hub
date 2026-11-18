@@ -150,14 +150,14 @@ describe.skipIf(!harness.target.allowed)("one-shot migration on disposable Postg
     const executor: SchemaExecutor = {query:(sql,values)=>client.query(sql,values ? [...values] : undefined),exec:async sql=>{await client.query(sql);}};
     return {created,db,client,executor};
   }
-  it("migrates LEGACY v19 to v20 without effects and starts verify-only API", async () => {
+  it("migrates LEGACY v19 to v20 without side effects and requires the next migration for current startup", async () => {
     const f=await fixture(); const ledger=(await f.db.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
     const receipt=(await f.db.query("SELECT * FROM schema_initialization")).rows;
     await migrateLegacyV19ToV20(f.executor,f.created.databaseName);
     expect((await f.db.query("SELECT * FROM schema_migrations WHERE version<=19 ORDER BY version")).rows).toEqual(ledger);
     expect((await f.db.query("SELECT * FROM schema_initialization")).rows).toEqual(receipt);
     const restart=new DatabaseService(new ConfigService({DATA_STORE:"postgres",DATABASE_URL:f.created.connectionString,API_SCHEMA_POLICY:"verify"}));
-    resources[0]!.db.push(restart); await restart.onModuleInit(); expect(await restart.readiness()).toBe(true);
+    resources[0]!.db.push(restart); await expect(restart.onModuleInit()).rejects.toThrow("migration is not authorized");
     expect((await f.db.schemaState()).version).toBe(20);
     for(const table of ["task_justification_review_events","task_assignment_cycles","task_justification_requests","task_reassignment_operations","manager_notifications","outbox_events","push_deliveries"])
       expect((await restart.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0]!.n).toBe(0);

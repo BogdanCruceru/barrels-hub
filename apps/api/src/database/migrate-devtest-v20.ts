@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 const caSha256 = "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7";
 
 /** Same reviewed v19 Node wrapper: no shell chaining, exactly one child, strict receipt. Public CA only. */
-export function prepareDevTestV20Predeploy(bytes: Buffer) {
+export function prepareDevTestPredeploy(bytes: Buffer, target: 20 | 21) {
   const certificate = new X509Certificate(bytes);
   if (createHash("sha256").update(bytes).digest("hex") !== caSha256 || !certificate.ca ||
       Date.parse(certificate.validFrom) > Date.now() || Date.parse(certificate.validTo) < Date.now())
@@ -23,15 +23,17 @@ export function prepareDevTestV20Predeploy(bytes: Buffer) {
     'f.writeFileSync(p,b,{flag:"wx",mode:384});',
     'if(c.createHash("sha256").update(f.readFileSync(p)).digest("hex")!==expected)throw Error("APPROVED_CA_REQUIRED");',
     'console.log("APPROVED_PUBLIC_CA_VERIFIED");console.log("MIGRATION_CLI_START");',
-    'const r=cp.spawnSync(process.execPath,["/app/apps/api/dist/database/migrate-devtest-v20.js","--execute-devtest-v20","--writers-excluded","--ca-file",p],{env:{...process.env,API_RELEASE_MODE:"maintenance",API_SCHEMA_POLICY:"apply"},encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:65536});',
+    `const r=cp.spawnSync(process.execPath,["/app/apps/api/dist/database/migrate-devtest-v${target}.js","--execute-devtest-v${target}","--writers-excluded","--ca-file",p],{env:{...process.env,API_RELEASE_MODE:"maintenance",API_SCHEMA_POLICY:"apply"},encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:65536});`,
     'if(r.error||r.signal||!Number.isInteger(r.status)){fail("MIGRATION_CHILD_INTERRUPTED");}',
     'else if(r.status!==0){let e;try{e=JSON.parse(r.stderr.trim());}catch{}fail(e&&/^[A-Z_]{1,80}$/.test(e.code)?e.code:"MIGRATION_CHILD_FAILED");process.exitCode=r.status>0&&r.status<256?r.status:1;}',
-    'else{let receipt;try{receipt=JSON.parse(r.stdout.trim());}catch{}if(!receipt||receipt.result!=="PASS"||receipt.schema!==20||receipt.http!==false||receipt.workers!==false)throw Error("MIGRATION_SUCCESS_RECEIPT_MISSING");console.log(JSON.stringify({result:"PASS",schema:20,http:false,workers:false}));}',
+    `else{let receipt;try{receipt=JSON.parse(r.stdout.trim());}catch{}if(!receipt||receipt.result!=="PASS"||receipt.schema!==${target}||receipt.http!==false||receipt.workers!==false)throw Error("MIGRATION_SUCCESS_RECEIPT_MISSING");console.log(JSON.stringify({result:"PASS",schema:${target},http:false,workers:false}));}`,
     '}catch(e){fail(["UNEXPECTED_PREDEPLOY_ARGUMENTS","APPROVED_CA_REQUIRED","MIGRATION_SUCCESS_RECEIPT_MISSING"].includes(e.message)?e.message:"PREDEPLOY_WRAPPER_FAILED");}',
   ].join("");
   if (script.includes("'")) throw new DevTestMigrationError("UNSAFE_COMMAND_QUOTING");
   return { preDeployCommand: ["node -e '" + script + "'"], preDeployTimeoutSeconds: 300 };
 }
+
+export const prepareDevTestV20Predeploy = (bytes: Buffer) => prepareDevTestPredeploy(bytes, 20);
 
 /** Separate explicit authorization flag; no bootstrap, HTTP, initializer or workers. */
 export const validateDevTestV20Migration = (args: string[], env: NodeJS.ProcessEnv) =>

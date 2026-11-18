@@ -54,6 +54,8 @@ beforeEach(() => {
     if (count(path) > 12) return json({ message: "Unexpected request loop" }, 500);
     if (path === "/health/ready") return json({status:"ready",protocols:{reassignment:"reassign-v19-uuid-v1",reconciliation:"reassignment-terminal-v1"}});
     if (path === "/requests/task-filter-options") return json({ locations: [], divisions: [] });
+    if (path === "/attention-overview") return json({ tasks: [], taskActions: [], entries: [], actionCount: 0, unreadInformationCount: 0 });
+    if (path === `/requests/tasks/${task.id}/conversation`) return json({}, 404);
     if (path === listPath) return listPending ?? (listFailure ? json({ message: "Task access unavailable" }, 403) : json(visible ? [task] : []));
     if (path === approvalsPath) return approvalDenied ? json({ error: "linked_approval_forbidden" }, 403) : json([approval]);
     if (path === historyPath) return json([{ action: "RESOLUTION_CORRECTION", actorName: "Synthetic manager", instructionText: correctionInstruction, createdAt: task.updatedAt }]);

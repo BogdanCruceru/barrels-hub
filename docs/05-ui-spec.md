@@ -2,6 +2,12 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
+## Task detail and conversation — v21 candidate
+
+Detaliul prezintă titlul, starea, locația, divizia, responsabilul și termenul. Acțiunile principale au prioritate pe telefon, iar câmpurile scurte sunt aliniate într-un rând pe desktop când spațiul permite. Executive vede acțiunea **Schimbă** lângă divizie după confirmarea opțiunilor de la server. Istoricul are un singur titlu extensibil. Clarificarea managerială apare în contextul blocajului. Aprobările goale lasă disponibilă acțiunea de solicitare pentru executantul eligibil. Contorul fotografiilor folosește metadatele autorizate ale imaginilor disponibile, inclusiv din sesizare când executantul are acces. Erorile de citire lasă eticheta fără număr.
+
+**Conversație** afișează autorul, ora și cel mult două rânduri din ultimul mesaj. Dialogul are scroll intern, pagini de istoric și câmpul de scriere accesibil la redimensionarea spațiului vizibil. Mesajele și instrucțiunile operatorilor sunt diferențiate discret. Fiecare mesaj trimite o informare personală participanților autorizați, cu autorul exclus. Inbox folosește marcarea existentă și deschide direct conversația. După reatribuire, noul executant vede istoricul, iar informările se emit de la următoarea trimitere.
+
 ## UX-2 — compactare și prioritizare locală, 2026-10-22
 
 Implementat pe `work/ux-2-compaction`, pornind din UX-1 `9b60a235e36b0c8fc40ce46cf1252c63917f1b35`. Candidatul este exclusiv local, fără push/deployment sau acceptare pe telefon fizic; filtrul experimental Push `825d823` nu este în ascendența branch-ului.

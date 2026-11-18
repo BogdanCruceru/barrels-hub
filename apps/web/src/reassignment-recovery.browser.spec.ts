@@ -191,6 +191,8 @@ async function fixture(ctx:any){
       const id=path.split("/").at(-2)!,result=state.operations.get(id)??state.result;state.operations.set(id,result);return respond({operationId:id,state:result});
     }
     if(path.endsWith("/resume-plan"))return respond({canDecide:false,state:"NONE"});
+    if(path.endsWith("/conversation"))return respond({message:"Feature disabled in recovery fixture"},404);
+    if(path==="/attention-overview")return respond({tasks:[],taskActions:[],entries:[],actionCount:0,unreadInformationCount:0});
     if(path==="/requests/assignment-options/assignees")return respond([{userId:actorId,displayName:"Synthetic eligible"}]);
     if(path==="/requests/task-filter-options")return respond({locations:[],divisions:[]});
     if(path.endsWith("/responsible-division-options"))return respond({taskId,locationId:task.locationId,currentResponsibleDivision:null,options:[]});

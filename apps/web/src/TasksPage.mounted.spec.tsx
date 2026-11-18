@@ -439,7 +439,7 @@ describe("TasksPage mounted attachment integration", () => {
     const own = {...task,status:'ASSIGNED' as const,acknowledgedAt:undefined,startedAt:undefined};
     const mounted = await mountTasks(principal,[own],`/tasks?taskId=${task.id}`);
     const ack = exactButton(mounted.container,'Confirmă preluarea');
-    const photos = exactButton(mounted.container,'Fotografii');
+    const photos = photoButton(mounted.container);
     expect(ack.compareDocumentPosition(photos) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const history = [...mounted.container.querySelectorAll('details')].find(d=>d.querySelector('summary')?.textContent==='Istoric operațional')!;
     expect(history.open).toBe(false);
@@ -807,7 +807,7 @@ describe("TasksPage mounted attachment integration", () => {
       apiMocks.listTaskAttachments.mockResolvedValue([availableAttachment("PROGRESS", "historical-progress")]);
       const mounted = await mountTasks(principal, [child], `/tasks?taskId=${taskId}`);
       const card = taskCard(mounted.container);
-      await dispatchClick(exactButton(card, "Atașamente istorice")); await flushReact();
+      await dispatchClick(exactButton(card, "Atașamente istorice (1)")); await flushReact();
       expect(apiMocks.listTaskAttachments).toHaveBeenCalledWith("test-token", taskId);
       expect(card.querySelector(".attachment-gallery")).not.toBeNull();
       expect(card.querySelector("input[type=file]")).toBeNull();
@@ -1026,7 +1026,7 @@ describe("TasksPage mounted attachment integration", () => {
     const card = await openMountedTask(mounted);
     expect(Boolean(card.querySelector(".admin-close-actions"))).toBe(allowed);
     expect(Boolean(card.querySelector(".task-reassignment-actions"))).toBe(allowed);
-    expect(Boolean(card.querySelector(".manager-clarification-panel"))).toBe(allowed);
+    expect(card.querySelector(".manager-clarification-panel")).toBeNull();
   });
 
   it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"] as const)(
@@ -1125,7 +1125,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.adminCloseTask.mockRejectedValue(new ApiError("Internal gate", 409, "task_approval_gate_blocked"));
     const mounted = await mountTasks({ ...principal, roles: ["EXECUTIVE_MANAGER"] }, [{ ...task, status: "ASSIGNED" }]);
     const card = await openMountedTask(mounted);
-    expect(card.querySelector('section[aria-label="Aprobări"]')).not.toBeNull();
+    expect(card.querySelector('section[aria-label="Aprobări"]')).toBeNull();
     const form = card.querySelector<HTMLElement>(".admin-close-actions")!;
     await dispatchClick(exactButton(form, "Închide administrativ"));
     await changeValue(form.querySelector("textarea")!, "Motiv sintetic");
@@ -1152,7 +1152,7 @@ describe("TasksPage mounted attachment integration", () => {
     const openedCard = await openMountedTask(mounted, secondTask.id);
 
     expect(openedCard.classList.contains("focused-task")).toBe(true);
-    expect(photoButton(openedCard).textContent).toBe("Fotografii");
+    expect(photoButton(openedCard).textContent).toBe("Fotografii (0)");
     expect(taskCard(mounted.container).classList.contains("focused-task")).toBe(false);
     expect(taskCard(mounted.container).textContent).not.toContain("Fotografii");
     expect(exactButton(taskCard(mounted.container), "Deschide taskul")).toBeInstanceOf(
@@ -1207,6 +1207,13 @@ describe("TasksPage mounted attachment integration", () => {
     "preserves approval draft focus, node and selection during %s refresh",
     async (refresh) => {
       vi.useFakeTimers();
+      if (refresh === "approval reload") {
+        apiMocks.listTaskApprovals.mockResolvedValue([{
+          id: "synthetic-approved", code: "AP-QA", title: "Aprobare existentă", status: "APPROVED",
+          reporter: { id: principal.userId, displayName: principal.displayName },
+          approvalAuthorityType: "EXECUTIVE", blocksCompletion: false, createdAt: task.updatedAt,
+        }]);
+      }
       const mounted = await mountTasks(principal, [task], `/tasks?taskId=${taskId}`);
       const card = taskCard(mounted.container);
       await dispatchClick(exactButton(card, "Solicită aprobare"));
@@ -1223,7 +1230,6 @@ describe("TasksPage mounted attachment integration", () => {
       const approvalReads = apiMocks.listTaskApprovals.mock.calls.length;
 
       if (refresh === "approval reload") {
-        // Dispatch the reload action without a pointer focus change of its own.
         await dispatchClick(exactButton(card, "Reîncarcă aprobările"));
       } else {
         apiMocks.listTasks.mockResolvedValue([{
@@ -2650,7 +2656,7 @@ describe("TasksPage mounted attachment integration", () => {
     expect(openedCard.textContent).toContain("Finalizează lucrarea");
     expect(openedCard.querySelectorAll(".resolution-section")).toHaveLength(1);
     expect(openedCard.querySelector(".attachment-panel-content")).toBeNull();
-    expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
+    expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
     expect(
       blockageAction.compareDocumentPosition(resolutionForm) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
@@ -2665,7 +2671,7 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchClick(photosToggle);
     await flushReact();
 
-    expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
+    expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(2);
     const progressSection = openedCard.querySelector(
       'section[aria-label="Adaugă fotografie progres"]',
     );
@@ -2717,7 +2723,7 @@ describe("TasksPage mounted attachment integration", () => {
     const openedCard = await openMountedTask(mounted);
 
     expect(openedCard.querySelector(".attachment-panel-content")).toBeNull();
-    expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
+    expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
     await changeValue(resolutionTextarea(openedCard), note);
     await dispatchClick(exactButton(openedCard, "Marchează rezolvat"));
     await flushReact();
@@ -2726,7 +2732,7 @@ describe("TasksPage mounted attachment integration", () => {
       action: "RESOLVE",
       note,
     });
-    expect(apiMocks.listTaskAttachments).not.toHaveBeenCalled();
+    expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
     expect(taskCard(mounted.container).textContent).toContain(`Rezolvare raportată: ${note}`);
     expect(taskCard(mounted.container).querySelector(".resolution-section")).toBeNull();
   });
@@ -2761,7 +2767,7 @@ describe("TasksPage mounted attachment integration", () => {
       await dispatchClick(photoButton(mounted.container));
       await flushReact();
 
-      expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(1);
+      expect(apiMocks.listTaskAttachments).toHaveBeenCalledTimes(2);
       expect(apiMocks.listTaskSourceReportAttachments).not.toHaveBeenCalled();
       expect(mounted.container.querySelector('input[type="file"]')).toBeNull();
       expect(mounted.container.textContent).not.toContain("Fotografie progres");

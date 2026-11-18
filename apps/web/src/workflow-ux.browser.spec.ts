@@ -57,6 +57,7 @@ async function pageFor(path:string,width:number,role='staff',state='normal',coun
     if(route.request().method()!=='GET'){writes.push(path);if(state==='approval')await new Promise(resolve=>setTimeout(resolve,300));return route.fulfill({status:409,json:{message:'Synthetic test rejects unexpected mutation'}});}
     const principal={userId:actorId,displayName:'Executant sintetic',roles:[role==='manager'?'EXECUTIVE_MANAGER':'STAFF'],locationIds:[locationId]};
     let data:unknown=[];
+    if(path.endsWith('/conversation'))return route.fulfill({status:404,json:{message:'Feature disabled in workflow fixture'}});
     if(path==='/me')data=principal;
     else if(path==='/health/ready')data={status:'ok',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'}};
     else if(path==='/requests/tasks')data=state==='empty'?[]:[task];
@@ -182,7 +183,7 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
           await page.getByRole('button',{name:'Deschide taskul',exact:true}).click();
           await page.getByRole('button',{name:'Confirmă preluarea',exact:true}).waitFor();
           const ack=await page.getByRole('button',{name:'Confirmă preluarea',exact:true}).boundingBox();
-          const photos=await page.getByRole('button',{name:'Fotografii',exact:true}).boundingBox();
+          const photos=await page.getByRole('button',{name:/^Fotografii(?: \(\d+\))?$/}).boundingBox();
           expect(ack!.y).toBeLessThan(photos!.y);expect(ack!.height).toBeGreaterThanOrEqual(44);
           expect(ack!.y).toBeGreaterThanOrEqual(0);
           const fold=width<720?(await page.locator('nav[aria-label="Navigație principală"]').boundingBox())!.y:900;

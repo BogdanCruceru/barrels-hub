@@ -2703,7 +2703,7 @@ export class WorkRequestsRepository {
   async listManagerNotifications(): Promise<ManagerNotificationRecord[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<ManagerNotificationRecord>>(
-        "SELECT payload FROM manager_notifications ORDER BY created_at DESC",
+        "SELECT payload FROM manager_notifications WHERE notification_type<>'TASK_CONVERSATION_MESSAGE' ORDER BY created_at DESC",
       );
       return result.rows.map((row) => row.payload);
     }

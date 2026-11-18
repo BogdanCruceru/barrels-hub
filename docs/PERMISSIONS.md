@@ -1,5 +1,9 @@
 # Current permissions — read and write are separate
 
+## Task conversation — v21 candidate
+
+All reads, writes, Inbox projections and read receipts require a current active user with explicit access to the Task location. The user must be its current assignee, or qualify through the active location-wide Location Manager scope, exact active location and responsible-division Division Manager scope, or scoped Executive role. Organization membership, source reporting and pending suggestions grant no conversation access. Reassignment changes participants while retaining the Task's history. Each notice has one recipient at send time, and every later lookup revalidates current authority. A chat grant confers no Task-management authority. The v21 table uses owner-only privileges and PostgreSQL row-level security. Conversation responses use `Cache-Control: no-store`.
+
 ## Workload and assignment notifications — local candidate
 
 `GET /api/v1/managerial-workload` and `GET /api/v1/task-assignment-notifications` require the existing JWT guard and return no-store responses. Workload uses current active identity, explicit canonical Location access, the existing management READ predicate (Executive, scoped Location Manager or exact scoped Division Manager), and existing Task-read projection. Staff/assignee/reporter visibility alone grants no managerial workload. Empty Location access returns no data. There are no new Task write permissions, decisions or organization changes.

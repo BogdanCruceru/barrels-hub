@@ -3,7 +3,7 @@ import type { AttentionOverviewDto, AttentionNoticeRef } from "@barrels/contract
 import { getAttentionOverview, markInformationRead } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
 
-export function useAttentionOverview(token?: string | null) {
+export function useAttentionOverview(token?: string | null, includeConversation = false) {
   const [state, setState] = useState<{
     token?: string | null;
     data?: AttentionOverviewDto;
@@ -22,7 +22,7 @@ export function useAttentionOverview(token?: string | null) {
       }
       running = true;
       try {
-        const data = await getAttentionOverview(token);
+        const data = await getAttentionOverview(token, includeConversation);
         if (active) setState({ token, data, error: false });
       } catch {
         if (active) setState({ token, error: true });
@@ -43,7 +43,7 @@ export function useAttentionOverview(token?: string | null) {
       stop();
       window.removeEventListener("barrels:notifications-changed", changed);
     };
-  }, [token]);
+  }, [token, includeConversation]);
   return state.token === token ? state : { token, error: false, data: undefined };
 }
 export function InformationReadButton({

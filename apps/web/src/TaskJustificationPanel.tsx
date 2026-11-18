@@ -75,7 +75,13 @@ export function TaskJustificationPanel({ taskId, token }: { taskId: string; toke
     {context.requests.map(request => <div key={request.id}>
       <p>{request.assignmentCycleId === context.assignmentCycleId ? "Atribuirea curentă" : "Atribuire anterioară"} · {new Date(request.createdAt).toLocaleString("ro-RO")}</p>
       <p>{request.state === "PENDING" ? "Justificare solicitată" : request.state === "COMPLETED" ? "Justificare transmisă" : "Solicitare invalidată"}</p>
-      {request.reason ? <p style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>{request.reason}</p> : null}
+      {request.reason ? (
+        <div className="task-authored-note">
+          {request.respondedByName ? <strong>{request.respondedByName}</strong> : null}
+          {request.completedAt ? <time dateTime={request.completedAt}>{new Date(request.completedAt).toLocaleString("ro-RO")}</time> : null}
+          <p className="task-authored-text">{request.reason}</p>
+        </div>
+      ) : null}
       {request.canRespond ? <>
         <label>Motivul nepreluării
           <Input.TextArea value={draft} maxLength={2000} disabled={busy} onChange={event => setDraft(event.target.value)} />

@@ -7,6 +7,10 @@
 
 The real repository and infrastructure state override historical values recorded in documentation.
 
+## Task detail and conversation — local v21 candidate
+
+The [Task detail specification](05-ui-spec.md#task-detail-and-conversation--v21-candidate) covers the compact Work UI. Task conversation adds one PostgreSQL table and reuses Inbox read state. [Endpoint authority](PERMISSIONS.md#task-conversation--v21-candidate) and the [Dev/Test release and recovery gate](RELEASE-ROLLBACK.md#task-conversation--devtest-v20-to-v21) apply. The candidate requires v21 at startup. Hosted state is tracked separately in the instance registry.
+
 ## Local BEGIN correction — 2026-11-15
 
 `codex/fix-begin-phase-safe-logs`, from immutable base `b11f5ff60486771beafc87734e4f55bef94d020d`, separates unconfirmed PostgreSQL BEGIN from transactional callback execution. Before the callback starts, BEGIN failure discards the client without false `database_rollback_unknown`; genuine statement/COMMIT/ROLLBACK uncertainty remains fenced. Safe fixed-category/phase/code diagnostics identify the first unresolved marker and attachment `recover_stale` versus `process_next`. Schema v20, API/auth contracts and worker processing/retry behavior are unchanged. See [implementation, tests and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md#begin-phase-correction--local-only-2026-11-15). This is a local candidate for separately approved Development/Test validation; no hosted access/change, push, deployment or restart occurred. The initial November incident trigger remains unconfirmed. Older hosted records below retain their dated provenance; Project Sources refresh is pending.

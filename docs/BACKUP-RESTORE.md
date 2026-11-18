@@ -1,5 +1,9 @@
 # Database and object backup / isolated restore
 
+## Task conversation — v21 candidate
+
+Before the Development/Test migration, capture a fresh protected v20 PostgreSQL checkpoint and test an isolated restore with the documented attachment scope. A future v21 restore must include `task_conversation_messages` and its `manager_notifications` entries. Validate message and notice counts and relationships, author and Task references, uniqueness, ownership, row-level security and direct-access restrictions. Photo and other object bytes remain covered by the separate Object Storage procedure below. The [release and recovery sequence](RELEASE-ROLLBACK.md#task-conversation--devtest-v20-to-v21) covers a v21 API rollback that retains both messages and notices.
+
 **Current v20 recovery boundary (2026-10-20):** Development/Test is LEGACY v20 at API/Web source `eec13557b18b2f0b055099a633d81e29453c4cf9`, **deployed, partial acceptance**, not fully accepted. Migration, scoped data integrity and RLS/ACL checks passed; API normal/verify and direct/proxied readiness passed. Temporary Pre-Deploy command/timeout were removed. Authenticated Slice 3–5 acceptance is deferred and not PASS; see the [exact unfinished tests](DEVTEST-V19-RELEASE.md#deployed-v20-state-and-development-handoff--2026-10-20).
 
 Future recovery validation must include the review journal, append-only guard, references, ownership, RLS and ACL. No new real-data backup or restore is certified by migration, local synthetic drills or this documentation closeout. Historical pre-v18 database-only checkpoints are not current full-state v20 recovery points. Recovery must use v20-compatible maintenance/verify code or a separately authorized forward fix, never a v19/v18 binary, schema downgrade or ledger edit.

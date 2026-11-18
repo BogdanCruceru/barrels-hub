@@ -877,7 +877,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<WorkRequestDto[]>([]);
-  const attention = useAttentionOverview(inbox ? auth.token : undefined);
+  const attention = useAttentionOverview(inbox ? auth.token : undefined, inbox);
   const noticeState = (kind:string,id:string) => attention.data?.entries.find(e=>e.kind===kind && e.id===id);
   const [managerNotifications, setManagerNotifications] = useState<ManagerNotificationDto[]>([]);
   const [justificationCount, setJustificationCount] = useState<number | null>(null);
@@ -889,6 +889,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const [expandedRequestId, setExpandedRequestId] = useState<string | null>(null);
   const [inboxReadFilter, setInboxReadFilter] = useState<InboxReadFilter>("ALL");
   const [inboxCategoryFilter, setInboxCategoryFilter] = useState<InboxCategoryFilter>("ALL");
+  const conversationNotices = attention.data?.entries.filter(entry => entry.kind === "conversation" && entry.taskId) ?? [];
+  const visibleConversationNotices = inboxCategoryFilter === "ALL" || inboxCategoryFilter === "TASK"
+    ? conversationNotices.filter(entry => inboxReadFilter === "ALL" || entry.read === (inboxReadFilter === "READ"))
+    : [];
   const divisionOptionsCache = useRef(
     new Map<string, Promise<TaskAssignmentDivisionOptionDto[]>>(),
   );
@@ -1381,10 +1385,22 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           ...actionableFeedItems.map(renderFeedItem),
           <h2 className="inbox-information-heading" key="information-heading">Informări</h2>,
           auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
-          !pageLoading && !error && allInboxFeedItems.length === 0 && justificationCount === 0 && assignmentNotificationCount === 0
+          !pageLoading && !error && allInboxFeedItems.length === 0 && justificationCount === 0 && assignmentNotificationCount === 0 && conversationNotices.length === 0
             ? <p className="muted inbox-empty" key="empty-information">Nu ai informări.</p> : null,
           auth.token ? <JustificationInbox key={`justification-information:${auth.token}`} token={auth.token} group="information" overview={attention.data}/> : null,
           ...informationalFeedItems.map(renderFeedItem),
+          ...visibleConversationNotices.map(notice => (
+            <article className="request-card inbox-item" key={`conversation:${notice.id}`}>
+              <h3>{notice.title}</h3>
+              <p>Mesaj nou în conversație{notice.createdAt ? ` · ${new Date(notice.createdAt).toLocaleString("ro-RO")}` : ""}</p>
+              <div className="inbox-item-actions">
+                <Link className="secondary compact" to={`/tasks?taskId=${encodeURIComponent(notice.taskId!)}&conversation=1`}>
+                  Deschide conversația
+                </Link>
+                {auth.token && !notice.read ? <InformationReadButton token={auth.token} item={{ kind: "conversation", id: notice.id }} /> : null}
+              </div>
+            </article>
+          )),
           auth.token ? <TaskAttention key={`assignment:${auth.token}`} token={auth.token} overview={attention.data} onCount={setAssignmentNotificationCount}/> : null,
         ] : inboxFeedItems.map(renderFeedItem)}
       </div>

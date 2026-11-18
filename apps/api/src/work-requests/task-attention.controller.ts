@@ -1,5 +1,5 @@
 import { AttentionOverviewService } from "./attention-overview.service";
-import { Body, Controller, Get, Post, Header, UseGuards } from "@nestjs/common";
+import { Body, Controller, Get, Post, Header, Query, UseGuards } from "@nestjs/common";
 import type { AuthPrincipal } from "@barrels/contracts";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
@@ -11,7 +11,9 @@ export class TaskAttentionController {
   constructor(private readonly service: TaskAttentionService, private readonly overviewService: AttentionOverviewService) {}
   @Get("attention-overview")
   @Header("Cache-Control", "no-store")
-  overview(@CurrentPrincipal() actor: AuthPrincipal) { return this.overviewService.overview(actor); }
+  overview(@CurrentPrincipal() actor: AuthPrincipal, @Query("includeConversation") include?: string) {
+    return this.overviewService.overview(actor, include === "1");
+  }
   @Post("information-read")
   @Header("Cache-Control", "no-store")
   readInformation(@Body() input: unknown, @CurrentPrincipal() actor: AuthPrincipal) { return this.overviewService.markInformationRead(input, actor); }

@@ -121,7 +121,7 @@ function optionsFor(
 
 function exactButton(container: ParentNode, label: string): HTMLButtonElement {
   const button = Array.from(container.querySelectorAll("button")).find(
-    (candidate) => candidate.textContent?.trim() === label,
+    (candidate) => (candidate.getAttribute("aria-label") ?? candidate.textContent?.trim()) === label,
   );
   if (!(button instanceof HTMLButtonElement)) throw new Error(`${label} button is missing.`);
   return button;
@@ -614,7 +614,7 @@ describe("TasksPage Responsible Division classification", () => {
       "test-token",
       secondTaskId,
     );
-    expect(divisionPanel(card).textContent).toContain("Neatribuită");
+    expect(divisionPanel(card).textContent).toContain("Nesetată");
     expect(taskCard(mounted.container).querySelector(".responsible-division-panel")).toBeNull();
   });
 

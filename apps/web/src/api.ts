@@ -1141,6 +1141,24 @@ export const listManagerialWorkload = (token:string) => request<ManagerialWorklo
 export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications",authorized(token));
 
 
-export const getAttentionOverview = (token:string) => request<import("@barrels/contracts").AttentionOverviewDto>("/attention-overview",authorized(token));
+export function getTaskConversation(token: string, taskId: string, history: boolean, before?: string, signal?: AbortSignal) {
+  const query = new URLSearchParams(history ? { history: "1" } : {});
+  if (before) query.set("before", before);
+  const path = `/requests/tasks/${encodeURIComponent(taskId)}/conversation`;
+  return request<import("@barrels/contracts").TaskConversationDto>(
+    query.size ? `${path}?${query}` : path, authorized(token, { cache: "no-store", signal }),
+  );
+}
+
+export function sendTaskConversationMessage(token: string, taskId: string, input: import("@barrels/contracts").TaskConversationMessageInput) {
+  return request<import("@barrels/contracts").TaskConversationMessageDto>(
+    `/requests/tasks/${encodeURIComponent(taskId)}/conversation`, authorized(token, { method: "POST", body: JSON.stringify(input) }),
+  );
+}
+
+export const getAttentionOverview = (token: string, includeConversation = false) =>
+  request<import("@barrels/contracts").AttentionOverviewDto>(
+    includeConversation ? "/attention-overview?includeConversation=1" : "/attention-overview", authorized(token),
+  );
 export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>
   request<import("@barrels/contracts").MarkInformationReadResultDto>("/information-read",{...authorized(token),method:"POST",body:JSON.stringify({items})});

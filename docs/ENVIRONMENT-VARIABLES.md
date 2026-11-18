@@ -4,6 +4,10 @@ Derived from tracked code/config at the [base checkpoint](PROJECT-CURRENT-STATE.
 
 R = runtime; B = build; T = test/operations process. “Public” means non-secret configuration, not necessarily something to publish. URLs, paths and user allowlists can still be sensitive operational information. All actual secret values belong in protected operator/hosting configuration, never Web builds, Git, command transcripts or chats.
 
+## Task conversation on schema v21
+
+`TASK_CONVERSATION_ENABLED=true` enables Task conversation and its personal Inbox entries on persistent storage. The default is disabled. The candidate API starts normally with `API_SCHEMA_POLICY=verify` only on verified v21, irrespective of this flag. An approved rollback can run the verified v21 API with conversation disabled and the previous Web artifact. See [the Dev/Test v21 release gate](RELEASE-ROLLBACK.md#task-conversation--devtest-v20-to-v21).
+
 ## API and Web
 
 ### Local Slice 2B.2B Web release safety (not hosted)
