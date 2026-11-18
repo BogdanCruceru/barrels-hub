@@ -58,11 +58,11 @@ export class TaskConversationService {
   async read(taskId: string, actor: AuthPrincipal, history: boolean, before?: string): Promise<TaskConversationDto> {
     this.assertAvailable(taskId);
     if (before !== undefined && (!history || !isUUID(before))) throw new BadRequestException();
-    return this.database.transaction(async tx => {
+    const result = await this.database.transaction(async tx => {
       await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
       const access = await tx.query(`SELECT 1 FROM public.tasks t JOIN public.users u ON u.id=$2
         WHERE t.id=$1 AND ${participant}`, [taskId, actor.userId]);
-      if (!access.rows.length) throw new NotFoundException();
+      if (!access.rows.length) return null;
 
       const unread = await tx.query<{ count: number }>(`
         SELECT count(*)::int AS count FROM public.manager_notifications
@@ -87,6 +87,8 @@ export class TaskConversationService {
         unreadCount: unread.rows[0]!.count,
       };
     });
+    if (!result) throw new NotFoundException();
+    return result;
   }
 
   async send(taskId: string, actor: AuthPrincipal, input: unknown): Promise<TaskConversationMessageDto> {
@@ -94,8 +96,8 @@ export class TaskConversationService {
     const parsed = taskConversationMessageSchema.safeParse(input);
     if (!parsed.success) throw new BadRequestException("Mesajul trebuie să conțină între 1 și 2000 de caractere.");
     const { clientMessageId, text } = parsed.data;
-    return this.tasks.withTaskForUpdate(taskId, async (task, tx) => {
-      if (!task || !tx) throw new NotFoundException();
+    const result = await this.tasks.withTaskForUpdate(taskId, async (task, tx) => {
+      if (!task || !tx) return null;
       // Scope administration takes the user lock first. Check after waiting for any access changes.
       await tx.query("SELECT id FROM public.users WHERE id=$1 FOR SHARE", [actor.userId]);
       await tx.query("SELECT id FROM public.locations WHERE id=$1 FOR SHARE", [task.locationId]);
@@ -108,14 +110,14 @@ export class TaskConversationService {
         SELECT u.id,u.display_name FROM public.tasks t CROSS JOIN public.users u
         WHERE t.id=$1 AND ${participant}`, [taskId])).rows;
       const author = participants.find(user => user.id === actor.userId);
-      if (!author) throw new NotFoundException();
+      if (!author) return null;
 
       const prior = (await tx.query<Omit<MessageRow, "author_name">>(`
         SELECT id,author_id,body,created_at FROM public.task_conversation_messages
         WHERE task_id=$1 AND author_id=$2 AND client_message_id=$3`,
       [taskId, author.id, clientMessageId])).rows[0];
       if (prior) {
-        if (prior.body !== text) throw new ConflictException({ error: "task_conversation_message_conflict" });
+        if (prior.body !== text) return "conflict" as const;
         return messageDto({ ...prior, author_name: author.display_name });
       }
 
@@ -135,6 +137,9 @@ export class TaskConversationService {
       }
       return messageDto({ ...message, author_name: author.display_name });
     });
+    if (!result) throw new NotFoundException();
+    if (result === "conflict") throw new ConflictException({ error: "task_conversation_message_conflict" });
+    return result;
   }
 
   async inbox(actor: AuthPrincipal): Promise<InboxAttentionEntryDto[]> {
