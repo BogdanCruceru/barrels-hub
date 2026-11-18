@@ -116,7 +116,11 @@ export function filterAndSortTasks(tasks: readonly TaskDto[], filters: TaskFilte
     let order = 0;
     if (filters.sort === "attention") {
       order = (priorities?.get(a.id) ?? 4) - (priorities?.get(b.id) ?? 4);
-      if (!order && priorities) order = due(a) - due(b);
+      if (order) return order;
+      const aClosed = matchesTaskStatus(a, "closed") || matchesTaskStatus(a, "verified");
+      const bClosed = matchesTaskStatus(b, "closed") || matchesTaskStatus(b, "verified");
+      order = Number(aClosed) - Number(bClosed);
+      if (!order && !aClosed && priorities) order = due(a) - due(b);
       if (!order || Number.isNaN(order)) order = newest(a,b);
     }
     else if (filters.sort === "due") order = due(a) - due(b);

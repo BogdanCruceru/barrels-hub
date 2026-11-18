@@ -435,7 +435,11 @@ describe("TasksPage mounted attachment integration", () => {
     expect(card.textContent).toContain(task.description);
   });
 
-  it("places takeover before secondary photos and keeps folded history mounted", async () => {
+  it("places takeover before photos and keeps complete operational history folded", async () => {
+    apiMocks.listTaskOperationalHistory.mockResolvedValue([{
+      action: "CONTINUE", actorName: "Manager", instructionText: "Instrucțiune sintetică",
+      createdAt: task.updatedAt,
+    }]);
     const own = {...task,status:'ASSIGNED' as const,acknowledgedAt:undefined,startedAt:undefined};
     const mounted = await mountTasks(principal,[own],`/tasks?taskId=${task.id}`);
     const ack = exactButton(mounted.container,'Confirmă preluarea');
@@ -722,8 +726,11 @@ describe("TasksPage mounted attachment integration", () => {
       expect(url(page).getAll("loc")).toEqual(["loc-b"]);
       apiMocks.listTasks.mockResolvedValue([second]);
       await advanceTimers(15_000); await flushReact();
-      expect(ids(page)).toEqual(["second"]);
+      expect(ids(page)).toEqual([]);
+      expect(page.container.querySelector(".tasks-page > [role='alert']")?.textContent).toContain("nu mai ai acces");
       expect(page.container.textContent).not.toContain("Preserved implementation draft");
+      await dispatchClick(exactButton(page.container, "Înapoi la listă"));
+      expect(ids(page)).toEqual(["second"]);
       expect(apiMocks.listTasks).toHaveBeenCalledTimes(3);
     });
 
@@ -847,7 +854,7 @@ describe("TasksPage mounted attachment integration", () => {
     await dispatchEventInAct(window, new Event("focus"));
     await flushReact();
     expect(mounted.container.textContent).not.toContain(task.title);
-    expect(mounted.container.textContent).toContain("Task indisponibil");
+    expect(mounted.container.textContent).toContain("Taskul selectat nu mai este disponibil sau nu mai ai acces la el.");
   });
 
   it("out-of-order refresh cannot restore a Task after access was revoked", async () => {
@@ -870,17 +877,18 @@ describe("TasksPage mounted attachment integration", () => {
       const mounted = await mountTasks({ ...principal, roles: [role] }, [currentTask]);
       const card = await openMountedTask(mounted);
       const context = card.querySelector(".task-context");
-      expect(Array.from(context!.querySelectorAll("dt"), (element) => element.textContent)).toEqual([
-        "Locație", "Divizie responsabilă", "Responsabil", "Termen",
+      const terms = [...context!.querySelectorAll("dt")];
+      expect(terms.map(term => term.textContent)).toEqual([
+        "Locație", expect.stringContaining(role === "EXECUTIVE_MANAGER" ? "Schimbă divizia" : "Divizie responsabilă"),
+        "Responsabil", "Termen",
       ]);
       expect(context?.textContent).toContain("RN — Restaurant Nava");
       expect(context?.textContent).toContain("Întreținere / Tehnic");
       expect(context?.textContent).not.toContain("TECHNICAL");
-      expect(context?.querySelector("button, select")).toBeNull();
-      expect(Boolean(card.querySelector(".responsible-division-panel"))).toBe(role === "EXECUTIVE_MANAGER");
-      if (role !== "EXECUTIVE_MANAGER") {
-        expect(apiMocks.getTaskResponsibleDivisionOptions).not.toHaveBeenCalled();
-      }
+      expect(context?.querySelector("select")).toBeNull();
+      expect(context?.querySelector("button")?.getAttribute("aria-expanded"))
+        .toBe(role === "EXECUTIVE_MANAGER" ? "false" : undefined);
+      expect(apiMocks.getTaskResponsibleDivisionOptions).not.toHaveBeenCalled();
     },
   );
 

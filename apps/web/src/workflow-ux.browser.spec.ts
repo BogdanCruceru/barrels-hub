@@ -194,8 +194,7 @@ describe('workflow UX on real mobile and desktop viewports',()=>{
           expect(await page.getByRole('searchbox').isVisible()).toBe(false);
           expect(await page.getByText(task.description,{exact:true}).isVisible()).toBe(true);
           expect(await page.getByRole('button',{name:'Reatribuie',exact:true}).count()).toBe(0);
-          await page.getByText('Istoric operațional',{exact:true}).first().click();
-          await page.getByText('Nu există instrucțiuni manageriale.',{exact:true}).waitFor();
+          expect(await page.getByText('Istoric operațional',{exact:true}).count()).toBe(0);
           await page.screenshot({path:join(screenshots,`task-detail-${width}.png`),fullPage:true});
           await page.getByRole('button',{name:'Înapoi la listă',exact:true}).click();
           expect(await page.getByRole('searchbox').evaluate((el:HTMLInputElement)=>el.value)).toBe('răcire');

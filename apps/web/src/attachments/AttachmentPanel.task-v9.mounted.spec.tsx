@@ -300,6 +300,7 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
     const mounted = await mountExpanded({ progress: true, source: true });
 
     expect(apiMocks.listTaskSourceReportAttachments).toHaveBeenCalledWith("test-token", taskId);
+    expect(photoButton(mounted.container).textContent).toBe("Fotografii (5)");
     const progressSection = uploaderSection(mounted.container, "Adaugă fotografie progres");
     const resolutionSection = uploaderSection(mounted.container, "Adaugă fotografie rezolvare");
     expect(progressSection.querySelectorAll('ul[aria-label="Progres"] li')).toHaveLength(1);
@@ -409,6 +410,7 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
       "Nu există fotografii.",
     );
     expect(empty.container.textContent?.match(/Nu există fotografii\./g)).toHaveLength(1);
+    expect(photoButton(empty.container).textContent).toBe("Fotografii (0)");
     await empty.unmount();
     mountedRoots.splice(mountedRoots.indexOf(empty), 1);
 
@@ -416,6 +418,7 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
       new ApiError("Denied", 404, "attachment_not_found"),
     );
     const denied = await mountExpanded({ progress: true, source: true });
+    expect(photoButton(denied.container).textContent).toBe("Fotografii (număr indisponibil)");
     expect(denied.container.textContent).toContain(
       "Fotografiile sesizării nu sunt disponibile momentan.",
     );
@@ -452,6 +455,7 @@ describe("AttachmentPanel mounted V9 task photo model", () => {
     const mounted = await mountExpanded({ progress: true, source: true });
     expect(apiMocks.listTaskSourceReportAttachments).toHaveBeenCalledTimes(1);
     expect(mounted.container.textContent).toContain("Fotografiile nu sunt disponibile momentan.");
+    expect(photoButton(mounted.container).textContent).toBe("Fotografii (număr indisponibil)");
     await runInAct(() => {
       window.dispatchEvent(new Event("online"));
     });

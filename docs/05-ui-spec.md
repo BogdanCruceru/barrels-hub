@@ -2,9 +2,17 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
-## Task detail and conversation — v21 candidate
+## Task detail and conversation — candidatul Web v21.1
 
-Detaliul prezintă titlul, starea, locația, divizia, responsabilul și termenul. Acțiunile principale au prioritate pe telefon, iar câmpurile scurte sunt aliniate într-un rând pe desktop când spațiul permite. Executive vede acțiunea **Schimbă** lângă divizie după confirmarea opțiunilor de la server. Istoricul are un singur titlu extensibil. Clarificarea managerială apare în contextul blocajului. Aprobările goale lasă disponibilă acțiunea de solicitare pentru executantul eligibil. Contorul fotografiilor folosește metadatele autorizate ale imaginilor disponibile, inclusiv din sesizare când executantul are acces. Erorile de citire lasă eticheta fără număr.
+Detaliul prezintă titlul, starea, locația, divizia, responsabilul și termenul. Acțiunile principale au prioritate pe telefon, iar câmpurile scurte sunt aliniate într-un rând pe desktop când spațiul permite. Clarificarea managerială apare în contextul blocajului. Aprobările goale lasă disponibilă acțiunea de solicitare pentru executantul eligibil.
+
+- Linkul din Inbox și reîncărcarea URL-ului deschid un singur Task pe baza listei autorizate. Reordonarea listei și revalidarea sesiunii pentru același actor păstrează detaliul. Dacă lista confirmă că Taskul a dispărut ori refuză accesul, pagina afișează mesajul dedicat și oferă revenirea la listă cu filtrele păstrate.
+- Executive Manager eligibil vede **Schimbă divizia** și divizia curentă. Deschiderea selectorului încarcă opțiunile autorizate. Alegerea unei divizii diferite pornește o singură salvare. Numele afișat se actualizează după confirmarea API.
+- **Fotografii (n)** numără imaginile disponibile din metadatele autorizate, inclusiv din sesizare când executantul are acces. Zero cere o listare completă și reușită. Dacă listarea eșuează ori atașamentele sunt dezactivate, butonul afișează „număr indisponibil”.
+- **Istoric operațional** apare pentru un rezultat cu evenimente și păstrează toate intrările. O eroare afișează un mesaj propriu.
+- **Necesită atenție** aplică prioritățile primite de la server. În același grup de prioritate, Taskurile închise administrativ sau verificate sunt ordonate de la cea mai recentă dată de creare. Sortările explicite și filtrele păstrează semantica lor.
+
+Aceste modificări aparțin Web. Contractele, autorizarea și schema sunt furnizate de release-ul v21. Consultă [pregătirea Development/Test](RELEASE-ROLLBACK.md#task-ux-v211--devtest-web-only) pentru publicare și revenire.
 
 **Conversație** afișează autorul, ora și cel mult două rânduri din ultimul mesaj. Dialogul are scroll intern, pagini de istoric și câmpul de scriere accesibil la redimensionarea spațiului vizibil. Mesajele și instrucțiunile operatorilor sunt diferențiate discret. Fiecare mesaj trimite o informare personală participanților autorizați, cu autorul exclus. Inbox folosește marcarea existentă și deschide direct conversația. După reatribuire, noul executant vede istoricul, iar informările se emit de la următoarea trimitere.
 

@@ -1,5 +1,14 @@
 # Controlled release and rollback
 
+## Task UX v21.1 — Dev/Test Web-only
+
+The Web candidate is based on `18c7989aa0ea7b401a2a796eae994f62f35327e5`. It uses the v21 API and changes the timing of the existing authorized division update by saving on selection. The diff is limited to Web and documentation, with the same API request and persistence contract.
+
+1. Confirm the reviewed source SHA, Development/Test project/environment and Web service, v21 API readiness, both GitHub triggers, an empty Railway staged patch and no in-flight deployment. Verify that Web deployment `09a5b54c-4c94-4b09-b5b1-e33dd08d8642` still provides the exact v21 rollback. Retain the verified pre-migration archive and restore evidence. Confirm a verified checkpoint with current LEGACY v21 coverage and record the recovery scope for this behavioral release. The earlier Storage exception applies to the v21 migration only.
+2. Obtain explicit approval for publishing the candidate and installing only Web. The static-asset Update Manager eligibility exceptions do not cover these behavior changes. Use the controlled native Railway path pinned to the approved commit, keeping the API deployment and its LEGACY v21 schema in service.
+3. Confirm the actual Web SHA, unchanged API deployment, readiness and authenticated Inbox → Task on desktop and phone. Check division save with a designated synthetic Task, photo count availability, history and sorting. Record Product Owner acceptance separately.
+4. An authorized rollback restores the preceding v21 Web against the same API and PostgreSQL schema. Task, division and conversation data written through the API are retained. Compare both service identities and verify the restored UI afterward.
+
 ## Task conversation — Dev/Test v20 to v21
 
 The candidate changes Web and API and appends v21. The existing Dev/Test Web-only exceptions and the exact Commercial API recovery operation do not cover this release. Record the exact candidate, source and active service identities, trigger settings, migration eligibility and rollback artifacts before requesting the single release confirmation. See [Development/Test target binding and prior migration policy](DEVTEST-V19-RELEASE.md#combined-slice-35--v20-release-preparation--local-only-2026-10-19).

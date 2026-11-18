@@ -2,6 +2,7 @@
 
 import type {
   AdminTaskResponsibleDivisionOptionsDto,
+  AdminTaskResponsibleDivisionResultDto,
   AuthPrincipal,
   TaskDto,
   TaskStatus,
@@ -137,6 +138,10 @@ function divisionPanel(card: ParentNode): HTMLElement {
   const panel = card.querySelector(".responsible-division-panel");
   if (!(panel instanceof HTMLElement)) throw new Error("Responsible Division panel is missing.");
   return panel;
+}
+
+function divisionToggle(panel: ParentNode): HTMLButtonElement {
+  return panel.querySelector<HTMLButtonElement>(".responsible-division-toggle")!;
 }
 
 async function changeSelect(select: HTMLSelectElement, value: string): Promise<void> {
@@ -307,10 +312,8 @@ describe("TasksPage Responsible Division classification", () => {
 
   async function classifyBar(card: HTMLElement): Promise<void> {
     const panel = divisionPanel(card);
-    await dispatchClick(exactButton(panel, "Schimbă divizia"));
+    await dispatchClick(divisionToggle(panel));
     await changeSelect(panel.querySelector("select")!, barId);
-    await dispatchClick(exactButton(panel, "Salvează"));
-    await dispatchClick(exactButton(panel, "Confirmă"));
     await flushReact();
     await flushReact();
   }
@@ -601,13 +604,17 @@ describe("TasksPage Responsible Division classification", () => {
     expect(apiMocks.reassignTask).not.toHaveBeenCalled();
   });
 
-  it("loads options lazily only for the Task opened by an Executive", async () => {
+  it("loads options only when an Executive opens the Division selector", async () => {
     const secondTask = { ...baseTask, code: "BT-TEST-002", id: secondTaskId };
     const mounted = await mountTasks(executive, [baseTask, secondTask]);
 
     expect(apiMocks.getTaskResponsibleDivisionOptions).not.toHaveBeenCalled();
 
     const card = await openTask(mounted, secondTaskId);
+    const panel = divisionPanel(card);
+    expect(apiMocks.getTaskResponsibleDivisionOptions).not.toHaveBeenCalled();
+    expect(divisionToggle(panel).textContent).toContain("Schimbă divizia");
+    await dispatchClick(divisionToggle(panel));
 
     expect(apiMocks.getTaskResponsibleDivisionOptions).toHaveBeenCalledTimes(1);
     expect(apiMocks.getTaskResponsibleDivisionOptions).toHaveBeenCalledWith(
@@ -615,7 +622,7 @@ describe("TasksPage Responsible Division classification", () => {
       secondTaskId,
     );
     expect(divisionPanel(card).textContent).toContain("Nesetată");
-    expect(taskCard(mounted.container).querySelector(".responsible-division-panel")).toBeNull();
+    expect(mounted.container.querySelector(`#task-${taskId}`)).toBeNull();
   });
 
   it.each([
@@ -646,9 +653,9 @@ describe("TasksPage Responsible Division classification", () => {
     const mounted = await mountTasks();
     const panel = divisionPanel(await openTask(mounted));
 
+    await dispatchClick(divisionToggle(panel));
     expect(panel.textContent).toContain("Divizie istorică · Inactivă");
     expect(panel.textContent).not.toContain("OLD");
-    await dispatchClick(exactButton(panel, "Schimbă divizia"));
     const labels = Array.from(panel.querySelectorAll("option"), (option) => option.textContent);
     expect(labels).toEqual(["Alege divizia", "Bucătărie / Food"]);
     expect(panel.textContent).not.toContain("Neatribuită");
@@ -661,96 +668,79 @@ describe("TasksPage Responsible Division classification", () => {
     const mounted = await mountTasks();
     const panel = divisionPanel(await openTask(mounted));
 
+    await dispatchClick(divisionToggle(panel));
     expect(panel.textContent).toContain(
       "Nu există o divizie activă configurată pentru această locație.",
     );
-    expect(Array.from(panel.querySelectorAll("button"))).toHaveLength(0);
+    expect(panel.querySelector("select")).toBeNull();
+    expect(apiMocks.setTaskResponsibleDivision).not.toHaveBeenCalled();
   });
 
-  it("sets an unassigned Division with only the selected ID and refreshes server state", async () => {
-    apiMocks.getTaskResponsibleDivisionOptions
-      .mockResolvedValueOnce(optionsFor(taskId))
-      .mockResolvedValueOnce(
-        optionsFor(taskId, {
-          currentResponsibleDivision: {
-            active: true,
-            code: foodOption.code,
-            id: foodId,
-            name: foodOption.name,
-          },
-        }),
-      );
+  it("sets an unassigned Division once with only the selected ID", async () => {
     const mounted = await mountTasks();
     const card = await openTask(mounted);
     const panel = divisionPanel(card);
 
-    await dispatchClick(exactButton(panel, "Setează divizia"));
-    const select = panel.querySelector("select");
-    if (!(select instanceof HTMLSelectElement)) throw new Error("Division select is missing.");
-    await changeSelect(select, foodId);
-    await dispatchClick(exactButton(panel, "Salvează"));
-    await flushReact();
-    await flushReact();
+    await dispatchClick(divisionToggle(panel));
+    await changeSelect(panel.querySelector("select")!, foodId);
 
-    expect(apiMocks.setTaskResponsibleDivision).toHaveBeenCalledWith("test-token", taskId, {
+    expect(apiMocks.setTaskResponsibleDivision).toHaveBeenCalledExactlyOnceWith("test-token", taskId, {
       responsibleDivisionId: foodId,
     });
-    expect(apiMocks.getTaskResponsibleDivisionOptions).toHaveBeenCalledTimes(2);
+    expect(apiMocks.getTaskResponsibleDivisionOptions).toHaveBeenCalledTimes(1);
+    expect(divisionToggle(panel).getAttribute("aria-expanded")).toBe("false");
     expect(divisionPanel(card).textContent).toContain("Bucătărie / Food");
     expect(card.querySelector(".task-status")?.textContent).toBe("Așteaptă preluarea");
-    expect(card.querySelector(".task-context")?.textContent).toContain("Bucătărie / Food");
     expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenCalledExactlyOnceWith(
       "test-token", locationId, foodId,
     );
   });
 
-  it("requires confirmation for A to B, supports cancel, and avoids same-value traffic", async () => {
-    const currentFood = {
-      active: true,
-      code: foodOption.code,
-      id: foodId,
-      name: foodOption.name,
-    };
-    apiMocks.getTaskResponsibleDivisionOptions
-      .mockResolvedValueOnce(optionsFor(taskId, { currentResponsibleDivision: currentFood }))
-      .mockResolvedValueOnce(
-        optionsFor(taskId, {
-          currentResponsibleDivision: {
-            active: true,
-            code: barOption.code,
-            id: barId,
-            name: barOption.name,
-          },
-        }),
-      );
-    const mounted = await mountTasks();
-    const card = await openTask(mounted);
-    const panel = divisionPanel(card);
+  it("saves B immediately, blocks duplicate and concurrent selections, and waits for API confirmation", async () => {
+    const currentTask = prepareFoodClassification();
+    const saved = deferred<AdminTaskResponsibleDivisionResultDto>();
+    apiMocks.setTaskResponsibleDivision.mockReturnValueOnce(saved.promise);
+    const mounted = await mountTasks(executive, [currentTask]);
+    const panel = divisionPanel(await openTask(mounted));
 
-    await dispatchClick(exactButton(panel, "Schimbă divizia"));
-    const select = panel.querySelector("select");
-    if (!(select instanceof HTMLSelectElement)) throw new Error("Division select is missing.");
-    expect(exactButton(panel, "Salvează").disabled).toBe(true);
+    await dispatchClick(divisionToggle(panel));
+    const select = panel.querySelector("select")!;
+    await changeSelect(select, foodId);
     expect(apiMocks.setTaskResponsibleDivision).not.toHaveBeenCalled();
 
     await changeSelect(select, barId);
-    await dispatchClick(exactButton(panel, "Salvează"));
-    expect(panel.querySelector('[role="dialog"]')?.textContent).toContain(
-      "Schimbi divizia responsabilă",
-    );
-    await dispatchClick(exactButton(panel, "Anulează"));
-    expect(apiMocks.setTaskResponsibleDivision).not.toHaveBeenCalled();
+    expect(select.disabled).toBe(true);
+    expect(panel.querySelector(".responsible-division-label")?.textContent).toBe(foodOption.name);
+    expect(panel.querySelector('[role="status"]')?.textContent).toContain("Se salvează divizia");
+    await changeSelect(select, foodId);
+    await changeSelect(select, barId);
+    expect(apiMocks.setTaskResponsibleDivision).toHaveBeenCalledExactlyOnceWith("test-token", taskId, {
+      responsibleDivisionId: barId,
+    });
 
-    await dispatchClick(exactButton(panel, "Salvează"));
-    await dispatchClick(exactButton(panel, "Confirmă"));
+    saved.resolve({
+      taskId, responsibleDivisionId: barId, responsibleDivisionCode: barOption.code,
+      responsibleDivisionName: barOption.name,
+    });
     await flushReact();
-    await flushReact();
+    expect(panel.querySelector(".responsible-division-label")?.textContent).toBe(barOption.name);
+    expect(panel.querySelector("select")).toBeNull();
+    expect(panel.textContent).not.toMatch(/Salvează|Confirmă/);
+  });
 
-    expect(apiMocks.setTaskResponsibleDivision).toHaveBeenCalledTimes(1);
-    expect(divisionPanel(card).textContent).toContain("Bar & Beverages");
-    expect(panel.textContent).not.toContain("Șterge");
-    expect(panel.textContent).not.toContain("Elimină");
-    expect(card.querySelector(".task-status")?.textContent).toBe("Așteaptă preluarea");
+  it("shows the last confirmed Division when the API rejects the selection", async () => {
+    const currentTask = prepareFoodClassification();
+    apiMocks.setTaskResponsibleDivision.mockRejectedValueOnce(new ApiError("Denied", 403));
+    const mounted = await mountTasks(executive, [currentTask]);
+    const panel = divisionPanel(await openTask(mounted));
+
+    await dispatchClick(divisionToggle(panel));
+    await changeSelect(panel.querySelector("select")!, barId);
+    expect(panel.querySelector(".responsible-division-label")?.textContent).toBe(foodOption.name);
+    expect(panel.querySelector('[role="alert"]')?.textContent).toContain("Nu ai permisiunea");
+    expect(panel.querySelector("select")?.value).toBe(foodId);
+    expect(panel.querySelector("select")?.disabled).toBe(false);
+    expect(apiMocks.listAssignmentEligibleAssignees).not.toHaveBeenCalledWith("test-token", locationId, barId);
   });
 
   it.each([
@@ -763,27 +753,14 @@ describe("TasksPage Responsible Division classification", () => {
       resolutionNotes: status === "RESOLVED" ? "Rezolvat verificat" : undefined,
       status: status as TaskStatus,
     };
-    apiMocks.getTaskResponsibleDivisionOptions
-      .mockResolvedValueOnce(optionsFor(taskId))
-      .mockResolvedValueOnce(
-        optionsFor(taskId, {
-          currentResponsibleDivision: {
-            active: true,
-            code: foodOption.code,
-            id: foodId,
-            name: foodOption.name,
-          },
-        }),
-      );
     const mounted = await mountTasks(executive, [terminalTask]);
     const card = await openTask(mounted);
     const panel = divisionPanel(card);
 
-    await dispatchClick(exactButton(panel, "Setează divizia"));
+    await dispatchClick(divisionToggle(panel));
     const select = panel.querySelector("select");
     if (!(select instanceof HTMLSelectElement)) throw new Error("Division select is missing.");
     await changeSelect(select, foodId);
-    await dispatchClick(exactButton(panel, "Salvează"));
     await flushReact();
     await flushReact();
 
@@ -802,8 +779,11 @@ describe("TasksPage Responsible Division classification", () => {
     );
     const mounted = await mountTasks(executive, [baseTask, secondTask]);
 
-    await openTask(mounted, taskId);
-    await openTask(mounted, secondTaskId);
+    const firstCard = await openTask(mounted, taskId);
+    await dispatchClick(divisionToggle(divisionPanel(firstCard)));
+    await dispatchClick(exactButton(firstCard, "Înapoi la listă"));
+    const secondCard = await openTask(mounted, secondTaskId);
+    await dispatchClick(divisionToggle(divisionPanel(secondCard)));
     second.resolve(
       optionsFor(secondTaskId, {
         currentResponsibleDivision: {

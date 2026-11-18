@@ -1022,39 +1022,31 @@ textarea:focus {
 .admin-close-confirmation .action-row {
   flex-wrap: wrap;
 }
-.responsible-division-panel {
+.responsible-division-toggle {
+  background: transparent;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  padding: 0;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: .15em;
+}
+.responsible-division-toggle:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.responsible-division-label { font-weight: 500; }
+.responsible-division-editor {
   display: grid;
   gap: 6px;
+  margin-top: 8px;
+  max-width: 560px;
 }
-.responsible-division-heading {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 0 8px;
-}
-.responsible-division-heading .responsible-division-edit {
-  padding-inline: 9px;
-  font-size: .78rem;
-  font-weight: 600;
-}
-.responsible-division-panel p {
+.responsible-division-editor p {
   margin: 0;
   font-size: .85rem;
   font-weight: 400;
 }
-.responsible-division-feedback,
-.responsible-division-editor,
-.responsible-division-confirmation {
-  display: grid;
-  gap: 12px;
-  min-width: 0;
-}
-.responsible-division-editor label {
-  max-width: 560px;
-}
-.responsible-division-actions {
-  align-items: stretch;
-}
+.responsible-division-editor > button { justify-self: start; }
 .task-open-button {
   margin-top: 16px;
   border-color: #aaa59d;
@@ -2206,14 +2198,6 @@ textarea:focus {
   .admin-close-confirmation .action-row button {
     width: 100%;
   }
-  .responsible-division-heading {
-    flex-direction: column;
-  }
-  .responsible-division-heading > .secondary,
-  .responsible-division-actions,
-  .responsible-division-actions button {
-    width: 100%;
-  }
   .resume-plan-actions > .primary {
     width: 100%;
   }
@@ -2562,7 +2546,7 @@ textarea:focus {
 }
 [data-brand="report-track"] :is(.request-card:not(.task-card), .task-card:not([class*="task-card-"]),
   .admin-user-form, .admin-user-card:not(.inactive), .report-card, .setup-guidance,
-  .membership-location-card, .management-scope-card, .responsible-division-panel) {
+  .membership-location-card, .management-scope-card) {
   background: var(--brand-surface);
   border-color: var(--brand-border);
   box-shadow: var(--brand-shadow);

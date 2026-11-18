@@ -459,6 +459,8 @@ export function AttachmentPanel({
         .map(photo => photo.id)).size
       : undefined
     : loaded ? attachments.length : undefined;
+  const photoCountUnavailable =
+    targetType === "task" && (availability === "disabled" || error || (allowTaskSourceReportRead && sourceReportError));
   const hasUploadSurface =
     (allowRequestUpload && targetType === "request") ||
     ((allowTaskBlockageUpload || allowTaskProgressUpload || allowTaskResolutionUpload) &&
@@ -528,7 +530,7 @@ export function AttachmentPanel({
           }}
           type="button"
         >
-          {taskPhotoLabel}{photoCount !== undefined ? ` (${photoCount})` : ""}
+          {taskPhotoLabel}{photoCountUnavailable ? " (număr indisponibil)" : photoCount !== undefined ? ` (${photoCount})` : ""}
         </button>
       )}
       {(availability !== "disabled" || targetType === "task") && expanded ? (
