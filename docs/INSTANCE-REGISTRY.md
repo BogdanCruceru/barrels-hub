@@ -2,7 +2,7 @@
 
 ## Development/Test Task UX v21.3 — 2026-11-18
 
-Railway project `talented-wisdom` and environment `d1e67287-4880-47c7-aae5-f98f48141298` are the logical Development/Test host. API deployment `56395d18-6234-4402-97b3-53ebe67da900` and Web deployment `e0cc1762-7725-4c13-8352-74109654a947` both serve `971121565b1d546c59e9eea0352837c4ce8284d7`. Supabase project `ogjorcenpvkrknjvarve` reports PostgreSQL 17.6 with LEGACY ledger 1–21. Auto Deploy is disabled on both services. See [exact release and rollback identities](TASK-UX-V21-3-DEVTEST-20261118.md).
+Railway project `talented-wisdom` and environment `d1e67287-4880-47c7-aae5-f98f48141298` are the logical Development/Test host. API deployment `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` and Web deployment `e0cc1762-7725-4c13-8352-74109654a947` both serve `971121565b1d546c59e9eea0352837c4ce8284d7`. Photos are enabled by the API start command on Development/Test. See [attachment activation and recovery](TASK-UX-V21-3-DEVTEST-20261118.md#attachment-activation--developmenttest-2026-11-18). Supabase project `ogjorcenpvkrknjvarve` reports PostgreSQL 17.6 with LEGACY ledger 1–21. Auto Deploy is disabled on both services. See [exact release and rollback identities](TASK-UX-V21-3-DEVTEST-20261118.md).
 
 ## Development/Test v20 — deployed, partial acceptance, 2026-10-20
 

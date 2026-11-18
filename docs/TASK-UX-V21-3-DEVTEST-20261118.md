@@ -32,6 +32,21 @@ Railway offered rollback for Web v21.2 `c9524533-3232-4ba7-83f9-1425bb28ff2a` an
 
 The scoped HTTP sample showed only expected attachment 503 responses among API 5xx results. The former-assignee scenario returned 404 for conversation and clarification and 403 for approval access. Generic database callback errors appeared in the same verification window. Keep the known diagnostics limitation visible in the evidence.
 
+## Attachment activation — Development/Test, 2026-11-18
+
+The running API deployment is `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` at the approved v21.3 application SHA. Web continues to use deployment `e0cc1762-7725-4c13-8352-74109654a947`. The single configuration change was `ATTACHMENTS_ENABLED=false` to `true` in the API start command. The existing S3 configuration and API verify mode still apply. Railway reported an empty staged patch and no Pre-Deploy command. PostgreSQL LEGACY retained ledger versions 1–21. [Railway start-command settings](https://docs.railway.com/deployments/start-command)
+
+The pre-activation read found 17 normalized test objects and 17 available attachment records in the private bucket. Quarantine, unfinished processing and pending cleanup were empty. The Product Owner approved the 17 images as disposable. The final inventory retained all 17, with the same object metadata fingerprint. Storage now contains 20 final objects in this test scope.
+
+- STAFF created [synthetic request BH-2026-0063](https://barrelsweb-production.up.railway.app/requests?requestId=678e9365-af0f-432e-b8fc-68bd067099ad) with one JPEG. It was processed on attempt one. The author saw the decoded photo after refresh, and an authorized manager saw **Fotografii (1)** and the decoded image.
+- STAFF uploaded one progress JPEG and one resolution JPEG to [synthetic Task BT-2026-0051](https://barrelsweb-production.up.railway.app/tasks?taskId=336b9f9b-e958-4a14-8ff4-c172c67a9fc6). Both were processed on attempt one. STAFF saw **Fotografii (2)** after refresh. After reassignment of this manager-authored Task, the manager retained both images and STAFF saw the access-denied screen.
+- An unauthenticated request to the attachment download endpoint returned 401. The unsigned Storage request for the synthetic request image returned HTTP 400 with Storage code 404 and served no image. Previously issued download URLs expire after 60 seconds.
+- Each test image has an available attachment record and a final object. The worker completed three quarantine cleanups. Quarantine, processing and cleanup were empty at closeout. The sampled hosted attachment requests and worker logs had zero 5xx responses and zero processing or cleanup failures.
+
+The deployment logged one session-pool limit rejection during overlap with the preceding API instance. Proxied readiness returned 200. The error did not recur in the subsequent test window. One generic database callback diagnostic was also recorded during functional checks. Browser gallery checks passed. Product Owner acceptance on a physical phone is pending.
+
+For a separately authorized rollback, restore the saved API start command with `ATTACHMENTS_ENABLED=false` and deploy the same v21.3 SHA on the same API service. Railway still offered the previous snapshot `56395d18-6234-4402-97b3-53ebe67da900` at the same SHA. Verify readiness and confirm the disabled attachment behavior after the API change. Final images and attachment records persist. Configuration rollback cannot recreate raw objects already removed by the quarantine worker.
+
 ## Manual acceptance
 
 Open [synthetic Task BT-2026-0050](https://barrelsweb-production.up.railway.app/tasks?taskId=fde273c3-31c1-4ebd-b651-e14d0f279102) as an authorized manager to check division options and both messages. In [Inbox](https://barrelsweb-production.up.railway.app/inbox), use **Citite** or **Toate** to find **Lucrul a început**, which was marked read during verification. Enable **Sunet conversații** and keep the manager’s app in the foreground while an authorized test executor sends a new message from a separate session.

@@ -10,11 +10,9 @@ Development/Test rulează API și Web la `971121565b1d546c59e9eea0352837c4ce8284
 
 ### Reactivarea fotografiilor în Development/Test
 
-La verificarea v21.3, comanda efectivă de pornire a API-ului Development/Test impune `ATTACHMENTS_ENABLED=false`. Cheia S3 existentă a permis `HeadBucket` și listarea în citire. Preflight-ul din originea Web Development/Test a confirmat `PUT` și `Content-Type`. Bucketul privat `barrels-hub-attachments` are 17 obiecte de test normalizate; verificările nu au găsit obiecte temporare, fișiere disponibile fără binar ori lucrări restante de procesare sau curățare. Încărcarea și normalizarea rămân de verificat după activare.
+Fotografiile au fost reactivate în Development/Test prin `ATTACHMENTS_ENABLED=true` în comanda de pornire API. Deploymentul `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` verifică schema LEGACY v21. Probele găzduite au confirmat încărcarea și vizualizarea unei sesizări și a fotografiilor de progres și rezolvare. Cele 17 obiecte de test preexistente sunt prezente. [Verificările operațiunii](TASK-UX-V21-3-DEVTEST-20261118.md#attachment-activation--developmenttest-2026-11-18)
 
-1. Pentru o aprobare separată, reconfirmă ținta, cheia existentă, originea Web, inventarul, cozile și acoperirea reală a recuperării. Include orice obiect important nou în recuperare. După aprobare, schimbă doar comutatorul efectiv din comanda API Development/Test la `true` și confirmă restartul și readiness. Păstrează `verify`, bucketul și credențialele existente.
-2. Încarcă o singură fotografie sintetică din cont STAFF. Confirmă finalizarea procesării, contorul fotografiilor și accesul limitat la conturile autorizate. Activarea pornește și lucrătorii care procesează și curăță obiectele temporare.
-3. Pentru o revenire aprobată, setează comutatorul efectiv la `false` și confirmă oprirea încărcărilor și a lucrătorilor. Datele deja scrise se păstrează. Recuperarea unui obiect șters necesită o copie a fișierului, independent de rollbackul configurației. [Compatibilitate S3 în Supabase Storage](https://supabase.com/docs/guides/storage/s3/compatibility)
+Pentru o revenire aprobată, restaurează comanda de pornire salvată cu `ATTACHMENTS_ENABLED=false`, apoi instalează același SHA v21.3 numai pe API-ul Development/Test. Confirmă readiness și afișarea stării de indisponibilitate. Snapshotul anterior este `56395d18-6234-4402-97b3-53ebe67da900`. Fotografiile finale și metadatele se păstrează. Fișierele brute curățate automat din carantină necesită o copie separată pentru recuperare. [Compatibilitate S3 în Supabase Storage](https://supabase.com/docs/guides/storage/s3/compatibility)
 
 ## Task UX v21.2 — candidat Web + API pentru Development/Test
 
