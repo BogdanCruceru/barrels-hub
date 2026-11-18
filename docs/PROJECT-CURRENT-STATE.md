@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Development/Test Task UX v21.3 — 2026-11-18
+
+API `56395d18-6234-4402-97b3-53ebe67da900` and Web `e0cc1762-7725-4c13-8352-74109654a947` are SUCCESS at `971121565b1d546c59e9eea0352837c4ce8284d7`. PostgreSQL LEGACY v21 passed verification. The hosted test confirmed one division save, one start notice per eligible manager, Inbox sorting and receipt persistence, and retained conversation authorization. An isolated rollback and reinstall preserved read and unread state without duplicates. Physical-device acceptance is pending. See [release evidence and manual checks](TASK-UX-V21-3-DEVTEST-20261118.md).
+
 ## Local BEGIN correction — 2026-11-15
 
 The isolated `codex/fix-begin-phase-safe-logs` candidate starts at `b11f5ff60486771beafc87734e4f55bef94d020d`. An unconfirmed BEGIN before the callback discards its connection and propagates the error without creating a false rollback-unknown marker. Existing business SQL/COMMIT/ROLLBACK uncertainty, ReleaseState drain/admission and worker retry policies remain protected. New safe logs identify first unresolved category, release/database phase, safe error code and attachment recovery/processing stage. Schema stays v20; no migration, auth/permission/API/Web/config change. See [local verification, limitations and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md#begin-phase-correction--local-only-2026-11-15). Hosted Development/Test validation remains pending separate approval; Client Production and Commercial are untouched. No push/merge/deployment/restart or hosted SQL occurred; no monitoring service was added. The initial production connection fault is not established by this local fix.

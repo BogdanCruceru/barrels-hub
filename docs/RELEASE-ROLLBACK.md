@@ -1,8 +1,8 @@
 # Controlled release and rollback
 
-## Task UX v21.3 — candidat local Web + API
+## Task UX v21.3 — Development/Test Web + API
 
-Baza este v21.2, commit `1a7b855c5d5791f8402608b78b447eca1c134ccc`. API-ul și Web-ul candidat rulează cu PostgreSQL LEGACY v21. Informarea personală `TASK_STARTED` folosește tabela și starea de citire existente. Web v21.2 se poate folosi pe durata instalării API-ului v21.3.
+Development/Test rulează API și Web la `971121565b1d546c59e9eea0352837c4ce8284d7` cu PostgreSQL LEGACY v21 și verificare la pornire. Baza și ținta de revenire sunt v21.2, commit `1a7b855c5d5791f8402608b78b447eca1c134ccc`. Proba izolată de revenire și reinstalare a păstrat informările și starea citit/necitit. Consultă [deploymenturile și rezultatele găzduite](TASK-UX-V21-3-DEVTEST-20261118.md).
 
 1. Pregătește pentru aprobare SHA-ul exact și confirmă identitatea Development/Test, sursele și declanșatoarele GitHub/Railway, ledgerul v21, starea deploymenturilor, configurația în așteptare și dovada actuală de recuperare aplicabilă. Confirmă ruta de instalare eligibilă pentru Web + API și disponibilitatea celor două deploymenturi de revenire. Dacă Update Manager nu acoperă operațiunea, instalează prin ruta Railway numai cu aprobarea explicită a acelei rute.
 2. După aprobare, publică exact commitul și instalează API-ul în modul `verify`, cu conversația, notificările de atribuire și restul configurației Development/Test păstrate. Verifică readiness și autentificarea, instalează Web din același SHA și confirmă ambele SHA-uri. Verifică pe date sintetice schimbarea diviziei, ordinea Inbox, acțiunile citite, semnalul audio, pornirea Taskului și marcarea ca citită. Verifică accesul unui manager eligibil și al unui utilizator în afara scopului. Acceptarea vizuală pe telefon rămâne la Product Owner.

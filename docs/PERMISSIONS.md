@@ -1,6 +1,6 @@
 # Current permissions — read and write are separate
 
-## Task start notices — v21.3 candidate
+## Task start notices — v21.3 in Development/Test
 
 An executor's `ACKNOWLEDGED → IN_PROGRESS` transition locks the Task and checks the current assignment, explicit Location access and canonical Task read before writing. The same transaction records one personal `TASK_STARTED` notice in `manager_notifications` for each active user with explicit Location access and existing managerial read authority over the Task. Multiple qualifying roles still produce one notice. An assignee with managerial authority qualifies for the same notice. Taking over a Task and resuming from blockage retain their existing events.
 

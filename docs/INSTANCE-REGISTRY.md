@@ -1,5 +1,9 @@
 # Instance registry
 
+## Development/Test Task UX v21.3 — 2026-11-18
+
+Railway project `talented-wisdom` and environment `d1e67287-4880-47c7-aae5-f98f48141298` are the logical Development/Test host. API deployment `56395d18-6234-4402-97b3-53ebe67da900` and Web deployment `e0cc1762-7725-4c13-8352-74109654a947` both serve `971121565b1d546c59e9eea0352837c4ce8284d7`. Supabase project `ogjorcenpvkrknjvarve` reports PostgreSQL 17.6 with LEGACY ledger 1–21. Auto Deploy is disabled on both services. See [exact release and rollback identities](TASK-UX-V21-3-DEVTEST-20261118.md).
+
 ## Development/Test v20 — deployed, partial acceptance, 2026-10-20
 
 Approved API/Web SHA `eec13557b18b2f0b055099a633d81e29453c4cf9` is deployed from `codex/devtest-v20-release` to `talented-wisdom`, project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`, environment `d1e67287-4880-47c7-aae5-f98f48141298` (provider name `production`, logical Development/Test). API service `c1bb2912-88df-49d1-9d47-d8de2338050c`, deployment `2a4e1949-5e58-4561-b0df-1cbeec1a77b8`, is normal/verify; Web service `424378c4-f2a9-48b1-a95c-620871339aa8`, deployment `3d97c7f7-b8da-40b2-a008-fc2d260a7fd3`, is online. Supabase `ogjorcenpvkrknjvarve` is LEGACY v20; private bucket `barrels-hub-attachments` remains the configured Storage binding. Migration, preserved-data checks and scoped RLS/ACL/integrity verification passed. No Storage or role change is claimed outside the approved v20 migration.

@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Development/Test Task UX v21.3 — 2026-11-18
+
+Development/Test API and Web run `971121565b1d546c59e9eea0352837c4ce8284d7` on LEGACY v21. The hosted test verified the division menu and saved selection, Inbox filtering and order, authorized progress notices, conversation and read receipts. Physical-device acceptance is pending. The release used API verify mode and retained the disabled attachment setting. See [verified deployments, synthetic tests and recovery](TASK-UX-V21-3-DEVTEST-20261118.md).
+
 - Context status: MAINTAINED
 - Last context review: 2026-11-15 (local BEGIN correction; older hosted snapshots not reverified)
 - Repository source of truth: YES

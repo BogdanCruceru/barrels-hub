@@ -2,7 +2,9 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
-## Task UX v21.3 — candidat local
+## Task UX v21.3 — Development/Test
+
+Verificarea tehnică găzduită a trecut. Acceptarea Product Owner pe telefon este în așteptare. Consultă [verificările și limitele release-ului](TASK-UX-V21-3-DEVTEST-20261118.md).
 
 - **Schimbă divizia** deschide direct meniul cu diviziile eligibile. O alegere diferită se salvează imediat prin API-ul existent. Divizia confirmată rămâne afișată până la răspuns.
 - În Inbox, **Stare informări** pornește pe **Necitite** și oferă în continuare **Toate** și **Citite**. Informările din toate categoriile urmează aceeași ordine, cu necititele întâi și cu cele mai recente primele în fiecare grup. **Acțiuni de făcut** depinde de acțiunile încă necesare și de filtrul de categorie.
