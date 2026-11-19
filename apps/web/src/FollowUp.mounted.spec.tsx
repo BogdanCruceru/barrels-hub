@@ -96,7 +96,7 @@ describe("C2B shared resolved review", () => {
     expect(mounted!.container.textContent).toContain("Este necesară o intervenție suplimentară?");
     expect(api.getTaskFollowUpOptions).toHaveBeenCalledWith("test-token", task.id);
     expect(mounted!.container.textContent).toContain("Confirmă și închide");
-    expect(mounted!.container.textContent).toContain("Trimite pentru corectare");
+    expect(mounted!.container.textContent).toContain("Solicită corectare");
   });
   it.each(["LOCATION_MANAGER", "DEPARTMENT_MANAGER", "STAFF", "DIVISION_MANAGER"] as const)("hides follow-up when backend denies %s, without removing existing review options", async role => {
     api.getTaskFollowUpOptions.mockResolvedValue({ canCreateFollowUp: false, responsibleDivisions: [] });

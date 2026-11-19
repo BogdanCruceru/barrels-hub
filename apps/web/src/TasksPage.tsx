@@ -1964,6 +1964,12 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
                 <ResolvedTaskReview
                   key={`resolved-review:${task.id}:${auth.token}`}
                   notification={{ id: task.id, taskId: task.id, assigneeId: task.assigneeId, taskStatus: task.status, taskUpdatedAt: task.updatedAt }}
+                  onOpenConversation={() => {
+                    const next = new URLSearchParams(searchParams);
+                    next.set("taskId", task.id);
+                    next.set("conversation", "1");
+                    setSearchParams(next);
+                  }}
                   onUpdated={updateTask}
                   principal={auth.principal}
                   token={auth.token}

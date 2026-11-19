@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Local Task UX — conversation-based resolution correction, 2026-11-19
+
+The isolated `codex/task-correction-conversation` Web candidate keeps the application base `79c01fb178a66479c2ca0e54821401a21ba9aefc` and the prior Push-release documentation-only closeout. Managers can open chat from Inbox or Task review, explicitly select their own persisted post-resolution message, preview the official reason and confirm the existing `REOPEN` action with the reviewed version and idempotency key. API, authorization policy, LEGACY v21, Push, attachments and follow-up contracts are unchanged. The new Web correction requires existing conversation access. See [local validation and limits](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md) and [Web-only release gate](RELEASE-ROLLBACK.md#conversation-based-resolution-correction--local-web-candidate). No publication, deployment or new hosted verification; the latest verified hosted evidence below is retained.
+
 ## Task Push Android — Development/Test, 2026-11-19
 
 Development/Test API and Web run `79c01fb178a66479c2ca0e54821401a21ba9aefc` on LEGACY v21, with existing Push, Inbox, conversation and photographs enabled. Task takeover, start and chat now use personal Web Push; local Inbox conversation sound is removed. The hosted synthetic and physical Android tests passed: the Product Owner received all three alerts with system sound in background and correct navigation. See [exact deployments and acceptance](TASK-PUSH-ANDROID-DEVTEST-20261119.md), [delivery architecture](11-generic-web-push.md#task-push-android--developmenttest-2026-11-19) and [release/rollback order](RELEASE-ROLLBACK.md#task-push-android--developmenttest).
@@ -9,7 +13,7 @@ Development/Test API and Web run `79c01fb178a66479c2ca0e54821401a21ba9aefc` on L
 At this historical checkpoint, Development/Test API and Web ran `971121565b1d546c59e9eea0352837c4ce8284d7` on LEGACY v21. The hosted test verified the division menu and saved selection, Inbox filtering and order, authorized progress notices, conversation and read receipts. Physical-device acceptance for that UX checkpoint was pending. The subsequent API-only configuration deployment `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` enabled photographs using the existing private bucket. Hosted request, progress and resolution uploads and access checks passed; the setting is retained in the latest release above. See [verified activation and recovery](TASK-UX-V21-3-DEVTEST-20261118.md#attachment-activation--developmenttest-2026-11-18).
 
 - Context status: MAINTAINED
-- Last context review: 2026-11-19 (Task Push Android Development/Test release and physical acceptance; other instances not reverified beyond authorized trigger metadata)
+- Last context review: 2026-11-19 (local Web correction candidate; retained Task Push Android Development/Test release and physical acceptance; no new hosted verification)
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 

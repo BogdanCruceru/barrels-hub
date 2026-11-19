@@ -743,8 +743,8 @@ export function listAssignmentEligibleAssignees(
   );
 }
 
-export function listTasks(token: string): Promise<TaskDto[]> {
-  return request<TaskDto[]>("/requests/tasks", authorized(token));
+export function listTasks(token: string, options?: Pick<RequestInit, "cache" | "signal">): Promise<TaskDto[]> {
+  return request<TaskDto[]>("/requests/tasks", authorized(token, options));
 }
 
 export function getTaskFilterOptions(token: string): Promise<TaskFilterCatalogDto> {

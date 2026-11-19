@@ -21,12 +21,14 @@ import {
   dispatchEventInAct,
   enableReactActEnvironment,
   flushReact,
+  runInAct,
   type MountedReact,
   mountReact,
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
   getTaskFollowUpOptions: vi.fn(),
+  getTaskConversation: vi.fn(),
   getTaskFilterOptions: vi.fn(),
   listTaskApprovals: vi.fn(),
   getTaskApprovalOptions: vi.fn(),
@@ -62,6 +64,7 @@ vi.mock("./api", async (importOriginal) => ({
   getReleaseCompatibility: () => "ready",
   subscribeReleaseCompatibility: () => () => {},
   getTaskFollowUpOptions: apiMocks.getTaskFollowUpOptions,
+  getTaskConversation: apiMocks.getTaskConversation,
   getTaskFilterOptions: apiMocks.getTaskFilterOptions,
   listTaskApprovals: apiMocks.listTaskApprovals,
   getTaskApprovalOptions: apiMocks.getTaskApprovalOptions,
@@ -318,6 +321,7 @@ describe("TasksPage mounted attachment integration", () => {
     apiMocks.reconcileTaskReassignment.mockImplementation((_token, _taskId, input) => Promise.resolve({operationId:input.operationId,state:"ABORTED"}));
     apiMocks.getMe.mockResolvedValue(principal);
     apiMocks.getTaskFollowUpOptions.mockResolvedValue({ canCreateFollowUp: false, responsibleDivisions: [] });
+    apiMocks.getTaskConversation.mockRejectedValue(new ApiError("Conversation unavailable", 404));
     apiMocks.getTaskFilterOptions.mockResolvedValue({ locations: [], divisions: [] });
     apiMocks.listTaskApprovals.mockResolvedValue([]);
     apiMocks.getTaskApprovalOptions.mockResolvedValue([]);
@@ -417,8 +421,9 @@ describe("TasksPage mounted attachment integration", () => {
     const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolutionNotes: "Rezolvare originală" };
     const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
     expect(exactButton(mounted.container, "Confirmă și închide").disabled).toBe(false);
-    expect(exactButton(mounted.container, "Trimite pentru corectare").disabled).toBe(true);
-    expect(mounted.container.textContent).toContain("Instrucțiune de corectare");
+    expect(exactButton(mounted.container, "Solicită corectare").disabled).toBe(false);
+    expect(exactButton(mounted.container, "Deschide conversația").disabled).toBe(false);
+    expect(mounted.container.querySelector(".verification-panel textarea")).toBeNull();
     expect(mounted.container.querySelector('[aria-label="Clarificare managerială"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain("Trimite clarificarea");
   });
@@ -461,13 +466,15 @@ describe("TasksPage mounted attachment integration", () => {
     await flushReact();
     expect(apiMocks.verifyTaskResolution).toHaveBeenCalledWith("test-token", taskId, { action: "CONFIRM_CLOSE", reason: undefined });
     expect(mounted.container.textContent).toContain("Managerul a confirmat rezolvarea");
-    expect(mounted.container.textContent).not.toContain("Trimite pentru corectare");
+    expect(mounted.container.textContent).not.toContain("Solicită corectare");
   });
 
   it("sends correction from Task detail and reads durable correction history after refresh", async () => {
     const viewer: AuthPrincipal = { ...principal, roles: ["LOCATION_MANAGER"] };
-    const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolutionNotes: "Rezolvare originală" };
+    const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolvedAt: task.updatedAt, resolutionNotes: "Rezolvare originală" };
     const corrected: TaskDto = { ...resolved, status: "IN_PROGRESS", managerDecision: "REOPENED", reopenReason: "Verifică etanșarea.", updatedAt: "2026-10-03T11:00:00Z" };
+    apiMocks.getTaskConversation.mockResolvedValue({ messages: [{ id: "correction-message", authorId: viewer.userId,
+      authorName: viewer.displayName, sentAt: "2026-08-23T00:05:00Z", text: corrected.reopenReason }], unreadCount: 0, nextBefore: null });
     apiMocks.verifyTaskResolution.mockImplementation(async () => {
       apiMocks.listTaskOperationalHistory.mockResolvedValue([{ action: "RESOLUTION_CORRECTION", actorName: viewer.displayName,
         instructionText: corrected.reopenReason, createdAt: corrected.updatedAt }]);
@@ -475,10 +482,15 @@ describe("TasksPage mounted attachment integration", () => {
     });
     const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
     const panel = mounted.container.querySelector(".verification-panel")!;
-    await changeValue(panel.querySelector("textarea")!, "   ");
-    expect(exactButton(panel, "Trimite pentru corectare").disabled).toBe(true);
-    await changeValue(panel.querySelector("textarea")!, "Verifică etanșarea.");
-    await dispatchClick(exactButton(panel, "Trimite pentru corectare"));
+    expect(panel.querySelector("textarea")).toBeNull();
+    await dispatchClick(exactButton(panel, "Solicită corectare"));
+    await flushReact(); await flushReact();
+    const dialog = document.querySelector(".task-correction-modal")!;
+    expect(exactButton(dialog, "Confirmă redeschiderea").disabled).toBe(true);
+    await runInAct(() => dialog.querySelector<HTMLInputElement>('input[type="radio"]')!.click());
+    await flushReact();
+    expect(dialog.querySelector(".task-correction-reason")?.textContent).toContain(corrected.reopenReason);
+    await dispatchClick(exactButton(dialog, "Confirmă redeschiderea"));
     await flushReact();
     expect(apiMocks.verifyTaskResolution).toHaveBeenCalledWith("test-token", taskId, expect.objectContaining({ action: "REOPEN", reason: corrected.reopenReason,
       expectedTaskUpdatedAt: resolved.updatedAt, idempotencyKey: expect.any(String) }));
@@ -503,7 +515,7 @@ describe("TasksPage mounted attachment integration", () => {
 
   it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER"] as const)("preserves self-review restrictions in Task detail for %s", async role => {
     const mounted = await mountTasks({ ...principal, roles: [role] }, [{ ...task, status: "RESOLVED" }], `/tasks?taskId=${taskId}`);
-    expect(mounted.container.textContent).not.toContain("Trimite pentru corectare");
+    expect(mounted.container.textContent).not.toContain("Solicită corectare");
     expect(mounted.container.textContent.includes("Confirmă și închide")).toBe(role === "EXECUTIVE_MANAGER");
     expect(apiMocks.verifyTaskResolution).not.toHaveBeenCalled();
   });

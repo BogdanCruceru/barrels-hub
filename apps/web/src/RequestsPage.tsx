@@ -143,6 +143,7 @@ function isReporterDecision(item: WorkRequestDto, principal: AuthPrincipal | nul
 interface ResolutionVerificationProps {
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
+  onOpenConversation?(): void;
   principal: AuthPrincipal;
   token: string;
   onFollowUpCreated?(result: TaskFollowUpResultDto): void;
@@ -171,7 +172,7 @@ function ManagerNotificationItem({
   focusedTaskId: string | null;
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
-  onOpen(notification: ManagerNotificationDto): void;
+  onOpen(notification: ManagerNotificationDto, conversation?: boolean): void;
   principal: AuthPrincipal;
   token: string;
   onFollowUpCreated(result: TaskFollowUpResultDto): void;
@@ -290,6 +291,7 @@ function ManagerNotificationItem({
           <ResolutionVerification
             notification={notification}
             onDecision={onDecision}
+            onOpenConversation={() => onOpen(notification, true)}
             principal={principal}
             token={token}
             onFollowUpCreated={onFollowUpCreated}
@@ -1045,7 +1047,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     notificationCard.focus({ preventScroll: true });
   }, [focusedTaskId, inbox, inboxFeedLoading, loading, managerNotifications]);
 
-  async function openManagerTask(notification: ManagerNotificationDto): Promise<void> {
+  async function openManagerTask(notification: ManagerNotificationDto, conversation = false): Promise<void> {
     setError("");
     try {
       if (!notification.read && auth.token) {
@@ -1055,7 +1057,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         );
         window.dispatchEvent(new Event("barrels:notifications-changed"));
       }
-      navigate(`/tasks?taskId=${encodeURIComponent(notification.taskId)}`);
+      navigate(`/tasks?taskId=${encodeURIComponent(notification.taskId)}${conversation ? "&conversation=1" : ""}`);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Notificarea nu a putut fi actualizată.");
     }
@@ -1243,7 +1245,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
           key={`notification-${feedItem.item.id}`}
           notification={{...feedItem.item,read:noticeState("manager",feedItem.item.id)?.read ?? feedItem.item.read}}
           onDecision={recordDecision}
-          onOpen={(notification) => void openManagerTask(notification)}
+          onOpen={(notification, conversation) => void openManagerTask(notification, conversation)}
           onFollowUpCreated={result => navigate(`/tasks?taskId=${encodeURIComponent(result.task.id)}&followUpCreated=${encodeURIComponent(result.task.code)}`)}
           principal={auth.principal}
           token={auth.token}

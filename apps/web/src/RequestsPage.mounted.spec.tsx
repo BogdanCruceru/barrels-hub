@@ -1120,6 +1120,31 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).toContain("Synthetic task route");
   });
 
+  it("opens the exact Task conversation from an unread resolution review in Inbox", async () => {
+    const resolved: ManagerNotificationDto = {
+      ...operationalNotification, type: "TASK_RESOLVED", taskStatus: "RESOLVED", assigneeId: "other-executor",
+    };
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listManagerNotifications.mockResolvedValue([resolved]);
+    apiMocks.markManagerNotificationRead.mockResolvedValue({ ...resolved, read: true });
+    const mounted = await mountReact(createElement(
+      MemoryRouter, { initialEntries: ["/inbox"] },
+      createElement(AuthProvider, null, createElement(Routes, null,
+        createElement(Route, { path: "/inbox", element: createElement(RequestsPage, { inbox: true }) }),
+        createElement(Route, { path: "/tasks", element: createElement(CurrentAddress) }),
+      )),
+    ));
+    mountedRoots.push(mounted);
+    await flushReact();
+    const panel = mounted.container.querySelector(".verification-panel")!;
+    const open = [...panel.querySelectorAll("button")].find(button => button.textContent === "Deschide conversația");
+    expect(open).toBeDefined();
+    expect(panel.querySelector("textarea")).toBeNull();
+    await dispatchClick(open!); await flushReact();
+    expect(apiMocks.markManagerNotificationRead).toHaveBeenCalledWith("test-token", resolved.id);
+    expect(mounted.container.querySelector("[data-address]")?.textContent).toBe(`?taskId=${resolved.taskId}&conversation=1`);
+  });
+
   it.each([
     ["TASK_BLOCKAGE_REVIEW_SCHEDULED", "Blocaj în așteptare", "Reverificare la"],
     ["TASK_BLOCKAGE_REVIEW_DUE", "Blocaj necesită reevaluare", "Necesită reevaluare"],

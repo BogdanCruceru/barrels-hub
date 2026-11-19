@@ -1,5 +1,11 @@
 # Current permissions — read and write are separate
 
+## Conversation-based resolution correction — local Web candidate, 2026-11-19
+
+The existing RESOLVED review authority and self-review restriction remain unchanged. In the new Web flow, correction also needs the existing authorized conversation read: the dialog refreshes the authorized Task version and loads only eligible persisted messages authored by the reviewing user strictly after the current `resolvedAt`. A fresh conversation read is required before submitting the explicitly selected reason. A denied read, changed review/assignee/viewer or stale resolution does not authorize a correction. The existing API revalidates review authority, state and the paired expected-version/idempotency inputs for `REOPEN`.
+
+Conversation access and legacy review authority are not identical (for example, a manager with Location access but without applicable Management Scope may lack conversation access). The new Web flow fails closed in that case; it does not widen conversation access, add a fallback free-text correction or change close/follow-up authority. Message selection is a Web UX constraint, not a new mandatory server-side provenance rule: the unchanged, authorized legacy API still accepts an ordinary `reason`; the fresh conversation check is not an atomic conversation-scope check inside the review transaction. See [scope and release conditions](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md).
+
 ## Task Push Android — Development/Test, verified 2026-11-19
 
 The takeover Push inherits the personal acknowledgement notice. Its recipient must be the legitimate assigning actor recorded by the existing acknowledgement producer, with an unended matching assignment cycle and current Task read access. The start Push inherits the authorized manager recipients of the actual START transition. A user with multiple managerial roles receives one intent, and an executor who also has qualifying managerial authority retains the existing start notice.

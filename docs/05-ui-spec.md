@@ -2,6 +2,15 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
+## Solicită corectare — candidat local Web, 2026-11-19
+
+- În panoul comun de verificare din Inbox și detaliul Taskului, **Deschide conversația** deschide dialogul existent al Taskului; câmpul separat **Instrucțiune de corectare** dispare.
+- Managerul trimite în conversație indicația, apoi apasă **Solicită corectare** și alege explicit unul dintre mesajele proprii persistate după rezolvarea curentă. Nu se preselectează niciun mesaj, inclusiv când există unul singur; mesajele executantului, ale altor utilizatori și ale ciclurilor anterioare nu sunt opțiuni.
+- Dialogul afișează integral motivul oficial selectat, cu scroll intern, și cere **Confirmă redeschiderea**. În lipsa unui mesaj eligibil oferă explicația și legătura spre conversație; dacă accesul a fost pierdut sau rezolvarea s-a schimbat, corectarea este blocată.
+- Confirmarea reutilizează redeschiderea existentă a aceluiași Task. **Confirmă și închide**, Taskul suplimentar, istoricul, citirea informărilor, fotografiile și notificările păstrează contractele existente.
+
+Această simplificare este implementată și verificată local, nu instalată. Necesită conversația activă și accesul managerului la ea. [Detalii, limite și validare](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md).
+
 ## Task Push Android — Development/Test, 2026-11-19
 
 - Preluarea Taskului, începutul lucrului și mesajele noi folosesc notificările de sistem Web Push cu text generic. O apăsare deschide Taskul, iar notificarea unui mesaj deschide conversația.
@@ -26,7 +35,7 @@ Verificarea tehnică găzduită a trecut la acest checkpoint. Funcțiile de mai 
 - În atribuirea directă din **Creează** se preselectează unica divizie eligibilă a actorului la locația aleasă. La atribuirea unei sesizări din Inbox se folosește unica divizie eligibilă a executantului propus sau, în lipsa lui, a reporterului. Selecția se poate schimba. Sesizarea STAFF obișnuită urmează fluxul de raportare existent.
 - Inbox afișează **Task preluat** autorului atribuirii curente dacă acesta are încă acces. Conversațiile și preluările necitite contribuie la badge cu cel mult un semnal per Task, inclusiv după finalizare. Taskurile care au deja o acțiune sunt numărate o singură dată. Alte informări își păstrează contorul din Inbox.
 - În **Necesită atenție**, prioritățile și ordinea termenelor pentru Taskurile active rămân în vigoare. Activitatea operațională recentă ordonează Taskurile cu aceeași prioritate și același termen sau din grupul închis, înaintea datei de creare. Deschiderea unei fișe nu o urcă în listă. Sortările manuale și filtrele își păstrează regulile.
-- **Trimite pentru corectare** redeschide Taskul și cererea și înregistrează instrucțiunea în istoricul operațional. Decizia de a schimba acest flux este deschisă. Conversația poate fi folosită pentru comunicare în orice stare.
+- În acest checkpoint istoric, **Trimite pentru corectare** folosea un câmp separat pentru instrucțiunea de redeschidere. Candidatul local [Solicită corectare](#solicită-corectare--candidat-local-web-2026-11-19) înlocuiește acel câmp cu alegerea explicită a unui mesaj din conversație și păstrează redeschiderea și istoricul operațional existente. Conversația poate fi folosită pentru comunicare în orice stare.
 
 Vezi [pregătirea release-ului Web + API](RELEASE-ROLLBACK.md#task-ux-v212--candidat-web--api-pentru-developmenttest).
 

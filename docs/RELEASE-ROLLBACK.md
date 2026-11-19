@@ -1,5 +1,13 @@
 # Controlled release and rollback
 
+## Conversation-based resolution correction — local Web candidate
+
+The candidate on `codex/task-correction-conversation` changes only Web and documentation from the application base `79c01fb178a66479c2ca0e54821401a21ba9aefc`. The API uses the unchanged authorized `REOPEN` reason/version/idempotency contract. See [local evidence](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md).
+
+1. Before a separately approved Development/Test release, reverify exact source/target, active API and Web SHAs, LEGACY v21, the current configuration and GitHub/Railway triggers, no pending/concurrent changes, recovery policy and Web rollback availability. The previously verified Web snapshot is `1cd850a9-b5a0-41e9-835b-322ac7a2438c` at the application base. Confirm the conversation is enabled and that intended reviewing managers can read it. The new Web cannot correct a Task through this flow without authorized chat access; do not promote automatically to environments with different capabilities.
+2. Determine the currently eligible controlled Web release route before approval. This is a behavioral Web change, not a static branding change or an instruction to bypass Update Manager gates. After exact-source, exact-target approval, install Web only; no new API deployment, schema migration, Storage or configuration change is needed. Check the actual Web SHA, unchanged API/readiness, PWA update, login and synthetic Inbox/Task correction, current-cycle selection, competing-manager and denied-access behavior. Verify ordinary close/follow-up, notifications and photos retain their existing behavior; record Product Owner phone/desktop acceptance separately.
+3. For a separately approved rollback, restore the verified preceding Web against the unchanged API and PostgreSQL LEGACY v21. The legacy reason field returns; persisted messages, operational history, notification/read state and any successful reopen remain. Web rollback is not reversal of a business decision or database restore. Do not automatically retry an uncertain operation or delete records; recheck the actual Task state and existing idempotency receipt. Existing recovery gates still apply; this change adds no database format or new recovery procedure.
+
 ## Task Push Android — Development/Test
 
 Release-ul aprobat `79c01fb178a66479c2ca0e54821401a21ba9aefc` este instalat pe Development/Test și acceptat de Product Owner pentru cele trei tipuri Push Android. Baza este v21.3 `971121565b1d546c59e9eea0352837c4ce8284d7` cu fotografii activate. Schema LEGACY v21 și configurația existentă sunt păstrate. [Dovezi exacte și recuperare](TASK-PUSH-ANDROID-DEVTEST-20261119.md) · [Modelul de livrare](11-generic-web-push.md#task-push-android--developmenttest-2026-11-19)

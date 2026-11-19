@@ -1287,8 +1287,39 @@ textarea:focus {
   padding: 14px;
   background: #f3eee4;
 }
-.verification-panel label {
-  max-width: 560px;
+.verification-panel label { max-width: 560px; }
+.resolution-correction-actions { flex-wrap: wrap; }
+.resolution-correction-actions > button { min-height: 44px; }
+.task-correction-content {
+  display: grid;
+  gap: 10px;
+  max-height: min(62dvh, 560px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 2px;
+  overflow-wrap: anywhere;
+}
+.task-correction-content p { margin: 0; }
+.task-correction-options { display: grid; gap: 8px; min-width: 0; }
+.task-correction-option.ant-radio-wrapper {
+  align-items: flex-start;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  padding: 10px;
+  border: 1px solid #d5cfc5;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.task-correction-option.ant-radio-wrapper-checked { border-color: currentColor; }
+.task-correction-option time { display: block; font-size: .82rem; opacity: .8; }
+.task-correction-option .task-authored-text { display: block; margin-top: 4px; }
+.task-correction-reason { display: grid; gap: 6px; border-top: 1px solid #d5cfc5; padding-top: 10px; }
+.task-correction-modal .ant-modal-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.task-correction-modal .ant-modal-footer .ant-btn { min-height: 44px; margin-inline-start: 0; max-width: 100%; white-space: normal; height: auto; }
+@media (max-width: 640px) {
+  .task-correction-modal { max-width: calc(100% - 12px); }
+  .task-correction-modal .ant-modal-container { padding: 12px; }
 }
 .notification-body .manager-decision {
   display: grid;
