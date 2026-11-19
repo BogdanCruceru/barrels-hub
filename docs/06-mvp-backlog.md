@@ -323,3 +323,26 @@ Pentru fiecare poveste:
 - logurile nu conțin date sensibile inutile;
 - migrațiile sunt reversibile sau au plan explicit de revenire;
 - documentația de utilizare este actualizată.
+
+## Backlog tehnic pentru Inbox
+
+### Observații din 18–19 noiembrie 2026
+
+În ciclul de facturare 12 noiembrie – 12 decembrie 2026, `BogdanCruceru's Org` acumulase la data investigației aproximativ **7,929 GB de Egress**, la o limită de **5 GB**. În intervalul investigat din 18–19 noiembrie, Development/Test a generat aproximativ **92% din traficul Shared Pooler al organizației**.
+
+| Ce s-a observat | Rezultat |
+| --- | --- |
+| Ruta de sinteză Inbox din Development/Test | 10.525 de cereri |
+| O interogare de notificări | 2.494.238 de rânduri returnate cumulat în 17.774 de execuții |
+| Contoarele aplicației | Trei contoare se reîmprospătau automat la fiecare 15 secunde |
+| Traficul în intervalul de seară investigat | A scăzut |
+
+Măsurătorile confirmă citirile repetitive. Acestea sunt explicația cea mai probabilă a vârfului. Volumul exact de Egress în GB atribuibil fiecărei operațiuni rămâne necunoscut. [Procedura de monitorizare la release](RELEASE-ROLLBACK.md#supabase-usage-monitoring)
+
+### Optimizări propuse pentru evaluare
+
+Cele trei propuneri sunt în backlog. Livrarea notificărilor Push trebuie să rămână independentă de pollingul contoarelor, inclusiv când aplicația este în fundal.
+
+1. **Polling în fundal.** Suspendarea pollingului celor trei contoare când aplicația trece în fundal, cu actualizarea lor imediată la revenirea în prim-plan.
+2. **Intervalul de actualizare.** Evaluarea în izolare a variantei de 60 de secunde față de cele 15 secunde observate. Se vor compara traficul și timpul până la afișarea noilor valori și se va verifica dacă acțiunile utilizatorului și notificările funcționează fără întârzieri suplimentare. Alegerea intervalului rămâne deschisă.
+3. **Interogările PostgreSQL pentru Inbox.** Evaluarea filtrării eficiente după destinatar și permisiuni, pentru a evita citirea repetată a datelor inutile. Verificarea va compara numărul de rânduri citite și returnate și va confirma că fiecare utilizator vede aceleași elemente conform regulilor de autorizare existente pe server.

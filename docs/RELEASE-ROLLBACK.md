@@ -4,6 +4,19 @@
 
 Product Owner policy, 2026-11-14: use Update Manager as the preferred distribution tool for updates that are actually supported and eligible for the selected instance. This procedure preserves existing executor, evidence, recovery and exact-target approval gates; it does not authorize a live operation. See [recorded successes and limitations](PROJECT-CURRENT-STATE.md) and the [instance registry](INSTANCE-REGISTRY.md).
 
+### Supabase usage monitoring
+
+| Supabase organization | Instances covered by its Egress allowance |
+| --- | --- |
+| `BogdanCruceru's Org` | Development/Test and Client Production, in separate projects that share the allowance |
+| `Report & Track` | Commercial, with a separate allowance |
+
+1. **Before hosted tests or release.** Match the target instance to its Supabase organization and project ref. Record the billing-cycle dates, the organization's Egress usage and limit, and the remaining allowance or overage. For the project baseline, note the start and end of a representative period of ordinary activity and the Shared Pooler and Storage Egress for that period.
+2. **During tests and release.** Prefer isolated tests for high-traffic scenarios. Repeat a hosted test only when it answers an outstanding question about the target or verifies a change. Close idle test sessions and extra tabs. During an authorized backup, restore or extended verification, monitor both Shared Pooler and Storage Egress for the affected project.
+3. **After release.** Compare project traffic over intervals of the same duration and check whether the rate returns to baseline after the work ends. After a significant operation, check again about 24 hours later when the volume or trend warrants it. If the increase persists, investigate the project and traffic source before starting further intensive hosted tests.
+
+Use the existing usage charts for routine checks. See the [18–19 November 2026 observations and Inbox optimization backlog](06-mvp-backlog.md#backlog-tehnic-pentru-inbox).
+
 ### A. Development
 
 Codex inspects the existing architecture and Git state, implements the approved change on an isolated branch, runs relevant tests and security review, and prepares the GitHub candidate identified by its full immutable SHA. Record scope, affected services and compatibility evidence. Check automatic deployment triggers before any separately authorized push; a branch name or local commit alone is not a release.
