@@ -1,11 +1,15 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Local Task Push Android candidate — 2026-11-19
+
+The isolated `codex/task-push-android` candidate adds personal Web Push for Task acknowledgement, start and chat using the existing subscriptions, database outbox, worker and PWA service worker on LEGACY v21. It removes the Inbox conversation sound control and local audio. Android physical acceptance and any release are pending. See [delivery architecture](11-generic-web-push.md#candidat-local-task-push-android--2026-11-19) and [release/rollback order](RELEASE-ROLLBACK.md#task-push-android--candidat-local).
+
 ## Development/Test Task UX v21.3 — 2026-11-18
 
 Development/Test API and Web run `971121565b1d546c59e9eea0352837c4ce8284d7` on LEGACY v21. The hosted test verified the division menu and saved selection, Inbox filtering and order, authorized progress notices, conversation and read receipts. Physical-device acceptance is pending. The API uses verify mode. The subsequent API-only configuration deployment `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` enables photographs using the existing private bucket. Hosted request, progress and resolution uploads and access checks passed. See [verified activation and recovery](TASK-UX-V21-3-DEVTEST-20261118.md#attachment-activation--developmenttest-2026-11-18).
 
 - Context status: MAINTAINED
-- Last context review: 2026-11-15 (local BEGIN correction; older hosted snapshots not reverified)
+- Last context review: 2026-11-19 (local Task Push Android candidate; hosted snapshots not reverified)
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 

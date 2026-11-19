@@ -466,10 +466,10 @@ describe.skipIf(!harness.target.allowed)(
       const f = await fixture(),
         claim = await reminderClaim(f),
         send = vi.fn(async () => {});
-      expect(await push.withAssignmentDelivery(claim, send)).toBe(true);
+      expect(await push.withGuardedTaskDelivery(claim, send)).toBe(true);
       expect(send).toHaveBeenCalledTimes(1);
       await db.query("UPDATE users SET location_ids='[]' WHERE id=$1", [f.actor.userId]);
-      expect(await push.withAssignmentDelivery(claim, send)).toBe(false);
+      expect(await push.withGuardedTaskDelivery(claim, send)).toBe(false);
       expect(send).toHaveBeenCalledTimes(1);
     });
     it.each(["revoke", "ack", "block"])(
@@ -480,7 +480,7 @@ describe.skipIf(!harness.target.allowed)(
         let entered!: () => void, release!: () => void;
         const started = new Promise<void>((r) => (entered = r)),
           pause = new Promise<void>((r) => (release = r));
-        const delivery = push.withAssignmentDelivery(claim, async () => {
+        const delivery = push.withGuardedTaskDelivery(claim, async () => {
           entered();
           await pause;
         });
@@ -524,7 +524,7 @@ describe.skipIf(!harness.target.allowed)(
         await delivery;
         await revoke;
         expect(
-          await push.withAssignmentDelivery(claim, async () => {
+          await push.withGuardedTaskDelivery(claim, async () => {
             throw new Error("must not send");
           }),
         ).toBe(false);
@@ -632,7 +632,7 @@ describe.skipIf(!harness.target.allowed)(
         (row) => row.deliveryId === first.deliveryId,
       )!;
       expect(second).toBeDefined();
-      expect(await push.markAssignmentDispatchStarted(second, "synthetic-second")).toBe(true);
+      expect(await push.markGuardedDispatchStarted(second, "synthetic-second")).toBe(true);
       await db.query(
         "UPDATE push_deliveries SET lease_expires_at=now()-interval '1 minute' WHERE id=$1",
         [second.deliveryId],

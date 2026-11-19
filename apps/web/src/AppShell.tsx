@@ -8,7 +8,6 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview } from "./api";
 import { useAuth } from "./auth";
 import { brand } from "./brand";
-import { useConversationSound } from "./conversation-sound";
 
 type CounterKey = "tasks" | "notifications" | "inbox";
 type CounterSlot = { inFlight: boolean; pending: boolean };
@@ -46,7 +45,6 @@ export function AppShell(): React.JSX.Element {
   const manager = auth.principal?.roles.some(role =>
     ["EXECUTIVE_MANAGER", "LOCATION_MANAGER", "DIVISION_MANAGER"].includes(role),
   );
-  const conversationSound = useConversationSound(manager && auth.token ? counterContext : undefined, inboxOverview);
   const inboxEntries = inboxOverview?.entries ?? [];
   const actionTaskIds = new Set([
     ...(inboxOverview?.taskActions ?? []).map(({ task }) => task.id),
@@ -309,7 +307,7 @@ export function AppShell(): React.JSX.Element {
             Contoarele nu au putut fi actualizate. Se reîncearcă automat.
           </p>
         ) : null}
-        <Outlet context={conversationSound} />
+        <Outlet />
       </main>
 
     </div>

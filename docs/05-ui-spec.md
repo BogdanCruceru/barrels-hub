@@ -2,6 +2,12 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
+## Task Push Android — candidat local
+
+- Preluarea Taskului, începutul lucrului și mesajele noi folosesc notificările de sistem Web Push cu text generic. O apăsare deschide Taskul, iar notificarea unui mesaj deschide conversația.
+- Butonul **Sunet conversații** și redarea audio dependentă de polling sunt eliminate din Inbox. Informările, ordinea, badge-ul și citit/necitit folosesc în continuare Inboxul existent.
+- Sunetul urmează setările Android și browserului. Verificarea pe dispozitiv fizic cu PWA în prim-plan și în fundal face parte din acceptarea ulterioară. [Instalare și probe](RELEASE-ROLLBACK.md#task-push-android--candidat-local)
+
 ## Task UX v21.3 — Development/Test
 
 Verificarea tehnică găzduită a trecut. Acceptarea Product Owner pe telefon este în așteptare. Consultă [verificările și limitele release-ului](TASK-UX-V21-3-DEVTEST-20261118.md).

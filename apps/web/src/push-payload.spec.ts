@@ -19,6 +19,9 @@ const eventId = "cb0a820a-1f83-4ef2-9749-fb1f6088e9ec";
 const taskId = "67838862-429b-4c0c-a4c2-f6767fc57b82";
 const requestId = "84f652d3-12c0-4e31-8373-1a4785fb58ef";
 const cases = [
+  ["TASK_ACKNOWLEDGED", "Un task a fost preluat.", "/tasks"],
+  ["TASK_STARTED", "Lucrul la un task a început.", "/tasks"],
+  ["TASK_CONVERSATION_MESSAGE", "Ai un mesaj nou în conversația unui task.", "/tasks"],
   ["TASK_JUSTIFICATION_REQUESTED", "Ți s-a solicitat justificarea nepreluării unui task.", "/tasks"],
   ["TASK_ASSIGNED", "Ai primit un task nou.", "/tasks"],
   ["TASK_REASSIGNED", "Ți-a fost reatribuit un task.", "/tasks"],
@@ -39,7 +42,7 @@ function payload(type: (typeof cases)[number][0], path: string) {
     eventId,
     taskId,
     type,
-    url: `${path}?taskId=${taskId}`,
+    url: `${path}?taskId=${taskId}${type === "TASK_CONVERSATION_MESSAGE" ? "&conversation=1" : ""}`,
     v: 1,
   } as const;
 }
@@ -134,6 +137,20 @@ describe("generic task push payload", () => {
     ).toBeNull();
   });
 
+  it("keeps new conversation events generic, distinct and eligible for system sound", () => {
+    const message = payload("TASK_CONVERSATION_MESSAGE", "/tasks");
+    expect(parseTaskPushPayload({ ...message, text: "Private content" })).toBeNull();
+    expect(parseTaskPushPayload({ ...message, authorName: "Private name" })).toBeNull();
+    expect(parseTaskPushPayload({ ...message, url: `/tasks?taskId=${taskId}` })).toBeNull();
+    expect(parseTaskPushPayload({ ...payload("TASK_STARTED", "/tasks"), url: message.url })).toBeNull();
+    const first = taskNotificationOptions(message);
+    const second = taskNotificationOptions({ ...message, eventId: requestId });
+    expect(first.tag).not.toBe(second.tag);
+    expect(first.silent).toBeUndefined();
+    expect(first).not.toHaveProperty("renotify");
+    expect(first.data).toEqual({ url: message.url });
+  });
+
   it("builds privacy-safe notifications with a stable event tag", () => {
     const options = taskNotificationOptions(payload("TASK_ASSIGNED", "/tasks"));
     expect(taskPushNotificationTitle).toBe("Barrels Hub");
@@ -216,6 +233,18 @@ describe("notification click target", () => {
     expect(allowedTaskNotificationTarget(`/inbox?taskId=${taskId}`, origin)).toBe(
       `/inbox?taskId=${taskId}`,
     );
+  });
+
+  it("opens the conversation on the same Task and rejects noncanonical qualifiers", () => {
+    const conversation = `/tasks?taskId=${taskId}&conversation=1`;
+    expect(allowedPushNotificationTarget(conversation, origin)).toBe(conversation);
+    for (const url of [
+      `/tasks?taskId=${taskId}&conversation=0`,
+      `/tasks?taskId=${taskId}&conversation=1&next=/admin`,
+      `/tasks?taskId=${taskId}&conversation=1&conversation=1`,
+      `/inbox?taskId=${taskId}&conversation=1`,
+      `https://other.example${conversation}`,
+    ]) expect(allowedPushNotificationTarget(url, origin)).toBeNull();
   });
 
   it("accepts the exact same-origin Inbox request target", () => {

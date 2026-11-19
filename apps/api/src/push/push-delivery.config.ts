@@ -7,14 +7,24 @@ function positiveInteger(value: string | undefined, fallback: number): number {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
+export function webPushDeliveryEnabled(value: string | undefined): boolean {
+  return value?.trim().toLowerCase() === "true";
+}
+
+export function webPushTtlSeconds(value: string | undefined): number {
+  return positiveInteger(value, 300);
+}
+
 @Injectable()
 export class PushDeliveryConfig {
   constructor(private readonly config: ConfigService) {}
 
   get enabled(): boolean {
-    return (
-      this.config.get<string>("WEB_PUSH_DELIVERY_ENABLED", "false").trim().toLowerCase() === "true"
-    );
+    return webPushDeliveryEnabled(this.config.get<string>("WEB_PUSH_DELIVERY_ENABLED"));
+  }
+
+  get conversationEnabled(): boolean {
+    return this.config.get<string>("TASK_CONVERSATION_ENABLED") === "true";
   }
 
   get assignmentNotificationsEnabled(): boolean {
@@ -46,6 +56,6 @@ export class PushDeliveryConfig {
   }
 
   get ttlSeconds(): number {
-    return positiveInteger(this.config.get<string>("PUSH_TTL_SECONDS"), 300);
+    return webPushTtlSeconds(this.config.get<string>("PUSH_TTL_SECONDS"));
   }
 }

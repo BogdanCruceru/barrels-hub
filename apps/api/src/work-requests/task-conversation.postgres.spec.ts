@@ -4,9 +4,19 @@ import { ConfigService } from "@nestjs/config";
 import { Module } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
 import { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { AuthService } from "../auth/auth.service";
+import { AuditService, OutboxService } from "../audit/audit.service";
+import { IdentityService } from "../auth/identity.service";
+import { AuthorizationService } from "../authorization/authorization.service";
+import { OrganizationService } from "../organization/organization.service";
+import { PushDeliveryConfig } from "../push/push-delivery.config";
+import { PushDeliveryRepository } from "../push/push-delivery.repository";
+import { PushDeliveryService } from "../push/push-delivery.service";
+import { personalTaskPushEventTypes, type DerivedTaskPushEventPayload, type PushSender } from "../push/push-delivery.types";
+import { PushRecipientResolver } from "../push/push-recipient-resolver";
+import { ReleaseState } from "../release/release-state";
 import { DatabaseService } from "../database/database.service";
 import { migrateLegacyDevTestSchema } from "../database/migrate-devtest-v19";
 import { AttentionOverviewService } from "./attention-overview.service";
@@ -32,7 +42,7 @@ describe.skipIf(!harness.target.allowed)("Task conversation on isolated PostgreS
   let base: string;
   const identities = new Map<string, AuthPrincipal>();
 
-  async function fixture(status: TaskDto["status"] = "ASSIGNED") {
+  async function fixture(status: TaskDto["status"] = "ASSIGNED", nativeAssignment = false, assigneeAsReporter = false) {
     const locationId = randomUUID(), divisionId = randomUUID(), otherDivisionId = randomUUID();
     const stamp = new Date().toISOString();
     await db.query("INSERT INTO locations(id,code,name) VALUES($1,$2,'Local fixture')", [locationId, `L_${locationId.replaceAll("-", "").toUpperCase()}`]);
@@ -66,17 +76,17 @@ describe.skipIf(!harness.target.allowed)("Task conversation on isolated PostgreS
     await db.query("INSERT INTO user_location_divisions(id,user_id,location_id,division_id) VALUES($1,$2,$3,$4)",
       [randomUUID(), other.userId, locationId, divisionId]);
     const request: WorkRequestDto = {
-      id: randomUUID(), code: `R-${randomUUID()}`, reporterId: reporter.userId, locationId, kind: "PROBLEM_REPORT",
+      id: randomUUID(), code: `R-${randomUUID()}`, reporterId: assigneeAsReporter ? assignee.userId : reporter.userId, locationId, kind: "PROBLEM_REPORT",
       status: "ASSIGNED", title: "Task conversație", description: "Date sintetice", createdAt: stamp, updatedAt: stamp,
     };
     const task: TaskDto = {
       id: randomUUID(), code: `T-${randomUUID()}`, sourceRequestId: request.id, sourceRequestCode: request.code,
       locationId, responsibleDivisionId: divisionId, assigneeId: assignee.userId, assigneeName: assignee.displayName,
-      status, title: request.title, description: request.description, dueAt: stamp, blockedReviewAt: null,
+      status, title: request.title, description: request.description, dueAt: nativeAssignment ? new Date(Date.now() + 3_600_000).toISOString() : stamp, blockedReviewAt: null,
       createdAt: stamp, updatedAt: stamp,
     };
     await tasks.save({ ...request, assignedTaskId: task.id }, randomUUID());
-    await tasks.saveTask(task);
+    await tasks.saveTask(task, undefined, nativeAssignment ? executive.userId : undefined);
     return { task, assignee, other, reporter, executive, outside, locationManager, divisionManager, unrelatedManager };
   }
 
@@ -155,10 +165,57 @@ describe.skipIf(!harness.target.allowed)("Task conversation on isolated PostgreS
     base = `http://127.0.0.1:${app.getHttpServer().address().port}/api/v1`;
   }, 90_000);
 
+  beforeEach(() => {
+    vi.stubEnv("WEB_PUSH_DELIVERY_ENABLED", "false");
+    vi.stubEnv("TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED", "false");
+    vi.stubEnv("PUSH_TTL_SECONDS", "300");
+  });
+
+  afterEach(() => { vi.unstubAllEnvs(); });
+
   afterAll(async () => {
     await app?.close();
     if (created) await harness.closeAndDrop(created, [db]);
   });
+
+  function requestsService() {
+    return new WorkRequestsService(
+      new AuditService(db), new AuthorizationService(), new OrganizationService(),
+      new OutboxService(db), tasks, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db),
+    );
+  }
+
+  async function subscribe(actor: AuthPrincipal) {
+    const id = randomUUID();
+    await db.query(`INSERT INTO push_subscriptions(id,endpoint,user_id,payload,created_at,updated_at)
+      VALUES($1,$2,$3,$4::jsonb,now(),now())`, [
+      id, `https://synthetic.invalid/${id}`, actor.userId,
+      JSON.stringify({ keys: { auth: "synthetic", p256dh: "synthetic" } }),
+    ]);
+    return id;
+  }
+
+  function worker(send: PushSender["send"], conversationEnabled = true) {
+    const repository = new PushDeliveryRepository(db);
+    const authorization = new AuthorizationService();
+    const service = new PushDeliveryService(
+      authorization, new PushDeliveryConfig(new ConfigService({
+        WEB_PUSH_DELIVERY_ENABLED: "true", PUSH_DELIVERY_BATCH_SIZE: "500",
+        TASK_CONVERSATION_ENABLED: String(conversationEnabled),
+      })),
+      new PushRecipientResolver(authorization, repository), repository,
+      { assertConfigured() {}, send }, () => 0.5,
+    );
+    service.attachRelease(new ReleaseState());
+    return service;
+  }
+
+  async function intents(taskId: string) {
+    return (await db.query<{ id: string; payload: DerivedTaskPushEventPayload }>(
+      `SELECT id,payload FROM outbox_events WHERE aggregate_id=$1 AND event_type=ANY($2::text[]) ORDER BY id`,
+      [taskId, Object.values(personalTaskPushEventTypes)],
+    )).rows;
+  }
 
   it("authorizes the actual assignee before ACK and exactly the current eligible managers", async () => {
     const f = await fixture();
@@ -282,6 +339,240 @@ describe.skipIf(!harness.target.allowed)("Task conversation on isolated PostgreS
       expect((await fallback.query("SELECT 1 FROM task_conversation_messages WHERE task_id=$1", [f.task.id])).rows).toHaveLength(32);
       expect((await chat.read(f.task.id, f.assignee, true)).messages).toEqual(recent.messages);
     } finally { await fallback.onApplicationShutdown(); }
+  });
+
+  it("delivers fresh ACK, START and chat notices once per intended subscription with no historical backfill", async () => {
+    vi.stubEnv("TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED", "true");
+    const historicalTask = await fixture("ASSIGNED", true);
+    const requests = requestsService();
+    await requests.transitionTask(historicalTask.task.id, { action: "ACKNOWLEDGE" }, historicalTask.assignee);
+    await requests.transitionTask(historicalTask.task.id, { action: "START" }, historicalTask.assignee);
+    expect(await intents(historicalTask.task.id)).toEqual([]);
+    await subscribe(historicalTask.executive);
+    const f = await fixture("ASSIGNED", true);
+    const historical = await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: "Istoric" });
+    expect(await intents(f.task.id)).toEqual([]);
+    const subscribed = await Promise.all([
+      f.assignee, f.other, f.reporter, f.executive, f.outside, f.locationManager, f.divisionManager, f.unrelatedManager,
+    ].map(subscribe));
+    const secondDivisionDevice = await subscribe(f.divisionManager);
+
+    vi.stubEnv("WEB_PUSH_DELIVERY_ENABLED", "true");
+    await expect(requests.transitionTask(f.task.id, { action: "START" }, f.assignee)).rejects.toMatchObject({ status: 409 });
+    await requests.transitionTask(f.task.id, { action: "MARK_SEEN" }, f.assignee);
+    expect(await intents(f.task.id)).toEqual([]);
+    for (const action of ["ACKNOWLEDGE", "START"] as const) {
+      const results = await Promise.allSettled([
+        requests.transitionTask(f.task.id, { action }, f.assignee),
+        requests.transitionTask(f.task.id, { action }, f.assignee),
+      ]);
+      expect(results.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.find(result => result.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+    }
+    const message = { clientMessageId: randomUUID(), text: "Conținut privat" };
+    const [first, retry] = await Promise.all([chat.send(f.task.id, f.assignee, message), chat.send(f.task.id, f.assignee, message)]);
+    expect(retry).toEqual(first);
+    const fromManager = await chat.send(f.task.id, f.executive, { clientMessageId: randomUUID(), text: "Răspuns privat" });
+    const queued = await intents(f.task.id);
+    expect(queued).toHaveLength(10);
+
+    const notices = (await db.query<{ id: string; type: string; recipient: string; message_id: string | null }>(
+      `SELECT id,notification_type AS type,payload->>'recipientUserId' AS recipient,payload->>'messageId' AS message_id
+       FROM manager_notifications WHERE task_id=$1`, [f.task.id],
+    )).rows;
+    const recipients = (type: string, messageId?: string) => queued
+      .map(event => notices.find(notice => notice.id === event.payload.sourceEventId)!)
+      .filter(notice => notice.type === type && (!messageId || notice.message_id === messageId))
+      .map(notice => notice.recipient).sort();
+    expect(recipients("TASK_ACKNOWLEDGED")).toEqual([f.executive.userId]);
+    expect(recipients("TASK_STARTED")).toEqual([f.executive.userId, f.locationManager.userId, f.divisionManager.userId].sort());
+    expect(recipients("TASK_CONVERSATION_MESSAGE", first.id)).toEqual([f.executive.userId, f.locationManager.userId, f.divisionManager.userId].sort());
+    expect(recipients("TASK_CONVERSATION_MESSAGE", fromManager.id)).toEqual([f.assignee.userId, f.locationManager.userId, f.divisionManager.userId].sort());
+    expect(recipients("TASK_CONVERSATION_MESSAGE", historical.id)).toEqual([]);
+
+    const historicalNotice = notices.find(n => n.message_id === historical.id && n.recipient === f.divisionManager.userId)!;
+    await chat.markRead([historicalNotice.id], f.divisionManager);
+    const send = vi.fn<PushSender["send"]>(async () => ({ statusCode: 201 }));
+    const service = worker(send);
+    const otherWorker = worker(send);
+    await Promise.all([service.runOnce(), otherWorker.runOnce()]);
+    await service.runOnce();
+    await otherWorker.runOnce();
+    const calls = send.mock.calls.filter(([, payload]) => queued.some(event => event.id === payload.eventId));
+    expect(calls).toHaveLength(13);
+    const keys = calls.map(([subscription, payload]) => `${payload.eventId}:${subscription.id}`);
+    expect(new Set(keys).size).toBe(keys.length);
+    for (const [subscription, payload, ttl, timeout] of calls) {
+      const event = queued.find(event => event.id === payload.eventId)!;
+      expect(subscription.userId).toBe(event.payload.recipientUserId);
+      expect(payload).toEqual({
+        eventId: event.id, taskId: f.task.id, type: event.payload.type, v: 1,
+        url: `/tasks?taskId=${f.task.id}${event.payload.type === "TASK_CONVERSATION_MESSAGE" ? "&conversation=1" : ""}`,
+      });
+      expect(ttl).toBeGreaterThan(0);
+      expect(ttl).toBeLessThanOrEqual(300);
+      expect(timeout).toBe(10_000);
+    }
+    expect(new Set(calls.map(([subscription]) => subscription.id))).toEqual(
+      new Set([subscribed[0], subscribed[3], subscribed[5], subscribed[6], secondDivisionDevice]),
+    );
+    expect((await chat.inbox(f.divisionManager)).find(notice => notice.id === historicalNotice.id)?.read).toBe(true);
+    await service.runOnce();
+    expect(send.mock.calls.filter(([, payload]) => queued.some(event => event.id === payload.eventId))).toEqual(calls);
+    expect(await intents(f.task.id)).toEqual(queued);
+    expect(await intents(historicalTask.task.id)).toEqual([]);
+    expect(send.mock.calls.filter(([, payload]) =>
+      "taskId" in payload && payload.taskId === historicalTask.task.id)).toEqual([]);
+  });
+
+  it("revalidates the assignment cycle, manager scope, location and actual conversation membership at delivery", async () => {
+    vi.stubEnv("TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED", "true");
+    vi.stubEnv("WEB_PUSH_DELIVERY_ENABLED", "true");
+    const f = await fixture("ASSIGNED", true, true);
+    const requests = requestsService();
+    await Promise.all([f.assignee, f.other, f.executive, f.divisionManager, f.locationManager].map(subscribe));
+    await requests.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+    await requests.transitionTask(f.task.id, { action: "START" }, f.assignee);
+    await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: "Înainte" });
+    await chat.send(f.task.id, f.executive, { clientMessageId: randomUUID(), text: "Înainte de reatribuire" });
+    const queued = await intents(f.task.id);
+    expect(queued).toHaveLength(10);
+
+    await db.query("UPDATE user_management_scopes SET active=false WHERE user_id=$1", [f.divisionManager.userId]);
+    await db.query("UPDATE users SET location_ids='[]'::jsonb WHERE id=$1", [f.locationManager.userId]);
+    await db.query(`UPDATE tasks SET assignee_id=$2::uuid, payload=payload ||
+      jsonb_build_object('assigneeId',$2::uuid,'assigneeName',$3::text), updated_at=clock_timestamp()
+      WHERE id=$1`, [f.task.id, f.other.userId, f.other.displayName]);
+    expect(await tasks.canReadTask(f.assignee, (await tasks.findTaskById(f.task.id))!)).toBe(true);
+    await expect(chat.read(f.task.id, f.assignee, true)).rejects.toMatchObject({ status: 404 });
+    expect((await chat.read(f.task.id, f.other, true)).messages).toHaveLength(2);
+    expect(await chat.inbox(f.other)).toEqual([]);
+    const send = vi.fn<PushSender["send"]>(async () => ({ statusCode: 201 }));
+    const service = worker(send);
+    await service.runOnce();
+    const ownCalls = send.mock.calls.filter(([, payload]) => queued.some(event => event.id === payload.eventId));
+    expect(ownCalls.map(([subscription, payload]) => [subscription.userId, payload.type]).sort()).toEqual([
+      [f.executive.userId, "TASK_STARTED"], [f.executive.userId, "TASK_CONVERSATION_MESSAGE"],
+    ].sort());
+    await chat.send(f.task.id, f.executive, { clientMessageId: randomUUID(), text: "După reatribuire" });
+    await service.runOnce();
+    const fresh = (await intents(f.task.id)).filter(event => !queued.some(prior => prior.id === event.id));
+    expect(fresh).toHaveLength(1);
+    expect(send.mock.calls.filter(([, payload]) => payload.eventId === fresh[0]!.id).map(([subscription]) => subscription.userId)).toEqual([f.other.userId]);
+    expect(await chat.inbox(f.assignee)).toEqual([]);
+  });
+
+  it("suppresses ACK if the assigning actor loses Task read access before the send", async () => {
+    vi.stubEnv("TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED", "true");
+    vi.stubEnv("WEB_PUSH_DELIVERY_ENABLED", "true");
+    const f = await fixture("ASSIGNED", true);
+    await subscribe(f.executive);
+    await requestsService().transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.assignee);
+    expect(await intents(f.task.id)).toHaveLength(1);
+    await db.query("UPDATE users SET roles='[\"STAFF\"]'::jsonb WHERE id=$1", [f.executive.userId]);
+    const send = vi.fn<PushSender["send"]>(async () => ({ statusCode: 201 }));
+    await worker(send).runOnce();
+    expect(send.mock.calls.filter(([, payload]) => "taskId" in payload && payload.taskId === f.task.id)).toEqual([]);
+  });
+
+  it("expires both reserved and unmaterialized notices and preserves an uncertain dispatch across restart", async () => {
+    vi.stubEnv("WEB_PUSH_DELIVERY_ENABLED", "true");
+    const f = await fixture("ADMIN_CLOSED");
+    const executiveDevice = await subscribe(f.executive);
+    await subscribe(f.divisionManager);
+    await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: "Expirat" });
+    const stale = await intents(f.task.id);
+    const reserved = stale.find(event => event.payload.recipientUserId === f.executive.userId)!;
+    const repository = new PushDeliveryRepository(db);
+    expect(await repository.materializeDeliveries(reserved.id, f.executive.userId)).toBe(1);
+    await db.query(`UPDATE outbox_events SET payload=jsonb_set(payload,'{expected,expiresAt}',
+      to_jsonb((clock_timestamp()-interval '1 minute')::text)) WHERE id=ANY($1::uuid[])`,
+      [stale.map(event => event.id)]);
+    const send = vi.fn<PushSender["send"]>(async () => ({ statusCode: 201 }));
+    await worker(send).runOnce();
+    expect(send.mock.calls.filter(([, payload]) => stale.some(event => event.id === payload.eventId))).toEqual([]);
+    expect((await db.query(`SELECT status,cancellation_reason_code FROM push_deliveries WHERE outbox_event_id=$1`, [reserved.id])).rows)
+      .toEqual([{ status: "CANCELLED", cancellation_reason_code: "TASK_NOTICE_EXPIRED" }]);
+    expect((await db.query("SELECT id FROM outbox_events WHERE id=ANY($1::uuid[]) AND published_at IS NOT NULL", [stale.map(event => event.id)])).rows)
+      .toHaveLength(3);
+
+    await db.query("UPDATE push_subscriptions SET active=false WHERE user_id=$1", [f.divisionManager.userId]);
+    await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: "Răspuns de rețea pierdut" });
+    const uncertain = (await intents(f.task.id)).find(event =>
+      event.payload.recipientUserId === f.executive.userId && !stale.some(prior => prior.id === event.id))!;
+    const unknown = vi.fn<PushSender["send"]>(async () => { throw new Error("Synthetic unknown provider outcome"); });
+    await worker(unknown).runOnce();
+    expect(unknown.mock.calls.map(([, payload]) => payload.eventId)).toEqual([uncertain.id]);
+    const delivery = (await db.query<{ id: string; status: string; last_error_code: string }>(
+      "SELECT id,status,last_error_code FROM push_deliveries WHERE outbox_event_id=$1 AND subscription_id=$2", [uncertain.id, executiveDevice],
+    )).rows[0]!;
+    expect(delivery).toMatchObject({ status: "PROCESSING", last_error_code: "ASSIGNMENT_DISPATCH_STARTED" });
+    await db.query("UPDATE push_deliveries SET lease_expires_at=now()-interval '1 minute' WHERE id=$1", [delivery.id]);
+    const resumed = worker(send);
+    await resumed.runOnce();
+    expect(send.mock.calls.filter(([, payload]) => payload.eventId === uncertain.id)).toEqual([]);
+    await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: "Un mesaj nou" });
+    await resumed.runOnce();
+    const ownCalls = send.mock.calls.filter(([, payload]) => "taskId" in payload && payload.taskId === f.task.id);
+    expect(ownCalls).toHaveLength(1);
+    expect(ownCalls[0]![0].id).toBe(executiveDevice);
+    expect(ownCalls[0]![1].eventId).not.toBe(uncertain.id);
+  });
+
+  it("cancels queued conversation Push when the conversation switch is disabled", async () => {
+    vi.stubEnv("WEB_PUSH_DELIVERY_ENABLED", "true");
+    const f = await fixture("ADMIN_CLOSED");
+    await subscribe(f.executive);
+    await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: "Mesaj înainte de dezactivare" });
+    const event = (await intents(f.task.id)).find(e => e.payload.recipientUserId === f.executive.userId)!;
+    const send = vi.fn<PushSender["send"]>(async () => ({ statusCode: 201 }));
+    await worker(send, false).runOnce();
+    expect(send.mock.calls.filter(([, payload]) => payload.eventId === event.id)).toEqual([]);
+    expect((await db.query("SELECT status,cancellation_reason_code FROM push_deliveries WHERE outbox_event_id=$1", [event.id])).rows)
+      .toEqual([{ status: "CANCELLED", cancellation_reason_code: "TASK_CONVERSATION_DISABLED" }]);
+    await worker(send).runOnce();
+    expect(send.mock.calls.filter(([, payload]) => payload.eventId === event.id)).toEqual([]);
+    expect(await chat.inbox(f.executive)).toHaveLength(1);
+  });
+
+  it("serializes dispatch with current Management Scope changes", async () => {
+    vi.stubEnv("WEB_PUSH_DELIVERY_ENABLED", "true");
+    const f = await fixture("ADMIN_CLOSED");
+    await subscribe(f.divisionManager);
+    await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: "Mesaj" });
+    let enter!: () => void, release!: () => void;
+    const entered = new Promise<void>(resolve => { enter = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const send = vi.fn<PushSender["send"]>(async () => {
+      enter();
+      await gate;
+      return { statusCode: 201 };
+    });
+    const delivery = worker(send).runOnce();
+    await Promise.race([entered, delivery.then(() => { throw new Error("Expected guarded send"); })]);
+    let revoked = false;
+    const revoke = db.transaction(async tx => {
+      await tx.query("/* synthetic_scope_push_lock */ SELECT id FROM users WHERE id=$1 FOR UPDATE", [f.divisionManager.userId]);
+      await tx.query("UPDATE user_management_scopes SET active=false WHERE user_id=$1", [f.divisionManager.userId]);
+    }).then(() => { revoked = true; });
+    try {
+      let waiting = false;
+      for (let i = 0; i < 100; i++) {
+        waiting = (await db.query(`SELECT 1 FROM pg_stat_activity
+          WHERE query LIKE '/* synthetic_scope_push_lock */%' AND wait_event_type='Lock'`)).rows.length > 0;
+        if (waiting) break;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      expect(waiting).toBe(true);
+      expect(revoked).toBe(false);
+    } finally { release(); }
+    await delivery;
+    await revoke;
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await chat.inbox(f.divisionManager)).toEqual([]);
+    await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: "După revocare" });
+    await worker(send).runOnce();
+    expect(send).toHaveBeenCalledTimes(1);
   });
 
   it("verifies v21 privileges and rejects direct reads by exposed roles", async () => {

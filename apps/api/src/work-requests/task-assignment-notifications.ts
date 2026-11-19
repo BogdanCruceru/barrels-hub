@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { readableTaskIds, TASK_MANAGEMENT_READ_SQL } from "../authorization/task-read.policy";
 import type { DatabaseTransaction } from "../database/database.service";
+import { enqueuePersonalTaskPush } from "../push/personal-task-push";
 
 export const assignmentNotificationsEnabled = () =>
   process.env.TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED === "true";
@@ -103,17 +104,19 @@ export async function recordAcknowledgementNotification(
 
   const id = randomUUID();
   const type = "TASK_ACKNOWLEDGED";
-  await tx.query(`
+  const inserted = await tx.query<{ id: string }>(`
     INSERT INTO manager_notifications(id,task_id,location_id,notification_type,payload,created_at)
     SELECT $1,$2,$3,$4,$5::jsonb,$6
     WHERE NOT EXISTS (
       SELECT 1 FROM manager_notifications n WHERE n.task_id=$2 AND n.notification_type=$4
         AND n.payload->>'recipientUserId'=$7 AND n.payload->>'assignmentCycleId'=$8
-    )`,
+    )
+    RETURNING id`,
   [id, taskId, locationId, type, JSON.stringify({
     id, type, taskId, locationId, recipientUserId: assignment.author,
     assignmentCycleId: assignment.cycle, readAtByUserId: {},
   }), acknowledgedAt, assignment.author, assignment.cycle]);
+  await enqueuePersonalTaskPush(tx, taskId, type, inserted.rows.map(row => row.id));
 }
 
 /** The Task lock and ACKNOWLEDGED -> IN_PROGRESS check serialize concurrent starts. */
@@ -123,7 +126,7 @@ export async function recordTaskStartedNotifications(
   startedAt: string,
 ): Promise<void> {
   if (!assignmentNotificationsEnabled()) return;
-  await tx.query(
+  const inserted = await tx.query<{ id: string }>(
     `WITH recipients AS (
       SELECT gen_random_uuid() AS id, u.id AS recipient, t.location_id
       FROM tasks t JOIN users u ON u.active AND u.location_ids @> jsonb_build_array(t.location_id)
@@ -134,9 +137,11 @@ export async function recordTaskStartedNotifications(
       'id',id,'type','TASK_STARTED','taskId',$1::uuid,'locationId',location_id,
       'recipientUserId',recipient,'readAtByUserId','{}'::jsonb
     ),$2
-    FROM recipients`,
+    FROM recipients
+    RETURNING id`,
     [taskId, startedAt],
   );
+  await enqueuePersonalTaskPush(tx, taskId, "TASK_STARTED", inserted.rows.map(row => row.id));
 }
 
 /** No volatile timers per Task. A restart resumes from current cycles and durable dedup keys. */

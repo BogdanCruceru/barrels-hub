@@ -16,7 +16,7 @@ import type {
   WorkRequestStatus,
 } from "@barrels/contracts";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useOutletContext, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ApiError,
   assignRequest,
@@ -41,7 +41,6 @@ import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { JustificationNotice } from "./JustificationInbox";
 import { TaskAssignmentNotice } from "./TaskAttention";
-import type { ConversationSoundControl } from "./conversation-sound";
 import { TaskSummary, taskStatusLabels } from "./TaskSummary";
 import { watchRequestAccess } from "./request-access-refresh";
 import { TaskDeadlinePicker } from "./TaskDeadlinePicker";
@@ -883,7 +882,6 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
   const noticeToken = inbox ? auth.token : undefined;
   const justificationNotices = useTaskAccessData(noticeToken, listJustificationNotifications);
   const assignmentNotices = useTaskAccessData(noticeToken, listTaskAssignmentNotifications);
-  const conversationSound = useOutletContext<ConversationSoundControl | undefined>();
   const noticeContext = useRef(noticeToken);
   noticeContext.current = noticeToken;
   const openingNotice = useRef<symbol | null>(null);
@@ -1475,19 +1473,6 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         {inbox ? [
           ...actionableFeedItems.map(renderFeedItem),
           <h2 className="inbox-information-heading" key="information-heading">Informări</h2>,
-          conversationSound ? (
-            <div key="conversation-sound">
-              <button
-                aria-pressed={conversationSound.enabled}
-                className={conversationSound.enabled ? "primary compact" : "secondary compact"}
-                onClick={conversationSound.toggle}
-                type="button"
-              >
-                Sunet conversații
-              </button>
-              {conversationSound.unavailable ? <p className="muted" role="status">Sunet indisponibil în acest browser.</p> : null}
-            </div>
-          ) : null,
           auth.token ? <InformationReadControls key="read-information" token={auth.token} overview={attention.data}/> : null,
           assignmentNotices.error ? <p role="alert" key="assignment-error">Informările de atribuire și progres nu pot fi verificate.</p> : null,
           justificationNotices.error ? <p role="alert" key="justification-error">Notificările de justificare nu pot fi încărcate.</p> : null,

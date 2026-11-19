@@ -103,7 +103,7 @@ describe("justification Push on disposable local PostgreSQL engine", () => {
     const event=(await pg.query<{payload:DerivedTaskPushEventPayload}>("SELECT payload FROM outbox_events WHERE id=$1",[id])).rows[0]!.payload;
     const claim:ClaimedPushDelivery={deliveryId:randomUUID(),subscriptionId,outboxEventId:id,event,attemptCount:1};
     let sends=0; const send=async()=>{sends++;};
-    expect(await repo.withAssignmentDelivery(claim,send)).toBe(true);
+    expect(await repo.withGuardedTaskDelivery(claim,send)).toBe(true);
     const mutations=[
       ["UPDATE task_justification_requests SET state='COMPLETED' WHERE id=$1",[id],"UPDATE task_justification_requests SET state='PENDING' WHERE id=$1",[id]],
       ["UPDATE task_justification_requests SET state='INVALIDATED' WHERE id=$1",[id],"UPDATE task_justification_requests SET state='PENDING' WHERE id=$1",[id]],
@@ -115,13 +115,13 @@ describe("justification Push on disposable local PostgreSQL engine", () => {
     ] as const;
     for(const [sql,values,restore,restoreValues] of mutations){
       await pg.query(sql,[...values]);
-      expect(await repo.withAssignmentDelivery(claim,send)).toBe(false);
+      expect(await repo.withGuardedTaskDelivery(claim,send)).toBe(false);
       await pg.query(restore,[...restoreValues]);
     }
     expect(sends).toBe(1);
     // Manual requests can exist on observed legacy cycles with no assignment clock.
     await pg.exec("UPDATE task_assignment_cycles SET assigned_at=NULL");
-    expect(await repo.withAssignmentDelivery(claim,send)).toBe(true);
+    expect(await repo.withGuardedTaskDelivery(claim,send)).toBe(true);
     await pg.exec("UPDATE task_assignment_cycles SET assigned_at=now()");
   });
 });

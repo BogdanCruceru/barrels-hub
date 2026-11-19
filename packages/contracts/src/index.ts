@@ -1329,6 +1329,9 @@ export interface PushConfigurationDto {
 }
 
 export const taskPushNotificationTypes = [
+  "TASK_ACKNOWLEDGED",
+  "TASK_STARTED",
+  "TASK_CONVERSATION_MESSAGE",
   "TASK_JUSTIFICATION_REQUESTED",
   "TASK_UNACKNOWLEDGED_REMINDER",
   "TASK_ASSIGNED",

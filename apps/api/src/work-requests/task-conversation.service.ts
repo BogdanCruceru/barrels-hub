@@ -9,13 +9,11 @@ import {
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
 import { isUUID } from "class-validator";
-import { TASK_MANAGEMENT_READ_SQL } from "../authorization/task-read.policy";
+import { TASK_CONVERSATION_PARTICIPANT_SQL } from "../authorization/task-read.policy";
+import { enqueuePersonalTaskPush } from "../push/personal-task-push";
 import { DatabaseService } from "../database/database.service";
 import { WorkRequestsRepository } from "./work-requests.repository";
 
-// General Task visibility can include the reporter. All conversation surfaces use this narrower grant.
-const participant = `u.active AND u.location_ids @> jsonb_build_array(t.location_id)
-  AND (t.assignee_id=u.id OR (${TASK_MANAGEMENT_READ_SQL}))`;
 const noticeType = "TASK_CONVERSATION_MESSAGE";
 const pageSize = 30;
 
@@ -61,7 +59,7 @@ export class TaskConversationService {
     const result = await this.database.transaction(async tx => {
       await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
       const access = await tx.query(`SELECT 1 FROM public.tasks t JOIN public.users u ON u.id=$2
-        WHERE t.id=$1 AND ${participant}`, [taskId, actor.userId]);
+        WHERE t.id=$1 AND ${TASK_CONVERSATION_PARTICIPANT_SQL}`, [taskId, actor.userId]);
       if (!access.rows.length) return null;
 
       const unread = await tx.query<{ count: number }>(`
@@ -108,7 +106,7 @@ export class TaskConversationService {
       }
       const participants = (await tx.query<{ id: string; display_name: string }>(`
         SELECT u.id,u.display_name FROM public.tasks t CROSS JOIN public.users u
-        WHERE t.id=$1 AND ${participant}`, [taskId])).rows;
+        WHERE t.id=$1 AND ${TASK_CONVERSATION_PARTICIPANT_SQL}`, [taskId])).rows;
       const author = participants.find(user => user.id === actor.userId);
       if (!author) return null;
 
@@ -127,13 +125,15 @@ export class TaskConversationService {
       [randomUUID(), taskId, author.id, clientMessageId, text])).rows[0]!;
       const recipientIds = participants.filter(user => user.id !== author.id).map(user => user.id);
       if (recipientIds.length) {
-        await tx.query(`
+        const inserted = await tx.query<{ id: string }>(`
           INSERT INTO public.manager_notifications(id,task_id,location_id,notification_type,payload,created_at)
           SELECT gen_random_uuid(),$1::uuid,$2::uuid,$3::text,jsonb_build_object(
             'type',$3::text,'taskId',$1::uuid::text,'locationId',$2::uuid::text,'messageId',$4::text,
             'recipientUserId',recipient_id::text,'readAtByUserId','{}'::jsonb),$5::timestamptz
-          FROM unnest($6::uuid[]) AS recipient_id`,
+          FROM unnest($6::uuid[]) AS recipient_id
+          RETURNING id`,
         [taskId, task.locationId, noticeType, message.id, message.created_at, recipientIds]);
+        await enqueuePersonalTaskPush(tx, taskId, noticeType, inserted.rows.map(row => row.id));
       }
       return messageDto({ ...message, author_name: author.display_name });
     });
@@ -149,7 +149,7 @@ export class TaskConversationService {
         (n.payload->'readAtByUserId'->>u.id::text IS NOT NULL) AS read
       FROM public.manager_notifications n JOIN public.tasks t ON t.id=n.task_id
       JOIN public.users u ON u.id=$1
-      WHERE n.notification_type=$2 AND n.payload->>'recipientUserId'=u.id::text AND ${participant}
+      WHERE n.notification_type=$2 AND n.payload->>'recipientUserId'=u.id::text AND ${TASK_CONVERSATION_PARTICIPANT_SQL}
       ORDER BY n.created_at DESC,n.id DESC`, [actor.userId, noticeType])).rows;
     return rows.map(row => ({
       id: row.id, taskId: row.task_id, title: row.title, createdAt: new Date(row.created_at).toISOString(),
@@ -165,7 +165,7 @@ export class TaskConversationService {
         to_jsonb(COALESCE(n.payload->'readAtByUserId'->>u.id::text,clock_timestamp()::text)),true)
       FROM public.tasks t CROSS JOIN public.users u
       WHERE n.task_id=t.id AND u.id=$1 AND n.id=ANY($2::uuid[]) AND n.notification_type=$3
-        AND n.payload->>'recipientUserId'=u.id::text AND ${participant}
+        AND n.payload->>'recipientUserId'=u.id::text AND ${TASK_CONVERSATION_PARTICIPANT_SQL}
       RETURNING n.id`, [actor.userId, ids, noticeType])).rows;
     return new Set(rows.map(row => row.id));
   }

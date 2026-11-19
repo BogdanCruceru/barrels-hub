@@ -1,8 +1,7 @@
 // @vitest-environment jsdom
 import type { AuthPrincipal, ManagerNotificationSummaryDto, TaskSummaryDto } from "@barrels/contracts";
 import { StrictMode } from "react";
-import { MemoryRouter, Route, Routes, useOutletContext } from "react-router-dom";
-import type { ConversationSoundControl } from "./conversation-sound";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import {
@@ -32,10 +31,6 @@ let maxima: Map<string, number>;
 let mounted: MountedReact | undefined;
 let restoreAct: () => void;
 const shell = () => <MemoryRouter><AppShell /></MemoryRouter>;
-function SoundControl() {
-  const sound = useOutletContext<ConversationSoundControl>();
-  return <button type="button" aria-pressed={sound.enabled} onClick={sound.toggle}>Sunet conversații</button>;
-}
 const count = (path: CounterPath) => calls.filter(call => call.path === path).length;
 const request = (path: CounterPath, index: number) => {
   const found = calls.filter(call => call.path === path)[index];
@@ -119,76 +114,6 @@ describe("AppShell counter forward progress through real HTTP", () => {
     }));
     await flushReact();
     expect(badge(paths[2])).toBe("3");
-  });
-
-  it("plays one opt-in cue per new conversation batch and skips old and background messages", async () => {
-    identity.principal = { ...identity.principal, roles: ["LOCATION_MANAGER"] };
-    const startTone = vi.fn();
-    const close = vi.fn().mockResolvedValue(undefined);
-    class SyntheticAudio {
-      state = "running";
-      currentTime = 0;
-      destination = {};
-      resume = vi.fn().mockResolvedValue(undefined);
-      close = close;
-      createOscillator = () => ({ frequency: { value: 0 }, start: startTone, stop: vi.fn(), connect: (node: unknown) => node });
-      createGain = () => ({
-        connect: vi.fn(),
-        gain: { setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() },
-      });
-    }
-    vi.stubGlobal("AudioContext", SyntheticAudio);
-    vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
-    mounted = await mountReact(
-      <MemoryRouter><Routes><Route element={<AppShell />}>
-        <Route index element={<SoundControl />} />
-      </Route></Routes></MemoryRouter>,
-    );
-    await flushReact();
-
-    const notice = (id: string, time: number, kind = "conversation") => ({
-      id, taskId: "task", kind, read: false, action: false, createdAt: new Date(time).toISOString(),
-    });
-    const send = (index: number, entries: ReturnType<typeof notice>[]) => {
-      request(paths[2], index).resolve(new Response(JSON.stringify({
-        tasks: [], taskActions: [], entries, actionCount: 0, unreadInformationCount: entries.length,
-      }), { headers: { "Content-Type": "application/json" } }));
-    };
-    const old = notice("old", Date.now() - 60_000);
-    send(0, [old]);
-    await flushReact();
-    const button = [...mounted.container.querySelectorAll("button")].find(item => item.textContent === "Sunet conversații")!;
-    await dispatchClick(button);
-    expect(button.getAttribute("aria-pressed")).toBe("true");
-    expect(startTone).not.toHaveBeenCalled();
-
-    await advanceTimers(15_000);
-    const first = notice("new", Date.now());
-    const second = notice("also-new", Date.now());
-    send(1, [old, first, second]);
-    await flushReact();
-    expect(startTone).toHaveBeenCalledTimes(1);
-
-    await advanceTimers(15_000);
-    send(2, [old, first, second, notice("task-start", Date.now(), "assignment")]);
-    await flushReact();
-    expect(startTone).toHaveBeenCalledTimes(1);
-
-    visibility.mockReturnValue("hidden");
-    await dispatchEventInAct(document, new Event("visibilitychange"));
-    await advanceTimers(15_000);
-    const background = notice("background", Date.now());
-    send(3, [old, first, second, background]);
-    await flushReact();
-    visibility.mockReturnValue("visible");
-    await dispatchEventInAct(document, new Event("visibilitychange"));
-    send(4, [old, first, second, background]);
-    await flushReact();
-    expect(startTone).toHaveBeenCalledTimes(1);
-    await dispatchClick(button);
-    expect(button.getAttribute("aria-pressed")).toBe("false");
-    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("does not issue reads queued by the discarded StrictMode effect", async () => {

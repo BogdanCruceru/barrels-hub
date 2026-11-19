@@ -1,5 +1,20 @@
 # Controlled release and rollback
 
+## Task Push Android — candidat local
+
+Candidatul se bazează pe sursa aplicației v21.3 `971121565b1d546c59e9eea0352837c4ce8284d7` și pe documentația cumulativă a activării fotografiilor. Schema este LEGACY v21. Cele trei tipuri Push noi folosesc outboxul, subscripțiile și workerul existente, cu expirarea calculată o singură dată la crearea informării. Nu este necesară o migrare, o variabilă nouă sau o cheie nouă. [Modelul de livrare](11-generic-web-push.md#candidat-local-task-push-android--2026-11-19)
+
+1. Înainte de aprobarea publicării, confirmă SHA-ul candidatului și identitatea Development/Test, SHA-urile instalate, schema v21, configurația Railway și declanșatoarele GitHub, eligibilitatea rutei de instalare, procedura de recovery aplicabilă și lipsa operațiunilor concurente. Reconfirmă disponibilitatea snapshoturilor de revenire v21.3 API `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` și Web `e0cc1762-7725-4c13-8352-74109654a947` din ultima verificare documentată. Păstrează setările efective pentru conversație, informări, Web Push și fotografii.
+2. După aprobarea exactă și verificările operaționale, instalează întâi Web. Verifică actualizarea PWA și activarea noului service worker pe dispozitivele de test. API v21.3 poate funcționa cu acest Web. Un service worker mai vechi poate omite tipurile noi în perioada de actualizare. Instalează apoi API din același SHA, în modul `verify`, și confirmă health, autentificarea, cele două SHA-uri și funcționarea Push pentru probleme noi.
+3. Creează Taskuri sintetice și folosește conturile autorizate pentru a verifica preluarea, START, conversația închisă și reatribuirea, destinatarii, citit/necitit și accesul refuzat. Verifică pe Android notificările sonore cu PWA deschisă, în fundal și telefonul blocat. Apasă fiecare alertă și confirmă deschiderea Taskului sau conversației și lipsa textului privat în notificarea de sistem. Verifică lipsa sunetului duplicat și permisiunile sistemului.
+4. Pentru revenirea aprobată, instalează întâi API v21.3, după procedura existentă de drenare a scrierilor și workerului, apoi Web v21.3. Păstrează schema v21, mesajele, informările, starea de citire, subscripțiile și evidența livrărilor. API-ul precedent respinge payloadurile noilor tipuri. O notificare deja predată providerului poate rămâne afișată. Înainte de o reinstalare, lasă intențiile rămase din versiunea retrasă să își atingă expirarea inițială dacă se dorește eliminarea completă a notificărilor în așteptare. Nu republica outboxul și nu reseta marcajele livrărilor incerte.
+
+Proba de revenire izolată a rulat buildurile exacte în succesiunea v21.3 → candidat → v21.3 → candidat pe aceeași bază PostgreSQL 17.11 LEGACY v21. Cinci livrări noi au fost simulate cu succes. Patru intenții expirate, inclusiv o încercare cu rezultat incert, nu au produs o trimitere ulterioară. Doi destinatari eligibili au primit câte o livrare pentru un mesaj nou după reinstalare. Istoricul, informările, read receipts și ledgerul de migrări au fost păstrate. Toate subscripțiile și răspunsurile providerului au fost sintetice.
+
+Verificarea linkurilor din Chrome a folosit o sesiune autorizată. Dacă sesiunea este expirată, aplicația urmează autentificarea existentă și utilizatorul poate redeschide informarea din Inbox.
+
+Acceptarea tehnică și cea pe telefon se consemnează separat. Publicarea și intervențiile găzduite necesită aprobarea release-ului cu ținta exactă.
+
 ## Task UX v21.3 — Development/Test Web + API
 
 Development/Test rulează API și Web la `971121565b1d546c59e9eea0352837c4ce8284d7` cu PostgreSQL LEGACY v21 și verificare la pornire. Baza și ținta de revenire sunt v21.2, commit `1a7b855c5d5791f8402608b78b447eca1c134ccc`. Proba izolată de revenire și reinstalare a păstrat informările și starea citit/necitit. Consultă [deploymenturile și rezultatele găzduite](TASK-UX-V21-3-DEVTEST-20261118.md).
