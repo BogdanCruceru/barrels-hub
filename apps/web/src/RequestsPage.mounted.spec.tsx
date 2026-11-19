@@ -825,7 +825,7 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
   });
 
-  it("defaults both filters to Toate and orders unread then read, newest-first within each group", async () => {
+  it("defaults to unread information and sorts all notice types together with Toate", async () => {
     const unreadApproval: WorkRequestDto = {
       ...request,
       createdAt: "2026-08-23T03:00:00.000Z",
@@ -855,6 +855,26 @@ describe("RequestsPage mounted attachment integration", () => {
     apiMocks.listInbox.mockResolvedValue([request, unreadApproval, readDecision]);
     apiMocks.listManagerNotifications.mockResolvedValue([operationalNotification, readNotification]);
     apiMocks.listTasks.mockResolvedValue([assignedTask]);
+    apiMocks.listJustificationNotifications.mockResolvedValue([{
+      id: "notice-j", taskId: assignedTask.id, taskCode: "BT-J", title: "Justificare recentă",
+      justificationRequestId: "req", assignmentCycleId: "cycle", type: "JUSTIFICATION_RESPONDED",
+      state: "COMPLETED", currentAssignment: true, createdAt: "2026-08-23T03:30:00.000Z", read: false, reason: null,
+    }]);
+    apiMocks.listTaskAssignmentNotifications.mockResolvedValue([{
+      id: "notice-a", task: { ...assignedTask, title: "Task început recent" }, type: "TASK_STARTED",
+      createdAt: "2026-08-23T03:15:00.000Z",
+    }]);
+    const baseOverview = apiMocks.getAttentionOverview.getMockImplementation()!;
+    apiMocks.getAttentionOverview.mockImplementation(async (token: string) => ({
+      ...await baseOverview(token),
+      entries: [
+        { kind: "assignment", id: "notice-a", taskId: assignedTask.id, action: false, read: false },
+        { kind: "conversation", id: "notice-chat", taskId: assignedTask.id, title: "Conversație nouă",
+          action: false, read: false, createdAt: "2026-08-23T04:00:00.000Z" },
+        { kind: "conversation", id: "notice-old-chat", taskId: assignedTask.id, title: "Conversație citită",
+          action: false, read: true, createdAt: "2026-08-23T07:00:00.000Z" },
+      ],
+    }));
 
     const mounted = await mountReact(
       createElement(
@@ -867,20 +887,25 @@ describe("RequestsPage mounted attachment integration", () => {
     await flushReact();
 
     expect(
-      inboxFilterButton(mounted.container, "Filtru stare", "Toate").getAttribute("aria-pressed"),
+      inboxFilterButton(mounted.container, "Filtru stare", "Necitite").getAttribute("aria-pressed"),
     ).toBe("true");
     expect(
       inboxFilterButton(mounted.container, "Filtru categorie", "Toate").getAttribute(
         "aria-pressed",
       ),
     ).toBe("true");
+    const unreadTitles = [
+      assignedTask.title, "Conversație nouă", "BT-J · Justificare recentă", "Task început recent",
+      unreadApproval.title, operationalNotification.title, request.title,
+    ];
+    expect(inboxItemTitles(mounted.container)).toEqual(unreadTitles);
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Toate"));
     expect(inboxItemTitles(mounted.container)).toEqual([
-      assignedTask.title,
-      unreadApproval.title,
-      operationalNotification.title,
-      request.title,
-      readDecision.title,
-      readNotification.title,
+      ...unreadTitles, "Conversație citită", readDecision.title, readNotification.title,
+    ]);
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Citite"));
+    expect(inboxItemTitles(mounted.container)).toEqual([
+      assignedTask.title, "Conversație citită", readDecision.title, readNotification.title,
     ]);
   });
 
@@ -943,7 +968,7 @@ describe("RequestsPage mounted attachment integration", () => {
     ]);
 
     await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Citite"));
-    expect(inboxItemTitles(mounted.container)).toEqual([readNotification.title]);
+    expect(inboxItemTitles(mounted.container)).toEqual([assignedTask.title, readNotification.title]);
 
     await dispatchClick(inboxFilterButton(mounted.container, "Filtru categorie", "Aprobare"));
     expect(inboxItemTitles(mounted.container)).toEqual([]);
@@ -996,6 +1021,7 @@ describe("RequestsPage mounted attachment integration", () => {
     mountedRoots.push(mounted);
     await flushReact();
 
+    await dispatchClick(inboxFilterButton(mounted.container, "Filtru stare", "Toate"));
     expect(inboxItemTitles(mounted.container)).toEqual([
       operationalNotification.title,
       secondUnread.title,
@@ -1092,6 +1118,31 @@ describe("RequestsPage mounted attachment integration", () => {
       operationalNotification.id,
     );
     expect(mounted.container.textContent).toContain("Synthetic task route");
+  });
+
+  it("opens the exact Task conversation from an unread resolution review in Inbox", async () => {
+    const resolved: ManagerNotificationDto = {
+      ...operationalNotification, type: "TASK_RESOLVED", taskStatus: "RESOLVED", assigneeId: "other-executor",
+    };
+    apiMocks.listInbox.mockResolvedValue([]);
+    apiMocks.listManagerNotifications.mockResolvedValue([resolved]);
+    apiMocks.markManagerNotificationRead.mockResolvedValue({ ...resolved, read: true });
+    const mounted = await mountReact(createElement(
+      MemoryRouter, { initialEntries: ["/inbox"] },
+      createElement(AuthProvider, null, createElement(Routes, null,
+        createElement(Route, { path: "/inbox", element: createElement(RequestsPage, { inbox: true }) }),
+        createElement(Route, { path: "/tasks", element: createElement(CurrentAddress) }),
+      )),
+    ));
+    mountedRoots.push(mounted);
+    await flushReact();
+    const panel = mounted.container.querySelector(".verification-panel")!;
+    const open = [...panel.querySelectorAll("button")].find(button => button.textContent === "Deschide conversația");
+    expect(open).toBeDefined();
+    expect(panel.querySelector("textarea")).toBeNull();
+    await dispatchClick(open!); await flushReact();
+    expect(apiMocks.markManagerNotificationRead).toHaveBeenCalledWith("test-token", resolved.id);
+    expect(mounted.container.querySelector("[data-address]")?.textContent).toBe(`?taskId=${resolved.taskId}&conversation=1`);
   });
 
   it.each([
@@ -1256,9 +1307,14 @@ describe("RequestsPage mounted attachment integration", () => {
     expect(mounted.container.textContent).not.toContain("Blocaje și rezolvări");
   });
 
-  it.each(["TASK_ASSIGNED", "TASK_UNACKNOWLEDGED_REMINDER"] as const)(
+  it.each([
+    ["TASK_ASSIGNED", "Task atribuit"],
+    ["TASK_UNACKNOWLEDGED_REMINDER", "Task nepreluat după 5 minute"],
+    ["TASK_ACKNOWLEDGED", "Task preluat"],
+    ["TASK_STARTED", "Lucrul a început"],
+  ] as const)(
     "keeps persistent %s visible after ACK without a false empty message",
-    async (type) => {
+    async (type, label) => {
       const acknowledgedTask: TaskDto = {
         ...assignedTask,
         status: "ACKNOWLEDGED",
@@ -1274,9 +1330,10 @@ describe("RequestsPage mounted attachment integration", () => {
         createElement(AuthProvider, null, createElement(RequestsPage, { inbox: true }))));
       mountedRoots.push(mounted);
       await flushReact();
-      const notices = mounted.container.querySelector('[aria-label="Notificări de atribuire"]');
-      expect(notices?.textContent).toContain(acknowledgedTask.title);
-      expect(notices?.querySelectorAll("article")).toHaveLength(1);
+      const notices = mounted.container.querySelectorAll(`article[aria-label="${label}"]`);
+      expect(notices).toHaveLength(1);
+      expect(notices[0]?.textContent).toContain(acknowledgedTask.title);
+      expect(notices[0]?.textContent).toContain(label);
       expect(mounted.container.querySelector(".inbox-empty")).toBeNull();
     },
   );

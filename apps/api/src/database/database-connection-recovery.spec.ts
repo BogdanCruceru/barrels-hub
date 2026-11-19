@@ -96,7 +96,7 @@ describe('pre-SQL PostgreSQL recovery',()=>{
     expect(h.pool.connect).toHaveBeenCalledTimes(1);expect(h.state.ready).toBe(true);
   });
   it('returns unavailable then ready after checkout recovers, without resetting ReleaseState',async()=>{
-    const h=fixture();vi.spyOn(h.db,'schemaState').mockResolvedValue({version:20} as never);
+    const h=fixture();vi.spyOn(h.db,'schemaState').mockResolvedValue({version:21} as never);
     const health=new HealthController(h.db);h.pool.connect.mockRejectedValue(fault('28P01'));
     await expect(health.ready()).rejects.toMatchObject({status:503});expect(h.state.ready).toBe(true);
     h.pool.connect.mockResolvedValue(h.client);await expect(health.ready()).resolves.toMatchObject({status:'ready'});

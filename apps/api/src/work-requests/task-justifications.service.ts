@@ -73,10 +73,11 @@ export class TaskJustificationsService {
     const rows = (await tx.query<{
       id: string; assignment_cycle_id: string; recipient_user_id: string;
       state: "PENDING" | "COMPLETED" | "INVALIDATED"; created_at: Date; completed_at: Date | null;
-      reason: string | null; cycle_ended_at: Date | null;
+      reason: string | null; responder_name: string | null; cycle_ended_at: Date | null;
     }>(`SELECT r.id,r.assignment_cycle_id,r.recipient_user_id,r.state,r.created_at,r.completed_at,c.ended_at AS cycle_ended_at,
-        a.metadata->>'reason' AS reason
+        a.metadata->>'reason' AS reason, responder.display_name AS responder_name
       FROM task_justification_requests r JOIN task_assignment_cycles c ON c.id=r.assignment_cycle_id
+      LEFT JOIN users responder ON responder.id=r.recipient_user_id
       LEFT JOIN audit_events a ON a.id=r.response_reference AND a.actor_id=r.recipient_user_id
         AND a.resource_id=r.id AND a.resource_type='TASK_JUSTIFICATION' AND a.action=$3
         AND a.metadata->>'assignmentCycleId'=r.assignment_cycle_id::text
@@ -98,6 +99,7 @@ export class TaskJustificationsService {
         return {
         id: row.id, assignmentCycleId: row.assignment_cycle_id, state: row.state,
         createdAt: iso(row.created_at)!, completedAt: iso(row.completed_at), reason: row.reason,
+        ...(row.reason && row.responder_name ? { respondedByName: row.responder_name } : {}),
         canRespond: context.task.status !== "ADMIN_CLOSED" && row.state === "PENDING" && row.assignment_cycle_id === context.cycleId
           && row.recipient_user_id === context.actor.userId && context.task.assigneeId === context.actor.userId,
         reviewHeadId: tail?.id??null,

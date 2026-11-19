@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { scanAssignmentReminders } from "../work-requests/task-assignment-notifications";
 import type { RoleCode, TaskDto, WorkRequestDto } from "@barrels/contracts";
 import { Injectable } from "@nestjs/common";
-import { readableTaskIds } from "../authorization/task-read.policy";
+import {
+  readableTaskIds,
+  TASK_CONVERSATION_PARTICIPANT_SQL,
+  TASK_MANAGEMENT_READ_SQL,
+} from "../authorization/task-read.policy";
 import { independentRequestAccess } from "../authorization/independent-request.policy";
 import { canDecideLinkedApproval } from "../work-requests/linked-approvals.policy";
 import type { QueryResultRow } from "pg";
@@ -12,6 +16,7 @@ import {
   type DerivedPushEventPayload,
   type DerivedPushEventType,
   derivedPushEventTypes,
+  personalTaskPushEventTypes,
   type LifecycleOutboxEvent,
   lifecyclePushEventTypes,
   type PushCutoverMarker,
@@ -117,13 +122,20 @@ function subscriptionFromRow(row: SubscriptionRow): StoredPushSubscription {
   };
 }
 
+const guardedTaskPushEventTypes = [
+  "push.task.assignment_cycle",
+  "push.task.unacknowledged_reminder",
+  "push.task.justification_requested",
+  ...Object.values(personalTaskPushEventTypes),
+];
+
 @Injectable()
 export class PushDeliveryRepository {
   async scanAssignmentReminders(): Promise<void> {
     await this.database.transaction(scanAssignmentReminders);
   }
 
-  async markAssignmentDispatchStarted(claim: ClaimedPushDelivery, workerId: string): Promise<boolean> {
+  async markGuardedDispatchStarted(claim: ClaimedPushDelivery, workerId: string): Promise<boolean> {
     // Autocommit BEFORE network I/O, outside the lock-holding transaction. If
     // receipt commit is lost, this durable marker forbids automatic resend.
     const result=await this.database.query(`UPDATE push_deliveries SET last_error_code='ASSIGNMENT_DISPATCH_STARTED'
@@ -131,25 +143,33 @@ export class PushDeliveryRepository {
     return result.rows.length===1;
   }
 
-  async withAssignmentDelivery(claim: ClaimedPushDelivery, work: (locked: PushDeliveryRepository) => Promise<void>): Promise<boolean> {
+  async withGuardedTaskDelivery(claim: ClaimedPushDelivery, work: (locked: PushDeliveryRepository) => Promise<void>): Promise<boolean> {
     const expected = claim.event.expected;
-    if ((expected.kind !== "ASSIGNMENT_CYCLE" && expected.kind !== "JUSTIFICATION_PENDING") || !("taskId" in claim.event)) return false;
+    if ((expected.kind !== "ASSIGNMENT_CYCLE" && expected.kind !== "JUSTIFICATION_PENDING" &&
+      expected.kind !== "TASK_NOTICE") || !("taskId" in claim.event)) return false;
     const taskId=claim.event.taskId;
     return this.database.transaction(async tx => {
       const task = await tx.query(`SELECT id FROM tasks WHERE id=$1 FOR SHARE`,[taskId]);
       if (!task.rows.length) return false;
-      const allowed = await tx.query(`SELECT t.id FROM tasks t
-        JOIN users u ON u.id=$2 JOIN task_assignment_cycles c ON c.id=t.current_assignment_cycle_id
-        WHERE t.id=$1 AND c.id=$3 AND c.task_id=t.id AND c.ended_at IS NULL
-          AND (c.assigned_at IS NOT NULL OR $5::boolean) AND c.assignee_id=u.id AND t.assignee_id=u.id
-          AND u.active AND u.location_ids @> jsonb_build_array(t.location_id)
-          AND (NOT $4::boolean OR (t.payload->>'status'='ASSIGNED'
-            AND NULLIF(t.payload->>'acknowledgedAt','') IS NULL
-            AND c.assigned_at+interval '5 minutes'<=clock_timestamp())) FOR SHARE OF u`,
-        [taskId,claim.event.recipientUserId,expected.assignmentCycleId,expected.kind === "ASSIGNMENT_CYCLE" && expected.reminder, expected.kind === "JUSTIFICATION_PENDING"]);
-      if (!allowed.rows.length) return false;
+      if (expected.kind === "TASK_NOTICE") {
+        if (!(await this.lockPersonalTaskNotice(tx, taskId, claim))) return false;
+      } else {
+        const allowed = await tx.query(`SELECT t.id FROM tasks t
+          JOIN users u ON u.id=$2 JOIN task_assignment_cycles c ON c.id=t.current_assignment_cycle_id
+          WHERE t.id=$1 AND c.id=$3 AND c.task_id=t.id AND c.ended_at IS NULL
+            AND (c.assigned_at IS NOT NULL OR $5::boolean) AND c.assignee_id=u.id AND t.assignee_id=u.id
+            AND u.active AND u.location_ids @> jsonb_build_array(t.location_id)
+            AND (NOT $4::boolean OR (t.payload->>'status'='ASSIGNED'
+              AND NULLIF(t.payload->>'acknowledgedAt','') IS NULL
+              AND c.assigned_at+interval '5 minutes'<=clock_timestamp())) FOR SHARE OF u`,
+          [taskId,claim.event.recipientUserId,expected.assignmentCycleId,expected.kind === "ASSIGNMENT_CYCLE" && expected.reminder, expected.kind === "JUSTIFICATION_PENDING"]);
+        if (!allowed.rows.length) return false;
+      }
+      // Guarded notices can be processed concurrently for the same subscription.
+      // Lock for the receipt write up front to avoid competing lock upgrades.
       const subscription=await tx.query(`SELECT id FROM push_subscriptions
-        WHERE id=$1 AND user_id=$2 AND active FOR SHARE`,[claim.subscriptionId,claim.event.recipientUserId]);
+        WHERE id=$1 AND user_id=$2 AND active FOR UPDATE`,
+        [claim.subscriptionId,claim.event.recipientUserId]);
       if (!subscription.rows.length) return false;
       if (expected.kind === "JUSTIFICATION_PENDING") {
         const request = await tx.query(`SELECT id FROM task_justification_requests
@@ -158,7 +178,7 @@ export class PushDeliveryRepository {
           [expected.justificationRequestId, expected.assignmentCycleId, claim.event.recipientUserId]);
         if (!request.rows.length) return false;
       }
-      // Reassignment/ACK/BLOCK, response and user-access revocation serialize with the send.
+      // Task changes, scope/access changes and subscription revocation serialize with the send.
       // Delivery receipt/subscription updates must use this same connection, not
       // wait behind our own subscription lock through another pool checkout.
       let pending=Promise.resolve();
@@ -176,6 +196,46 @@ export class PushDeliveryRepository {
       return true;
     });
   }
+  private async lockPersonalTaskNotice(
+    tx: DatabaseTransaction,
+    taskId: string,
+    claim: ClaimedPushDelivery,
+  ): Promise<boolean> {
+    const { recipientUserId, sourceEventId, type } = claim.event;
+    // The Task is already locked. Management Scope administration locks the user
+    // before modifying scopes, and catalog changes lock the relevant records.
+    const user = await tx.query("SELECT id FROM users WHERE id=$1 AND active FOR SHARE", [recipientUserId]);
+    if (!user.rows.length) return false;
+    await tx.query(`SELECT l.id FROM tasks t JOIN locations l ON l.id=t.location_id
+      WHERE t.id=$1 FOR SHARE OF l`, [taskId]);
+    await tx.query(`SELECT d.id FROM tasks t JOIN divisions d ON d.id=t.responsible_division_id
+      WHERE t.id=$1 FOR SHARE OF d`, [taskId]);
+    await tx.query(`SELECT m.id FROM tasks t JOIN location_divisions m
+      ON m.location_id=t.location_id AND m.division_id=t.responsible_division_id
+      WHERE t.id=$1 FOR SHARE OF m`, [taskId]);
+
+    const notice = await tx.query(
+      `SELECT n.id FROM manager_notifications n JOIN tasks t ON t.id=n.task_id
+       JOIN users u ON u.id=$2
+       WHERE t.id=$1 AND n.id=$3 AND n.notification_type=$4
+         AND n.payload->>'recipientUserId'=u.id::text AND u.active
+         AND u.location_ids @> jsonb_build_array(t.location_id)
+         AND (
+           (n.notification_type='TASK_ACKNOWLEDGED'
+             AND n.payload->>'assignmentCycleId'=t.current_assignment_cycle_id::text
+             AND EXISTS (SELECT 1 FROM task_assignment_cycles c WHERE c.id=t.current_assignment_cycle_id
+               AND c.task_id=t.id AND c.ended_at IS NULL))
+           OR (n.notification_type='TASK_STARTED' AND (${TASK_MANAGEMENT_READ_SQL}))
+           OR (n.notification_type='TASK_CONVERSATION_MESSAGE'
+             AND (${TASK_CONVERSATION_PARTICIPANT_SQL})
+             AND EXISTS (SELECT 1 FROM task_conversation_messages m WHERE m.task_id=t.id
+               AND m.id::text=n.payload->>'messageId' AND m.author_id<>u.id))
+         )`,
+      [taskId, recipientUserId, sourceEventId, type],
+    );
+    return notice.rows.length === 1;
+  }
+
   constructor(private readonly database: DatabaseService) {}
 
   async canReadTask(userId: string, taskId: string): Promise<boolean> {
@@ -463,7 +523,11 @@ export class PushDeliveryRepository {
     return result.rows;
   }
 
-  async materializeDeliveries(outboxEventId: string, recipientUserId: string): Promise<number> {
+  async materializeDeliveries(
+    outboxEventId: string,
+    recipientUserId: string,
+    expiresAt?: string,
+  ): Promise<number> {
     const result = await this.database.query(
       `INSERT INTO push_deliveries (outbox_event_id, subscription_id)
        SELECT $1, subscription.id
@@ -473,9 +537,10 @@ export class PushDeliveryRepository {
          AND app_user.active = true
          AND subscription.active = true
          AND (subscription.expiration_time IS NULL OR subscription.expiration_time > now())
+         AND ($3::timestamptz IS NULL OR $3::timestamptz > clock_timestamp())
        ON CONFLICT (outbox_event_id, subscription_id) DO NOTHING
        RETURNING id`,
-      [outboxEventId, recipientUserId],
+      [outboxEventId, recipientUserId, expiresAt ?? null],
     );
     return result.rowCount ?? 0;
   }
@@ -520,7 +585,7 @@ export class PushDeliveryRepository {
                  delivery.status = 'PROCESSING'
                  AND NOT (COALESCE(delivery.last_error_code,'')='ASSIGNMENT_DISPATCH_STARTED'
                    AND EXISTS (SELECT 1 FROM outbox_events e WHERE e.id=delivery.outbox_event_id
-                     AND e.event_type IN ('push.task.assignment_cycle','push.task.unacknowledged_reminder','push.task.justification_requested')))
+                     AND e.event_type = ANY($5::text[])))
                  AND delivery.lease_expires_at IS NOT NULL
                  AND delivery.lease_expires_at <= now()
                )
@@ -549,7 +614,7 @@ export class PushDeliveryRepository {
          FROM claimed
          JOIN outbox_events event ON event.id = claimed.outbox_event_id
          ORDER BY claimed.id`,
-        [batchSize, workerId, leaseSeconds, derivedPushEventTypes],
+        [batchSize, workerId, leaseSeconds, derivedPushEventTypes, guardedTaskPushEventTypes],
       );
       return result.rows.map((row) => ({
         attemptCount: row.attempt_count,
@@ -595,7 +660,8 @@ export class PushDeliveryRepository {
          WHERE id = $1`,
         [claim.subscriptionId],
       ),
-      this.database.query<TimestampRow>("SELECT now() AS value"),
+      this.database.query<TimestampRow>(claim.event.expected.kind === "TASK_NOTICE"
+        ? "SELECT clock_timestamp() AS value" : "SELECT now() AS value"),
     ]);
     const user = userResult.rows[0];
     const subscription = subscriptionResult.rows[0];

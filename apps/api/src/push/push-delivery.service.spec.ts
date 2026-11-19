@@ -641,6 +641,23 @@ describe("generic push event derivation", () => {
     expect(parseDerivedPushPayload(derived?.payload)).toEqual(derived?.payload);
   });
 
+  it.each([
+    "TASK_ACKNOWLEDGED", "TASK_STARTED", "TASK_CONVERSATION_MESSAGE",
+  ] as const)("parses only the exact private intent and route for %s", (type) => {
+    const payload: DerivedPushEventPayload = {
+      v: 1, type, sourceEventId: eventId, recipientUserId: recipientId, taskId,
+      url: `/tasks?taskId=${taskId}${type === "TASK_CONVERSATION_MESSAGE" ? "&conversation=1" : ""}`,
+      expected: { kind: "TASK_NOTICE", expiresAt: dueAt },
+    };
+    expect(parseDerivedPushPayload(payload)).toEqual(payload);
+    expect(parseDerivedPushPayload({ ...payload, expected: { kind: "TASK_NOTICE", expiresAt: "invalid" } })).toBeNull();
+    expect(parseDerivedPushPayload({ ...payload, expected: { ...payload.expected, message: "Private" } })).toBeNull();
+    expect(parseDerivedPushPayload({ ...payload, expected: { kind: "ASSIGNMENT", assigneeId: recipientId, taskUpdatedAt: stateTime } })).toBeNull();
+    expect(parseDerivedPushPayload({ ...payload, type: "TASK_ASSIGNED" })).toBeNull();
+    expect(parseDerivedPushPayload({ ...payload, url: payload.url + "&unexpected=1" })).toBeNull();
+    expect(parseDerivedPushPayload({ ...payload, authorName: "Private" })).toBeNull();
+  });
+
   it("rejects internal payload drift and unexpected fields", () => {
     const firstCase = sourceCases[0];
     if (!firstCase) throw new Error("Missing assignment test case.");
@@ -1365,8 +1382,8 @@ describe("justification request Push dispatch", () => {
         assignmentCycleId: eventId, justificationRequestId: requestId } };
     const h = deliveryHarness({ context });
     Object.assign(h.repository, {
-      withAssignmentDelivery: vi.fn(async (_claim, work) => { await work(h.repository); return true; }),
-      markAssignmentDispatchStarted: vi.fn(async () => true),
+      withGuardedTaskDelivery: vi.fn(async (_claim, work) => { await work(h.repository); return true; }),
+      markGuardedDispatchStarted: vi.fn(async () => true),
     });
     return h;
   }
@@ -1380,7 +1397,7 @@ describe("justification request Push dispatch", () => {
   });
   it("never sends when the request/cycle eligibility check fails", async () => {
     const h = harness();
-    (h.repository as unknown as { withAssignmentDelivery: ReturnType<typeof vi.fn> }).withAssignmentDelivery.mockResolvedValue(false);
+    (h.repository as unknown as { withGuardedTaskDelivery: ReturnType<typeof vi.fn> }).withGuardedTaskDelivery.mockResolvedValue(false);
     await h.service.runOnce();
     expect(h.sender.send).not.toHaveBeenCalled();
     expect(h.repository.cancelDelivery).toHaveBeenCalled();

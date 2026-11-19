@@ -8,7 +8,7 @@ import { DatabaseService } from "./database.service";
 import { migrateLegacyV19ToV20, validateDevTestV20Migration } from "./migrate-devtest-v20";
 import type { SchemaExecutor } from "./schema-contract";
 import { SCHEMA_MIGRATION_V20_SQL } from "./schema-v20";
-import { prepareDevTestV20Predeploy } from "./migrate-devtest-v20";
+import { prepareClientV21Predeploy, prepareCommercialV21Predeploy, prepareDevTestV20Predeploy } from "./migrate-devtest-v20";
 import { runInNewContext } from "node:vm";
 import * as crypto from "node:crypto";
 import type { AuthPrincipal, TaskDto } from "@barrels/contracts";
@@ -21,8 +21,9 @@ import { AuthorizationService } from "../authorization/authorization.service";
 
 const args = ["--execute-devtest-v20", "--writers-excluded", "--ca-file", "/public-ca.crt"];
 // Synthetic VM execution exercises the exact generated Node expression without hosted access.
-function wrapperProbe(options:{status?:number;stderr?:string;stdout?:string;signal?:string;badCa?:boolean;existing?:boolean;extraArgs?:boolean}={}) {
-  const prepared=prepareDevTestV20Predeploy(approvedCa);
+function wrapperProbe(options:{scope?:"client"|"commercial";status?:number;stderr?:string;stdout?:string;signal?:string;badCa?:boolean;existing?:boolean;extraArgs?:boolean}={}) {
+  const prepare = { devtest: prepareDevTestV20Predeploy, client: prepareClientV21Predeploy, commercial: prepareCommercialV21Predeploy };
+  const prepared = prepare[options.scope ?? "devtest"](approvedCa);
   const code=prepared.preDeployCommand[0]!.slice("node -e '".length,-1);
   const calls:unknown[][]=[],output:string[]=[],errors:string[]=[];
   const processStub={argv:options.extraArgs?['node','&&']:['node'],execPath:'/node',env:{DATA_STORE:'postgres'},exitCode:0};
@@ -34,7 +35,7 @@ function wrapperProbe(options:{status?:number;stderr?:string;stdout?:string;sign
     },readFileSync:()=>bytes};
     if(name==='node:child_process')return {spawnSync:(...call:unknown[])=>{calls.push(call);return {
       status:options.status??0,signal:options.signal,stderr:options.stderr??'',
-      stdout:options.stdout??JSON.stringify({result:'PASS',schema:20,http:false,workers:false}),
+      stdout:options.stdout??JSON.stringify({result:'PASS',schema:options.scope?21:20,http:false,workers:false}),
     };}};
     throw Error('Unexpected module');
   }});
@@ -68,6 +69,40 @@ describe('v20 Pre-Deploy wrapper preserves reviewed single-child semantics',()=>
   it('rejects an unapproved certificate during generation',()=>{
     expect(()=>prepareDevTestV20Predeploy(Buffer.from('synthetic-invalid-ca'))).toThrow();
   });
+});
+describe('Client Production v21 Pre-Deploy uses only the fixed, single-child migration',()=>{
+  it('pins the Client CLI, scopes apply to its child, and requires the v21 receipt',()=>{
+    const result=wrapperProbe({scope:"client"});
+    expect(prepareClientV21Predeploy(approvedCa).preDeployTimeoutSeconds).toBe(300);
+    expect(result.status).toBe(0);expect(result.calls).toHaveLength(1);
+    expect(result.calls[0]![1]).toEqual(['/app/apps/api/dist/database/migrate-client-v21.js','--execute-client-v21','--writers-excluded','--ca-file','/tmp/barrels-client-ca.crt']);
+    expect(result.calls[0]![2]).toMatchObject({env:{DATA_STORE:'postgres',API_RELEASE_MODE:'maintenance',API_SCHEMA_POLICY:'apply'}});
+    expect(result.output.at(-1)).toBe(JSON.stringify({result:'PASS',schema:21,http:false,workers:false}));
+  });
+  it('waits for reconciliation, never replays an uncertain commit',()=>{
+    const result=wrapperProbe({scope:"client",status:1,stderr:JSON.stringify({result:'BLOCKED',code:'COMMIT_OUTCOME_UNKNOWN'})});
+    expect(result.status).toBe(1);expect(result.calls).toHaveLength(1);
+    expect(result.errors.join()).toContain('COMMIT_OUTCOME_UNKNOWN');
+  });
+  it('refuses the old schema receipt',()=>{
+    const result=wrapperProbe({scope:"client",stdout:JSON.stringify({result:'PASS',schema:20,http:false,workers:false})});
+    expect(result.status).toBe(1);expect(result.calls).toHaveLength(1);
+    expect(result.errors.join()).toContain('MIGRATION_SUCCESS_RECEIPT_MISSING');
+  });
+});
+
+it("binds Commercial's public CA, approval and migration to a single maintenance child", () => {
+  const result = wrapperProbe({ scope: "commercial" });
+  expect(result.status).toBe(0);
+  expect(result.calls).toHaveLength(1);
+  expect(result.calls[0]![1]).toEqual(["/app/apps/api/dist/database/migrate-commercial-v21.js", "--execute-commercial-v21", "--writers-excluded", "--ca-file", "/tmp/barrels-commercial-ca.crt"]);
+  expect(result.calls[0]![2]).toMatchObject({ env: { API_RELEASE_MODE: "maintenance", API_SCHEMA_POLICY: "apply", COMMERCIAL_MIGRATION_APPROVED: "v20-to-v21" } });
+  expect(result.output).toContain("MIGRATION_CLI_START");
+  expect(result.output.at(-1)).toBe(JSON.stringify({ result: "PASS", schema: 21, http: false, workers: false }));
+  expect(wrapperProbe({ scope: "commercial", badCa: true }).calls).toHaveLength(0);
+  const uncertain = wrapperProbe({ scope: "commercial", signal: "SIGTERM" });
+  expect(uncertain.status).toBe(1);
+  expect(uncertain.calls).toHaveLength(1);
 });
 function environment(): NodeJS.ProcessEnv { return {
   RAILWAY_PROJECT_ID: "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941",
@@ -150,14 +185,14 @@ describe.skipIf(!harness.target.allowed)("one-shot migration on disposable Postg
     const executor: SchemaExecutor = {query:(sql,values)=>client.query(sql,values ? [...values] : undefined),exec:async sql=>{await client.query(sql);}};
     return {created,db,client,executor};
   }
-  it("migrates LEGACY v19 to v20 without effects and starts verify-only API", async () => {
+  it("migrates LEGACY v19 to v20 without side effects and requires the next migration for current startup", async () => {
     const f=await fixture(); const ledger=(await f.db.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
     const receipt=(await f.db.query("SELECT * FROM schema_initialization")).rows;
     await migrateLegacyV19ToV20(f.executor,f.created.databaseName);
     expect((await f.db.query("SELECT * FROM schema_migrations WHERE version<=19 ORDER BY version")).rows).toEqual(ledger);
     expect((await f.db.query("SELECT * FROM schema_initialization")).rows).toEqual(receipt);
     const restart=new DatabaseService(new ConfigService({DATA_STORE:"postgres",DATABASE_URL:f.created.connectionString,API_SCHEMA_POLICY:"verify"}));
-    resources[0]!.db.push(restart); await restart.onModuleInit(); expect(await restart.readiness()).toBe(true);
+    resources[0]!.db.push(restart); await expect(restart.onModuleInit()).rejects.toThrow("migration is not authorized");
     expect((await f.db.schemaState()).version).toBe(20);
     for(const table of ["task_justification_review_events","task_assignment_cycles","task_justification_requests","task_reassignment_operations","manager_notifications","outbox_events","push_deliveries"])
       expect((await restart.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0]!.n).toBe(0);

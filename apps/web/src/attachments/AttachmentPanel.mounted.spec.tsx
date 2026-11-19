@@ -140,17 +140,19 @@ describe("AttachmentPanel mounted React lifecycle", () => {
   it("loads only after expand, polls pending attachments, and stops for terminal state", async () => {
     apiMocks.listRequestAttachments
       .mockResolvedValueOnce([attachment("PROCESSING")])
-      .mockResolvedValueOnce([attachment("AVAILABLE")]);
+      .mockResolvedValueOnce([{ ...attachment("AVAILABLE"), normalizedMimeType: "image/jpeg" }]);
     const mounted = await mountPanel();
 
     expect(apiMocks.listRequestAttachments).not.toHaveBeenCalled();
     await dispatchClick(photoButton(mounted.container));
     await flushReact();
     expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(1);
+    expect(photoButton(mounted.container).textContent).toBe("Fotografii (0)");
 
     await advanceTimers(ATTACHMENT_POLL_INTERVAL_MS);
     await flushReact();
     expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(2);
+    expect(photoButton(mounted.container).textContent).toBe("Fotografii (1)");
 
     await advanceTimers(ATTACHMENT_POLL_INTERVAL_MS * 3);
     expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(2);
@@ -167,6 +169,8 @@ describe("AttachmentPanel mounted React lifecycle", () => {
     await flushReact();
     expect(apiMocks.listRequestAttachments).toHaveBeenCalledTimes(1);
     expect(getAttachmentFeatureAvailability()).toBe("disabled");
+    expect(mounted.container.textContent).toContain("Fotografii (0)");
+    expect(mounted.container.textContent).toContain("Fotografiile nu sunt disponibile momentan.");
 
     setNavigatorOnline(true);
     await dispatchEventInAct(window, new Event("online"));

@@ -28,7 +28,21 @@ export const lifecyclePushEventTypes = [
 ] as const;
 export type LifecyclePushEventType = (typeof lifecyclePushEventTypes)[number];
 
+export const personalTaskPushEventTypes = {
+  TASK_ACKNOWLEDGED: "push.task.acknowledged",
+  TASK_STARTED: "push.task.started",
+  TASK_CONVERSATION_MESSAGE: "push.task.conversation_message",
+} as const;
+export type PersonalTaskNoticeType = keyof typeof personalTaskPushEventTypes;
+
+export function taskPushNotificationUrl(type: TaskPushNotificationType, taskId: string): string {
+  const path = type === "TASK_RESOLVED" ? "/inbox" : "/tasks";
+  const url = `${path}?taskId=${taskId}`;
+  return type === "TASK_CONVERSATION_MESSAGE" ? `${url}&conversation=1` : url;
+}
+
 export const derivedPushEventTypes = [
+  ...Object.values(personalTaskPushEventTypes),
   "push.task.justification_requested",
   "push.task.assignment_cycle",
   "push.task.unacknowledged_reminder",
@@ -88,6 +102,7 @@ export interface PushRecipient {
 }
 
 export type PushExpectedState =
+  | { kind: "TASK_NOTICE"; expiresAt: string }
   | { kind: "JUSTIFICATION_PENDING"; assigneeId: string; assignmentCycleId: string; justificationRequestId: string }
   | { kind: "ASSIGNMENT_CYCLE"; assigneeId: string; assignmentCycleId: string; reminder: boolean }
   | { assigneeId: string; kind: "ASSIGNMENT"; taskUpdatedAt: string }

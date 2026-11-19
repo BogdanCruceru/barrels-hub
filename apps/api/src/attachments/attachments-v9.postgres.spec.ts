@@ -7,6 +7,7 @@ import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../tes
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
+import { CURRENT_SCHEMA_VERSION } from "../database/database-initialization";
 import { WorkRequestsRepository } from "../work-requests/work-requests.repository";
 import { normalizedObjectKey } from "./attachment-object-keys";
 import type { AttachmentRuntime } from "./attachment-runtime.provider";
@@ -139,7 +140,7 @@ describe.skipIf(!harness.target.allowed)("Attachments v9 PostgreSQL backend", ()
     const ledger = await database.query<{ version: number }>(
       "SELECT version FROM schema_migrations ORDER BY version",
     );
-    expect(ledger.rows.map((row) => row.version)).toEqual(Array.from({ length: 19 }, (_, index) => index + 1));
+    expect(ledger.rows.map((row) => row.version)).toEqual(Array.from({ length: CURRENT_SCHEMA_VERSION }, (_, index) => index + 1));
 
     reporterId = randomUUID();
     assigneeId = randomUUID();

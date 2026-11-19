@@ -137,12 +137,11 @@ function ApprovalPanel({ task, token, principal }: Props) {
     ? canRequest : principal.locationIds.includes(task.locationId) &&
       (task.assigneeId === principal.userId || manager) &&
       ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
-  const awaitingTakeover = !task.acknowledgedAt &&
-    ["ASSIGNED", "ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"].includes(task.status);
-  if (awaitingTakeover && !loading && !error && approvals.length === 0) return null;
+  const showList = loading || Boolean(error) || approvals.length > 0;
+  if (!showList && !canRequest) return null;
   return (
     <section className="task-approvals" aria-label="Aprobări">
-      <div className="approval-heading">
+      {showList ? <div className="approval-heading">
         <h3>Aprobări</h3>
         <button
           type="button"
@@ -152,7 +151,7 @@ function ApprovalPanel({ task, token, principal }: Props) {
         >
           Reîncarcă aprobările
         </button>
-      </div>
+      </div> : null}
       {approvals.length > 0 && (
         <p className="approval-summary">
           {approvals.filter((a) => ["SUBMITTED", "IN_REVIEW"].includes(a.status)).length} în
@@ -163,7 +162,6 @@ function ApprovalPanel({ task, token, principal }: Props) {
       )}
       {loading && <p role="status">Se încarcă aprobările…</p>}
       {error && <p role="alert">{error}</p>}
-      {!loading && !error && approvals.length === 0 && <p>Nu există aprobări pentru acest task.</p>}
       {approvals.some((a) => a.blocksCompletion && !approvalSatisfied(a)) && (
         <p role="alert">{approvalGateWarning}</p>
       )}

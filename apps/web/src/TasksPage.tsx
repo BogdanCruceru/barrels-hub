@@ -15,7 +15,7 @@ import type {
   TaskTransitionInput,
   TaskReassignmentReconciliationInput,
 } from "@barrels/contracts";
-import { Button, Input, Select } from "antd";
+import { Button, Dropdown, Input, type MenuProps, Select } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { importLegacyRecovery, listRecovery, reserveRecovery, terminalRecovery, releaseRecovery, watchRecovery, type RecoveryOperation } from "./reassignment-recovery-store";
 import { useSearchParams } from "react-router-dom";
@@ -51,6 +51,7 @@ import {
 import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { TaskJustificationPanel } from "./TaskJustificationPanel";
+import { TaskConversation } from "./TaskConversation";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 import { TaskFilters } from "./TaskFilters";
 import { TaskSummary, taskStatusLabels as statusLabels } from "./TaskSummary";
@@ -150,8 +151,7 @@ function responsibleDivisionMutationError(caught: unknown): string {
 
 interface ResponsibleDivisionPanelProps {
   onClassified(result: AdminTaskResponsibleDivisionResultDto): void;
-  onRefresh(taskId: string): Promise<void>;
-  onRetry(taskId: string): void;
+  onLoad(taskId: string): void;
   state: ResponsibleDivisionLoadState | undefined;
   task: TaskDto;
   token: string;
@@ -159,162 +159,101 @@ interface ResponsibleDivisionPanelProps {
 
 function ResponsibleDivisionPanel({
   onClassified,
-  onRefresh,
-  onRetry,
+  onLoad,
   state,
   task,
   token,
 }: ResponsibleDivisionPanelProps): React.JSX.Element {
-  const [editing, setEditing] = useState(false);
-  const [confirming, setConfirming] = useState(false);
-  const [selectedDivisionId, setSelectedDivisionId] = useState("");
+  const [expanded, setExpanded] = useState(false);
   const [mutationError, setMutationError] = useState("");
-  const [pending, setPending] = useState(false);
+  const [pendingDivisionId, setPendingDivisionId] = useState("");
   const pendingRef = useRef(false);
   const data = state?.data;
   const current = data?.currentResponsibleDivision;
-  const selected = data?.options.find((option) => option.divisionId === selectedDivisionId);
-  const unchanged = Boolean(current && selectedDivisionId === current.id);
+  const divisionLabel = current && (expanded || current.id === task.responsibleDivisionId)
+    ? responsibleDivisionLabel(current)
+    : task.responsibleDivisionId ? task.responsibleDivisionName || "Divizie indisponibilă" : "Nesetată";
+  const selectedId = data?.options.find(option => option.divisionId === current?.id)?.divisionId ?? "";
 
-  function beginEditing(): void {
-    const currentIsSelectable = Boolean(
-      current && data?.options.some((option) => option.divisionId === current.id),
-    );
-    setSelectedDivisionId(currentIsSelectable && current ? current.id : "");
+  function loadOptions(): void {
     setMutationError("");
-    setConfirming(false);
-    setEditing(true);
+    onLoad(task.id);
   }
 
-  function cancelEditing(): void {
-    setEditing(false);
-    setConfirming(false);
-    setSelectedDivisionId("");
-    setMutationError("");
-  }
-
-  async function save(): Promise<void> {
-    if (pendingRef.current || !selectedDivisionId || unchanged) return;
+  async function save(divisionId: string): Promise<void> {
+    if (pendingRef.current || !divisionId || divisionId === current?.id) return;
     pendingRef.current = true;
-    setPending(true);
+    setPendingDivisionId(divisionId);
     setMutationError("");
     try {
-      const result = await setTaskResponsibleDivision(token, task.id, {
-        responsibleDivisionId: selectedDivisionId,
-      });
+      const result = await setTaskResponsibleDivision(token, task.id, { responsibleDivisionId: divisionId });
       if (result.taskId !== task.id) throw new Error("Unexpected task response.");
       onClassified(result);
-      setEditing(false);
-      setConfirming(false);
-      setSelectedDivisionId("");
-      await onRefresh(task.id);
+      setExpanded(false);
     } catch (caught) {
       setMutationError(responsibleDivisionMutationError(caught));
-      setConfirming(false);
     } finally {
       pendingRef.current = false;
-      setPending(false);
+      setPendingDivisionId("");
     }
   }
 
-  function requestSave(): void {
-    if (!selectedDivisionId || unchanged) return;
-    if (current) {
-      setConfirming(true);
-      return;
-    }
-    void save();
-  }
+  const menuItems: MenuProps["items"] = !state || state.loading
+    ? [{ key: "loading", disabled: true, label: <span role="status">Se încarcă diviziile…</span> }]
+    : state.error
+      ? [
+          { key: "error", disabled: true, label: <span role="alert">{state.error}</span> },
+          { key: "retry", label: "Reîncarcă opțiunile" },
+        ]
+      : data?.options.length
+        ? data.options.map(option => ({ key: option.divisionId, label: responsibleDivisionLabel(option) }))
+        : [{ key: "empty", disabled: true, label: "Nu există o divizie activă configurată pentru această locație." }];
 
   return (
-    <section className="responsible-division-panel" aria-label="Divizie responsabilă">
-      <div className="responsible-division-heading">
-        <div>
-          <h3>Divizie responsabilă</h3>
-          <p className="muted">Clasificare administrativă; starea taskului rămâne neschimbată.</p>
-        </div>
-        {data && data.options.length > 0 && !editing ? (
-          <button className="secondary compact" onClick={beginEditing} type="button">
-            {current ? "Schimbă divizia" : "Setează divizia"}
+    <div className="task-context-division responsible-division-panel">
+      <dt>
+        <Dropdown
+          autoFocus
+          classNames={{ root: "responsible-division-menu" }}
+          destroyOnHidden
+          menu={{
+            items: menuItems,
+            selectable: true,
+            selectedKeys: selectedId ? [selectedId] : [],
+            onClick({ key }) {
+              if (key === "retry") {
+                loadOptions();
+                return;
+              }
+              setExpanded(false);
+              void save(key);
+            },
+          }}
+          open={expanded}
+          onOpenChange={(open, info) => {
+            if (pendingRef.current || info.source === "menu") return;
+            if (open) loadOptions();
+            setExpanded(open);
+          }}
+          trigger={["click"]}
+        >
+          <button
+            aria-expanded={expanded}
+            aria-haspopup="menu"
+            className="responsible-division-toggle"
+            disabled={Boolean(pendingDivisionId)}
+            type="button"
+          >
+            <span aria-hidden="true">{expanded ? "▾" : "▸"}</span> Schimbă divizia
           </button>
-        ) : null}
-      </div>
-
-      {!state || (state.loading && !data) ? <p className="muted">Se încarcă diviziile…</p> : null}
-      {state?.error && !data ? (
-        <div className="responsible-division-feedback">
-          <p className="error">{state.error}</p>
-          <button className="secondary compact" onClick={() => onRetry(task.id)} type="button">
-            Încearcă din nou
-          </button>
-        </div>
-      ) : null}
-      {data ? (
-        <>
-          <p className="responsible-division-current">
-            <strong>Valoare curentă:</strong>{" "}
-            {current ? responsibleDivisionLabel(current) : "Neatribuită"}
-          </p>
-          {state?.loading ? <p className="muted">Se actualizează opțiunile…</p> : null}
-          {state?.error ? <p className="error">{state.error}</p> : null}
-          {data.options.length === 0 ? (
-            <p className="muted">Nu există o divizie activă configurată pentru această locație.</p>
-          ) : null}
-        </>
-      ) : null}
-
-      {editing && data ? (
-        <div className="responsible-division-editor">
-          {!confirming ? (
-            <>
-              <label>
-                Divizie disponibilă
-                <select
-                  disabled={pending}
-                  onChange={(event) => setSelectedDivisionId(event.target.value)}
-                  value={selectedDivisionId}
-                >
-                  <option value="">Alege divizia</option>
-                  {data.options.map((option) => (
-                    <option key={option.divisionId} value={option.divisionId}>
-                      {responsibleDivisionLabel(option)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <div className="action-row responsible-division-actions">
-                <button
-                  className="primary compact"
-                  disabled={pending || !selectedDivisionId || unchanged}
-                  onClick={requestSave}
-                  type="button"
-                >
-                  Salvează
-                </button>
-                <button className="secondary compact" disabled={pending} onClick={cancelEditing} type="button">
-                  Anulează
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="responsible-division-confirmation" role="dialog" aria-label="Confirmă schimbarea diviziei responsabile">
-              <p>
-                Schimbi divizia responsabilă din „{current ? responsibleDivisionLabel(current) : "Neatribuită"}” în „{selected ? responsibleDivisionLabel(selected) : "divizia selectată"}”?
-              </p>
-              <div className="action-row responsible-division-actions">
-                <button className="primary compact" disabled={pending} onClick={() => void save()} type="button">
-                  Confirmă
-                </button>
-                <button className="secondary compact" disabled={pending} onClick={() => setConfirming(false)} type="button">
-                  Anulează
-                </button>
-              </div>
-            </div>
-          )}
-          {mutationError ? <p className="error" role="alert">{mutationError}</p> : null}
-        </div>
-      ) : null}
-    </section>
+        </Dropdown>
+      </dt>
+      <dd>
+        <span className="responsible-division-label">{divisionLabel}</span>
+        {pendingDivisionId ? <p className="muted" role="status">Se salvează divizia…</p> : null}
+        {mutationError ? <p className="error" role="alert">{mutationError}</p> : null}
+      </dd>
+    </div>
   );
 }
 
@@ -524,29 +463,28 @@ function taskManagementError(caught: unknown, fallback: string): string {
   return fallback;
 }
 
-export function TaskOperationalHistory({ task, token }: Pick<TaskActionsProps, "task" | "token">): React.JSX.Element {
-  const [history, setHistory] = useState<TaskOperationalHistoryEntryDto[]>([]);
-  const [historyError, setHistoryError] = useState(false);
+function TaskOperationalHistory({ task, token }: Pick<TaskActionsProps, "task" | "token">): React.JSX.Element | null {
+  const [history, setHistory] = useState<TaskOperationalHistoryEntryDto[] | null>([]);
   useEffect(() => {
     let active = true;
-    setHistory([]);
-    setHistoryError(false);
     void listTaskOperationalHistory(token, task.id)
       .then((entries) => { if (active) setHistory(entries); })
-      .catch(() => { if (active) setHistoryError(true); });
+      .catch(() => { if (active) setHistory(null); });
     return () => { active = false; };
   }, [task.id, task.updatedAt, token]);
-  return <section className="task-actions" aria-label="Istoric operațional">
-    <h4>Istoric operațional</h4>
-    {historyError ? <p className="error">Istoricul nu a putut fi încărcat.</p> : null}
-    {!historyError && history.length === 0 ? <p className="muted">Nu există instrucțiuni manageriale.</p> : null}
-    {history.map((entry) => <div className="decision-note" key={`${entry.createdAt}:${entry.instructionText}`}>
-      <strong>{entry.action === "RESOLUTION_CORRECTION" ? "Corectare solicitată" : entry.action === "CONTINUE" ? "Continuare" : "Reatribuire"}</strong>
-      <span> · {entry.actorName} · {new Date(entry.createdAt).toLocaleString("ro-RO")}</span>
-      <p>{entry.instructionText}</p>
-      {entry.reassignedToName ? <p>Executant nou: {entry.reassignedToName}</p> : null}
-    </div>)}
-  </section>;
+  if (history === null) return <p className="error" role="alert">Istoricul operațional nu a putut fi încărcat.</p>;
+  if (history.length === 0) return null;
+  return <details className="secondary-details">
+    <summary>Istoric operațional</summary>
+    <section className="task-actions" aria-label="Istoric operațional">
+      {history.map((entry) => <div className="decision-note" key={`${entry.createdAt}:${entry.instructionText}`}>
+        <strong>{entry.action === "RESOLUTION_CORRECTION" ? "Corectare solicitată" : entry.action === "CONTINUE" ? "Continuare" : "Reatribuire"}</strong>
+        <span> · {entry.actorName} · {new Date(entry.createdAt).toLocaleString("ro-RO")}</span>
+        <p className="task-authored-text">{entry.instructionText}</p>
+        {entry.reassignedToName ? <p>Executant nou: {entry.reassignedToName}</p> : null}
+      </div>)}
+    </section>
+  </details>;
 }
 
 function ManagerClarificationPanel({ onUpdated, task, token, currentTime }: TaskActionsProps & { currentTime: number }): React.JSX.Element {
@@ -620,7 +558,7 @@ function ManagerClarificationPanel({ onUpdated, task, token, currentTime }: Task
       <h3>Clarificare managerială</h3>
       {task.status === "BLOCKED" ? (
         <>
-          <p><strong>Motivul blocajului:</strong> {task.blockReason || "Motiv indisponibil"}</p>
+          {task.fulfillmentApprovalId ? <p><strong>Motivul blocajului:</strong> {task.blockReason || "Motiv indisponibil"}</p> : null}
           <label>
             Instrucțiune pentru executant
             <Input.TextArea
@@ -1378,14 +1316,28 @@ function KeepBlockedActions({
   );
 }
 
+function isTaskListDenied(caught: unknown): caught is ApiError {
+  return caught instanceof ApiError && [401, 403].includes(caught.status);
+}
+
 export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
+  const { principal, token } = auth;
+  // Discard nested data when the actor or their visible access context changes.
+  const accessKey = principal && token
+    ? JSON.stringify([principal.userId, [...principal.roles].sort(), [...principal.locationIds].sort()])
+    : "";
+  return <TasksPageContent key={accessKey} auth={auth} />;
+}
+
+function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React.JSX.Element {
+  const actorId = auth.principal?.userId;
   const [searchParams, setSearchParams] = useSearchParams();
   const [items, setItems] = useState<TaskDto[]>([]);
   const attentionOverview = useAttentionOverview(auth.token);
   const taskReadSequence = useRef(0);
   const [newTaskIds, setNewTaskIds] = useState<Set<string>>(new Set());
-  const [error, setError] = useState("");
+  const [error, setError] = useState<Error>();
   const [loading, setLoading] = useState(true);
   const [currentTime, setCurrentTime] = useState(() => Date.now());
   const catalogContext = `${auth.token ?? ""}:${auth.principal?.userId ?? ""}`;
@@ -1432,16 +1384,11 @@ export function TasksPage(): React.JSX.Element {
   const filters = parseTaskFilters(searchParams, !loading && !error && currentCatalog?.data ? filterOptions : undefined, auth.principal?.userId);
   const filteredTasks = filterAndSortTasks(items, filters, currentTime, attentionOverview.data ? new Map(attentionOverview.data.tasks.map(s=>[s.task.id,s.priority])) : undefined);
   const outsideFilters = Boolean(focusedTask && !filteredTasks.some(task => task.id === focusedTask.id));
-  const displayedTasks = outsideFilters && focusedTask ? [focusedTask, ...filteredTasks] : filteredTasks;
+  const displayedTasks = focusedTaskId ? (focusedTask ? [focusedTask] : []) : filteredTasks;
+  const taskUnavailable = focusedTaskId && !focusedTask && !loading && (!error || isTaskListDenied(error));
   function changeFilters(next: TaskFilterState, replace = false): void {
     setSearchParams(serializeTaskFilters(searchParams, next), { replace });
   }
-  const focusedResponsibleDivisionState = focusedTask
-    ? responsibleDivisionStates[focusedTask.id]
-    : undefined;
-  const canClassifyFocusedTask = Boolean(
-    focusedTask && canClassifyResponsibleDivision(auth.principal, focusedTask),
-  );
 
   useEffect(() => {
     const intervalId = window.setInterval(() => setCurrentTime(Date.now()), 15_000);
@@ -1453,45 +1400,45 @@ export function TasksPage(): React.JSX.Element {
     const token = auth.token;
     const userId = auth.principal.userId;
     let active = true;
-    const invalidate = (): void => {
-      ++taskReadSequence.current;
-      manualResumeTask.current = undefined;
-      setItems([]);
-      setResumePlans({});
-      setResponsibleDivisionStates({});
-    };
-    invalidate();
     const load = (markSeen = false): void => {
       const version = ++taskReadSequence.current;
       void listTasks(token)
         .then(async (tasks) => {
           if (!active || version !== taskReadSequence.current) return;
+          setItems(tasks);
+          setError(undefined);
+          setLoading(false);
+
           const unseen = markSeen ? tasks.filter((task) => task.assigneeId === userId && !task.seenAt) : [];
           setNewTaskIds(new Set(unseen.map((task) => task.id)));
-          const markedById = new Map(
-            await Promise.all(
-              unseen.map(
-                async (task) =>
-                  [task.id, await transitionTask(token, task.id, { action: "MARK_SEEN" })] as const,
-              ),
-            ),
+          if (unseen.length === 0) return;
+          // MARK_SEEN is a separate write with its own authorization. A failure
+          // on one Task cannot invalidate the successfully loaded directory.
+          const results = await Promise.allSettled(
+            unseen.map((task) => transitionTask(token, task.id, { action: "MARK_SEEN" })),
           );
           if (!active || version !== taskReadSequence.current) return;
+          const marked = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+          if (marked.length === 0) return;
+          const markedById = new Map(marked.map((task) => [task.id, task]));
           setItems(tasks.map((task) => markedById.get(task.id) ?? task));
-          setError("");
-          if (unseen.length) window.dispatchEvent(new Event("barrels:tasks-changed"));
+          window.dispatchEvent(new Event("barrels:tasks-changed"));
         })
         .catch((caught: unknown) => {
           if (!active || version !== taskReadSequence.current) return;
-          // Transport failure means unknown availability, not revoked visibility.
-          if (caught instanceof ApiError && [401, 403].includes(caught.status)) invalidate();
-          setError(caught instanceof Error ? caught.message : "Taskurile nu au putut fi încărcate.");
-        })
-        .finally(() => { if (active) setLoading(false); });
+          // A failed transport leaves availability unknown until the next read.
+          if (isTaskListDenied(caught)) {
+            manualResumeTask.current = undefined;
+            setItems([]);
+            setResumePlans({});
+            setResponsibleDivisionStates({});
+          }
+          setError(caught instanceof Error ? caught : new Error("Taskurile nu au putut fi încărcate."));
+          setLoading(false);
+        });
     };
     load(true);
-    // Local writes already apply their returned authoritative DTO. Do not race
-    // those updates by responding to this page's own tasks-changed signal.
+    // Local writes already apply their returned authoritative DTO.
     const stop = watchTaskAccess(() => load(), false);
     return () => { active = false; ++taskReadSequence.current; stop(); };
   }, [auth.principal, auth.token]);
@@ -1563,7 +1510,7 @@ export function TasksPage(): React.JSX.Element {
       } catch (caught) {
         if (responsibleDivisionRequestVersions.current[taskId] !== requestVersion) return;
         const hideCachedData =
-          caught instanceof ApiError && (caught.status === 403 || caught.status === 404);
+          caught instanceof ApiError && [401, 403, 404].includes(caught.status);
         setResponsibleDivisionStates((current) => ({
           ...current,
           [taskId]: {
@@ -1578,16 +1525,6 @@ export function TasksPage(): React.JSX.Element {
   );
 
   useEffect(() => {
-    if (!focusedTask || !canClassifyFocusedTask || focusedResponsibleDivisionState) return;
-    void loadResponsibleDivision(focusedTask.id);
-  }, [
-    canClassifyFocusedTask,
-    focusedResponsibleDivisionState,
-    focusedTask,
-    loadResponsibleDivision,
-  ]);
-
-  useEffect(() => {
     // Consume each task-selection intent once, after its card first becomes available.
     // Background reads replace items but must not refocus a card while its form is in use.
     if (loading || !focusedTaskId || focusedNavigation.current === selectedTaskContext.current) {
@@ -1596,7 +1533,7 @@ export function TasksPage(): React.JSX.Element {
     const taskCard = document.getElementById(`task-${focusedTaskId}`);
     if (!taskCard) return;
     if (typeof taskCard.scrollIntoView === "function") {
-      taskCard.scrollIntoView({ behavior: "smooth", block: "center" });
+      taskCard.scrollIntoView({ block: "start" });
     }
     taskCard.focus({ preventScroll: true });
     focusedNavigation.current = selectedTaskContext.current;
@@ -1686,17 +1623,17 @@ export function TasksPage(): React.JSX.Element {
       tasks = await listTasks(auth.token);
     } catch (caught) {
       if (!current()) return;
-      if (caught instanceof ApiError && [401, 403].includes(caught.status)) {
+      if (isTaskListDenied(caught)) {
         setItems([]); setResumePlans({});
       }
-      setError("Taskurile nu au putut fi reîncărcate. Încearcă din nou.");
+      setError(isTaskListDenied(caught) ? caught : new Error("Taskurile nu au putut fi reîncărcate. Încearcă din nou."));
       return;
     }
     if (!current()) return;
     const task = tasks.find(candidate => candidate.id === taskId);
     manualResumeTask.current = task;
     setItems(tasks);
-    setError("");
+    setError(undefined);
     if (!task || !canReadResumePlan(auth.principal, task)) return;
     setResumePlanError(undefined);
     try {
@@ -1708,9 +1645,18 @@ export function TasksPage(): React.JSX.Element {
     }
   }
 
+  function backToTaskList(): void {
+    const next = new URLSearchParams(searchParams);
+    next.delete("taskId");
+    next.delete("followUpCreated");
+    next.delete("conversation");
+    setSearchParams(next);
+  }
+
   function openTask(taskId: string): void {
     const nextSearchParams = new URLSearchParams(searchParams);
     nextSearchParams.set("taskId", taskId);
+    nextSearchParams.delete("conversation");
     setSearchParams(nextSearchParams);
   }
 
@@ -1725,9 +1671,9 @@ export function TasksPage(): React.JSX.Element {
     try {
       const tasks=await listTasks(readContext.token);
       if(!current()) return false;
-      setItems(tasks);setError("");return true;
+      setItems(tasks);setError(undefined);return true;
     } catch(caught) {
-      if(current() && caught instanceof ApiError && [401,403].includes(caught.status)) {setItems([]);setResumePlans({});}
+      if(current() && isTaskListDenied(caught)) {setItems([]);setResumePlans({});setError(caught);}
       throw caught;
     }
   },[readContext]);
@@ -1741,34 +1687,36 @@ export function TasksPage(): React.JSX.Element {
       if (version === taskReadSequence.current) setItems(tasks);
     } catch (caught) {
       if (version === taskReadSequence.current) {
-        if (caught instanceof ApiError && [401, 403].includes(caught.status)) { setItems([]); setResumePlans({}); }
-        setError("Taskurile nu au putut fi reîncărcate. Încearcă din nou.");
+        if (isTaskListDenied(caught)) { setItems([]); setResumePlans({}); }
+        setError(isTaskListDenied(caught) ? caught : new Error("Taskurile nu au putut fi reîncărcate. Încearcă din nou."));
       }
       throw caught;
     }
   }, [auth.token]);
 
   return (
-    <section className={`tasks-page ${focusedTask ? "task-detail-page" : ""}`}>
+    <section className={`tasks-page ${focusedTaskId ? "task-detail-page" : ""}`}>
       <div className="workflow-heading">
-      <h1>Taskuri</h1>
-      {filters.sort === "attention" && attentionOverview.error ? <p role="alert">Prioritățile nu pot fi verificate momentan. Reîncarcă pagina.</p> : null}
-      {!loading && !error ? <p className="list-result-count" role="status">{filteredTasks.length} {filteredTasks.length === 1 ? "task" : "taskuri"}</p> : null}
+        <h1>Taskuri</h1>
+        {!focusedTaskId && filters.sort === "attention" && attentionOverview.error ? <p role="alert">Prioritățile nu pot fi verificate momentan. Reîncarcă pagina.</p> : null}
+        {!focusedTaskId && !loading && !error ? <p className="list-result-count" role="status">{filteredTasks.length} {filteredTasks.length === 1 ? "task" : "taskuri"}</p> : null}
       </div>
       <ReassignmentRecoveryPanel recovery={reassignmentRecovery} tasks={items} />
       {focusedTask && searchParams.get("followUpCreated") === focusedTask.code && focusedTask.predecessorTaskId ?
         <p role="status">Lucrarea anterioară a fost acceptată. Taskul nou {focusedTask.code} a fost creat.</p> : null}
-      <div hidden={Boolean(focusedTask)}><TaskFilters filters={filters} options={filterOptions} actorId={auth.principal?.userId ?? ""} onChange={changeFilters} /></div>
-      {currentCatalog?.error && <div role="alert" className="error">
+      <div hidden={Boolean(focusedTaskId)}><TaskFilters filters={filters} options={filterOptions} actorId={actorId ?? ""} onChange={changeFilters} /></div>
+      {!focusedTaskId && currentCatalog?.error && <div role="alert" className="error">
         <p>{currentCatalog.error}</p>
         <button type="button" className="secondary compact" onClick={() => void reloadFilterCatalog()}>Reîncarcă opțiunile</button>
       </div>}
-      {loading ? <p className="muted">Se încarcă…</p> : null}
-      {error ? <p className="error">{error}</p> : null}
-      {!loading && !error && items.length === 0 ? (
+      {focusedTaskId && !focusedTask ? <button type="button" className="secondary compact task-back-button" onClick={backToTaskList}>Înapoi la listă</button> : null}
+      {loading ? <p className="muted" role="status">Se încarcă…</p> : null}
+      {taskUnavailable ? <p className="error" role="alert">Taskul selectat nu mai este disponibil sau nu mai ai acces la el.</p>
+        : error ? <p className="error" role="alert">{error.message}</p> : null}
+      {!focusedTaskId && !loading && !error && items.length === 0 ? (
         <div className="empty">Nu există taskuri vizibile.</div>
       ) : null}
-      {!loading && !error && items.length > 0 && filteredTasks.length === 0 ? (
+      {!focusedTaskId && !loading && !error && items.length > 0 && filteredTasks.length === 0 ? (
         <div className="empty">Nu există taskuri care corespund filtrelor selectate.</div>
       ) : null}
       {outsideFilters && <p className="muted" role="status">Taskul deschis nu corespunde filtrelor curente.</p>}
@@ -1823,23 +1771,17 @@ export function TasksPage(): React.JSX.Element {
               key={task.id}
               tabIndex={-1}
             >
-              {isOpen ? <button type="button" className="secondary compact task-back-button" onClick={() => {
-                const next = new URLSearchParams(searchParams);
-                next.delete("taskId"); next.delete("followUpCreated");
-                setSearchParams(next);
-              }}>Înapoi la listă</button> : null}
-              <div className="request-meta">
-                <span>
-                  {task.code}
+              {isOpen ? <button type="button" className="secondary compact task-back-button" onClick={backToTaskList}>Înapoi la listă</button> : null}
+              {!isOpen || newTaskIds.has(task.id) ? (
+                <div className="request-meta">
+                  {!isOpen ? <span>{task.code}</span> : null}
                   {newTaskIds.has(task.id) ? <em className="new-label">Nou</em> : null}
-                </span>
-                {isOpen ? <span>Sursă: {task.sourceRequestCode}</span> : null}
-              </div>
+                </div>
+              ) : null}
               <h2>{task.title}</h2>
               {!isOpen && filters.sort === "attention" && attentionOverview.data?.tasks.find(s=>s.task.id===task.id)?.reasons.length ? <p className="task-attention-reason">{attentionOverview.data.tasks.find(s=>s.task.id===task.id)?.reasons.join(" · ")}</p> : null}
               <div className="request-footer task-state-line">
                 <strong className="task-status">{statusLabels[task.status]}</strong>
-                {isOpen ? <time dateTime={task.updatedAt}>Actualizat {new Date(task.updatedAt).toLocaleString("ro-RO")}</time> : null}
                 {!isOpen && overdue ? <span className="task-overdue-label">Termen depășit</span> : null}
               </div>
               {!isOpen ? <TaskSummary task={task} /> : null}
@@ -1855,14 +1797,20 @@ export function TasksPage(): React.JSX.Element {
                           task.locationId || "Locație indisponibilă"}
                       </dd>
                     </div>
-                    <div>
-                      <dt>Divizie responsabilă</dt>
-                      <dd>
-                        {task.responsibleDivisionId
-                          ? task.responsibleDivisionName || "Divizie indisponibilă"
-                          : "Nesetată"}
-                      </dd>
-                    </div>
+                    {canClassifyTaskResponsibleDivision && auth.token ? (
+                      <ResponsibleDivisionPanel
+                        onClassified={recordResponsibleDivision}
+                        onLoad={(taskId) => void loadResponsibleDivision(taskId)}
+                        state={responsibleDivisionStates[task.id]}
+                        task={task}
+                        token={auth.token}
+                      />
+                    ) : (
+                      <div className="task-context-division">
+                        <dt>Divizie responsabilă</dt>
+                        <dd>{task.responsibleDivisionId ? task.responsibleDivisionName || "Divizie indisponibilă" : "Nesetată"}</dd>
+                      </div>
+                    )}
                     <div>
                       <dt>Responsabil</dt>
                       <dd>{task.assigneeName}</dd>
@@ -1876,21 +1824,7 @@ export function TasksPage(): React.JSX.Element {
                       </dd>
                     </div>
                   </dl>
-                  <p>{task.description}</p>
-                  {canClassifyTaskResponsibleDivision && auth.token ? (
-                    <details className="secondary-details">
-                    <summary>Schimbă divizia responsabilă</summary>
-                    <ResponsibleDivisionPanel
-                      key={`responsible-division:${task.id}`}
-                      onClassified={recordResponsibleDivision}
-                      onRefresh={loadResponsibleDivision}
-                      onRetry={(taskId) => void loadResponsibleDivision(taskId)}
-                      state={responsibleDivisionStates[task.id]}
-                      task={task}
-                      token={auth.token}
-                    />
-                    </details>
-                  ) : null}
+                  <p className="task-detail-description">{task.description}</p>
                   {reviewLabel ? (
                     <p className={`decision-note blockage-review-state ${task.blockedReviewAt && Date.parse(task.blockedReviewAt) <= currentTime ? "due" : ""}`}>
                       <strong>Revizuire blocaj:</strong> {reviewLabel}
@@ -1919,6 +1853,23 @@ export function TasksPage(): React.JSX.Element {
                       />
                     </div>
                   ) : null}
+                  {isOwnTask && auth.token && task.status !== "BLOCKED" && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED" ? (
+                    <TaskActions onUpdated={updateTask} overdue={overdue} section="primary" task={task} token={auth.token} />
+                  ) : null}
+                  {auth.token && auth.principal ? (
+                    <TaskConversation
+                      key={`${task.id}:${auth.principal.userId}`}
+                      openFromInbox={searchParams.get("conversation") === "1"}
+                      onClose={() => {
+                        if (!searchParams.has("conversation")) return;
+                        const next = new URLSearchParams(searchParams);
+                        next.delete("conversation");
+                        setSearchParams(next, { replace: true });
+                      }}
+                      taskId={task.id}
+                      token={auth.token}
+                    />
+                  ) : null}
                   {isOwnTask && auth.token && canShowTaskResolution(task) && !overdue ? (
                     <TaskActions
                       onUpdated={updateTask}
@@ -1928,14 +1879,14 @@ export function TasksPage(): React.JSX.Element {
                     />
                   ) : null}
                   {task.status === "RESOLVED" && task.resolutionNotes ? (
-                    <p className="resolution-note">Rezolvare raportată: {task.resolutionNotes}</p>
+                    <p className="resolution-note">Rezolvare raportată: <span className="task-authored-text">{task.resolutionNotes}</span></p>
                   ) : null}
                   {task.status === "ADMIN_CLOSED" && task.closureReason ? (
-                    <p className="closure-note">Motivul închiderii: {task.closureReason}</p>
+                    <p className="closure-note">Motivul închiderii: <span className="task-authored-text">{task.closureReason}</span></p>
                   ) : null}
                   {task.managerDecision === "REOPENED" && task.reopenReason ? (
                     <p className="manager-feedback reopened">
-                      Managerul a redeschis taskul: {task.reopenReason}
+                      Managerul a redeschis taskul: <span className="task-authored-text">{task.reopenReason}</span>
                     </p>
                   ) : null}
                   {task.managerDecision === "CLOSED" ? (
@@ -1953,9 +1904,6 @@ export function TasksPage(): React.JSX.Element {
                 >
                   Deschide taskul
                 </button>
-              ) : null}
-              {isOpen && isOwnTask && auth.token && task.status !== "BLOCKED" && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED" ? (
-                <TaskActions onUpdated={updateTask} overdue={overdue} section="primary" task={task} token={auth.token} />
               ) : null}
               {isOpen && !task.fulfillmentApprovalId && auth.token && auth.principal ? (
                 <TaskApprovalsPanel task={task} token={auth.token} principal={auth.principal} />
@@ -2010,12 +1958,18 @@ export function TasksPage(): React.JSX.Element {
                   token={auth.token}
                 />
               ) : null}
-              {isOpen && auth.token ? <details className="secondary-details"><summary>Istoric operațional</summary><TaskOperationalHistory task={task} token={auth.token} /></details> : null}
+              {isOpen && auth.token ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
               {isOpen && auth.token ? <TaskJustificationPanel key={`justification:${task.id}:${auth.token}`} taskId={task.id} token={auth.token} /> : null}
               {isOpen && task.status === "RESOLVED" && task.managerDecision !== "CLOSED" && auth.token && auth.principal && canReviewTaskResolution(auth.principal, task.locationId) ? (
                 <ResolvedTaskReview
                   key={`resolved-review:${task.id}:${auth.token}`}
                   notification={{ id: task.id, taskId: task.id, assigneeId: task.assigneeId, taskStatus: task.status, taskUpdatedAt: task.updatedAt }}
+                  onOpenConversation={() => {
+                    const next = new URLSearchParams(searchParams);
+                    next.set("taskId", task.id);
+                    next.set("conversation", "1");
+                    setSearchParams(next);
+                  }}
                   onUpdated={updateTask}
                   principal={auth.principal}
                   token={auth.token}
@@ -2023,7 +1977,7 @@ export function TasksPage(): React.JSX.Element {
                   onFollowUpCreated={recordFollowUp}
                 />
               ) : null}
-              {isOpen && task.status !== "RESOLVED" && canManageAssignment && auth.token ? (
+              {isOpen && task.status === "BLOCKED" && canManageAssignment && auth.token ? (
                 <ManagerClarificationPanel
                   key={`clarification:${task.id}:${task.updatedAt}`}
                   onUpdated={updateTask}

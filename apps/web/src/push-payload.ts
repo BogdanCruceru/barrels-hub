@@ -10,6 +10,9 @@ import { brand } from "./brand";
 
 export const taskPushNotificationTitle = brand.productName;
 export const taskPushNotificationBodies: Record<TaskPushNotificationType, string> = {
+  TASK_ACKNOWLEDGED: "Un task a fost preluat.",
+  TASK_STARTED: "Lucrul la un task a început.",
+  TASK_CONVERSATION_MESSAGE: "Ai un mesaj nou în conversația unui task.",
   TASK_JUSTIFICATION_REQUESTED: "Ți s-a solicitat justificarea nepreluării unui task.",
   TASK_UNACKNOWLEDGED_REMINDER: "Taskul atribuit așteaptă preluarea de cel puțin 5 minute.",
   TASK_ADMIN_CLOSED: "Un task a fost închis administrativ.",
@@ -62,8 +65,11 @@ function isRequestPushNotificationType(value: unknown): value is RequestPushNoti
   return typeof value === "string" && Object.hasOwn(requestPushNotificationBodies, value);
 }
 
-function expectedPath(type: TaskPushNotificationType): "/inbox" | "/tasks" {
-  return type === "TASK_RESOLVED" ? "/inbox" : "/tasks";
+// Keep the service worker independent of the runtime validation bundle in contracts.
+function taskPushNotificationUrl(type: TaskPushNotificationType, taskId: string): string {
+  const path = type === "TASK_RESOLVED" ? "/inbox" : "/tasks";
+  const url = `${path}?taskId=${taskId}`;
+  return type === "TASK_CONVERSATION_MESSAGE" ? `${url}&conversation=1` : url;
 }
 
 export function parseTaskPushPayload(value: unknown): TaskPushPayload | null {
@@ -96,7 +102,7 @@ export function parseTaskPushPayload(value: unknown): TaskPushPayload | null {
   ) {
     return null;
   }
-  if (value.url !== `${expectedPath(value.type)}?taskId=${value.taskId}`) {
+  if (value.url !== taskPushNotificationUrl(value.type, value.taskId)) {
     return null;
   }
   return value as unknown as TaskPushPayload;
@@ -140,10 +146,15 @@ export function allowedTaskNotificationTarget(value: unknown, origin: string): s
     return null;
   }
   const parameters = [...url.searchParams.entries()];
-  if (parameters.length !== 1 || parameters[0]?.[0] !== "taskId") return null;
+  if (parameters[0]?.[0] !== "taskId") return null;
   const taskId = parameters[0]?.[1];
   if (!taskId || !uuidPattern.test(taskId)) return null;
-  return `${url.pathname}?taskId=${taskId}`;
+  if (parameters.length === 1) return `${url.pathname}?taskId=${taskId}`;
+  if (url.pathname === "/tasks" && parameters.length === 2 &&
+    parameters[1]?.[0] === "conversation" && parameters[1][1] === "1") {
+    return taskPushNotificationUrl("TASK_CONVERSATION_MESSAGE", taskId);
+  }
+  return null;
 }
 
 export function allowedPushNotificationTarget(value: unknown, origin: string): string | null {

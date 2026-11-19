@@ -280,6 +280,7 @@ export interface TaskAssignmentDivisionOptionDto {
   code: string;
   divisionId: string;
   name: string;
+  preferred?: true;
 }
 
 export interface TaskAssignmentAssigneeOptionDto {
@@ -1328,6 +1329,9 @@ export interface PushConfigurationDto {
 }
 
 export const taskPushNotificationTypes = [
+  "TASK_ACKNOWLEDGED",
+  "TASK_STARTED",
+  "TASK_CONVERSATION_MESSAGE",
   "TASK_JUSTIFICATION_REQUESTED",
   "TASK_UNACKNOWLEDGED_REMINDER",
   "TASK_ASSIGNED",
@@ -1415,7 +1419,7 @@ export * from "./task-justification";
 
 export interface TaskAssignmentNotificationDto {
   id: string;
-  type: "TASK_ASSIGNED" | "TASK_UNACKNOWLEDGED_REMINDER";
+  type: "TASK_ASSIGNED" | "TASK_UNACKNOWLEDGED_REMINDER" | "TASK_ACKNOWLEDGED" | "TASK_STARTED";
   createdAt: string;
   task: TaskDto;
 }
@@ -1425,7 +1429,29 @@ export interface ManagerialWorkloadItemDto {
 }
 
 
-export type AttentionNoticeKind = "manager" | "justification" | "assignment" | "decision";
+export const taskConversationMessageSchema = z.object({
+  clientMessageId: z.string().uuid(),
+  text: z.string().trim().min(1).max(2000).refine(text => !text.includes("\u0000")),
+}).strict();
+
+export type TaskConversationMessageInput = z.input<typeof taskConversationMessageSchema>;
+
+export interface TaskConversationMessageDto {
+  id: string;
+  authorId: string;
+  authorName: string;
+  text: string;
+  sentAt: string;
+  unreadNoticeId?: string;
+}
+
+export interface TaskConversationDto {
+  messages: TaskConversationMessageDto[];
+  nextBefore: string | null;
+  unreadCount: number;
+}
+
+export type AttentionNoticeKind = "manager" | "justification" | "assignment" | "decision" | "conversation";
 export interface AttentionNoticeRef { kind: AttentionNoticeKind; id: string }
 export interface TaskAttentionStateDto {
   task: TaskDto;
@@ -1438,6 +1464,9 @@ export interface TaskAttentionStateDto {
 }
 export interface InboxAttentionEntryDto extends AttentionNoticeRef {
   taskId?: string;
+  assignmentType?: TaskAssignmentNotificationDto["type"];
+  title?: string;
+  createdAt?: string;
   action: boolean;
   read: boolean;
 }
@@ -1454,5 +1483,5 @@ export interface MarkInformationReadResultDto {
 }
 
 export const informationReadSelectionSchema = z.object({items:z.array(z.object({
-  id:z.string().uuid(),kind:z.enum(["manager","justification","assignment","decision"])
+  id:z.string().uuid(),kind:z.enum(["manager","justification","assignment","decision","conversation"])
 }).strict()).min(1).max(100)}).strict();

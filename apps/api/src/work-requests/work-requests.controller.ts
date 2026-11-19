@@ -6,6 +6,8 @@ import type {
   TaskAssignmentAssigneeOptionDto,
   TaskAssignmentDivisionOptionDto,
   TaskDto,
+  TaskConversationDto,
+  TaskConversationMessageDto,
   TaskReassignmentReconciliationResultDto,
   TaskFilterCatalogDto,
   TaskFollowUpResultDto,
@@ -17,15 +19,19 @@ import type {
   WorkRequestDto,
 } from "@barrels/contracts";
 import { taskReassignmentSchema } from "@barrels/contracts";
-import { BadRequestException, Body, Controller, Get, Headers, Param, Post, Query, UseGuards } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Get, Header, Headers, NotFoundException, Optional, Param, Post, Query, UseGuards } from "@nestjs/common";
 import { JwtAuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { WorkRequestsService } from "./work-requests.service";
+import { TaskConversationService } from "./task-conversation.service";
 
 @Controller("requests")
 @UseGuards(JwtAuthGuard)
 export class WorkRequestsController {
-  constructor(private readonly requests: WorkRequestsService) {}
+  constructor(
+    private readonly requests: WorkRequestsService,
+    @Optional() private readonly conversation?: TaskConversationService,
+  ) {}
 
   @Post()
   create(
@@ -92,8 +98,12 @@ export class WorkRequestsController {
   }
 
   @Get("request-assignment-options/divisions")
-  requestDivisions(@Query("locationId") locationId: string, @CurrentPrincipal() principal: AuthPrincipal) {
-    return this.requests.listAssignmentDivisionOptions(locationId, principal, true);
+  requestDivisions(
+    @Query("locationId") locationId: string,
+    @CurrentPrincipal() principal: AuthPrincipal,
+    @Query("requestId") requestId?: string,
+  ): Promise<TaskAssignmentDivisionOptionDto[]> {
+    return this.requests.listAssignmentDivisionOptions(locationId, principal, true, requestId);
   }
 
   @Get("request-assignment-options/assignees")
@@ -105,6 +115,29 @@ export class WorkRequestsController {
   @Get("task-summary")
   taskSummary(@CurrentPrincipal() principal: AuthPrincipal): Promise<TaskSummaryDto> {
     return this.requests.getTaskSummary(principal);
+  }
+
+  @Get("tasks/:taskId/conversation")
+  @Header("Cache-Control", "no-store")
+  readConversation(
+    @Param("taskId") taskId: string,
+    @Query("history") history: string | undefined,
+    @Query("before") before: string | undefined,
+    @CurrentPrincipal() actor: AuthPrincipal,
+  ): Promise<TaskConversationDto> {
+    if (!this.conversation) throw new NotFoundException();
+    return this.conversation.read(taskId, actor, history === "1", before);
+  }
+
+  @Post("tasks/:taskId/conversation")
+  @Header("Cache-Control", "no-store")
+  sendConversationMessage(
+    @Param("taskId") taskId: string,
+    @Body() input: unknown,
+    @CurrentPrincipal() actor: AuthPrincipal,
+  ): Promise<TaskConversationMessageDto> {
+    if (!this.conversation) throw new NotFoundException();
+    return this.conversation.send(taskId, actor, input);
   }
 
   @Get("tasks/:taskId/resume-plan")

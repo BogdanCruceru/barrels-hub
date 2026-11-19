@@ -193,6 +193,9 @@ async function fixture(ctx:any){
     }
     if(path.endsWith("/unacknowledged-justifications"))return respond({assignmentCycleId:null,canCreate:false,requests:[]});
     if(path.endsWith("/resume-plan"))return respond({canDecide:false,state:"NONE"});
+    if(path.endsWith("/unacknowledged-justifications"))return respond({assignmentCycleId:null,canCreate:false,requests:[]});
+    if(path.endsWith("/conversation"))return respond({message:"Feature disabled in recovery fixture"},404);
+    if(path==="/attention-overview")return respond({tasks:[],taskActions:[],entries:[],actionCount:0,unreadInformationCount:0});
     if(path==="/requests/assignment-options/assignees")return respond([{userId:actorId,displayName:"Synthetic eligible"}]);
     if(path==="/requests/task-filter-options")return respond({locations:[],divisions:[]});
     if(path.endsWith("/responsible-division-options"))return respond({taskId,locationId:task.locationId,currentResponsibleDivision:null,options:[]});
@@ -215,12 +218,12 @@ describe("real browser reassignment UI recovery",()=>{
       const state=await fixture(ctx);state.oldWrite=status;
       const p=await page(ctx),op=await reserve(p);await mount(p);
       await p.getByRole("button",{name:"Reîncearcă aceeași reatribuire",exact:true}).click();
-      await p.getByText("Reatribuirea nu poate fi verificată cu versiunea actuală",{exact:false}).waitFor();
+      await p.getByText("Reatribuirea nu poate fi verificată cu versiunea actuală.",{exact:false}).waitFor();
       expect(state.posts).toHaveLength(1);expect(state.posts[0]).toMatch(/reassign-v19$/);expect((await list(p))[0].operationId).toBe(op.operationId);
       state.incompatible=true;await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
-      await p.getByText("Aplicația și serverul trebuie actualizate",{exact:false}).waitFor();
+      await p.getByText("Aplicația și serverul trebuie actualizate.",{exact:false}).waitFor();
       await p.getByRole("button",{name:"Reîncearcă aceeași reatribuire",exact:true}).click();
-      await p.getByText("Serviciul nu este disponibil",{exact:false}).waitFor();
+      await p.getByText("Serviciul nu este disponibil. Reatribuirea este păstrată",{exact:false}).waitFor();
       expect(state.posts).toHaveLength(1);expect((await list(p))[0].state).toBe("UNKNOWN");
     }finally{await ctx.close();}
   },30000);
@@ -273,12 +276,18 @@ describe("real browser reassignment UI recovery",()=>{
       state.maintenance=true;
       await p.evaluate(async()=>{window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));const pwa=await new Function("return import('/src/pwa.tsx')")();pwa.setPwaUpdateAvailable(async()=>{(window as any).reloaded=true;});});
       await p.getByText("Serviciul este temporar indisponibil.",{exact:false}).waitFor();
-      await p.getByRole("button",{name:"Actualizează",exact:true}).click();await p.locator(".pwa-update-notice [role=alert]").waitFor();
+      // The Task list has filter inputs, so the form-safety gate is reached before
+      // the durable UNKNOWN gate (exercised independently by the real store/worker tests above).
+      await until(p,async()=>{const safety=await new Function("return import('/src/pwa-update-safety.ts')")();return safety.pwaOperations.active===0;});
+      expect(await p.locator("input,select,textarea").count()).toBeGreaterThan(0);
+      await p.getByRole("button",{name:"Actualizează",exact:true}).click();
+      await p.locator(".pwa-update-notice").getByRole("alert").filter({hasText:"Închide formularele după salvare și revino la Acasă pentru actualizare."}).waitFor();
       await p.getByRole("button",{name:"Verifică rezultatul / anulează dacă nu s-a executat",exact:true}).click();
+      await p.getByText("Serviciul nu este disponibil. Reatribuirea este păstrată",{exact:false}).waitFor();
       expect(state.posts).toHaveLength(0);expect((await list(p))[0].operationId).toBe(op.operationId);expect(await p.evaluate(()=>(window as any).reloaded)).toBeUndefined();
       state.maintenance=false;state.revoked=true;
       await p.getByRole("button",{name:"Verifică rezultatul / anulează dacă nu s-a executat",exact:true}).click();
-      await p.getByText("Rezultatul nu este confirmat.",{exact:false}).waitFor();expect((await list(p))[0].state).toBe("UNKNOWN");
+      await p.getByText("Rezultatul nu este confirmat. Datele sunt păstrate.",{exact:false}).waitFor();expect((await list(p))[0].state).toBe("UNKNOWN");
     }finally{await ctx.close();}
   },30000);
 });

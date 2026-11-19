@@ -25,6 +25,8 @@ import {
   type DerivedPushEventPayload,
   type DerivedPushEventType,
   type LifecycleOutboxEvent,
+  personalTaskPushEventTypes,
+  taskPushNotificationUrl,
   PUSH_RANDOM,
   PUSH_SENDER,
   type PushDeliveryContext,
@@ -113,11 +115,6 @@ function canonicalIso(value: unknown): string | null {
   if (!string) return null;
   const timestamp = Date.parse(string);
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : null;
-}
-
-function taskNotificationUrl(type: TaskPushNotificationType, taskId: string): string {
-  const path = type === "TASK_RESOLVED" ? "/inbox" : "/tasks";
-  return `${path}?taskId=${taskId}`;
 }
 
 function requestNotificationUrl(requestId: string): string {
@@ -359,7 +356,7 @@ export function derivePushPayload(
       sourceEventId: source.id,
       taskId: source.aggregateId,
       type: mapping.notificationType,
-      url: taskNotificationUrl(mapping.notificationType, source.aggregateId),
+      url: taskPushNotificationUrl(mapping.notificationType, source.aggregateId),
       v: 1,
     },
   };
@@ -368,6 +365,9 @@ export function derivePushPayload(
 function validExpected(value: unknown): value is PushExpectedState {
   if (!isRecord(value) || typeof value.kind !== "string") return false;
   switch (value.kind) {
+    case "TASK_NOTICE":
+      return Object.keys(value).sort().join(",") === "expiresAt,kind" &&
+        Boolean(canonicalIso(value.expiresAt));
     case "JUSTIFICATION_PENDING":
       return Object.keys(value).sort().join(",") === "assigneeId,assignmentCycleId,justificationRequestId,kind" &&
         uuidPattern.test(requiredString(value.assigneeId) ?? "") &&
@@ -488,11 +488,12 @@ export function parseDerivedPushPayload(value: unknown): DerivedPushEventPayload
   ) {
     return null;
   }
+  if (Object.hasOwn(personalTaskPushEventTypes, value.type) !== (value.expected.kind === "TASK_NOTICE")) return null;
   if ((value.type === "TASK_JUSTIFICATION_REQUESTED") !== (value.expected.kind === "JUSTIFICATION_PENDING")) return null;
   if (value.expected.kind === "JUSTIFICATION_PENDING" &&
     (value.expected.assigneeId !== value.recipientUserId || value.expected.justificationRequestId !== value.sourceEventId)) return null;
   const taskId = value.taskId as string;
-  if (value.url !== taskNotificationUrl(value.type as TaskPushNotificationType, taskId))
+  if (value.url !== taskPushNotificationUrl(value.type as TaskPushNotificationType, taskId))
     return null;
   return value as unknown as DerivedPushEventPayload;
 }
@@ -611,8 +612,15 @@ export function revalidationFailure(
   if (!context.task) return "TASK_NOT_FOUND";
   const { task, updatedAt } = context.task;
   switch (parsed.type) {
+    case "TASK_ACKNOWLEDGED":
+    case "TASK_STARTED":
+    case "TASK_CONVERSATION_MESSAGE":
+      // Notice ownership and exact current authority are checked under the Task lock.
+      if (expected.kind !== "TASK_NOTICE" || task.id !== parsed.taskId ||
+        !context.recipient.locationIds.includes(task.locationId)) return "TASK_NOTICE_CHANGED";
+      return Date.parse(expected.expiresAt) > now ? null : "TASK_NOTICE_EXPIRED";
     case "TASK_JUSTIFICATION_REQUESTED":
-      // Request state and current cycle are locked/rechecked by withAssignmentDelivery.
+      // Request state and current cycle are locked/rechecked by withGuardedTaskDelivery.
       return expected.kind === "JUSTIFICATION_PENDING" && task.assigneeId === parsed.recipientUserId
         ? null : "JUSTIFICATION_CHANGED";
     case "TASK_UNACKNOWLEDGED_REMINDER":
@@ -929,22 +937,27 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     for (const event of events) {
       const payload = parseDerivedPushPayload(event.payload);
       if (payload) {
-        await this.repository.materializeDeliveries(event.id, payload.recipientUserId);
+        await this.repository.materializeDeliveries(
+          event.id,
+          payload.recipientUserId,
+          payload.expected.kind === "TASK_NOTICE" ? payload.expected.expiresAt : undefined,
+        );
       }
       await this.repository.markPushEventPublishedIfTerminal(event.id);
     }
   }
 
-  private async processClaim(claim: ClaimedPushDelivery, cycleLocked = false, repository = this.repository): Promise<void> {
+  private async processClaim(claim: ClaimedPushDelivery, guardLocked = false, repository = this.repository): Promise<void> {
     if (!parseDerivedPushPayload(claim.event)) {
       await repository.cancelDelivery(claim.deliveryId, this.workerId, "INVALID_PUSH_EVENT");
       await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       return;
     }
-    if (["ASSIGNMENT_CYCLE", "JUSTIFICATION_PENDING"].includes(claim.event.expected.kind) && !cycleLocked) {
-      const allowed = await repository.withAssignmentDelivery(claim, locked => this.processClaim(claim, true, locked));
+    if (["ASSIGNMENT_CYCLE", "JUSTIFICATION_PENDING", "TASK_NOTICE"].includes(claim.event.expected.kind) && !guardLocked) {
+      const allowed = await repository.withGuardedTaskDelivery(claim, locked => this.processClaim(claim, true, locked));
       if (!allowed) {
-        await repository.cancelDelivery(claim.deliveryId, this.workerId, "ASSIGNMENT_CHANGED");
+        await repository.cancelDelivery(claim.deliveryId, this.workerId,
+          claim.event.expected.kind === "TASK_NOTICE" ? "TASK_NOTICE_CHANGED" : "ASSIGNMENT_CHANGED");
         await repository.markPushEventPublishedIfTerminal(claim.outboxEventId);
       }
       return;
@@ -967,7 +980,9 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     // readable now, not merely when queued (scope/role/location/Division may change).
     const taskReadDenied = "taskId" in context.event &&
       !(await repository.canReadTask(context.event.recipientUserId, context.event.taskId));
-    const cancellation = taskReadDenied ? "TASK_READ_FORBIDDEN" : revalidationFailure(context, this.authorization);
+    const cancellation = context.event.type === "TASK_CONVERSATION_MESSAGE" && !this.config.conversationEnabled
+      ? "TASK_CONVERSATION_DISABLED"
+      : taskReadDenied ? "TASK_READ_FORBIDDEN" : revalidationFailure(context, this.authorization);
     if (cancellation || !context.subscription) {
       await repository.cancelDelivery(
         claim.deliveryId,
@@ -979,13 +994,17 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     }
 
     const payload = publicPushPayload(context.event, claim.outboxEventId);
+    const ttlSeconds = context.event.expected.kind === "TASK_NOTICE"
+      ? Math.min(this.config.ttlSeconds,
+        Math.max(0, Math.floor((Date.parse(context.event.expected.expiresAt) - Date.parse(context.databaseNow)) / 1_000)))
+      : this.config.ttlSeconds;
 
-    if (cycleLocked && !(await this.repository.markAssignmentDispatchStarted(claim, this.workerId))) return;
+    if (guardLocked && !(await this.repository.markGuardedDispatchStarted(claim, this.workerId))) return;
 
     try {
-      const result = cycleLocked
-        ? await this.sender.send(context.subscription, payload, this.config.ttlSeconds, 10_000)
-        : await this.sender.send(context.subscription, payload, this.config.ttlSeconds);
+      const result = guardLocked
+        ? await this.sender.send(context.subscription, payload, ttlSeconds, 10_000)
+        : await this.sender.send(context.subscription, payload, ttlSeconds);
       if (result.statusCode >= 200 && result.statusCode < 300) {
         await repository.markDeliverySent(
           claim.deliveryId,
@@ -1003,7 +1022,7 @@ export class PushDeliveryService implements OnApplicationBootstrap, OnApplicatio
     } catch (error) {
       // An unacknowledged send or receipt write can mean external delivery
       // happened. Preserve its lease; never turn this uncertainty into a retry.
-      if((cycleLocked || this.release) && typeof (error as PushProviderError).statusCode!=="number") {
+      if((guardLocked || this.release) && typeof (error as PushProviderError).statusCode!=="number") {
         this.deliveryUnknown=true;
         this.release?.markUnresolved("push_delivery_outcome_unknown");
         return;

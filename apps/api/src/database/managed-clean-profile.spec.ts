@@ -579,7 +579,7 @@ describe.skipIf(!harness.target.allowed)(
       expect(await readMetadataContract(asExecutor(f.app))).toEqual(metadata.postgres);
       await assertZeroOperationalRows(asExecutor(f.app));
       expect((await f.app.query("SELECT version FROM schema_migrations")).rows).toEqual([
-        { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 },
+        { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 },
       ]);
       expect(await f.make().initializeClean(f.binding)).toEqual({ status: "ALREADY_INITIALIZED" });
       await expect(
@@ -795,15 +795,16 @@ describe.skipIf(!harness.target.allowed)(
     });
     it("W/X: absent selector preserves LEGACY restart, provider state and application defaults/ACLs", async () => {
       const f = await start(false);
-      await f.db.onModuleInit();
+      await f.make({ API_SCHEMA_POLICY: "apply" }).onModuleInit();
       await f.admin.query(`CREATE SCHEMA auth AUTHORIZATION supabase_auth_admin;
       CREATE SCHEMA storage AUTHORIZATION supabase_storage_admin; CREATE SCHEMA extensions AUTHORIZATION postgres;
       ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT ALL ON TABLES TO service_role`);
       const before = await providerSnapshot(f);
       const app = await readSchemaContract(asExecutor(f.app), APPLICATION_TABLES);
       const ledger = (await f.app.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
-      await f.make().onModuleInit();
-      expect((await f.db.schemaState()).origin).toBe("LEGACY");
+      const restarted = f.make();
+      await restarted.onModuleInit();
+      expect(await restarted.schemaState()).toMatchObject({ origin: "LEGACY", version: 21 });
       expect(await providerSnapshot(f)).toBe(before);
       expect(await readSchemaContract(asExecutor(f.app), APPLICATION_TABLES)).toEqual(app);
       expect((await f.app.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(

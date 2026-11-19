@@ -112,12 +112,25 @@ export function filterAndSortTasks(tasks: readonly TaskDto[], filters: TaskFilte
     (filters.type === "all" || Boolean(task.fulfillmentApprovalId) === (filters.type === "fulfillment")));
   const due = (task: TaskDto) => Number.isFinite(Date.parse(task.dueAt ?? "")) ? Date.parse(task.dueAt!) : Infinity;
   const newest = (a: TaskDto, b: TaskDto) => b.createdAt.localeCompare(a.createdAt);
+  const activityTime = (task: TaskDto): number => {
+    const updatedAt = Date.parse(task.updatedAt);
+    // MARK_SEEN updates the record, but merely opening Taskuri is not operational activity.
+    if (Number.isFinite(updatedAt) && updatedAt !== Date.parse(task.seenAt ?? "")) return updatedAt;
+    return Math.max(...[
+      task.createdAt, task.acknowledgedAt, task.startedAt, task.blockedAt, task.resolvedAt,
+      task.closedAt, task.reopenedAt, task.verifiedAt,
+    ].map(value => Date.parse(value ?? "") || 0));
+  };
   return result.sort((a, b) => {
     let order = 0;
     if (filters.sort === "attention") {
       order = (priorities?.get(a.id) ?? 4) - (priorities?.get(b.id) ?? 4);
-      if (!order && priorities) order = due(a) - due(b);
-      if (!order || Number.isNaN(order)) order = newest(a,b);
+      if (order) return order;
+      const aClosed = matchesTaskStatus(a, "closed") || matchesTaskStatus(a, "verified");
+      const bClosed = matchesTaskStatus(b, "closed") || matchesTaskStatus(b, "verified");
+      order = Number(aClosed) - Number(bClosed);
+      if (!order && !aClosed && priorities) order = due(a) - due(b);
+      if (!order) order = activityTime(b) - activityTime(a) || newest(a, b);
     }
     else if (filters.sort === "due") order = due(a) - due(b);
     else if (filters.sort === "overdue") {

@@ -2,6 +2,7 @@ import { AttentionOverviewService } from "./attention-overview.service";
 import { Module } from "@nestjs/common";
 import { TaskAttentionController } from "./task-attention.controller";
 import { TaskAttentionService } from "./task-attention.service";
+import { TaskConversationService } from "./task-conversation.service";
 import { AuthModule } from "../auth/auth.module";
 import { OrganizationModule } from "../organization/organization.module";
 import { AdminTaskResponsibleDivisionController } from "./admin-task-responsible-division.controller";
@@ -26,6 +27,7 @@ import { TaskJustificationsService } from "./task-justifications.service";
   imports: [AuthModule, OrganizationModule],
   providers: [
     TaskAttentionService,
+    TaskConversationService,
     AttentionOverviewService,
     TaskJustificationsService,
     LinkedApprovalsService,

@@ -17,6 +17,10 @@ export const TASK_MANAGEMENT_READ_SQL = `u.roles @> '["EXECUTIVE_MANAGER"]'::jso
                    ON m.division_id = d.id AND m.location_id = t.location_id
                    WHERE d.id = t.responsible_division_id AND d.active = true AND m.active = true))))`;
 
+// Conversation participation is narrower than general Task visibility.
+export const TASK_CONVERSATION_PARTICIPANT_SQL = `u.active AND u.location_ids @> jsonb_build_array(t.location_id)
+  AND (t.assignee_id=u.id OR (${TASK_MANAGEMENT_READ_SQL}))`;
+
 // READ only. Do not reuse this predicate to grant Task writes or approval decisions.
 // Reporting deliberately retains its separate Executive-only location policy.
 // Batch IDs avoid an authorization/source-request query per Task. All grants use
