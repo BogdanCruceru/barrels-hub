@@ -382,6 +382,8 @@ describe("PushDeliveryRepository", () => {
     const sql = query.mock.calls[0]?.[0] as string;
     expect(transaction).toHaveBeenCalledTimes(2);
     expect(sql).toContain("FOR UPDATE SKIP LOCKED");
+    expect(sql).toContain("supported.event_type = ANY($4::text[])");
+    expect(query.mock.calls[0]?.[1]?.[3]).toContain("push.task.assigned");
     expect(sql).toContain("delivery.lease_expires_at <= now()");
     expect(sql).toContain("attempt_count = delivery.attempt_count + 1");
     expect(sql).toContain("lease_owner = $2");

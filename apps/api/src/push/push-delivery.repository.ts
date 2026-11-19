@@ -512,6 +512,8 @@ export class PushDeliveryRepository {
            SELECT delivery.id
            FROM push_deliveries delivery
            WHERE delivery.available_at <= now()
+             AND EXISTS (SELECT 1 FROM outbox_events supported
+                         WHERE supported.id = delivery.outbox_event_id AND supported.event_type = ANY($4::text[]))
              AND (
                delivery.status = 'PENDING'
                OR (
@@ -547,7 +549,7 @@ export class PushDeliveryRepository {
          FROM claimed
          JOIN outbox_events event ON event.id = claimed.outbox_event_id
          ORDER BY claimed.id`,
-        [batchSize, workerId, leaseSeconds],
+        [batchSize, workerId, leaseSeconds, derivedPushEventTypes],
       );
       return result.rows.map((row) => ({
         attemptCount: row.attempt_count,
