@@ -1,6 +1,10 @@
 # Barrel Hub — operational current state
 
-## Commercial BEGIN integration — local only, 2026-11-16
+## Commercial hosted v20 and local v21 candidate, 2026-11-19
+
+Railway serves Commercial API 70ec476 and Web 1b91a58. PostgreSQL confirmed LEGACY v20. Commercial v21 is prepared locally, with isolated recovery, rollback and PWA verification. Publication and the final Commercial checkpoint require a new release authorization. [Commercial release preparation](COMMERCIAL-CONSOLIDATED-V21-PREPARATION-20261119.md)
+
+## Historical Commercial BEGIN integration, 2026-11-16
 
 The isolated `codex/commercial-begin-safe-logs-20261116` candidate starts at Commercial `e24a1e8` and ports only BEGIN-phase handling and safe diagnostics from `56494d3`. Commercial TLS, read-only LEGACY v20 startup, Push after-listen ordering and all other baseline features are retained; no schema/configuration/Web/authentication change. Current local evidence: 257/257 focused tests PASS, typecheck/build and diff/security review PASS. The accepted 315-test reference evidence is reused, not counted again as new tests. This task performed no hosted calls or changes; no installation is claimed. See [implementation evidence, recovery limits and separate release gates](COMMERCIAL-BEGIN-SAFE-LOGS-20261116.md). Earlier instance snapshots below are dated history, not a fresh hosted-state certification.
 

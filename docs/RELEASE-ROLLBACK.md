@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Commercial consolidated v21, prepared 2026-11-19
+
+Before the migration commits, the current Commercial API and Web support LEGACY v20. On v21 the tested return path uses Commercial API 816c26e in verify mode and Web 1b91a58, retaining the schema, conversation data and read receipts. [Exact commits, checkpoint and decision points](COMMERCIAL-CONSOLIDATED-V21-PREPARATION-20261119.md)
+
 ## Commercial BEGIN/safe diagnostics — local only, 2026-11-16
 
 The narrow integration of `56494d3` onto Commercial baseline `e24a1e8` changes no schema and retains verified TLS, read-only LEGACY v20 startup and Push ordering. See [local tests, exact scope and remaining release/recovery gates](COMMERCIAL-BEGIN-SAFE-LOGS-20261116.md). No hosted operation is authorized here. Keep the isolated local commit unselected or prepare a reviewed revert for local rollback; preserve other worktrees. Any future hosted rollback to e24a1e8 needs fresh artifact/config/schema compatibility checks, safe shutdown of the candidate and separate authorization. No automatic rollback, reverse migration or data/Push replay is introduced. Prior Client/iPhone recovery exceptions do not authorize Commercial API installation.

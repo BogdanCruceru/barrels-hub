@@ -1,13 +1,17 @@
 # Project orientation: Barrel Hub and Report & Track
 
 - Context status: MAINTAINED
-- Last context review: 2026-11-16 (local Commercial BEGIN integration; no hosted revalidation)
+- Last context review: 2026-11-19 (Commercial v20 hosted readback and isolated consolidated v21 preparation)
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 
 The real repository and infrastructure state override historical values recorded in documentation.
 
-## Commercial BEGIN/safe diagnostics — local candidate, 2026-11-16
+## Commercial v21 preparation, 2026-11-19
+
+Commercial currently serves API 70ec476 and Web 1b91a58 on LEGACY v20. The local v21 integration preserves Report & Track branding, verified PostgreSQL TLS, renewable sessions and three existing Push subscriptions. The historical Commercial archive passed an isolated public-schema restore and migration. The future maintenance window requires a fresh recoverable checkpoint. [Manifest, evidence and Commercial rollback](COMMERCIAL-CONSOLIDATED-V21-PREPARATION-20261119.md)
+
+## Historical Commercial BEGIN/safe diagnostics, 2026-11-16
 
 `codex/commercial-begin-safe-logs-20261116` ports only the validated `56494d3` runtime correction onto baseline `e24a1e8`, preserving strict TLS/CA/hostname verification, Commercial read-only LEGACY v20 startup and Push initialization after listen. The full reference tree is not the Commercial candidate. Local focused verification: 257/257 tests, typecheck/build and security/scope review PASS; prior 315-test reference evidence is reused separately. No schema, Web, API/auth contract, dependency or hosted change. Installation needs separate authorization for the new commit and Commercial-specific recovery/maintenance gates. See [scope, exact tests, remaining gates and rollback](COMMERCIAL-BEGIN-SAFE-LOGS-20261116.md). Older hosted snapshots below retain their dated provenance and were not reverified in this local task; Project Sources refresh remains pending.
 

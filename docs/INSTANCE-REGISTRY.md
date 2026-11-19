@@ -1,5 +1,9 @@
 # Instance registry
 
+## Report & Track Commercial, 2026-11-19
+
+Railway and PostgreSQL readbacks identified the Commercial project, services and LEGACY v20 database. API 70ec476 and Web 1b91a58 are active. Attachments are disabled, Storage is empty and three Push subscriptions are active. The v21 candidate is local. [Instance identifiers and source manifest](COMMERCIAL-CONSOLIDATED-V21-PREPARATION-20261119.md)
+
 ## Development/Test v20 — deployed, partial acceptance, 2026-10-20
 
 Approved API/Web SHA `eec13557b18b2f0b055099a633d81e29453c4cf9` is deployed from `codex/devtest-v20-release` to `talented-wisdom`, project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`, environment `d1e67287-4880-47c7-aae5-f98f48141298` (provider name `production`, logical Development/Test). API service `c1bb2912-88df-49d1-9d47-d8de2338050c`, deployment `2a4e1949-5e58-4561-b0df-1cbeec1a77b8`, is normal/verify; Web service `424378c4-f2a9-48b1-a95c-620871339aa8`, deployment `3d97c7f7-b8da-40b2-a008-fc2d260a7fd3`, is online. Supabase `ogjorcenpvkrknjvarve` is LEGACY v20; private bucket `barrels-hub-attachments` remains the configured Storage binding. Migration, preserved-data checks and scoped RLS/ACL/integrity verification passed. No Storage or role change is claimed outside the approved v20 migration.
