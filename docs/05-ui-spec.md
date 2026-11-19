@@ -2,19 +2,19 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
-## Task Push Android — candidat local
+## Task Push Android — Development/Test, 2026-11-19
 
 - Preluarea Taskului, începutul lucrului și mesajele noi folosesc notificările de sistem Web Push cu text generic. O apăsare deschide Taskul, iar notificarea unui mesaj deschide conversația.
 - Butonul **Sunet conversații** și redarea audio dependentă de polling sunt eliminate din Inbox. Informările, ordinea, badge-ul și citit/necitit folosesc în continuare Inboxul existent.
-- Sunetul urmează setările Android și browserului. Verificarea pe dispozitiv fizic cu PWA în prim-plan și în fundal face parte din acceptarea ulterioară. [Instalare și probe](RELEASE-ROLLBACK.md#task-push-android--candidat-local)
+- Sunetul urmează setările Android și browserului. Product Owner a confirmat pe Android fizic toate cele trei alerte cu sunet în fundal și deschiderea corectă a Taskului/conversației. [Release și limitele probelor](TASK-PUSH-ANDROID-DEVTEST-20261119.md)
 
-## Task UX v21.3 — Development/Test
+## Task UX v21.3 — Development/Test, checkpoint istoric
 
-Verificarea tehnică găzduită a trecut. Acceptarea Product Owner pe telefon este în așteptare. Consultă [verificările și limitele release-ului](TASK-UX-V21-3-DEVTEST-20261118.md).
+Verificarea tehnică găzduită a trecut la acest checkpoint. Funcțiile de mai jos sunt păstrate, cu excepția semnalului audio local, înlocuit în release-ul Push Android de mai sus. Consultă [verificările și limitele release-ului v21.3](TASK-UX-V21-3-DEVTEST-20261118.md).
 
 - **Schimbă divizia** deschide direct meniul cu diviziile eligibile. O alegere diferită se salvează imediat prin API-ul existent. Divizia confirmată rămâne afișată până la răspuns.
 - În Inbox, **Stare informări** pornește pe **Necitite** și oferă în continuare **Toate** și **Citite**. Informările din toate categoriile urmează aceeași ordine, cu necititele întâi și cu cele mai recente primele în fiecare grup. **Acțiuni de făcut** depinde de acțiunile încă necesare și de filtrul de categorie.
-- Managerii pot activa **Sunet conversații** din Inbox printr-o apăsare. Setarea durează cât pagina rămâne încărcată. Aplicația redă un semnal discret pentru informările noi ale conversațiilor detectate la o verificare în prim-plan. Informările vechi și cele primite în fundal rămân vizuale. Redarea depinde de browser și de setările dispozitivului. Livrarea Push își păstrează configurația. [Regulile browserelor pentru redarea audio](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API/Best_practices)
+- La checkpoint-ul v21.3, **Sunet conversații** era un semnal opțional în prim-plan. Controlul și mecanismul audio local au fost eliminate din release-ul Task Push Android; informările folosesc Inbox și notificările de sistem existente.
 - **Lucrul a început** apare la trecerea efectivă din **Preluat** în **În lucru**. Managerii autorizați primesc câte o informare cu marcarea existentă ca citită. Reluarea păstrează informarea existentă de reluare, iar preluarea păstrează **Task preluat**.
 - Reactivarea fotografiilor în Development/Test are o [procedură separată](RELEASE-ROLLBACK.md#reactivarea-fotografiilor-în-developmenttest).
 

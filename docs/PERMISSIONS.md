@@ -1,18 +1,18 @@
 # Current permissions — read and write are separate
 
-## Task Push Android — local candidate
+## Task Push Android — Development/Test, verified 2026-11-19
 
 The takeover Push inherits the personal acknowledgement notice. Its recipient must be the legitimate assigning actor recorded by the existing acknowledgement producer, with an unended matching assignment cycle and current Task read access. The start Push inherits the authorized manager recipients of the actual START transition. A user with multiple managerial roles receives one intent, and an executor who also has qualifying managerial authority retains the existing start notice.
 
 Conversation Push uses the same current participant predicate as conversation reads, writes and Inbox. Its recipient owns an actual notice whose message belongs to the Task and whose author is a different user. The worker verifies that the conversation is enabled and that the recipient still has current participant access. Reassignment transfers access without delivery of prior messages to the new assignee. Source reporting and Membership confer no chat access.
 
-Before the provider call, the existing guarded delivery path rechecks notice ownership, active identity, explicit Location access, current Task read, matching subscription owner and expiry. Task, recipient, relevant catalog rows and subscription locks serialize the send with reassignment, Management Scope and identity changes. The lock-screen payload contains the generic event type, IDs and permitted route. Messages, actor names and Task details stay inside the authorized application. PostgreSQL v21 and the existing Inbox read receipts are retained.
+Before the provider call, the existing guarded delivery path rechecks notice ownership, active identity, explicit Location access, current Task read, matching subscription owner and expiry. Task, recipient, relevant catalog rows and subscription locks serialize the send with reassignment, Management Scope and identity changes. The lock-screen payload contains the generic event type, IDs and permitted route. Messages, actor names and Task details stay inside the authorized application. PostgreSQL v21 and the existing Inbox read receipts are retained. [Hosted and physical acceptance](TASK-PUSH-ANDROID-DEVTEST-20261119.md) verified actual recipient intents, no duplicate deliveries, the sender exclusion and no later message intent or chat access for a former STAFF executor.
 
 ## Task start notices — v21.3 in Development/Test
 
 An executor's `ACKNOWLEDGED → IN_PROGRESS` transition locks the Task and checks the current assignment, explicit Location access and canonical Task read before writing. The same transaction records one personal `TASK_STARTED` notice in `manager_notifications` for each active user with explicit Location access and existing managerial read authority over the Task. Multiple qualifying roles still produce one notice. An assignee with managerial authority qualifies for the same notice. Taking over a Task and resuming from blockage retain their existing events.
 
-Reading the notice or marking it as read requires being its recipient and still having current managerial read authority. A Task read grant from reporting or assignment alone grants no access to this notice. Web v21.3 opts in through `includeTaskStarted=1` on the existing Inbox endpoints. The notice uses the existing assignment-notification switch and read receipt. In the hosted v21.3 snapshot this notice has Inbox delivery. The Android Push candidate described above extends its delivery locally.
+Reading the notice or marking it as read requires being its recipient and still having current managerial read authority. A Task read grant from reporting or assignment alone grants no access to this notice. Web v21.3 opts in through `includeTaskStarted=1` on the existing Inbox endpoints. The notice uses the existing assignment-notification switch and read receipt. The historical v21.3 snapshot had Inbox delivery; the current Development/Test Android Push release adds personal Web Push delivery as described above.
 
 ## Task conversation — v21 candidate
 

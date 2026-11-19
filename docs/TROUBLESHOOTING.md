@@ -21,6 +21,16 @@ Always start with [logical environment](ENVIRONMENTS.md), source/deployed SHA an
 
 Read-only Git checks and release escalation: [release/rollback](RELEASE-ROLLBACK.md). Recovery details and cleanup boundaries: [backup/restore](BACKUP-RESTORE.md).
 
+## PWA update and unconfirmed operations
+
+Open or unfinished Tasks in the database do not by themselves block a PWA update. The client protects open editors/attachments, active or possibly unconfirmed writes, and durable reassignment recovery. The generic update-not-confirmed message may also reflect a recovery-storage or service-worker activation error; it does not identify a specific Task.
+
+1. Save drafts, wait for active requests and open Taskuri. If **Reatribuiri de verificat** appears, use **Verifică rezultatul / anulează dacă nu s-a executat** or **Reîncarcă datele curente** as appropriate. Do not create another reassignment to resolve an unknown result.
+2. If the panel is absent, verify the previous action against current authorized server data when relevant. Server COMPLETED/PENDING receipts cannot prove the device-local recovery state, which may include another account's unreleased record. Do not erase site storage, credentials, operation IDs or browser data.
+3. With all work saved and no known unresolved operation, return to Acasă, update normally, and close/reopen the app normally (also close other saved Dev/Test app windows when needed). If the prompt/old control disappears, verify the loaded Web behavior. If still blocked, preserve the exact error and device/account evidence for diagnosis before another attempt.
+
+During the 19 November Task Push Android release, the Product Owner reported a generic warning and no recovery panel. Server receipts were all terminal for the named account; after normal update guidance the old Inbox sound control disappeared. Fresh physical Push alerts subsequently passed. Exact root cause of the initial warning was not established. [Release evidence](TASK-PUSH-ANDROID-DEVTEST-20261119.md#hosted-and-physical-checks)
+
 ## BEGIN and drain diagnostics — local candidate, 2026-11-15
 
 In the [local BEGIN correction](DATABASE-PRE-SQL-RECOVERY-20261027.md#begin-phase-correction--local-only-2026-11-15), `release_unresolved` records the allowlisted category, `first`, phase at marking and distinct category count. `first: true` identifies the initiating marker; secondary worker markers are not additional proof of uncertain transactions. `database_operation_failed` records only a fixed phase and safe code; `attachment_processing_cycle_failed` distinguishes `recover_stale` from `process_next`. No SQL, parameters, raw error or credentials are logged. Unknown codes/categories are redacted. A BEGIN error before the callback is recoverable without a new unresolved marker; an existing independently unresolved release stays closed. COMMIT/ROLLBACK or submitted SQL uncertainty still requires investigation, with no automatic replay/reset/restart. These diagnostics are not yet hosted and do not add continuous monitoring or change Railway health checks.

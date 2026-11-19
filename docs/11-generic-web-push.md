@@ -2,9 +2,9 @@
 
 > Referință de subsistem. Pentru starea curentă și autorizarea destinatarilor consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și [PERMISSIONS](PERMISSIONS.md). Rutarea largă pe roluri din etapele inițiale nu înlocuiește politicile canonice actuale pentru Taskuri, Cereri și aprobări linked. Activarea live se verifică separat.
 
-## Candidat local Task Push Android — 2026-11-19
+## Task Push Android — Development/Test, 2026-11-19
 
-Candidatul adaugă Web Push pentru preluarea Taskului, pornirea lucrului și mesajele din conversație. Schema rămâne PostgreSQL LEGACY v21. Cele trei tipuri extind fluxul existent de livrare, cu teste locale și acceptare Android fizică în așteptare. Implementarea v21.3 instalată anterior crea pentru aceste evenimente numai informări vizuale. [Ordinea instalării și revenirea](RELEASE-ROLLBACK.md#task-push-android--candidat-local)
+Release-ul `79c01fb178a66479c2ca0e54821401a21ba9aefc` este instalat pe Web și API în Development/Test. Preluarea Taskului, pornirea lucrului și mesajele din conversație folosesc fluxul existent Web Push, pe PostgreSQL LEGACY v21. Product Owner a confirmat toate cele trei alerte sonore Android cu PWA în fundal și navigarea corectă. Un service worker v21.3 poate omite cele trei tipuri necunoscute până la actualizare, fără retrimitere istorică. [Dovezi găzduite și acceptare](TASK-PUSH-ANDROID-DEVTEST-20261119.md) · [Ordinea instalării și revenirea](RELEASE-ROLLBACK.md#task-push-android--developmenttest)
 
 ## 1. Scop și condiții de utilizare
 

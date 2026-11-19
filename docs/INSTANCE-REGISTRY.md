@@ -1,8 +1,12 @@
 # Instance registry
 
+## Development/Test Task Push Android — 2026-11-19
+
+Railway project `talented-wisdom`, environment `d1e67287-4880-47c7-aae5-f98f48141298`, hosts logical Development/Test. API deployment `0e619ebe-74f3-440f-9690-c88f0493498f` and Web deployment `1cd850a9-b5a0-41e9-835b-322ac7a2438c` are SUCCESS at `79c01fb178a66479c2ca0e54821401a21ba9aefc`. Supabase `ogjorcenpvkrknjvarve` retains PostgreSQL 17.6 LEGACY v21. Existing photos and Push remain enabled. No staged change or automatic deployment of the approved branch was observed. The three new Task Push types passed physical Android tests. See [exact execution, rollback and acceptance](TASK-PUSH-ANDROID-DEVTEST-20261119.md).
+
 ## Development/Test Task UX v21.3 — 2026-11-18
 
-Railway project `talented-wisdom` and environment `d1e67287-4880-47c7-aae5-f98f48141298` are the logical Development/Test host. API deployment `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` and Web deployment `e0cc1762-7725-4c13-8352-74109654a947` both serve `971121565b1d546c59e9eea0352837c4ce8284d7`. Photos are enabled by the API start command on Development/Test. See [attachment activation and recovery](TASK-UX-V21-3-DEVTEST-20261118.md#attachment-activation--developmenttest-2026-11-18). Supabase project `ogjorcenpvkrknjvarve` reports PostgreSQL 17.6 with LEGACY ledger 1–21. Auto Deploy is disabled on both services. See [exact release and rollback identities](TASK-UX-V21-3-DEVTEST-20261118.md).
+At this historical checkpoint API deployment `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` and Web deployment `e0cc1762-7725-4c13-8352-74109654a947` both served `971121565b1d546c59e9eea0352837c4ce8284d7`; they remain rollback-capable per the latest release. Photos were enabled by the API start command on Development/Test. See [attachment activation and recovery](TASK-UX-V21-3-DEVTEST-20261118.md#attachment-activation--developmenttest-2026-11-18). Supabase project `ogjorcenpvkrknjvarve` reported PostgreSQL 17.6 with LEGACY ledger 1–21. Auto Deploy was disabled on both services. See [exact release and rollback identities](TASK-UX-V21-3-DEVTEST-20261118.md).
 
 ## Development/Test v20 — deployed, partial acceptance, 2026-10-20
 
