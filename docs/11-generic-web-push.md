@@ -2,6 +2,10 @@
 
 > Referință de subsistem. Pentru starea curentă și autorizarea destinatarilor consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și [PERMISSIONS](PERMISSIONS.md). Rutarea largă pe roluri din etapele inițiale nu înlocuiește politicile canonice actuale pentru Taskuri, Cereri și aprobări linked. Activarea live se verifică separat.
 
+## Task Push Android — Development/Test, 2026-11-19
+
+Release-ul `79c01fb178a66479c2ca0e54821401a21ba9aefc` a introdus cele trei tipuri în Development/Test. API rămâne la acest SHA; Web rulează ulterior `858044309e0e24cac6034f5ceb71505ea3a49bd6` fără modificări ale codului Push/service worker. Preluarea Taskului, pornirea lucrului și mesajele din conversație folosesc fluxul existent Web Push, pe PostgreSQL LEGACY v21. Product Owner a confirmat toate cele trei alerte sonore Android cu PWA în fundal și navigarea corectă la release-ul anterior. La release-ul Web-only ulterior, problema nouă, preluarea, startul, conversația, redeschiderea și închiderea au produs 73 livrări SENT pe lanțul sintetic, fără duplicate; verificarea fizică a noului UX rămâne deschisă. Un service worker v21.3 poate omite cele trei tipuri necunoscute până la actualizare, fără retrimitere istorică. [Dovezi Android anterioare](TASK-PUSH-ANDROID-DEVTEST-20261119.md) · [Verificarea Web ulterioară](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md)
+
 ## 1. Scop și condiții de utilizare
 
 Generic Web Push trimite notificări operaționale utilizatorilor Barrel Hub chiar dacă PWA nu este deschisă.
@@ -23,6 +27,9 @@ Pentru notificările de Task, titlul generic afișat de service worker este nume
 | Tip | Destinatar | Text | URL permis |
 |---|---|---|---|
 | `TASK_ASSIGNED` | Executantul nou | „Ai primit un task nou.” | `/tasks?taskId=<UUID>` |
+| `TASK_ACKNOWLEDGED` | Autorul atribuirii curente, dacă este diferit de executant și păstrează dreptul de citire | „Un task a fost preluat.” | `/tasks?taskId=<UUID>` |
+| `TASK_STARTED` | Managerii cu autoritate actuală de management READ asupra Taskului | „Lucrul la un task a început.” | `/tasks?taskId=<UUID>` |
+| `TASK_CONVERSATION_MESSAGE` | Executantul curent și managerii autorizați care au fost destinatarii mesajului, cu excluderea autorului | „Ai un mesaj nou în conversația unui task.” | `/tasks?taskId=<UUID>&conversation=1` |
 | `TASK_REASSIGNED` | Noul executant | „Ți-a fost reatribuit un task.” | `/tasks?taskId=<UUID>` |
 | `TASK_RESUME_PLAN_CONFIRMED` | Executantul curent | „Managerul a confirmat planul de reluare.” | `/tasks?taskId=<UUID>` |
 | `TASK_DEADLINE_UPDATED` | Executantul curent | „Termenul taskului tău a fost actualizat.” | `/tasks?taskId=<UUID>` |
@@ -56,13 +63,11 @@ Eligibilitatea destinatarilor este revalidată prin politicile backend canonice 
 Sistemul nu trimite Web Push pentru:
 
 - `MARK_SEEN`;
-- `task.acknowledge`;
-- `task.start`;
 - simpla vizualizare a unei pagini;
 - schimbări read/unread în Inbox;
 - polling sau summary.
 
-`task.resume` produce `TASK_RESUMED` pentru managerii operaționali autorizați, iar `request.created` produce unul dintre `APPROVAL_REQUEST_SUBMITTED`, `PROBLEM_REPORT_SUBMITTED` sau `SUGGESTION_SUBMITTED`, în funcție de tipul Cererii. Inboxul din aplicație și Web Push rămân mecanisme distincte.
+`task.resume` produce `TASK_RESUMED` pentru managerii operaționali autorizați, iar `request.created` produce unul dintre `APPROVAL_REQUEST_SUBMITTED`, `PROBLEM_REPORT_SUBMITTED` sau `SUGGESTION_SUBMITTED`, în funcție de tipul Cererii. În candidatul Android, preluarea, pornirea și conversația au evenimente Push create direct din informările personale noi. Evenimentele lifecycle istorice `task.acknowledge` și `task.start` rămân excluse din producerul generic. Inboxul păstrează starea citit/necitit independent de livrarea Push.
 
 ## 4. Arhitectură și flux
 
@@ -79,6 +84,8 @@ business lifecycle
   -> service worker PWA
   -> notificare Android/browser
 ```
+
+Pentru cele trei informări personale din candidatul Android, tranzacția care inserează rândurile noi în `manager_notifications` înregistrează direct câte un `push.task.*` în `outbox_events` când `WEB_PUSH_DELIVERY_ENABLED=true`. Legătura este ID-ul informării individuale. Workerul existent materializează livrările per subscripție. `TASK_ASSIGNMENT_NOTIFICATIONS_ENABLED` controlează generarea informărilor pentru preluare și pornire, iar `TASK_CONVERSATION_ENABLED` controlează disponibilitatea conversației. Citirea informării nu pornește livrarea.
 
 Fluxul deadline este:
 
@@ -112,7 +119,7 @@ Activarea inițială creează idempotent markerul:
 
 Producerul procesează numai evenimente lifecycle produse după momentul cutover. Evenimentele existente anterior nu generează notificări retroactive. Scannerul deadline ignoră și termenele care erau deja expirate înainte de cutover.
 
-Outboxul istoric nu trebuie republicat sau modificat retroactiv pentru activarea Push.
+Outboxul istoric nu trebuie republicat sau modificat retroactiv pentru activarea Push. Pentru cele trei tipuri personale noi, producerul înregistrează numai intențiile aferente informărilor inserate de tranzacția curentă, cu expirarea absolută calculată din timpul informării și `PUSH_TTL_SECONDS` (implicit 300 secunde). Workerul verifică expirarea înainte de materializare și înainte de trimitere. TTL-ul transmis providerului este limitat la timpul rămas. Mesajele și informările generate înainte de candidat sau în timpul revenirii la v21.3 își păstrează istoricul și starea de citire.
 
 ## 6. Modelul de date
 
@@ -168,11 +175,12 @@ Protecțiile persistente sunt:
 
 - evenimentul Push derivat din lifecycle folosește o cheie care include tipul sursă, ID-ul evenimentului sursă și destinatarul;
 - cheia deadline include `taskId` și `dueAt` canonicalizat UTC;
+- pentru cele trei tipuri personale, cheia persistentă `push.task.notice:<ID informare>` deduplică intenția per destinatar și eveniment real;
 - un delivery este unic per eveniment Push și subscripție;
 - două instanțe worker folosesc `FOR UPDATE SKIP LOCKED` la claim;
 - claim-ul actualizează atomic statusul, lease-ul, momentul încercării și `attempt_count`.
 
-Web Push oferă semantică at-least-once, nu exact-once absolut. Providerul poate accepta mesajul înainte ca aplicația să poată persista `SENT`.
+Web Push nu oferă garanție absolută de livrare unică. Providerul poate accepta mesajul înainte ca aplicația să poată persista `SENT`. Pentru cele trei tipuri personale se reutilizează marcajul durabil `ASSIGNMENT_DISPATCH_STARTED`, înregistrat înainte de apelul providerului. Dacă rezultatul este incert, workerul păstrează dovada și împiedică retrimiterea automată după expirarea lease-ului. Confirmările de eșec urmează politica existentă de retry în limita TTL. Fiecare notificare are un tag stabil derivat din ID-ul evenimentului.
 
 ## 8. Revalidarea înainte de trimitere
 
@@ -187,7 +195,7 @@ Existența unui delivery nu este suficientă pentru trimitere. Imediat înainte 
 - statusul și timestampul lifecycle așteptat;
 - `dueAt` și starea deadline pentru notificările overdue.
 
-Dacă oricare condiție nu mai este validă, delivery-ul devine `CANCELLED`, cu un cod de motiv, iar providerul nu este apelat.
+Dacă oricare condiție nu mai este validă, delivery-ul devine `CANCELLED`, cu un cod de motiv, iar providerul nu este apelat. Pentru preluare se verifică suplimentar ciclul neîncheiat al atribuirii și destinatarul informării. Pentru pornire se aplică autoritatea managerială curentă, iar pentru mesaje se aplică participarea curentă la conversație, existența mesajului, expedierea de către alt utilizator și disponibilitatea conversației. Taskul, utilizatorul, cataloagele relevante și subscripția sunt blocate împreună cu verificarea și apelul limitat către provider. [Politica de permisiuni](PERMISSIONS.md#task-push-android--local-candidate)
 
 ## 9. Provider, retry și lease recovery
 
@@ -294,6 +302,8 @@ Interfața folosește `vite-plugin-pwa` cu strategia `injectManifest` și un ser
 - Service workerul conține handler-ele `push` și `notificationclick`.
 - Notificările de Task folosesc numele produsului drept titlu generic; toate notificările folosesc iconul PWA din profilul de brand selectat la build/deployment.
 - La click, aplicația navighează și focalizează un client existent sau deschide un client nou numai pentru o țintă allowlisted.
+- Conversația folosește legătura autorizată spre Task cu `conversation=1`. Textul alertei este generic, iar detaliile se accesează după autentificare și verificarea accesului la Task.
+- Candidatul Android folosește notificările de sistem și opțiunile audio implicite ale browserului. Sunetul și afișarea în fundal depind de permisiunile și setările Android. [Notification options](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerRegistration/showNotification)
 
 ## 17. Monitoring și troubleshooting
 

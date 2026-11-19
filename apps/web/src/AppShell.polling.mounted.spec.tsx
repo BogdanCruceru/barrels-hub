@@ -21,6 +21,7 @@ type CounterPath = typeof paths[number];
 type Pending = {
   path: CounterPath;
   authorization: string | null;
+  search: URLSearchParams;
   resolve: (response: Response) => void;
   reject: (error: Error) => void;
 };
@@ -73,7 +74,8 @@ beforeEach(() => {
   identity.principal = { userId: "user-a", displayName: "Synthetic", roles: ["STAFF"], locationIds: ["location-a"] };
   calls = []; active = new Map(); maxima = new Map();
   vi.stubGlobal("fetch", vi.fn<typeof fetch>((input, init) => {
-    const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname.replace(/^\/api\/v1/, "");
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    const path = url.pathname.replace(/^\/api\/v1/, "");
     if (!paths.includes(path as CounterPath)) throw new Error(`Unexpected HTTP route ${path}`);
     expect(init?.method ?? "GET").toBe("GET");
     const authorization = new Headers(init?.headers).get("Authorization");
@@ -82,16 +84,38 @@ beforeEach(() => {
     active.set(key, (active.get(key) ?? 0) + 1);
     maxima.set(key, Math.max(maxima.get(key) ?? 0, active.get(key) ?? 0));
     return new Promise<Response>((resolve, reject) => {
-      calls.push({ path: path as CounterPath, authorization, resolve, reject });
+      calls.push({ path: path as CounterPath, authorization, search: url.searchParams, resolve, reject });
     }).finally(() => active.set(key, (active.get(key) ?? 1) - 1));
   }));
 });
 afterEach(async () => {
   await mounted?.unmount(); mounted = undefined;
-  vi.useRealTimers(); vi.unstubAllGlobals(); restoreAct();
+  vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); restoreAct();
 });
 
 describe("AppShell counter forward progress through real HTTP", () => {
+  it("selects personal conversation and acknowledgement information when computing the Inbox badge", async () => {
+    await start();
+    const overview = request(paths[2], 0);
+    expect(overview.search.get("includeConversation")).toBe("1");
+    expect(overview.search.get("includeAcknowledgements")).toBe("1");
+    expect(overview.search.get("includeTaskStarted")).toBe("1");
+    const entries = [
+      { kind: "conversation", id: "c1", taskId: "chat-task", read: false, action: false },
+      { kind: "conversation", id: "c2", taskId: "chat-task", read: false, action: false },
+      { kind: "assignment", id: "a1", taskId: "ack-task", assignmentType: "TASK_ACKNOWLEDGED", read: false, action: false },
+      { kind: "conversation", id: "c3", taskId: "action-task", read: false, action: false },
+      { kind: "manager", id: "m1", taskId: "action-task", read: false, action: true },
+      { kind: "conversation", id: "c4", taskId: "read-task", read: true, action: false },
+      { kind: "justification", id: "j1", taskId: "older-closed-task", read: false, action: false },
+    ];
+    overview.resolve(new Response(JSON.stringify({ tasks: [], entries, actionCount: 1, unreadInformationCount: 5 }), {
+      headers: { "Content-Type": "application/json" },
+    }));
+    await flushReact();
+    expect(badge(paths[2])).toBe("3");
+  });
+
   it("does not issue reads queued by the discarded StrictMode effect", async () => {
     mounted = await mountReact(<StrictMode>{shell()}</StrictMode>);
     await flushReact();

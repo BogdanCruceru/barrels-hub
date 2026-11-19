@@ -31,7 +31,7 @@ describe.skipIf(!harness.target.allowed)('additive v20 migration on real disposa
     }};
     await applySchemaMigrationV20(executor,true);
   });
-  it('preserves v19 data/provenance/ledger, creates no events or notifications, then verifies and safely restarts',async()=>{
+  it('preserves v19 data/provenance/ledger and leaves current-schema startup to the separately authorized migration',async()=>{
     const {db,created}=await fixture();
     const id=randomUUID();
     await db.query("INSERT INTO audit_events(id,actor_id,action,resource_id,resource_type,occurred_at,metadata) VALUES($1,$2,'synthetic.original',$3,'synthetic',now(),'{\"preserved\":true}')",[id,randomUUID(),randomUUID()]);
@@ -48,7 +48,7 @@ describe.skipIf(!harness.target.allowed)('additive v20 migration on real disposa
     await migrate(db);
     expect((await db.query('SELECT count(*)::int n FROM schema_migrations WHERE version=20')).rows[0]!.n).toBe(1);
     const restarted=new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:created.connectionString,API_SCHEMA_POLICY:'verify'}));
-    try { await restarted.onModuleInit();expect(await restarted.readiness()).toBe(true); }
+    try { await expect(restarted.onModuleInit()).rejects.toThrow("migration is not authorized"); }
     finally { await restarted.onApplicationShutdown(); }
   },60000);
   it('verify-only startup refuses v19 without applying v20',async()=>{

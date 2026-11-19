@@ -332,8 +332,8 @@ describe("Task approvals UI", () => {
   it.each(["ACKNOWLEDGED", "IN_PROGRESS", "BLOCKED"] as const)("allows only the acknowledged current assignee in %s", async status => {
     await render(principal, { ...task, status });
     expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).not.toBeNull();
-    expect(mounted.container.textContent).toContain("Nu există aprobări pentru acest task.");
-    expect(button("Reîncarcă aprobările")).toBeDefined();
+    expect(mounted.container.textContent).not.toContain("Nu există aprobări pentru acest task.");
+    expect(mounted.container.textContent).not.toContain("Reîncarcă aprobările");
     expect(button("Solicită aprobare")).toBeDefined();
     await mounted.rerender(<TaskApprovalsPanel task={{ ...task, status, assigneeId: "other" }} principal={principal} token="test" />);
     expect(mounted.container.textContent).not.toContain("Solicită aprobare");
@@ -371,11 +371,11 @@ describe("Task approvals UI", () => {
     expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).toBeNull();
   });
 
-  it("restores the empty approvals section when takeover is confirmed", async () => {
+  it("offers the approval action after confirmed takeover without an empty listing", async () => {
     await render(principal, { ...task, status: "ASSIGNED", acknowledgedAt: undefined });
     expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).toBeNull();
     await mounted.rerender(<TaskApprovalsPanel task={{ ...task, status: "ACKNOWLEDGED" }} principal={principal} token="test" />);
-    expect(mounted.container.textContent).toContain("Nu există aprobări pentru acest task.");
+    expect(mounted.container.textContent).not.toContain("Nu există aprobări pentru acest task.");
     expect(button("Solicită aprobare")).toBeDefined();
   });
 
@@ -634,10 +634,10 @@ describe("Task approvals UI", () => {
     expect(control("Ce trebuie aprobat").value).toBe("");
     expect(api.getTaskApprovalOptions).not.toHaveBeenCalled();
   });
-  it("renders section, empty state and no editable canonical Location or source Task", async () => {
+  it("renders the create form without an empty listing or editable canonical Location or source Task", async () => {
     await render({ ...principal, roles: ["TECHNICAL"] });
     await openCreate();
-    expect(mounted.container.textContent).toContain("Nu există aprobări");
+    expect(mounted.container.textContent).not.toContain("Nu există aprobări");
     expect(control<HTMLInputElement>("Necesară pentru finalizarea taskului").checked).toBe(true);
     expect(
       mounted.container.querySelector('[name="locationId"], [name="sourceTaskId"]'),
@@ -724,7 +724,7 @@ describe("Task approvals UI", () => {
     await render({ ...principal, userId: "other", roles: ["TECHNICAL"] });
     expect(mounted.container.textContent).toContain("Cererea nu a putut");
     await dispatchClick(button("Reîncarcă aprobările"));
-    expect(mounted.container.textContent).toContain("Nu există aprobări");
+    expect(mounted.container.querySelector('section[aria-label="Aprobări"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain("Solicită aprobare");
   });
   it.each([

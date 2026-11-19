@@ -1,6 +1,7 @@
 import { applySchemaMigrationV19 } from "./schema-v19";
 import { applySchemaMigrationV20 } from "./schema-v20";
-import { connectionTag, schemaPolicy, type ReleaseState } from "../release/release-state";
+import { applySchemaMigrationV21 } from "./schema-v21";
+import { connectionTag, safeReleaseErrorCode, schemaPolicy, type ReleaseState } from "../release/release-state";
 import { mkdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -1196,16 +1197,22 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       }
       if (state.origin === "CLEAN_BASELINE") {
         this.assertCleanDemoDisabled();
+        if (state.version < 20) {
+          await this.runSchemaMigrationV18();
+          await this.runSchemaMigrationV19();
+          await this.runSchemaMigrationV20();
+        }
+        await this.runSchemaMigrationV21();
+        return;
+      }
+      if (state.version < 20) {
+        await this.runLegacyMigrations();
+        await this.runSchemaMigrationV17();
         await this.runSchemaMigrationV18();
         await this.runSchemaMigrationV19();
         await this.runSchemaMigrationV20();
-        return;
       }
-      await this.runLegacyMigrations();
-      await this.runSchemaMigrationV17();
-      await this.runSchemaMigrationV18();
-      await this.runSchemaMigrationV19();
-      await this.runSchemaMigrationV20();
+      await this.runSchemaMigrationV21();
     });
     this.logger.log(this.storage + " conectat; schema v" + CURRENT_SCHEMA_VERSION + " este pregatita.");
   }
@@ -1366,6 +1373,17 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     });
   }
 
+  private async runSchemaMigrationV21(): Promise<void> {
+    if (this.pglite) {
+      await this.pgliteTransaction(db => applySchemaMigrationV21(db, false));
+      return;
+    }
+    await this.transaction(async tx => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v21'))");
+      await applySchemaMigrationV21({ query: tx.query.bind(tx), exec: async sql => { await tx.query(sql); } }, true);
+    });
+  }
+
   /** The single authority for migration coverage; never fabricate historical ledger entries. */
   async schemaState(): Promise<SchemaState> {
     return classifySchema(this.schemaExecutor(), this.persistentEngine(), this.providerProfile());
@@ -1432,6 +1450,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await applySchemaMigrationV19(db, this.persistentEngine() === "postgres");
         await applySchemaMigrationV20(db, this.persistentEngine() === "postgres");
         await this.initializationPhase("after-v20");
+        await applySchemaMigrationV21(db, this.persistentEngine() === "postgres");
+        await this.initializationPhase("after-v21");
         await assertZeroOperationalRows(db);
         await this.initializationPhase("before-commit");
         return { status: "INITIALIZED" as const };
@@ -1584,6 +1604,12 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       ["57P01", "57P02", "57P03", "ECONNRESET", "EPIPE", "ETIMEDOUT"].includes(code));
   }
 
+  private logOperationFailure(phase: "statement" | "begin" | "callback" | "commit" | "rollback", error: unknown): void {
+    try {
+      this.logger.error({ event: "database_operation_failed", phase, code: safeReleaseErrorCode(error) });
+    } catch { /* Diagnostics must not change transaction or uncertainty handling. */ }
+  }
+
   private async queryUntracked<Row extends QueryResultRow>(text:string,values:readonly unknown[]):Promise<QueryResult<Row>> {
     if (this.pool) {
       const client = await this.acquireConnection();
@@ -1594,6 +1620,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       try { return await client.query<Row>(text, [...values]); }
       catch (error) {
         failed = true;
+        this.logOperationFailure("statement", error);
         if (this.statementOutcomeUnknown(error)) this.release?.markUnresolved("database_statement_outcome_unknown");
         throw error;
       } finally {
@@ -1606,6 +1633,7 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         const result = await this.pglite.query<Row>(text, [...values] as never[]);
         return result as unknown as QueryResult<Row>;
       } catch (error) {
+        this.logOperationFailure("statement", error);
         if (this.statementOutcomeUnknown(error)) this.release?.markUnresolved("database_statement_outcome_unknown");
         throw error;
       }
@@ -1625,22 +1653,31 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       let failed=false;
       const onError=()=>{failed=true;};
       client.on("error",onError);
-      let committing=false;
+      let phase: "begin" | "callback" | "commit" = "begin";
       try {
         await client.query("BEGIN");
+        phase = "callback";
         const result = await work({
           query: <Row extends QueryResultRow = QueryResultRow>(
             text: string,
             values: readonly unknown[] = [],
           ) => client.query<Row>(text, [...values]),
         });
-        committing=true;
+        phase = "commit";
         await client.query("COMMIT");
         return result;
       } catch (error) {
         failed=true;
-        if(committing)this.release?.markUnresolved("database_commit_unknown");
-        try { await client.query("ROLLBACK"); } catch { this.release?.markUnresolved("database_rollback_unknown"); }
+        this.logOperationFailure(phase, error);
+        // BEGIN may have reached PostgreSQL, but the callback has not started.
+        // Discard this empty transaction's connection without replaying any SQL.
+        if (phase === "begin") throw error;
+        if (phase === "commit") this.release?.markUnresolved("database_commit_unknown");
+        try { await client.query("ROLLBACK"); }
+        catch (rollbackError) {
+          this.logOperationFailure("rollback", rollbackError);
+          this.release?.markUnresolved("database_rollback_unknown");
+        }
         throw error;
       } finally {
         client.removeListener("error",onError);

@@ -161,14 +161,14 @@ export function AttachmentPanel({
   const load = useCallback(async (): Promise<void> => {
     if (
       getAttachmentFeatureAvailability() === "disabled" ||
-      !lifecycleSnapshotRef.current.expanded
+      (targetType !== "task" && !lifecycleSnapshotRef.current.expanded)
     ) {
       return;
     }
     await runFencedAttachmentRequest({
       fence: requestFence,
       isApplicable: () =>
-        getAttachmentFeatureAvailability() !== "disabled" && lifecycleSnapshotRef.current.expanded,
+        getAttachmentFeatureAvailability() !== "disabled" && (targetType === "task" || lifecycleSnapshotRef.current.expanded),
       onComplete() {
         setLoaded(true);
         setLoading(false);
@@ -196,8 +196,7 @@ export function AttachmentPanel({
     if (
       targetType !== "task" ||
       !allowTaskSourceReportRead ||
-      getAttachmentFeatureAvailability() === "disabled" ||
-      !lifecycleSnapshotRef.current.expanded
+      getAttachmentFeatureAvailability() === "disabled"
     ) {
       return;
     }
@@ -205,9 +204,7 @@ export function AttachmentPanel({
       fence: sourceReportFence,
       isApplicable: () =>
         targetType === "task" &&
-        allowTaskSourceReportRead &&
-        getAttachmentFeatureAvailability() !== "disabled" &&
-        lifecycleSnapshotRef.current.expanded,
+        allowTaskSourceReportRead && getAttachmentFeatureAvailability() !== "disabled",
       onComplete() {
         setSourceReportLoaded(true);
         setSourceReportLoading(false);
@@ -317,8 +314,8 @@ export function AttachmentPanel({
   }, [availability, requestFence, sourceReportFence]);
 
   useEffect(() => {
-    if (attachmentContextActive && !loaded && availability !== "disabled") void load();
-  }, [attachmentContextActive, availability, load, loaded]);
+    if ((targetType === "task" || attachmentContextActive) && !loaded && availability !== "disabled") void load();
+  }, [attachmentContextActive, availability, load, loaded, targetType]);
 
   useEffect(() => {
     if (attachmentContextActive && targetType === "task" && !blockageHistoryLoaded) {
@@ -344,7 +341,6 @@ export function AttachmentPanel({
 
   useEffect(() => {
     if (
-      expanded &&
       targetType === "task" &&
       allowTaskSourceReportRead &&
       !sourceReportLoaded &&
@@ -355,7 +351,6 @@ export function AttachmentPanel({
   }, [
     allowTaskSourceReportRead,
     availability,
-    expanded,
     loadSourceReport,
     sourceReportLoaded,
     targetType,
@@ -448,18 +443,24 @@ export function AttachmentPanel({
       >
         <h4>Blocaj</h4>
         <p className="task-blockage-reason">
-          <strong>Motivul blocajului:</strong> {episode.reason}
+          <strong>Motivul blocajului:</strong> <span className="task-authored-text">{episode.reason}</span>
         </p>
         {renderBlockageEvidence(episode)}
       </section>
     );
   }
 
-  const hasUploadSurface =
-    (allowRequestUpload && targetType === "request") ||
-    ((allowTaskBlockageUpload || allowTaskProgressUpload || allowTaskResolutionUpload) &&
-      targetType === "task");
-  if (availability === "disabled" && !hasUploadSurface && targetType !== "task") return null;
+  const sourceReportAvailable = !allowTaskSourceReportRead ||
+    (sourceReportLoaded && !sourceReportLoading && !sourceReportError);
+  const photoCountUnavailable = availability === "disabled" || error ||
+    (allowTaskSourceReportRead && sourceReportError);
+  const photoCount = availability === "enabled" && loaded && !loading && !error && sourceReportAvailable
+    ? new Set([...attachments, ...(allowTaskSourceReportRead ? sourceReportAttachments : [])]
+      .filter(photo => photo.status === "AVAILABLE" &&
+        (photo.normalizedMimeType === "image/jpeg" || photo.normalizedMimeType === "image/png"))
+      .map(photo => photo.id)).size
+    : photoCountUnavailable ? 0 : undefined;
+  const photoLabel = photoCount === undefined ? taskPhotoLabel : `${taskPhotoLabel} (${photoCount})`;
 
   return (
     <section className="attachment-panel">
@@ -472,7 +473,7 @@ export function AttachmentPanel({
           <h3>Blocaj</h3>
           <p className="task-blockage-reason">
             <strong>Motivul blocajului:</strong>{" "}
-            {taskBlockReason ?? currentBlockageEpisode?.reason ?? "Motiv indisponibil."}
+            <span className="task-authored-text">{taskBlockReason ?? currentBlockageEpisode?.reason ?? "Motiv indisponibil."}</span>
           </p>
           {blockageHistoryLoading && !blockageHistoryLoaded ? (
             <p aria-live="polite">Se încarcă dovezile blocajului…</p>
@@ -496,7 +497,7 @@ export function AttachmentPanel({
       ) : null}
       {availability === "disabled" && targetType !== "task" ? (
         <p className="muted" role="status">
-          Fotografiile nu sunt disponibile momentan.
+          {photoLabel}. Fotografiile nu sunt disponibile momentan.
         </p>
       ) : (
         <button
@@ -507,29 +508,24 @@ export function AttachmentPanel({
             lifecycleSnapshotRef.current.expanded =
               nextExpanded || (promoteTaskBlockagePanel && targetType === "task");
             if (!nextExpanded && !promoteTaskBlockagePanel) {
-              requestFence.invalidate();
               blockageHistoryFence.invalidate();
-              sourceReportFence.invalidate();
-              setLoading(false);
               setBlockageHistoryLoading(false);
-              setSourceReportLoading(false);
-            } else if (!nextExpanded) {
-              sourceReportFence.invalidate();
-              setSourceReportLoading(false);
-            } else if (loaded) {
+              if (targetType === "request") {
+                requestFence.invalidate();
+                setLoading(false);
+              }
+            } else if (nextExpanded && loaded) {
               if (targetType === "task") void refreshTaskAttachmentContext();
               else void load();
-              if (sourceReportLoaded && allowTaskSourceReportRead && targetType === "task") {
-                void loadSourceReport();
-              }
-            } else if (targetType === "task" && blockageHistoryLoaded) {
+              if (sourceReportLoaded && sourceReportError) void loadSourceReport();
+            } else if (nextExpanded && targetType === "task" && blockageHistoryLoaded) {
               void loadBlockageHistory();
             }
             setExpanded(nextExpanded);
           }}
           type="button"
         >
-          {taskPhotoLabel}{loaded ? ` (${attachments.length})` : ""}
+          {photoLabel}
         </button>
       )}
       {(availability !== "disabled" || targetType === "task") && expanded ? (

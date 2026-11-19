@@ -720,8 +720,9 @@ export function listRequestManagementLocations(token: string): Promise<string[]>
   return request("/requests/management-locations", authorized(token));
 }
 
-export function listRequestAssignmentDivisionOptions(token: string, locationId: string): Promise<TaskAssignmentDivisionOptionDto[]> {
+export function listRequestAssignmentDivisionOptions(token: string, locationId: string, requestId?: string): Promise<TaskAssignmentDivisionOptionDto[]> {
   const params = new URLSearchParams({ locationId });
+  if (requestId) params.set("requestId", requestId);
   return request(`/requests/request-assignment-options/divisions?${params}`, authorized(token));
 }
 
@@ -742,8 +743,8 @@ export function listAssignmentEligibleAssignees(
   );
 }
 
-export function listTasks(token: string): Promise<TaskDto[]> {
-  return request<TaskDto[]>("/requests/tasks", authorized(token));
+export function listTasks(token: string, options?: Pick<RequestInit, "cache" | "signal">): Promise<TaskDto[]> {
+  return request<TaskDto[]>("/requests/tasks", authorized(token, options));
 }
 
 export function getTaskFilterOptions(token: string): Promise<TaskFilterCatalogDto> {
@@ -1138,9 +1139,27 @@ export function respondTaskJustification(token: string, taskId: string, requestI
 }
 
 export const listManagerialWorkload = (token:string) => request<ManagerialWorkloadItemDto[]>("/managerial-workload",authorized(token));
-export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications",authorized(token));
+export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications?includeAcknowledgements=1&includeTaskStarted=1",authorized(token));
 
 
-export const getAttentionOverview = (token:string) => request<import("@barrels/contracts").AttentionOverviewDto>("/attention-overview",authorized(token));
+export function getTaskConversation(token: string, taskId: string, history: boolean, before?: string, signal?: AbortSignal) {
+  const query = new URLSearchParams(history ? { history: "1" } : {});
+  if (before) query.set("before", before);
+  const path = `/requests/tasks/${encodeURIComponent(taskId)}/conversation`;
+  return request<import("@barrels/contracts").TaskConversationDto>(
+    query.size ? `${path}?${query}` : path, authorized(token, { cache: "no-store", signal }),
+  );
+}
+
+export function sendTaskConversationMessage(token: string, taskId: string, input: import("@barrels/contracts").TaskConversationMessageInput) {
+  return request<import("@barrels/contracts").TaskConversationMessageDto>(
+    `/requests/tasks/${encodeURIComponent(taskId)}/conversation`, authorized(token, { method: "POST", body: JSON.stringify(input) }),
+  );
+}
+
+export const getAttentionOverview = (token: string, includeConversation = false) =>
+  request<import("@barrels/contracts").AttentionOverviewDto>(
+    includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1" : "/attention-overview", authorized(token),
+  );
 export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>
   request<import("@barrels/contracts").MarkInformationReadResultDto>("/information-read",{...authorized(token),method:"POST",body:JSON.stringify({items})});

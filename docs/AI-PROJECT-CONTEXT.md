@@ -1,11 +1,35 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Client Production v21 consolidation — local preparation, 2026-11-19
+
+Client Production read-only identity: API `56494d3889360f4795ccc93d04aaf73e93e412e5`, Web `2bdd69898676d6129fb0fd9cca08e9769fcc5f91`, PostgreSQL 17.6 LEGACY v20. The Product Owner selected the accepted Development/Test API `79c01fb178a66479c2ca0e54821401a21ba9aefc` and Web `858044309e0e24cac6034f5ceb71505ea3a49bd6` as promotion inputs. Branch `codex/client-consolidated-v21-20261119` preserves both divergent histories, Client approval/iPhone/BEGIN fixes and the legacy brand. Local Client-bound one-shot migration, focused tests, historical public-schema restore/migration and independent v21.3 fallback passed. The exact old API refuses v21; after commit use a verified v21-compatible API, never the old v20 deployment. The 16 November checkpoint is historical and does not cover new writes or certify full provider/Vault/auth/Storage recovery. **Publication and installation remain BLOCKED** pending fresh protected checkpoint/restore and separate approval; Update Manager not eligible for this combined migration. See [consolidated preparation, exact target and release gates](CLIENT-CONSOLIDATED-V21-RELEASE-PREPARATION-20261119.md). No hosted write/config/deployment or other-instance change. Earlier dated observations below are historical when superseded.
+
+## Task UX — conversation-based resolution correction, Development/Test, 2026-11-19
+
+Development/Test Web runs approved `858044309e0e24cac6034f5ceb71505ea3a49bd6` from `codex/task-correction-conversation`, while API stays `79c01fb178a66479c2ca0e54821401a21ba9aefc` and PostgreSQL LEGACY v21. Managers can open chat from Inbox or Task review, explicitly select their own persisted post-resolution message, preview the official reason and confirm the existing `REOPEN` action with the reviewed version and idempotency key. API/authorization, Push, attachments and follow-up contracts are unchanged; the new Web correction requires existing conversation access. Hosted synthetic correction, current-cycle filtering, history, follow-up, close, photos, provider Push delivery and 390/1440 px visuals passed. Physical Android UX acceptance is pending. [Execution, evidence and limits](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md) · [Web-only rollback](RELEASE-ROLLBACK.md#conversation-based-resolution-correction--developmenttest-web-only).
+
+## Task Push Android — Development/Test, 2026-11-19
+
+At the earlier accepted checkpoint, Development/Test API and Web ran `79c01fb178a66479c2ca0e54821401a21ba9aefc` on LEGACY v21, with existing Push, Inbox, conversation and photographs enabled. The API remains at this SHA; the later Web-only release above preserves the Push behavior. Task takeover, start and chat use personal Web Push; local Inbox conversation sound is removed. Product Owner confirmed all three prior alerts on Android with system sound in background and correct navigation. See [exact deployments and acceptance](TASK-PUSH-ANDROID-DEVTEST-20261119.md), [delivery architecture](11-generic-web-push.md#task-push-android--developmenttest-2026-11-19) and [release/rollback order](RELEASE-ROLLBACK.md#task-push-android--developmenttest).
+
+## Development/Test Task UX v21.3 — 2026-11-18
+
+At this historical checkpoint, Development/Test API and Web ran `971121565b1d546c59e9eea0352837c4ce8284d7` on LEGACY v21. The hosted test verified the division menu and saved selection, Inbox filtering and order, authorized progress notices, conversation and read receipts. Physical-device acceptance for that UX checkpoint was pending. The subsequent API-only configuration deployment `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` enabled photographs using the existing private bucket. Hosted request, progress and resolution uploads and access checks passed; the setting is retained in the latest release above. See [verified activation and recovery](TASK-UX-V21-3-DEVTEST-20261118.md#attachment-activation--developmenttest-2026-11-18).
+
 - Context status: MAINTAINED
-- Last context review: 2026-10-22
+- Last context review: 2026-11-19 (Client consolidated local preparation and read-only target checks; protected production release still gated; Development/Test hosted evidence retained)
 - Repository source of truth: YES
 - ChatGPT Project Sources require refresh after relevant repository changes.
 
 The real repository and infrastructure state override historical values recorded in documentation.
+
+## Task detail and conversation — v21 Development/Test release history
+
+The [Task detail specification](05-ui-spec.md#task-detail-and-conversation--v21-candidate) covers the compact Work UI. Task conversation adds one PostgreSQL table and reuses Inbox read state. [Endpoint authority](PERMISSIONS.md#task-conversation--v21-candidate) and the [Dev/Test release and recovery gate](RELEASE-ROLLBACK.md#task-conversation--devtest-v20-to-v21) apply. The [initial v21 release](TASK-UX-CHAT-DEVTEST-V21-20261118.md) was deployed and is superseded by the latest Development/Test sources above. This API requires v21 at startup. Hosted state is tracked separately in the instance registry.
+
+## Local BEGIN correction — 2026-11-15
+
+`codex/fix-begin-phase-safe-logs`, from immutable base `b11f5ff60486771beafc87734e4f55bef94d020d`, separates unconfirmed PostgreSQL BEGIN from transactional callback execution. Before the callback starts, BEGIN failure discards the client without false `database_rollback_unknown`; genuine statement/COMMIT/ROLLBACK uncertainty remains fenced. Safe fixed-category/phase/code diagnostics identify the first unresolved marker and attachment `recover_stale` versus `process_next`. Schema v20, API/auth contracts and worker processing/retry behavior are unchanged. See [implementation, tests and rollback](DATABASE-PRE-SQL-RECOVERY-20261027.md#begin-phase-correction--local-only-2026-11-15). This is a local candidate for separately approved Development/Test validation; no hosted access/change, push, deployment or restart occurred. The initial November incident trigger remains unconfirmed. Older hosted records below retain their dated provenance; Project Sources refresh is pending.
 
 ## Local UX-2 handoff — 2026-10-22
 

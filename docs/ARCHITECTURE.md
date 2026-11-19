@@ -1,5 +1,9 @@
 # As-built architecture — Development/Test LEGACY v20
 
+## Task conversation — v21 candidate
+
+`task_conversation_messages` holds message ID, Task, author, text, server time and a client operation UUID scoped to Task and author. Creating a message takes the existing Task lock and inserts its personal `TASK_CONVERSATION_MESSAGE` notices into `manager_notifications` in the same transaction. Replaying the same operation returns the stored message. The dedicated read route uses one database snapshot, stable history pagination and the existing per-recipient Inbox receipt for the unread count. Reads and notifications carry no new Task workflow state. The browser refreshes the focused Task on the existing schedule. New Inbox entries are returned only when Web requests them explicitly.
+
 ## Local Workload and assignment reminders — 2026-10-20
 
 This candidate reuses schema v20; no migration, new table, dependency or hosted service. Assignment writes (ordinary/follow-up/fulfillment creation, reassignment including same assignee, blocked clarification reassignment and resume-plan assignee change) insert one recipient Inbox event and one derived Push outbox intent in the existing mutation transaction. An existing unique outbox `deduplication_key` encodes type + assignment-cycle UUID + recipient; the Inbox row uses that same event UUID. No legacy assignment/reassignment Push is additionally derived when the feature is enabled. The original lifecycle audit/outbox remains intact. Failed transactions roll back both notification records; intent retry cannot duplicate the logical event.

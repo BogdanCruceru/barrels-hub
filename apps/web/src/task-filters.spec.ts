@@ -151,6 +151,24 @@ describe("Task sorting", () => {
     { ...base, id: "a", dueAt: "2026-09-04T00:00:00Z", createdAt: "2026-09-02T00:00:00Z" },
     { ...base, id: "d", dueAt: "2026-09-01T00:00:00Z", status: "BLOCKED" },
   ];
+  it("preserves attention priority and promotes operational activity within the same priority and respects explicit sorts", () => {
+    const rows: TaskDto[] = [
+      { ...base, id: "old-closed", status: "ADMIN_CLOSED", createdAt: "2026-08-01T00:00:00Z", dueAt: "2026-08-02T00:00:00Z",
+        updatedAt: "2026-09-07T11:00:00Z", closedAt: "2026-09-07T11:00:00Z" },
+      { ...base, id: "action", status: "IN_PROGRESS", dueAt: "2026-09-10T00:00:00Z" },
+      { ...base, id: "new-closed", status: "RESOLVED", managerDecision: "CLOSED", createdAt: "2026-09-02T00:00:00Z", dueAt: "2026-09-30T00:00:00Z",
+        updatedAt: "2026-09-07T11:30:00Z", seenAt: "2026-09-07T11:30:00Z", verifiedAt: "2026-09-07T08:00:00Z" },
+      { ...base, id: "active", status: "IN_PROGRESS", dueAt: "2026-09-08T00:00:00Z" },
+      { ...base, id: "early-active", status: "IN_PROGRESS", dueAt: "2026-09-07T00:00:00Z" },
+    ];
+    const priorities = new Map(rows.map(row => [row.id, row.id === "action" ? 1 : 4]));
+    expect(filterAndSortTasks(rows, defaultTaskFilters(), now, priorities).map(row => row.id))
+      .toEqual(["action", "early-active", "active", "old-closed", "new-closed"]);
+    const creationOrder = select({ sort: "newest" }, rows);
+    expect(creationOrder.indexOf("new-closed")).toBeLessThan(creationOrder.indexOf("old-closed"));
+    expect(select({ sort: "due" }, rows)).toEqual(["old-closed", "early-active", "active", "action", "new-closed"]);
+  });
+
   it.each([
     ["newest", ["c", "a", "b", "d"]], ["oldest", ["d", "a", "b", "c"]],
     ["due", ["d", "a", "b", "c"]], ["overdue", ["a", "b", "c", "d"]],

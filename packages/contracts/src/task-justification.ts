@@ -29,6 +29,7 @@ export interface TaskJustificationDto {
   createdAt: string;
   completedAt: string | null;
   reason: string | null;
+  respondedByName?: string;
   canRespond: boolean;
   reviewEvents?: TaskJustificationReviewEventDto[];
   reviewHeadId?: string | null;

@@ -2,6 +2,18 @@ import { Injectable, Optional } from "@nestjs/common";
 import type { QueryResultRow } from "pg";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 
+const activeMemberships = `
+  FROM user_location_divisions membership
+  JOIN users app_user ON app_user.id = membership.user_id
+  JOIN locations location ON location.id = membership.location_id
+  JOIN divisions division ON division.id = membership.division_id
+  JOIN location_divisions mapping
+    ON mapping.location_id = membership.location_id AND mapping.division_id = membership.division_id
+  WHERE membership.active AND app_user.active
+    AND app_user.location_ids @> jsonb_build_array(membership.location_id)
+    AND NOT app_user.roles @> '["EXTERNAL_PARTNER"]'::jsonb
+    AND location.active AND division.active AND mapping.active`;
+
 interface EligibleUserRow extends QueryResultRow {
   user_id: string;
 }
@@ -26,24 +38,9 @@ export class AssignmentEligibilityRepository {
   async listActiveMemberUserIds(locationId: string, divisionId: string, transaction?: DatabaseTransaction): Promise<string[]> {
     if (this.database?.enabled) {
       const result = await (transaction ?? this.database).query<EligibleUserRow>(
-        `SELECT DISTINCT membership.user_id
-         FROM user_location_divisions membership
-         JOIN users app_user ON app_user.id = membership.user_id
-         JOIN locations location ON location.id = membership.location_id
-         JOIN divisions division ON division.id = membership.division_id
-         JOIN location_divisions mapping
-           ON mapping.location_id = membership.location_id
-          AND mapping.division_id = membership.division_id
-         WHERE membership.location_id = $1
-           AND membership.division_id = $2
-           AND membership.active = true
-           AND app_user.active = true
-           AND app_user.location_ids @> $3::jsonb
-           AND NOT app_user.roles @> '["EXTERNAL_PARTNER"]'::jsonb
-           AND location.active = true
-           AND division.active = true
-           AND mapping.active = true`,
-        [locationId, divisionId, JSON.stringify([locationId])],
+        `SELECT DISTINCT membership.user_id ${activeMemberships}
+          AND membership.location_id = $1 AND membership.division_id = $2`,
+        [locationId, divisionId],
       );
       return result.rows.map((row) => row.user_id);
     }
@@ -66,26 +63,10 @@ export class AssignmentEligibilityRepository {
   ): Promise<boolean> {
     if (this.database?.enabled) {
       const result = await (transaction ?? this.database).query(
-        `SELECT 1
-         FROM user_location_divisions membership
-         JOIN users app_user ON app_user.id = membership.user_id
-         JOIN locations location ON location.id = membership.location_id
-         JOIN divisions division ON division.id = membership.division_id
-         JOIN location_divisions mapping
-           ON mapping.location_id = membership.location_id
-          AND mapping.division_id = membership.division_id
-         WHERE membership.user_id = $1
-           AND membership.location_id = $2
-           AND membership.division_id = $3
-           AND membership.active = true
-           AND app_user.active = true
-           AND app_user.location_ids @> $4::jsonb
-           AND NOT app_user.roles @> '["EXTERNAL_PARTNER"]'::jsonb
-           AND location.active = true
-           AND division.active = true
-           AND mapping.active = true
-         LIMIT 1`,
-        [userId, locationId, divisionId, JSON.stringify([locationId])],
+        `SELECT 1 ${activeMemberships}
+          AND membership.user_id = $1 AND membership.location_id = $2 AND membership.division_id = $3
+          LIMIT 1`,
+        [userId, locationId, divisionId],
       );
       return result.rows.length === 1;
     }
@@ -93,6 +74,20 @@ export class AssignmentEligibilityRepository {
     return Boolean(
       this.memoryMemberships.get(membershipKey(userId, locationId, divisionId))?.active,
     );
+  }
+
+  async listActiveMemberDivisionIds(userId: string, locationId: string): Promise<string[]> {
+    if (this.database?.enabled) {
+      const result = await this.database.query<{ division_id: string }>(
+        `SELECT membership.division_id ${activeMemberships}
+          AND membership.user_id = $1 AND membership.location_id = $2`,
+        [userId, locationId],
+      );
+      return result.rows.map(row => row.division_id);
+    }
+    return [...this.memoryMemberships.values()]
+      .filter(membership => membership.active && membership.userId === userId && membership.locationId === locationId)
+      .map(membership => membership.divisionId);
   }
 
   seedMemoryMemberships(memberships: AssignmentEligibilityMemoryMembership[]): void {

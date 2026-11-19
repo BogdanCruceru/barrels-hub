@@ -7,8 +7,8 @@ import { TasksPage } from "./TasksPage";
 import { advanceTimers, dispatchClick, dispatchEventInAct, enableReactActEnvironment, flushReact, mountReact, type MountedReact } from "./test/mounted-react";
 
 // Only identity is injected. TasksPage, ApprovalPanel and the API client are real.
-const identity = vi.hoisted(() => ({ principal: null as AuthPrincipal | null }));
-vi.mock("./auth", () => ({ useAuth: () => ({ token: "synthetic-test-token", principal: identity.principal }) }));
+const identity = vi.hoisted(() => ({ principal: null as AuthPrincipal | null, token: "synthetic-test-token" }));
+vi.mock("./auth", () => ({ useAuth: () => identity }));
 
 const task: TaskDto = {
   id: "task-t", code: "BT-TEST", title: "Readable synthetic Task", description: "Sensitive Task detail",
@@ -28,7 +28,8 @@ const approval: LinkedApprovalDto = {
 
 let mounted: MountedReact | undefined;
 let restore: () => void;
-let visible: boolean;
+let tasks: TaskDto[];
+let historyResult: "populated" | "empty" | "error";
 let approvalDenied: boolean;
 let listFailure: boolean;
 let calls: string[];
@@ -37,6 +38,7 @@ let listPending: Promise<Response> | undefined;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const count = (path: string) => calls.filter(call => call === path).length;
 const listPath = "/requests/tasks";
+const markSeenPath = `${listPath}/unrelated/transition`;
 const approvalsPath = `/requests/tasks/${task.id}/approvals`;
 const historyPath = `/requests/tasks/${task.id}/operational-history`;
 const correctionInstruction = "Sensitive correction instruction";
@@ -44,8 +46,9 @@ const correctionInstruction = "Sensitive correction instruction";
 beforeEach(() => {
   restore = enableReactActEnvironment();
   vi.useFakeTimers();
-  visible = true; approvalDenied = true; listFailure = false; listPending = undefined;
+  tasks = [task]; historyResult = "populated"; approvalDenied = true; listFailure = false; listPending = undefined;
   calls = []; unexpected = [];
+  identity.token = "synthetic-test-token";
   identity.principal = { userId: "reporter", displayName: "Synthetic reporter", roles: ["STAFF"], locationIds: ["location"] };
   vi.stubGlobal("fetch", vi.fn<typeof fetch>(async (input, init) => {
     const path = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).pathname.replace(/^\/api\/v1/, "");
@@ -54,9 +57,19 @@ beforeEach(() => {
     if (count(path) > 12) return json({ message: "Unexpected request loop" }, 500);
     if (path === "/health/ready") return json({status:"ready",protocols:{reassignment:"reassign-v19-uuid-v1",reconciliation:"reassignment-terminal-v1"}});
     if (path === "/requests/task-filter-options") return json({ locations: [], divisions: [] });
-    if (path === listPath) return listPending ?? (listFailure ? json({ message: "Task access unavailable" }, 403) : json(visible ? [task] : []));
+    if (path === "/attention-overview") return json({ tasks: [], taskActions: [], entries: [], actionCount: 0, unreadInformationCount: 0 });
+    if (path === `/requests/tasks/${task.id}/conversation`) return json({}, 404);
+    if (path === listPath) return listPending ?? (listFailure ? json({ message: "Task access unavailable" }, 403) : json(tasks));
+    if (path === markSeenPath && init?.method === "POST" && JSON.parse(String(init.body)).action === "MARK_SEEN") {
+      return json({ error: "task_write_forbidden" }, 403);
+    }
     if (path === approvalsPath) return approvalDenied ? json({ error: "linked_approval_forbidden" }, 403) : json([approval]);
-    if (path === historyPath) return json([{ action: "RESOLUTION_CORRECTION", actorName: "Synthetic manager", instructionText: correctionInstruction, createdAt: task.updatedAt }]);
+    if (path === historyPath) {
+      if (historyResult === "error") return json({ error: "unavailable" }, 503);
+      return json(historyResult === "empty" ? [] : [
+        { action: "RESOLUTION_CORRECTION", actorName: "Synthetic manager", instructionText: correctionInstruction, createdAt: task.updatedAt },
+      ]);
+    }
     if (path === `/requests/tasks/${task.id}/unacknowledged-justifications`) return json({ assignmentCycleId: null, canCreate: false, requests: [] });
     if (path === `/requests/tasks/${task.id}/admin-close` && init?.method === "POST") return json({ error: "task_write_forbidden" }, 403);
     if (path === `/requests/tasks/${task.id}/resume-plan`) return json({ canDecide: false, state: "NONE" });
@@ -70,8 +83,11 @@ afterEach(async () => {
   vi.useRealTimers(); vi.unstubAllGlobals(); restore();
   expect(unexpected).toEqual([]);
 });
+function taskPage() {
+  return <MemoryRouter initialEntries={[`/tasks?taskId=${task.id}`]}><TasksPage /></MemoryRouter>;
+}
 async function render() {
-  mounted = await mountReact(<MemoryRouter initialEntries={[`/tasks?taskId=${task.id}`]}><TasksPage /></MemoryRouter>);
+  mounted = await mountReact(taskPage());
   await flushReact();
   return mounted;
 }
@@ -126,8 +142,58 @@ describe("Task read / purpose authority boundary through real HTTP client", () =
     expect(page.container.textContent).not.toContain(correctionInstruction);
     expect(page.container.textContent).not.toContain(approval.title);
     expect(page.container.querySelector(".task-approvals")).toBeNull();
-    expect(page.container.textContent).toContain("Nu există taskuri vizibile.");
+    expect(page.container.querySelector(".tasks-page > [role='alert']")?.textContent).toContain("nu mai ai acces");
+    expect(page.container.querySelector(".task-back-button")?.textContent).toBe("Înapoi la listă");
+    expect(page.container.textContent).not.toContain("Nu există taskuri vizibile.");
     expect(count(approvalsPath)).toBe(1);
+  });
+
+  it("keeps only the selected Task when MARK_SEEN on another Task is denied", async () => {
+    tasks = [{ ...task, id: "unrelated", title: "Unrelated Task", assigneeId: identity.principal!.userId }, task];
+    const page = await render();
+    expect(count(markSeenPath)).toBe(1);
+    expectTask(page);
+    expect(page.container.querySelectorAll(".task-card")).toHaveLength(1);
+    expect(page.container.textContent).not.toContain("Unrelated Task");
+  });
+
+  it("preserves detail while a renewed session for the same actor verifies access", async () => {
+    const page = await render();
+    const selected = page.container.querySelector(".focused-task");
+    let finish!: (response: Response) => void;
+    listPending = new Promise<Response>(resolve => { finish = resolve; });
+    identity.principal = { ...identity.principal! };
+    identity.token = "synthetic-renewed-token";
+    await page.rerender(taskPage());
+    expect(page.container.querySelector(".focused-task")).toBe(selected);
+    expect(count(listPath)).toBe(2);
+    finish(json([task]));
+    await flushReact();
+    expectTask(page);
+    expect(page.container.querySelector(".focused-task")).toBe(selected);
+  });
+
+  it("discards selected details when the actor's visible scope changes", async () => {
+    const page = await render();
+    let finish!: (response: Response) => void;
+    listPending = new Promise<Response>(resolve => { finish = resolve; });
+    identity.principal = { ...identity.principal!, locationIds: [] };
+    await page.rerender(taskPage());
+    expect(page.container.querySelector(".focused-task")).toBeNull();
+    expect(page.container.textContent).not.toContain(task.description);
+    finish(json([]));
+    await flushReact();
+    expect(page.container.textContent).toContain("nu mai ai acces");
+  });
+
+  it.each(["empty", "error"] as const)("keeps operational history closed out of the page for a %s response", async result => {
+    historyResult = result;
+    const page = await render();
+    expect(count(historyPath)).toBe(1);
+    expect(Array.from(page.container.querySelectorAll("summary")).map(summary => summary.textContent))
+      .not.toContain("Istoric operațional");
+    const message = "Istoricul operațional nu a putut fi încărcat.";
+    expect(page.container.textContent?.includes(message)).toBe(result === "error");
   });
 
   it("authoritative Task list failure fails closed", async () => {

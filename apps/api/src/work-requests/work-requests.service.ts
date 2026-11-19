@@ -57,6 +57,7 @@ import { AuditService, OutboxService } from "../audit/audit.service";
 import { IdentityService } from "../auth/identity.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { independentRequestAccess } from "../authorization/independent-request.policy";
+import { recordAcknowledgementNotification, recordTaskStartedNotifications } from "./task-assignment-notifications";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import type { DatabaseTransaction } from "../database/database.service";
 import { OrganizationService } from "../organization/organization.service";
@@ -581,6 +582,7 @@ export class WorkRequestsService {
     locationId: string,
     principal: AuthPrincipal,
     independent = false,
+    requestId?: string,
   ): Promise<TaskAssignmentDivisionOptionDto[]> {
     if (!isUuid(locationId)) {
       throw new BadRequestException({
@@ -598,12 +600,32 @@ export class WorkRequestsService {
     if (!location) throw this.invalidResponsibleDivision("Locația nu există.");
     if (!location.active) throw this.responsibleDivisionLocationInactive();
 
-    return (await repository.listSelectableDivisions(locationId)).sort(
+    let memberId = principal.userId;
+    if (independent && requestId !== undefined) {
+      const request = isUuid(requestId) ? await this.repository.findById(requestId) : undefined;
+      if (!request || request.locationId !== locationId || request.kind !== "PROBLEM_REPORT" ||
+        !(await this.repository.canAccessIndependentRequest(principal, request, "manage"))) {
+        throw new NotFoundException("Cererea nu a fost găsită.");
+      }
+      const proposal = request.assignmentProposal;
+      memberId = proposal?.status === "PENDING" && proposal.proposedAssigneeId
+        ? proposal.proposedAssigneeId : request.reporterId;
+    }
+
+    const options = (await repository.listSelectableDivisions(locationId)).sort(
       (left, right) =>
         left.name.localeCompare(right.name, "ro") ||
         left.code.localeCompare(right.code, "ro") ||
         left.divisionId.localeCompare(right.divisionId),
     );
+    if (independent && this.assignmentEligibility && options.length) {
+      const memberDivisions = await this.assignmentEligibility.listActiveMemberDivisionIds(memberId, locationId);
+      const eligible = options.filter(option => memberDivisions.includes(option.divisionId));
+      if (eligible.length === 1) {
+        return options.map(option => option === eligible[0] ? { ...option, preferred: true as const } : option);
+      }
+    }
+    return options;
   }
 
   async listAssignmentAssigneeOptions(
@@ -855,14 +877,25 @@ export class WorkRequestsService {
       });
     }
 
-    const task = await this.repository.findTaskById(taskId);
+    const transition: TaskTransitionInput = parsed.data;
+    if (this.repository.persistent && (transition.action === "ACKNOWLEDGE" || transition.action === "START")) {
+      return this.repository.withTaskForUpdate(taskId, (task, transaction) =>
+        this.transitionCurrentTask(task, transition, principal, transaction));
+    }
+    return this.transitionCurrentTask(await this.repository.findTaskById(taskId), transition, principal);
+  }
+
+  private async transitionCurrentTask(
+    task: TaskDto | undefined,
+    transition: TaskTransitionInput,
+    principal: AuthPrincipal,
+    transaction?: DatabaseTransaction,
+  ): Promise<TaskDto> {
     if (!task || task.assigneeId !== principal.userId) {
       throw new NotFoundException("Taskul nu a fost găsit.");
     }
-
-    const transition: TaskTransitionInput = parsed.data;
-    if (transition.action === "ACKNOWLEDGE" &&
-      (!principal.locationIds.includes(task.locationId) || !(await this.repository.canReadTask(principal, task)))) {
+    if ((transition.action === "ACKNOWLEDGE" || transition.action === "START") &&
+      (!principal.locationIds.includes(task.locationId) || !(await this.repository.canReadTask(principal, task, transaction)))) {
       throw new NotFoundException("Taskul nu a fost găsit.");
     }
     if (transition.action === "RESUME") {
@@ -888,8 +921,8 @@ export class WorkRequestsService {
     }
 
     const updated = this.applyTaskTransition(task, transition, now, overdue);
-    const saved = await this.persistTaskTransition(updated, task);
-    const request = await this.repository.findById(task.sourceRequestId);
+    const saved = await this.persistTaskTransition(updated, task, transaction);
+    const request = await this.repository.findById(task.sourceRequestId, transaction, Boolean(transaction));
     if (request) {
       const requestStatus =
         transition.action === "RESOLVE"
@@ -897,7 +930,7 @@ export class WorkRequestsService {
           : transition.action === "START"
             ? "IN_PROGRESS"
             : request.status;
-      await this.repository.update({ ...request, status: requestStatus, updatedAt: now });
+      await this.repository.update({ ...request, status: requestStatus, updatedAt: now }, transaction);
       if (transition.action === "RESOLVE") {
         await this.createManagerNotification(saved, request, transition, now);
       }
@@ -909,7 +942,7 @@ export class WorkRequestsService {
       metadata: { note: transition.note, status: saved.status },
       resourceId: saved.id,
       resourceType: "task",
-    });
+    }, transaction);
     await this.outbox.append({
       aggregateId: saved.id,
       payload: {
@@ -920,7 +953,12 @@ export class WorkRequestsService {
         taskUpdatedAt: saved.updatedAt,
       },
       type: `task.${transition.action.toLowerCase()}`,
-    });
+    }, transaction);
+    if (transaction && transition.action === "ACKNOWLEDGE") {
+      await recordAcknowledgementNotification(transaction, saved.id, saved.assigneeId, saved.locationId, now);
+    } else if (transaction && transition.action === "START") {
+      await recordTaskStartedNotifications(transaction, saved.id, now);
+    }
     return saved;
   }
 
@@ -2327,12 +2365,14 @@ export class WorkRequestsService {
     );
   }
 
-  private async persistTaskTransition(updated: TaskDto, expected: TaskDto): Promise<TaskDto> {
+  private async persistTaskTransition(
+    updated: TaskDto, expected: TaskDto, transaction?: DatabaseTransaction,
+  ): Promise<TaskDto> {
     try {
       return await this.repository.updateTask(updated, {
         updatedAt: expected.updatedAt,
         status: expected.status,
-      });
+      }, transaction);
     } catch (error) {
       if (error instanceof TaskStateConflictError) {
         throw new ConflictException({

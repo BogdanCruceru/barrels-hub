@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable, Optional } from "@nestjs/common";
 import type {
   AttentionNoticeRef,
   AttentionOverviewDto,
@@ -9,6 +9,7 @@ import type {
 import { informationReadSelectionSchema as selection } from "@barrels/contracts";
 import { DatabaseService } from "../database/database.service";
 import { TaskAttentionService } from "./task-attention.service";
+import { TaskConversationService } from "./task-conversation.service";
 import { TaskJustificationsService } from "./task-justifications.service";
 import { WorkRequestsService } from "./work-requests.service";
 import { WorkRequestsRepository } from "./work-requests.repository";
@@ -26,17 +27,22 @@ export class AttentionOverviewService {
     private readonly requests: WorkRequestsService,
     private readonly tasks: WorkRequestsRepository,
     private readonly database: DatabaseService,
+    @Optional() private readonly conversation?: TaskConversationService,
   ) {}
-  async overview(actor: AuthPrincipal): Promise<AttentionOverviewDto> {
+  async overview(
+    actor: AuthPrincipal, includeConversation = false, includeAcknowledgements = false,
+    includeTaskStarted = false,
+  ): Promise<AttentionOverviewDto> {
     const manager = await this.requests.listManagerNotifications(actor);
-    const [tasks, justifications, assignments, requests] = await Promise.all([
+    const [tasks, justifications, assignments, requests, conversationNotices] = await Promise.all([
       this.attention.states(actor, manager),
       this.justifications.inbox(actor),
-      this.attention.inbox(actor),
+      this.attention.inbox(actor, includeAcknowledgements, includeTaskStarted),
       this.requests.listInbox(actor),
+      includeConversation ? this.conversation?.inbox(actor) : undefined,
     ]);
     const states = new Map(tasks.map((s) => [s.task.id, s]));
-    const entries: InboxAttentionEntryDto[] = [];
+    const entries: InboxAttentionEntryDto[] = [...(conversationNotices ?? [])];
     for (const n of manager) {
       const s = states.get(n.taskId);
       const action =
@@ -75,6 +81,7 @@ export class AttentionOverviewService {
         kind: "assignment",
         id: n.id,
         taskId: n.task.id,
+        ...(n.type === "TASK_ACKNOWLEDGED" || n.type === "TASK_STARTED" ? { assignmentType: n.type } : {}),
         action: false,
         read: read.get(n.id) ?? false,
       });
@@ -124,11 +131,20 @@ export class AttentionOverviewService {
     input: unknown,
     actor: AuthPrincipal,
   ): Promise<MarkInformationReadResultDto> {
-    const items = parseInformationSelection(input),
-      snapshot = await this.overview(actor);
-    const entries = new Map(snapshot.entries.map((e) => [`${e.kind}:${e.id}`, e]));
+    const items = parseInformationSelection(input);
+    const legacy = items.some(item => item.kind !== "conversation") ? await this.overview(actor, false, true, true) : undefined;
+    const entries = new Map(legacy?.entries.map(e => [`${e.kind}:${e.id}`, e]));
+    const conversationIds = items.filter(item => item.kind === "conversation").map(item => item.id);
+    let readConversation: Set<string> | undefined;
+    try {
+      readConversation = await this.conversation?.markRead(conversationIds, actor) ?? new Set();
+    } catch { /* Failed notices are confirmed individually in the response. */ }
     const results: MarkInformationReadResultDto["results"] = [];
     for (const item of items) {
+      if (item.kind === "conversation") {
+        results.push({ ...item, status: readConversation ? (readConversation.has(item.id) ? "read" : "skipped") : "failed" });
+        continue;
+      }
       const current = entries.get(`${item.kind}:${item.id}`);
       if (!current || current.action) {
         results.push({ ...item, status: "skipped" });
@@ -145,7 +161,7 @@ export class AttentionOverviewService {
             const n = (
               await this.database.query<{ task_id: string }>(
                 `SELECT task_id FROM manager_notifications
-              WHERE id=$1 AND payload->>'recipientUserId'=$2 AND notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER')`,
+              WHERE id=$1 AND payload->>'recipientUserId'=$2 AND notification_type IN ('TASK_ASSIGNED','TASK_UNACKNOWLEDGED_REMINDER','TASK_ACKNOWLEDGED','TASK_STARTED')`,
                 [item.id, actor.userId],
               )
             ).rows[0];

@@ -101,7 +101,7 @@ function pngResult(bytes = new Uint8Array([7, 8, 9])): ProcessedImage {
 describe("AttachmentProcessingService", () => {
   const dataDir = mkdtempSync(join(tmpdir(), "barrels-attachment-processing-"));
   const database = new DatabaseService(
-    new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir }),
+    new ConfigService({ DATA_STORE: "pglite", PGLITE_DATA_DIR: dataDir, API_SCHEMA_POLICY: "apply" }),
   );
   const repository = new AttachmentsRepository(database);
   let userId: string;
@@ -114,7 +114,11 @@ describe("AttachmentProcessingService", () => {
     vi.restoreAllMocks();
     await database.query("DELETE FROM outbox_events");
     await database.query("DELETE FROM attachments");
-    await database.query("DELETE FROM tasks");
+    // The v19 Task/cycle references are deferred and must be removed atomically.
+    await database.transaction(async transaction => {
+      await transaction.query("DELETE FROM tasks");
+      await transaction.query("DELETE FROM task_assignment_cycles");
+    });
     await database.query("DELETE FROM work_requests");
     await database.query("DELETE FROM users");
     userId = randomUUID();

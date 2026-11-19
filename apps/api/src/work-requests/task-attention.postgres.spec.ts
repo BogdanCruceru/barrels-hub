@@ -7,7 +7,11 @@ import {
   type CreatedPostgresTestDatabase,
 } from "../../test/postgres-test-harness";
 import { DatabaseService } from "../database/database.service";
-import { AuditService } from "../audit/audit.service";
+import { AuditService, OutboxService } from "../audit/audit.service";
+import { IdentityService } from "../auth/identity.service";
+import { OrganizationService } from "../organization/organization.service";
+import { AttentionOverviewService } from "./attention-overview.service";
+import { WorkRequestsService } from "./work-requests.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { TaskManagementScopeAuthorization } from "../authorization/task-management-scope.authorization";
 import { WorkRequestsRepository } from "./work-requests.repository";
@@ -64,7 +68,7 @@ describe.skipIf(!harness.target.allowed)(
       vi.unstubAllEnvs();
       if (created) await harness.closeAndDrop(created, [db]);
     });
-    async function fixture(native = true) {
+    async function fixture(native = true, selfAssigned = false) {
       const location = randomUUID(),
         stamp = new Date().toISOString();
       await db.query("INSERT INTO locations(id,code,name) VALUES($1,$2,'Synthetic')", [
@@ -81,7 +85,7 @@ describe.skipIf(!harness.target.allowed)(
         return { userId: id, displayName: "Synthetic", roles: [role], locationIds: [location] };
       }
       const manager = await user("EXECUTIVE_MANAGER"),
-        actor = await user("TECHNICAL"),
+        actor = selfAssigned ? manager : await user("TECHNICAL"),
         other = await user("TECHNICAL");
       const request: WorkRequestDto = {
         id: randomUUID(),
@@ -141,6 +145,124 @@ describe.skipIf(!harness.target.allowed)(
       await db.transaction((tx) => recordAssignmentNotification(tx, f.task.id));
       expect((await f.notices()).rows).toHaveLength(1);
     });
+    it("keeps the takeover action and delayed reminder for a self-assigned Task", async () => {
+      const f = await fixture(true, true);
+      expect((await f.notices()).rows).toEqual([]);
+      const state = (await attention.states(f.actor, [])).find(item => item.task.id === f.task.id);
+      expect(state?.reasons).toContain("De preluat");
+      await f.age(6);
+      await f.scan();
+      expect((await f.notices()).rows.map(row => row.notification_type)).toEqual([
+        "TASK_UNACKNOWLEDGED_REMINDER",
+      ]);
+    });
+
+    it("records one acknowledgement for the authorized author and reuses Inbox read state", async () => {
+      const f = await fixture();
+      const requests = new WorkRequestsService(
+        new AuditService(db), new AuthorizationService(), new OrganizationService(),
+        new OutboxService(db), repo, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db),
+      );
+      const overview = new AttentionOverviewService(attention, justifications, requests, repo, db);
+      const attempts = await Promise.allSettled([
+        requests.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.actor),
+        requests.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.actor),
+      ]);
+      expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(attempts.find(result => result.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+      expect((await repo.findTaskById(f.task.id))?.status).toBe("ACKNOWLEDGED");
+      expect(await attention.inbox(f.manager)).toEqual([]);
+      const notices = await attention.inbox(f.manager, true);
+      expect(notices).toEqual([expect.objectContaining({
+        type: "TASK_ACKNOWLEDGED", task: expect.objectContaining({ id: f.task.id }),
+      })]);
+      expect(await attention.inbox(f.other, true)).toEqual([]);
+      expect((await attention.inbox(f.actor, true)).map(item => item.type)).toEqual(["TASK_ASSIGNED"]);
+      const notice = { kind: "assignment", id: notices[0]!.id };
+      const readState = async () => (await overview.overview(f.manager, false, true))
+        .entries.find(entry => entry.id === notice.id)?.read;
+      const selection = { items: [notice] };
+      expect(await overview.markInformationRead(selection, f.other)).toEqual({
+        results: [{ ...notice, status: "skipped" }],
+      });
+      expect(await readState()).toBe(false);
+      expect(await overview.markInformationRead(selection, f.manager)).toEqual({
+        results: [{ ...notice, status: "read" }],
+      });
+      expect(await readState()).toBe(true);
+      await db.query("UPDATE users SET active=false WHERE id=$1", [f.manager.userId]);
+      expect(await attention.inbox(f.manager, true)).toEqual([]);
+    });
+
+    it("publishes one start notice per authorized manager after a real executor transition", async () => {
+      const f = await fixture();
+      await db.query("UPDATE users SET roles=$2::jsonb WHERE id=$1", [
+        f.other.userId, JSON.stringify(["EXECUTIVE_MANAGER", "LOCATION_MANAGER"]),
+      ]);
+      await db.query(
+        "INSERT INTO user_management_scopes(id,user_id,location_id) VALUES($1,$2,$3)",
+        [randomUUID(), f.other.userId, f.location],
+      );
+      const requests = new WorkRequestsService(
+        new AuditService(db), new AuthorizationService(), new OrganizationService(),
+        new OutboxService(db), repo, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db),
+      );
+      const overview = new AttentionOverviewService(attention, justifications, requests, repo, db);
+      const started = () => db.query<{ id: string; recipient: string }>(
+        "SELECT id,payload->>'recipientUserId' AS recipient FROM manager_notifications WHERE task_id=$1 AND notification_type='TASK_STARTED'",
+        [f.task.id],
+      );
+
+      await requests.transitionTask(f.task.id, { action: "MARK_SEEN" }, f.actor);
+      await expect(requests.transitionTask(f.task.id, { action: "START" }, f.actor)).rejects.toMatchObject({ status: 409 });
+      expect((await started()).rows).toEqual([]);
+      await requests.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.actor);
+      expect((await started()).rows).toEqual([]);
+      await expect(requests.transitionTask(f.task.id, { action: "START" }, f.other)).rejects.toMatchObject({ status: 404 });
+      await db.query("UPDATE users SET location_ids='[]'::jsonb WHERE id=$1", [f.actor.userId]);
+      await expect(requests.transitionTask(f.task.id, { action: "START" }, f.actor)).rejects.toMatchObject({ status: 404 });
+      await db.query("UPDATE users SET location_ids=$2::jsonb WHERE id=$1", [f.actor.userId, JSON.stringify([f.location])]);
+
+      const attempts = await Promise.allSettled([
+        requests.transitionTask(f.task.id, { action: "START" }, f.actor),
+        requests.transitionTask(f.task.id, { action: "START" }, f.actor),
+      ]);
+      expect(attempts.filter(result => result.status === "fulfilled")).toHaveLength(1);
+      expect(attempts.find(result => result.status === "rejected")).toMatchObject({ reason: { status: 409 } });
+      expect((await repo.findTaskById(f.task.id))?.status).toBe("IN_PROGRESS");
+      expect((await repo.findById(f.request.id))?.status).toBe("IN_PROGRESS");
+
+      const rows = (await started()).rows;
+      expect(rows.map(row => row.recipient).sort()).toEqual([f.manager.userId, f.other.userId].sort());
+      expect((await attention.inbox(f.manager, true)).map(item => item.type)).toEqual(["TASK_ACKNOWLEDGED"]);
+      expect((await attention.inbox(f.manager, true, true)).map(item => item.type).sort())
+        .toEqual(["TASK_ACKNOWLEDGED", "TASK_STARTED"]);
+      expect((await attention.inbox(f.actor, true, true)).some(item => item.type === "TASK_STARTED")).toBe(false);
+      expect(await requests.listManagerNotifications(f.manager)).toEqual([]);
+      const otherNotice = rows.find(row => row.recipient === f.other.userId)!;
+      expect(await overview.markInformationRead({ items: [{ kind: "assignment", id: otherNotice.id }] }, f.other))
+        .toEqual({ results: [{ kind: "assignment", id: otherNotice.id, status: "read" }] });
+
+      // The reporter still has Task read access after losing the managerial scope.
+      await db.query("UPDATE users SET roles='[\"STAFF\"]'::jsonb WHERE id=$1", [f.other.userId]);
+      expect(await attention.inbox(f.other, true, true)).toEqual([]);
+      expect(await overview.markInformationRead({ items: [{ kind: "assignment", id: otherNotice.id }] }, f.other))
+        .toEqual({ results: [{ kind: "assignment", id: otherNotice.id, status: "skipped" }] });
+    });
+
+    it("delivers the start notice when the assignee also has managerial authority", async () => {
+      const f = await fixture(true, true);
+      const requests = new WorkRequestsService(
+        new AuditService(db), new AuthorizationService(), new OrganizationService(),
+        new OutboxService(db), repo, new IdentityService(new ConfigService({ NODE_ENV: "test" }), db),
+      );
+
+      await requests.transitionTask(f.task.id, { action: "ACKNOWLEDGE" }, f.actor);
+      await requests.transitionTask(f.task.id, { action: "START" }, f.actor);
+
+      expect((await attention.inbox(f.actor, true, true)).map(item => item.type)).toEqual(["TASK_STARTED"]);
+    });
+
     it("uses assigned_at rather than due_at, waits five minutes, and survives repository restart", async () => {
       const f = await fixture();
       await f.age(4.9);
@@ -344,10 +466,10 @@ describe.skipIf(!harness.target.allowed)(
       const f = await fixture(),
         claim = await reminderClaim(f),
         send = vi.fn(async () => {});
-      expect(await push.withAssignmentDelivery(claim, send)).toBe(true);
+      expect(await push.withGuardedTaskDelivery(claim, send)).toBe(true);
       expect(send).toHaveBeenCalledTimes(1);
       await db.query("UPDATE users SET location_ids='[]' WHERE id=$1", [f.actor.userId]);
-      expect(await push.withAssignmentDelivery(claim, send)).toBe(false);
+      expect(await push.withGuardedTaskDelivery(claim, send)).toBe(false);
       expect(send).toHaveBeenCalledTimes(1);
     });
     it.each(["revoke", "ack", "block"])(
@@ -358,7 +480,7 @@ describe.skipIf(!harness.target.allowed)(
         let entered!: () => void, release!: () => void;
         const started = new Promise<void>((r) => (entered = r)),
           pause = new Promise<void>((r) => (release = r));
-        const delivery = push.withAssignmentDelivery(claim, async () => {
+        const delivery = push.withGuardedTaskDelivery(claim, async () => {
           entered();
           await pause;
         });
@@ -402,7 +524,7 @@ describe.skipIf(!harness.target.allowed)(
         await delivery;
         await revoke;
         expect(
-          await push.withAssignmentDelivery(claim, async () => {
+          await push.withGuardedTaskDelivery(claim, async () => {
             throw new Error("must not send");
           }),
         ).toBe(false);
@@ -510,7 +632,7 @@ describe.skipIf(!harness.target.allowed)(
         (row) => row.deliveryId === first.deliveryId,
       )!;
       expect(second).toBeDefined();
-      expect(await push.markAssignmentDispatchStarted(second, "synthetic-second")).toBe(true);
+      expect(await push.markGuardedDispatchStarted(second, "synthetic-second")).toBe(true);
       await db.query(
         "UPDATE push_deliveries SET lease_expires_at=now()-interval '1 minute' WHERE id=$1",
         [second.deliveryId],

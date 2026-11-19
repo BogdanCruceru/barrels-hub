@@ -68,6 +68,17 @@ describe("one canonical Task attention classification", () => {
     expect(s.reasons).toContain("De preluat");
     expect(s.reasons).toContain("Termen depășit");
   });
+  it("waits five minutes before proposing justification to the assigning author unless overdue", () => {
+    const waiting: TaskDto = { ...task, status: "ASSIGNED", assigneeId: id };
+    const assignment = { ...facts, requests: [], assigningActorId: actor.userId, assignedAt: "2026-10-26T00:00:00Z" };
+    const withinGrace = Date.parse("2026-10-26T00:04:59Z");
+    expect(classifyTaskAttention(waiting, actor, assignment, withinGrace).actions).not.toContain("Solicită justificare");
+    expect(classifyTaskAttention(waiting, actor, assignment, withinGrace + 1000).actions).toContain("Solicită justificare");
+    expect(classifyTaskAttention({ ...waiting, dueAt: "2026-10-26T00:03:00Z" }, actor, assignment, withinGrace).actions)
+      .toContain("Solicită justificare");
+    expect(classifyTaskAttention(waiting, { ...actor, userId: requestId }, assignment, withinGrace).actions)
+      .toContain("Solicită justificare");
+  });
   it("verification requires authority and prevents non-Executive self review", () => {
     const t = { ...task, status: "RESOLVED" as const, managerDecision: undefined };
     expect(

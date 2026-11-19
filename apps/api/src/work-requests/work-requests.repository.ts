@@ -389,9 +389,11 @@ export class WorkRequestsRepository {
     @Optional() private readonly identity?: IdentityService,
   ) {}
 
-  async filterReadableTasks(principal: AuthPrincipal, tasks: TaskDto[]): Promise<TaskDto[]> {
+  async filterReadableTasks(
+    principal: AuthPrincipal, tasks: TaskDto[], transaction?: DatabaseTransaction,
+  ): Promise<TaskDto[]> {
     if (this.database?.enabled) {
-      const allowed = await readableTaskIds(this.database, principal.userId, tasks.map(task => task.id));
+      const allowed = await readableTaskIds(transaction ?? this.database, principal.userId, tasks.map(task => task.id));
       return tasks.filter(task => allowed.has(task.id));
     }
     // HTTP guards already resolve active identity. Re-resolve in the running memory
@@ -407,17 +409,15 @@ export class WorkRequestsRepository {
     return visible;
   }
 
-  async canReadTask(principal: AuthPrincipal, task: TaskDto): Promise<boolean> {
-    return (await this.filterReadableTasks(principal, [task])).length === 1;
+  async canReadTask(principal: AuthPrincipal, task: TaskDto, transaction?: DatabaseTransaction): Promise<boolean> {
+    return (await this.filterReadableTasks(principal, [task], transaction)).length === 1;
   }
 
   async withReadableTaskSnapshot<T>(taskId: string, principal: AuthPrincipal,
     work: (task: TaskDto, transaction?: DatabaseTransaction) => Promise<T>): Promise<T> {
     const read = async (transaction?: DatabaseTransaction): Promise<T> => {
       const task = await this.findTaskById(taskId, transaction);
-      const readable = task && (transaction
-        ? (await readableTaskIds(transaction, principal.userId, [task.id])).has(task.id)
-        : await this.canReadTask(principal, task));
+      const readable = task && await this.canReadTask(principal, task, transaction);
       if (!task || !readable) throw new NotFoundException("Taskul nu a fost găsit.");
       return work(task, transaction);
     };
@@ -2703,7 +2703,7 @@ export class WorkRequestsRepository {
   async listManagerNotifications(): Promise<ManagerNotificationRecord[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<PayloadRow<ManagerNotificationRecord>>(
-        "SELECT payload FROM manager_notifications ORDER BY created_at DESC",
+        "SELECT payload FROM manager_notifications WHERE notification_type<>'TASK_CONVERSATION_MESSAGE' ORDER BY created_at DESC",
       );
       return result.rows.map((row) => row.payload);
     }

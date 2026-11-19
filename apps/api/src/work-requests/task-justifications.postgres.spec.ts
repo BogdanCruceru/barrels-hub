@@ -89,6 +89,23 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
     return { task, actor, other, manager, dm, lm, scopeId, cycle, create };
   }
 
+  // The existing Push contract queues one intent for a newly requested justification.
+  // Review/clarification rounds must not create more intents or send any Push in this fixture.
+  async function expectOnlyRequestedPush(taskId: string, requestId: string, actorId: string, cycleId: string | null) {
+    expect(cycleId).toEqual(expect.any(String));
+    const events = (await db.query(`SELECT id,event_type,payload,deduplication_key
+      FROM outbox_events WHERE aggregate_id=$1 ORDER BY id`, [taskId])).rows;
+    expect(events).toEqual([{
+      id: requestId, event_type: "push.task.justification_requested",
+      deduplication_key: `push.justification_requested:${requestId}`,
+      payload: { v: 1, type: "TASK_JUSTIFICATION_REQUESTED", taskId, recipientUserId: actorId,
+        sourceEventId: requestId, url: `/tasks?taskId=${taskId}`,
+        expected: {kind:"JUSTIFICATION_PENDING",assigneeId:actorId,assignmentCycleId:cycleId,justificationRequestId:requestId} },
+    }]);
+    expect((await db.query(`SELECT count(*)::int n FROM push_deliveries d
+      JOIN outbox_events e ON e.id=d.outbox_event_id WHERE e.aggregate_id=$1`,[taskId])).rows[0]!.n).toBe(0);
+  }
+
   it("creates manually without deadline, persists one immutable answer and exposes it only to assignee/managers", async () => {
     const f = await fixture();
     const created = await f.create(), id = created.requests[0]!.id;
@@ -100,7 +117,7 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
     expect((await service.list(f.task.id, f.lm)).requests[0]!.reason).toBe("Synthetic reason");
     expect((await service.list(f.task.id, f.dm)).requests[0]!.reason).toBe("Synthetic reason");
     expect((await db.query("SELECT count(*)::int n FROM audit_events WHERE resource_id=$1", [id])).rows[0]!.n).toBe(1);
-    for (const table of ["outbox_events", "push_deliveries"]) expect((await db.query(`SELECT count(*)::int n FROM ${table}`)).rows[0]!.n).toBe(0);
+    await expectOnlyRequestedPush(f.task.id,id,f.actor.userId,f.cycle);
     expect((await db.query("SELECT count(*)::int n FROM manager_notifications WHERE task_id=$1", [f.task.id])).rows[0]!.n).toBe(2);
     expect((await repo.findTaskById(f.task.id))!.status).toBe("ASSIGNED");
   });
@@ -478,7 +495,7 @@ describe.skipIf(!harness.target.allowed)("manual justification on disposable Pos
     expect((await service.inbox(f.dm)).filter(n=>n.type==='JUSTIFICATION_CLARIFICATION_RESPONDED')).toHaveLength(5);
     expect((await service.inbox(f.manager)).filter(n=>n.type==='JUSTIFICATION_CLARIFICATION_RESPONDED')).toHaveLength(0);
     expect((await service.inbox(f.actor)).filter(n=>n.type==='JUSTIFICATION_ANALYZED')).toHaveLength(6);
-    for(const table of ['outbox_events','push_deliveries']) expect((await db.query(`SELECT count(*)::int n FROM ${table}`)).rows[0]!.n).toBe(0);
+    await expectOnlyRequestedPush(f.task.id,f.id,f.actor.userId,f.cycle);
   });
 
   it("deduplicates concurrent operation UUIDs and refuses changed retry data or repeated ANALYZED",async()=>{

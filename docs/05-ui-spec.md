@@ -2,6 +2,57 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
+## Solicită corectare — Development/Test Web, 2026-11-19
+
+- În panoul comun de verificare din Inbox și detaliul Taskului, **Deschide conversația** deschide dialogul existent al Taskului; câmpul separat **Instrucțiune de corectare** dispare.
+- Managerul trimite în conversație indicația, apoi apasă **Solicită corectare** și alege explicit unul dintre mesajele proprii persistate după rezolvarea curentă. Nu se preselectează niciun mesaj, inclusiv când există unul singur; mesajele executantului, ale altor utilizatori și ale ciclurilor anterioare nu sunt opțiuni.
+- Dialogul afișează integral motivul oficial selectat, cu scroll intern, și cere **Confirmă redeschiderea**. În lipsa unui mesaj eligibil oferă explicația și legătura spre conversație; dacă accesul a fost pierdut sau rezolvarea s-a schimbat, corectarea este blocată.
+- Confirmarea reutilizează redeschiderea existentă a aceluiași Task. **Confirmă și închide**, Taskul suplimentar, istoricul, citirea informărilor, fotografiile și notificările păstrează contractele existente.
+
+Simplificarea este instalată și verificată tehnic în Development/Test pe Web `8580443`, API `79c01fb` și LEGACY v21. Probele găzduite pe 390 px și desktop au trecut; acceptarea vizuală și funcțională pe telefonul Product Owner rămâne de efectuat. Necesită conversația activă și accesul managerului la ea. [Detalii, limite și validare](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md).
+
+## Task Push Android — Development/Test, 2026-11-19
+
+- Preluarea Taskului, începutul lucrului și mesajele noi folosesc notificările de sistem Web Push cu text generic. O apăsare deschide Taskul, iar notificarea unui mesaj deschide conversația.
+- Butonul **Sunet conversații** și redarea audio dependentă de polling sunt eliminate din Inbox. Informările, ordinea, badge-ul și citit/necitit folosesc în continuare Inboxul existent.
+- Sunetul urmează setările Android și browserului. Product Owner a confirmat pe Android fizic toate cele trei alerte cu sunet în fundal și deschiderea corectă a Taskului/conversației. [Release și limitele probelor](TASK-PUSH-ANDROID-DEVTEST-20261119.md)
+
+## Task UX v21.3 — Development/Test, checkpoint istoric
+
+Verificarea tehnică găzduită a trecut la acest checkpoint. Funcțiile de mai jos sunt păstrate, cu excepția semnalului audio local, înlocuit în release-ul Push Android de mai sus. Consultă [verificările și limitele release-ului v21.3](TASK-UX-V21-3-DEVTEST-20261118.md).
+
+- **Schimbă divizia** deschide direct meniul cu diviziile eligibile. O alegere diferită se salvează imediat prin API-ul existent. Divizia confirmată rămâne afișată până la răspuns.
+- În Inbox, **Stare informări** pornește pe **Necitite** și oferă în continuare **Toate** și **Citite**. Informările din toate categoriile urmează aceeași ordine, cu necititele întâi și cu cele mai recente primele în fiecare grup. **Acțiuni de făcut** depinde de acțiunile încă necesare și de filtrul de categorie.
+- La checkpoint-ul v21.3, **Sunet conversații** era un semnal opțional în prim-plan. Controlul și mecanismul audio local au fost eliminate din release-ul Task Push Android; informările folosesc Inbox și notificările de sistem existente.
+- **Lucrul a început** apare la trecerea efectivă din **Preluat** în **În lucru**. Managerii autorizați primesc câte o informare cu marcarea existentă ca citită. Reluarea păstrează informarea existentă de reluare, iar preluarea păstrează **Task preluat**.
+- Reactivarea fotografiilor în Development/Test are o [procedură separată](RELEASE-ROLLBACK.md#reactivarea-fotografiilor-în-developmenttest).
+
+## Task UX v21.2 — candidat local
+
+- Titlurile, descrierile și mesajele lungi se împart în rânduri în Taskuri, Cereri și Inbox. Previzualizarea conversației păstrează două rânduri, iar dialogul afișează mesajele integral cu scroll intern.
+- În detaliul Taskului, **Locație** și **Schimbă divizia** au etichetele și valorile aliniate și în timpul editării. Controlul păstrează zona tactilă de 44 px.
+- Panourile Task și Cerere numără fotografiile disponibile din metadatele la care actorul are acces. **Fotografii (0)** apare dacă lista nu poate fi obținută. Mesajul de indisponibilitate rămâne vizibil la deschiderea panoului. Încărcarea fotografiilor la crearea unei cereri folosește fluxul STAFF existent.
+- În atribuirea directă din **Creează** se preselectează unica divizie eligibilă a actorului la locația aleasă. La atribuirea unei sesizări din Inbox se folosește unica divizie eligibilă a executantului propus sau, în lipsa lui, a reporterului. Selecția se poate schimba. Sesizarea STAFF obișnuită urmează fluxul de raportare existent.
+- Inbox afișează **Task preluat** autorului atribuirii curente dacă acesta are încă acces. Conversațiile și preluările necitite contribuie la badge cu cel mult un semnal per Task, inclusiv după finalizare. Taskurile care au deja o acțiune sunt numărate o singură dată. Alte informări își păstrează contorul din Inbox.
+- În **Necesită atenție**, prioritățile și ordinea termenelor pentru Taskurile active rămân în vigoare. Activitatea operațională recentă ordonează Taskurile cu aceeași prioritate și același termen sau din grupul închis, înaintea datei de creare. Deschiderea unei fișe nu o urcă în listă. Sortările manuale și filtrele își păstrează regulile.
+- În acest checkpoint istoric, **Trimite pentru corectare** folosea un câmp separat pentru instrucțiunea de redeschidere. Release-ul Development/Test [Solicită corectare](#solicită-corectare--developmenttest-web-2026-11-19) înlocuiește acel câmp cu alegerea explicită a unui mesaj din conversație și păstrează redeschiderea și istoricul operațional existente. Conversația poate fi folosită pentru comunicare în orice stare.
+
+Vezi [pregătirea release-ului Web + API](RELEASE-ROLLBACK.md#task-ux-v212--candidat-web--api-pentru-developmenttest).
+
+## Task detail and conversation — referința Web v21.1
+
+Detaliul prezintă titlul, starea, locația, divizia, responsabilul și termenul. Acțiunile principale au prioritate pe telefon, iar câmpurile scurte sunt aliniate într-un rând pe desktop când spațiul permite. Clarificarea managerială apare în contextul blocajului. Aprobările goale lasă disponibilă acțiunea de solicitare pentru executantul eligibil.
+
+- Linkul din Inbox și reîncărcarea URL-ului deschid un singur Task pe baza listei autorizate. Reordonarea listei și revalidarea sesiunii pentru același actor păstrează detaliul. Dacă lista confirmă că Taskul a dispărut ori refuză accesul, pagina afișează mesajul dedicat și oferă revenirea la listă cu filtrele păstrate.
+- Executive Manager eligibil vede **Schimbă divizia** și divizia curentă. Deschiderea selectorului încarcă opțiunile autorizate. Alegerea unei divizii diferite pornește o singură salvare. Numele afișat se actualizează după confirmarea API.
+- **Fotografii (n)** numără imaginile disponibile din metadatele autorizate, inclusiv din sesizare când executantul are acces. Zero cere o listare completă și reușită. Dacă listarea eșuează ori atașamentele sunt dezactivate, butonul afișează „număr indisponibil”.
+- **Istoric operațional** apare pentru un rezultat cu evenimente și păstrează toate intrările. O eroare afișează un mesaj propriu.
+- **Necesită atenție** aplică prioritățile primite de la server. În același grup de prioritate, Taskurile închise administrativ sau verificate sunt ordonate de la cea mai recentă dată de creare. Sortările explicite și filtrele păstrează semantica lor.
+
+Aceste modificări aparțin Web. Contractele, autorizarea și schema sunt furnizate de release-ul v21. Consultă [pregătirea Development/Test](RELEASE-ROLLBACK.md#task-ux-v211--devtest-web-only) pentru publicare și revenire.
+
+**Conversație** afișează autorul, ora și cel mult două rânduri din ultimul mesaj. Dialogul are scroll intern, pagini de istoric și câmpul de scriere accesibil la redimensionarea spațiului vizibil. Mesajele și instrucțiunile operatorilor sunt diferențiate discret. Fiecare mesaj trimite o informare personală participanților autorizați, cu autorul exclus. Inbox folosește marcarea existentă și deschide direct conversația. După reatribuire, noul executant vede istoricul, iar informările se emit de la următoarea trimitere.
+
 ## UX-2 — compactare și prioritizare locală, 2026-10-22
 
 Implementat pe `work/ux-2-compaction`, pornind din UX-1 `9b60a235e36b0c8fc40ce46cf1252c63917f1b35`. Candidatul este exclusiv local, fără push/deployment sau acceptare pe telefon fizic; filtrul experimental Push `825d823` nu este în ascendența branch-ului.

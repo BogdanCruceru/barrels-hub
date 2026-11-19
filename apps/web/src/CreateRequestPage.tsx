@@ -258,7 +258,9 @@ export function CreateRequestPage(): React.JSX.Element {
     setDivisionOptionsLoading(true);
     void listAssignmentDivisionOptions(auth.token, locationId)
       .then((items) => {
-        if (active) setDivisionOptions(items);
+        if (!active) return;
+        setDivisionOptions(items);
+        setResponsibleDivisionId(items.find(option => option.preferred)?.divisionId ?? "");
       })
       .catch(() => {
         if (active) setDivisionOptionsError(divisionOptionsLoadError);

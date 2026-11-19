@@ -1,5 +1,21 @@
 # Instance registry
 
+## Client Production — read-only release preparation, 2026-11-19
+
+Logical Client Production, Railway `barrels-hub-owners`, project `a8c01a79-56d9-4e44-a50b-b9f5d406b381`, environment `864f7470-3b98-467a-9f60-e0042c87df99` (provider production). API service `c0e77764-8416-4994-8c87-d42384cc60f8` deployment `f312e218-3f3a-4c7c-a160-d51bad65a1ef`, SHA `56494d3889360f4795ccc93d04aaf73e93e412e5`; Web service `e0d6b60a-98f9-443a-a48d-e12c2acf970e` deployment `9c8de668-3bb9-44a1-a912-acd2b32ab1f8`, SHA `2bdd69898676d6129fb0fd9cca08e9769fcc5f91`. Both SUCCESS, rollback-capable, one replica, pending/staged none, deployment trigger lists empty. Source branch `client/approval-safety-20261030` is at 155039f0 (source is not deployed SHA). [Client Web](https://hub.foodstation.ro/) Barrels Hub standalone manifest and API direct health/readiness 200. Client Supabase `hvpvodjhmmqklrgshwsw`, PostgreSQL 17.6 LEGACY v20, 23 public app tables all RLS enabled, no conversation table. This is an observation, not a new deployment. Candidate remains local, no other-instance changes. [Consolidated scope and gates](CLIENT-CONSOLIDATED-V21-RELEASE-PREPARATION-20261119.md).
+
+## Development/Test conversation-based correction — 2026-11-19
+
+Railway project `talented-wisdom`, environment `d1e67287-4880-47c7-aae5-f98f48141298`, hosts logical Development/Test. Web deployment `99dcba1f-cf9a-4d92-968b-bd4726a4812d` is SUCCESS at `858044309e0e24cac6034f5ceb71505ea3a49bd6`; API deployment `0e619ebe-74f3-440f-9690-c88f0493498f` remains SUCCESS at `79c01fb178a66479c2ca0e54821401a21ba9aefc`. Supabase `ogjorcenpvkrknjvarve` remains PostgreSQL 17.6 LEGACY v21. Both service configurations are unchanged; existing photos and Push remain enabled; no staged change or automatic deployment trigger. Prior Web `1cd850a9-b5a0-41e9-835b-322ac7a2438c` is rollback-capable. Technical hosted correction release PASS, Product Owner phone UX acceptance pending. [Execution and recovery](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md).
+
+## Development/Test Task Push Android — 2026-11-19
+
+At the preceding physical Android acceptance milestone, Web `1cd850a9-b5a0-41e9-835b-322ac7a2438c` and the unchanged API above ran 79c01fb; the three new Task Push types passed physical Android tests. [Prior release evidence](TASK-PUSH-ANDROID-DEVTEST-20261119.md).
+
+## Development/Test Task UX v21.3 — 2026-11-18
+
+At this historical checkpoint API deployment `88c4c4e1-0144-4208-a7bc-6e8edc166ccc` and Web deployment `e0cc1762-7725-4c13-8352-74109654a947` both served `971121565b1d546c59e9eea0352837c4ce8284d7`; they remain rollback-capable per the latest release. Photos were enabled by the API start command on Development/Test. See [attachment activation and recovery](TASK-UX-V21-3-DEVTEST-20261118.md#attachment-activation--developmenttest-2026-11-18). Supabase project `ogjorcenpvkrknjvarve` reported PostgreSQL 17.6 with LEGACY ledger 1–21. Auto Deploy was disabled on both services. See [exact release and rollback identities](TASK-UX-V21-3-DEVTEST-20261118.md).
+
 ## Development/Test v20 — deployed, partial acceptance, 2026-10-20
 
 Approved API/Web SHA `eec13557b18b2f0b055099a633d81e29453c4cf9` is deployed from `codex/devtest-v20-release` to `talented-wisdom`, project `a7e9f609-19e0-43c6-bb00-0f2b0f3e6941`, environment `d1e67287-4880-47c7-aae5-f98f48141298` (provider name `production`, logical Development/Test). API service `c1bb2912-88df-49d1-9d47-d8de2338050c`, deployment `2a4e1949-5e58-4561-b0df-1cbeec1a77b8`, is normal/verify; Web service `424378c4-f2a9-48b1-a95c-620871339aa8`, deployment `3d97c7f7-b8da-40b2-a008-fc2d260a7fd3`, is online. Supabase `ogjorcenpvkrknjvarve` is LEGACY v20; private bucket `barrels-hub-attachments` remains the configured Storage binding. Migration, preserved-data checks and scoped RLS/ACL/integrity verification passed. No Storage or role change is claimed outside the approved v20 migration.
