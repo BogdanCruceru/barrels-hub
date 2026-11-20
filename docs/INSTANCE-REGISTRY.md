@@ -1,5 +1,17 @@
 # Instance registry
 
+## Accepted v21 installations on 20 November 2026
+
+Railway reported SUCCESS and one running replica for each deployment below. Each database reported PostgreSQL 17.6, the LEGACY migration ledger 1–21, and row-level security on all 24 application tables.
+
+| Instance | Supabase project | Web commit / Railway deployment | API commit / Railway deployment | Effective features |
+| --- | --- | --- | --- | --- |
+| Development/Test | `ogjorcenpvkrknjvarve` | `858044309e0e24cac6034f5ceb71505ea3a49bd6` / `99dcba1f-cf9a-4d92-968b-bd4726a4812d` | `79c01fb178a66479c2ca0e54821401a21ba9aefc` / `0e619ebe-74f3-440f-9690-c88f0493498f` | Task conversation, photographs and Push delivery enabled |
+| Client Production | `hvpvodjhmmqklrgshwsw` | `dc4be4ae60378a02df18c39b08c6df72701ac74f` / `d0a2f2ff-dff6-4f5c-ac43-f92105a30dab` | `dc4be4ae60378a02df18c39b08c6df72701ac74f` / `e11ce90a-67a1-4f23-8e94-194b66401bc8` | Client branding, Task conversation, photographs and Push delivery enabled |
+| Commercial | `iejwixsxkesqyfrwscdr` | `f66bd2f7153c7bf8a10af218435c17aca49dd99d` / `0028ee49-1891-4a1a-8471-a2e524b64ed9` | `f66bd2f7153c7bf8a10af218435c17aca49dd99d` / `df5f98fe-6acf-4e12-b4ff-1c2611cfc62d` | Report & Track branding, Task conversation and Push delivery enabled, photos and demo disabled, PostgreSQL TLS `verify-full` |
+
+Commercial uses the active project above in the Report & Track Supabase organization. The second project in that organization is the clean reference. The Client and Development/Test projects share a different organization's egress allowance. [Acceptance](PROJECT-CURRENT-STATE.md#accepted-task-workflows-on-20-november-2026) · [Recovery](RELEASE-ROLLBACK.md#v21-recovery-points-and-code-rollback)
+
 ## Update Manager distribution scope - 2026-11-14
 
 Use Update Manager first only for supported, eligible updates under the [standard distribution workflow](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow). Development/Test is the normal first validation instance. Its real Web operation and the exact Client iPhone Web operation have VERIFIED_SUCCESS records; these do not establish general eligibility. See [dated evidence and limits](PROJECT-CURRENT-STATE.md#recorded-operation-evidence).
@@ -20,7 +32,7 @@ These instances retain separate deployments, databases, Storage, credentials and
 
 - **Development/Test:** validate the exact candidate, current configuration and applicable compatibility/recovery evidence; a prior success or unrelated CI result does not waive the gates.
 - **Client Production:** contains real data and Storage. Only the exact approved iPhone Web patch has the scoped recovery exception recorded in the [release procedure](RELEASE-ROLLBACK.md#e-instance-protection-and-recovery). Other changes retain their own recovery gates; complete PostgreSQL/Vault/Storage recovery remains uncertified.
-- **Commercial:** remains separate. Only the exact iPhone Web operation has a recorded VERIFIED_SUCCESS and separate physical iPhone PASS, under its own approved Web rollback exception. Full PostgreSQL/Storage restore remains NOT_TESTED; other Commercial changes retain their own evidence, recovery and approval gates.
+- **Commercial:** the 14 November iPhone Web operation has a recorded VERIFIED_SUCCESS and separate physical iPhone PASS under its own Web rollback exception. See the v21 recovery record above for subsequent database restore evidence. Future changes require their own compatibility, recovery and approval checks.
 
 ## Commercial iPhone operation - recorded result, 2026-11-14
 
