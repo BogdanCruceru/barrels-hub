@@ -1,12 +1,16 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Application baseline on 20 November 2026
+
+Development/Test, Client Production and Commercial have accepted v21 installations on their separate LEGACY v21 databases. Consult the [installed SHAs and feature settings](INSTANCE-REGISTRY.md#accepted-v21-installations-on-20-november-2026), [Task, Inbox and Push acceptance](PROJECT-CURRENT-STATE.md#accepted-task-workflows-on-20-november-2026) and [backup coverage and code rollback](RELEASE-ROLLBACK.md#v21-recovery-points-and-code-rollback). The Supabase monitoring procedure and proposed Inbox optimizations from PR #3 continue to apply. [Usage monitoring](RELEASE-ROLLBACK.md#supabase-usage-monitoring) · [Inbox backlog](06-mvp-backlog.md#backlog-tehnic-pentru-inbox)
+
 ## Standard update distribution - 2026-11-14
 
 Update Manager is the preferred standard for supported, eligible instance updates. Develop and review an isolated candidate, identify its exact GitHub SHA, validate the selected instance and applicable compatibility/configuration/recovery evidence, then use the approved graphical operator workflow with one exact-operation confirmation. Development/Test is the normal first validation target. Follow the [canonical release procedure](RELEASE-ROLLBACK.md#update-manager-standard-distribution-workflow); a blocked or unsupported operation is not automatically eligible for manual deployment.
 
 Real Development/Test and the exact Client iPhone Web operation reached VERIFIED_SUCCESS; the Product Owner separately accepted the Client iPhone behavior. These exact-operation records do not prove general instance eligibility. The graphical launcher and local Windows-protected credential/session mechanisms are implemented in the Update Manager work. The simplified dashboard and automatic progress at local commit `69828623394ac1667f747f2806f17e91c9b1a046` are distinct from proof that this version is installed on the operator's Desktop.
 
-Use GitHub Actions evidence only from approved workflows/producers, authenticated and bound to the exact candidate and required inputs, with coverage matching the change. Workflow availability and local tests alone do not make uncovered classes eligible. The exact Commercial iPhone update reached VERIFIED_SUCCESS on 2026-11-14, with separate Product Owner physical iPhone PASS; this does not validate other Commercial releases. Full Commercial PostgreSQL/Storage restore remains NOT_TESTED. The exact Client iPhone exception does not generalize; complete Client PostgreSQL/Vault/Storage recovery remains uncertified.
+Use GitHub Actions evidence only from approved workflows/producers, authenticated and bound to the exact candidate and required inputs, with coverage matching the change. Workflow availability and local tests alone do not make uncovered classes eligible. The exact Commercial iPhone update reached VERIFIED_SUCCESS on 2026-11-14, with separate Product Owner physical iPhone PASS. At that date the Commercial full restore was recorded as NOT_TESTED. The Client iPhone exception was limited to that release. Consult the dated v21 recovery record above for the later isolated restores and remaining provider limitations.
 
 ## Canonical guides and scope
 

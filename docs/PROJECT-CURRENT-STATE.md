@@ -1,4 +1,18 @@
-# Barrel Hub - Update Manager operational state
+# Barrel Hub operational state
+
+## Accepted Task workflows on 20 November 2026
+
+The Product Owner accepted v21 on all three instances. The [instance registry](INSTANCE-REGISTRY.md#accepted-v21-installations-on-20-november-2026) records the exact hosted Web and API versions. PostgreSQL v21 adds persistent Task messages. The API derives participants from the assignee and currently authorized managers, excludes the sender from notifications, and enforces access after reassignment. The current assignee can read the conversation even after closure. The latest message appears in the Task and the full history opens in a scrollable dialog.
+
+The Task page includes compact history, accessible photo counts, division selection with automatic saving, long text wrapping and sorting by relevant activity. Inbox opens on unread information and keeps outstanding actions visible. The existing Push system handles pickup, start of work and new messages. From review in Inbox or the Task, a manager can select an eligible message of their own from the current resolution cycle, check the displayed reason and confirm reopening. The API records that reason in the operational history. Closing a resolution and creating a follow-up Task keep their existing workflows.
+
+| Instance | Product Owner verification |
+| --- | --- |
+| Development/Test | Physical Android PWA in the background received all three alerts with system sound. Tapping opened the correct Task or conversation. The Product Owner subsequently accepted the v21 feature set. |
+| Client Production | The Product Owner accepted the hosted release and verified that a Location Manager can confirm and close a resolved Task. |
+| Commercial | The Product Owner confirmed Inbox, Tasks and Reports after reloading the hosted application, then accepted the release. Commercial had no operational Tasks or reports at the backup snapshot. |
+
+The current close-out reuses these acceptance records. Device-specific results reported on Development/Test apply to that instance. The [v21 recovery record](RELEASE-ROLLBACK.md#v21-recovery-points-and-code-rollback) gives backup coverage, code rollback and the open security items.
 
 ## Documentation scope - 2026-11-14
 
@@ -26,6 +40,6 @@ GitHub Actions compatibility infrastructure exists, but not every Web change cla
 
 Client Production contains real data and Storage. Its iPhone CSS recovery exception is restricted to that exact approved patch; complete Client PostgreSQL/Vault/Storage recovery remains uncertified. Web rollback is not data restoration and may restore service configuration. The [release and recovery procedure](RELEASE-ROLLBACK.md#e-instance-protection-and-recovery) retains separate authorization and post-rollback verification.
 
-Commercial retains its separate exact iPhone Web rollback exception. Full Commercial PostgreSQL/Storage restoration remains NOT_TESTED; the completed Web operation provides no new data-restore evidence or broader Commercial approval. Revalidate rollback availability and configuration differences before any future separately authorized use.
+At the 14 November iPhone Web close-out, full Commercial PostgreSQL/Storage restoration was recorded as NOT_TESTED. The separate v21 recovery record above gives the application restore actually exercised and the remaining provider limits. Revalidate rollback availability and configuration differences before future use.
 
 Publishing policy documents changes no runtime, schema, permissions, credentials, deployment settings or real journal. Consult the [instance registry](INSTANCE-REGISTRY.md) and reverify the actual target before any later live action.
