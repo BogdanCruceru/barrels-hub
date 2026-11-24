@@ -678,7 +678,14 @@ export class WorkRequestsService {
     return this.repository.listTaskFilterCatalog(principal.userId);
   }
 
+  private managerLocations(principal: AuthPrincipal): string[] {
+    return principal.locationIds.filter(id => this.authorization.canReceiveTaskNotifications(principal, id));
+  }
+
   async getTaskSummary(principal: AuthPrincipal): Promise<TaskSummaryDto> {
+    if (this.repository.persistent) {
+      return this.repository.readTaskSummary(principal, this.managerLocations(principal), new Date().toISOString());
+    }
     const allTasks = await this.listTasks(principal);
     const ownTasks = allTasks.filter(
       (task) => task.assigneeId === principal.userId,
@@ -690,10 +697,10 @@ export class WorkRequestsService {
         !this.authorization.canReceiveTaskNotifications(principal, task.locationId)) continue;
       managerBlocked.push(task);
     }
+    const active = ownTasks.filter(task => task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED");
     return {
-      active: ownTasks.filter(
-        (task) => task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED",
-      ).length,
+      active: active.length,
+      singleActiveTaskId: active.length === 1 ? active[0]!.id : null,
       assigned: ownTasks.filter((task) => task.status === "ASSIGNED").length,
       blocked: ownTasks.filter((task) => task.status === "BLOCKED").length,
       blockedActive: managerBlocked.length,
@@ -808,20 +815,28 @@ export class WorkRequestsService {
   }
 
   async listManagerNotifications(principal: AuthPrincipal): Promise<ManagerNotificationDto[]> {
-    const readable = new Set((await this.listTasks(principal)).map(task => task.id));
+    const locations = this.managerLocations(principal);
+    if (!locations.length) return [];
+    if (this.repository.persistent) {
+      const rows = await this.repository.listLatestManagerNotices(principal.userId, locations);
+      return rows.map(({ notice, task }) => this.toManagerNotificationDto(notice, principal.userId, task));
+    }
+    const readable = new Map((await this.listTasks(principal)).map(task => [task.id, task]));
     const records = this.latestManagerNotificationPerTask(
       (await this.repository.listManagerNotifications()).filter((notification) =>
         managerNotificationTypes.includes(notification.type) && readable.has(notification.taskId) && this.authorization.canReceiveTaskNotifications(principal, notification.locationId),
       ),
     );
-    return Promise.all(
-      records.map((notification) => this.toManagerNotificationDto(notification, principal.userId)),
-    );
+    return records.map(notice => this.toManagerNotificationDto(notice, principal.userId, readable.get(notice.taskId)));
   }
 
   async getManagerNotificationSummary(
     principal: AuthPrincipal,
   ): Promise<ManagerNotificationSummaryDto> {
+    if (this.repository.persistent) {
+      const locations = this.managerLocations(principal);
+      if (locations.length) return this.repository.readManagerNoticeSummary(principal.userId, locations);
+    }
     const unread = (await this.listManagerNotifications(principal)).filter(
       (notification) => !notification.read,
     );
@@ -860,7 +875,7 @@ export class WorkRequestsService {
         ...notification,
         readAtByUserId: { ...notification.readAtByUserId, [principal.userId]: readAt },
       },
-      principal.userId,
+      principal.userId, task,
     );
   }
 
@@ -1770,12 +1785,12 @@ export class WorkRequestsService {
     }, transaction);
   }
 
-  private async toManagerNotificationDto(
+  private toManagerNotificationDto(
     notification: ManagerNotificationRecord,
     userId: string,
-  ): Promise<ManagerNotificationDto> {
+    task: TaskDto | undefined,
+  ): ManagerNotificationDto {
     const readAt = notification.readAtByUserId[userId];
-    const task = await this.repository.findTaskById(notification.taskId);
     const administrativeClosePerformedByCurrentUser =
       notification.type === "TASK_ADMIN_CLOSED" && task?.closedById === userId;
     const obsoleteResolution =

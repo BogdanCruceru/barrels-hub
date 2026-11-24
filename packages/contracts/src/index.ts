@@ -1143,6 +1143,7 @@ export interface TaskOperationalHistoryEntryDto {
 }
 
 export interface TaskSummaryDto {
+  singleActiveTaskId?: string | null;
   active: number;
   assigned: number;
   blocked: number;
@@ -1470,6 +1471,10 @@ export interface InboxAttentionEntryDto extends AttentionNoticeRef {
   action: boolean;
   read: boolean;
 }
+export interface AttentionBadgeDto {
+  signalCount: number;
+}
+
 export interface AttentionOverviewDto {
   tasks: TaskAttentionStateDto[];
   // Canonical actionable Tasks not already represented by an actionable notice/request.

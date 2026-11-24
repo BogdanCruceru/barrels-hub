@@ -1,6 +1,7 @@
 import type {
   ManagerNotificationSummaryDto,
   TaskSummaryDto,
+  AttentionBadgeDto,
   AttentionOverviewDto,
 } from "@barrels/contracts";
 import { useEffect, useRef, useState } from "react";
@@ -8,10 +9,10 @@ import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { ApiError, getManagerNotificationSummary, getTaskSummary, getAttentionOverview } from "./api";
 import { useAuth } from "./auth";
 import { brand } from "./brand";
+import type { ShellCounters } from "./attention-overview";
 
 type CounterKey = "tasks" | "notifications" | "inbox";
 type CounterSlot = { inFlight: boolean; pending: boolean };
-
 
 export function AppShell(): React.JSX.Element {
   const auth = useAuth();
@@ -27,21 +28,24 @@ export function AppShell(): React.JSX.Element {
     notifications: { inFlight: false, pending: false },
     inbox: { inFlight: false, pending: false },
   });
-  const previousPath = useRef(location.pathname);
+  const showInbox = location.pathname.replace(/\/$/, "") === "/inbox";
+  const route = location.pathname + location.search;
   const counterContext = JSON.stringify([
-    auth.token,
+    window.location.origin, showInbox, auth.token,
     auth.principal?.userId,
     [...new Set(auth.principal?.roles ?? [])].sort(),
     [...new Set(auth.principal?.locationIds ?? [])].sort(),
   ]);
+  const previousRoute = useRef({ route, counterContext });
   const [loadedContext, setLoadedContext] = useState(counterContext);
   const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
   const [notificationSummary, setNotificationSummary] =
     useState<ManagerNotificationSummaryDto | null>(null);
-  const [attentionOverview, setAttentionOverview] = useState<AttentionOverviewDto>();
+  const [attentionOverview, setAttentionOverview] = useState<AttentionOverviewDto | AttentionBadgeDto>();
   const [counterErrors, setCounterErrors] = useState<string[]>([]);
   const currentCounters = loadedContext === counterContext && Boolean(auth.token);
-  const inboxOverview = currentCounters ? attentionOverview : undefined;
+  const result = currentCounters ? attentionOverview : undefined;
+  const inboxOverview = result && !("signalCount" in result) ? result : undefined;
   const manager = auth.principal?.roles.some(role =>
     ["EXECUTIVE_MANAGER", "LOCATION_MANAGER", "DIVISION_MANAGER"].includes(role),
   );
@@ -54,11 +58,20 @@ export function AppShell(): React.JSX.Element {
     .filter(entry => entry.taskId && !entry.read && !actionTaskIds.has(entry.taskId) &&
       (entry.kind === "conversation" || entry.assignmentType === "TASK_ACKNOWLEDGED" || entry.assignmentType === "TASK_STARTED"))
     .map(entry => entry.taskId));
-  const inboxSignalCount = (inboxOverview?.actionCount ?? 0) + newCommunicationTaskIds.size;
+  const inboxSignalCount = result && "signalCount" in result
+    ? result.signalCount : (inboxOverview?.actionCount ?? 0) + newCommunicationTaskIds.size;
+  // An older v21 API ignores view=badge and includes readable Task states.
+  const legacyActiveTasks = taskSummary?.singleActiveTaskId === undefined && taskSummary?.active === 1
+    ? inboxOverview?.tasks?.filter(({ task }) => task.assigneeId === auth.principal?.userId
+      && task.status !== "RESOLVED" && task.status !== "ADMIN_CLOSED") : undefined;
+  const singleActiveTaskId = taskSummary?.singleActiveTaskId ??
+    (legacyActiveTasks?.length === 1 ? legacyActiveTasks[0]!.task.id : null);
 
   useEffect(() => {
     const token = auth.token;
     let active = true;
+    let revision = 0;
+    let foregroundHandled = false;
     setLoadedContext(counterContext);
     setTaskSummary(null);
     setNotificationSummary(null);
@@ -76,24 +89,24 @@ export function AppShell(): React.JSX.Element {
     ): ((poll?: boolean) => void) => {
       const slot = counterSlots.current[key];
       const refresh = (poll = false): void => {
-        if (!active) return;
+        if (!active || document.visibilityState === "hidden") return;
         if (slot.inFlight) {
           if (!poll) slot.pending = true;
           return;
         }
         slot.inFlight = true;
+        const version = revision;
         void Promise.resolve().then(async () => {
           try {
             // StrictMode/teardown may cancel this scheduled read before it starts.
-            if (!active) return;
+            if (!active || document.visibilityState === "hidden" || version !== revision) return;
             const value = await read();
-            if (!active) return;
+            if (!active || version !== revision) return;
             apply(value);
             setCounterErrors((errors) => errors.filter((error) => error !== key));
           } catch (error: unknown) {
-            if (!active) return;
-            // An authoritative denial is not a transient transport failure.
-            if (error instanceof ApiError && [401, 403].includes(error.status)) clear();
+            if (!active || version !== revision) return;
+            if ((showInbox && key === "inbox") || (error instanceof ApiError && [401, 403, 404].includes(error.status))) clear();
             setCounterErrors((errors) => errors.includes(key) ? errors : [...errors, key]);
           } finally {
             slot.inFlight = false;
@@ -109,7 +122,8 @@ export function AppShell(): React.JSX.Element {
     };
     const tasks = singleFlight("tasks", () => getTaskSummary(token), setTaskSummary, () => setTaskSummary(null));
     const notifications = singleFlight("notifications", () => getManagerNotificationSummary(token), setNotificationSummary, () => setNotificationSummary(null));
-    const inbox = singleFlight("inbox", () => getAttentionOverview(token, true),
+    const inbox = singleFlight<AttentionOverviewDto | AttentionBadgeDto>("inbox",
+      () => showInbox ? getAttentionOverview(token, true) : getAttentionOverview(token, true, "badge"),
       setAttentionOverview, () => setAttentionOverview(undefined));
     const operations = { tasks, notifications, inbox };
     const load = (key?: CounterKey, poll = false): void => {
@@ -118,32 +132,75 @@ export function AppShell(): React.JSX.Element {
     };
     refreshCounters.current = load;
     load();
-    // Same refresh events as the Task-access watcher, but polls are deliberately
-    // separate: that watcher's single callback cannot distinguish trigger kinds.
-    const onRefresh = (): void => load();
-    const onVisible = (): void => {
-      if (document.visibilityState === "visible") load();
+    // A blur/hidden -> focus/visible pair is one return to the application.
+    const reset = (): void => {
+      revision++;
+      setTaskSummary(null);
+      setNotificationSummary(null);
+      setAttentionOverview(undefined);
+      for (const slot of Object.values(counterSlots.current)) slot.pending = false;
     };
-    const timer = window.setInterval(() => load(undefined, true), 15_000);
-    const events = ["focus", "barrels:task-access-revalidate", "barrels:tasks-changed", "barrels:notifications-changed"];
+    let mutationScheduled = false;
+    const scheduleRefresh = (): void => {
+      if (mutationScheduled) return;
+      mutationScheduled = true;
+      queueMicrotask(() => {
+        mutationScheduled = false;
+        if (active) load();
+      });
+    };
+    const onRefresh = (event: Event): void => {
+      // A reassignment can remove private entries from the currently open Inbox.
+      if (showInbox && event.type === "barrels:tasks-changed") reset();
+      scheduleRefresh();
+    };
+    const onAccess = (): void => { reset(); scheduleRefresh(); };
+    const onBlur = (): void => { foregroundHandled = false; };
+    const onForeground = (): void => {
+      if (document.visibilityState === "hidden" || foregroundHandled) return;
+      foregroundHandled = true;
+      load();
+    };
+    const onVisible = (): void => {
+      if (document.visibilityState === "hidden") { onBlur(); reset(); }
+      else onForeground();
+    };
+    // The open Inbox still rechecks its detailed authorization every 15s.
+    // Its response also supplies the badge, so it needs no separate badge read.
+    let detailOnly = true;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "hidden") return;
+      load(showInbox && detailOnly ? "inbox" : undefined, true);
+      detailOnly = !detailOnly;
+    }, showInbox ? 15_000 : 30_000);
+    const events = ["barrels:tasks-changed", "barrels:notifications-changed"];
     for (const event of events) window.addEventListener(event, onRefresh);
+    window.addEventListener("focus", onForeground);
+    window.addEventListener("blur", onBlur);
+    window.addEventListener("online", onAccess);
+    window.addEventListener("barrels:task-access-revalidate", onAccess);
+    window.addEventListener("barrels:request-access-revalidate", onAccess);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;
       refreshCounters.current = null;
-      // Discard old-context demand, but NEVER release an unsettled request's slot.
       for (const slot of Object.values(counterSlots.current)) slot.pending = false;
       window.clearInterval(timer);
       for (const event of events) window.removeEventListener(event, onRefresh);
+      window.removeEventListener("focus", onForeground);
+      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("online", onAccess);
+      window.removeEventListener("barrels:task-access-revalidate", onAccess);
+      window.removeEventListener("barrels:request-access-revalidate", onAccess);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [auth.token, counterContext]);
+  }, [auth.token, counterContext, showInbox]);
 
   useEffect(() => {
-    if (previousPath.current === location.pathname) return;
-    previousPath.current = location.pathname;
-    refreshCounters.current?.();
-  }, [location.pathname]);
+    const previous = previousRoute.current;
+    previousRoute.current = { route, counterContext };
+    if (previous.route !== route && previous.counterContext === counterContext) refreshCounters.current?.();
+  }, [route, counterContext]);
 
   useEffect(() => {
     if (!adminMenuOpen) return;
@@ -307,7 +364,14 @@ export function AppShell(): React.JSX.Element {
             Contoarele nu au putut fi actualizate. Se reîncearcă automat.
           </p>
         ) : null}
-        <Outlet />
+        <Outlet context={{
+          taskSummary: currentCounters ? taskSummary : null,
+          notificationSummary: currentCounters ? notificationSummary : null,
+          singleActiveTaskId: currentCounters ? singleActiveTaskId : null,
+          detail: showInbox && auth.token ? {
+            token: auth.token, data: inboxOverview, error: currentCounters && counterErrors.includes("inbox"),
+          } : undefined,
+        } satisfies ShellCounters} />
       </main>
 
     </div>

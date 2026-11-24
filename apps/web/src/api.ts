@@ -3,6 +3,8 @@ import { brand } from "./brand";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
 import type {
+  AttentionBadgeDto,
+  AttentionOverviewDto,
   RequestReportExportQuery,
   RequestReportQuery,
   RequestReportPage,
@@ -1157,9 +1159,11 @@ export function sendTaskConversationMessage(token: string, taskId: string, input
   );
 }
 
-export const getAttentionOverview = (token: string, includeConversation = false) =>
-  request<import("@barrels/contracts").AttentionOverviewDto>(
-    includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1" : "/attention-overview", authorized(token),
-  );
+export function getAttentionOverview(token: string, includeConversation?: boolean): Promise<AttentionOverviewDto>;
+export function getAttentionOverview(token: string, includeConversation: true, view: "badge"): Promise<AttentionOverviewDto | AttentionBadgeDto>;
+export function getAttentionOverview(token: string, includeConversation = false, view?: "badge") {
+  const path = includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1" : "/attention-overview";
+  return request<AttentionOverviewDto | AttentionBadgeDto>(view ? path + "&view=badge" : path, authorized(token, { cache: "no-store" }));
+}
 export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>
   request<import("@barrels/contracts").MarkInformationReadResultDto>("/information-read",{...authorized(token),method:"POST",body:JSON.stringify({items})});

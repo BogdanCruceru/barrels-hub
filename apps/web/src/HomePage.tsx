@@ -1,7 +1,7 @@
-import type { ManagerNotificationSummaryDto, TaskSummaryDto } from "@barrels/contracts";
+import { useShellCounters } from "./attention-overview";
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { getManagerNotificationSummary, getTaskSummary, listAdminLocations, listTasks } from "./api";
+import { listAdminLocations } from "./api";
 import { useAuth } from "./auth";
 import { PushNotificationsCard } from "./PushNotificationsCard";
 import { InstallAppButton } from "./pwa";
@@ -25,34 +25,8 @@ export function HomePage(): React.JSX.Element {
     }
     return () => { current = false; };
   }, [auth.token, executive, catalogContext, catalogRetry]);
-  const [taskSummary, setTaskSummary] = useState<TaskSummaryDto | null>(null);
-  const [singleActiveTaskId, setSingleActiveTaskId] = useState<string | null>(null);
-  const [notificationSummary, setNotificationSummary] =
-    useState<ManagerNotificationSummaryDto | null>(null);
-
-  useEffect(() => {
-    if (!auth.token || !userId) return;
-    const token = auth.token;
-    const load = (): void => {
-      void getTaskSummary(token).then(setTaskSummary, () => undefined);
-      void listTasks(token).then(
-        (tasks) => {
-          const activeTasks = tasks.filter(
-            (task) =>
-              task.assigneeId === userId &&
-              task.status !== "RESOLVED" &&
-              task.status !== "ADMIN_CLOSED",
-          );
-          setSingleActiveTaskId(activeTasks.length === 1 ? (activeTasks[0]?.id ?? null) : null);
-        },
-        () => setSingleActiveTaskId(null),
-      );
-      void getManagerNotificationSummary(token).then(setNotificationSummary, () => undefined);
-    };
-    load();
-    const intervalId = window.setInterval(load, 15_000);
-    return () => window.clearInterval(intervalId);
-  }, [auth.token, userId]);
+  const counters = useShellCounters();
+  const { taskSummary, singleActiveTaskId, notificationSummary } = counters ?? {};
 
   return (
     <section>
