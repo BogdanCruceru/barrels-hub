@@ -238,7 +238,9 @@ function ManagerNotificationItem({
           </span>
         </div>
         <h3>{notification.title}</h3>
-        <p>{notification.message}</p>
+        <p>{notification.type === "TASK_RESOLVED"
+          ? <strong className="reported-resolution">{notification.message}</strong>
+          : notification.message}</p>
         {blockageNotification && notification.taskStatus === "BLOCKED" ? (
           <p className="manager-decision">
             {notification.blockedReviewAt

@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Task UX — local Slice A, 2026-11-24
+
+The Web candidate reuses the authorized photo gallery for a zoomable viewer and simplifies Task resolution review. Slice 0 is the Development/Test baseline. See the [candidate scope, validation limits and rollback](PROJECT-CURRENT-STATE.md#task-detail-and-photo-viewer--local-slice-a-2026-11-24).
+
 ## Local Task UX — conversation-based resolution correction, 2026-11-19
 
 The isolated `codex/task-correction-conversation` Web candidate keeps the application base `79c01fb178a66479c2ca0e54821401a21ba9aefc` and the prior Push-release documentation-only closeout. Managers can open chat from Inbox or Task review, explicitly select their own persisted post-resolution message, preview the official reason and confirm the existing `REOPEN` action with the reviewed version and idempotency key. API, authorization policy, LEGACY v21, Push, attachments and follow-up contracts are unchanged. The new Web correction requires existing conversation access. See [local validation and limits](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md) and [Web-only release gate](RELEASE-ROLLBACK.md#conversation-based-resolution-correction--local-web-candidate). No publication, deployment or new hosted verification; the latest verified hosted evidence below is retained.

@@ -1,5 +1,6 @@
 import type { AttachmentDto, SignedDownloadResponseDto } from "@barrels/contracts";
-import { useEffect, useMemo, useState } from "react";
+import { Image } from "antd";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getAttachmentDownload } from "../api";
 import {
   attachmentRoleLabels,
@@ -60,6 +61,8 @@ export class SignedAttachmentImageController {
   private generation = 0;
   private mounted = false;
   private refreshCount = 0;
+  private displayedUrl?: string;
+  private expiresAt = 0;
 
   constructor(
     private readonly input: {
@@ -82,18 +85,27 @@ export class SignedAttachmentImageController {
   unmount(): void {
     if (!this.mounted) return;
     this.mounted = false;
+    this.displayedUrl = undefined;
     this.generation += 1;
   }
 
-  imageError(): void {
-    if (!this.mounted) return;
+  refreshIfExpired(url: string): boolean {
+    if (url !== this.displayedUrl || Date.now() < this.expiresAt) return false;
+    this.imageError(url);
+    return true;
+  }
+
+  imageError(url = this.displayedUrl): void {
+    // Both the thumbnail and the open preview can report the same failed load.
+    if (!this.mounted || !url || url !== this.displayedUrl) return;
+    this.displayedUrl = undefined;
+    this.input.setUrl(undefined);
     if (!canRefreshSignedDownload(this.refreshCount)) {
       this.input.setError(true);
       return;
     }
     this.refreshCount += 1;
     this.displayAttempt += 1;
-    this.input.setUrl(undefined);
     this.issueDownload();
   }
 
@@ -109,7 +121,11 @@ export class SignedAttachmentImageController {
       this.input.downloadScope,
     ).then(
       (download) => {
-        if (this.mounted && this.generation === generation) this.input.setUrl(download.url);
+        if (this.mounted && this.generation === generation) {
+          this.displayedUrl = download.url;
+          this.expiresAt = Date.now() + download.expiresInSeconds * 1000;
+          this.input.setUrl(download.url);
+        }
       },
       () => {
         if (this.mounted && this.generation === generation) this.input.setError(true);
@@ -148,12 +164,32 @@ export function SignedAttachmentImageView({
   );
 }
 
+interface PreviewPhoto {
+  id: string;
+  url?: string;
+  error: boolean;
+  controller: SignedAttachmentImageController;
+}
+
+interface PhotoActions {
+  active: boolean;
+  onOpen(id: string, trigger: HTMLButtonElement): void;
+  onPreviewPhoto(photo: PreviewPhoto): void;
+}
+
+function photoLabel(attachment: AttachmentDto): string {
+  return attachment.caption ? `Fotografie: ${attachment.caption}` : attachmentRoleLabels[attachment.role];
+}
+
 function SignedAttachmentImage({
+  active,
   attachment,
   downloadResolver,
   downloadScope,
+  onOpen,
+  onPreviewPhoto,
   token,
-}: {
+}: PhotoActions & {
   attachment: AttachmentDto;
   downloadResolver?: AttachmentDownloadResolver;
   downloadScope?: string;
@@ -161,6 +197,8 @@ function SignedAttachmentImage({
 }): React.JSX.Element {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState(false);
+  const thumbnail = useRef<HTMLDivElement>(null);
+  const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
   const imageController = useMemo(
     () =>
       new SignedAttachmentImageController({
@@ -175,22 +213,40 @@ function SignedAttachmentImage({
   );
 
   useEffect(() => {
+    if (inView) return;
+    if (active) { setInView(true); return; }
+    if (!thumbnail.current) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      if (entry?.isIntersecting) {
+        setInView(true);
+        observer.disconnect();
+      }
+    });
+    observer.observe(thumbnail.current);
+    return () => observer.disconnect();
+  }, [active, inView]);
+
+  const needed = inView || active;
+  useEffect(() => {
+    if (!needed) return;
     imageController.mount();
     return () => {
       imageController.unmount();
     };
-  }, [imageController]);
+  }, [imageController, needed]);
 
-  const alt = attachment.caption
-    ? `Fotografie: ${attachment.caption}`
-    : attachmentRoleLabels[attachment.role];
+  useLayoutEffect(() => {
+    if (!active || (url && imageController.refreshIfExpired(url))) return;
+    onPreviewPhoto({ id: attachment.id, url, error, controller: imageController });
+  }, [active, attachment.id, url, error, imageController, onPreviewPhoto]);
 
+  const alt = photoLabel(attachment);
   if (error) {
     return <p className="attachment-image-error">Imaginea nu poate fi afișată momentan.</p>;
   }
   if (!url) {
     return (
-      <div
+      <div ref={thumbnail}
         aria-label="Se încarcă fotografia"
         className="attachment-thumbnail-loading"
         role="img"
@@ -199,13 +255,10 @@ function SignedAttachmentImage({
   }
 
   return (
-    <SignedAttachmentImageView
-      alt={alt}
-      height={attachment.height}
-      onError={() => imageController.imageError()}
-      url={url}
-      width={attachment.width}
-    />
+    <button type="button" className="attachment-photo-trigger" aria-label={`Mărește fotografia · ${alt}`}
+      onClick={event => onOpen(attachment.id, event.currentTarget)}>
+      <SignedAttachmentImageView alt={alt} height={attachment.height} onError={() => imageController.imageError(url)} url={url} width={attachment.width} />
+    </button>
   );
 }
 
@@ -214,16 +267,18 @@ function AttachmentItem({
   downloadResolver,
   downloadScope,
   token,
-}: {
+  ...photoActions
+}: PhotoActions & {
   attachment: AttachmentDto;
   downloadResolver?: AttachmentDownloadResolver;
   downloadScope?: string;
   token: string;
 }): React.JSX.Element {
   return (
-    <li className={`attachment-item attachment-status-${attachment.status.toLowerCase()}`}>
+    <li className={`attachment-item attachment-status-${attachment.status.toLowerCase()}`} tabIndex={-1}>
       {attachmentNeedsDownload(attachment) ? (
         <SignedAttachmentImage
+          {...photoActions}
           attachment={attachment}
           downloadResolver={downloadResolver}
           downloadScope={downloadScope}
@@ -247,15 +302,7 @@ function AttachmentItem({
   );
 }
 
-export function AttachmentGallery({
-  ariaLabel,
-  attachments,
-  downloadResolver,
-  downloadScope,
-  groupByRole = false,
-  groupByTaskCategory = false,
-  token,
-}: {
+interface AttachmentGalleryProps {
   ariaLabel?: string;
   attachments: readonly AttachmentDto[];
   downloadResolver?: AttachmentDownloadResolver;
@@ -263,11 +310,24 @@ export function AttachmentGallery({
   groupByRole?: boolean;
   groupByTaskCategory?: boolean;
   token: string;
-}): React.JSX.Element {
-  if (attachments.length === 0) {
+}
+
+export function AttachmentGallery(props: AttachmentGalleryProps): React.JSX.Element {
+  const first = props.attachments[0];
+  if (!first) {
     return <p className="attachment-empty">Nu există fotografii.</p>;
   }
+  return <Gallery key={`${props.token}:${props.downloadScope ?? "attachment"}:${first.taskId ?? first.workRequestId ?? ""}`} {...props} />;
+}
 
+function Gallery({
+  ariaLabel, attachments, downloadResolver, downloadScope, groupByRole, groupByTaskCategory, token,
+}: AttachmentGalleryProps): React.JSX.Element {
+  const [selectedId, select] = useState<string>();
+  const [previewPhoto, setPreviewPhoto] = useState<PreviewPhoto>();
+  const openerItem = useRef<HTMLLIElement | null>(null);
+  const historyKey = useId();
+  const swipe = useRef<{ x: number; y: number } | null>(null);
   const groups = groupByTaskCategory
     ? groupTaskAttachmentsByCategory(attachments).map((group) => ({
         attachments: group.attachments,
@@ -288,6 +348,35 @@ export function AttachmentGallery({
           },
         ];
 
+  const photos = groups.flatMap(group => group.attachments.filter(attachmentNeedsDownload));
+  const current = photos.findIndex(photo => photo.id === selectedId);
+  const open = current >= 0;
+  const active = open && previewPhoto?.id === selectedId ? previewPhoto : undefined;
+  useEffect(() => {
+    if (selectedId && !open) select(undefined);
+  }, [open, selectedId]);
+
+  // One URL-free history entry lets Android Back dismiss this layer before its parent.
+  useEffect(() => {
+    if (!open) return;
+    const url = window.location.href;
+    window.history.pushState({ ...window.history.state, attachmentPreview: historyKey }, "");
+    const onBack = () => {
+      if (window.history.state?.attachmentPreview !== historyKey) select(undefined);
+    };
+    window.addEventListener("popstate", onBack);
+    return () => {
+      window.removeEventListener("popstate", onBack);
+      if (window.location.href === url && window.history.state?.attachmentPreview === historyKey) window.history.back();
+    };
+  }, [historyKey, open]);
+
+  function openPhoto(id: string, button: HTMLButtonElement): void {
+    openerItem.current = button.closest("li");
+    setPreviewPhoto(undefined);
+    select(id);
+  }
+
   return (
     <div aria-live="polite" className="attachment-gallery">
       {groups.map((group) => (
@@ -296,6 +385,9 @@ export function AttachmentGallery({
           <ul aria-label={group.label} className="attachment-list">
             {group.attachments.map((attachment) => (
               <AttachmentItem
+                active={attachment.id === selectedId}
+                onOpen={openPhoto}
+                onPreviewPhoto={setPreviewPhoto}
                 attachment={attachment}
                 downloadResolver={downloadResolver}
                 downloadScope={downloadScope}
@@ -306,6 +398,62 @@ export function AttachmentGallery({
           </ul>
         </section>
       ))}
+      {open || previewPhoto ? <Image.PreviewGroup
+        classNames={{ popup: { root: "attachment-photo-viewer" } }}
+        icons={{
+          prev: <span role="img" aria-label="Fotografia anterioară">‹</span>,
+          next: <span role="img" aria-label="Fotografia următoare">›</span>,
+        }}
+        items={photos.map(photo => ({
+          src: photo.id === selectedId ? active?.url : undefined,
+          alt: photoLabel(photo),
+          referrerPolicy: "no-referrer",
+        }))}
+        preview={{
+          open, current: Math.max(0, current), zIndex: 1200,
+          alt: photos[current] ? photoLabel(photos[current]) : "Fotografie",
+          onChange: index => select(photos[index]?.id),
+          onOpenChange: visible => { if (!visible) select(undefined); },
+          afterOpenChange: visible => {
+            if (!visible) {
+              setPreviewPhoto(undefined);
+              // A renewed URL can replace the button. A denied renewal leaves only its status.
+              const item = openerItem.current;
+              (item?.querySelector("button") ?? item)?.focus({ preventScroll: true });
+            }
+          },
+          countRender: (index, total) => `${index} / ${total}`,
+          closeIcon: <span role="img" aria-label="Închide fotografia">×</span>,
+          actionsRender: (_, { actions, transform }) => (
+            <div className="attachment-preview-zoom">
+              <button type="button" aria-label="Micșorează" disabled={!active?.url || transform.scale <= 1} onClick={actions.onZoomOut}>−</button>
+              <button type="button" aria-label="Revino la dimensiunea inițială" disabled={!active?.url} onClick={actions.onReset}>{Math.round(transform.scale * 100)}%</button>
+              <button type="button" aria-label="Mărește" disabled={!active?.url || transform.scale >= 50} onClick={actions.onZoomIn}>+</button>
+            </div>
+          ),
+          imageRender: (image, { transform }) => active?.url ? (
+            <span key={active.id} className="attachment-preview-image"
+              onErrorCapture={() => active.controller.imageError(active.url)}
+              onTouchStartCapture={event => {
+                const touch = event.touches[0];
+                swipe.current = touch && event.touches.length === 1 && transform.scale === 1 ? { x: touch.clientX, y: touch.clientY } : null;
+              }}
+              onTouchCancel={() => { swipe.current = null; }}
+              onTouchEndCapture={event => {
+                const start = swipe.current;
+                const end = event.changedTouches[0];
+                swipe.current = null;
+                if (!start || !end || event.touches.length || transform.scale !== 1) return;
+                const dx = end.clientX - start.x;
+                const dy = end.clientY - start.y;
+                if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+                  const next = photos[current + (dx < 0 ? 1 : -1)];
+                  if (next) select(next.id);
+                }
+              }}>{image}</span>
+          ) : <span role="status" className="attachment-preview-status">{active?.error ? "Imaginea nu poate fi afișată momentan." : "Se încarcă fotografia…"}</span>,
+        }}
+      /> : null}
     </div>
   );
 }

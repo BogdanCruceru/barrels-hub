@@ -2,6 +2,16 @@
 
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
+## Detaliul Taskului și fotografiile — Slice A local, 24 noiembrie 2026
+
+Detaliul afișează titlul o singură dată când descrierea diferă doar prin spații sau rânduri goale. Orice descriere distinctă își păstrează textul. Rezolvarea raportată apare cu caractere aldine. În Inbox, informarea despre rezolvare afișează în același stil textul înregistrat la data evenimentului.
+
+Managerul deschide **Conversație** din Task sau din informarea de verificare. **Confirmă și închide** și **Solicită corectare** sunt alăturate când încap, iar formularul pentru intervenția suplimentară rămâne dedesubt. Corectarea cere în continuare alegerea explicită a unui mesaj propriu eligibil și confirmarea motivului oficial.
+
+O fotografie disponibilă se deschide din miniatură prin atingere, click sau tastatură. Galeria păstrează proporțiile fotografiei normalizate și afișează poziția în grup. Permite zoom, deplasare și navigare. Închiderea readuce focusul la miniatură. Back închide mai întâi fotografia.
+
+Galeria folosește autorizarea specifică sursei fotografiei, inclusiv pentru fotografiile unei sesizări văzute din Task. Cere semnături la afișarea miniaturilor sau la selectarea unei fotografii. La expirare sau eroare permite o singură reînnoire pentru imaginea montată. Un refuz elimină fotografia din ambele vizualizări. O semnătură deja emisă este valabilă până la expirare, iar octeții deja primiți pot fi păstrați de browser. Fotografiile din conversație aparțin unei etape ulterioare.
+
 ## Solicită corectare — candidat local Web, 2026-11-19
 
 - În panoul comun de verificare din Inbox și detaliul Taskului, **Deschide conversația** deschide dialogul existent al Taskului; câmpul separat **Instrucțiune de corectare** dispare.

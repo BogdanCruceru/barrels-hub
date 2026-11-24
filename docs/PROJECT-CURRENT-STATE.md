@@ -1,5 +1,13 @@
 # Barrel Hub — operational current state
 
+## Task Detail and Photo Viewer — local Slice A, 2026-11-24
+
+The Product Owner accepted Slice 0 in Development/Test at `08aba1222c9f2c248fd26a8fd8251c47ddbce936`. Background polling passed locally. Its hosted verification remains inconclusive. The passive Supabase usage comparison is due on 26 November.
+
+Slice A is a local Web candidate based on that commit. It updates Task details, the resolution review layout and the existing authorized photo galleries. Account, Task and delegated-source boundaries still apply. Reverting Slice A returns the Web to the Slice 0 commit. API, PostgreSQL LEGACY v21 and stored photos require no recovery action for this change. Local review precedes Slice B. The planned A/B/C release has a separate promotion gate. [Web UX specification](05-ui-spec.md#detaliul-taskului-și-fotografiile--slice-a-local-24-noiembrie-2026)
+
+Local Chromium verified click, touch, portrait and landscape, pinch, mouse-wheel zoom, dragging, navigation and focus restoration on synthetic photos at 390 and 1366 px. A separate integration fixture mounted the gallery inside the conversation dialog and verified Back twice, an unsent draft and a reduced mobile viewport. At 320 px with enlarged text the two review actions wrapped without horizontal overflow. All test traffic stayed on loopback. Physical Android and iPhone verification belongs to consolidated release validation.
+
 ## Local Task UX — conversation-based resolution correction, 2026-11-19
 
 The local `codex/task-correction-conversation` candidate uses the same application source as `79c01fb178a66479c2ca0e54821401a21ba9aefc` plus prior release documentation. The shared panel removes the duplicate correction text field and adds explicit, confirmed selection of the reviewer's persisted message from the current resolution. Only Web behavior/tests and documentation change; existing API, database ledger and the Push/photo contracts remain intact. Validation: 241/253 focused Web tests pass; the 12 failures in older Task-list/filter and follow-up navigation assertions reproduce identically on the exact base. 100 isolated PostgreSQL regression tests pass. Web typecheck and both brand production builds pass. Chromium verifies the actual local built UI at 390 px and 1440 px with synthetic API responses, including no eligible message, explicit selection, denied access and long-message scrolling. [Detailed evidence and limitations](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md). Technical local result is not a hosted deployment or Product Owner acceptance; the last verified Development/Test source remains the release below. No new hosted reads/writes or changes in any instance occurred.

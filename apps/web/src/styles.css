@@ -711,6 +711,32 @@ textarea:focus {
 .attachment-thumbnail {
   height: auto;
 }
+.attachment-photo-trigger {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.attachment-photo-trigger:focus-visible { outline: 3px solid #225a89; outline-offset: -3px; }
+.attachment-preview-image { display: contents; }
+.attachment-preview-image img { touch-action: none; }
+.attachment-preview-status { color: white; }
+.attachment-photo-viewer .ant-image-preview-mask { background-color: rgb(14 20 17 / 93%); }
+.attachment-photo-viewer .ant-image-preview-switch,
+.attachment-photo-viewer .ant-image-preview-close {
+  min-width: 44px; min-height: 44px; background-color: rgb(24 31 28 / 90%); color: white; font-size: 1.6rem;
+}
+.attachment-photo-viewer .ant-image-preview-switch:disabled { opacity: .35; }
+.attachment-preview-zoom { display: inline-flex; border-radius: 24px; background: #242424; color: white; }
+.attachment-preview-zoom button {
+  min-width: 44px; min-height: 44px; border: 0; border-radius: inherit; padding: 0 10px;
+  color: inherit; background: transparent; font-size: 1.1rem; cursor: pointer;
+}
+.attachment-preview-zoom button:disabled { opacity: .5; cursor: default; }
+.attachment-preview-zoom button:focus-visible { outline: 2px solid white; }
 .attachment-thumbnail-loading {
   animation: attachment-pulse 1.4s ease-in-out infinite alternate;
 }
@@ -1290,6 +1316,9 @@ textarea:focus {
 .verification-panel label { max-width: 560px; }
 .resolution-correction-actions { flex-wrap: wrap; }
 .resolution-correction-actions > button { min-height: 44px; }
+@media (max-width: 600px) {
+  .resolution-correction-actions > button { flex: 1 1 8em; padding-inline: 8px; white-space: normal; }
+}
 .task-correction-content {
   display: grid;
   gap: 10px;
@@ -2703,7 +2732,8 @@ textarea:focus {
 .task-detail-page .task-state-line { margin: 6px 0; }
 .task-detail-page .request-meta { font-size: .72rem; }
 .task-detail-page .task-actions { margin-top: 8px; padding-top: 8px; }
-.task-detail-page .task-detail-description { margin: 8px 0; overflow-wrap: anywhere; }
+.task-detail-page .task-detail-description { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reported-resolution { font-style: normal; font-weight: 700; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-authored-text { font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-authored-note > time { display: block; font-size: .85rem; }
 .task-conversation { margin: 8px 0; }

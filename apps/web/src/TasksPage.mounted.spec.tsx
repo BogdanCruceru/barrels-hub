@@ -8,6 +8,7 @@ import type {
   TaskResumePlanDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
+import { taskStatuses } from "@barrels/contracts";
 import { MemoryRouter, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
@@ -419,13 +420,54 @@ describe("TasksPage mounted attachment integration", () => {
   it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER"] as const)("shows the existing resolved review actions for %s without BLOCKED controls", async role => {
     const viewer: AuthPrincipal = { ...principal, roles: [role] };
     const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolutionNotes: "Rezolvare originală" };
+    apiMocks.getTaskConversation.mockResolvedValue({ messages: [], nextBefore: null, unreadCount: 0 });
     const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
     expect(exactButton(mounted.container, "Confirmă și închide").disabled).toBe(false);
     expect(exactButton(mounted.container, "Solicită corectare").disabled).toBe(false);
-    expect(exactButton(mounted.container, "Deschide conversația").disabled).toBe(false);
+    const actions = mounted.container.querySelector(".resolution-correction-actions");
+    expect([...actions!.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Confirmă și închide", "Solicită corectare"]);
+    expect(mounted.container.querySelector(".verification-panel")?.textContent).not.toContain("Deschide conversația");
+    expect(mounted.container.querySelector('section[aria-label="Conversație"] button[aria-haspopup="dialog"]')).not.toBeNull();
+    expect(mounted.container.querySelector(".resolution-note strong")?.textContent).toBe(resolved.resolutionNotes);
     expect(mounted.container.querySelector(".verification-panel textarea")).toBeNull();
     expect(mounted.container.querySelector('[aria-label="Clarificare managerială"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain("Trimite clarificarea");
+  });
+
+  it.each(taskStatuses)("displays the same title and description only once for %s", async status => {
+    const item = { ...task, status, title: "Verifică presiunea", description: "  Verifică\n\tpresiunea  " };
+    const mounted = await mountTasks(principal, [item], `/tasks?taskId=${item.id}`);
+    expect(mounted.container.querySelector(".task-card h2")?.textContent).toBe(item.title);
+    expect(mounted.container.querySelector(".task-detail-description")).toBeNull();
+  });
+
+  it.each(["Verifică Presiunea", "Verifica presiunea", "Verifică presiunea.", "Verifică presiunea\n" + "detalii ".repeat(80)])(
+    "preserves the original text of a distinct task description", async description => {
+      const item = { ...task, title: "Verifică presiunea", description };
+      const mounted = await mountTasks(principal, [item], `/tasks?taskId=${item.id}`);
+      expect(mounted.container.querySelector(".task-detail-description")?.textContent).toBe(description);
+    },
+  );
+
+  it("returns from the conversation to the same Task on browser Back", async () => {
+    // jsdom does not resolve the Ant textarea's CSS variables for autosizing.
+    const computed = window.getComputedStyle.bind(window);
+    const metrics = document.createElement("textarea").style;
+    metrics.cssText = "box-sizing: border-box; padding: 4px; border: 1px solid; line-height: 20px";
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) =>
+      element instanceof HTMLTextAreaElement ? metrics : computed(element, pseudo));
+    apiMocks.getTaskConversation.mockResolvedValue({ messages: [], nextBefore: null, unreadCount: 0 });
+    const search = `?sort=oldest&taskId=${taskId}`;
+    const mounted = await mountTasks(principal, [task], "/tasks" + search, true);
+    await dispatchClick(mounted.container.querySelector(".task-conversation-preview")!);
+    const address = mounted.container.querySelector('[data-testid="filter-url"]')!;
+    expect(address.textContent).toContain("conversation=1");
+    expect(document.querySelector(".task-conversation-modal [role], .task-conversation-modal textarea")).not.toBeNull();
+    await dispatchClick(exactButton(mounted.container, "Test Back"));
+    await flushReact();
+    expect(address.textContent).toBe(search);
+    expect(mounted.container.querySelector(".task-conversation-preview")).not.toBeNull();
+    expect(apiMocks.getTaskConversation.mock.lastCall?.slice(0, 4)).toEqual(["test-token", taskId, false, undefined]);
   });
 
   it("shows deadline and assignee on closed cards without expanding secondary details", async () => {
