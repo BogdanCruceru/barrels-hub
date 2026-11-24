@@ -1446,6 +1446,41 @@ export interface TaskConversationMessageDto {
   unreadNoticeId?: string;
 }
 
+export const conversationCorrectionSchema = z.object({
+  idempotencyKey: z.string().uuid(),
+  expectedTaskUpdatedAt: z.string().datetime({ offset: true }),
+  resolvedAt: z.string().datetime({ offset: true }),
+  assigneeId: z.string().uuid(),
+  instruction: z.discriminatedUnion("mode", [
+    z.object({ mode: z.literal("new"), text: taskConversationMessageSchema.shape.text }).strict(),
+    z.object({ mode: z.literal("reuse"), messageId: z.string().uuid() }).strict(),
+  ]),
+}).strict();
+export type ConversationCorrectionInput = z.infer<typeof conversationCorrectionSchema>;
+
+export type TaskTimelineAction = TaskOperationalHistoryEntryDto["action"] | "FOLLOW_UP_CREATED";
+export interface TaskTimelineEntryDto {
+  id: string;
+  kind: "MESSAGE" | TaskTimelineAction;
+  at: string;
+  authorName: string;
+  text: string;
+  ownMessage?: boolean;
+  reassignedToName?: string;
+  followUpTaskId?: string;
+  relatedMessageId?: string;
+  unreadNoticeId?: string;
+}
+export interface TaskTimelineDto {
+  access: "conversation" | "history";
+  entries: TaskTimelineEntryDto[];
+  canRequestCorrection: boolean;
+  unreadCount?: number;
+  oldest: string | null;
+  newest: string | null;
+  hasMore: boolean;
+}
+
 export interface TaskConversationDto {
   messages: TaskConversationMessageDto[];
   nextBefore: string | null;

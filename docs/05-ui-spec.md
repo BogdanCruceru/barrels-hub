@@ -1,12 +1,18 @@
 # Specificația ecranelor
 
+## Conversație, istoric și corectare — Slice B local
+
+În detaliu apare ultima intrare permisă, cu autorul, ora și tipul intervenției. Participanții deschid **Conversație**. Raportorul care poate citi numai istoricul deschide **Istoric**, inclusiv când chatul este dezactivat. Dialogul încarcă maximum 30 de intrări odată, păstrează poziția la încărcarea celor mai vechi și cere noutățile la revenire sau la un semnal al aplicației. Clarificările și reatribuirile își păstrează instrucțiunile. Linkul către un Task suplimentar apare când utilizatorul poate citi și acel Task. Justificarea, răspunsul la blocaj și formularul pentru intervenția suplimentară rămân interactive în locul lor.
+
+Din Inbox sau Task, **Solicită corectare** deschide același dialog în modul de verificare. Managerul vede Taskul și efectul deciziei, scrie motivul oficial sau alege explicit un mesaj propriu din ciclul curent, apoi apasă **Trimite și redeschide taskul**. Poate închide fereastra sau reveni la conversația normală înainte de trimitere. O instrucțiune nouă apare o singură dată în cronologie. La reutilizare, mesajul rămâne la ora originală și decizia apare la ora sa. Cititorul istoricului primește motivul oficial. Mesajul obișnuit păstrează starea Taskului. Galeria din Slice A rămâne disponibilă pentru dovezile existente.
+
 > Document istoric de planificare/decizii, păstrat pentru context; nu este runbook-ul operațional curent. Pentru implementare, permisiuni și deployment consultați [PROJECT-CURRENT-STATE](PROJECT-CURRENT-STATE.md) și documentele asociate. Afirmațiile de aici nu confirmă activarea sau siguranța unei funcții astăzi.
 
 ## Detaliul Taskului și fotografiile — Slice A local, 24 noiembrie 2026
 
 Detaliul afișează titlul o singură dată când descrierea diferă doar prin spații sau rânduri goale. Orice descriere distinctă își păstrează textul. Rezolvarea raportată apare cu caractere aldine. În Inbox, informarea despre rezolvare afișează în același stil textul înregistrat la data evenimentului.
 
-Managerul deschide **Conversație** din Task sau din informarea de verificare. **Confirmă și închide** și **Solicită corectare** sunt alăturate când încap, iar formularul pentru intervenția suplimentară rămâne dedesubt. Corectarea cere în continuare alegerea explicită a unui mesaj propriu eligibil și confirmarea motivului oficial.
+Managerul deschide **Conversație** din Task sau din informarea de verificare. **Confirmă și închide** și **Solicită corectare** sunt alăturate când încap, iar formularul pentru intervenția suplimentară rămâne dedesubt. În Slice A, corectarea cere alegerea explicită a unui mesaj propriu eligibil și confirmarea motivului oficial.
 
 O fotografie disponibilă se deschide din miniatură prin atingere, click sau tastatură. Galeria păstrează proporțiile fotografiei normalizate și afișează poziția în grup. Permite zoom, deplasare și navigare. Închiderea readuce focusul la miniatură. Back închide mai întâi fotografia.
 

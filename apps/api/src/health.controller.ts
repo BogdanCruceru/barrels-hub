@@ -12,7 +12,8 @@ export class HealthController {
   @Header("Cache-Control", "no-store")
   async ready() {
     if(!await this.database.readiness()) throw new ServiceUnavailableException({error:"application_not_ready"});
-    return {status:"ready", protocols:{reassignment:"reassign-v19-uuid-v1", reconciliation:"reassignment-terminal-v1"}};
+    return {status:"ready", protocols:{reassignment:"reassign-v19-uuid-v1", reconciliation:"reassignment-terminal-v1",
+      ...(this.database.enabled ? {taskTimeline:"timeline-correction-v1"} : {})}};
   }
 
   @Get()

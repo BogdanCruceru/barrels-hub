@@ -2778,7 +2778,13 @@ textarea:focus {
 }
 .task-conversation-message { border-bottom: 1px solid #d9ddd9; padding: 8px 0; }
 .task-conversation-message p { margin: 3px 0 0; }
+.task-timeline-log { position: relative; overflow-anchor: none; }
+.task-operational-entry { border-inline-start: 3px solid #788a77; padding-inline-start: 10px; }
+.task-reuse-choices { min-width: 0; max-height: 18dvh; overflow: auto; }
+.task-reuse-choices select { width: 100%; min-width: 0; font: inherit; }
 .task-conversation-composer { display: grid; gap: 6px; margin: 0; }
+.task-conversation-composer .action-row { flex-wrap: wrap; gap: 4px; }
+.task-conversation-composer .action-row button { white-space: normal; height: auto; min-height: 44px; }
 .task-conversation-composer label { display: grid; gap: 4px; margin: 0; }
 .task-conversation-composer > p { margin: 0; color: #9b231e; }
 .task-conversation-composer > button { justify-self: end; min-height: 44px; }

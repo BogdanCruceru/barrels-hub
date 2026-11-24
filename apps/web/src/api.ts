@@ -77,6 +77,8 @@ import type {
   TaskSummaryDto,
   TaskTransitionInput,
   TaskVerificationInput,
+  ConversationCorrectionInput,
+  TaskTimelineDto,
   WorkRequestDto,
 } from "@barrels/contracts";
 
@@ -86,6 +88,8 @@ const renewableApiUrl = "/api/v1";
 export type ReleaseCompatibility = "checking" | "ready" | "maintenance" | "incompatible" | "unavailable";
 let releaseCompatibility: ReleaseCompatibility = "checking";
 let releaseCheck = 0;
+let timelineProtocol: boolean | undefined;
+export const supportsTaskTimeline = () => timelineProtocol;
 const releaseListeners = new Set<() => void>();
 export const getReleaseCompatibility = () => releaseCompatibility;
 export function subscribeReleaseCompatibility(listener: () => void): () => void {
@@ -100,6 +104,7 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
   const version = ++releaseCheck;
   const publish = (state: ReleaseCompatibility) => {
     if (version !== releaseCheck) return;
+    if (state !== "ready") timelineProtocol = undefined;
     releaseCompatibility = state; for (const listener of releaseListeners) listener();
   };
   // Retain the last known warning while a recovery check is in progress.
@@ -110,6 +115,7 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
     if (!response.ok) { publish(response.status === 503 ? "maintenance" : response.status === 404 ? "incompatible" : "unavailable"); return false; }
     const value = await response.json();
     const compatible = value?.status === "ready" && value.protocols?.reassignment === "reassign-v19-uuid-v1" && value.protocols?.reconciliation === "reassignment-terminal-v1";
+    if (version === releaseCheck) timelineProtocol = compatible && value.protocols?.taskTimeline === "timeline-correction-v1";
     publish(compatible ? "ready" : "incompatible");
     return version === releaseCheck && compatible;
   } catch { publish("unavailable"); return false; }
@@ -1143,6 +1149,17 @@ export function respondTaskJustification(token: string, taskId: string, requestI
 export const listManagerialWorkload = (token:string) => request<ManagerialWorkloadItemDto[]>("/managerial-workload",authorized(token));
 export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications?includeAcknowledgements=1&includeTaskStarted=1",authorized(token));
 
+
+export function readTaskTimeline(token: string, taskId: string, history: boolean,
+  page: {before?:string; after?:string}, signal?: AbortSignal): Promise<TaskTimelineDto> {
+  const params = new URLSearchParams(history ? {history:"1", ...page} : {});
+  return request<TaskTimelineDto>(`/requests/tasks/${encodeURIComponent(taskId)}/timeline?${params}`,authorized(token,{signal,cache:"no-store"}));
+}
+
+export function correctTaskInConversation(token: string, taskId: string, input: ConversationCorrectionInput): Promise<TaskDto> {
+  return request<TaskDto>(`/requests/tasks/${encodeURIComponent(taskId)}/conversation/correction`,
+    authorized(token,{method:"POST",body:JSON.stringify(input)}));
+}
 
 export function getTaskConversation(token: string, taskId: string, history: boolean, before?: string, signal?: AbortSignal) {
   const query = new URLSearchParams(history ? { history: "1" } : {});

@@ -16,6 +16,8 @@ interface ResolvedTaskReviewProps {
   onDecision?(taskId: string, decision: "CLOSED" | "REOPENED"): void;
   onUpdated?(task: TaskDto): void;
   onOpenConversation?(): void;
+  onRequestCorrection?(): void;
+  correctionChecking?: boolean;
   showConversationShortcut?: boolean;
   principal: AuthPrincipal;
   token: string;
@@ -54,6 +56,8 @@ function Review({
   onDecision,
   onUpdated,
   onOpenConversation,
+  onRequestCorrection,
+  correctionChecking = false,
   showConversationShortcut = true,
   principal,
   token,
@@ -124,8 +128,12 @@ function Review({
           </button> : null}
           {policy.canReopen ? <button
             className="secondary compact"
-            disabled={otherActionsDisabled}
-            onClick={() => { if (!decisionPending.current) setCorrectionOpen(true); }}
+            disabled={otherActionsDisabled || correctionChecking}
+            onClick={() => {
+              if (decisionPending.current) return;
+              if (onRequestCorrection) onRequestCorrection();
+              else setCorrectionOpen(true);
+            }}
             type="button"
           >
             Solicită corectare

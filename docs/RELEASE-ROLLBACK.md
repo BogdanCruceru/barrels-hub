@@ -1,5 +1,11 @@
 # Controlled release and rollback
 
+## Unified Task conversation — local Slice B
+
+The known local rollback pair is Web/API from Slice A `9be87bdda24a5b6e9e2b2544bbcf6c0d432b636b` on LEGACY v21. The new Web selects the combined command only after a successful readiness response advertising `taskTimeline=timeline-correction-v1`. An older compatible API selects the existing review and separate history. Older Web continues to use the existing conversation and verification routes against the new API.
+
+For a code rollback, restore the previous Web and API while retaining the database and configuration. Committed messages, official reasons, read receipts, audit and outbox remain on v21. The previous UI can show the message and operational intervention separately. Recovery to Slice B reconstructs their association from the two IDs in the scoped reopen audit. Restarting the code does not enqueue historical notices. A code rollback keeps completed reopenings in effect. The A/B/C release will need its own rollback verified against its eventual schema.
+
 ## Conversation-based resolution correction — local Web candidate
 
 The candidate on `codex/task-correction-conversation` changes only Web and documentation from the application base `79c01fb178a66479c2ca0e54821401a21ba9aefc`. The API uses the unchanged authorized `REOPEN` reason/version/idempotency contract. See [local evidence](TASK-RESOLUTION-CORRECTION-CHAT-20261119.md).

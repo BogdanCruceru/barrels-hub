@@ -63,6 +63,7 @@ vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
   checkReleaseCompatibility: async () => true,
   getReleaseCompatibility: () => "ready",
+  supportsTaskTimeline: () => false,
   subscribeReleaseCompatibility: () => () => {},
   getTaskFollowUpOptions: apiMocks.getTaskFollowUpOptions,
   getTaskConversation: apiMocks.getTaskConversation,

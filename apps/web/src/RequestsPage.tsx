@@ -15,7 +15,7 @@ import type {
   WorkRequestKind,
   WorkRequestStatus,
 } from "@barrels/contracts";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   ApiError,
@@ -33,6 +33,8 @@ import {
   markManagerNotificationRead,
   markRequestDecisionRead,
   takeRequestForReview,
+  subscribeReleaseCompatibility,
+  supportsTaskTimeline,
 } from "./api";
 import { AttachmentPanel } from "./attachments/AttachmentPanel";
 import { requestPhotoLabels } from "./attachments/attachment-ui-policy";
@@ -144,6 +146,8 @@ interface ResolutionVerificationProps {
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
   onOpenConversation?(): void;
+  onRequestCorrection?(): void;
+  correctionChecking?: boolean;
   principal: AuthPrincipal;
   token: string;
   onFollowUpCreated?(result: TaskFollowUpResultDto): void;
@@ -172,11 +176,12 @@ function ManagerNotificationItem({
   focusedTaskId: string | null;
   notification: ManagerNotificationDto;
   onDecision(taskId: string, decision: "CLOSED" | "REOPENED"): void;
-  onOpen(notification: ManagerNotificationDto, conversation?: boolean): void;
+  onOpen(notification: ManagerNotificationDto, conversation?: boolean | "correction"): void;
   principal: AuthPrincipal;
   token: string;
   onFollowUpCreated(result: TaskFollowUpResultDto): void;
 }): React.JSX.Element {
+  const timeline = useSyncExternalStore(subscribeReleaseCompatibility, supportsTaskTimeline, supportsTaskTimeline);
   const blockageNotification = [
     "TASK_BLOCKED",
     "TASK_BLOCKAGE_REVIEW_SCHEDULED",
@@ -294,6 +299,8 @@ function ManagerNotificationItem({
             notification={notification}
             onDecision={onDecision}
             onOpenConversation={() => onOpen(notification, true)}
+            correctionChecking={timeline === undefined || (timeline && !notification.taskUpdatedAt)}
+            onRequestCorrection={timeline && notification.taskUpdatedAt ? () => onOpen(notification, "correction") : undefined}
             principal={principal}
             token={token}
             onFollowUpCreated={onFollowUpCreated}
@@ -1049,7 +1056,7 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
     notificationCard.focus({ preventScroll: true });
   }, [focusedTaskId, inbox, inboxFeedLoading, loading, managerNotifications]);
 
-  async function openManagerTask(notification: ManagerNotificationDto, conversation = false): Promise<void> {
+  async function openManagerTask(notification: ManagerNotificationDto, conversation: boolean | "correction" = false): Promise<void> {
     setError("");
     try {
       if (!notification.read && auth.token) {
@@ -1059,7 +1066,10 @@ export function RequestsPage({ inbox = false }: { inbox?: boolean }): React.JSX.
         );
         window.dispatchEvent(new Event("barrels:notifications-changed"));
       }
-      navigate(`/tasks?taskId=${encodeURIComponent(notification.taskId)}${conversation ? "&conversation=1" : ""}`);
+      const params = new URLSearchParams({taskId:notification.taskId});
+      if (conversation) params.set("conversation","1");
+      if (conversation === "correction" && notification.taskUpdatedAt) params.set("correctionVersion",notification.taskUpdatedAt);
+      navigate("/tasks?" + params);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Notificarea nu a putut fi actualizată.");
     }

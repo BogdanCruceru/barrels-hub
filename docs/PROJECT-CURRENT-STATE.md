@@ -1,10 +1,18 @@
 # Barrel Hub — operational current state
 
+## Unified Task conversation — local Slice B, 2026-11-24
+
+Slice B builds on locally accepted Slice A `9be87bdda24a5b6e9e2b2544bbcf6c0d432b636b`. The Web/API candidate adds a paged Task timeline and an atomic correction command using the existing LEGACY v21 tables. Review, justification and follow-up retain their existing entry points. Backend tests use disposable PostgreSQL 17.6. Local browser checks exercise the built Web, real correction/timeline HTTP routes and synthetic identities on loopback. Android/iPhone device acceptance stays with the consolidated A/B/C release.
+
+Local verification covered nine transaction interruption points, simultaneous decisions, lost replies, revoked scope, old idempotency keys, pagination and mixed Web/API versions. The previous API starts in verify mode and reads the committed conversation and official history. Returning to B reconstructs the linked entry. The focused API checks passed. The Web run had 265 passes and ten existing Task list/navigation assertions that also fail on the exact Slice A baseline.
+
+Development/Test remains at Slice 0 `08aba1222c9f2c248fd26a8fd8251c47ddbce936` per Product Owner acceptance. Its local background polling check passed and its hosted check is inconclusive. The 26 November Supabase comparison remains passive. Slice C and release promotion have separate approval gates. [Interface](05-ui-spec.md#conversație-istoric-și-corectare--slice-b-local) · [Rollback](RELEASE-ROLLBACK.md#unified-task-conversation--local-slice-b)
+
 ## Task Detail and Photo Viewer — local Slice A, 2026-11-24
 
 The Product Owner accepted Slice 0 in Development/Test at `08aba1222c9f2c248fd26a8fd8251c47ddbce936`. Background polling passed locally. Its hosted verification remains inconclusive. The passive Supabase usage comparison is due on 26 November.
 
-Slice A is a local Web candidate based on that commit. It updates Task details, the resolution review layout and the existing authorized photo galleries. Account, Task and delegated-source boundaries still apply. Reverting Slice A returns the Web to the Slice 0 commit. API, PostgreSQL LEGACY v21 and stored photos require no recovery action for this change. Local review precedes Slice B. The planned A/B/C release has a separate promotion gate. [Web UX specification](05-ui-spec.md#detaliul-taskului-și-fotografiile--slice-a-local-24-noiembrie-2026)
+Slice A is a local Web candidate based on that commit. It updates Task details, the resolution review layout and the existing authorized photo galleries. Account, Task and delegated-source boundaries still apply. Reverting Slice A returns the Web to the Slice 0 commit. API, PostgreSQL LEGACY v21 and stored photos require no recovery action for this change. The Product Owner accepted Slice A locally before authorizing Slice B. The planned A/B/C release has a separate promotion gate. [Web UX specification](05-ui-spec.md#detaliul-taskului-și-fotografiile--slice-a-local-24-noiembrie-2026)
 
 Local Chromium verified click, touch, portrait and landscape, pinch, mouse-wheel zoom, dragging, navigation and focus restoration on synthetic photos at 390 and 1366 px. A separate integration fixture mounted the gallery inside the conversation dialog and verified Back twice, an unsent draft and a reduced mobile viewport. At 320 px with enlarged text the two review actions wrapped without horizontal overflow. All test traffic stayed on loopback. Physical Android and iPhone verification belongs to consolidated release validation.
 

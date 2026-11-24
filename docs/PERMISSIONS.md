@@ -1,5 +1,11 @@
 # Current permissions — read and write are separate
 
+## Task timeline and correction — local Slice B
+
+Each read evaluates current database identity, location and Task access. History uses the Task read predicate. Private messages, personal read receipts and unread counts require the existing conversation predicate. Membership alone grants no management authority. Follow-up links require a separate grant on the child. The history-only response contains the official reason and omits message provenance. The legacy verification route preserves its historical reviewer policy, including Department Manager.
+
+The combined correction requires both conversation participation and existing review authority. It locks the Task and rechecks the actor, assignment, source request, resolution cycle and expected version. Self-reopening is forbidden. Reuse requires a stored message authored by this reviewer in this Task strictly after its current resolution. The same transaction writes the message when needed, official reason, Task, source request, operational event, scoped audit and notification effects. A retry revalidates access and compares the stored command fingerprint. Previous verification keys retain their original comparison. The assignee receives the existing official Push. Other eligible recipients get their normal conversation Push. Personal Inbox receipts and delivery-time checks keep their existing semantics.
+
 ## Conversation-based resolution correction — local Web candidate, 2026-11-19
 
 The existing RESOLVED review authority and self-review restriction remain unchanged. In the new Web flow, correction also needs the existing authorized conversation read: the dialog refreshes the authorized Task version and loads only eligible persisted messages authored by the reviewing user strictly after the current `resolvedAt`. A fresh conversation read is required before submitting the explicitly selected reason. A denied read, changed review/assignee/viewer or stale resolution does not authorize a correction. The existing API revalidates review authority, state and the paired expected-version/idempotency inputs for `REOPEN`.
