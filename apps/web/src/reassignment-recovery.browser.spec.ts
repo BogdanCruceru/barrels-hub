@@ -15,7 +15,7 @@ let server:ViteDevServer,browser:any,base:string;
 let workerVersion=1;
 beforeAll(async()=>{
   if(!process.env.BH_BROWSER_PLAYWRIGHT_MODULE || !process.env.BH_BROWSER_EXECUTABLE)throw new Error("Real-browser test requires explicit local Playwright module and browser executable; not a skipped test");
-  server=await createServer({configFile:false,root:process.cwd(),optimizeDeps:{entries:[],include:["react","react-dom/client","react-router-dom","antd","dayjs","zod"]},resolve:{alias:{"@barrels/contracts":resolve(process.cwd(),"../../packages/contracts/src/index.ts")}},plugins:[react(),{name:"release-test-fixture",configureServer(server){server.middlewares.use((req,res,next)=>{const path=(req.url??"").split("?")[0]!;if(path==="/sw.js"){res.setHeader("Content-Type","application/javascript");res.setHeader("Cache-Control","no-store");res.end(readFileSync(resolve(process.cwd(),"dist/sw.js"),"utf8")+"\n// synthetic-update-"+workerVersion+"\nself.addEventListener('message', e => { if(e.data?.type === 'TEST_VERSION') e.ports[0].postMessage("+workerVersion+"); });");return;}const asset=resolve(process.cwd(),"dist","."+path);if(path!=="/"&&asset.startsWith(resolve(process.cwd(),"dist")+String.fromCharCode(92))&&existsSync(asset)&&statSync(asset).isFile()){res.setHeader("Cache-Control",path.startsWith("/assets/")?"public,max-age=31536000,immutable":"no-cache");res.end(readFileSync(asset));return;}next();});server.middlewares.use("/release-test",(_req,res)=>{res.setHeader("Content-Type","text/html");res.end('<html><head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script></head><body><div id="root"></div></body></html>');});},resolveId(id){if(id==="virtual:release-fixture")return id;},load(id){if(id==="virtual:release-fixture")return `import React from "react";import {createRoot} from "react-dom/client";import {MemoryRouter} from "react-router-dom";import {AuthProvider} from "/src/auth.tsx";import {TasksPage} from "/src/TasksPage.tsx";import {PwaUpdateNotice,ReleaseSafetyNotice} from "/src/pwa.tsx";export function mount(){window.root=createRoot(document.getElementById("root"));window.root.render(React.createElement(React.Fragment,null,React.createElement(PwaUpdateNotice),React.createElement(ReleaseSafetyNotice),React.createElement(MemoryRouter,null,React.createElement(AuthProvider,null,React.createElement(TasksPage)))));}`;}}],define:{"import.meta.env.VITE_API_URL":JSON.stringify(instance)},server:{host:"127.0.0.1",port:0,hmr:false}});
+  server=await createServer({configFile:false,root:process.cwd(),optimizeDeps:{entries:[],include:["react","react-dom/client","react-router-dom","antd","dayjs","zod"]},resolve:{alias:{"@barrels/contracts":resolve(process.cwd(),"../../packages/contracts/src/index.ts")}},plugins:[react(),{name:"release-test-fixture",configureServer(server){server.middlewares.use((req,res,next)=>{const path=(req.url??"").split("?")[0]!;if(path==="/sw.js"){res.setHeader("Content-Type","application/javascript");res.setHeader("Cache-Control","no-store");res.end(readFileSync(resolve(process.cwd(),"dist/sw.js"),"utf8")+"\n// synthetic-update-"+workerVersion+"\nself.addEventListener('message', e => { if(e.data?.type === 'TEST_VERSION') e.ports[0].postMessage("+workerVersion+"); });");return;}const asset=resolve(process.cwd(),"dist","."+path);if(path!=="/"&&asset.startsWith(resolve(process.cwd(),"dist")+String.fromCharCode(92))&&existsSync(asset)&&statSync(asset).isFile()){res.setHeader("Cache-Control",path.startsWith("/assets/")?"public,max-age=31536000,immutable":"no-cache");res.end(readFileSync(asset));return;}next();});server.middlewares.use("/release-test",(_req,res)=>{res.setHeader("Content-Type","text/html");res.end('<html><head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script></head><body><div id="root"></div></body></html>');});},resolveId(id){if(id==="virtual:release-fixture")return id;},load(id){if(id==="virtual:release-fixture")return `import React from "react";import {createRoot} from "react-dom/client";import {MemoryRouter} from "react-router-dom";import {AuthProvider} from "/src/auth.tsx";import {TasksPage} from "/src/TasksPage.tsx";import {PwaUpdateNotice,ReleaseSafetyNotice} from "/src/pwa.tsx";export function mountUpdateNotice(){createRoot(document.getElementById("root")).render(React.createElement(PwaUpdateNotice));}export function mount(){window.root=createRoot(document.getElementById("root"));window.root.render(React.createElement(React.Fragment,null,React.createElement(PwaUpdateNotice),React.createElement(ReleaseSafetyNotice),React.createElement(MemoryRouter,null,React.createElement(AuthProvider,null,React.createElement(TasksPage)))));}`;}}],define:{"import.meta.env.VITE_API_URL":JSON.stringify(instance)},server:{host:"127.0.0.1",port:0,hmr:false}});
 
   await server.listen();base=`http://127.0.0.1:${(server.httpServer!.address() as {port:number}).port}`;
   browser=await require(process.env.BH_BROWSER_PLAYWRIGHT_MODULE).chromium.launch({executablePath:process.env.BH_BROWSER_EXECUTABLE,headless:true});
@@ -191,6 +191,7 @@ async function fixture(ctx:any){
       const id=path.split("/").at(-2)!,result=state.operations.get(id)??state.result;state.operations.set(id,result);return respond({operationId:id,state:result});
     }
     if(path.endsWith("/resume-plan"))return respond({canDecide:false,state:"NONE"});
+    if(path.endsWith("/unacknowledged-justifications"))return respond({assignmentCycleId:null,canCreate:false,requests:[]});
     if(path.endsWith("/conversation"))return respond({message:"Feature disabled in recovery fixture"},404);
     if(path==="/attention-overview")return respond({tasks:[],taskActions:[],entries:[],actionCount:0,unreadInformationCount:0});
     if(path==="/requests/assignment-options/assignees")return respond([{userId:actorId,displayName:"Synthetic eligible"}]);
@@ -215,12 +216,12 @@ describe("real browser reassignment UI recovery",()=>{
       const state=await fixture(ctx);state.oldWrite=status;
       const p=await page(ctx),op=await reserve(p);await mount(p);
       await p.getByRole("button",{name:"Reîncearcă aceeași reatribuire",exact:true}).click();
-      await p.getByText("versiunea serverului poate fi incompatibilă",{exact:false}).waitFor();
+      await p.getByText("Reatribuirea nu poate fi verificată cu versiunea actuală. Datele sunt păstrate.",{exact:false}).waitFor();
       expect(state.posts).toHaveLength(1);expect(state.posts[0]).toMatch(/reassign-v19$/);expect((await list(p))[0].operationId).toBe(op.operationId);
       state.incompatible=true;await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
-      await p.getByText("Versiunea API nu este compatibilă",{exact:false}).waitFor();
+      await p.getByText("Aplicația și serverul trebuie actualizate.",{exact:false}).waitFor();
       await p.getByRole("button",{name:"Reîncearcă aceeași reatribuire",exact:true}).click();
-      await p.getByText("Serverul este indisponibil, în mentenanță sau incompatibil",{exact:false}).waitFor();
+      await p.getByText("Serviciul nu este disponibil. Reatribuirea este păstrată",{exact:false}).waitFor();
       expect(state.posts).toHaveLength(1);expect((await list(p))[0].state).toBe("UNKNOWN");
     }finally{await ctx.close();}
   },30000);
@@ -271,14 +272,23 @@ describe("real browser reassignment UI recovery",()=>{
     const ctx=await context();try{
       const state=await fixture(ctx),p=await page(ctx),op=await reserve(p);await mount(p);
       state.maintenance=true;
-      await p.evaluate(async()=>{window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));const pwa=await new Function("return import('/src/pwa.tsx')")();pwa.setPwaUpdateAvailable(async()=>{(window as any).reloaded=true;});});
-      await p.getByText("Serviciul este în mentenanță.",{exact:false}).waitFor();
-      await p.getByRole("button",{name:"Actualizează",exact:true}).click();await p.getByRole("alert").filter({hasText:"Actualizarea este amânată"}).waitFor();
+      await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
+      await p.getByText("Serviciul este temporar indisponibil.",{exact:false}).waitFor();
+      // No open editor in this tab: the unresolved IndexedDB operation must itself block activation.
+      const updateTab = await page(ctx);
+      await updateTab.evaluate(async () => {
+        const fixture = await new Function("return import('/@id/virtual:release-fixture')")();
+        const pwa = await new Function("return import('/src/pwa.tsx')")();
+        fixture.mountUpdateNotice();
+        pwa.setPwaUpdateAvailable(async () => { (window as any).reloaded = true; });
+      });
+      await updateTab.getByRole("button",{name:"Actualizează",exact:true}).click();
+      await updateTab.getByRole("alert").filter({hasText:"Verifică operațiunile neconfirmate"}).waitFor();
       await p.getByRole("button",{name:"Verifică rezultatul / anulează dacă nu s-a executat",exact:true}).click();
-      expect(state.posts).toHaveLength(0);expect((await list(p))[0].operationId).toBe(op.operationId);expect(await p.evaluate(()=>(window as any).reloaded)).toBeUndefined();
+      expect(state.posts).toHaveLength(0);expect((await list(p))[0].operationId).toBe(op.operationId);expect(await updateTab.evaluate(()=>(window as any).reloaded)).toBeUndefined();
       state.maintenance=false;state.revoked=true;
       await p.getByRole("button",{name:"Verifică rezultatul / anulează dacă nu s-a executat",exact:true}).click();
-      await p.getByText("Rezultatul sau accesul actual nu poate fi confirmat.",{exact:false}).waitFor();expect((await list(p))[0].state).toBe("UNKNOWN");
+      await p.getByText("Rezultatul nu este confirmat. Datele sunt păstrate.",{exact:false}).waitFor();expect((await list(p))[0].state).toBe("UNKNOWN");
     }finally{await ctx.close();}
   },30000);
 });
