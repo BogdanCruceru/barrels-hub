@@ -5,11 +5,14 @@ import { isUUID } from "class-validator";
 import { TASK_CONVERSATION_PARTICIPANT_SQL, TASK_READ_PREDICATE_SQL } from "../authorization/task-read.policy";
 import { DatabaseService } from "../database/database.service";
 
+import { canReadConversationPhotos, canWriteConversationPhotos } from "../attachments/conversation-photo.policy";
+
 const pageSize = 30;
 type Cursor = [string, "m" | "o", string];
 type Row = {
   id: string; source: Cursor[1]; at: string; kind: TaskTimelineEntryDto["kind"]; author_name: string;
-  body: string; own_message: boolean; reassigned: string | null; child: string | null; related: string | null; notice: string | null;
+  photos: TaskTimelineEntryDto["photos"] | null; photo_count:number | null;
+  body: string | null; own_message: boolean; reassigned: string | null; child: string | null; related: string | null; notice: string | null;
 };
 
 function cursorFor(row: Row): string {
@@ -51,7 +54,7 @@ function pageSql(forward: boolean) {
     SELECT m.id,'m'::text AS source,m.created_at,m.author_id,'MESSAGE'::text AS kind,m.body,
       NULL::text AS reassigned,NULL::uuid AS child,NULL::uuid AS related,m.id AS message_id
     FROM public.task_conversation_messages m
-    WHERE $3::boolean AND m.task_id=$1 AND NOT EXISTS (SELECT 1 FROM links l WHERE l.mode='new' AND l.message_id=m.id)
+    WHERE $3::boolean AND m.task_id=$1 AND ($9::boolean OR m.body IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM links l WHERE l.mode='new' AND l.message_id=m.id)
     UNION ALL
     SELECT e.id,'o',e.created_at,e.actor_id,
       CASE WHEN e.event_type='BLOCKED_CLARIFICATION' THEN
@@ -74,6 +77,14 @@ function pageSql(forward: boolean) {
     ORDER BY created_at ${direction},source ${direction},id ${direction} LIMIT $7
   )
   SELECT p.id,p.source,p.kind,p.body,p.reassigned,p.child,p.related,n.id AS notice,
+    CASE WHEN $9::boolean AND $8::boolean AND p.message_id IS NOT NULL THEN
+      (SELECT jsonb_agg(jsonb_build_object('id',f.id,'role','CONVERSATION','status','AVAILABLE','taskId',f.task_id,
+        'conversationMessageId',f.conversation_message_id,'uploadedByUserId',f.uploaded_by_user_id,'uploaderName',a.display_name,
+        'createdAt',f.created_at,'updatedAt',f.updated_at,'declaredMimeType',f.declared_mime_type,'declaredSizeBytes',f.declared_size_bytes,
+        'width',f.width,'height',f.height,'normalizedMimeType',f.normalized_mime_type) ORDER BY f.created_at,f.id)
+       FROM public.attachments f WHERE f.task_id=$1 AND f.conversation_message_id=p.message_id AND f.status='AVAILABLE') END AS photos,
+    CASE WHEN $9::boolean AND NOT $8::boolean AND p.message_id IS NOT NULL THEN
+      (SELECT count(*)::int FROM public.attachments f WHERE f.task_id=$1 AND f.conversation_message_id=p.message_id) END AS photo_count,
     to_char(p.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS at,
     COALESCE(a.display_name,CASE WHEN p.source='m' THEN 'Utilizator' ELSE 'Manager' END) AS author_name,
     p.source='m' AND p.author_id=$2 AS own_message
@@ -88,7 +99,7 @@ function pageSql(forward: boolean) {
 export class TaskTimelineService {
   constructor(private readonly db: DatabaseService, private readonly config: ConfigService) {}
 
-  async read(taskId: string, user: AuthPrincipal, history: boolean, before?: string, after?: string): Promise<TaskTimelineDto> {
+  async read(taskId: string, user: AuthPrincipal, history: boolean, before?: string, after?: string, photos = false): Promise<TaskTimelineDto> {
     if (!this.db.enabled || !isUUID(taskId)) throw new NotFoundException();
     if ((before !== undefined && after !== undefined) || (!history && (before !== undefined || after !== undefined))) throw new BadRequestException();
     const cursor = parseCursor(before ?? after);
@@ -102,11 +113,12 @@ export class TaskTimelineService {
       if (!access) throw new NotFoundException();
       const limit = history ? pageSize : 1;
       const rows = (await tx.query<Row>(pageSql(after !== undefined), [taskId,user.userId,access.chat,
-        cursor?.[0] ?? null,cursor?.[1] ?? null,cursor?.[2] ?? null,history ? limit+1 : 1,history && access.chat])).rows;
+        cursor?.[0] ?? null,cursor?.[1] ?? null,cursor?.[2] ?? null,history ? limit+1 : 1,history && access.chat,photos && access.chat && canReadConversationPhotos(this.config)])).rows;
       const page = rows.slice(0,limit);
       if (!after) page.reverse();
       const entries = page.map((row): TaskTimelineEntryDto => ({
-        id: row.id, kind: row.kind, text: row.body, at: row.at, authorName: row.author_name,
+        id: row.id, kind: row.kind, text: row.body ?? "",
+        ...(row.photos?.length ? {photos:row.photos} : {}), ...(row.photo_count ? {photoCount:row.photo_count} : {}), at: row.at, authorName: row.author_name,
         ...(row.own_message ? {ownMessage:true} : {}), ...(row.reassigned ? {reassignedToName:row.reassigned} : {}),
         ...(row.child ? {followUpTaskId:row.child} : {}), ...(row.related ? {relatedMessageId:row.related} : {}),
         ...(row.notice ? {unreadNoticeId:row.notice} : {}),
@@ -114,7 +126,7 @@ export class TaskTimelineService {
       const unread = access.chat && !history ? (await tx.query<{count:number}>(`SELECT count(*)::int AS count FROM manager_notifications
         WHERE task_id=$1 AND notification_type='TASK_CONVERSATION_MESSAGE' AND payload->>'recipientUserId'=$2::text
           AND payload->'readAtByUserId'->>$2::text IS NULL`, [taskId,user.userId])).rows[0]?.count : undefined;
-      return {access: access.chat ? "conversation" : "history", canRequestCorrection: access.chat && access.review,
+      return {...(photos && access.chat ? {photoUploadEnabled:canWriteConversationPhotos(this.config)} : {}), access: access.chat ? "conversation" : "history", canRequestCorrection: access.chat && access.review,
         entries, ...(unread !== undefined ? {unreadCount:unread} : {}),
         oldest: page.length ? cursorFor(page[0]!) : null, newest: page.length ? cursorFor(page.at(-1)!) : null, hasMore: rows.length > limit};
     });

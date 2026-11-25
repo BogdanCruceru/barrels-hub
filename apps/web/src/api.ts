@@ -89,6 +89,8 @@ export type ReleaseCompatibility = "checking" | "ready" | "maintenance" | "incom
 let releaseCompatibility: ReleaseCompatibility = "checking";
 let releaseCheck = 0;
 let timelineProtocol: boolean | undefined;
+let photoProtocol = false;
+export const supportsConversationPhotos = () => photoProtocol;
 export const supportsTaskTimeline = () => timelineProtocol;
 const releaseListeners = new Set<() => void>();
 export const getReleaseCompatibility = () => releaseCompatibility;
@@ -104,7 +106,7 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
   const version = ++releaseCheck;
   const publish = (state: ReleaseCompatibility) => {
     if (version !== releaseCheck) return;
-    if (state !== "ready") timelineProtocol = undefined;
+    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; }
     releaseCompatibility = state; for (const listener of releaseListeners) listener();
   };
   // Retain the last known warning while a recovery check is in progress.
@@ -115,6 +117,7 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
     if (!response.ok) { publish(response.status === 503 ? "maintenance" : response.status === 404 ? "incompatible" : "unavailable"); return false; }
     const value = await response.json();
     const compatible = value?.status === "ready" && value.protocols?.reassignment === "reassign-v19-uuid-v1" && value.protocols?.reconciliation === "reassignment-terminal-v1";
+    if (version === releaseCheck) photoProtocol = compatible && value.protocols?.conversationPhotos === "photos-v22";
     if (version === releaseCheck) timelineProtocol = compatible && value.protocols?.taskTimeline === "timeline-correction-v1";
     publish(compatible ? "ready" : "incompatible");
     return version === releaseCheck && compatible;
@@ -864,7 +867,7 @@ export function cancelAttachment(token: string, attachmentId: string): Promise<A
 }
 
 export function listTaskAttachments(token: string, taskId: string): Promise<AttachmentDto[]> {
-  return request<AttachmentDto[]>(`/attachments/tasks/${taskId}`, authorized(token));
+  return request<AttachmentDto[]>(`/attachments/tasks/${taskId}${photoProtocol ? "?photos=1" : ""}`, authorized(token));
 }
 
 export function listTaskSourceReportAttachments(
@@ -883,6 +886,16 @@ export function getTaskSourceReportAttachmentDownload(
     `/attachments/tasks/${taskId}/source-report/${attachmentId}/download`,
     authorized(token),
   );
+}
+
+export function getConversationPhotoReceipt(token:string,id:string,key:string):Promise<{committed:boolean}> {
+  return request(`/requests/tasks/${id}/conversation/receipt/${key}`,authorized(token,{cache:"no-store"}));
+}
+export function getAttachmentThumbnail(token:string,id:string): Promise<SignedDownloadResponseDto> {
+  return request(`/attachments/${id}/thumbnail`,authorized(token,{cache:"no-store"}));
+}
+export function listConversationDrafts(token:string,id:string): Promise<AttachmentDto[]> {
+  return request(`/attachments/tasks/${id}/conversation-drafts`,authorized(token,{cache:"no-store"}));
 }
 
 export function getAttachmentDownload(
@@ -1153,6 +1166,7 @@ export const listTaskAssignmentNotifications = (token:string) => request<TaskAss
 export function readTaskTimeline(token: string, taskId: string, history: boolean,
   page: {before?:string; after?:string}, signal?: AbortSignal): Promise<TaskTimelineDto> {
   const params = new URLSearchParams(history ? {history:"1", ...page} : {});
+  if (photoProtocol) params.set("photos","1");
   return request<TaskTimelineDto>(`/requests/tasks/${encodeURIComponent(taskId)}/timeline?${params}`,authorized(token,{signal,cache:"no-store"}));
 }
 

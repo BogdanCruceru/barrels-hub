@@ -1,5 +1,9 @@
 # Database and object backup / isolated restore
 
+## Conversation photos · local v22
+
+Include both existing tables and the canonical and thumbnail objects for every published conversation photo, alongside the historical operational objects. Verify relational links and object bytes from a recovered copy. Protect each instance independently. [Synthetic restore and future checkpoint scope](TASK-CONVERSATION-PHOTOS-V22.md).
+
 ## Task conversation — v21 candidate
 
 Before the Development/Test migration, capture a fresh protected v20 PostgreSQL checkpoint and test an isolated restore with the documented attachment scope. A future v21 restore must include `task_conversation_messages` and its `manager_notifications` entries. Validate message and notice counts and relationships, author and Task references, uniqueness, ownership, row-level security and direct-access restrictions. Photo and other object bytes remain covered by the separate Object Storage procedure below. The [release and recovery sequence](RELEASE-ROLLBACK.md#task-conversation--devtest-v20-to-v21) covers a v21 API rollback that retains both messages and notices.

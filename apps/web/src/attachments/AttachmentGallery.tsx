@@ -1,7 +1,8 @@
 import type { AttachmentDto, SignedDownloadResponseDto } from "@barrels/contracts";
+import { conversationThumbnail } from "./conversation-thumbnail";
 import { Image } from "antd";
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { getAttachmentDownload } from "../api";
+import { getAttachmentDownload, supportsConversationPhotos } from "../api";
 import {
   attachmentRoleLabels,
   attachmentStatusLabels,
@@ -197,23 +198,28 @@ function SignedAttachmentImage({
 }): React.JSX.Element {
   const [url, setUrl] = useState<string>();
   const [error, setError] = useState(false);
+  const separateThumbnail = attachment.role === "CONVERSATION";
+  const deferHistoricalImage = !separateThumbnail && supportsConversationPhotos();
+  const fullOnOpen = separateThumbnail || deferHistoricalImage;
+  const [fullUrl,setFullUrl] = useState<string>();
+  const [fullError,setFullError] = useState(false);
   const thumbnail = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(typeof IntersectionObserver === "undefined");
   const imageController = useMemo(
     () =>
       new SignedAttachmentImageController({
         attachmentId: attachment.id,
-        downloadResolver,
-        downloadScope,
+        downloadResolver:separateThumbnail ? conversationThumbnail : downloadResolver,
+        downloadScope:separateThumbnail ? "conversation-thumbnail" : downloadScope,
         setError,
         setUrl,
         token,
       }),
-    [attachment.id, downloadResolver, downloadScope, token],
+    [attachment.id, downloadResolver, downloadScope, token,separateThumbnail],
   );
 
   useEffect(() => {
-    if (inView) return;
+    if (inView || deferHistoricalImage) return;
     if (active) { setInView(true); return; }
     if (!thumbnail.current) return;
     const observer = new IntersectionObserver(([entry]) => {
@@ -224,9 +230,16 @@ function SignedAttachmentImage({
     });
     observer.observe(thumbnail.current);
     return () => observer.disconnect();
-  }, [active, inView]);
+  }, [active, inView, deferHistoricalImage]);
 
-  const needed = inView || active;
+  const fullController=useMemo(()=>new SignedAttachmentImageController({attachmentId:attachment.id,token,
+    downloadResolver,downloadScope:separateThumbnail ? "conversation-full" : downloadScope,setUrl:setFullUrl,setError:setFullError}),[attachment.id,token,downloadResolver,downloadScope,separateThumbnail]);
+  useEffect(()=>{
+    if (!active || !fullOnOpen) return;
+    setFullUrl(undefined); setFullError(false); fullController.mount();
+    return ()=>fullController.unmount();
+  },[active,fullOnOpen,fullController]);
+  const needed = !deferHistoricalImage && (inView || active);
   useEffect(() => {
     if (!needed) return;
     imageController.mount();
@@ -236,11 +249,17 @@ function SignedAttachmentImage({
   }, [imageController, needed]);
 
   useLayoutEffect(() => {
-    if (!active || (url && imageController.refreshIfExpired(url))) return;
-    onPreviewPhoto({ id: attachment.id, url, error, controller: imageController });
-  }, [active, attachment.id, url, error, imageController, onPreviewPhoto]);
+    const controller=fullOnOpen ? fullController : imageController;
+    const currentUrl=fullOnOpen ? fullUrl : url;
+    if (!active || (currentUrl && controller.refreshIfExpired(currentUrl))) return;
+    onPreviewPhoto({id:attachment.id,url:currentUrl,error:fullOnOpen ? fullError : error,controller});
+  }, [active, attachment.id, url, error, imageController, onPreviewPhoto,fullOnOpen,fullController,fullError,fullUrl]);
 
   const alt = photoLabel(attachment);
+  if (deferHistoricalImage || (separateThumbnail && error)) {
+    return <button type="button" className="attachment-photo-trigger attachment-photo-placeholder" aria-label={`Mărește fotografia · ${alt}`}
+      onClick={event => onOpen(attachment.id, event.currentTarget)}>Deschide imaginea</button>;
+  }
   if (error) {
     return <p className="attachment-image-error">Imaginea nu poate fi afișată momentan.</p>;
   }
@@ -291,6 +310,7 @@ function AttachmentItem({
       )}
       <div className="attachment-item-copy">
         <strong>{attachmentStatusLabels[attachment.status]}</strong>
+        <small>{attachment.purpose === "BLOCKAGE_EVIDENCE" ? "Blocaj" : attachmentRoleLabels[attachment.role]} · {new Date(attachment.createdAt).toLocaleDateString("ro-RO")}{attachment.uploaderName ? " · " + attachment.uploaderName : ""}</small>
         {attachment.caption ? <span>{attachment.caption}</span> : null}
         {attachment.status === "AVAILABLE" && attachment.width && attachment.height ? (
           <small>

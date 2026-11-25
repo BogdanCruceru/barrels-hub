@@ -33,11 +33,12 @@ describe.skipIf(!harness.target.allowed)('API release safety on disposable Postg
     resources[0]!.db.push(db);await expect(db.onModuleInit()).rejects.toThrow('migration is not authorized');
     expect((await db.query("SELECT to_regclass('public.schema_migrations') AS object")).rows[0]!.object).toBeNull();
   });
-  it('default verify refuses populated v18 without any migration, then explicit apply upgrades and default v21 restart verifies',async()=>{
+  it('default verify refuses populated v18 without any migration, then explicit apply upgrades and default v22 restart verifies',async()=>{
     const f=await fixture();
     (f.db as unknown as {runSchemaMigrationV19():Promise<void>}).runSchemaMigrationV19=async()=>undefined;
     (f.db as unknown as {runSchemaMigrationV20():Promise<void>}).runSchemaMigrationV20=async()=>undefined;
     (f.db as unknown as {runSchemaMigrationV21():Promise<void>}).runSchemaMigrationV21=async()=>undefined;
+    (f.db as unknown as {runSchemaMigrationV22():Promise<void>}).runSchemaMigrationV22=async()=>undefined;
     await f.db.onModuleInit();expect((await f.db.schemaState()).version).toBe(18);
     const before=(await f.db.query('SELECT * FROM schema_initialization')).rows;
     vi.stubEnv('API_SCHEMA_POLICY',undefined);
@@ -53,13 +54,13 @@ describe.skipIf(!harness.target.allowed)('API release safety on disposable Postg
     } finally {rmdirSync(directory);}
     const apply=new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:f.created.connectionString,API_SCHEMA_POLICY:'apply'}));
     resources[0]!.db.push(apply);await apply.onModuleInit();
-    expect((await apply.schemaState()).version).toBe(21);expect((await apply.query('SELECT * FROM schema_initialization')).rows).toEqual(before);
+    expect((await apply.schemaState()).version).toBe(22);expect((await apply.query('SELECT * FROM schema_initialization')).rows).toEqual(before);
     const restart=new DatabaseService(new ConfigService({DATA_STORE:'postgres',DATABASE_URL:f.created.connectionString}));
     resources[0]!.db.push(restart);await restart.onModuleInit();expect(await restart.readiness()).toBe(true);
     for(const table of ['task_assignment_cycles','task_justification_requests','task_reassignment_operations','outbox_events','push_deliveries'])
       expect((await restart.query(`SELECT count(*)::int AS n FROM ${table}`)).rows[0]!.n).toBe(0);
   });
-  it('actual built normal boot verifies v21 and coordinated signal closes tagged PostgreSQL connections',async()=>{
+  it('actual built normal boot verifies v22 and coordinated signal closes tagged PostgreSQL connections',async()=>{
     const f=await fixture();await f.db.onModuleInit();
     const probe=createServer();await new Promise<void>(resolve=>probe.listen(0,'127.0.0.1',resolve));
     const port=(probe.address() as {port:number}).port;await new Promise<void>(resolve=>probe.close(()=>resolve()));
@@ -89,7 +90,7 @@ describe.skipIf(!harness.target.allowed)('API release safety on disposable Postg
   it('tags connections safely and readiness detects structural failure without exposing details',async()=>{
     const f=await fixture();await f.db.onModuleInit();
     expect((await f.db.query('SHOW application_name')).rows[0]!.application_name).toBe('barrels-api:local-release-test');
-    const health=new HealthController(f.db);expect(await health.ready()).toEqual({status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1'}});
+    const health=new HealthController(f.db);expect(await health.ready()).toEqual({status:'ready',protocols:{reassignment:'reassign-v19-uuid-v1',reconciliation:'reassignment-terminal-v1',taskTimeline:'timeline-correction-v1',conversationPhotos:'photos-v22'}});
     await f.db.query('ALTER TABLE task_reassignment_operations RENAME COLUMN state TO missing_state');
     try {await expect(health.ready()).rejects.toMatchObject({response:{error:'application_not_ready'}});}
     finally{await f.db.query('ALTER TABLE task_reassignment_operations RENAME COLUMN missing_state TO state');}

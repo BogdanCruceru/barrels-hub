@@ -16,11 +16,13 @@ import { AttachmentGallery, resetInFlightSignedDownloadsForTests } from "./Attac
 
 const apiMocks = vi.hoisted(() => ({
   getAttachmentDownload: vi.fn(),
+  supportsPhotos: vi.fn(() => false),
 }));
 
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
   getAttachmentDownload: apiMocks.getAttachmentDownload,
+  supportsConversationPhotos: apiMocks.supportsPhotos,
 }));
 
 const availableAttachment: AttachmentDto = {
@@ -59,6 +61,7 @@ describe("AttachmentGallery mounted signed-download lifecycle", () => {
   let warnSpy: ReturnType<typeof vi.spyOn>;
 
   beforeEach(() => {
+    apiMocks.supportsPhotos.mockReturnValue(false);
     restoreActEnvironment = enableReactActEnvironment();
     apiMocks.getAttachmentDownload.mockReset();
     resetInFlightSignedDownloadsForTests();
@@ -78,6 +81,22 @@ describe("AttachmentGallery mounted signed-download lifecycle", () => {
     vi.restoreAllMocks();
     expect(unexpectedErrors).toEqual([]);
     expect(unexpectedWarnings).toEqual([]);
+  });
+
+
+  it("defers a historical full-size image until the viewer is opened on v22", async () => {
+    apiMocks.supportsPhotos.mockReturnValue(true);
+    const delegated = vi.fn().mockResolvedValue({expiresInSeconds:60,url:"http://127.0.0.1/synthetic-photo"});
+    const mounted = await mountReact(<AttachmentGallery attachments={[availableAttachment]} downloadResolver={delegated} downloadScope="task-source-report:one" token="test-token" />);
+    mountedRoots.push(mounted);
+    const open = mounted.container.querySelector("button")!;
+    expect(open.textContent).toBe("Deschide imaginea");
+    expect(mounted.container.querySelector("img")).toBeNull();
+    expect(delegated).not.toHaveBeenCalled();
+    await dispatchClick(open);
+    await flushReact();
+    expect(delegated.mock.calls).toEqual([["test-token",availableAttachment.id]]);
+    expect(apiMocks.getAttachmentDownload).not.toHaveBeenCalled();
   });
 
   it("bounds real StrictMode, rerender, and native image-error issuance", async () => {

@@ -54,6 +54,7 @@ async function fixture(managed = true) {
     await root.end();
     throw new Error("managed_test_owned_pg17_superuser_required");
   }
+  const fixturePassword = randomUUID();
   const role = "bh_app_" + randomUUID().replaceAll("-", "");
   const created = await harness.createDatabase("bh103_managed_policy");
   const admin = new Pool({ connectionString: created.connectionString });
@@ -70,7 +71,7 @@ async function fixture(managed = true) {
   };
   try {
     await root.query(
-      `CREATE ROLE ${quote(role)} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT`,
+      `CREATE ROLE ${quote(role)} LOGIN PASSWORD '${fixturePassword}' NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT`,
     );
     // Fixed provider identities live only in this disposable cluster; never altered after creation.
     for (const name of [
@@ -104,6 +105,7 @@ async function fixture(managed = true) {
     `);
     const url = new URL(created.connectionString);
     url.username = role;
+    url.password = fixturePassword;
     const settings = {
       DATA_STORE: "postgres",
       DATABASE_URL: url.toString(),
@@ -579,7 +581,7 @@ describe.skipIf(!harness.target.allowed)(
       expect(await readMetadataContract(asExecutor(f.app))).toEqual(metadata.postgres);
       await assertZeroOperationalRows(asExecutor(f.app));
       expect((await f.app.query("SELECT version FROM schema_migrations")).rows).toEqual([
-        { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 },
+        { version: 17 }, { version: 18 }, { version: 19 }, { version: 20 }, { version: 21 }, { version: 22 },
       ]);
       expect(await f.make().initializeClean(f.binding)).toEqual({ status: "ALREADY_INITIALIZED" });
       await expect(
@@ -804,7 +806,7 @@ describe.skipIf(!harness.target.allowed)(
       const ledger = (await f.app.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
       const restarted = f.make();
       await restarted.onModuleInit();
-      expect(await restarted.schemaState()).toMatchObject({ origin: "LEGACY", version: 21 });
+      expect(await restarted.schemaState()).toMatchObject({ origin: "LEGACY", version: 22 });
       expect(await providerSnapshot(f)).toBe(before);
       expect(await readSchemaContract(asExecutor(f.app), APPLICATION_TABLES)).toEqual(app);
       expect((await f.app.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(

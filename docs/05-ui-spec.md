@@ -1,5 +1,9 @@
 # Specificația ecranelor
 
+## Fotografii în conversație · Slice C local
+
+Participanții pot alege una sau mai multe fotografii sau pot folosi camera. În conversația normală textul este opțional. Corectarea oficială cere motiv textual. Arhiva afișează numărul imaginilor distincte accesibile și folosește același viewer ca mesajul. [Drafturi, miniaturi și compatibilitate](TASK-CONVERSATION-PHOTOS-V22.md).
+
 ## Conversație, istoric și corectare — Slice B local
 
 În detaliu apare ultima intrare permisă, cu autorul, ora și tipul intervenției. Participanții deschid **Conversație**. Raportorul care poate citi numai istoricul deschide **Istoric**, inclusiv când chatul este dezactivat. Dialogul încarcă maximum 30 de intrări odată, păstrează poziția la încărcarea celor mai vechi și cere noutățile la revenire sau la un semnal al aplicației. Clarificările și reatribuirile își păstrează instrucțiunile. Linkul către un Task suplimentar apare când utilizatorul poate citi și acel Task. Justificarea, răspunsul la blocaj și formularul pentru intervenția suplimentară rămân interactive în locul lor.

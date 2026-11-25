@@ -122,9 +122,16 @@ export class WorkRequestsController {
   @Get("tasks/:taskId/timeline")
   @Header("Cache-Control", "no-store")
   taskTimeline(@Param("taskId") id: string, @Query("history") history: string | undefined,
-    @Query("before") before: string | undefined, @Query("after") after: string | undefined, @CurrentPrincipal() actor: AuthPrincipal) {
+    @Query("before") before: string | undefined, @Query("after") after: string | undefined, @CurrentPrincipal() actor: AuthPrincipal, @Query("photos") photos?: string) {
     if (!this.timeline) throw new NotFoundException();
-    return this.timeline.read(id,actor,history === "1",before,after);
+    return this.timeline.read(id,actor,history === "1",before,after,photos === "1");
+  }
+
+  @Get("tasks/:taskId/conversation/receipt/:key")
+  @Header("Cache-Control","no-store")
+  photoReceipt(@Param("taskId") id:string,@Param("key") key:string,@CurrentPrincipal() actor:AuthPrincipal) {
+    if (!this.conversation) throw new NotFoundException();
+    return this.conversation.photoReceipt(id,actor,key);
   }
 
   @Post("tasks/:taskId/conversation/correction")

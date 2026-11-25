@@ -1,5 +1,9 @@
 # Controlled release and rollback
 
+## Conversation photos · local v22
+
+The local fallback entrypoint `dist/main-conversation-photo-rollback.js` keeps schema v22 and disables new conversation photo writes and cleanup. The existing general attachment and conversation flags control access to previously published photos. Use Web v22 to keep them visible. An older Web can display its compatible text projection. [Compatibility, recovery and release order](TASK-CONVERSATION-PHOTOS-V22.md).
+
 ## Unified Task conversation — local Slice B
 
 The known local rollback pair is Web/API from Slice A `9be87bdda24a5b6e9e2b2544bbcf6c0d432b636b` on LEGACY v21. The new Web selects the combined command only after a successful readiness response advertising `taskTimeline=timeline-correction-v1`. An older compatible API selects the existing review and separate history. Older Web continues to use the existing conversation and verification routes against the new API.

@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Conversation photos and archive · local Slice C, 2026-11-25
+
+Slice B `d0580e140f1b9bfc20d0b2a0e9d55030392bf62d` is the accepted local baseline. Slice C adds photo-only messages, photos alongside text or official corrections, a distinct authorized archive count, private thumbnails and the v22 reader for rollback. The v21 → v22 rehearsal and PostgreSQL/object recovery use synthetic local fixtures. Physical Android/iPhone acceptance and target-specific rollback image verification are part of the consolidated release. [Local design and verification plan](TASK-CONVERSATION-PHOTOS-V22.md).
+
 ## Unified Task conversation — local Slice B, 2026-11-24
 
 Slice B builds on locally accepted Slice A `9be87bdda24a5b6e9e2b2544bbcf6c0d432b636b`. The Web/API candidate adds a paged Task timeline and an atomic correction command using the existing LEGACY v21 tables. Review, justification and follow-up retain their existing entry points. Backend tests use disposable PostgreSQL 17.6. Local browser checks exercise the built Web, real correction/timeline HTTP routes and synthetic identities on loopback. Android/iPhone device acceptance stays with the consolidated A/B/C release.

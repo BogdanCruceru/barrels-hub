@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Local Task conversation photos · 25 November 2026
+
+The local A/B/C candidate adds private conversation photos on schema v22. Development/Test is at Slice 0. [Schema, permissions, recovery and promotion gates](TASK-CONVERSATION-PHOTOS-V22.md).
+
 ## Task UX — local Slice B, 2026-11-24
 
 The local Web/API candidate combines authorized Task history and conversation on LEGACY v21. The previous Slice A Web is accepted locally. Development/Test stays on Slice 0 through the consolidated review. See [scope and recovery](PROJECT-CURRENT-STATE.md#unified-task-conversation--local-slice-b-2026-11-24) and [read and write permissions](PERMISSIONS.md#task-timeline-and-correction--local-slice-b).

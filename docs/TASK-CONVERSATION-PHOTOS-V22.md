@@ -1,0 +1,44 @@
+# Fotografii în conversația Taskului · schema v22
+
+## Domeniu
+
+Candidatul local A + B + C pornește de la Slice B `d0580e140f1b9bfc20d0b2a0e9d55030392bf62d`. Slice 0 este ultima versiune acceptată în Development/Test. Evaluarea pasivă Supabase este prevăzută pentru 26 noiembrie 2026.
+
+## Publicare și citire
+
+Executantul desemnat și managerii care au acces curent la conversație pot trimite text, fotografii sau ambele, inclusiv pe un Task închis. Opțiunile „Fă fotografie” și „Alege din galerie” folosesc încărcătorul existent. Camera fizică și permisiunile sistemului de operare se verifică pe telefon. În modul „Solicită corectare” managerul introduce în continuare motivul textual. Reutilizarea unui mesaj eligibil păstrează regula de autor și ciclul rezolvării din Slice B.
+
+O rezervare are un proprietar, un Task și o cheie de idempotency. Plafonul de zece fotografii de conversație include rezervările active și fotografiile publicate. Dovezile operaționale își păstrează propriul plafon. Fotografia trece prin staging privat, confirmarea obiectului, validarea formatului și normalizarea Sharp. Pentru conversație se scriu numai `conversation/<attachmentId>/image` și `conversation/<attachmentId>/thumbnail.jpg`. Procesarea repetată folosește aceleași chei. Miniatura JPEG are maximum 12 KiB. Imaginile istorice își păstrează cheile și octeții.
+
+Browserul verifică starea numai cât există procesare în compozitorul deschis și vizibil, într-o perioadă de cel mult un minut. După întrerupere, autorul poate selecta explicit din propriile drafturi disponibile. Pentru o trimitere incertă browserul păstrează local identificatorul operațiunii, separat pe utilizator și Task. La revenire verifică rezultatul în API. Expunerea draftului în arhivă și în conversație începe după commitul mesajului. Relațiile, motivul oficial, redeschiderea, auditul și efectele Inbox/Push ale corectării intră în aceeași tranzacție.
+
+În arhivă, contorul numără ID-urile distincte disponibile și autorizate, inclusiv din sesizarea sursă, conform autorizării existente. O fotografie a unui follow-up aparține Taskului pe care s-a încărcat. Cronologia și arhiva folosesc același identificator și același viewer. Cererea pentru imaginea mare pleacă la deschidere. Pentru o fotografie istorică fără miniatură, Web v22 oferă „Deschide imaginea”. Pentru miniaturile noi, fiecare afișare reverifică accesul în API. Octeții deja primiți se pot reutiliza în memoria aceluiași cont, cel mult zece miniaturi și cel mult 60 de secunde.
+
+Accesul de Istoric permite citirea motivului oficial. Metadatele foto private, contoarele de conversație, arhiva privată și ambele semnături cer participarea curentă. Listele de Taskuri folosesc interogările existente. Metadatele fotografiilor se citesc numai pentru pagina solicitată din cronologie sau arhiva Taskului. Un URL privat de citire deja emis poate funcționa până la expirarea sa de 60 de secunde.
+
+## PostgreSQL și recuperarea drafturilor
+
+Migrarea locală folosește tranzacția și ledgerul existente. Verifică LEGACY v21 înainte de aplicare și verifică structura finală înainte de înscrierea versiunii 22. Sunt păstrate și verificările pentru inițializarea CLEAN.
+
+- `task_conversation_messages.body` acceptă NULL pentru un mesaj foto. Constrângerea de lungime continuă să se aplice textului. Un trigger de constrângere amânat până la commit cere cel puțin o fotografie finală pentru fiecare mesaj fără text.
+- `attachments.conversation_message_id` este opțional. Unicitatea pe `task_conversation_messages(task_id,id)` și cheia străină compusă cu `ON DELETE RESTRICT` leagă fotografia de mesajul aceluiași Task. Indexul parțial acoperă legăturile publicate.
+- Rolul `CONVERSATION` cere un Task și un autor, exclude un Request și un scop operațional, iar publicarea cere starea `AVAILABLE`. Verificarea proprietarului și imutabilitatea legăturii protejează scrierile directe. Verificatorul controlează coloanele, constrângerile, indexurile, triggerii, RLS și privilegiile. Migrarea păstrează conținutul și tabelele anterioare.
+- Rezervarea înregistrează în outbox curățarea specifică draftului. Draftul poate fi publicat timp de 24 h. Curățarea așteaptă încă 610 s pentru expirarea ultimului PUT. Anularea explicită eliberează locul și păstrează același interval de siguranță pentru obiecte.
+- Workerul marchează durabil draftul anulat înainte de a elimina cheile exacte. Reverifică rolul, legătura, starea și evenimentul sub blocare. După o întrerupere reia ștergerea idempotentă. Publicarea retrage evenimentul draftului în aceeași tranzacție. Curățarea normală a stagingului și politica dovezilor operaționale își păstrează limitele. Obiectele canonice publicate fac parte din checkpoint.
+
+## Compatibilitate și revenire
+
+Web v22 negociază protocolul `photos-v22` prin readiness și solicită explicit reprezentarea cu fotografii. Cu API Slice B folosește fluxul text. API v22 oferă Web-ului anterior o cronologie compatibilă, cu paginare peste intrările pe care acel Web le poate afișa. Mesajele exclusiv foto sunt păstrate în PostgreSQL. Reutilizarea unui motiv de corectare cere întotdeauna text real.
+
+Pentru revenire pe v22, entrypoint-ul distribuției API este `dist/main-conversation-photo-rollback.js`. Acesta impune pornirea în `verify` și dezactivează `TASK_CONVERSATION_PHOTOS_ENABLED`. Cu fotografiile operaționale și conversația deja active, Web v22 păstrează accesul autorizat la fotografiile publicate. Rezervarea, publicarea, procesarea și curățarea noilor drafturi de conversație se suspendă. Pentru o revenire suplimentară a interfeței, Web Slice B poate lucra cu acest API, cu limita de afișare a mesajelor exclusiv foto. API-ul strict v21 refuză schema v22. Revenirea păstrează ledgerul, mesajele, legăturile și obiectele. Imaginea efectivă a API-ului de revenire trebuie verificată la pregătirea fiecărui release găzduit.
+
+## Verificarea integrată A + B + C și promovarea ulterioară
+
+1. Fixează SHA-urile Web/API și testează-le împreună pe PostgreSQL 17.6 local, cu date sintetice. Verifică drepturile pentru fiecare rol, fluxurile de aprobare și follow-up, contoarele Slice 0, navigarea/zoomul Slice A, cronologia și corectarea atomică Slice B și consistența foto Slice C.
+2. Verifică întreruperile, concurența, reluarea operațiunilor, limitele și compatibilitatea cu Web anterior. Închide separat constatările suitei de navigare cu teste care exercită interfața aprobată. Păstrează rezultatele originale.
+3. Pentru instanța autorizată verifică identitatea, schema, checkpointul PostgreSQL și obiectele private, copiile independente, o restaurare izolată și API-ul de revenire. Oprește scrierile și drenează workerii conform procedurii instanței. Așteaptă expirarea URL-urilor PUT și verifică operațiunile în curs.
+4. După aprobare distinctă, migrarea unică și verificarea structurii preced API-ul v22 în `verify`. Negocierea permite instalarea Web/PWA și verificarea versiunilor intermediare. Activarea scrierilor foto se face pentru instanța identificată. Un singur flux sintetic găzduit verifică accesul și integrarea. Android și iPhone fizice verifică permisiunea camerei, galerie, formatul oferit de telefon, întrerupere, zoom, Back și tastatură. Măsurătorile locale de octeți și SQL se raportează separat de consumul facturat de Supabase.
+
+## Commercial
+
+Activarea ulterioară necesită aprobare specifică pentru Commercial. Se păstrează brandul Report & Track, conexiunea PostgreSQL TLS `verify-full` și organizația Supabase a Commercial. În acea etapă se verifică proiectul activ, existența bucketului privat `barrels-hub-attachments`, configurația S3 a acelei instanțe și drepturile minime pentru staging, obiectele canonice, miniaturi și ștergerea limitată la cheile eligibile. Originile CORS trebuie să permită operațiunile necesare din Web Commercial. Se verifică procesarea Sharp și workerii existenți de procesare și curățare, apoi backupul și restaurarea PostgreSQL împreună cu obiectele private. Se păstrează separat setările și copiile Commercial. Dacă lipsește o componentă, se documentează înainte de activare. Setările live și pregătirea infrastructurii Commercial rămân în etapa de promovare.

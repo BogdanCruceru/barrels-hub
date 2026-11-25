@@ -2891,3 +2891,9 @@ textarea:focus {
 .pwa-update-notice { flex-wrap: wrap; }
 .pwa-update-notice > p { flex-basis: 100%; margin: 0; }
 .pwa-update-notice button { min-height: 44px; }
+
+.conversation-photo-drafts { min-width:0; max-height:min(32dvh,17rem); overflow:auto; margin:0; border:1px solid var(--border,#cbd5d1); border-radius:8px; padding:.5rem; }
+.conversation-photo-drafts .attachment-upload-role {display:none}
+.task-conversation-log .attachment-gallery { margin-block:.25rem }
+
+.attachment-photo-placeholder { padding: .4rem; font: inherit; color: inherit; overflow-wrap: anywhere; }

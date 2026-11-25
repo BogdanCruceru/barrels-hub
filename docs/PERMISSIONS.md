@@ -1,5 +1,9 @@
 # Current permissions — read and write are separate
 
+## Private conversation photos · local v22
+
+Each photo reservation belongs to an author and a Task. Draft listing and finalization require current participation and ownership. Chat photo listing, archive inclusion and both read signatures require current conversation access. A history-only reader can see the official textual reason. Operational images keep their existing authorization paths. [Data model and access rules](TASK-CONVERSATION-PHOTOS-V22.md).
+
 ## Task timeline and correction — local Slice B
 
 Each read evaluates current database identity, location and Task access. History uses the Task read predicate. Private messages, personal read receipts and unread counts require the existing conversation predicate. Membership alone grants no management authority. Follow-up links require a separate grant on the child. The history-only response contains the official reason and omits message provenance. The legacy verification route preserves its historical reviewer policy, including Department Manager.

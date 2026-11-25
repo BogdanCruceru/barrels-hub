@@ -45,9 +45,9 @@ export async function createAttachmentRuntime(
   const storage = await loaders.createStorage(config.storageEnvironment());
   const imageProcessor = await loaders.createImageProcessor();
   return {
-    cleanupService: new AttachmentStagingCleanupService(repository, storage),
+    cleanupService: new AttachmentStagingCleanupService(repository, storage, config.conversationPhotosEnabled),
     enabled: true,
-    processingService: new AttachmentProcessingService(repository, storage, imageProcessor),
+    processingService: new AttachmentProcessingService(repository, storage, imageProcessor, undefined, config.conversationPhotosEnabled),
     storage,
   };
 }

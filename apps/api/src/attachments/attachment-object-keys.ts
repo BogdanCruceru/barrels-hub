@@ -44,3 +44,12 @@ export function isStagingObjectKey(objectKey: string): boolean {
 export function isNormalizedObjectKey(objectKey: string): boolean {
   return normalizedKeyPattern.test(objectKey);
 }
+
+export function conversationObjectKey(id: string, thumbnail = false): string {
+  if (!isCanonicalAttachmentId(id)) throw new Error("INVALID_ATTACHMENT_ID");
+  return `conversation/${id}/${thumbnail ? "thumbnail.jpg" : "image"}`;
+}
+export function isConversationObjectKey(key: string): boolean {
+  const [prefix,id,name,...rest]=key.split("/");
+  return prefix==="conversation" && !!id && isCanonicalAttachmentId(id) && !rest.length && (name==="image" || name==="thumbnail.jpg");
+}

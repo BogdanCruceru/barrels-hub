@@ -17,6 +17,10 @@ import {
   PROCESSING_RETRY_AFTER_ATTEMPT_2_SECONDS,
 } from "./attachment-processing.policy";
 
+import { hasPhotoParticipant } from "./conversation-photo.policy";
+import { TASK_CONVERSATION_PARTICIPANT_SQL, TASK_READ_PREDICATE_SQL } from "../authorization/task-read.policy";
+
+export const draftCleanupType = "attachment.conversation_draft_cleanup";
 const activeStatuses: AttachmentStatus[] = [
   "INITIATED",
   "UPLOADED",
@@ -154,6 +158,8 @@ function optionalNumber(value: string | number | null): number | undefined {
 function fromRow(row: AttachmentRow): AttachmentRecord {
   return {
     availableAt: iso(row.available_at),
+    ...(row.conversation_message_id ? {conversationMessageId:row.conversation_message_id} : {}),
+    ...(row.uploader_name ? {uploaderName:row.uploader_name} : {}),
     blockageStartedAt: iso(row.blockage_started_at),
     cancelledAt: iso(row.cancelled_at),
     caption: row.caption ?? undefined,
@@ -225,7 +231,10 @@ export function matchesAvailable(
 export class AttachmentsRepository {
   constructor(private readonly database: DatabaseService) {}
 
-  async createInitiated(input: CreateInitiatedAttachmentInput): Promise<AttachmentRecord> {
+  async createInitiated(
+    input: CreateInitiatedAttachmentInput,
+    signReservation?: (attachment: AttachmentRecord) => Promise<void>,
+  ): Promise<AttachmentRecord> {
     if (Boolean(input.workRequestId) === Boolean(input.taskId)) {
       throw new AttachmentTargetNotFoundError("Atașamentul trebuie să aibă exact un target.");
     }
@@ -240,10 +249,12 @@ export class AttachmentsRepository {
 
       const existing = await transaction.query<AttachmentRow>(
         `SELECT * FROM attachments
-         WHERE uploaded_by_user_id = $1 AND idempotency_key = $2`,
+         WHERE uploaded_by_user_id = $1 AND idempotency_key = $2 FOR UPDATE`,
         [input.uploadedByUserId, input.idempotencyKey],
       );
       const existingRecord = existing.rows[0] ? fromRow(existing.rows[0]) : undefined;
+      if (input.role === "CONVERSATION" && (!input.taskId || !(await hasPhotoParticipant(transaction,input.taskId,input.uploadedByUserId,true)) ||
+          (existingRecord && (existingRecord.conversationMessageId || Date.parse(existingRecord.createdAt) <= Date.now()-86_400_000)))) throw new AttachmentTargetNotFoundError();
       input.authorizeTarget?.(target, existingRecord);
       const blockageStartedAt = this.blockageStartedAtForInitiation(target, input);
       if (existing.rows[0]) {
@@ -253,6 +264,7 @@ export class AttachmentsRepository {
             "Cheia de idempotency a fost folosită pentru alt upload.",
           );
         }
+        if (record.status === "INITIATED") await signReservation?.(record);
         return record;
       }
 
@@ -260,8 +272,8 @@ export class AttachmentsRepository {
       const count = await transaction.query<CountRow>(
         `SELECT count(*) AS count
          FROM attachments
-         WHERE ${targetColumn} = $1 AND status = ANY($2::text[])`,
-        [targetId, activeStatuses],
+         WHERE ${targetColumn} = $1 AND status = ANY($2::text[]) AND (attachment_role='CONVERSATION')=$3`,
+        [targetId, activeStatuses, input.role === "CONVERSATION"],
       );
       if (Number(count.rows[0]?.count ?? 0) >= 10) {
         throw new AttachmentLimitExceededError("Sunt permise maximum 10 fotografii.");
@@ -305,13 +317,17 @@ export class AttachmentsRepository {
             "Cheia de idempotency a fost folosită pentru alt upload.",
           );
         }
+        if (record.status === "INITIATED") await signReservation?.(record);
         return record;
       }
       const record = fromRow(row);
+      if (record.role === "CONVERSATION") await transaction.query(`INSERT INTO outbox_events(id,aggregate_id,event_type,occurred_at,payload,deduplication_key)
+        VALUES($1,$2,$3,now()+interval '24 hours 610 seconds','{"v":1}'::jsonb,$4)`,[randomUUID(),record.id,draftCleanupType,draftCleanupType+":"+record.id]);
       await this.insertAttachmentAuditEvent(transaction, "attachment.initiated", record, {
         declaredSizeBytes: record.declaredSizeBytes,
         purpose: record.purpose,
       });
+      await signReservation?.(record);
       return record;
     });
   }
@@ -374,9 +390,9 @@ export class AttachmentsRepository {
 
   async listReportForRequest(workRequestId: string): Promise<AttachmentRecord[]> {
     const result = await this.database.query<AttachmentRow>(
-      `SELECT * FROM attachments
-       WHERE work_request_id = $1 AND attachment_role = 'REPORT'
-       ORDER BY created_at, id`,
+      `SELECT a.*,u.display_name AS uploader_name FROM attachments a LEFT JOIN users u ON u.id=a.uploaded_by_user_id
+       WHERE a.work_request_id = $1 AND a.attachment_role = 'REPORT'
+       ORDER BY a.created_at, a.id`,
       [workRequestId],
     );
     return result.rows.map(fromRow);
@@ -386,6 +402,79 @@ export class AttachmentsRepository {
     return this.listForTarget("task_id", taskId);
   }
 
+  async participant(taskId: string, userId: string) {
+    return hasPhotoParticipant(this.database,taskId,userId);
+  }
+
+  async conversationDrafts(taskId: string, userId: string) {
+    const result = await this.database.query<AttachmentRow>(`SELECT a.* FROM attachments a
+      JOIN tasks t ON t.id=a.task_id JOIN users u ON u.id=$2
+      WHERE t.id=$1 AND ${TASK_CONVERSATION_PARTICIPANT_SQL}
+      AND a.attachment_role='CONVERSATION' AND a.uploaded_by_user_id=$2 AND a.conversation_message_id IS NULL
+      AND a.status <> 'CANCELLED' AND a.created_at>now()-interval '24 hours' ORDER BY a.created_at,a.id`,[taskId,userId]);
+    return result.rows.map(fromRow);
+  }
+
+  async listArchiveForTask(taskId: string, userId: string, photos: boolean) {
+    const result = await this.database.query<AttachmentRow>(`SELECT a.*,author.display_name AS uploader_name FROM attachments a
+      JOIN tasks t ON t.id=a.task_id JOIN users u ON u.id=$2 LEFT JOIN users author ON author.id=a.uploaded_by_user_id
+      WHERE t.id=$1 AND ${TASK_READ_PREDICATE_SQL} AND a.status <> 'CANCELLED' AND
+        (a.attachment_role<>'CONVERSATION' OR ($3 AND a.conversation_message_id IS NOT NULL AND a.status='AVAILABLE'
+         AND ${TASK_CONVERSATION_PARTICIPANT_SQL})) ORDER BY a.created_at,a.id`,[taskId,userId,photos]);
+    return result.rows.map(fromRow);
+  }
+
+  async withConversationProcessingClaim(claim: AttachmentRecord, write: () => Promise<void>): Promise<boolean> {
+    return this.database.transaction(async tx => {
+      const result = await tx.query(`SELECT id FROM attachments WHERE id=$1 AND attachment_role='CONVERSATION'
+        AND status='PROCESSING' AND processing_attempt_count=$2 AND conversation_message_id IS NULL FOR UPDATE`,[claim.id,claim.processingAttemptCount]);
+      if (!result.rows.length) return false;
+      await write();
+      return true;
+    });
+  }
+
+  async cancelConversationDraft(id: string, userId: string) {
+    return this.database.transaction(async tx => {
+      const current = await this.findByIdInTransaction(tx,id);
+      if (!current?.taskId || current.role!=="CONVERSATION") throw new AttachmentTargetNotFoundError();
+      await this.lockTarget(tx,"task",current.taskId);
+      if (!(await hasPhotoParticipant(tx,current.taskId,userId,true))) throw new AttachmentTargetNotFoundError();
+      const row = await tx.query<AttachmentRow>(`UPDATE attachments SET status='CANCELLED',cancelled_at=COALESCE(cancelled_at,now()),
+        processing_started_at=NULL,updated_at=now() WHERE id=$1 AND uploaded_by_user_id=$2 AND conversation_message_id IS NULL
+        AND attachment_role='CONVERSATION' RETURNING *`,[id,userId]);
+      if (!row.rows[0]) throw new AttachmentTargetNotFoundError();
+      await tx.query("UPDATE outbox_events SET occurred_at=least(occurred_at,now()+interval '610 seconds') WHERE aggregate_id=$1 AND event_type=$2 AND published_at IS NULL",[id,draftCleanupType]);
+      return fromRow(row.rows[0]);
+    });
+  }
+
+  async cleanConversationDraft(remove: (id:string) => Promise<void>): Promise<boolean> {
+    // Commit the cancellation before the first Storage delete. A crash can leave only an
+    // unpublished cleanup event and private objects that are safe to delete on the next run.
+    const id = await this.database.transaction(async tx => {
+      const picked = await tx.query<{id:string}>(`SELECT a.id FROM outbox_events e JOIN attachments a ON a.id=e.aggregate_id
+        WHERE e.event_type=$1 AND e.published_at IS NULL AND e.occurred_at<=clock_timestamp() AND
+          a.attachment_role='CONVERSATION' AND a.conversation_message_id IS NULL AND a.status<>'PROCESSING'
+          AND (a.status='CANCELLED' OR a.created_at < clock_timestamp()-interval '24 hours 610 seconds')
+        ORDER BY e.occurred_at,e.id LIMIT 1 FOR UPDATE OF a,e SKIP LOCKED`,[draftCleanupType]);
+      if (!picked.rows[0]) return;
+      const id=picked.rows[0].id;
+      await tx.query("UPDATE attachments SET status='CANCELLED',cancelled_at=COALESCE(cancelled_at,now()),updated_at=now() WHERE id=$1 AND status<>'CANCELLED'",[id]);
+      return id;
+    });
+    if (!id) return false;
+    return this.database.transaction(async tx => {
+      const due=await tx.query(`SELECT e.id FROM attachments a JOIN outbox_events e ON e.aggregate_id=a.id
+        WHERE a.id=$1 AND a.status='CANCELLED' AND a.attachment_role='CONVERSATION' AND a.conversation_message_id IS NULL
+          AND e.event_type=$2 AND e.published_at IS NULL AND e.occurred_at<=now() FOR UPDATE OF a,e SKIP LOCKED`,[id,draftCleanupType]);
+      if (!due.rows.length) return false;
+      await remove(id);
+      await tx.query("UPDATE outbox_events SET published_at=now() WHERE id=$1",[due.rows[0]!.id]);
+      return true;
+    });
+  }
+
   async markUploaded(
     id: string,
     uploadedAt: string,
@@ -393,12 +482,16 @@ export class AttachmentsRepository {
     options: MarkUploadedAttachmentOptions = {},
   ): Promise<AttachmentRecord | undefined> {
     return this.database.transaction(async (transaction) => {
+      const initial = await this.findByIdInTransaction(transaction, id);
+      if (!initial) return undefined;
+      const target = await this.lockAttachmentTarget(transaction, initial);
       const current = await this.findByIdInTransaction(transaction, id, true);
       if (!current) return undefined;
+      if (current.role === "CONVERSATION" && (!current.taskId || !options.expectedUploaderId || current.conversationMessageId ||
+          Date.parse(current.createdAt) <= Date.now()-86_400_000 || !(await hasPhotoParticipant(transaction,current.taskId,options.expectedUploaderId,true)))) throw new AttachmentTargetNotFoundError();
       if (options.expectedUploaderId && current.uploadedByUserId !== options.expectedUploaderId) {
         throw new AttachmentTargetNotFoundError("Atașamentul nu există.");
       }
-      const target = await this.lockAttachmentTarget(transaction, current);
       options.authorizeTarget?.(target);
       if (current.status === "CANCELLED") {
         throw new AttachmentTransitionConflictError("Atașamentul este anulat.");
@@ -423,13 +516,14 @@ export class AttachmentsRepository {
     });
   }
 
-  async claimForProcessing(limit: number, maxAttempts: number): Promise<AttachmentRecord[]> {
+  async claimForProcessing(limit: number, maxAttempts: number, includeConversation = true): Promise<AttachmentRecord[]> {
     return this.database.transaction(async (transaction) => {
       const result = await transaction.query<AttachmentRow>(
         `WITH claimable AS (
            SELECT id
            FROM attachments
-           WHERE status = 'UPLOADED'
+           WHERE status = 'UPLOADED' AND (attachment_role<>'CONVERSATION' OR
+             ($5::boolean AND created_at > now()-interval '24 hours'))
              AND processing_attempt_count < $2
              AND (
                processing_attempt_count = 0
@@ -457,7 +551,7 @@ export class AttachmentsRepository {
           limit,
           maxAttempts,
           PROCESSING_RETRY_AFTER_ATTEMPT_1_SECONDS,
-          PROCESSING_RETRY_AFTER_ATTEMPT_2_SECONDS,
+          PROCESSING_RETRY_AFTER_ATTEMPT_2_SECONDS, includeConversation,
         ],
       );
       return result.rows.map(fromRow);
@@ -467,6 +561,7 @@ export class AttachmentsRepository {
   async recoverStaleProcessing(
     staleAfterSeconds: number,
     maxAttempts: number,
+    includeConversation = true,
   ): Promise<StaleProcessingRecoveryResult> {
     const result = await this.database.query<StatusRow>(
       `UPDATE attachments
@@ -480,10 +575,10 @@ export class AttachmentsRepository {
              ELSE 'MAX_PROCESSING_ATTEMPTS'
            END,
            updated_at = now()
-       WHERE status = 'PROCESSING'
+       WHERE status = 'PROCESSING' AND ($3::boolean OR attachment_role<>'CONVERSATION')
          AND processing_started_at <= now() - ($1 * interval '1 second')
        RETURNING status`,
-      [staleAfterSeconds, maxAttempts],
+      [staleAfterSeconds, maxAttempts, includeConversation],
     );
     return result.rows.reduce<StaleProcessingRecoveryResult>(
       (counts, row) => {
@@ -532,7 +627,8 @@ export class AttachmentsRepository {
         }
         if (!record || !matchesAvailable(record, input)) return undefined;
       }
-      await this.ensureStagingCleanupEvent(transaction, record.id);
+      await this.ensureStagingCleanupEvent(transaction, record.id,
+        record.role === "CONVERSATION" ? CANCELLED_STAGING_CLEANUP_DELAY_SECONDS : 0);
       return record;
     });
   }
@@ -559,7 +655,8 @@ export class AttachmentsRepository {
           return undefined;
         }
       }
-      await this.ensureStagingCleanupEvent(transaction, record.id);
+      await this.ensureStagingCleanupEvent(transaction, record.id,
+        record.role === "CONVERSATION" ? CANCELLED_STAGING_CLEANUP_DELAY_SECONDS : 0);
       return record;
     });
   }
@@ -648,8 +745,21 @@ export class AttachmentsRepository {
     return result.rows.length === 1;
   }
 
+
+  async nextCleanupEventType(): Promise<string | undefined> {
+    const result = await this.database.query<{event_type: string}>(`
+      SELECT e.event_type FROM outbox_events e JOIN attachments a ON a.id=e.aggregate_id
+      WHERE e.published_at IS NULL AND e.occurred_at<=now() AND (
+        (e.event_type=$1 AND a.status IN ('AVAILABLE','REJECTED','CANCELLED')) OR
+        (e.event_type=$2 AND a.attachment_role='CONVERSATION' AND a.conversation_message_id IS NULL
+          AND a.status<>'PROCESSING' AND (a.status='CANCELLED' OR a.created_at < now()-interval '24 hours 610 seconds')))
+      ORDER BY e.occurred_at,e.id LIMIT 1`, [ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE, draftCleanupType]);
+    return result.rows[0]?.event_type;
+  }
+
   async processNextStagingCleanup(
     deleteExactStagingObject: (objectKey: string) => Promise<void>,
+    includeConversation = true,
   ): Promise<boolean> {
     return this.database.transaction(async (transaction) => {
       const result = await transaction.query<CleanupRow>(
@@ -657,13 +767,14 @@ export class AttachmentsRepository {
          FROM outbox_events event
          JOIN attachments attachment ON attachment.id = event.aggregate_id
          WHERE event.event_type = $1
+           AND ($2::boolean OR attachment.attachment_role<>'CONVERSATION')
            AND event.published_at IS NULL
            AND event.occurred_at <= now()
            AND attachment.status IN ('AVAILABLE', 'REJECTED', 'CANCELLED')
          ORDER BY event.occurred_at, event.id
          LIMIT 1
          FOR UPDATE OF event SKIP LOCKED`,
-        [ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE],
+        [ATTACHMENT_STAGING_CLEANUP_EVENT_TYPE, includeConversation],
       );
       const cleanup = result.rows[0];
       if (!cleanup) return false;
@@ -733,7 +844,7 @@ export class AttachmentsRepository {
   private async countForTarget(column: "task_id" | "work_request_id", id: string): Promise<number> {
     const result = await this.database.query<CountRow>(
       `SELECT count(*) AS count FROM attachments
-       WHERE ${column} = $1 AND status = ANY($2::text[])`,
+       WHERE ${column} = $1 AND attachment_role<>'CONVERSATION' AND status = ANY($2::text[])`,
       [id, activeStatuses],
     );
     return Number(result.rows[0]?.count ?? 0);
@@ -744,7 +855,7 @@ export class AttachmentsRepository {
     id: string,
   ): Promise<AttachmentRecord[]> {
     const result = await this.database.query<AttachmentRow>(
-      `SELECT * FROM attachments WHERE ${column} = $1 ORDER BY created_at, id`,
+      `SELECT a.*,u.display_name AS uploader_name FROM attachments a LEFT JOIN users u ON u.id=a.uploaded_by_user_id WHERE a.${column} = $1 AND a.attachment_role<>'CONVERSATION' ORDER BY a.created_at, a.id`,
       [id],
     );
     return result.rows.map(fromRow);

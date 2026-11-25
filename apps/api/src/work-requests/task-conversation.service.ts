@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import {
   taskConversationMessageSchema,
+  conversationPhotoMessageSchema,
   type AuthPrincipal,
   type TaskDto,
   type InboxAttentionEntryDto,
@@ -15,6 +16,8 @@ import { enqueuePersonalTaskPush } from "../push/personal-task-push";
 import { DatabaseService, type DatabaseTransaction } from "../database/database.service";
 import { WorkRequestsRepository } from "./work-requests.repository";
 
+import { canWriteConversationPhotos } from "../attachments/conversation-photo.policy";
+
 const noticeType = "TASK_CONVERSATION_MESSAGE";
 const pageSize = 30;
 
@@ -22,7 +25,7 @@ interface MessageRow {
   id: string;
   author_id: string;
   author_name: string;
-  body: string;
+  body: string | null;
   created_at: Date | string;
   unread_notice_id?: string | null;
 }
@@ -32,7 +35,7 @@ function messageDto(row: MessageRow): TaskConversationMessageDto {
     id: row.id,
     authorId: row.author_id,
     authorName: row.author_name,
-    text: row.body,
+    text: row.body ?? "",
     sentAt: new Date(row.created_at).toISOString(),
     ...(row.unread_notice_id ? { unreadNoticeId: row.unread_notice_id } : {}),
   };
@@ -74,7 +77,7 @@ export class TaskConversationService {
         LEFT JOIN public.manager_notifications n ON $6::boolean AND n.task_id=m.task_id
           AND n.notification_type=$5 AND n.payload->>'messageId'=m.id::text
           AND n.payload->>'recipientUserId'=$2::text AND n.payload->'readAtByUserId'->>$2::text IS NULL
-        WHERE m.task_id=$1 AND ($3::uuid IS NULL OR (m.created_at,m.id) <
+        WHERE m.task_id=$1 AND m.body IS NOT NULL AND ($3::uuid IS NULL OR (m.created_at,m.id) <
           (SELECT c.created_at,c.id FROM public.task_conversation_messages c
            WHERE c.task_id=m.task_id AND c.id=$3::uuid))
         ORDER BY m.created_at DESC,m.id DESC LIMIT $4
@@ -90,11 +93,27 @@ export class TaskConversationService {
     return result;
   }
 
+  async photoReceipt(taskId:string, actor:AuthPrincipal, key:string) {
+    this.assertAvailable(taskId);
+    if (!isUUID(key)) throw new BadRequestException();
+    return this.database.transaction(async tx => {
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+      const access=await tx.query(`SELECT 1 FROM tasks t JOIN users u ON u.id=$2 WHERE t.id=$1 AND ${TASK_CONVERSATION_PARTICIPANT_SQL}`,[taskId,actor.userId]);
+      if (!access.rows.length) throw new NotFoundException();
+      const result=await tx.query(`SELECT 1 FROM task_conversation_messages WHERE task_id=$1 AND author_id=$2 AND client_message_id=$3::uuid
+        UNION ALL SELECT 1 FROM task_operational_events WHERE task_id=$1 AND actor_id=$2 AND event_type='RESOLUTION_CORRECTION' AND idempotency_key::text=$3::uuid::text LIMIT 1`,[taskId,actor.userId,key]);
+      return {committed:result.rows.length>0};
+    });
+  }
+
   async send(taskId: string, actor: AuthPrincipal, input: unknown): Promise<TaskConversationMessageDto> {
     this.assertAvailable(taskId);
-    const parsed = taskConversationMessageSchema.safeParse(input);
+    const photo = conversationPhotoMessageSchema.safeParse(input);
+    const parsed = photo.success ? photo : taskConversationMessageSchema.safeParse(input);
     if (!parsed.success) throw new BadRequestException("Mesajul trebuie să conțină între 1 și 2000 de caractere.");
-    const { clientMessageId, text } = parsed.data;
+    const { clientMessageId } = parsed.data;
+    const text = parsed.data.text ?? null;
+    const ids = photo.success ? photo.data.attachmentIds : [];
     const result = await this.tasks.withTaskForUpdate(taskId, async (task, tx) => {
       if (!task || !tx) return null;
       const participants = await this.lockParticipants(task, actor, tx);
@@ -106,10 +125,12 @@ export class TaskConversationService {
       [taskId, author.id, clientMessageId])).rows[0];
       if (prior) {
         if (prior.body !== text) return "conflict" as const;
+        const linked = await tx.query<{id:string}>("SELECT id FROM attachments WHERE task_id=$1 AND conversation_message_id=$2 ORDER BY id",[taskId,prior.id]);
+        if (linked.rows.map(row=>row.id).join() !== ids.join()) return "conflict" as const;
         return messageDto({ ...prior, author_name: author.display_name });
       }
 
-      return this.insertMessage(tx,task,author,participants,clientMessageId,text);
+      return this.insertMessage(tx,task,author,participants,clientMessageId,text,undefined,ids);
     });
     if (!result) throw new NotFoundException();
     if (result === "conflict") throw new ConflictException({ error: "task_conversation_message_conflict" });
@@ -131,8 +152,15 @@ export class TaskConversationService {
   }
 
   async insertMessage(tx: DatabaseTransaction, task: TaskDto, author: {id:string; display_name:string},
-    participants: readonly {id:string}[], clientMessageId: string, text: string, officialPushRecipient?: string): Promise<TaskConversationMessageDto> {
+    participants: readonly {id:string}[], clientMessageId: string, text: string | null, officialPushRecipient?: string, attachmentIds: readonly string[] = []): Promise<TaskConversationMessageDto> {
     const taskId = task.id;
+    if (attachmentIds.length) {
+      if (!canWriteConversationPhotos(this.config)) throw new NotFoundException();
+      const drafts = await tx.query(`SELECT id FROM public.attachments WHERE task_id=$1 AND uploaded_by_user_id=$2
+        AND id=ANY($3::uuid[]) AND attachment_role='CONVERSATION' AND conversation_message_id IS NULL AND status='AVAILABLE'
+        AND created_at > clock_timestamp() - interval '24 hours' ORDER BY id FOR UPDATE`,[task.id,author.id,attachmentIds]);
+      if (drafts.rows.length !== attachmentIds.length) throw new ConflictException("Fotografiile selectate nu mai sunt disponibile pentru trimitere.");
+    }
     // The Task lock serializes writers. An official event can be one logical millisecond ahead of wall time.
     const message = (await tx.query<Omit<MessageRow, "author_name">>(`
       INSERT INTO public.task_conversation_messages(id,task_id,author_id,client_message_id,body,created_at)
@@ -141,6 +169,10 @@ export class TaskConversationService {
         (SELECT created_at + interval '1 microsecond' FROM public.task_operational_events WHERE task_id=$2 ORDER BY created_at DESC,id DESC LIMIT 1)))
       RETURNING id,author_id,body,created_at`,
     [randomUUID(), taskId, author.id, clientMessageId, text])).rows[0]!;
+    if (attachmentIds.length) {
+      await tx.query("UPDATE public.attachments SET conversation_message_id=$1 WHERE id=ANY($2::uuid[])", [message.id,attachmentIds]);
+      await tx.query("UPDATE outbox_events SET published_at=now() WHERE aggregate_id=ANY($1::uuid[]) AND event_type='attachment.conversation_draft_cleanup' AND published_at IS NULL",[attachmentIds]);
+    }
     const recipientIds = participants.filter(user => user.id !== author.id).map(user => user.id);
     if (recipientIds.length) {
       const inserted = await tx.query<{ id: string; recipient: string }>(`

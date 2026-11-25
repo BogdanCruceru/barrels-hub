@@ -22,6 +22,7 @@ export const attachmentStatusLabels: Record<AttachmentStatus, string> = {
 };
 
 export const attachmentRoleLabels: Record<AttachmentRole, string> = {
+  CONVERSATION: "Conversație",
   PROGRESS: "Progres",
   REPORT: "Fotografii sesizare",
   RESOLUTION: "Dovezi de rezolvare",
@@ -74,7 +75,7 @@ export function attachmentNeedsDownload(attachment: AttachmentDto): boolean {
 export function groupAttachmentsByRole(
   attachments: readonly AttachmentDto[],
 ): Array<{ attachments: AttachmentDto[]; role: AttachmentRole }> {
-  const roles: AttachmentRole[] = ["REPORT", "PROGRESS", "RESOLUTION"];
+  const roles: AttachmentRole[] = ["REPORT", "PROGRESS", "RESOLUTION", "CONVERSATION"];
   return roles
     .map((role) => ({
       attachments: attachments.filter((attachment) => attachment.role === role),

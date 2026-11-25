@@ -1888,7 +1888,7 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
                     <TaskActions onUpdated={updateTask} overdue={overdue} section="primary" task={task} token={auth.token} />
                   ) : null}
                   {auth.token && auth.principal ? (
-                    timeline ? <TaskTimeline key={task.id + auth.token} task={task} token={auth.token}
+                    timeline ? <TaskTimeline key={task.id + auth.token} task={task} token={auth.token} actorId={auth.principal.userId}
                       open={searchParams.get("conversation") === "1"} correction={searchParams.has("correctionVersion")}
                       expectedVersion={searchParams.get("correctionVersion")} onUpdated={updateTask}
                       onOpen={() => openConversation(task.id)} onNormal={() => openConversation(task.id)}

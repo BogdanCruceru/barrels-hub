@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { canWriteConversationPhotos } from "./conversation-photo.policy";
 import type { SupabaseObjectStorageEnvironment } from "./supabase-object-storage.adapter";
 
 @Injectable()
@@ -8,6 +9,10 @@ export class AttachmentsConfig {
 
   get enabled(): boolean {
     return this.config.get<string>("ATTACHMENTS_ENABLED", "false") === "true";
+  }
+
+  get conversationPhotosEnabled(): boolean {
+    return canWriteConversationPhotos(this.config);
   }
 
   storageEnvironment(): SupabaseObjectStorageEnvironment {

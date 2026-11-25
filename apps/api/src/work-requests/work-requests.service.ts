@@ -2263,10 +2263,10 @@ export class WorkRequestsService {
           const instruction = correction.instruction;
           const message = instruction.mode === "reuse"
             ? (await transaction.query<{id:string; text:string; sentAt:Date}>(`SELECT id,body AS text,created_at AS "sentAt" FROM task_conversation_messages
-                WHERE id=$1 AND task_id=$2 AND author_id=$3 AND created_at>$4::timestamptz`,
+                WHERE id=$1 AND task_id=$2 AND author_id=$3 AND body IS NOT NULL AND created_at>$4::timestamptz`,
                 [instruction.messageId,current.id,principal.userId,current.resolvedAt])).rows[0]
             : await this.conversation!.insertMessage(transaction,current,participants.find(person => person.id === principal.userId)!,
-                participants,randomUUID(),instruction.text,current.assigneeId);
+                participants,randomUUID(),instruction.text,current.assigneeId,instruction.attachmentIds);
           if (!message || !message.text.trim() || message.text.length > 2000) throw new ConflictException("Mesajul nu este eligibil pentru rezolvarea curentă.");
           instructionAt = new Date(message.sentAt).toISOString();
           decision = {...decision,reason:message.text};

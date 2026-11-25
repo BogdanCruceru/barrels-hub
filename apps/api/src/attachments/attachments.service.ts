@@ -19,10 +19,13 @@ import {
   HttpStatus,
   Inject,
   Injectable,
+  Optional,
   NotFoundException,
   PayloadTooLargeException,
   ServiceUnavailableException,
 } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
+import { canReadConversationPhotos, canWriteConversationPhotos } from "./conversation-photo.policy";
 import { AuditService } from "../audit/audit.service";
 import { AuthorizationService } from "../authorization/authorization.service";
 import { WorkRequestsRepository } from "../work-requests/work-requests.repository";
@@ -35,6 +38,7 @@ import {
 import {
   isCanonicalAttachmentId,
   normalizedObjectKey,
+  conversationObjectKey,
   stagingObjectKey,
 } from "./attachment-object-keys";
 import { MAX_RAW_BYTES } from "./attachment-processing.policy";
@@ -65,6 +69,7 @@ export class AttachmentsService {
     @Inject(ATTACHMENT_RUNTIME) private readonly runtime: AttachmentRuntime,
     private readonly attachments: AttachmentsRepository,
     private readonly workRequests: WorkRequestsRepository,
+    @Optional() private readonly config?: ConfigService,
   ) {}
 
   async initiateForRequest(
@@ -168,6 +173,11 @@ export class AttachmentsService {
     this.enabledRuntime();
     this.assertCanonicalId(attachmentId, "attachment_not_found");
     try {
+      const target = await this.attachments.findById(attachmentId);
+      if (target?.role === "CONVERSATION") {
+        if (!canWriteConversationPhotos(this.config)) throw this.notFound("attachment_not_found");
+        return toAttachmentDto(await this.attachments.cancelConversationDraft(attachmentId,principal.userId));
+      }
       const cancelled = await this.attachments.cancel(
         attachmentId,
         new Date().toISOString(),
@@ -192,7 +202,7 @@ export class AttachmentsService {
       .map(toAttachmentDto);
   }
 
-  async listForTask(taskId: string, principal: AuthPrincipal): Promise<AttachmentDto[]> {
+  async listForTask(taskId: string, principal: AuthPrincipal, photos = false): Promise<AttachmentDto[]> {
     this.enabledRuntime();
     this.assertCanonicalId(taskId, "target_not_found");
     const task = await this.workRequests.findTaskById(taskId);
@@ -204,9 +214,18 @@ export class AttachmentsService {
     ) {
       throw this.notFound("target_not_found");
     }
-    return (await this.attachments.listForTask(taskId))
+    return (photos && canReadConversationPhotos(this.config)
+      ? await this.attachments.listArchiveForTask(taskId,principal.userId,true)
+      : await this.attachments.listForTask(taskId))
       .filter((attachment) => attachment.status !== "CANCELLED")
       .map(toAttachmentDto);
+  }
+
+  async listConversationDrafts(taskId: string, principal: AuthPrincipal): Promise<AttachmentDto[]> {
+    this.enabledRuntime();
+    this.assertCanonicalId(taskId,"target_not_found");
+    if (!canWriteConversationPhotos(this.config) || !(await this.attachments.participant(taskId,principal.userId))) throw this.notFound("target_not_found");
+    return (await this.attachments.conversationDrafts(taskId,principal.userId)).map(toAttachmentDto);
   }
 
   async listTaskBlockageHistory(
@@ -303,19 +322,22 @@ export class AttachmentsService {
   async createDownload(
     attachmentId: string,
     principal: AuthPrincipal,
+    thumbnail = false,
   ): Promise<SignedDownloadResponseDto> {
     const runtime = this.enabledRuntime();
     this.assertCanonicalId(attachmentId, "attachment_not_found");
     const attachment = await this.attachments.findById(attachmentId);
     if (!attachment) throw this.notFound("attachment_not_found");
+    if (thumbnail && attachment.role !== "CONVERSATION") throw this.notFound("attachment_not_found");
     await this.assertCanReadAttachment(attachment, principal);
-    return this.issueDownload(attachment, principal, runtime);
+    return this.issueDownload(attachment, principal, runtime, thumbnail);
   }
 
   private async issueDownload(
     attachment: AttachmentRecord,
     principal: AuthPrincipal,
     runtime: EnabledAttachmentRuntime,
+    thumbnail = false,
   ): Promise<SignedDownloadResponseDto> {
     if (
       attachment.status !== "AVAILABLE" ||
@@ -331,7 +353,7 @@ export class AttachmentsService {
     }
     let expectedObjectKey: string;
     try {
-      expectedObjectKey = normalizedObjectKey(
+      expectedObjectKey = attachment.role === "CONVERSATION" ? conversationObjectKey(attachment.id) : normalizedObjectKey(
         attachment.id,
         attachment.processingAttemptCount,
         mediaType,
@@ -346,7 +368,7 @@ export class AttachmentsService {
     let url: string;
     try {
       ({ url } = await runtime.storage.createSignedDownload(
-        expectedObjectKey,
+        thumbnail ? conversationObjectKey(attachment.id,true) : expectedObjectKey,
         ATTACHMENT_DOWNLOAD_TTL_SECONDS,
       ));
     } catch {
@@ -384,6 +406,17 @@ export class AttachmentsService {
     runtime: EnabledAttachmentRuntime,
   ): Promise<InitiateAttachmentResponseDto> {
     const id = randomUUID();
+    let upload: InitiateAttachmentResponseDto["upload"];
+    const sign = async (record: AttachmentRecord) => {
+      const key = this.expectedStagingKey(record);
+      try {
+        const signed = await runtime.storage.createSignedUpload(key);
+        upload = {expiresInSeconds: ATTACHMENT_UPLOAD_TTL_SECONDS, method: "PUT", url: signed.url};
+      } catch { throw new ServiceUnavailableException({ error: "attachment_storage_unavailable" }); }
+      if (record.role === "CONVERSATION" && Date.parse(record.createdAt) <= Date.now() - 86_400_000) {
+        throw this.notFound("attachment_not_found");
+      }
+    };
     try {
       const attachment = await this.attachments.createInitiated({
         authorizeTarget: (target, existing) =>
@@ -407,23 +440,9 @@ export class AttachmentsService {
         taskId: input.taskId,
         uploadedByUserId: principal.userId,
         workRequestId: input.workRequestId,
-      });
-      const response: InitiateAttachmentResponseDto = {
-        attachment: toAttachmentDto(attachment),
-      };
-      if (attachment.status !== "INITIATED") return response;
-      const expectedKey = this.expectedStagingKey(attachment);
-      try {
-        const signed = await runtime.storage.createSignedUpload(expectedKey);
-        response.upload = {
-          expiresInSeconds: ATTACHMENT_UPLOAD_TTL_SECONDS,
-          method: "PUT",
-          url: signed.url,
-        };
-        return response;
-      } catch {
-        throw new ServiceUnavailableException({ error: "attachment_storage_unavailable" });
-      }
+      }, input.role === "CONVERSATION" ? sign : undefined);
+      if (attachment.status === "INITIATED" && input.role !== "CONVERSATION") await sign(attachment);
+      return { attachment: toAttachmentDto(attachment), ...(upload ? {upload} : {}) };
     } catch (error) {
       this.rethrowRepositoryError(error, "target_not_found");
     }
@@ -457,6 +476,11 @@ export class AttachmentsService {
     purpose?: AttachmentPurpose,
     existing?: AttachmentRecord,
   ): void {
+    // The repository checks the current participant under the same Task lock for chat writes.
+    if (role === "CONVERSATION") {
+      if (!canWriteConversationPhotos(this.config) || target.type !== "task" || purpose) throw new AttachmentTargetNotFoundError();
+      return;
+    }
     const allowed =
       target.type === "request"
         ? !purpose &&
@@ -514,6 +538,11 @@ export class AttachmentsService {
     attachment: AttachmentRecord,
     principal: AuthPrincipal,
   ): Promise<void> {
+    if (attachment.role === "CONVERSATION") {
+      if (!canWriteConversationPhotos(this.config) || !attachment.taskId || attachment.conversationMessageId ||
+        !(await this.attachments.participant(attachment.taskId,principal.userId))) throw this.notFound("attachment_not_found");
+      return;
+    }
     if (attachment.workRequestId) {
       const request = await this.workRequests.findById(attachment.workRequestId);
       if (
@@ -575,6 +604,11 @@ export class AttachmentsService {
     attachment: AttachmentRecord,
     principal: AuthPrincipal,
   ): Promise<void> {
+    if (attachment.role === "CONVERSATION") {
+      if (!canReadConversationPhotos(this.config) || !attachment.taskId || !attachment.conversationMessageId ||
+          !(await this.attachments.participant(attachment.taskId,principal.userId))) throw this.notFound("attachment_not_found");
+      return;
+    }
     if (attachment.workRequestId) {
       const request = await this.workRequests.findById(attachment.workRequestId);
       if (!request || !(await this.workRequests.canReadRequest(principal, request))) {
