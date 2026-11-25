@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Consolidated v22 preparation · 2026-11-25
+
+Slices 0, A, B and C form a linear local release candidate. The historical Task list assertions were aligned with the approved ranking and single-detail navigation. Follow-up, branding and browser reassignment fixtures were also verified against the Slice 0 baseline. The Development/Test migration operator now accepts only the explicit LEGACY v21 → v22 transition under its existing target and maintenance checks. See the [checkpoint, commands, device acceptance and promotion gates](DEVTEST-CONSOLIDATED-V22.md).
+
 ## Conversation photos and archive · local Slice C, 2026-11-25
 
 Slice B `d0580e140f1b9bfc20d0b2a0e9d55030392bf62d` is the accepted local baseline. Slice C adds photo-only messages, photos alongside text or official corrections, a distinct authorized archive count, private thumbnails and the v22 reader for rollback. The v21 → v22 rehearsal and PostgreSQL/object recovery use synthetic local fixtures. Physical Android/iPhone acceptance and target-specific rollback image verification are part of the consolidated release. [Local design and verification plan](TASK-CONVERSATION-PHOTOS-V22.md).

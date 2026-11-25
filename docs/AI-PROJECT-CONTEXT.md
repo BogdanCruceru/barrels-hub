@@ -2,7 +2,7 @@
 
 ## Local Task conversation photos · 25 November 2026
 
-The local A/B/C candidate adds private conversation photos on schema v22. Development/Test is at Slice 0. [Schema, permissions, recovery and promotion gates](TASK-CONVERSATION-PHOTOS-V22.md).
+The local A/B/C candidate adds private conversation photos on schema v22. Development/Test is at Slice 0. [Schema and permissions](TASK-CONVERSATION-PHOTOS-V22.md) · [Consolidated local release and Development/Test recovery plan](DEVTEST-CONSOLIDATED-V22.md).
 
 ## Task UX — local Slice B, 2026-11-24
 
