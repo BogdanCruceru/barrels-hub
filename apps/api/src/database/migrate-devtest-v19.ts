@@ -6,8 +6,9 @@ import type { SchemaExecutor } from "./schema-contract";
 import { applySchemaMigrationV19 } from "./schema-v19";
 import { applySchemaMigrationV20 } from "./schema-v20";
 import { applySchemaMigrationV21 } from "./schema-v21";
+import { applySchemaMigrationV22 } from "./schema-v22";
 
-const migrations = { 19: applySchemaMigrationV19, 20: applySchemaMigrationV20, 21: applySchemaMigrationV21 };
+const migrations = { 19: applySchemaMigrationV19, 20: applySchemaMigrationV20, 21: applySchemaMigrationV21, 22: applySchemaMigrationV22 };
 
 export class DevTestMigrationError extends Error {
   constructor(readonly code: string) { super(code); }

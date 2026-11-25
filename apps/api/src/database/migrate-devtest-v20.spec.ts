@@ -8,7 +8,8 @@ import { DatabaseService } from "./database.service";
 import { migrateLegacyV19ToV20, validateDevTestV20Migration } from "./migrate-devtest-v20";
 import type { SchemaExecutor } from "./schema-contract";
 import { SCHEMA_MIGRATION_V20_SQL } from "./schema-v20";
-import { prepareDevTestV20Predeploy } from "./migrate-devtest-v20";
+import { prepareDevTestPredeploy, prepareDevTestV20Predeploy } from "./migrate-devtest-v20";
+import { migrateLegacyDevTestSchema, validateDevTestMigration } from "./migrate-devtest-v19";
 import { runInNewContext } from "node:vm";
 import * as crypto from "node:crypto";
 import type { AuthPrincipal, TaskDto } from "@barrels/contracts";
@@ -21,8 +22,8 @@ import { AuthorizationService } from "../authorization/authorization.service";
 
 const args = ["--execute-devtest-v20", "--writers-excluded", "--ca-file", "/public-ca.crt"];
 // Synthetic VM execution exercises the exact generated Node expression without hosted access.
-function wrapperProbe(options:{status?:number;stderr?:string;stdout?:string;signal?:string;badCa?:boolean;existing?:boolean;extraArgs?:boolean}={}) {
-  const prepared=prepareDevTestV20Predeploy(approvedCa);
+function wrapperProbe(options:{status?:number;stderr?:string;stdout?:string;signal?:string;badCa?:boolean;existing?:boolean;extraArgs?:boolean}={}, target: 20 | 22 = 20) {
+  const prepared=prepareDevTestPredeploy(approvedCa, target);
   const code=prepared.preDeployCommand[0]!.slice("node -e '".length,-1);
   const calls:unknown[][]=[],output:string[]=[],errors:string[]=[];
   const processStub={argv:options.extraArgs?['node','&&']:['node'],execPath:'/node',env:{DATA_STORE:'postgres'},exitCode:0};
@@ -76,6 +77,27 @@ function environment(): NodeJS.ProcessEnv { return {
   API_RELEASE_MODE: "maintenance", API_SCHEMA_POLICY: "apply", DATA_STORE: "postgres",
   DATABASE_URL: "postgresql://postgres.ogjorcenpvkrknjvarve:synthetic-only@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=require",
 }; }
+describe("Development/Test v22 migration entrypoint", () => {
+  const v22Args = ["--execute-devtest-v22", "--writers-excluded", "--ca-file", "/public-ca.crt"];
+  it("binds the command to the exact target and maintenance policy before opening a connection", () => {
+    expect(validateDevTestMigration(v22Args, environment(), 22).caFile).toBe("/public-ca.crt");
+    expect(() => validateDevTestMigration(args, environment(), 22)).toThrow("EXPLICIT_AUTHORIZATION_REQUIRED");
+    expect(() => validateDevTestMigration(v22Args, { ...environment(), RAILWAY_SERVICE_ID: "other" }, 22)).toThrow("DEVELOPMENT_TEST_TARGET_REQUIRED");
+    expect(() => validateDevTestMigration(v22Args, { ...environment(), API_RELEASE_MODE: "normal" }, 22)).toThrow("DEVELOPMENT_TEST_TARGET_REQUIRED");
+  });
+  it("accepts only a v22 receipt from one migration process without HTTP or workers", () => {
+    const receipt = JSON.stringify({result:"PASS",schema:22,http:false,workers:false});
+    const accepted = wrapperProbe({stdout:receipt}, 22);
+    expect(accepted.status).toBe(0);
+    expect(accepted.calls).toHaveLength(1);
+    expect(accepted.calls[0]![1]).toEqual(["/app/apps/api/dist/database/migrate-devtest-v22.js", ...v22Args.slice(0, 3), "/tmp/barrels-devtest-ca.crt"]);
+    expect(accepted.output.at(-1)).toBe(receipt);
+    const wrongVersion = wrapperProbe({}, 22);
+    expect(wrongVersion.status).toBe(1);
+    expect(wrongVersion.calls).toHaveLength(1);
+    expect(wrongVersion.errors.join()).toContain("MIGRATION_SUCCESS_RECEIPT_MISSING");
+  });
+});
 describe("Development/Test one-shot target and process boundary", () => {
   it("pins session target and removes SSL URL overrides before explicit verified TLS", () => {
     const b = validateDevTestV20Migration(args, environment());
@@ -136,7 +158,7 @@ describe.skipIf(!harness.target.allowed)("one-shot migration on disposable Postg
   afterEach(async () => { for (const r of resources.splice(0).reverse()) {
     await Promise.all(r.clients.map(c => c.end().catch(() => {}))); await harness.closeAndDrop(r.created, r.db);
   } });
-  async function fixture(version: 18 | 19 | 20 = 19) {
+  async function fixture(version: 18 | 19 | 20 | 21 = 19) {
     const created = await harness.createDatabase("bh103_v20cli_migration");
     const db = new DatabaseService(new ConfigService({DATA_STORE:"postgres",DATABASE_URL:created.connectionString,API_SCHEMA_POLICY:"apply"}));
     resources.push({created,db:[db],clients:[]});
@@ -144,12 +166,24 @@ describe.skipIf(!harness.target.allowed)("one-shot migration on disposable Postg
     const historical=db as unknown as {connect():Promise<void>;runLegacyMigrations():Promise<void>;runSchemaMigrationV17():Promise<void>;runSchemaMigrationV18():Promise<void>;runSchemaMigrationV19():Promise<void>};
     await historical.connect();await historical.runLegacyMigrations();await historical.runSchemaMigrationV17();await historical.runSchemaMigrationV18();
     if(version>=19)await historical.runSchemaMigrationV19();
-    if(version===20)await (db as unknown as {runSchemaMigrationV20():Promise<void>}).runSchemaMigrationV20();
+    if(version>=20)await (db as unknown as {runSchemaMigrationV20():Promise<void>}).runSchemaMigrationV20();
+    if(version===21)await (db as unknown as {runSchemaMigrationV21():Promise<void>}).runSchemaMigrationV21();
     const client = new Client({connectionString:created.connectionString}); client.on("error",()=>{}); await client.connect();
     resources[resources.length-1]!.clients.push(client);
     const executor: SchemaExecutor = {query:(sql,values)=>client.query(sql,values ? [...values] : undefined),exec:async sql=>{await client.query(sql);}};
     return {created,db,client,executor};
   }
+  it("migrates exactly LEGACY v21 to verified v22 and refuses a replay", async () => {
+    const f = await fixture(21);
+    const ledger = "SELECT * FROM public.schema_migrations WHERE version <= 21 ORDER BY version";
+    const before = (await f.client.query(ledger)).rows;
+    await expect(migrateLegacyDevTestSchema(f.executor, 22, "wrong_database")).rejects.toThrow("RUNTIME_DATABASE_REJECTED");
+    await migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName);
+    expect(await f.db.schemaState()).toMatchObject({origin:"LEGACY", version:22});
+    await expect(migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName)).rejects.toThrow("LEGACY_V21_REQUIRED");
+    expect((await f.client.query(ledger)).rows).toEqual(before);
+    expect((await f.client.query("SELECT version FROM public.schema_migrations WHERE version >= 22")).rows).toEqual([{version:22}]);
+  });
   it("migrates LEGACY v19 to v20 without side effects and requires the next migration for current startup", async () => {
     const f=await fixture(); const ledger=(await f.db.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
     const receipt=(await f.db.query("SELECT * FROM schema_initialization")).rows;

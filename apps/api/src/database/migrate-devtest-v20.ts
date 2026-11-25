@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 const caSha256 = "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7";
 
 /** Same reviewed v19 Node wrapper: no shell chaining, exactly one child, strict receipt. Public CA only. */
-export function prepareDevTestPredeploy(bytes: Buffer, target: 20 | 21) {
+export function prepareDevTestPredeploy(bytes: Buffer, target: 20 | 21 | 22) {
   const certificate = new X509Certificate(bytes);
   if (createHash("sha256").update(bytes).digest("hex") !== caSha256 || !certificate.ca ||
       Date.parse(certificate.validFrom) > Date.now() || Date.parse(certificate.validTo) < Date.now())
