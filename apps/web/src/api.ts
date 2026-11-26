@@ -186,12 +186,13 @@ function replaceBearer(options: RequestInit, token: string): RequestInit {
 
 async function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestInit & { pwaReceipt?: string } = {},
   baseUrl = apiUrl,
   mayRenew = true,
   decode: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>,
 ): Promise<T> {
-  return pwaOperations.run(options.method ?? "GET", () => performRequest(path, options, baseUrl, mayRenew, decode));
+  const { pwaReceipt, ...http } = options;
+  return pwaOperations.run(http.method ?? "GET", () => performRequest(path, http, baseUrl, mayRenew, decode), pwaReceipt);
 }
 
 async function performRequest<T>(path: string, options: RequestInit, baseUrl: string, mayRenew: boolean,
@@ -232,7 +233,7 @@ async function performRequest<T>(path: string, options: RequestInit, baseUrl: st
       if (mayRenew && tokenRenewalHandler) {
         const renewedToken = await tokenRenewalHandler(rejectedToken);
         if (renewedToken) {
-          return request<T>(path, replaceBearer(options, renewedToken), baseUrl, false, decode);
+          return performRequest<T>(path, replaceBearer(options, renewedToken), baseUrl, false, decode);
         }
       }
       unauthorizedHandler?.(rejectedToken);
@@ -888,8 +889,10 @@ export function getTaskSourceReportAttachmentDownload(
   );
 }
 
-export function getConversationPhotoReceipt(token:string,id:string,key:string):Promise<{committed:boolean}> {
-  return request(`/requests/tasks/${id}/conversation/receipt/${key}`,authorized(token,{cache:"no-store"}));
+export async function getConversationPhotoReceipt(token:string,id:string,key:string):Promise<{committed:boolean}> {
+  const result = await request<{committed:boolean}>(`/requests/tasks/${id}/conversation/receipt/${key}`,authorized(token,{cache:"no-store"}));
+  if (result.committed === true) pwaOperations.confirm(`conversation/${id}/${key}`);
+  return result;
 }
 export function getAttachmentThumbnail(token:string,id:string): Promise<SignedDownloadResponseDto> {
   return request(`/attachments/${id}/thumbnail`,authorized(token,{cache:"no-store"}));
@@ -926,8 +929,13 @@ export function transitionTask(
 export function reconcileTaskReassignment(
   token: string, taskId: string, input: TaskReassignmentReconciliationInput,
 ): Promise<TaskReassignmentReconciliationResultDto> {
-  return request(`/requests/tasks/${taskId}/reassignment-operations/${input.operationId}/reconcile`,
-    authorized(token,{method:"POST",body:JSON.stringify({assigneeId:input.assigneeId,dueAt:input.dueAt})}));
+  const receipt = `reassign/${taskId}/${input.operationId}`;
+  return request<TaskReassignmentReconciliationResultDto>(`/requests/tasks/${taskId}/reassignment-operations/${input.operationId}/reconcile`,
+    {...authorized(token,{method:"POST",body:JSON.stringify({assigneeId:input.assigneeId,dueAt:input.dueAt})}), pwaReceipt: receipt + "/reconcile"}
+  ).then(result => {
+    if (result.operationId === input.operationId && (result.state === "COMPLETED" || result.state === "ABORTED")) pwaOperations.confirm(receipt);
+    return result;
+  });
 }
 
 export function reassignTask(
@@ -937,7 +945,7 @@ export function reassignTask(
 ): Promise<TaskDto> {
   return request<TaskDto>(
     `/requests/tasks/${taskId}/reassign-v19`,
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+    {...authorized(token, { body: JSON.stringify(input), method: "POST" }), pwaReceipt: `reassign/${taskId}/${input.operationId}`},
   );
 }
 
@@ -1048,11 +1056,11 @@ export function createRequest(
 ): Promise<WorkRequestDto> {
   return request<WorkRequestDto>(
     "/requests",
-    authorized(token, {
+    {...authorized(token, {
       body: JSON.stringify(input),
       headers: { "Idempotency-Key": idempotencyKey },
       method: "POST",
-    }),
+    }), pwaReceipt: "request/" + idempotencyKey},
   );
 }
 
@@ -1172,7 +1180,7 @@ export function readTaskTimeline(token: string, taskId: string, history: boolean
 
 export function correctTaskInConversation(token: string, taskId: string, input: ConversationCorrectionInput): Promise<TaskDto> {
   return request<TaskDto>(`/requests/tasks/${encodeURIComponent(taskId)}/conversation/correction`,
-    authorized(token,{method:"POST",body:JSON.stringify(input)}));
+    {...authorized(token,{method:"POST",body:JSON.stringify(input)}), pwaReceipt: `conversation/${taskId}/${input.idempotencyKey}`});
 }
 
 export function getTaskConversation(token: string, taskId: string, history: boolean, before?: string, signal?: AbortSignal) {
@@ -1186,7 +1194,8 @@ export function getTaskConversation(token: string, taskId: string, history: bool
 
 export function sendTaskConversationMessage(token: string, taskId: string, input: import("@barrels/contracts").TaskConversationMessageInput) {
   return request<import("@barrels/contracts").TaskConversationMessageDto>(
-    `/requests/tasks/${encodeURIComponent(taskId)}/conversation`, authorized(token, { method: "POST", body: JSON.stringify(input) }),
+    `/requests/tasks/${encodeURIComponent(taskId)}/conversation`,
+    {...authorized(token, { method: "POST", body: JSON.stringify(input) }), pwaReceipt: `conversation/${taskId}/${input.clientMessageId}`},
   );
 }
 

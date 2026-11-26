@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { assertPwaUpdateSafe, preparePwaUpdate, PwaOperationTracker, pwaOperations } from "./pwa-update-safety";
+import { assertPwaUpdateSafe, PwaOperationTracker, pwaOperations } from "./pwa-update-safety";
 afterEach(() => { document.body.innerHTML = ""; vi.useRealTimers(); });
 describe("conservative local PWA safety gate", () => {
   it.each(['<form></form>', '<textarea>Draft</textarea>', '<input type="file">', '<select></select>', '<div contenteditable="true">Draft</div>', '<div aria-busy="true"></div>', '<section class="attachment-uploader"></section>'])
@@ -39,34 +39,41 @@ describe("conservative local PWA safety gate", () => {
     await expect(conflict.run("POST", async () => { throw {status:409}; })).rejects.toEqual({status:409});
     expect(conflict.uncertainWrite).toBe(true);
   });
+  it("releases only the exact confirmed operation after a lost response", async () => {
+    const tracker = new PwaOperationTracker();
+    const interrupted = () => Promise.reject(new TypeError("lost response"));
+    await expect(tracker.run("POST", interrupted, "task-a/message-1")).rejects.toThrow();
+    await expect(tracker.run("POST", interrupted, "task-b/message-2")).rejects.toThrow();
+    await tracker.run("POST", async () => true, "task-a/message-1");
+    tracker.confirm("unrelated");
+    expect(tracker.uncertainWrite).toBe(true);
+    tracker.confirm("task-b/message-2");
+    expect(tracker.uncertainWrite).toBe(false);
+  });
 });
-function workerFixture() {
-  const worker = Object.assign(new EventTarget(), {state:"installed"});
-  return {worker, registration:{waiting:worker} as unknown as ServiceWorkerRegistration};
-}
-describe("confirmed activation without automatic reload", () => {
-  it("waits beyond the message send until the waiting worker activates", async () => {
-    const {worker,registration} = workerFixture(); const send=vi.fn(async()=>undefined);
-    let done=false; const update=preparePwaUpdate(send,registration).then(()=>{done=true;});
-    await Promise.resolve(); expect(done).toBe(false); expect(send).toHaveBeenCalledTimes(1);
-    worker.state="activated"; worker.dispatchEvent(new Event("statechange")); await update;
-    expect(done).toBe(true);
+
+describe("live handoff fence", () => {
+  it("rejects work before dispatch while a window holds its activation vote", async () => {
+    const t = new PwaOperationTracker();
+    const send = vi.fn(async () => "sent");
+    t.held = true;
+    await expect(t.run("POST", send)).rejects.toThrow("Actualizare");
+    expect(send).not.toHaveBeenCalled();
+    expect(t.uncertainWrite).toBe(false);
+    t.held = false;
+    await expect(t.run("POST", send)).resolves.toBe("sent");
   });
-  it("fails honestly for a missing/old worker", async () => {
-    const send=vi.fn(); await expect(preparePwaUpdate(send,undefined)).rejects.toThrow(); expect(send).not.toHaveBeenCalled();
-  });
-  it("fails on redundant update and allows a new waiting update after failure", async () => {
-    const {worker,registration}=workerFixture(); const update=preparePwaUpdate(async()=>undefined,registration);
-    worker.state="redundant"; worker.dispatchEvent(new Event("statechange")); await expect(update).rejects.toThrow();
-    worker.state="installed"; const next=preparePwaUpdate(async()=>undefined,registration);
-    worker.state="activated"; worker.dispatchEvent(new Event("statechange")); await expect(next).resolves.toBeUndefined();
-  });
-  it("times out an old nonresponding worker and cleans its listener", async () => {
-    vi.useFakeTimers(); const {worker,registration}=workerFixture(); const remove=vi.spyOn(worker,"removeEventListener");
-    const update=preparePwaUpdate(async()=>undefined,registration); const result=expect(update).rejects.toThrow(/unconfirmed/);
-    await vi.advanceTimersByTimeAsync(15_000); await result; expect(remove).toHaveBeenCalled();
-  });
-  it("reports send failure without a success state", async () => {
-    const {registration}=workerFixture(); await expect(preparePwaUpdate(async()=>{throw Error("Offline");},registration)).rejects.toThrow("Offline");
+  it("checks retained drafts, photo receipts and login edits even with no active request", () => {
+    document.body.innerHTML = '<section data-pwa-draft="true"></section>';
+    expect(() => assertPwaUpdateSafe(document, true)).toThrow();
+    document.body.innerHTML = '<form data-pwa-clean-login><input></form>';
+    expect(() => assertPwaUpdateSafe(document, true)).not.toThrow();
+    const input = document.querySelector("input")!;
+    input.value = "synthetic";
+    expect(() => assertPwaUpdateSafe(document, true)).toThrow();
+    input.value = "";
+    localStorage.setItem("barrels:photo-send:test", "synthetic");
+    try { expect(() => assertPwaUpdateSafe(document, true)).toThrow(); }
+    finally { localStorage.removeItem("barrels:photo-send:test"); }
   });
 });

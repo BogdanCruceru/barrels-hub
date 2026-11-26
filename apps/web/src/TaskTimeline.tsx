@@ -202,7 +202,8 @@ export function TaskTimeline({ task, token, actorId, open, correction, expectedV
   }
 
   const style = height ? {"--task-chat-viewport":height + "px"} as CSSProperties : undefined;
-  return <section className="task-conversation" aria-label={heading}>
+  return <section className="task-conversation" aria-label={heading}
+    data-pwa-draft={Boolean(draft || selected || photos.pending || photos.ids.length || uncertain || sending || recovery)}>
     {page ? <button className="task-conversation-preview" type="button" aria-haspopup="dialog" onClick={onOpen}>
       <span className="task-conversation-heading"><strong>{heading}</strong>
         {!!page.unreadCount && <span className="task-conversation-unread">{page.unreadCount} necitite</span>}</span>
