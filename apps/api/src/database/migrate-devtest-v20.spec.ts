@@ -5,6 +5,8 @@ import { Client } from "pg";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { DatabaseService } from "./database.service";
+import { preflightV22 } from "./preflight-v22";
+import { inspectV21AttachmentAccess } from "./v22-permissions";
 import { migrateLegacyV19ToV20, validateDevTestV20Migration } from "./migrate-devtest-v20";
 import type { SchemaExecutor } from "./schema-contract";
 import { SCHEMA_MIGRATION_V20_SQL } from "./schema-v20";
@@ -183,6 +185,38 @@ describe.skipIf(!harness.target.allowed)("one-shot migration on disposable Postg
     await expect(migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName)).rejects.toThrow("LEGACY_V21_REQUIRED");
     expect((await f.client.query(ledger)).rows).toEqual(before);
     expect((await f.client.query("SELECT version FROM public.schema_migrations WHERE version >= 22")).rows).toEqual([{version:22}]);
+  });
+  it("recognizes the eight restored PG17 grants and removes only the attachment ACL", async () => {
+    const f = await fixture(21);
+    await f.client.query("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON public.attachments TO service_role");
+    await f.client.query("BEGIN READ ONLY");
+    try {
+      expect(await preflightV22(f.executor)).toMatchObject({serviceRoleAttachmentGrant:"revoke_known_eight"});
+      await expect(inspectV21AttachmentAccess(f.executor, false)).rejects.toThrow("V22_UNRECOGNIZED_ATTACHMENT_ACL");
+    } finally { await f.client.query("ROLLBACK"); }
+    await migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName);
+    expect((await f.client.query("SELECT has_table_privilege('service_role','public.attachments','SELECT,INSERT,UPDATE,DELETE,MAINTAIN') AS allowed")).rows).toEqual([{allowed:false}]);
+    expect(await f.db.schemaState()).toMatchObject({origin:"LEGACY",version:22});
+  });
+  it.each([
+    "GRANT SELECT ON public.attachments TO service_role",
+    "GRANT ALL ON public.attachments TO service_role WITH GRANT OPTION",
+    "GRANT SELECT ON public.attachments TO PUBLIC",
+    "GRANT SELECT(id) ON public.attachments TO authenticated",
+  ])("rejects unrecognized v21 permissions and preserves the ledger: %s", async grant => {
+    const f = await fixture(21);
+    await f.client.query(grant);
+    await expect(preflightV22(f.executor)).rejects.toThrow(/V22_/);
+    await expect(migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName)).rejects.toThrow("MIGRATION_FAILED_ROLLED_BACK");
+    expect(await f.db.schemaState()).toMatchObject({origin:"LEGACY",version:21});
+  });
+  it("detects an inherited database-wide privilege even with no table grant", async () => {
+    const f = await fixture(21);
+    await f.client.query("BEGIN");
+    try {
+      await f.client.query("GRANT pg_read_all_data TO authenticated WITH INHERIT FALSE, SET TRUE");
+      await expect(preflightV22(f.executor)).rejects.toThrow("V22_UNSAFE_API_ROLE_MEMBERSHIP");
+    } finally { await f.client.query("ROLLBACK"); }
   });
   it("migrates LEGACY v19 to v20 without side effects and requires the next migration for current startup", async () => {
     const f=await fixture(); const ledger=(await f.db.query("SELECT * FROM schema_migrations ORDER BY version")).rows;

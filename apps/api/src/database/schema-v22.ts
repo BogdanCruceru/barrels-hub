@@ -1,5 +1,6 @@
 import type { SchemaExecutor } from "./schema-contract";
 import { verifySchemaMigrationV21 } from "./schema-v21";
+import { inspectV21AttachmentAccess, verifyV22RoleBoundary } from "./v22-permissions";
 
 const contentGuard = `BEGIN
   IF NEW.body IS NULL AND NOT EXISTS (SELECT 1 FROM public.attachments WHERE task_id=NEW.task_id
@@ -102,6 +103,7 @@ export async function verifySchemaMigrationV22(db: SchemaExecutor, postgres: boo
       "CHECK ((attachment_role = ANY (ARRAY['REPORT'::text, 'PROGRESS'::text, 'RESOLUTION'::text, 'CONVERSATION'::text])))",
       "CHECK ((((attachment_role <> 'CONVERSATION'::text) AND (conversation_message_id IS NULL)) OR ((attachment_role = 'CONVERSATION'::text) AND (task_id IS NOT NULL) AND (work_request_id IS NULL) AND (attachment_purpose IS NULL) AND ((conversation_message_id IS NULL) OR (status = 'AVAILABLE'::text)))))"])).rows[0];
   if (!flags?.valid) fail();
+  if (postgres) await verifyV22RoleBoundary(db);
   if (postgres && (await db.query(`SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl,acldefault('r',c.relowner))) a
     WHERE c.oid IN ('public.task_conversation_messages'::regclass,'public.attachments'::regclass) AND a.grantee<>c.relowner
     UNION ALL SELECT 1 FROM pg_attribute a CROSS JOIN LATERAL aclexplode(a.attacl) v
@@ -121,6 +123,11 @@ export async function applySchemaMigrationV22(db: SchemaExecutor, postgres: bool
   if(last===21){
     await verifySchemaMigrationV21(db,postgres);
     await db.exec(migration);
+    // ALTER TABLE already holds the lock until commit. Inspect and restrict the
+    // legacy grant under that lock so a concurrent ACL change cannot slip in.
+    if (postgres && await inspectV21AttachmentAccess(db, first === 1)) {
+      await db.exec("REVOKE ALL PRIVILEGES ON TABLE public.attachments FROM service_role RESTRICT");
+    }
     if(postgres) await db.exec(`DO $roles$ DECLARE r text; BEGIN
       FOR r IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role') LOOP
         EXECUTE format('REVOKE ALL ON FUNCTION public.require_conversation_photo(), public.guard_conversation_photo_link() FROM %I',r);

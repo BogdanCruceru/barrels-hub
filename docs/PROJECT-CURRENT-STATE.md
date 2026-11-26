@@ -1,5 +1,9 @@
 # Barrel Hub — operational current state
 
+## Development/Test v22 migration compatibility · 2026-11-26
+
+The first hosted v22 attempt rolled back before commit. Development/Test resumed Slice 0 Web/API on LEGACY v21. A local correction removes the exact legacy attachment grant to `service_role` in the v22 transaction and retains the owner-only verification. Migration, a pre-commit failure, and normal/fallback startup were exercised on private clones of the restored checkpoint. The corrected candidate requires separate promotion approval. See the [incident, permissions preflight and checkpoint rules](DEVTEST-CONSOLIDATED-V22.md#incident-și-preflight-de-permisiuni--26-noiembrie-2026).
+
 ## Consolidated v22 preparation · 2026-11-25
 
 Slices 0, A, B and C form a linear local release candidate. The historical Task list assertions were aligned with the approved ranking and single-detail navigation. Follow-up, branding and browser reassignment fixtures were also verified against the Slice 0 baseline. The Development/Test migration operator now accepts only the explicit LEGACY v21 → v22 transition under its existing target and maintenance checks. See the [checkpoint, commands, device acceptance and promotion gates](DEVTEST-CONSOLIDATED-V22.md).
