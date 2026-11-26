@@ -12,6 +12,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Query,
   Post,
   UseGuards,
 } from "@nestjs/common";
@@ -72,8 +73,14 @@ export class AttachmentsController {
   listForTask(
     @Param("taskId") taskId: string,
     @CurrentPrincipal() principal: AuthPrincipal,
+    @Query("photos") photos?: string,
   ): Promise<AttachmentDto[]> {
-    return this.attachments.listForTask(taskId, principal);
+    return this.attachments.listForTask(taskId, principal, photos === "1");
+  }
+
+  @Get("tasks/:taskId/conversation-drafts")
+  drafts(@Param("taskId") id: string, @CurrentPrincipal() principal: AuthPrincipal) {
+    return this.attachments.listConversationDrafts(id,principal);
   }
 
   @Get("tasks/:taskId/source-report")
@@ -91,6 +98,11 @@ export class AttachmentsController {
     @CurrentPrincipal() principal: AuthPrincipal,
   ): Promise<SignedDownloadResponseDto> {
     return this.attachments.createSourceReportDownload(taskId, attachmentId, principal);
+  }
+
+  @Get(":attachmentId/thumbnail")
+  thumbnail(@Param("attachmentId") id: string, @CurrentPrincipal() principal: AuthPrincipal) {
+    return this.attachments.createDownload(id,principal,true);
   }
 
   @Get(":attachmentId/download")

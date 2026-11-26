@@ -3,6 +3,8 @@ import { brand } from "./brand";
 import type { ManagerialWorkloadItemDto, TaskAssignmentNotificationDto } from "@barrels/contracts";
 import type { TaskJustificationContextDto, TaskJustificationNotificationDto, ReviewTaskJustificationInput } from "@barrels/contracts";
 import type {
+  AttentionBadgeDto,
+  AttentionOverviewDto,
   RequestReportExportQuery,
   RequestReportQuery,
   RequestReportPage,
@@ -75,6 +77,8 @@ import type {
   TaskSummaryDto,
   TaskTransitionInput,
   TaskVerificationInput,
+  ConversationCorrectionInput,
+  TaskTimelineDto,
   WorkRequestDto,
 } from "@barrels/contracts";
 
@@ -84,6 +88,10 @@ const renewableApiUrl = "/api/v1";
 export type ReleaseCompatibility = "checking" | "ready" | "maintenance" | "incompatible" | "unavailable";
 let releaseCompatibility: ReleaseCompatibility = "checking";
 let releaseCheck = 0;
+let timelineProtocol: boolean | undefined;
+let photoProtocol = false;
+export const supportsConversationPhotos = () => photoProtocol;
+export const supportsTaskTimeline = () => timelineProtocol;
 const releaseListeners = new Set<() => void>();
 export const getReleaseCompatibility = () => releaseCompatibility;
 export function subscribeReleaseCompatibility(listener: () => void): () => void {
@@ -98,6 +106,7 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
   const version = ++releaseCheck;
   const publish = (state: ReleaseCompatibility) => {
     if (version !== releaseCheck) return;
+    if (state !== "ready") { timelineProtocol = undefined; photoProtocol=false; }
     releaseCompatibility = state; for (const listener of releaseListeners) listener();
   };
   // Retain the last known warning while a recovery check is in progress.
@@ -108,6 +117,8 @@ export async function checkReleaseCompatibility(): Promise<boolean> {
     if (!response.ok) { publish(response.status === 503 ? "maintenance" : response.status === 404 ? "incompatible" : "unavailable"); return false; }
     const value = await response.json();
     const compatible = value?.status === "ready" && value.protocols?.reassignment === "reassign-v19-uuid-v1" && value.protocols?.reconciliation === "reassignment-terminal-v1";
+    if (version === releaseCheck) photoProtocol = compatible && value.protocols?.conversationPhotos === "photos-v22";
+    if (version === releaseCheck) timelineProtocol = compatible && value.protocols?.taskTimeline === "timeline-correction-v1";
     publish(compatible ? "ready" : "incompatible");
     return version === releaseCheck && compatible;
   } catch { publish("unavailable"); return false; }
@@ -175,12 +186,13 @@ function replaceBearer(options: RequestInit, token: string): RequestInit {
 
 async function request<T>(
   path: string,
-  options: RequestInit = {},
+  options: RequestInit & { pwaReceipt?: string } = {},
   baseUrl = apiUrl,
   mayRenew = true,
   decode: (response: Response) => Promise<T> = (response) => response.json() as Promise<T>,
 ): Promise<T> {
-  return pwaOperations.run(options.method ?? "GET", () => performRequest(path, options, baseUrl, mayRenew, decode));
+  const { pwaReceipt, ...http } = options;
+  return pwaOperations.run(http.method ?? "GET", () => performRequest(path, http, baseUrl, mayRenew, decode), pwaReceipt);
 }
 
 async function performRequest<T>(path: string, options: RequestInit, baseUrl: string, mayRenew: boolean,
@@ -221,7 +233,7 @@ async function performRequest<T>(path: string, options: RequestInit, baseUrl: st
       if (mayRenew && tokenRenewalHandler) {
         const renewedToken = await tokenRenewalHandler(rejectedToken);
         if (renewedToken) {
-          return request<T>(path, replaceBearer(options, renewedToken), baseUrl, false, decode);
+          return performRequest<T>(path, replaceBearer(options, renewedToken), baseUrl, false, decode);
         }
       }
       unauthorizedHandler?.(rejectedToken);
@@ -856,7 +868,7 @@ export function cancelAttachment(token: string, attachmentId: string): Promise<A
 }
 
 export function listTaskAttachments(token: string, taskId: string): Promise<AttachmentDto[]> {
-  return request<AttachmentDto[]>(`/attachments/tasks/${taskId}`, authorized(token));
+  return request<AttachmentDto[]>(`/attachments/tasks/${taskId}${photoProtocol ? "?photos=1" : ""}`, authorized(token));
 }
 
 export function listTaskSourceReportAttachments(
@@ -875,6 +887,18 @@ export function getTaskSourceReportAttachmentDownload(
     `/attachments/tasks/${taskId}/source-report/${attachmentId}/download`,
     authorized(token),
   );
+}
+
+export async function getConversationPhotoReceipt(token:string,id:string,key:string):Promise<{committed:boolean}> {
+  const result = await request<{committed:boolean}>(`/requests/tasks/${id}/conversation/receipt/${key}`,authorized(token,{cache:"no-store"}));
+  if (result.committed === true) pwaOperations.confirm(`conversation/${id}/${key}`);
+  return result;
+}
+export function getAttachmentThumbnail(token:string,id:string): Promise<SignedDownloadResponseDto> {
+  return request(`/attachments/${id}/thumbnail`,authorized(token,{cache:"no-store"}));
+}
+export function listConversationDrafts(token:string,id:string): Promise<AttachmentDto[]> {
+  return request(`/attachments/tasks/${id}/conversation-drafts`,authorized(token,{cache:"no-store"}));
 }
 
 export function getAttachmentDownload(
@@ -905,8 +929,13 @@ export function transitionTask(
 export function reconcileTaskReassignment(
   token: string, taskId: string, input: TaskReassignmentReconciliationInput,
 ): Promise<TaskReassignmentReconciliationResultDto> {
-  return request(`/requests/tasks/${taskId}/reassignment-operations/${input.operationId}/reconcile`,
-    authorized(token,{method:"POST",body:JSON.stringify({assigneeId:input.assigneeId,dueAt:input.dueAt})}));
+  const receipt = `reassign/${taskId}/${input.operationId}`;
+  return request<TaskReassignmentReconciliationResultDto>(`/requests/tasks/${taskId}/reassignment-operations/${input.operationId}/reconcile`,
+    {...authorized(token,{method:"POST",body:JSON.stringify({assigneeId:input.assigneeId,dueAt:input.dueAt})}), pwaReceipt: receipt + "/reconcile"}
+  ).then(result => {
+    if (result.operationId === input.operationId && (result.state === "COMPLETED" || result.state === "ABORTED")) pwaOperations.confirm(receipt);
+    return result;
+  });
 }
 
 export function reassignTask(
@@ -916,7 +945,7 @@ export function reassignTask(
 ): Promise<TaskDto> {
   return request<TaskDto>(
     `/requests/tasks/${taskId}/reassign-v19`,
-    authorized(token, { body: JSON.stringify(input), method: "POST" }),
+    {...authorized(token, { body: JSON.stringify(input), method: "POST" }), pwaReceipt: `reassign/${taskId}/${input.operationId}`},
   );
 }
 
@@ -1027,11 +1056,11 @@ export function createRequest(
 ): Promise<WorkRequestDto> {
   return request<WorkRequestDto>(
     "/requests",
-    authorized(token, {
+    {...authorized(token, {
       body: JSON.stringify(input),
       headers: { "Idempotency-Key": idempotencyKey },
       method: "POST",
-    }),
+    }), pwaReceipt: "request/" + idempotencyKey},
   );
 }
 
@@ -1142,6 +1171,18 @@ export const listManagerialWorkload = (token:string) => request<ManagerialWorklo
 export const listTaskAssignmentNotifications = (token:string) => request<TaskAssignmentNotificationDto[]>("/task-assignment-notifications?includeAcknowledgements=1&includeTaskStarted=1",authorized(token));
 
 
+export function readTaskTimeline(token: string, taskId: string, history: boolean,
+  page: {before?:string; after?:string}, signal?: AbortSignal): Promise<TaskTimelineDto> {
+  const params = new URLSearchParams(history ? {history:"1", ...page} : {});
+  if (photoProtocol) params.set("photos","1");
+  return request<TaskTimelineDto>(`/requests/tasks/${encodeURIComponent(taskId)}/timeline?${params}`,authorized(token,{signal,cache:"no-store"}));
+}
+
+export function correctTaskInConversation(token: string, taskId: string, input: ConversationCorrectionInput): Promise<TaskDto> {
+  return request<TaskDto>(`/requests/tasks/${encodeURIComponent(taskId)}/conversation/correction`,
+    {...authorized(token,{method:"POST",body:JSON.stringify(input)}), pwaReceipt: `conversation/${taskId}/${input.idempotencyKey}`});
+}
+
 export function getTaskConversation(token: string, taskId: string, history: boolean, before?: string, signal?: AbortSignal) {
   const query = new URLSearchParams(history ? { history: "1" } : {});
   if (before) query.set("before", before);
@@ -1153,13 +1194,16 @@ export function getTaskConversation(token: string, taskId: string, history: bool
 
 export function sendTaskConversationMessage(token: string, taskId: string, input: import("@barrels/contracts").TaskConversationMessageInput) {
   return request<import("@barrels/contracts").TaskConversationMessageDto>(
-    `/requests/tasks/${encodeURIComponent(taskId)}/conversation`, authorized(token, { method: "POST", body: JSON.stringify(input) }),
+    `/requests/tasks/${encodeURIComponent(taskId)}/conversation`,
+    {...authorized(token, { method: "POST", body: JSON.stringify(input) }), pwaReceipt: `conversation/${taskId}/${input.clientMessageId}`},
   );
 }
 
-export const getAttentionOverview = (token: string, includeConversation = false) =>
-  request<import("@barrels/contracts").AttentionOverviewDto>(
-    includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1" : "/attention-overview", authorized(token),
-  );
+export function getAttentionOverview(token: string, includeConversation?: boolean): Promise<AttentionOverviewDto>;
+export function getAttentionOverview(token: string, includeConversation: true, view: "badge"): Promise<AttentionOverviewDto | AttentionBadgeDto>;
+export function getAttentionOverview(token: string, includeConversation = false, view?: "badge") {
+  const path = includeConversation ? "/attention-overview?includeConversation=1&includeAcknowledgements=1&includeTaskStarted=1" : "/attention-overview";
+  return request<AttentionOverviewDto | AttentionBadgeDto>(view ? path + "&view=badge" : path, authorized(token, { cache: "no-store" }));
+}
 export const markInformationRead = (token:string, items:import("@barrels/contracts").AttentionNoticeRef[]) =>
   request<import("@barrels/contracts").MarkInformationReadResultDto>("/information-read",{...authorized(token),method:"POST",body:JSON.stringify({items})});

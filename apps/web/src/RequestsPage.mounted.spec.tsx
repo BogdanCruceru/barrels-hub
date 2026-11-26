@@ -1123,6 +1123,7 @@ describe("RequestsPage mounted attachment integration", () => {
   it("opens the exact Task conversation from an unread resolution review in Inbox", async () => {
     const resolved: ManagerNotificationDto = {
       ...operationalNotification, type: "TASK_RESOLVED", taskStatus: "RESOLVED", assigneeId: "other-executor",
+      message: "Prima rezolvare:\nVerificat: probă inițială.",
     };
     apiMocks.listInbox.mockResolvedValue([]);
     apiMocks.listManagerNotifications.mockResolvedValue([resolved]);
@@ -1138,6 +1139,7 @@ describe("RequestsPage mounted attachment integration", () => {
     await flushReact();
     const panel = mounted.container.querySelector(".verification-panel")!;
     const open = [...panel.querySelectorAll("button")].find(button => button.textContent === "Deschide conversația");
+    expect(mounted.container.querySelector(".notification-body strong.reported-resolution")?.textContent).toBe(resolved.message);
     expect(open).toBeDefined();
     expect(panel.querySelector("textarea")).toBeNull();
     await dispatchClick(open!); await flushReact();

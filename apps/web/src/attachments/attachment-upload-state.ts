@@ -12,7 +12,7 @@ export const MAX_ATTACHMENT_BYTES = 10_485_760;
 export const MAX_REQUEST_ATTACHMENTS = 10;
 export const MAX_CONCURRENT_UPLOADS = 2;
 
-export type TaskUploadRole = "PROGRESS" | "RESOLUTION";
+export type TaskUploadRole = "PROGRESS" | "RESOLUTION" | "CONVERSATION";
 
 export interface AttachmentUploadConcurrencyCoordinator {
   release(key: string): void;

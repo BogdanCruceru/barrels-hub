@@ -1,3 +1,4 @@
+import { ask, buildId, holdMs, protocol, request as updateRequest, windowLock, type UpdateRequest } from "./pwa-handoff";
 import {
   allowedPushNotificationTarget,
   parsePushPayload,
@@ -11,6 +12,8 @@ interface PrecacheEntry {
 }
 
 interface WorkerClient {
+  id: string;
+  postMessage(message: unknown, transfer?: Transferable[]): void;
   focus(): Promise<WorkerClient>;
   navigate(url: string): Promise<WorkerClient | null>;
   url: string;
@@ -26,6 +29,7 @@ interface PushWorkerScope {
   };
   location: Location;
   registration: {
+    active: ServiceWorker | null;
     showNotification(title: string, options: NotificationOptions): Promise<void>;
   };
   skipWaiting(): Promise<void>;
@@ -41,7 +45,10 @@ interface WorkerFetchEvent extends WorkerExtendableEvent {
 }
 
 interface WorkerMessageEvent {
-  data?: { type?: unknown };
+  data?: UpdateRequest;
+  ports: MessagePort[];
+  source: WorkerClient | null;
+  waitUntil(promise: Promise<unknown>): void;
 }
 
 interface WorkerNotificationClickEvent extends WorkerExtendableEvent {
@@ -67,60 +74,118 @@ const precacheUrls = [
   ),
 ];
 
-function manifestHash(): string {
-  const source = precacheManifest
-    .map((entry) =>
-      typeof entry === "string" ? entry : `${entry.url}:${entry.revision ?? ""}`,
-    )
-    .join("|");
-  let hash = 5381;
-  for (let index = 0; index < source.length; index += 1) {
-    hash = ((hash << 5) + hash) ^ source.charCodeAt(index);
-  }
-  return (hash >>> 0).toString(16);
-}
-
 const cachePrefix = "barrels-static-";
-const cacheName = `${cachePrefix}${manifestHash()}`;
-const precachedPaths = new Set(
-  precacheUrls.map((url) => new URL(url, worker.location.origin).pathname),
-);
+const cacheName = cachePrefix + buildId;
+const upgradeReceipt = "/.pwa-upgrade-" + buildId;
+const windows = () => worker.clients.matchAll({type: "window", includeUncontrolled: true});
+async function coversOpenWindows(votes: unknown[]) {
+  if (!navigator.locks?.query) return false;
+  const prefix = windowLock + "/";
+  const locks = (await navigator.locks.query()).held?.filter(lock => lock.name?.startsWith(prefix));
+  const expected = new Set(votes.filter((value): value is string => typeof value === "string"));
+  return !!locks?.length && expected.size === votes.length && locks.length === expected.size &&
+    locks.every(lock => expected.has(lock.name!.slice(prefix.length)));
+}
+const precachedPaths = new Set(precacheUrls.map(url => new URL(url, worker.location.origin).pathname));
 
 worker.addEventListener("install", ((event: WorkerExtendableEvent) => {
-  event.waitUntil(
-    worker.caches.open(cacheName).then((cache) => cache.addAll(precacheUrls)),
-  );
+  event.waitUntil((async () => {
+    const html = await fetch(new Request("index.html", { cache: "reload" }));
+    const source = await html.clone().text();
+    if (!html.ok || !source.includes(`name="pwa-build" content="${buildId}"`)) {
+      throw new Error("Incomplete PWA shell");
+    }
+    const entries = [...source.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(match => match[1]!);
+    if (!entries.some(path => path.endsWith(".js")) || entries.some(path => !precachedPaths.has(path))) {
+      throw new Error("Missing PWA entrypoint");
+    }
+    const cache = await worker.caches.open(cacheName);
+    await cache.addAll(precacheUrls.filter(url => new URL(url, worker.location.origin).pathname !== "/index.html")
+      .map(url => new Request(url, { cache: "reload" })));
+    for (const path of entries) {
+      const type = (await cache.match(path))?.headers.get("content-type") ?? "";
+      if ((path.endsWith(".js") && !/javascript|ecmascript/i.test(type)) ||
+          (path.endsWith(".css") && !type.includes("text/css"))) throw new Error("Invalid PWA asset response");
+    }
+    await cache.put("index.html", html);
+    if (worker.registration.active) await cache.put(upgradeReceipt, new Response("1"));
+  })());
 }) as never);
 
 worker.addEventListener("activate", ((event: WorkerExtendableEvent) => {
-  event.waitUntil(
-    worker.caches.keys().then((names) =>
-      Promise.all(
-        names
-          .filter((name) => name.startsWith(cachePrefix) && name !== cacheName)
-          .map((name) => worker.caches.delete(name)),
-      ),
-    ),
-  );
+  event.waitUntil((async () => {
+    // Keep every predecessor's assets while a window might still execute that bundle.
+    if ((await windows()).length || !navigator.locks?.query) return;
+    const lifetimeLocks = (await navigator.locks.query()).held;
+    if (!lifetimeLocks || lifetimeLocks.some(lock => lock.name?.startsWith(windowLock + "/"))) return;
+    for (const name of await worker.caches.keys()) {
+      if (name.startsWith(cachePrefix) && name !== cacheName) await worker.caches.delete(name);
+    }
+  })());
 }) as never);
 
 worker.addEventListener("fetch", ((event: WorkerFetchEvent) => {
   const url = new URL(event.request.url);
-  if (
-    event.request.method !== "GET" ||
-    url.origin !== worker.location.origin ||
-    url.pathname.startsWith("/api/") ||
-    !precachedPaths.has(url.pathname)
-  ) {
-    return;
-  }
-  event.respondWith(
-    worker.caches.match(event.request).then((cached) => cached ?? fetch(event.request)),
-  );
+  if (event.request.method !== "GET" || url.origin !== worker.location.origin ||
+      url.pathname === "/api" || url.pathname.startsWith("/api/")) return;
+  const shell = event.request.mode === "navigate" && !url.pathname.split("/").pop()?.includes(".");
+  const hashedAsset = url.pathname.startsWith("/assets/");
+  if (!shell && !hashedAsset && !precachedPaths.has(url.pathname)) return;
+  event.respondWith((async () => {
+    const cache = await worker.caches.open(cacheName);
+    const current = await cache.match(shell ? "index.html" : event.request);
+    if (current) return current;
+    if (hashedAsset) {
+      for (const name of await worker.caches.keys()) {
+        if (!name.startsWith(cachePrefix) || name === cacheName) continue;
+        const previous = await (await worker.caches.open(name)).match(event.request);
+        if (previous) return previous;
+      }
+    }
+    return fetch(event.request);
+  })());
 }) as never);
 
+let coordinating = false;
+async function tryActivate(): Promise<boolean> {
+  if (coordinating) return false;
+  coordinating = true;
+  const attempt = crypto.randomUUID();
+  let clients: WorkerClient[] = [];
+  let accepted = false;
+  try {
+    clients = await windows();
+    if (!clients.length) return false;
+    const votes = (action: "check" | "hold", until?: number) =>
+      Promise.all(clients.map(client => ask(client, updateRequest(action, {attempt, until}))));
+    const checked = await votes("check");
+    if (!(await coversOpenWindows(checked))) return false;
+    const until = Date.now() + holdMs;
+    const held = await votes("hold", until);
+    if (!held.every((id, index) => id === checked[index])) return false;
+    const last = await windows();
+    if (!(await coversOpenWindows(held)) || Date.now() >= until - 1500 ||
+        last.some(c => !clients.some(peer => peer.id === c.id))) return false;
+    await worker.skipWaiting();
+    accepted = true;
+    return true;
+  } finally {
+    coordinating = false;
+    if (!accepted) for (const c of clients) c.postMessage(updateRequest("release", {attempt}));
+  }
+}
+
 worker.addEventListener("message", ((event: WorkerMessageEvent) => {
-  if (event.data?.type === "SKIP_WAITING") void worker.skipWaiting();
+  if (event.data?.protocol !== protocol || !event.source) return;
+  const reply = event.ports[0];
+  if (!reply) return;
+  if (event.data.action === "version") event.waitUntil((async () => {
+    const cache = await worker.caches.open(cacheName);
+    reply.postMessage({ id: buildId, upgrade: Boolean(await cache.match(upgradeReceipt)) });
+  })());
+  if (event.data.action === "attempt") {
+    event.waitUntil(tryActivate().then(ok => reply.postMessage(ok), () => reply.postMessage(false)));
+  }
 }) as never);
 
 worker.addEventListener("push", ((event: WorkerPushEvent) => {

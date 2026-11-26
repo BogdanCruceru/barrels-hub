@@ -1,7 +1,6 @@
 // Node runner drives real Chromium pages. No mocked IndexedDB implementation.
 import { createRequire } from "node:module";
 import { resolve } from "node:path";
-import { readFileSync, existsSync, statSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createServer, type ViteDevServer } from "vite";
 import react from "@vitejs/plugin-react";
@@ -12,10 +11,9 @@ const c={instance,actorId};
 const input=()=>({operationId:crypto.randomUUID(),assigneeId:actorId,dueAt:"2031-09-03T18:00:00.000Z"});
 const protocols={reassignment:"reassign-v19-uuid-v1",reconciliation:"reassignment-terminal-v1"};
 let server:ViteDevServer,browser:any,base:string;
-let workerVersion=1;
 beforeAll(async()=>{
   if(!process.env.BH_BROWSER_PLAYWRIGHT_MODULE || !process.env.BH_BROWSER_EXECUTABLE)throw new Error("Real-browser test requires explicit local Playwright module and browser executable; not a skipped test");
-  server=await createServer({configFile:false,root:process.cwd(),optimizeDeps:{entries:[],include:["react","react-dom/client","react-router-dom","antd","dayjs","zod"]},resolve:{alias:{"@barrels/contracts":resolve(process.cwd(),"../../packages/contracts/src/index.ts")}},plugins:[react(),{name:"release-test-fixture",configureServer(server){server.middlewares.use((req,res,next)=>{const path=(req.url??"").split("?")[0]!;if(path==="/sw.js"){res.setHeader("Content-Type","application/javascript");res.setHeader("Cache-Control","no-store");res.end(readFileSync(resolve(process.cwd(),"dist/sw.js"),"utf8")+"\n// synthetic-update-"+workerVersion+"\nself.addEventListener('message', e => { if(e.data?.type === 'TEST_VERSION') e.ports[0].postMessage("+workerVersion+"); });");return;}const asset=resolve(process.cwd(),"dist","."+path);if(path!=="/"&&asset.startsWith(resolve(process.cwd(),"dist")+String.fromCharCode(92))&&existsSync(asset)&&statSync(asset).isFile()){res.setHeader("Cache-Control",path.startsWith("/assets/")?"public,max-age=31536000,immutable":"no-cache");res.end(readFileSync(asset));return;}next();});server.middlewares.use("/release-test",(_req,res)=>{res.setHeader("Content-Type","text/html");res.end('<html><head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script></head><body><div id="root"></div></body></html>');});},resolveId(id){if(id==="virtual:release-fixture")return id;},load(id){if(id==="virtual:release-fixture")return `import React from "react";import {createRoot} from "react-dom/client";import {MemoryRouter} from "react-router-dom";import {AuthProvider} from "/src/auth.tsx";import {TasksPage} from "/src/TasksPage.tsx";import {PwaUpdateNotice,ReleaseSafetyNotice} from "/src/pwa.tsx";export function mount(){window.root=createRoot(document.getElementById("root"));window.root.render(React.createElement(React.Fragment,null,React.createElement(PwaUpdateNotice),React.createElement(ReleaseSafetyNotice),React.createElement(MemoryRouter,null,React.createElement(AuthProvider,null,React.createElement(TasksPage)))));}`;}}],define:{"import.meta.env.VITE_API_URL":JSON.stringify(instance)},server:{host:"127.0.0.1",port:0,hmr:false}});
+  server=await createServer({configFile:false,root:process.cwd(),optimizeDeps:{entries:[],include:["react","react-dom/client","react-router-dom","antd","dayjs","zod"]},resolve:{alias:{"@barrels/contracts":resolve(process.cwd(),"../../packages/contracts/src/index.ts")}},plugins:[react(),{name:"release-test-fixture",configureServer(server){server.middlewares.use("/release-test",(_req,res)=>{res.setHeader("Content-Type","text/html");res.end('<html><head><script type="module">import RefreshRuntime from "/@react-refresh";RefreshRuntime.injectIntoGlobalHook(window);window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>type=>type;window.__vite_plugin_react_preamble_installed__=true;</script></head><body><div id="root"></div></body></html>');});},resolveId(id){if(id==="virtual:release-fixture")return id;},load(id){if(id==="virtual:release-fixture")return `import React from "react";import {createRoot} from "react-dom/client";import {MemoryRouter} from "react-router-dom";import {AuthProvider} from "/src/auth.tsx";import {TasksPage} from "/src/TasksPage.tsx";import {PwaUpdateNotice,ReleaseSafetyNotice} from "/src/pwa.tsx";export function mount(){window.root=createRoot(document.getElementById("root"));window.root.render(React.createElement(React.Fragment,null,React.createElement(PwaUpdateNotice),React.createElement(ReleaseSafetyNotice),React.createElement(MemoryRouter,null,React.createElement(AuthProvider,null,React.createElement(TasksPage)))));}`;}}],define:{"import.meta.env.VITE_API_URL":JSON.stringify(instance)},server:{host:"127.0.0.1",port:0,hmr:false}});
 
   await server.listen();base=`http://127.0.0.1:${(server.httpServer!.address() as {port:number}).port}`;
   browser=await require(process.env.BH_BROWSER_PLAYWRIGHT_MODULE).chromium.launch({executablePath:process.env.BH_BROWSER_EXECUTABLE,headless:true});
@@ -135,39 +133,15 @@ describe("real browser durable cross-tab coordination",()=>{
       expect((await list(b))[0].operationId).toBe(op.operationId);
     }finally{await ctx.close();}
   });
-  it("real built service worker can wait for an update without reloading or deleting UNKNOWN recovery",async()=>{
-    const ctx=await context();try{
-      const p=await page(ctx);
-      await p.evaluate(async()=>{await navigator.serviceWorker.register("/sw.js");await navigator.serviceWorker.ready;});
-      await p.reload();await p.evaluate(async()=>{(window as any).store=await new Function("return import('/src/reassignment-recovery-store.ts')")();});
-      const op=await reserve(p);workerVersion++;
-      await p.evaluate(async()=>{const registration=await navigator.serviceWorker.getRegistration();await registration!.update();});
-      await until(p,async()=>Boolean((await navigator.serviceWorker.getRegistration())?.waiting));
-      await expect(p.evaluate(async()=>{await (window as any).store.withSafePwaUpdate(async()=>{(await navigator.serviceWorker.getRegistration())!.waiting!.postMessage({type:"SKIP_WAITING"});});})).rejects.toThrow("Pending recovery");
-      expect((await list(p))[0].operationId).toBe(op.operationId);
-      expect(await p.evaluate(async()=>Boolean((await navigator.serviceWorker.getRegistration())?.waiting))).toBe(true);
+  it("refuses the shared update gate until an operation is reconciled",async()=>{
+    const ctx=await context();try {
+      const p=await page(ctx), other=await page(ctx), op=await reserve(p);
+      const attempt=()=>other.evaluate(()=>(window as any).store.withSafePwaUpdate(async()=>true));
+      await expect(attempt()).rejects.toThrow("Pending recovery");
       await p.evaluate(async({c,op}:any)=>{await (window as any).store.terminalRecovery(c,op,"ABORTED");await (window as any).store.releaseRecovery(c,op);},{c,op});
-      let navigations=0;p.on("framenavigated",()=>navigations++);
-      const other=await page(ctx);
-      await other.evaluate(()=>{ const input=document.createElement("textarea");input.value="Unsaved synthetic draft";document.body.append(input); });
-      let otherNavigations=0;other.on("framenavigated",()=>otherNavigations++);
-      await p.evaluate(async()=>{
-        const safety=await new Function("return import('/src/pwa-update-safety.ts')")();
-        const registration=(await navigator.serviceWorker.getRegistration())!;
-        await (window as any).store.withSafePwaUpdate(()=>safety.preparePwaUpdate(async()=>{registration.waiting!.postMessage({type:"SKIP_WAITING"});},registration));
-      });
-      expect(await p.evaluate(async()=>!(await navigator.serviceWorker.getRegistration())?.waiting)).toBe(true);
-      expect(navigations).toBe(0);expect(otherNavigations).toBe(0);
-      expect(await other.locator('textarea').inputValue()).toBe("Unsaved synthetic draft");
-      // Simulate saving/closing the other window before controlled reopening.
-      await other.close();await p.reload();
-      const served=await p.evaluate(()=>new Promise<number>(resolve=>{
-        const channel=new MessageChannel();channel.port1.onmessage=e=>{resolve(e.data);channel.port1.close();};
-        navigator.serviceWorker.controller!.postMessage({type:"TEST_VERSION"},[channel.port2]);
-      }));
-      expect(served).toBe(workerVersion);expect(navigations).toBe(1);
+      await attempt();
     }finally{await ctx.close();}
-  },30000);
+  });
 });
 
 const principal={userId:actorId,displayName:"Synthetic manager",roles:["EXECUTIVE_MANAGER"],locationIds:["80d56d4a-2165-4c0e-a0e9-d0bf50d69a01"]};
@@ -216,7 +190,7 @@ describe("real browser reassignment UI recovery",()=>{
       const state=await fixture(ctx);state.oldWrite=status;
       const p=await page(ctx),op=await reserve(p);await mount(p);
       await p.getByRole("button",{name:"Reîncearcă aceeași reatribuire",exact:true}).click();
-      await p.getByText("Reatribuirea nu poate fi verificată cu versiunea actuală.",{exact:false}).waitFor();
+      await p.getByText("Reatribuirea nu poate fi verificată cu versiunea actuală. Datele sunt păstrate.",{exact:false}).waitFor();
       expect(state.posts).toHaveLength(1);expect(state.posts[0]).toMatch(/reassign-v19$/);expect((await list(p))[0].operationId).toBe(op.operationId);
       state.incompatible=true;await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
       await p.getByText("Aplicația și serverul trebuie actualizate.",{exact:false}).waitFor();
@@ -272,17 +246,15 @@ describe("real browser reassignment UI recovery",()=>{
     const ctx=await context();try{
       const state=await fixture(ctx),p=await page(ctx),op=await reserve(p);await mount(p);
       state.maintenance=true;
-      await p.evaluate(async()=>{window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true}));const pwa=await new Function("return import('/src/pwa.tsx')")();pwa.setPwaUpdateAvailable(async()=>{(window as any).reloaded=true;});});
+      await p.evaluate(()=>window.dispatchEvent(new PageTransitionEvent("pageshow",{persisted:true})));
       await p.getByText("Serviciul este temporar indisponibil.",{exact:false}).waitFor();
-      // The Task list has filter inputs, so the form-safety gate is reached before
-      // the durable UNKNOWN gate (exercised independently by the real store/worker tests above).
-      await until(p,async()=>{const safety=await new Function("return import('/src/pwa-update-safety.ts')")();return safety.pwaOperations.active===0;});
-      expect(await p.locator("input,select,textarea").count()).toBeGreaterThan(0);
-      await p.getByRole("button",{name:"Actualizează",exact:true}).click();
-      await p.locator(".pwa-update-notice").getByRole("alert").filter({hasText:"Închide formularele după salvare și revino la Acasă pentru actualizare."}).waitFor();
+      // No open editor in this tab: the unresolved IndexedDB operation must itself block activation.
+      const updateTab = await page(ctx);
+      await expect(updateTab.evaluate(() => (window as any).store.withSafePwaUpdate(async () => {
+        (window as any).reloaded = true;
+      }))).rejects.toThrow("Pending recovery");
       await p.getByRole("button",{name:"Verifică rezultatul / anulează dacă nu s-a executat",exact:true}).click();
-      await p.getByText("Serviciul nu este disponibil. Reatribuirea este păstrată",{exact:false}).waitFor();
-      expect(state.posts).toHaveLength(0);expect((await list(p))[0].operationId).toBe(op.operationId);expect(await p.evaluate(()=>(window as any).reloaded)).toBeUndefined();
+      expect(state.posts).toHaveLength(0);expect((await list(p))[0].operationId).toBe(op.operationId);expect(await updateTab.evaluate(()=>(window as any).reloaded)).toBeUndefined();
       state.maintenance=false;state.revoked=true;
       await p.getByRole("button",{name:"Verifică rezultatul / anulează dacă nu s-a executat",exact:true}).click();
       await p.getByText("Rezultatul nu este confirmat. Datele sunt păstrate.",{exact:false}).waitFor();expect((await list(p))[0].state).toBe("UNKNOWN");

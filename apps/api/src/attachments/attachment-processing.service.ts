@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { normalizedObjectKey } from "./attachment-object-keys";
+import { conversationObjectKey, normalizedObjectKey } from "./attachment-object-keys";
 import {
   MAX_NORMALIZED_BYTES,
   MAX_PROCESSING_ATTEMPTS,
@@ -62,6 +62,7 @@ export class AttachmentProcessingService {
     private readonly storage: ObjectStoragePort,
     private readonly imageProcessor: ImageProcessorPort,
     private readonly clock: () => string = () => new Date().toISOString(),
+    private readonly includeConversation = true,
   ) {}
 
   async assertRuntimeReady(): Promise<void> {
@@ -71,7 +72,7 @@ export class AttachmentProcessingService {
   async recoverStaleProcessing(): Promise<{ failed: number; released: number }> {
     return this.repository.recoverStaleProcessing(
       PROCESSING_STALE_AFTER_SECONDS,
-      MAX_PROCESSING_ATTEMPTS,
+      MAX_PROCESSING_ATTEMPTS, this.includeConversation,
     );
   }
 
@@ -79,7 +80,7 @@ export class AttachmentProcessingService {
     if (this.running) return { outcome: "ALREADY_RUNNING" };
     this.running = true;
     try {
-      const claimed = await this.repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS);
+      const claimed = await this.repository.claimForProcessing(1, MAX_PROCESSING_ATTEMPTS, this.includeConversation);
       const attachment = claimed[0];
       if (!attachment) return { outcome: "IDLE" };
       return await this.processClaim(attachment);
@@ -112,6 +113,7 @@ export class AttachmentProcessingService {
       processed = await this.imageProcessor.process({
         bytes: rawBytes,
         declaredMediaType: claim.declaredMimeType,
+        ...(claim.role === "CONVERSATION" ? {thumbnail:true} : {}),
       });
     } catch (error) {
       if (error instanceof ImageProcessingError && permanentProcessingErrors.has(error.code)) {
@@ -130,18 +132,25 @@ export class AttachmentProcessingService {
       return this.handleTransient(claim, "IMAGE_PROCESSING_FAILED");
     }
 
-    const objectKey = normalizedObjectKey(
+    const conversation = claim.role === "CONVERSATION";
+    const objectKey = conversation ? conversationObjectKey(claim.id) : normalizedObjectKey(
       claim.id,
       claim.processingAttemptCount,
       processed.canonicalMediaType,
     );
     const sha256 = createHash("sha256").update(processed.normalizedBytes).digest("hex");
     try {
-      await this.storage.writeNormalized(
-        objectKey,
-        processed.normalizedBytes,
-        processed.canonicalMediaType,
-      );
+      if (conversation) {
+        const thumbnail = processed.thumbnail;
+        if (!thumbnail?.byteLength || thumbnail.byteLength > 12*1024) throw new Error("INVALID_THUMBNAIL");
+        const written = await this.repository.withConversationProcessingClaim(claim, async () => {
+          await this.storage.writeNormalized(objectKey,processed.normalizedBytes,processed.canonicalMediaType);
+          await this.storage.writeNormalized(conversationObjectKey(claim.id,true),thumbnail,"image/jpeg");
+        });
+        if (!written) return {attachmentId:claim.id,outcome:"STALE"};
+      } else {
+        await this.storage.writeNormalized(objectKey,processed.normalizedBytes,processed.canonicalMediaType);
+      }
     } catch {
       return this.handleTransient(claim, "NORMALIZED_WRITE_FAILED");
     }

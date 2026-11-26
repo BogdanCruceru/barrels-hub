@@ -622,7 +622,7 @@ export interface RequestReportPage {
   normalizedFilters: RequestReportNormalizedFilters;
 }
 
-export const attachmentRoles = ["REPORT", "PROGRESS", "RESOLUTION"] as const;
+export const attachmentRoles = ["REPORT", "PROGRESS", "RESOLUTION", "CONVERSATION"] as const;
 export type AttachmentRole = (typeof attachmentRoles)[number];
 
 export const attachmentPurposes = ["BLOCKAGE_EVIDENCE"] as const;
@@ -640,6 +640,8 @@ export const attachmentStatuses = [
 export type AttachmentStatus = (typeof attachmentStatuses)[number];
 
 export interface AttachmentDto {
+  conversationMessageId?: string;
+  uploaderName?: string;
   availableAt?: string;
   cancelledAt?: string;
   caption?: string;
@@ -680,7 +682,7 @@ export const taskAttachmentInitiationSchema = z
   .object({
     ...attachmentInitiationFields,
     purpose: z.enum(attachmentPurposes).optional(),
-    role: z.enum(["PROGRESS", "RESOLUTION"]),
+    role: z.enum(["PROGRESS", "RESOLUTION", "CONVERSATION"]),
   })
   .superRefine((value, context) => {
     if (value.purpose && value.role !== "PROGRESS") {
@@ -1143,6 +1145,7 @@ export interface TaskOperationalHistoryEntryDto {
 }
 
 export interface TaskSummaryDto {
+  singleActiveTaskId?: string | null;
   active: number;
   assigned: number;
   blocked: number;
@@ -1429,12 +1432,20 @@ export interface ManagerialWorkloadItemDto {
 }
 
 
+const conversationAttachmentIds = z.array(z.string().uuid().toLowerCase()).min(1).max(10)
+  .refine(ids => new Set(ids).size === ids.length).transform(ids => ids.sort());
+
 export const taskConversationMessageSchema = z.object({
   clientMessageId: z.string().uuid(),
   text: z.string().trim().min(1).max(2000).refine(text => !text.includes("\u0000")),
 }).strict();
 
-export type TaskConversationMessageInput = z.input<typeof taskConversationMessageSchema>;
+export const conversationPhotoMessageSchema = z.object({
+  clientMessageId: z.string().uuid(),
+  text: taskConversationMessageSchema.shape.text.optional(),
+  attachmentIds: conversationAttachmentIds,
+}).strict();
+export type TaskConversationMessageInput = z.input<typeof taskConversationMessageSchema> | z.input<typeof conversationPhotoMessageSchema>;
 
 export interface TaskConversationMessageDto {
   id: string;
@@ -1443,6 +1454,44 @@ export interface TaskConversationMessageDto {
   text: string;
   sentAt: string;
   unreadNoticeId?: string;
+}
+
+export const conversationCorrectionSchema = z.object({
+  idempotencyKey: z.string().uuid(),
+  expectedTaskUpdatedAt: z.string().datetime({ offset: true }),
+  resolvedAt: z.string().datetime({ offset: true }),
+  assigneeId: z.string().uuid(),
+  instruction: z.discriminatedUnion("mode", [
+    z.object({ mode: z.literal("new"), text: taskConversationMessageSchema.shape.text, attachmentIds: conversationAttachmentIds.optional() }).strict(),
+    z.object({ mode: z.literal("reuse"), messageId: z.string().uuid() }).strict(),
+  ]),
+}).strict();
+export type ConversationCorrectionInput = z.infer<typeof conversationCorrectionSchema>;
+
+export type TaskTimelineAction = TaskOperationalHistoryEntryDto["action"] | "FOLLOW_UP_CREATED";
+export interface TaskTimelineEntryDto {
+  id: string;
+  kind: "MESSAGE" | TaskTimelineAction;
+  photos?: AttachmentDto[];
+  photoCount?: number;
+  at: string;
+  authorName: string;
+  text: string;
+  ownMessage?: boolean;
+  reassignedToName?: string;
+  followUpTaskId?: string;
+  relatedMessageId?: string;
+  unreadNoticeId?: string;
+}
+export interface TaskTimelineDto {
+  access: "conversation" | "history";
+  entries: TaskTimelineEntryDto[];
+  canRequestCorrection: boolean;
+  photoUploadEnabled?: boolean;
+  unreadCount?: number;
+  oldest: string | null;
+  newest: string | null;
+  hasMore: boolean;
 }
 
 export interface TaskConversationDto {
@@ -1470,6 +1519,10 @@ export interface InboxAttentionEntryDto extends AttentionNoticeRef {
   action: boolean;
   read: boolean;
 }
+export interface AttentionBadgeDto {
+  signalCount: number;
+}
+
 export interface AttentionOverviewDto {
   tasks: TaskAttentionStateDto[];
   // Canonical actionable Tasks not already represented by an actionable notice/request.

@@ -15,7 +15,7 @@ const managementRoles = new Set([
 ]);
 
 const assignmentApproverRoles = new Set(["EXECUTIVE_MANAGER", "DIVISION_MANAGER"]);
-const operationalManagerRoles = new Set([
+export const operationalManagerRoles: ReadonlySet<string> = new Set([
   "EXECUTIVE_MANAGER",
   "DIVISION_MANAGER",
   "LOCATION_MANAGER",

@@ -104,10 +104,11 @@ export class AuditService {
     return saved;
   }
 
-  async list(): Promise<readonly AuditEvent[]> {
+  async list(taskId?: string): Promise<readonly AuditEvent[]> {
     if (this.database?.enabled) {
       const result = await this.database.query<AuditRow>(
-        "SELECT * FROM audit_events ORDER BY occurred_at",
+        taskId ? "SELECT * FROM audit_events WHERE resource_type='task' AND resource_id=$1 ORDER BY occurred_at" : "SELECT * FROM audit_events ORDER BY occurred_at",
+        taskId ? [taskId] : [],
       );
       return result.rows.map((row) => ({
         action: row.action,
@@ -119,7 +120,7 @@ export class AuditService {
         resourceType: row.resource_type,
       }));
     }
-    return [...this.events];
+    return taskId ? this.events.filter(event => event.resourceType === "task" && event.resourceId === taskId) : [...this.events];
   }
 
   async recordMany(

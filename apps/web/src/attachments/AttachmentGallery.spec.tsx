@@ -213,11 +213,15 @@ describe("AttachmentGallery read-only rendering", () => {
     await Promise.resolve();
     expect(setUrl).toHaveBeenCalledWith("https://storage.example/initial-signed-download");
 
-    controller.imageError();
+    const expired = "https://storage.example/initial-signed-download";
+    controller.imageError(expired);
+    controller.imageError(expired);
     await Promise.resolve();
     expect(getAttachmentDownloadMock).toHaveBeenCalledTimes(2);
     expect(setUrl).toHaveBeenCalledWith("https://storage.example/refreshed-signed-download");
 
+    controller.imageError(expired);
+    expect(setError).toHaveBeenLastCalledWith(false);
     controller.imageError();
     expect(getAttachmentDownloadMock).toHaveBeenCalledTimes(2);
     expect(setError).toHaveBeenLastCalledWith(true);
@@ -296,7 +300,7 @@ describe("attachment feature availability", () => {
     expect(getAttachmentFeatureAvailability()).toBe("disabled");
   });
 
-  it("hides a read-only panel when the feature is disabled", () => {
+  it("shows the unavailable status without an image or an opening control when photos are disabled", () => {
     markAttachmentFeatureDisabled();
     expect(getAttachmentFeatureAvailability()).toBe("disabled");
     const html = renderToStaticMarkup(
@@ -306,7 +310,10 @@ describe("attachment feature availability", () => {
         token: "test-token",
       }),
     );
-    expect(html).toBe("");
+    expect(html).toContain('role="status"');
+    expect(html).toContain("Fotografiile nu sunt disponibile momentan.");
+    expect(html).not.toMatch(/<img\b|<button\b/);
+    expect(getAttachmentDownloadMock).not.toHaveBeenCalled();
   });
 });
 

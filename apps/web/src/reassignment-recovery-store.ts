@@ -157,3 +157,15 @@ export async function withSafePwaUpdate(update: () => Promise<void>): Promise<vo
     await transaction(async tx => { const store=tx.objectStore("control"); if((await read<{owner:string}|undefined>(store.get("update")))?.owner===owner) await read(store.delete("update")); },true);
   }
 }
+
+/** One non-sensitive receipt per executed Web build, shared atomically by all tabs. */
+export async function recordRunningBuild(build: string, resumed: boolean): Promise<boolean> {
+  return transaction(async tx => {
+    const store = tx.objectStore("control");
+    const previous = await read<string | undefined>(store.get("running-build"));
+    const seen = await read<boolean | undefined>(store.get("seen-build:" + build));
+    await read(store.put(build, "running-build"));
+    await read(store.put(true, "seen-build:" + build));
+    return !seen && (resumed || (previous !== undefined && previous !== build));
+  }, true);
+}

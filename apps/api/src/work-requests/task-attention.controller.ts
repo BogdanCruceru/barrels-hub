@@ -16,7 +16,11 @@ export class TaskAttentionController {
     @Query("includeConversation") includeConversation?: string,
     @Query("includeAcknowledgements") includeAcknowledgements?: string,
     @Query("includeTaskStarted") includeTaskStarted?: string,
+    @Query("view") view?: string,
   ) {
+    if (view === "badge" && includeConversation === "1" && includeAcknowledgements === "1" && includeTaskStarted === "1") {
+      return this.overviewService.badge(actor);
+    }
     return this.overviewService.overview(
       actor, includeConversation === "1", includeAcknowledgements === "1", includeTaskStarted === "1",
     );

@@ -16,6 +16,9 @@ interface ResolvedTaskReviewProps {
   onDecision?(taskId: string, decision: "CLOSED" | "REOPENED"): void;
   onUpdated?(task: TaskDto): void;
   onOpenConversation?(): void;
+  onRequestCorrection?(): void;
+  correctionChecking?: boolean;
+  showConversationShortcut?: boolean;
   principal: AuthPrincipal;
   token: string;
   locationId?: string;
@@ -53,6 +56,9 @@ function Review({
   onDecision,
   onUpdated,
   onOpenConversation,
+  onRequestCorrection,
+  correctionChecking = false,
+  showConversationShortcut = true,
   principal,
   token,
   locationId,
@@ -110,35 +116,34 @@ function Review({
   const otherActionsDisabled = pending || correctionOpen || Boolean(created);
   return (
     <div className="verification-panel">
-      {policy.canConfirmClose ? (
-        <button
-          className="primary compact"
-          disabled={otherActionsDisabled}
-          onClick={() => void confirmClose()}
-          type="button"
-        >
-          Confirmă și închide
-        </button>
-      ) : null}
-      {policy.canReopen ? (
+      {policy.canConfirmClose || policy.canReopen ? (
         <div className="action-row resolution-correction-actions">
-          {onOpenConversation ? <button
-            className="secondary compact"
+          {policy.canConfirmClose ? <button
+            className="primary compact"
             disabled={otherActionsDisabled}
-            onClick={onOpenConversation}
+            onClick={() => void confirmClose()}
             type="button"
           >
-            Deschide conversația
+            Confirmă și închide
           </button> : null}
-          <button
+          {policy.canReopen ? <button
             className="secondary compact"
-            disabled={otherActionsDisabled}
-            onClick={() => { if (!decisionPending.current) setCorrectionOpen(true); }}
+            disabled={otherActionsDisabled || correctionChecking}
+            onClick={() => {
+              if (decisionPending.current) return;
+              if (onRequestCorrection) onRequestCorrection();
+              else setCorrectionOpen(true);
+            }}
             type="button"
           >
             Solicită corectare
-          </button>
+          </button> : null}
         </div>
+      ) : null}
+      {policy.canReopen && showConversationShortcut && onOpenConversation ? (
+        <button className="secondary compact" disabled={otherActionsDisabled} onClick={onOpenConversation} type="button">
+          Deschide conversația
+        </button>
       ) : null}
       {policy.canReopen && correctionOpen ? <CorrectionDialog
         attemptRef={correctionAttempt}

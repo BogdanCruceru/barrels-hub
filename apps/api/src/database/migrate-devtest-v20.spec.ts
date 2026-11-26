@@ -1,3 +1,4 @@
+import { prepareClientV22Predeploy } from "./migrate-devtest-v20";
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { ConfigService } from "@nestjs/config";
@@ -5,10 +6,13 @@ import { Client } from "pg";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { DatabaseService } from "./database.service";
+import { preflightV22 } from "./preflight-v22";
+import { inspectV21AttachmentAccess } from "./v22-permissions";
 import { migrateLegacyV19ToV20, validateDevTestV20Migration } from "./migrate-devtest-v20";
 import type { SchemaExecutor } from "./schema-contract";
 import { SCHEMA_MIGRATION_V20_SQL } from "./schema-v20";
-import { prepareClientV21Predeploy, prepareDevTestV20Predeploy } from "./migrate-devtest-v20";
+import { prepareDevTestPredeploy, prepareClientV21Predeploy, prepareDevTestV20Predeploy } from "./migrate-devtest-v20";
+import { migrateLegacyDevTestSchema, validateDevTestMigration } from "./migrate-devtest-v19";
 import { runInNewContext } from "node:vm";
 import * as crypto from "node:crypto";
 import type { AuthPrincipal, TaskDto } from "@barrels/contracts";
@@ -21,8 +25,10 @@ import { AuthorizationService } from "../authorization/authorization.service";
 
 const args = ["--execute-devtest-v20", "--writers-excluded", "--ca-file", "/public-ca.crt"];
 // Synthetic VM execution exercises the exact generated Node expression without hosted access.
-function wrapperProbe(options:{client?:boolean;status?:number;stderr?:string;stdout?:string;signal?:string;badCa?:boolean;existing?:boolean;extraArgs?:boolean}={}) {
-  const prepared=options.client?prepareClientV21Predeploy(approvedCa):prepareDevTestV20Predeploy(approvedCa);
+function wrapperProbe(options:{client?:boolean;status?:number;stderr?:string;stdout?:string;signal?:string;badCa?:boolean;existing?:boolean;extraArgs?:boolean}={}, target: 20 | 22 = 20) {
+  const prepared=options.client
+    ? (target === 22 ? prepareClientV22Predeploy(approvedCa, "postgres") : prepareClientV21Predeploy(approvedCa))
+    : prepareDevTestPredeploy(approvedCa,target);
   const code=prepared.preDeployCommand[0]!.slice("node -e '".length,-1);
   const calls:unknown[][]=[],output:string[]=[],errors:string[]=[];
   const processStub={argv:options.extraArgs?['node','&&']:['node'],execPath:'/node',env:{DATA_STORE:'postgres'},exitCode:0};
@@ -96,6 +102,27 @@ function environment(): NodeJS.ProcessEnv { return {
   API_RELEASE_MODE: "maintenance", API_SCHEMA_POLICY: "apply", DATA_STORE: "postgres",
   DATABASE_URL: "postgresql://postgres.ogjorcenpvkrknjvarve:synthetic-only@aws-1-eu-west-1.pooler.supabase.com:5432/postgres?sslmode=require",
 }; }
+describe("Development/Test v22 migration entrypoint", () => {
+  const v22Args = ["--execute-devtest-v22", "--writers-excluded", "--ca-file", "/public-ca.crt"];
+  it("binds the command to the exact target and maintenance policy before opening a connection", () => {
+    expect(validateDevTestMigration(v22Args, environment(), 22).caFile).toBe("/public-ca.crt");
+    expect(() => validateDevTestMigration(args, environment(), 22)).toThrow("EXPLICIT_AUTHORIZATION_REQUIRED");
+    expect(() => validateDevTestMigration(v22Args, { ...environment(), RAILWAY_SERVICE_ID: "other" }, 22)).toThrow("DEVELOPMENT_TEST_TARGET_REQUIRED");
+    expect(() => validateDevTestMigration(v22Args, { ...environment(), API_RELEASE_MODE: "normal" }, 22)).toThrow("DEVELOPMENT_TEST_TARGET_REQUIRED");
+  });
+  it("accepts only a v22 receipt from one migration process without HTTP or workers", () => {
+    const receipt = JSON.stringify({result:"PASS",schema:22,http:false,workers:false});
+    const accepted = wrapperProbe({stdout:receipt}, 22);
+    expect(accepted.status).toBe(0);
+    expect(accepted.calls).toHaveLength(1);
+    expect(accepted.calls[0]![1]).toEqual(["/app/apps/api/dist/database/migrate-devtest-v22.js", ...v22Args.slice(0, 3), "/tmp/barrels-devtest-ca.crt"]);
+    expect(accepted.output.at(-1)).toBe(receipt);
+    const wrongVersion = wrapperProbe({}, 22);
+    expect(wrongVersion.status).toBe(1);
+    expect(wrongVersion.calls).toHaveLength(1);
+    expect(wrongVersion.errors.join()).toContain("MIGRATION_SUCCESS_RECEIPT_MISSING");
+  });
+});
 describe("Development/Test one-shot target and process boundary", () => {
   it("pins session target and removes SSL URL overrides before explicit verified TLS", () => {
     const b = validateDevTestV20Migration(args, environment());
@@ -156,7 +183,7 @@ describe.skipIf(!harness.target.allowed)("one-shot migration on disposable Postg
   afterEach(async () => { for (const r of resources.splice(0).reverse()) {
     await Promise.all(r.clients.map(c => c.end().catch(() => {}))); await harness.closeAndDrop(r.created, r.db);
   } });
-  async function fixture(version: 18 | 19 | 20 = 19) {
+  async function fixture(version: 18 | 19 | 20 | 21 = 19) {
     const created = await harness.createDatabase("bh103_v20cli_migration");
     const db = new DatabaseService(new ConfigService({DATA_STORE:"postgres",DATABASE_URL:created.connectionString,API_SCHEMA_POLICY:"apply"}));
     resources.push({created,db:[db],clients:[]});
@@ -164,12 +191,69 @@ describe.skipIf(!harness.target.allowed)("one-shot migration on disposable Postg
     const historical=db as unknown as {connect():Promise<void>;runLegacyMigrations():Promise<void>;runSchemaMigrationV17():Promise<void>;runSchemaMigrationV18():Promise<void>;runSchemaMigrationV19():Promise<void>};
     await historical.connect();await historical.runLegacyMigrations();await historical.runSchemaMigrationV17();await historical.runSchemaMigrationV18();
     if(version>=19)await historical.runSchemaMigrationV19();
-    if(version===20)await (db as unknown as {runSchemaMigrationV20():Promise<void>}).runSchemaMigrationV20();
+    if(version>=20)await (db as unknown as {runSchemaMigrationV20():Promise<void>}).runSchemaMigrationV20();
+    if(version===21)await (db as unknown as {runSchemaMigrationV21():Promise<void>}).runSchemaMigrationV21();
     const client = new Client({connectionString:created.connectionString}); client.on("error",()=>{}); await client.connect();
     resources[resources.length-1]!.clients.push(client);
     const executor: SchemaExecutor = {query:(sql,values)=>client.query(sql,values ? [...values] : undefined),exec:async sql=>{await client.query(sql);}};
     return {created,db,client,executor};
   }
+  it("requires the reviewed database owner for the client v22 transaction", async () => {
+    const f = await fixture(21);
+    const owner = (await f.client.query<{ owner: string }>(
+      "SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname=current_database()",
+    )).rows[0]!.owner;
+    for (const differentOwner of [undefined, "wrong_synthetic_owner"]) {
+      await expect(migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName, undefined, "client", differentOwner))
+        .rejects.toThrow("MIGRATION_FAILED_ROLLED_BACK");
+      expect(await f.db.schemaState()).toMatchObject({ origin: "LEGACY", version: 21 });
+    }
+    await migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName, undefined, "client", owner);
+    expect(await f.db.schemaState()).toMatchObject({ origin: "LEGACY", version: 22 });
+  });
+  it("migrates exactly LEGACY v21 to verified v22 and refuses a replay", async () => {
+    const f = await fixture(21);
+    const ledger = "SELECT * FROM public.schema_migrations WHERE version <= 21 ORDER BY version";
+    const before = (await f.client.query(ledger)).rows;
+    await expect(migrateLegacyDevTestSchema(f.executor, 22, "wrong_database")).rejects.toThrow("RUNTIME_DATABASE_REJECTED");
+    await migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName);
+    expect(await f.db.schemaState()).toMatchObject({origin:"LEGACY", version:22});
+    await expect(migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName)).rejects.toThrow("LEGACY_V21_REQUIRED");
+    expect((await f.client.query(ledger)).rows).toEqual(before);
+    expect((await f.client.query("SELECT version FROM public.schema_migrations WHERE version >= 22")).rows).toEqual([{version:22}]);
+  });
+  it("recognizes the eight restored PG17 grants and removes only the attachment ACL", async () => {
+    const f = await fixture(21);
+    await f.client.query("GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON public.attachments TO service_role");
+    await f.client.query("BEGIN READ ONLY");
+    try {
+      expect(await preflightV22(f.executor)).toMatchObject({serviceRoleAttachmentGrant:"revoke_known_eight"});
+      await expect(inspectV21AttachmentAccess(f.executor, false)).rejects.toThrow("V22_UNRECOGNIZED_ATTACHMENT_ACL");
+    } finally { await f.client.query("ROLLBACK"); }
+    await migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName);
+    expect((await f.client.query("SELECT has_table_privilege('service_role','public.attachments','SELECT,INSERT,UPDATE,DELETE,MAINTAIN') AS allowed")).rows).toEqual([{allowed:false}]);
+    expect(await f.db.schemaState()).toMatchObject({origin:"LEGACY",version:22});
+  });
+  it.each([
+    "GRANT SELECT ON public.attachments TO service_role",
+    "GRANT ALL ON public.attachments TO service_role WITH GRANT OPTION",
+    "GRANT SELECT ON public.attachments TO PUBLIC",
+    "GRANT SELECT(id) ON public.attachments TO authenticated",
+  ])("rejects unrecognized v21 permissions and preserves the ledger: %s", async grant => {
+    const f = await fixture(21);
+    await f.client.query(grant);
+    await expect(preflightV22(f.executor)).rejects.toThrow(/V22_/);
+    await expect(migrateLegacyDevTestSchema(f.executor, 22, f.created.databaseName)).rejects.toThrow("MIGRATION_FAILED_ROLLED_BACK");
+    expect(await f.db.schemaState()).toMatchObject({origin:"LEGACY",version:21});
+  });
+  it("detects an inherited database-wide privilege even with no table grant", async () => {
+    const f = await fixture(21);
+    await f.client.query("BEGIN");
+    try {
+      await f.client.query("GRANT pg_read_all_data TO authenticated WITH INHERIT FALSE, SET TRUE");
+      await expect(preflightV22(f.executor)).rejects.toThrow("V22_UNSAFE_API_ROLE_MEMBERSHIP");
+    } finally { await f.client.query("ROLLBACK"); }
+  });
   it("migrates LEGACY v19 to v20 without side effects and requires the next migration for current startup", async () => {
     const f=await fixture(); const ledger=(await f.db.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
     const receipt=(await f.db.query("SELECT * FROM schema_initialization")).rows;
@@ -264,3 +348,18 @@ describe.skipIf(!harness.target.allowed)("one-shot migration on disposable Postg
 
 // Public provider CA fixture; no private key or credentials.
 const approvedCa = Buffer.from("-----BEGIN CERTIFICATE-----\nMIIDxDCCAqygAwIBAgIUbLxMod62P2ktCiAkxnKJwtE9VPYwDQYJKoZIhvcNAQEL\nBQAwazELMAkGA1UEBhMCVVMxEDAOBgNVBAgMB0RlbHdhcmUxEzARBgNVBAcMCk5l\ndyBDYXN0bGUxFTATBgNVBAoMDFN1cGFiYXNlIEluYzEeMBwGA1UEAwwVU3VwYWJh\nc2UgUm9vdCAyMDIxIENBMB4XDTIxMDQyODEwNTY1M1oXDTMxMDQyNjEwNTY1M1ow\nazELMAkGA1UEBhMCVVMxEDAOBgNVBAgMB0RlbHdhcmUxEzARBgNVBAcMCk5ldyBD\nYXN0bGUxFTATBgNVBAoMDFN1cGFiYXNlIEluYzEeMBwGA1UEAwwVU3VwYWJhc2Ug\nUm9vdCAyMDIxIENBMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAqQXW\nQyHOB+qR2GJobCq/CBmQ40G0oDmCC3mzVnn8sv4XNeWtE5XcEL0uVih7Jo4Dkx1Q\nDmGHBH1zDfgs2qXiLb6xpw/CKQPypZW1JssOTMIfQppNQ87K75Ya0p25Y3ePS2t2\nGtvHxNjUV6kjOZjEn2yWEcBdpOVCUYBVFBNMB4YBHkNRDa/+S4uywAoaTWnCJLUi\ncvTlHmMw6xSQQn1UfRQHk50DMCEJ7Cy1RxrZJrkXXRP3LqQL2ijJ6F4yMfh+Gyb4\nO4XajoVj/+R4GwywKYrrS8PrSNtwxr5StlQO8zIQUSMiq26wM8mgELFlS/32Uclt\nNaQ1xBRizkzpZct9DwIDAQABo2AwXjALBgNVHQ8EBAMCAQYwHQYDVR0OBBYEFKjX\nuXY32CztkhImng4yJNUtaUYsMB8GA1UdIwQYMBaAFKjXuXY32CztkhImng4yJNUt\naUYsMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADggEBAB8spzNn+4VU\ntVxbdMaX+39Z50sc7uATmus16jmmHjhIHz+l/9GlJ5KqAMOx26mPZgfzG7oneL2b\nVW+WgYUkTT3XEPFWnTp2RJwQao8/tYPXWEJDc0WVQHrpmnWOFKU/d3MqBgBm5y+6\njB81TU/RG2rVerPDWP+1MMcNNy0491CTL5XQZ7JfDJJ9CCmXSdtTl4uUQnSuv/Qx\nCea13BX2ZgJc7Au30vihLhub52De4P/4gonKsNHYdbWjg7OWKwNv/zitGDVDB9Y2\nCMTyZKG3XEu5Ghl1LEnI3QmEKsqaCLv12BnVjbkSeZsMnevJPs1Ye6TjjJwdik5P\no/bKiIz+Fq8=\n-----END CERTIFICATE-----\n");
+
+it("executes only the fixed Client v22 child and requires the exact success receipt", () => {
+  const target = {client:true};
+  const receipt = JSON.stringify({result:"PASS",schema:22,http:false,workers:false});
+  const accepted = wrapperProbe({...target,stdout:receipt}, 22);
+  expect(accepted.status).toBe(0);
+  expect(accepted.calls).toHaveLength(1);
+  expect(accepted.calls[0]![1]).toEqual(["/app/apps/api/dist/database/migrate-client-v22.js","--execute-client-v22","--writers-excluded","--ca-file","/tmp/barrels-client-ca.crt"]);
+  expect(accepted.calls[0]![2]).toMatchObject({env:{V22_EXPECTED_DATABASE_OWNER:"postgres",API_RELEASE_MODE:"maintenance",API_SCHEMA_POLICY:"apply"}});
+  expect(accepted.output.at(-1)).toBe(receipt);
+  expect(wrapperProbe(target,22).status).toBe(1);
+  const unknown=wrapperProbe({...target,status:1,stderr:JSON.stringify({result:"BLOCKED",code:"COMMIT_OUTCOME_UNKNOWN"})},22);
+  expect(unknown.calls).toHaveLength(1);
+  expect(unknown.errors.join()).toContain("COMMIT_OUTCOME_UNKNOWN");
+});

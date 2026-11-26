@@ -5,10 +5,9 @@ import type {
   ManagerNotificationSummaryDto,
   TaskDto,
   TaskSummaryDto,
-  WorkRequestDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { AuthProvider } from "./auth";
@@ -26,6 +25,7 @@ const apiMocks = vi.hoisted(() => ({
   getManagerNotificationSummary: vi.fn(),
   getMe: vi.fn(),
   getTaskSummary: vi.fn(),
+  getAttentionOverview: vi.fn(),
   listInbox: vi.fn(),
   listTasks: vi.fn(),
 }));
@@ -35,6 +35,7 @@ vi.mock("./api", async (importOriginal) => ({
   getManagerNotificationSummary: apiMocks.getManagerNotificationSummary,
   getMe: apiMocks.getMe,
   getTaskSummary: apiMocks.getTaskSummary,
+  getAttentionOverview: apiMocks.getAttentionOverview,
   listInbox: apiMocks.listInbox,
   listTasks: apiMocks.listTasks,
 }));
@@ -89,54 +90,9 @@ function CurrentLocation(): React.JSX.Element {
   return <output data-testid="current-location">{`${location.pathname}${location.search}`}</output>;
 }
 
-function reviewRequest(kind: "APPROVAL_REQUEST" | "SUGGESTION", id: string): WorkRequestDto {
-  return {
-    code: kind === "APPROVAL_REQUEST" ? "BA-001" : "BS-001",
-    createdAt: "2026-08-24T08:00:00.000Z",
-    description: "Synthetic request",
-    id,
-    kind,
-    locationId: principal.locationIds[0]!,
-    reporterId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
-    status: "SUBMITTED",
-    title: "Synthetic request",
-    updatedAt: "2026-08-24T08:00:00.000Z",
-    ...(kind === "APPROVAL_REQUEST"
-      ? { requestedDecision: "Synthetic decision" }
-      : { expectedBenefit: "Synthetic benefit" }),
-  };
-}
-
-function problemRequest(
-  id: string,
-  status: WorkRequestDto["status"] = "AWAITING_TRIAGE",
-): WorkRequestDto {
-  return {
-    code: "BH-001",
-    createdAt: "2026-08-24T08:00:00.000Z",
-    description: "Synthetic problem",
-    id,
-    kind: "PROBLEM_REPORT",
-    locationId: principal.locationIds[0]!,
-    reporterId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
-    status,
-    title: "Synthetic problem",
-    updatedAt: "2026-08-24T08:00:00.000Z",
-  };
-}
-
-function pendingProblemRequest(id: string): WorkRequestDto {
-  return {
-    ...problemRequest(id, "AWAITING_ASSIGNMENT_APPROVAL"),
-    assignmentProposal: {
-      id: "84f652d3-12c0-4e31-8373-1a4785fb58f4",
-      proposedAssigneeId: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4104",
-      proposedAssigneeName: "Synthetic assignee",
-      proposedAt: "2026-08-24T08:00:00.000Z",
-      proposedById: "4b7574ee-13a4-44a8-8ec0-d5a1da3e4103",
-      status: "PENDING",
-    },
-  };
+function RoutedHome() {
+  return <Routes><Route element={<AppShell />}><Route index element={<HomePage />} />
+    <Route path="tasks" element={null} /></Route></Routes>;
 }
 
 describe("task notification UX", () => {
@@ -148,7 +104,8 @@ describe("task notification UX", () => {
     localStorage.clear();
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     apiMocks.getMe.mockReset().mockResolvedValue(principal);
-    apiMocks.getTaskSummary.mockReset().mockResolvedValue(activeInProgress);
+    apiMocks.getTaskSummary.mockReset().mockResolvedValue({ ...activeInProgress, singleActiveTaskId: activeTask.id });
+    apiMocks.getAttentionOverview.mockReset().mockResolvedValue({ signalCount: 0 });
     apiMocks.getManagerNotificationSummary.mockReset().mockResolvedValue(noManagerNotifications);
     apiMocks.listInbox.mockReset().mockResolvedValue([]);
     apiMocks.listTasks.mockReset().mockResolvedValue([activeTask]);
@@ -163,7 +120,7 @@ describe("task notification UX", () => {
 
   it("labels and counts assigned active work as Taskuri active on Home", async () => {
     const mounted = await mountReact(
-      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(HomePage))),
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(RoutedHome))),
     );
     mountedRoots.push(mounted);
     await flushReact();
@@ -181,7 +138,7 @@ describe("task notification UX", () => {
     });
     apiMocks.listTasks.mockResolvedValue([]);
     const mounted = await mountReact(
-      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(HomePage))),
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(RoutedHome))),
     );
     mountedRoots.push(mounted);
     await flushReact();
@@ -197,7 +154,7 @@ describe("task notification UX", () => {
         createElement(
           AuthProvider,
           null,
-          createElement("div", null, createElement(HomePage), createElement(CurrentLocation)),
+          createElement("div", null, createElement(RoutedHome), createElement(CurrentLocation)),
         ),
       ),
     );
@@ -229,7 +186,7 @@ describe("task notification UX", () => {
         createElement(
           AuthProvider,
           null,
-          createElement("div", null, createElement(HomePage), createElement(CurrentLocation)),
+          createElement("div", null, createElement(RoutedHome), createElement(CurrentLocation)),
         ),
       ),
     );
@@ -248,7 +205,8 @@ describe("task notification UX", () => {
     );
   });
 
-  it("uses Inbox for the initial assigned signal while Taskuri keeps the active count", async () => {
+  it("uses the compact Inbox signal while Taskuri keeps the active count", async () => {
+    apiMocks.getAttentionOverview.mockResolvedValue({ signalCount: 1 });
     apiMocks.getTaskSummary.mockResolvedValue({
       ...activeInProgress,
       assigned: 1,
@@ -280,88 +238,51 @@ describe("task notification UX", () => {
     expect(inboxLink?.querySelector(".notification-badge")).toBeNull();
   });
 
-  it("adds submitted approvals and suggestions to the Inbox badge without double-counting tasks", async () => {
-    apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
-    apiMocks.listInbox.mockResolvedValue([
-      reviewRequest("APPROVAL_REQUEST", "84f652d3-12c0-4e31-8373-1a4785fb58ef"),
-      reviewRequest("SUGGESTION", "84f652d3-12c0-4e31-8373-1a4785fb58f0"),
-    ]);
+  it("uses actions and distinct unread communication Tasks from an older full response", async () => {
+    apiMocks.getAttentionOverview.mockResolvedValue({
+      actionCount: 2, tasks: [], taskActions: [{ task: { id: "ongoing" } }],
+      entries: [
+        { kind: "decision", id: "approval", action: true },
+        { kind: "conversation", taskId: "ongoing", read: false },
+        { kind: "assignment", taskId: "other", assignmentType: "TASK_ACKNOWLEDGED", read: false },
+        { kind: "assignment", taskId: "other", assignmentType: "TASK_STARTED", read: false },
+        { kind: "conversation", taskId: "already-read", read: true },
+        { kind: "decision", id: "reporter-information", read: false, action: false },
+      ],
+    });
     const mounted = await mountReact(
-      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(AppShell))),
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(RoutedHome))),
     );
     mountedRoots.push(mounted);
     await flushReact();
-
-    const inboxLink = mounted.container.querySelector('a[href="/inbox"]');
-    expect(inboxLink?.querySelector(".notification-badge")?.textContent).toBe("2");
+    expect(mounted.container.querySelector('a[href="/inbox"] .notification-badge')?.textContent).toBe("3");
+    expect(apiMocks.listInbox).not.toHaveBeenCalled();
+    expect(apiMocks.listTasks).not.toHaveBeenCalled();
   });
 
-  it("adds actionable PROBLEM_REPORT items to the Inbox badge and excludes stale ones", async () => {
-    apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
-    const stalePending = pendingProblemRequest("84f652d3-12c0-4e31-8373-1a4785fb58f2");
-    stalePending.status = "CLOSED";
-    apiMocks.listInbox.mockResolvedValue([
-      problemRequest("84f652d3-12c0-4e31-8373-1a4785fb58f1"),
-      pendingProblemRequest("84f652d3-12c0-4e31-8373-1a4785fb58f3"),
-      stalePending,
-    ]);
+  it.each([0, 1, 2])("uses the older API's exact Task shortcut only for one matching Task (%i)", async count => {
+    apiMocks.getTaskSummary.mockResolvedValue(activeInProgress);
+    apiMocks.getAttentionOverview.mockResolvedValue({
+      actionCount: 0, entries: [], taskActions: [],
+      tasks: Array.from({ length: count }, (_, i) => ({ task: { ...activeTask, id: String(i + 1) } })),
+    });
     const mounted = await mountReact(
-      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(AppShell))),
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(RoutedHome))),
     );
     mountedRoots.push(mounted);
     await flushReact();
-
-    expect(
-      mounted.container.querySelector('a[href="/inbox"] .notification-badge')?.textContent,
-    ).toBe("2");
+    expect(mounted.container.querySelector("a.task-alert")?.getAttribute("href")).toBe(count === 1 ? "/tasks?taskId=1" : "/tasks");
+    expect(apiMocks.listTasks).not.toHaveBeenCalled();
   });
 
-  it.each([
-    ["APPROVAL_REQUEST", "APPROVED"],
-    ["APPROVAL_REQUEST", "REJECTED"],
-    ["SUGGESTION", "ACCEPTED"],
-    ["SUGGESTION", "REJECTED"],
-  ] as const)(
-    "counts an unread reporter %s/%s decision in the Inbox badge",
-    async (kind, status) => {
-      apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
-      apiMocks.listInbox.mockResolvedValue([
-        {
-          ...reviewRequest(kind, "84f652d3-12c0-4e31-8373-1a4785fb58f6"),
-          reporterId: principal.userId,
-          status,
-        },
-      ]);
-      const mounted = await mountReact(
-        createElement(
-          MemoryRouter,
-          null,
-          createElement(AuthProvider, null, createElement(AppShell)),
-        ),
-      );
-      mountedRoots.push(mounted);
-      await flushReact();
-
-      expect(
-        mounted.container.querySelector('a[href="/inbox"] .notification-badge')?.textContent,
-      ).toBe("1");
-    },
-  );
-
-  it("removes the request Inbox badge signal after takeover to IN_REVIEW", async () => {
-    apiMocks.getTaskSummary.mockResolvedValue({ ...activeInProgress, active: 0, inProgress: 0 });
-    apiMocks.listInbox
-      .mockResolvedValueOnce([reviewRequest("SUGGESTION", "84f652d3-12c0-4e31-8373-1a4785fb58f0")])
-      .mockResolvedValue([]);
+  it("removes a handled action after the notification change signal", async () => {
+    apiMocks.getAttentionOverview.mockResolvedValueOnce({ signalCount: 1 }).mockResolvedValue({ signalCount: 0 });
     const mounted = await mountReact(
-      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(AppShell))),
+      createElement(MemoryRouter, null, createElement(AuthProvider, null, createElement(RoutedHome))),
     );
     mountedRoots.push(mounted);
     await flushReact();
-    expect(
-      mounted.container.querySelector('a[href="/inbox"] .notification-badge')?.textContent,
-    ).toBe("1");
-
+    expect(mounted.container.querySelector('a[href="/inbox"] .notification-badge')?.textContent).toBe("1");
     window.dispatchEvent(new Event("barrels:notifications-changed"));
     await flushReact();
     expect(mounted.container.querySelector('a[href="/inbox"] .notification-badge')).toBeNull();
