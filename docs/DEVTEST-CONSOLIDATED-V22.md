@@ -6,6 +6,16 @@ Product Owner a acceptat v22 funcțional 12/12 și PWA 12/12 pe dispozitive fizi
 
 După prima tentativă eșuată, tranzacția a revenit integral la v21 și API-ul Slice 0 a fost restabilit. La reluarea cu migratorul corectat, API-ul în mentenanță a confirmat integritatea imaginii și a refuzat cererile operaționale. La 15:36:05, ora Bucureștiului, trecuseră 641 de secunde de la drenare. Verificarea a găsit zero tranzacții client cu scrieri active, zero transferuri multipart și zero atașamente tranzitorii. Deploymentul de migrare `fcccd24c-fcf7-4887-8de3-0c3ea0cf46f5` a aplicat v22 o singură dată. Datele preexistente, sesiunile, abonamentele Push și inventarul Storage au trecut comparația. Migrarea a retras doar ACL-ul LEGACY cunoscut de pe `public.attachments`. API-ul normal a trecut readiness în verify, apoi a intrat online Web v22. Ulterior s-au instalat PWA Safe Auto Update și configurația permanentă de drenare. Planul inițial și valorile intermediare de mai jos rămân dovezi istorice.
 
+### Deciziile aplicate la cele două tentative
+
+La a doua tentativă, Product Owner a autorizat explicit reutilizarea checkpointului **LEGACY v21 din 26 noiembrie**, restaurat izolat înaintea migrării. Slice 0 reluase scrierile între tentative. Pentru această operațiune în Development/Test a fost acceptată posibila pierdere a modificărilor de test, sesiunilor, notificărilor sau fotografiilor apărute după checkpoint, dacă ar fi fost necesară restaurarea bazei. Identitatea bazei cu acel checkpoint nu a fost presupusă. Migrarea a reușit și a păstrat datele existente.
+
+**Starea finală acceptată** cuprinde v22 funcțional 12/12 și PWA 12/12 pe dispozitive fizice. Web `e854184dc0ff35b646d9709d5935d4961cd4e00b` include patchul PWA exclusiv Web. API rulează `8267ea4d7d505472776fb83e1d50564a22656ed8`. După acceptare, checkpointul PostgreSQL separat **LEGACY v22** a trecut restaurarea izolată din arhiva criptată locală. Inventarul și metadatele Storage sunt incluse. Fișierele și miniaturile rămân în domeniul excepției Development/Test. [Dovezile checkpointului final](#checkpoint-post-release-v22)
+
+### Limita operatorului de migrare
+
+Operatorul protejat `migrate-devtest-v22.js` este legat de Development/Test. O promovare către Client Production sau Commercial necesită propria aprobare și verificarea identității proiectului, mediului, serviciului și bazei, a profilului PostgreSQL, a certificatului TLS și a compatibilității migratorului cu acea țintă. Verifică imaginea și modul de revenire compatibile cu v22, plus recuperarea din checkpointul complet PostgreSQL și Storage al instanței. Preflight-ul read-only pentru o țintă nu autorizează execuția migrării. Păstrează protecțiile de identificare ale operatorului Development/Test.
+
 ## Checkpoint post-release v22
 
 Pe 26 noiembrie 2026 la **17:33:07, ora Bucureștiului**, o tranzacție read-only REPEATABLE READ a furnizat același snapshot pentru catalog, inventar și unicul export pg_dump. API-ul a servit în continuare. Checkpointul conține baza de date, atributele și apartenențele rolurilor fără parolele acestora, manifestul release-ului și inventarul obiectelor Storage. Arhiva `Development-Test-LEGACY-v22-20261126-65a22327.7z` are **449.584 B**, antet criptat și SHA-256 `0fbef227961913d36696613661c359b448d17414e743efae300f9c88933edd3f`.
@@ -34,6 +44,8 @@ La sincronizare, pornește de la fiecare versiune activă, păstrează istoricul
 ## Development/Test după validarea drenării native
 
 API-ul final `7d4a0baa-5905-4138-9aa5-0a16f8848774` folosește imaginea v22 acceptată, în normal/verify, cu 60/0 permanent. Proba a păstrat schema LEGACY v22 și deploymentul Web/PWA. [Deploymenturi, evenimentul SIGTERM, disponibilitate și rollback](RAILWAY-NATIVE-API-DRAIN.md).
+
+> **Istoric al pregătirii și al execuției.** De aici până la sfârșitul documentului sunt păstrate investigația incidentului, planul anterior celei de-a doua tentative, bugetele și instrucțiunile de la acel moment. Formulările la viitor și probele atunci în așteptare aparțin acelui plan. Deciziile aplicate, versiunile active, acceptarea fizică și checkpointul post-release sunt consemnate mai sus.
 
 ## Incident și preflight de permisiuni · 26 noiembrie 2026
 
