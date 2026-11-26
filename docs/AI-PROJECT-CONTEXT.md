@@ -1,5 +1,9 @@
 # Project orientation: Barrel Hub and Report & Track
 
+## Development/Test acceptance on 26 November 2026
+
+Development/Test runs LEGACY v22. The Product Owner accepted the Task workflows and the installed PWA on physical devices. Use the [release record](PROJECT-CURRENT-STATE.md#developmenttest-v22-acceptance-on-26-november-2026), [instance registry](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026) and [promotion and recovery procedure](RELEASE-ROLLBACK.md#v22-promotion-and-recovery). Client Production and Commercial each retain their separately accepted v21 baseline. Map the complete approved change set onto each target before seeking its own release approval.
+
 ## Application baseline on 20 November 2026
 
 Development/Test, Client Production and Commercial have accepted v21 installations on their separate LEGACY v21 databases. Consult the [installed SHAs and feature settings](INSTANCE-REGISTRY.md#accepted-v21-installations-on-20-november-2026), [Task, Inbox and Push acceptance](PROJECT-CURRENT-STATE.md#accepted-task-workflows-on-20-november-2026) and [backup coverage and code rollback](RELEASE-ROLLBACK.md#v21-recovery-points-and-code-rollback). The Supabase monitoring procedure and proposed Inbox optimizations from PR #3 continue to apply. [Usage monitoring](RELEASE-ROLLBACK.md#supabase-usage-monitoring) · [Inbox backlog](06-mvp-backlog.md#backlog-tehnic-pentru-inbox)

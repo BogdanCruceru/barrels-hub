@@ -1,5 +1,20 @@
 # Barrel Hub operational state
 
+## Development/Test v22 acceptance on 26 November 2026
+
+| Change | Accepted behavior and evidence |
+| --- | --- |
+| Slice 0 | Inbox uses narrower counter queries and refreshes after relevant actions or foreground return. Background polling passed locally. The hosted browser could not establish a genuinely hidden tab, so the hosted polling check is **inconclusive**. The effect on billed Shared Pooler Egress is also **inconclusive**. Compare passive windows of similar activity and report Storage Egress and Log Ingestion separately. |
+| Slice A | Task details show one title and description, emphasize the reported resolution and group review actions together. Photos open on tap or click in the reusable viewer with zoom, navigation and close. |
+| Slice B | Authorized participants see messages and operational events in the Task conversation. History-only users retain their own entry point and existing permissions. Justification and follow-up actions remain available. A confirmed correction persists the instruction, official reason, reopening, audit and notification effects atomically. Ordinary messages preserve Task status. An eligible earlier instruction can be selected explicitly. |
+| Slice C | Authorized participants can publish photos in messages and corrections. Published originals and thumbnails retain their Task/message links and access checks. The archive counts distinct accessible images and opens them in the shared viewer. [Photo lifecycle and rollback](TASK-CONVERSATION-PHOTOS-V22.md) |
+| Migration | The first v22 attempt rolled back atomically and returned to Slice 0 on LEGACY v21. The corrected migrator handles the exact eight legacy grants for `service_role` on `public.attachments` and rejects unexpected access. The final migration installed v22 once. [Incident, preflight and migration procedure](DEVTEST-CONSOLIDATED-V22.md) |
+| Physical acceptance | The Product Owner accepted the v22 functional checks **12/12**. The installed PWA passed **6/6 on Android and 6/6 on iPhone** for update notice, session, Inbox, foreground return, Push receipt and notification destination. |
+| PWA handoff | Consecutive builds passed locally. Automatic handoff between two hosted builds that both use the new mechanism remains to be observed at the next real Web release. [PWA evidence](PWA-AUTOMATIC-UPDATES.md) |
+| Native Railway drain | PASS on Development/Test with the same API image. Railway sent SIGTERM. The outgoing API logged `release_drain COMPLETE`, `pending=0`, `unresolved=0`, and its sole replica exited. Only maintenance was running before the replacement normal API was created. [Timestamped evidence](RAILWAY-NATIVE-API-DRAIN.md) |
+
+The integrated Web suite passed 1,348 tests following 18 justified historical fixture or expectation corrections. The API, migration on restored data and schema-compatible rollback evidence remain tied to their tested revisions. The physical acceptance and native-drain tests were reused for close-out. [Final image IDs](INSTANCE-REGISTRY.md#developmenttest-v22-on-26-november-2026)
+
 ## Accepted Task workflows on 20 November 2026
 
 The Product Owner accepted v21 on all three instances. The [instance registry](INSTANCE-REGISTRY.md#accepted-v21-installations-on-20-november-2026) records the exact hosted Web and API versions. PostgreSQL v21 adds persistent Task messages. The API derives participants from the assignee and currently authorized managers, excludes the sender from notifications, and enforces access after reassignment. The current assignee can read the conversation even after closure. The latest message appears in the Task and the full history opens in a scrollable dialog.
