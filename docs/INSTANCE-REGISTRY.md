@@ -1,5 +1,18 @@
 # Instance registry
 
+## Development/Test v22 on 26 November 2026
+
+Railway project `talented-wisdom`, environment `d1e67287-4880-47c7-aae5-f98f48141298`, Supabase `ogjorcenpvkrknjvarve`. The project and service bindings appear in the table below. Both services have status SUCCESS. The database has LEGACY origin, consecutive ledger 1–22 and 24 application tables.
+
+| Component | Git SHA | Active Railway deployment | Image digest |
+| --- | --- | --- | --- |
+| API | `8267ea4d7d505472776fb83e1d50564a22656ed8` | `7d4a0baa-5905-4138-9aa5-0a16f8848774` | `sha256:241dc61f0351de1085c954c35616a9cea3b0b9c13ffa3f8f60b36868639754fc` |
+| Web/PWA | `e854184dc0ff35b646d9709d5935d4961cd4e00b` | `e6d12d42-2093-40ea-8f5a-3581d0815f2b` | `sha256:6f6336d929075bf6cb1155d40fdc7fcea2db6ea96369e3c9769be47389e9c90d` |
+
+The final Web patch added automatic PWA updates, which accounts for the different SHAs. API runs in `normal/verify` with native draining 60 seconds and overlap zero. The environment had zero staged changes at close-out. The native-drain test established the transition through maintenance before the next normal writer started. [Railway evidence](RAILWAY-NATIVE-API-DRAIN.md)
+
+Client Production and Commercial remain at the v21 baselines recorded below. Their API drain settings require an individual check at promotion. No live application acceptance or equivalent 60/0 validation is claimed for either target in this release.
+
 ## Accepted v21 installations on 20 November 2026
 
 Railway reported SUCCESS and one running replica for each deployment below. Each database reported PostgreSQL 17.6, the LEGACY migration ledger 1–21, and row-level security on all 24 application tables.
