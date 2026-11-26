@@ -25,8 +25,7 @@ export const TASK_CONVERSATION_PARTICIPANT_SQL = `u.active AND u.location_ids @>
 // Reporting deliberately retains its separate Executive-only location policy.
 // Batch IDs avoid an authorization/source-request query per Task. All grants use
 // current database identity and canonical Task columns, never JWT scope claims.
-export const TASK_READ_IDS_SQL = `SELECT t.id FROM tasks t JOIN users u ON u.id = $1
-     WHERE ($2::uuid[] IS NULL OR t.id = ANY($2::uuid[])) AND u.active = true
+export const TASK_READ_PREDICATE_SQL = `u.active = true
        AND u.location_ids @> jsonb_build_array(t.location_id)
        AND (
          t.assignee_id = u.id
@@ -36,6 +35,9 @@ export const TASK_READ_IDS_SQL = `SELECT t.id FROM tasks t JOIN users u ON u.id 
              AND r.payload->>'locationId' = t.location_id::text))
          OR ${TASK_MANAGEMENT_READ_SQL}
        )`;
+
+export const TASK_READ_IDS_SQL = `SELECT t.id FROM tasks t JOIN users u ON u.id = $1
+     WHERE ($2::uuid[] IS NULL OR t.id = ANY($2::uuid[])) AND ${TASK_READ_PREDICATE_SQL}`;
 
 export async function readableTaskIds(
   database: DatabaseTransaction,

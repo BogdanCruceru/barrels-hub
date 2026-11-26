@@ -8,7 +8,9 @@ import { verifySchemaMigrationV19, V19_TABLES } from "./schema-v19";
 import { verifySchemaMigrationV20, V20_TABLES } from "./schema-v20";
 import { verifySchemaMigrationV21, V21_TABLES } from "./schema-v21";
 
-export const CURRENT_SCHEMA_VERSION = 21;
+import { verifySchemaMigrationV22, withoutV22AttachmentDelta } from "./schema-v22";
+
+export const CURRENT_SCHEMA_VERSION = 22;
 export const CLEAN_BASELINE_ID = "report-track-clean-v16-v1";
 export const CLEAN_BASELINE_CHECKSUM =
   "60650e7aa4a8ed09711bdf16cad960cd6b622f2b15a783f3d7235fcdf7ba522c";
@@ -231,6 +233,7 @@ export async function verifyCleanSchema(
   includesV19 = false,
   includesV20 = false,
   includesV21 = false,
+  includesV22 = false,
 ): Promise<void> {
   verifyBaselineArtifact();
   if (profile) await verifyManagedApplication(db);
@@ -242,8 +245,9 @@ export async function verifyCleanSchema(
         row.table_name !== "tasks" && row.name !== "tasks"),
     ]))
     : cleanBaselineContract(engine);
+  const liveBaseline = await readSchemaContract(db, baselineTables, !!profile);
   if (
-    JSON.stringify(await readSchemaContract(db, baselineTables, !!profile)) !==
+    JSON.stringify(includesV22 ? withoutV22AttachmentDelta(liveBaseline) : liveBaseline) !==
     JSON.stringify(expectedBaselineContract)
   ) {
     initializationFailure("clean_baseline_schema_mismatch");
@@ -251,7 +255,8 @@ export async function verifyCleanSchema(
   if (includesV18) await verifySchemaMigrationV18(db, engine === "postgres");
   if (includesV19) await verifySchemaMigrationV19(db, engine === "postgres");
   if (includesV20) await verifySchemaMigrationV20(db, engine === "postgres");
-  if (includesV21) await verifySchemaMigrationV21(db, engine === "postgres");
+  if (includesV22) await verifySchemaMigrationV22(db, engine === "postgres");
+  else if (includesV21) await verifySchemaMigrationV21(db, engine === "postgres");
   // No shadow application objects, foreign tables, views or extra public routines are accepted.
   const expectedNames = new Set<string>([
     ...APPLICATION_TABLES,
@@ -267,7 +272,7 @@ export async function verifyCleanSchema(
   }
   const routines = await db.query<{ count: number }>(`SELECT pg_catalog.count(*)::pg_catalog.int4 AS count FROM pg_catalog.pg_proc p
     JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'`);
-  if (routines.rows[0]?.count !== (includesV20 ? 3 : includesV19 ? 2 : 1)) initializationFailure("clean_baseline_unexpected_routine");
+  if (routines.rows[0]?.count !== (includesV22 ? 5 : includesV20 ? 3 : includesV19 ? 2 : 1)) initializationFailure("clean_baseline_unexpected_routine");
 }
 
 export async function classifySchema(
@@ -308,7 +313,8 @@ export async function classifySchema(
       if (versions.length >= 18) await verifySchemaMigrationV18(db, engine === "postgres");
       if (versions.length >= 19) await verifySchemaMigrationV19(db, engine === "postgres");
       if (versions.length >= 20) await verifySchemaMigrationV20(db, engine === "postgres");
-      if (versions.length >= 21) await verifySchemaMigrationV21(db, engine === "postgres");
+      if (versions.length === 22) await verifySchemaMigrationV22(db, engine === "postgres");
+      else if (versions.length === 21) await verifySchemaMigrationV21(db, engine === "postgres");
     } else if (receipt.origin === "CLEAN_BASELINE") {
       if (
         receipt.baseline_id !== CLEAN_BASELINE_ID ||
@@ -322,7 +328,7 @@ export async function classifySchema(
           WHERE nspname NOT IN ('public','information_schema') AND nspname NOT LIKE 'pg_%'`);
         if (extra.rows.length) initializationFailure("clean_provider_profile_required_or_unexpected_schema");
       }
-      await verifyCleanSchema(db, engine, profile, versions.length >= 2, versions.length >= 3, versions.length >= 4, versions.length >= 5);
+      await verifyCleanSchema(db, engine, profile, versions.length >= 2, versions.length >= 3, versions.length >= 4, versions.length >= 5, versions.length >= 6);
     } else initializationFailure("initialization_origin_unknown");
     return { origin: receipt.origin, version: versions[versions.length - 1]!, receipt };
   }

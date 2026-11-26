@@ -68,7 +68,7 @@ describe("attention state and read receipts on disposable local SQL", () => {
    CREATE TABLE user_management_scopes(id uuid,user_id uuid,location_id uuid,division_id uuid,active boolean);
    CREATE TABLE work_requests(id uuid,source_task_id uuid,reporter_id uuid,payload jsonb);
    CREATE TABLE tasks(id uuid PRIMARY KEY,assignee_id uuid,location_id uuid,responsible_division_id uuid,source_request_id uuid,fulfillment_approval_id uuid,current_assignment_cycle_id uuid,payload jsonb,created_at timestamptz);
-   CREATE TABLE task_assignment_cycles(id uuid,task_id uuid,assigned_at timestamptz,ended_at timestamptz);
+   CREATE TABLE task_assignment_cycles(id uuid,task_id uuid,assigned_at timestamptz,ended_at timestamptz,assigning_actor_id uuid);
    CREATE TABLE task_justification_requests(id uuid,assignment_cycle_id uuid,recipient_user_id uuid,kind text,state text,response_reference uuid);
    CREATE TABLE task_justification_review_events(id uuid,request_id uuid,actor_id uuid,kind text,ordinal int);
    CREATE TABLE audit_events(id uuid,actor_id uuid,resource_id uuid,resource_type text,action text,metadata jsonb);

@@ -211,7 +211,18 @@ export class SharpImageProcessorAdapter extends ImageProcessorPort {
         throw new ImageProcessingError("IMAGE_PROCESSING_FAILED");
       }
 
+      let thumbnail: Uint8Array | undefined;
+      if (input.thumbnail) {
+        // Start with enough detail for receipts and labels. Only reduce the edge when necessary.
+        for (const edge of [320, 256, 192, 144, 96]) {
+          const candidate = await sharp(data).resize({width:edge,height:edge,fit:"inside",withoutEnlargement:true})
+            .flatten({background:"white"}).jpeg({quality:70,mozjpeg:true}).toBuffer();
+          if (candidate.byteLength <= 12 * 1024) { thumbnail = candidate; break; }
+        }
+        if (!thumbnail) throw new ImageProcessingError("IMAGE_PROCESSING_FAILED");
+      }
       return {
+        ...(thumbnail ? {thumbnail} : {}),
         canonicalMediaType: output.canonicalMediaType,
         detectedMediaType: detected.mediaType,
         height: info.height,

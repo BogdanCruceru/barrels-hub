@@ -1,4 +1,4 @@
-import { isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
+import { conversationObjectKey, isConversationObjectKey, isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
 import {
   InvalidObjectKeyError,
   type ObjectHead,
@@ -18,6 +18,11 @@ export class FakeObjectStorageAdapter extends ObjectStoragePort {
   private readonly deletedStagingKeys: string[] = [];
   private readonly normalizedWriteCounts = new Map<string, number>();
   private readonly objects = new Map<string, FakeObject>();
+
+  override async deleteConversationDraftObjects(id: string): Promise<void> {
+    this.objects.delete(conversationObjectKey(id));
+    this.objects.delete(conversationObjectKey(id,true));
+  }
 
   async createSignedUpload(objectKey: string): Promise<SignedStorageUrl> {
     if (!isStagingObjectKey(objectKey)) throw new InvalidObjectKeyError();
@@ -46,7 +51,7 @@ export class FakeObjectStorageAdapter extends ObjectStoragePort {
     content: Uint8Array,
     contentType: string,
   ): Promise<void> {
-    if (!isNormalizedObjectKey(objectKey)) throw new InvalidObjectKeyError();
+    if (!isNormalizedObjectKey(objectKey) && !isConversationObjectKey(objectKey)) throw new InvalidObjectKeyError();
     this.objects.set(objectKey, { content: content.slice(), contentType });
     this.normalizedWriteCounts.set(objectKey, (this.normalizedWriteCounts.get(objectKey) ?? 0) + 1);
   }
@@ -55,7 +60,7 @@ export class FakeObjectStorageAdapter extends ObjectStoragePort {
     objectKey: string,
     expiresInSeconds: number,
   ): Promise<SignedStorageUrl> {
-    if (!isNormalizedObjectKey(objectKey)) throw new InvalidObjectKeyError();
+    if (!isNormalizedObjectKey(objectKey) && !isConversationObjectKey(objectKey)) throw new InvalidObjectKeyError();
     if (!this.objects.has(objectKey)) throw new ObjectNotFoundError();
     return {
       url: `https://storage.invalid/download/${encodeURIComponent(objectKey)}?expires=${expiresInSeconds}`,

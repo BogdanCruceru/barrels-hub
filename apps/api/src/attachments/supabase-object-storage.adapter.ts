@@ -6,7 +6,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
-import { isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
+import { conversationObjectKey, isConversationObjectKey, isNormalizedObjectKey, isStagingObjectKey } from "./attachment-object-keys";
 import {
   InvalidObjectKeyError,
   type ObjectHead,
@@ -156,7 +156,7 @@ export function createSupabaseS3Client(config: SupabaseS3Config): S3Client {
 
 function attachmentObjectKind(objectKey: string): AttachmentObjectKind {
   if (isStagingObjectKey(objectKey)) return "staging";
-  if (isNormalizedObjectKey(objectKey)) return "normalized";
+  if (isNormalizedObjectKey(objectKey) || isConversationObjectKey(objectKey)) return "normalized";
   throw new InvalidObjectKeyError();
 }
 
@@ -395,6 +395,15 @@ export class SupabaseObjectStorageAdapter extends ObjectStoragePort {
 
   async deleteKnownStagingObject(objectKey: string): Promise<void> {
     requireObjectKey(objectKey, ["staging"]);
+    return this.deleteExact(objectKey);
+  }
+
+  override async deleteConversationDraftObjects(id: string): Promise<void> {
+    await this.deleteExact(conversationObjectKey(id));
+    await this.deleteExact(conversationObjectKey(id,true));
+  }
+
+  private async deleteExact(objectKey: string): Promise<void> {
     try {
       await withTimeout(STORAGE_DELETE_TIMEOUT_MS, (abortSignal) =>
         this.client.send(new DeleteObjectCommand({ Bucket: ATTACHMENTS_BUCKET, Key: objectKey }), {

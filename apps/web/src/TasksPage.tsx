@@ -18,13 +18,14 @@ import type {
 import { Button, Dropdown, Input, type MenuProps, Select } from "antd";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { importLegacyRecovery, listRecovery, reserveRecovery, terminalRecovery, releaseRecovery, watchRecovery, type RecoveryOperation } from "./reassignment-recovery-store";
-import { useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import {
   adminCloseTask,
   ApiError,
   checkReleaseCompatibility,
   getReleaseCompatibility,
   subscribeReleaseCompatibility,
+  supportsTaskTimeline,
   recoveryInstance,
   clarifyBlockedTask,
   decideTaskResumePlan,
@@ -52,6 +53,7 @@ import { useAuth } from "./auth";
 import { watchTaskAccess } from "./task-access-refresh";
 import { TaskJustificationPanel } from "./TaskJustificationPanel";
 import { TaskConversation } from "./TaskConversation";
+import { TaskTimeline } from "./TaskTimeline";
 import { approvalGateWarning, TaskApprovalsPanel } from "./TaskApprovalsPanel";
 import { TaskFilters } from "./TaskFilters";
 import { TaskSummary, taskStatusLabels as statusLabels } from "./TaskSummary";
@@ -1320,6 +1322,10 @@ function isTaskListDenied(caught: unknown): caught is ApiError {
   return caught instanceof ApiError && [401, 403].includes(caught.status);
 }
 
+function normalizedTaskText(text: string): string {
+  return text.trim().replace(/\s+/g, " ");
+}
+
 export function TasksPage(): React.JSX.Element {
   const auth = useAuth();
   const { principal, token } = auth;
@@ -1333,6 +1339,29 @@ export function TasksPage(): React.JSX.Element {
 function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React.JSX.Element {
   const actorId = auth.principal?.userId;
   const [searchParams, setSearchParams] = useSearchParams();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const timeline = useSyncExternalStore(subscribeReleaseCompatibility, supportsTaskTimeline, supportsTaskTimeline);
+  function openConversation(taskId: string, version?: string): void {
+    const next = new URLSearchParams(searchParams);
+    next.set("taskId", taskId);
+    next.set("conversation", "1");
+    if (version) next.set("correctionVersion", version);
+    else next.delete("correctionVersion");
+    const alreadyOpen = searchParams.get("conversation") === "1";
+    setSearchParams(next, { replace: alreadyOpen, state: alreadyOpen ? location.state : { ...location.state, conversationFromTask: taskId } });
+  }
+
+  function closeConversation(taskId: string): void {
+    if (location.state?.conversationFromTask === taskId) {
+      void navigate(-1);
+    } else {
+      const next = new URLSearchParams(searchParams);
+      next.delete("conversation");
+      next.delete("correctionVersion");
+      setSearchParams(next, { replace: true, state: location.state });
+    }
+  }
   const [items, setItems] = useState<TaskDto[]>([]);
   const attentionOverview = useAttentionOverview(auth.token);
   const taskReadSequence = useRef(0);
@@ -1824,7 +1853,9 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
                       </dd>
                     </div>
                   </dl>
-                  <p className="task-detail-description">{task.description}</p>
+                  {task.description.trim() && normalizedTaskText(task.description) !== normalizedTaskText(task.title) ? (
+                    <p className="task-detail-description">{task.description}</p>
+                  ) : null}
                   {reviewLabel ? (
                     <p className={`decision-note blockage-review-state ${task.blockedReviewAt && Date.parse(task.blockedReviewAt) <= currentTime ? "due" : ""}`}>
                       <strong>Revizuire blocaj:</strong> {reviewLabel}
@@ -1857,18 +1888,19 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
                     <TaskActions onUpdated={updateTask} overdue={overdue} section="primary" task={task} token={auth.token} />
                   ) : null}
                   {auth.token && auth.principal ? (
-                    <TaskConversation
+                    timeline ? <TaskTimeline key={task.id + auth.token} task={task} token={auth.token} actorId={auth.principal.userId}
+                      open={searchParams.get("conversation") === "1"} correction={searchParams.has("correctionVersion")}
+                      expectedVersion={searchParams.get("correctionVersion")} onUpdated={updateTask}
+                      onOpen={() => openConversation(task.id)} onNormal={() => openConversation(task.id)}
+                      onCorrection={version => openConversation(task.id, version)}
+                      onClose={() => closeConversation(task.id)} /> : timeline === false ? <TaskConversation
                       key={`${task.id}:${auth.principal.userId}`}
-                      openFromInbox={searchParams.get("conversation") === "1"}
-                      onClose={() => {
-                        if (!searchParams.has("conversation")) return;
-                        const next = new URLSearchParams(searchParams);
-                        next.delete("conversation");
-                        setSearchParams(next, { replace: true });
-                      }}
+                      open={searchParams.get("conversation") === "1"}
+                      onOpen={() => openConversation(task.id)}
+                      onClose={() => closeConversation(task.id)}
                       taskId={task.id}
                       token={auth.token}
-                    />
+                    /> : <p role="status">Se verifică disponibilitatea istoricului. <button type="button" className="secondary compact" onClick={() => void checkReleaseCompatibility()}>Verifică din nou</button></p>
                   ) : null}
                   {isOwnTask && auth.token && canShowTaskResolution(task) && !overdue ? (
                     <TaskActions
@@ -1879,7 +1911,7 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
                     />
                   ) : null}
                   {task.status === "RESOLVED" && task.resolutionNotes ? (
-                    <p className="resolution-note">Rezolvare raportată: <span className="task-authored-text">{task.resolutionNotes}</span></p>
+                    <p className="resolution-note">Rezolvare raportată: <strong className="reported-resolution">{task.resolutionNotes}</strong></p>
                   ) : null}
                   {task.status === "ADMIN_CLOSED" && task.closureReason ? (
                     <p className="closure-note">Motivul închiderii: <span className="task-authored-text">{task.closureReason}</span></p>
@@ -1958,18 +1990,16 @@ function TasksPageContent({ auth }: { auth: ReturnType<typeof useAuth> }): React
                   token={auth.token}
                 />
               ) : null}
-              {isOpen && auth.token ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
+              {isOpen && auth.token && timeline === false ? <TaskOperationalHistory task={task} token={auth.token} /> : null}
               {isOpen && auth.token ? <TaskJustificationPanel key={`justification:${task.id}:${auth.token}`} taskId={task.id} token={auth.token} /> : null}
               {isOpen && task.status === "RESOLVED" && task.managerDecision !== "CLOSED" && auth.token && auth.principal && canReviewTaskResolution(auth.principal, task.locationId) ? (
                 <ResolvedTaskReview
+                  showConversationShortcut={false}
+                  correctionChecking={timeline === undefined}
+                  onRequestCorrection={timeline ? () => openConversation(task.id, task.updatedAt) : undefined}
                   key={`resolved-review:${task.id}:${auth.token}`}
                   notification={{ id: task.id, taskId: task.id, assigneeId: task.assigneeId, taskStatus: task.status, taskUpdatedAt: task.updatedAt }}
-                  onOpenConversation={() => {
-                    const next = new URLSearchParams(searchParams);
-                    next.set("taskId", task.id);
-                    next.set("conversation", "1");
-                    setSearchParams(next);
-                  }}
+                  onOpenConversation={() => openConversation(task.id)}
                   onUpdated={updateTask}
                   principal={auth.principal}
                   token={auth.token}

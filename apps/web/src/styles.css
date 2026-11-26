@@ -254,11 +254,9 @@ textarea:focus {
   z-index: 1000;
   top: max(12px, env(safe-area-inset-top));
   left: 50%;
-  width: min(92vw, 520px);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
+  width: max-content;
+  max-width: min(92vw, 520px);
+  pointer-events: none;
   transform: translateX(-50%);
   border: 1px solid #c98a47;
   border-radius: 14px;
@@ -711,6 +709,32 @@ textarea:focus {
 .attachment-thumbnail {
   height: auto;
 }
+.attachment-photo-trigger {
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: zoom-in;
+}
+.attachment-photo-trigger:focus-visible { outline: 3px solid #225a89; outline-offset: -3px; }
+.attachment-preview-image { display: contents; }
+.attachment-preview-image img { touch-action: none; }
+.attachment-preview-status { color: white; }
+.attachment-photo-viewer .ant-image-preview-mask { background-color: rgb(14 20 17 / 93%); }
+.attachment-photo-viewer .ant-image-preview-switch,
+.attachment-photo-viewer .ant-image-preview-close {
+  min-width: 44px; min-height: 44px; background-color: rgb(24 31 28 / 90%); color: white; font-size: 1.6rem;
+}
+.attachment-photo-viewer .ant-image-preview-switch:disabled { opacity: .35; }
+.attachment-preview-zoom { display: inline-flex; border-radius: 24px; background: #242424; color: white; }
+.attachment-preview-zoom button {
+  min-width: 44px; min-height: 44px; border: 0; border-radius: inherit; padding: 0 10px;
+  color: inherit; background: transparent; font-size: 1.1rem; cursor: pointer;
+}
+.attachment-preview-zoom button:disabled { opacity: .5; cursor: default; }
+.attachment-preview-zoom button:focus-visible { outline: 2px solid white; }
 .attachment-thumbnail-loading {
   animation: attachment-pulse 1.4s ease-in-out infinite alternate;
 }
@@ -1290,6 +1314,9 @@ textarea:focus {
 .verification-panel label { max-width: 560px; }
 .resolution-correction-actions { flex-wrap: wrap; }
 .resolution-correction-actions > button { min-height: 44px; }
+@media (max-width: 600px) {
+  .resolution-correction-actions > button { flex: 1 1 8em; padding-inline: 8px; white-space: normal; }
+}
 .task-correction-content {
   display: grid;
   gap: 10px;
@@ -2747,7 +2774,8 @@ textarea:focus {
 .task-detail-page .task-state-line { margin: 6px 0; }
 .task-detail-page .request-meta { font-size: .72rem; }
 .task-detail-page .task-actions { margin-top: 8px; padding-top: 8px; }
-.task-detail-page .task-detail-description { margin: 8px 0; overflow-wrap: anywhere; }
+.task-detail-page .task-detail-description { margin: 8px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.reported-resolution { font-style: normal; font-weight: 700; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-authored-text { font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
 .task-authored-note > time { display: block; font-size: .85rem; }
 .task-conversation { margin: 8px 0; }
@@ -2792,7 +2820,13 @@ textarea:focus {
 }
 .task-conversation-message { border-bottom: 1px solid #d9ddd9; padding: 8px 0; }
 .task-conversation-message p { margin: 3px 0 0; }
+.task-timeline-log { position: relative; overflow-anchor: none; }
+.task-operational-entry { border-inline-start: 3px solid #788a77; padding-inline-start: 10px; }
+.task-reuse-choices { min-width: 0; max-height: 18dvh; overflow: auto; }
+.task-reuse-choices select { width: 100%; min-width: 0; font: inherit; }
 .task-conversation-composer { display: grid; gap: 6px; margin: 0; }
+.task-conversation-composer .action-row { flex-wrap: wrap; gap: 4px; }
+.task-conversation-composer .action-row button { white-space: normal; height: auto; min-height: 44px; }
 .task-conversation-composer label { display: grid; gap: 4px; margin: 0; }
 .task-conversation-composer > p { margin: 0; color: #9b231e; }
 .task-conversation-composer > button { justify-self: end; min-height: 44px; }
@@ -2896,6 +2930,9 @@ textarea:focus {
 .inbox-page .information-read-toolbar > [role="status"] { flex-basis: 100%; }
 .inbox-page .information-read-toolbar button { min-height: 44px; }
 
-.pwa-update-notice { flex-wrap: wrap; }
-.pwa-update-notice > p { flex-basis: 100%; margin: 0; }
-.pwa-update-notice button { min-height: 44px; }
+
+.conversation-photo-drafts { min-width:0; max-height:min(32dvh,17rem); overflow:auto; margin:0; border:1px solid var(--border,#cbd5d1); border-radius:8px; padding:.5rem; }
+.conversation-photo-drafts .attachment-upload-role {display:none}
+.task-conversation-log .attachment-gallery { margin-block:.25rem }
+
+.attachment-photo-placeholder { padding: .4rem; font: inherit; color: inherit; overflow-wrap: anywhere; }

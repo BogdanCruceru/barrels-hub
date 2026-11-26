@@ -92,7 +92,7 @@ describe.each(["barrel-hub", "report-track"])("%s production presentation", (id)
   it("uses selected identity in unavailable/recovery without changing its actions", () => {
     state.profile = id; state.status = "temporarily_unavailable";
     const page = render(App);
-    expect(page.textContent).toContain(`Conexiunea cu serviciul ${resolveBrandProfile(id).serviceName}`);
+    expect(page.textContent).toContain(`Conexiunea cu serviciul ${resolveBrandProfile(id).serviceName} nu este disponibilă momentan. Autentificarea nu a fost ștearsă.`);
     expect(page.querySelector(".login-logo")?.getAttribute("src")).toBe(resolveBrandProfile(id).logo.src);
     expect(page.textContent).toContain("Încearcă din nou");
     if (id === "report-track") expect(page.textContent).not.toMatch(/Barrels|Barrel Hub|OPERATIONS HUB/);

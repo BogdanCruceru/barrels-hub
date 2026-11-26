@@ -61,7 +61,7 @@ async function start(): Promise<void> {
 }
 async function signalStorm(): Promise<void> {
   for (let index = 0; index < 4; index++) {
-    for (const type of ["focus", "barrels:tasks-changed", "barrels:task-access-revalidate", "barrels:notifications-changed"]) {
+    for (const type of ["focus", "barrels:tasks-changed", "barrels:notifications-changed"]) {
       await dispatchEventInAct(window, new Event(type));
     }
     await dispatchEventInAct(document, new Event("visibilitychange"));
@@ -116,6 +116,67 @@ describe("AppShell counter forward progress through real HTTP", () => {
     expect(badge(paths[2])).toBe("3");
   });
 
+  it("skips ten hidden minutes and hidden mutations; focus and visibility share one immediate fresh read", async () => {
+    await start();
+    for (const path of paths) respond(path, 0, 1);
+    await flushReact();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await dispatchEventInAct(document, new Event("visibilitychange"));
+    await advanceTimers(600_000);
+    await signalStorm();
+    expect(paths.map(count)).toEqual([1, 1, 1]);
+    expect(badge(paths[0])).toBeNull();
+    visibility.mockReturnValue("visible");
+    await dispatchEventInAct(window, new Event("focus"));
+    await dispatchEventInAct(document, new Event("visibilitychange"));
+    expect(paths.map(count)).toEqual([2, 2, 2]);
+    for (const path of paths) respond(path, 1, 2);
+    await flushReact();
+    expect(paths.map(count)).toEqual([2, 2, 2]);
+    await advanceTimers(29_999);
+    expect(paths.map(count)).toEqual([2, 2, 2]);
+    await advanceTimers(1);
+    expect(paths.map(count)).toEqual([3, 3, 3]);
+  });
+
+  it("keeps the Inbox's access check at 15s and drops detail already in flight when a Task changes hands", async () => {
+    mounted = await mountReact(<MemoryRouter initialEntries={["/inbox"]}><AppShell /></MemoryRouter>);
+    await flushReact();
+    for (const path of paths) respond(path, 0, 1);
+    await flushReact();
+    await advanceTimers(15_000);
+    expect(paths.map(count)).toEqual([1, 1, 2]);
+    expect(request(paths[2], 1).search.has("view")).toBe(false);
+    await dispatchEventInAct(window, new Event("barrels:tasks-changed"));
+    expect(badge(paths[2])).toBeNull();
+    respond(paths[2], 1, 9);
+    await flushReact();
+    expect(badge(paths[2])).toBeNull();
+    expect(count(paths[2])).toBe(3);
+    respond(paths[2], 2, 0);
+    await flushReact();
+    expect(badge(paths[2])).toBeNull();
+  });
+
+  it("discards a pre-revocation result and refreshes immediately on reconnect", async () => {
+    await start();
+    for (const path of paths) respond(path, 0, 4);
+    await flushReact();
+    await advanceTimers(30_000);
+    await dispatchEventInAct(window, new Event("barrels:task-access-revalidate"));
+    expect(badge(paths[0])).toBeNull();
+    for (const path of paths) respond(path, 1, 8);
+    await flushReact();
+    expect(badge(paths[0])).toBeNull();
+    for (const path of paths) respond(path, 2, 0, 404);
+    await flushReact();
+    await dispatchEventInAct(window, new Event("online"));
+    expect(paths.map(count)).toEqual([4, 4, 4]);
+    for (const path of paths) respond(path, 3, 2);
+    await flushReact();
+    expect(badge(paths[0])).toBe("2");
+  });
+
   it("does not issue reads queued by the discarded StrictMode effect", async () => {
     mounted = await mountReact(<StrictMode>{shell()}</StrictMode>);
     await flushReact();
@@ -148,7 +209,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
   it.each(paths)("does not turn persistent 25-second %s reads into a timer-only request train", async path => {
     await start();
     for (let index = 0; index < 3; index++) {
-      // Starts at t=0/30/60; ticks at t=15/45/75 happen while busy.
+      // A completed read waits for the next scheduled foreground tick.
       await advanceTimers(25_000);
       expect(count(path)).toBe(index + 1);
       respond(path, index, index + 1);
@@ -236,7 +297,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
     await start();
     for (const path of paths) respond(path, 0, 3);
     await flushReact();
-    await advanceTimers(15_000);
+    await advanceTimers(30_000);
     identity.token = "synthetic-session-b";
     identity.principal = { ...identity.principal, userId: "user-b" };
     await mounted?.rerender(shell()); await signalStorm();
@@ -267,7 +328,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
     expect(identity.principal.locationIds).toEqual(initialLocations);
     for (const path of paths) respond(path, 0, 3);
     await flushReact();
-    await advanceTimers(15_000); // A valid same-context request is also in flight.
+    await advanceTimers(30_000); // A valid same-context request is also in flight.
     identity.principal = { ...identity.principal, roles: ["EXECUTIVE_MANAGER", "STAFF", "STAFF"], locationIds: ["location-a", "location-b", "location-a"] };
     const reorderedRoles = [...identity.principal.roles], reorderedLocations = [...identity.principal.locationIds];
     await mounted?.rerender(shell());
@@ -310,7 +371,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
     await start();
     for (const path of paths) respond(path, 0, 3);
     await flushReact();
-    await advanceTimers(15_000);
+    await advanceTimers(30_000);
     for (const path of paths) {
       if (failure === "network") request(path, 1).reject(new TypeError("Synthetic network failure"));
       else respond(path, 1, 0, 503);
@@ -319,7 +380,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
     expect(badge(paths[0])).toBe("3"); expect(badge(paths[1])).toBe("3");
     expect(mounted?.container.querySelectorAll('[role="status"]')).toHaveLength(1);
     expect(paths.map(count)).toEqual([2, 2, 2]);
-    await advanceTimers(15_000);
+    await advanceTimers(30_000);
     for (const path of paths) respond(path, 2, 1);
     await flushReact();
     expect(badge(paths[0])).toBe("1"); expect(badge(paths[1])).toBe("1");
@@ -331,7 +392,7 @@ describe("AppShell counter forward progress through real HTTP", () => {
     await start();
     for (const path of paths) respond(path, 0, 3);
     await flushReact();
-    await advanceTimers(15_000);
+    await advanceTimers(30_000);
     respond(paths[1], 1, 0, 403);
     await flushReact();
     expect(badge(paths[0])).toBe("3"); expect(badge(paths[1])).toBe("3");

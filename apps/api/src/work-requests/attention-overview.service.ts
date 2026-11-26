@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, Optional } from "@nestjs/common";
 import type {
+  AttentionBadgeDto,
   AttentionNoticeRef,
   AttentionOverviewDto,
   InboxAttentionEntryDto,
@@ -8,6 +9,7 @@ import type {
 } from "@barrels/contracts";
 import { informationReadSelectionSchema as selection } from "@barrels/contracts";
 import { DatabaseService } from "../database/database.service";
+import { TASK_CONVERSATION_PARTICIPANT_SQL, TASK_MANAGEMENT_READ_SQL, TASK_READ_IDS_SQL } from "../authorization/task-read.policy";
 import { TaskAttentionService } from "./task-attention.service";
 import { TaskConversationService } from "./task-conversation.service";
 import { TaskJustificationsService } from "./task-justifications.service";
@@ -19,6 +21,10 @@ export function parseInformationSelection(input: unknown): AttentionNoticeRef[] 
   if (!parsed.success) throw new BadRequestException("Selectează între 1 și 100 de informări.");
   return [...new Map(parsed.data.items.map((i) => [`${i.kind}:${i.id}`, i])).values()];
 }
+function isPersonalDecision(actor: AuthPrincipal, request: { reporterId: string; status: string }): boolean {
+  return request.reporterId === actor.userId && ["APPROVED", "REJECTED", "ACCEPTED"].includes(request.status);
+}
+
 @Injectable()
 export class AttentionOverviewService {
   constructor(
@@ -86,8 +92,7 @@ export class AttentionOverviewService {
         read: read.get(n.id) ?? false,
       });
     for (const r of requests) {
-      const personal =
-        r.reporterId === actor.userId && ["APPROVED", "REJECTED", "ACCEPTED"].includes(r.status);
+      const personal = isPersonalDecision(actor, r);
       const action = !personal;
       entries.push({
         kind: "decision",
@@ -127,6 +132,36 @@ export class AttentionOverviewService {
       unreadInformationCount: entries.filter((e) => !e.action && !e.read).length,
     };
   }
+  async badge(actor: AuthPrincipal): Promise<AttentionBadgeDto> {
+    // Every actionable manager/justification notice represents an action already
+    // classified by states(). Linked decisions can add a parent even without a state.
+    const [states, requests] = await Promise.all([
+      this.requests.listManagerNotifications(actor).then(manager => this.attention.states(actor, manager)),
+      this.requests.listInbox(actor),
+    ]);
+    const actionTasks = new Set(states.filter(state => state.actions.length || state.priority === 2)
+      .map(state => state.task.id));
+    const independentDecisions = new Set<string>();
+    for (const request of requests) {
+      if (isPersonalDecision(actor, request)) continue;
+      if (request.sourceTaskId) actionTasks.add(request.sourceTaskId);
+      else independentDecisions.add(request.id);
+    }
+
+    // Same personal recipient, current Task visibility and per-kind grants as
+    // the detailed feed. Only distinct unread Tasks outside the action set count.
+    const result = await this.database.query<{ count: number }>(`
+      SELECT count(DISTINCT t.id)::int AS count
+      FROM manager_notifications n JOIN tasks t ON t.id=n.task_id JOIN users u ON u.id=$1
+      WHERE t.id IN (${TASK_READ_IDS_SQL}) AND t.id<>ALL($3::uuid[])
+        AND n.payload->>'recipientUserId'=u.id::text AND n.payload->'readAtByUserId'->>u.id::text IS NULL
+        AND (n.notification_type='TASK_ACKNOWLEDGED'
+          OR (n.notification_type='TASK_STARTED' AND (${TASK_MANAGEMENT_READ_SQL}))
+          OR ($4::boolean AND n.notification_type='TASK_CONVERSATION_MESSAGE' AND (${TASK_CONVERSATION_PARTICIPANT_SQL})))`,
+      [actor.userId, null, [...actionTasks], this.conversation?.enabled === true]);
+    return { signalCount: actionTasks.size + independentDecisions.size + result.rows[0]!.count };
+  }
+
   async markInformationRead(
     input: unknown,
     actor: AuthPrincipal,

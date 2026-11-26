@@ -26,6 +26,7 @@ export class ImageProcessingError extends Error {
 export interface ProcessImageInput {
   bytes: Uint8Array;
   declaredMediaType?: string;
+  thumbnail?: boolean;
 }
 
 export type DetectedImageMediaType = "image/heic" | "image/jpeg" | "image/png" | "image/webp";
@@ -37,6 +38,7 @@ export interface ProcessedImage {
   detectedMediaType: DetectedImageMediaType;
   height: number;
   normalizedBytes: Uint8Array;
+  thumbnail?: Uint8Array;
   sizeBytes: number;
   width: number;
 }

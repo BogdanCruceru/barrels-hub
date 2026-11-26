@@ -1,7 +1,6 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { getReleaseCompatibility, subscribeReleaseCompatibility } from "./api";
-import { assertPwaUpdateSafe, PwaUpdateBlocked } from "./pwa-update-safety";
-import { withSafePwaUpdate } from "./reassignment-recovery-store";
+import { getUpdateMessage, subscribeUpdateMessage } from "./pwa-updates";
 
 export function ReleaseSafetyNotice(): React.JSX.Element | null {
   const status=useSyncExternalStore(subscribeReleaseCompatibility,getReleaseCompatibility,getReleaseCompatibility);
@@ -15,30 +14,6 @@ export function ReleaseSafetyNotice(): React.JSX.Element | null {
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
-}
-
-type PwaUpdateAction = () => Promise<void>;
-
-let availablePwaUpdate: PwaUpdateAction | null = null;
-const pwaUpdateListeners = new Set<() => void>();
-
-export function getPwaUpdateAvailable(): PwaUpdateAction | null {
-  return availablePwaUpdate;
-}
-
-export function setPwaUpdateAvailable(applyUpdate: PwaUpdateAction): void {
-  availablePwaUpdate = applyUpdate;
-  for (const listener of pwaUpdateListeners) listener();
-}
-
-export function clearPwaUpdateAvailable(): void {
-  availablePwaUpdate = null;
-  for (const listener of pwaUpdateListeners) listener();
-}
-
-function subscribeToPwaUpdate(listener: () => void): () => void {
-  pwaUpdateListeners.add(listener);
-  return () => pwaUpdateListeners.delete(listener);
 }
 
 export function isStandaloneMode(
@@ -101,47 +76,6 @@ export function InstallAppButton(): React.JSX.Element | null {
 }
 
 export function PwaUpdateNotice(): React.JSX.Element | null {
-  const applyUpdate = useSyncExternalStore(
-    subscribeToPwaUpdate,
-    getPwaUpdateAvailable,
-    getPwaUpdateAvailable,
-  );
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState("");
-  const [prepared, setPrepared] = useState(false);
-  const running = useRef(false);
-  const currentUpdate = useRef(applyUpdate);
-  currentUpdate.current = applyUpdate;
-  useEffect(() => { setPrepared(false); setError(""); }, [applyUpdate]);
-
-  if (!applyUpdate) return null;
-
-  async function update(): Promise<void> {
-    if (!applyUpdate || running.current || prepared) return;
-    running.current = true;
-    setPending(true); setError("");
-    try {
-      assertPwaUpdateSafe();
-      await withSafePwaUpdate(async () => { assertPwaUpdateSafe(); await applyUpdate(); });
-      if (currentUpdate.current === applyUpdate) setPrepared(true);
-    } catch (reason) { setError(reason instanceof PwaUpdateBlocked ? reason.message :
-      "Actualizarea nu este confirmată. Verifică operațiunile neconfirmate și conexiunea, apoi reîncearcă. Datele păstrate nu au fost șterse."); }
-    finally { running.current = false; setPending(false); }
-  }
-
-  return (
-    <aside className="pwa-update-notice" aria-live="polite">
-      <span>{prepared ? "Actualizarea este pregătită." : "Este disponibilă o versiune nouă a aplicației."}</span>
-      {error ? <p role="alert">{error}</p> : null}
-      {prepared ? <p role="status">Salvează lucrul din toate ferestrele, verifică operațiunile neconfirmate, apoi închide și redeschide aplicația.</p> : null}
-      <div className="action-row">
-        {!prepared ? <button className="primary compact" disabled={pending} onClick={() => void update()} type="button">
-          {pending ? "Se pregătește…" : "Actualizează"}
-        </button> : null}
-        <button className="secondary compact" disabled={pending} onClick={clearPwaUpdateAvailable} type="button">
-          {prepared ? "Închide mesajul" : "Mai târziu"}
-        </button>
-      </div>
-    </aside>
-  );
+  const message = useSyncExternalStore(subscribeUpdateMessage, getUpdateMessage, () => "");
+  return message ? <aside className="pwa-update-notice" role="status">{message}</aside> : null;
 }

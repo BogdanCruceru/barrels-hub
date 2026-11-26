@@ -24,6 +24,7 @@ import { JwtAuthGuard } from "../auth/auth.guard";
 import { CurrentPrincipal } from "../auth/current-principal.decorator";
 import { WorkRequestsService } from "./work-requests.service";
 import { TaskConversationService } from "./task-conversation.service";
+import { TaskTimelineService } from "./task-timeline.service";
 
 @Controller("requests")
 @UseGuards(JwtAuthGuard)
@@ -31,6 +32,7 @@ export class WorkRequestsController {
   constructor(
     private readonly requests: WorkRequestsService,
     @Optional() private readonly conversation?: TaskConversationService,
+    @Optional() private readonly timeline?: TaskTimelineService,
   ) {}
 
   @Post()
@@ -115,6 +117,27 @@ export class WorkRequestsController {
   @Get("task-summary")
   taskSummary(@CurrentPrincipal() principal: AuthPrincipal): Promise<TaskSummaryDto> {
     return this.requests.getTaskSummary(principal);
+  }
+
+  @Get("tasks/:taskId/timeline")
+  @Header("Cache-Control", "no-store")
+  taskTimeline(@Param("taskId") id: string, @Query("history") history: string | undefined,
+    @Query("before") before: string | undefined, @Query("after") after: string | undefined, @CurrentPrincipal() actor: AuthPrincipal, @Query("photos") photos?: string) {
+    if (!this.timeline) throw new NotFoundException();
+    return this.timeline.read(id,actor,history === "1",before,after,photos === "1");
+  }
+
+  @Get("tasks/:taskId/conversation/receipt/:key")
+  @Header("Cache-Control","no-store")
+  photoReceipt(@Param("taskId") id:string,@Param("key") key:string,@CurrentPrincipal() actor:AuthPrincipal) {
+    if (!this.conversation) throw new NotFoundException();
+    return this.conversation.photoReceipt(id,actor,key);
+  }
+
+  @Post("tasks/:taskId/conversation/correction")
+  @Header("Cache-Control", "no-store")
+  correctInConversation(@Param("taskId") id: string,@Body() input: unknown,@CurrentPrincipal() actor: AuthPrincipal) {
+    return this.requests.correctInConversation(id,input,actor);
   }
 
   @Get("tasks/:taskId/conversation")

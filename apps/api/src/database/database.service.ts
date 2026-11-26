@@ -1,5 +1,6 @@
 import { applySchemaMigrationV19 } from "./schema-v19";
 import { applySchemaMigrationV20 } from "./schema-v20";
+import { applySchemaMigrationV22 } from "./schema-v22";
 import { applySchemaMigrationV21 } from "./schema-v21";
 import { connectionTag, safeReleaseErrorCode, schemaPolicy, type ReleaseState } from "../release/release-state";
 import { mkdirSync, realpathSync } from "node:fs";
@@ -19,7 +20,7 @@ import { applySchemaMigrationV18, POSTGRES_SCHEMA_V18_LOCK_SQL } from "./schema-
 import { acquirePgliteOwnership, validateBinding, verifyTargetBinding, type CleanTargetBinding } from "./clean-target";
 import { parseProviderProfile, verifyManagedApplication, type ManagedCleanProfile } from "./managed-clean-profile";
 import type { SchemaExecutor } from "./schema-contract";
-import { commercialStartupEnabled, verifyCommercialLegacyV21 } from "./commercial-startup";
+import { commercialStartupEnabled, verifyCommercialLegacyV22 } from "./commercial-startup";
 import {
   assertBootstrapDemoDisabled, assertExistingBootstrapDirectory, BootstrapError,
   bootstrapFailure, validateBootstrapBinding,
@@ -1197,14 +1198,14 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
       try {
         await client.query("BEGIN READ ONLY");
         try {
-          await verifyCommercialLegacyV21({
+          await verifyCommercialLegacyV22({
             query: (sql, values) => client.query(sql, values ? [...values] : undefined),
             exec: async () => { throw new Error("COMMERCIAL_STARTUP_WRITE_BLOCKED"); },
           });
         } finally { await client.query("ROLLBACK"); }
       } catch (error) { failed = true; throw error; }
       finally { client.release(failed); }
-        this.logger.log("Schema LEGACY v21 verificata fara initializare sau migrare.");
+        this.logger.log("Schema LEGACY v22 verificata fara initializare sau migrare.");
       return;
     }
     const policy=schemaPolicy(this.config.get<unknown>("API_SCHEMA_POLICY"));
@@ -1234,7 +1235,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
           await this.runSchemaMigrationV19();
           await this.runSchemaMigrationV20();
         }
-        await this.runSchemaMigrationV21();
+        if (state.version < 21) await this.runSchemaMigrationV21();
+        await this.runSchemaMigrationV22();
         return;
       }
       if (state.version < 20) {
@@ -1244,7 +1246,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await this.runSchemaMigrationV19();
         await this.runSchemaMigrationV20();
       }
-      await this.runSchemaMigrationV21();
+      if (state.version < 21) await this.runSchemaMigrationV21();
+      await this.runSchemaMigrationV22();
     });
     this.logger.log(this.storage + " conectat; schema v" + CURRENT_SCHEMA_VERSION + " este pregatita.");
   }
@@ -1416,6 +1419,14 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
     });
   }
 
+  private async runSchemaMigrationV22(): Promise<void> {
+    if (this.pglite) return this.pgliteTransaction(db => applySchemaMigrationV22(db, false));
+    await this.transaction(async tx => {
+      await tx.query("SELECT pg_advisory_xact_lock(hashtext('barrels-hub-schema-v22'))");
+      await applySchemaMigrationV22({query:tx.query.bind(tx), exec:async sql => {await tx.query(sql);}}, true);
+    });
+  }
+
   /** The single authority for migration coverage; never fabricate historical ledger entries. */
   async schemaState(): Promise<SchemaState> {
     return classifySchema(this.schemaExecutor(), this.persistentEngine(), this.providerProfile());
@@ -1484,6 +1495,8 @@ export class DatabaseService implements OnModuleInit, OnApplicationShutdown {
         await this.initializationPhase("after-v20");
         await applySchemaMigrationV21(db, this.persistentEngine() === "postgres");
         await this.initializationPhase("after-v21");
+        await applySchemaMigrationV22(db, this.persistentEngine() === "postgres");
+        await this.initializationPhase("after-v22");
         await assertZeroOperationalRows(db);
         await this.initializationPhase("before-commit");
         return { status: "INITIALIZED" as const };

@@ -15,16 +15,17 @@ function messageTime(sentAt: string): string {
   return new Date(sentAt).toLocaleString("ro-RO", { dateStyle: "short", timeStyle: "short" });
 }
 
-export function TaskConversation({ taskId, token, openFromInbox, onClose }: {
+export function TaskConversation({ taskId, token, open, onOpen, onClose }: {
   taskId: string;
   token: string;
-  openFromInbox: boolean;
+  open: boolean;
+  onOpen(): void;
   onClose(): void;
 }): React.JSX.Element | null {
-  const [open, setOpen] = useState(openFromInbox);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [history, setHistory] = useState<TaskConversationDto | null>(null);
   const [before, setBefore] = useState<string>();
+  const cursor = open ? before : undefined;
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
   const [retry, setRetry] = useState(false);
@@ -37,8 +38,12 @@ export function TaskConversation({ taskId, token, openFromInbox, onClose }: {
   const refresh = useRef<() => void>(() => {});
 
   useEffect(() => {
-    if (openFromInbox) setOpen(true);
-  }, [openFromInbox]);
+    if (!open) {
+      stickToBottom.current = true;
+      setBefore(undefined);
+      setHistory(null);
+    }
+  }, [open]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -49,11 +54,11 @@ export function TaskConversation({ taskId, token, openFromInbox, onClose }: {
       if (running) { queued = true; return; }
       running = true;
       try {
-        const value = await getTaskConversation(token, taskId, open, before, controller.signal);
+        const value = await getTaskConversation(token, taskId, open, cursor, controller.signal);
         if (controller.signal.aborted) return;
         setLoadError(false);
         setSummary(previous => ({
-          last: before ? previous?.last : value.messages.at(-1),
+          last: cursor ? previous?.last : value.messages.at(-1),
           unreadCount: value.unreadCount,
         }));
         if (open) setHistory(value);
@@ -85,7 +90,7 @@ export function TaskConversation({ taskId, token, openFromInbox, onClose }: {
       stop();
       window.removeEventListener("online", online);
     };
-  }, [taskId, token, open, before]);
+  }, [taskId, token, open, cursor]);
 
   useEffect(() => {
     if (!open || !history) return;
@@ -126,12 +131,6 @@ export function TaskConversation({ taskId, token, openFromInbox, onClose }: {
     if (scroll.current) scroll.current.scrollTop = 0;
     setHistory(null);
     setBefore(cursor);
-  }
-
-  function close(): void {
-    changePage();
-    setOpen(false);
-    onClose();
   }
 
   async function send(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -176,8 +175,8 @@ export function TaskConversation({ taskId, token, openFromInbox, onClose }: {
   if (!summary) return null;
   const viewportStyle = viewport ? { "--task-chat-viewport": `${viewport}px` } as CSSProperties : undefined;
   return (
-    <section className="task-conversation" aria-label="Conversație">
-      <button className="task-conversation-preview" type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+    <section className="task-conversation" aria-label="Conversație" data-pwa-draft={Boolean(draft || sending || retry)}>
+      <button className="task-conversation-preview" type="button" aria-haspopup="dialog" onClick={onOpen}>
         <span className="task-conversation-heading">
           <strong>Conversație</strong>
           {summary.unreadCount > 0 ? <span className="task-conversation-unread">{summary.unreadCount} necitite</span> : null}
@@ -194,7 +193,7 @@ export function TaskConversation({ taskId, token, openFromInbox, onClose }: {
         className="task-conversation-modal"
         closable={{ "aria-label": "Închide conversația" }}
         footer={null}
-        onCancel={close}
+        onCancel={onClose}
         afterOpenChange={visible => {
           if (visible && scroll.current && stickToBottom.current) scroll.current.scrollTop = scroll.current.scrollHeight;
         }}

@@ -5,15 +5,17 @@ import type { SchemaExecutor } from "./schema-contract";
 import { createHash, X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 
-const caSha256 = "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7";
+import { caSha256, expectedDatabaseOwner } from "./migration-connection";
 
 /** Same reviewed v19 Node wrapper: no shell chaining, exactly one child, strict receipt. Public CA only. */
-function preparePinnedPredeploy(bytes: Buffer, target: 20 | 21, scope: "devtest" | "client" | "commercial") {
+function preparePinnedPredeploy(bytes: Buffer, target: 20 | 21 | 22, scope: "devtest" | "client" | "commercial", owner?: string) {
   const certificate = new X509Certificate(bytes);
   if (createHash("sha256").update(bytes).digest("hex") !== caSha256 || !certificate.ca ||
       Date.parse(certificate.validFrom) > Date.now() || Date.parse(certificate.validTo) < Date.now())
     throw new DevTestMigrationError("APPROVED_CA_REQUIRED");
-  const childApproval = scope === "commercial" ? ',COMMERCIAL_MIGRATION_APPROVED:"v20-to-v21"' : "";
+  const childApproval = scope === "commercial" ? `,COMMERCIAL_MIGRATION_APPROVED:"v${target - 1}-to-v${target}"` : "";
+  const childOwner = target === 22 && scope !== "devtest"
+    ? `,V22_EXPECTED_DATABASE_OWNER:${JSON.stringify(expectedDatabaseOwner({ V22_EXPECTED_DATABASE_OWNER: owner }))}` : "";
   const script = [
     'const f=require("node:fs"),c=require("node:crypto"),cp=require("node:child_process");',
     'const fail=code=>{console.error(JSON.stringify({result:"BLOCKED",code}));process.exitCode=1;};',
@@ -24,7 +26,7 @@ function preparePinnedPredeploy(bytes: Buffer, target: 20 | 21, scope: "devtest"
     'f.writeFileSync(p,b,{flag:"wx",mode:384});',
     'if(c.createHash("sha256").update(f.readFileSync(p)).digest("hex")!==expected)throw Error("APPROVED_CA_REQUIRED");',
     'console.log("APPROVED_PUBLIC_CA_VERIFIED");console.log("MIGRATION_CLI_START");',
-    `const r=cp.spawnSync(process.execPath,["/app/apps/api/dist/database/migrate-${scope}-v${target}.js","--execute-${scope}-v${target}","--writers-excluded","--ca-file",p],{env:{...process.env,API_RELEASE_MODE:"maintenance",API_SCHEMA_POLICY:"apply"${childApproval}},encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:65536});`,
+    `const r=cp.spawnSync(process.execPath,["/app/apps/api/dist/database/migrate-${scope}-v${target}.js","--execute-${scope}-v${target}","--writers-excluded","--ca-file",p],{env:{...process.env,API_RELEASE_MODE:"maintenance",API_SCHEMA_POLICY:"apply"${childApproval}${childOwner}},encoding:"utf8",stdio:["ignore","pipe","pipe"],maxBuffer:65536});`,
     'if(r.error||r.signal||!Number.isInteger(r.status)){fail("MIGRATION_CHILD_INTERRUPTED");}',
     'else if(r.status!==0){let e;try{e=JSON.parse(r.stderr.trim());}catch{}fail(e&&/^[A-Z_]{1,80}$/.test(e.code)?e.code:"MIGRATION_CHILD_FAILED");process.exitCode=r.status>0&&r.status<256?r.status:1;}',
     `else{let receipt;try{receipt=JSON.parse(r.stdout.trim());}catch{}if(!receipt||receipt.result!=="PASS"||receipt.schema!==${target}||receipt.http!==false||receipt.workers!==false)throw Error("MIGRATION_SUCCESS_RECEIPT_MISSING");console.log(JSON.stringify({result:"PASS",schema:${target},http:false,workers:false}));}`,
@@ -34,9 +36,10 @@ function preparePinnedPredeploy(bytes: Buffer, target: 20 | 21, scope: "devtest"
   return { preDeployCommand: ["node -e '" + script + "'"], preDeployTimeoutSeconds: 300 };
 }
 
-export const prepareDevTestPredeploy = (bytes: Buffer, target: 20 | 21) => preparePinnedPredeploy(bytes, target, "devtest");
+export const prepareDevTestPredeploy = (bytes: Buffer, target: 20 | 21 | 22) => preparePinnedPredeploy(bytes, target, "devtest");
 export const prepareClientV21Predeploy = (bytes: Buffer) => preparePinnedPredeploy(bytes, 21, "client");
 export const prepareCommercialV21Predeploy = (bytes: Buffer) => preparePinnedPredeploy(bytes, 21, "commercial");
+export const prepareCommercialV22Predeploy = (bytes: Buffer, owner: string) => preparePinnedPredeploy(bytes, 22, "commercial", owner);
 export const prepareDevTestV20Predeploy = (bytes: Buffer) => prepareDevTestPredeploy(bytes, 20);
 
 /** Separate explicit authorization flag; no bootstrap, HTTP, initializer or workers. */

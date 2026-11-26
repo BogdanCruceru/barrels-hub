@@ -128,10 +128,12 @@ describe.skipIf(!harness.target.allowed)("Task conversation on isolated PostgreS
     const client = new Client({ connectionString: created.connectionString });
     await client.connect();
     try {
-      await migrateLegacyDevTestSchema({
-        query: (sql, values) => client.query(sql, values ? [...values] : undefined),
-        exec: async sql => { await client.query(sql); },
-      }, 21, created.databaseName);
+      for (const version of [21, 22] as const) {
+        await migrateLegacyDevTestSchema({
+          query: (sql, values) => client.query(sql, values ? [...values] : undefined),
+          exec: async sql => { await client.query(sql); },
+        }, version, created.databaseName);
+      }
     } finally { await client.end(); }
     expect((await db.query("SELECT * FROM schema_migrations WHERE version<21 ORDER BY version")).rows).toEqual(before);
     await db.onApplicationShutdown();
@@ -312,7 +314,7 @@ describe.skipIf(!harness.target.allowed)("Task conversation on isolated PostgreS
     expect(await chat.inbox(f.assignee)).toEqual([]);
   });
 
-  it("pages the full history and can restart on v21 with chat disabled, preserving messages", async () => {
+  it("pages the full history and can restart with chat disabled, preserving messages", async () => {
     const f = await fixture();
     for (let n = 0; n < 32; n++) {
       await chat.send(f.task.id, f.assignee, { clientMessageId: randomUUID(), text: `Mesaj ${n}` });

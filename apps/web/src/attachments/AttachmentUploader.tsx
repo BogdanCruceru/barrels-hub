@@ -660,7 +660,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
       aria-label={
         targetType === "request"
           ? "Adaugă fotografii la sesizare"
-          : role === "RESOLUTION"
+          : role === "CONVERSATION" ? "Adaugă fotografii în conversație" : role === "RESOLUTION"
             ? "Adaugă fotografie rezolvare"
             : purpose === "BLOCKAGE_EVIDENCE"
               ? "Adaugă fotografie pentru justificarea blocajului"
@@ -669,7 +669,7 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
     >
       {targetType === "task" ? (
         <strong className="attachment-upload-role">
-          {role === "RESOLUTION"
+          {role === "CONVERSATION" ? "Fotografii pentru mesaj" : role === "RESOLUTION"
             ? "Fotografie rezolvare"
             : purpose === "BLOCKAGE_EVIDENCE"
               ? "Fotografie pentru justificarea blocajului"
@@ -758,8 +758,8 @@ export function AttachmentUploader(props: AttachmentUploaderProps): React.JSX.El
                     </button>
                   ) : null}
                   {item.attachmentId &&
-                  item.retryAllowed !== false &&
-                  (item.state === "INITIATED" ||
+                  (item.retryAllowed !== false || role === "CONVERSATION") &&
+                  ((role === "CONVERSATION" && item.state !== "CANCELLED") || item.state === "INITIATED" ||
                     item.state === "UPLOADED" ||
                     item.state === "FAILED" ||
                     item.state === "LOCAL_ERROR") ? (

@@ -7,14 +7,17 @@ import { applySchemaMigrationV19 } from "./schema-v19";
 import { applySchemaMigrationV20 } from "./schema-v20";
 import { applySchemaMigrationV21 } from "./schema-v21";
 import { validateCommercialTarget } from "./migrate-commercial-v20";
+import { caSha256, expectedDatabaseOwner, assertApprovedProductionCa, assertLegacyMigrationEnvironment } from "./migration-connection";
+import { verifyProductionV22Operator } from "./target-v22-migration";
+import { applySchemaMigrationV22 } from "./schema-v22";
 
-const migrations = { 19: applySchemaMigrationV19, 20: applySchemaMigrationV20, 21: applySchemaMigrationV21 };
+const migrations = { 19: applySchemaMigrationV19, 20: applySchemaMigrationV20, 21: applySchemaMigrationV21, 22: applySchemaMigrationV22 };
 
 export class DevTestMigrationError extends Error {
   constructor(readonly code: string) { super(code); }
 }
 const fail = (code: string): never => { throw new DevTestMigrationError(code); };
-const caSha256 = "700723581420dd1ac98fd7e9ac529f0ef210eadcaf87fc868a3ad7d114c2f3b7";
+
 const developmentTestBinding = Object.freeze({
   scope: "devtest",
   railwayProject: "a7e9f609-19e0-43c6-bb00-0f2b0f3e6941",
@@ -86,6 +89,8 @@ export async function migrateLegacyDevTestSchema(
   target: keyof typeof migrations,
   expectedDatabase = "postgres",
   signal?: AbortSignal,
+  scope: "devtest" | "client" | "commercial" = "devtest",
+  approvedDatabaseOwner?: string,
 ): Promise<void> {
   let began = false, committing = false;
   try {
@@ -101,6 +106,7 @@ export async function migrateLegacyDevTestSchema(
     const state = await classifySchema(db, "postgres");
     if (state.origin !== "LEGACY" || state.version !== target - 1) fail(`LEGACY_V${target - 1}_REQUIRED`);
     signal?.throwIfAborted();
+    if (target === 22 && scope !== "devtest") await verifyProductionV22Operator(db, approvedDatabaseOwner);
     await migrations[target](db, true);
     signal?.throwIfAborted();
     const after = await classifySchema(db, "postgres");
@@ -135,10 +141,20 @@ export async function runCommercialV21Migration(args: string[], env: NodeJS.Proc
   return runValidatedMigration(validateCommercialTarget(args, env, 21), 21, "commercial");
 }
 
-async function runValidatedMigration(binding: ReturnType<typeof validatePinnedMigration>, target: keyof typeof migrations, scope: "devtest" | "client" | "commercial"): Promise<void> {
+export function validateCommercialV22Migration(args: string[], env: NodeJS.ProcessEnv) {
+  assertLegacyMigrationEnvironment(env);
+  return { ...validateCommercialTarget(args, env, 22), databaseOwner: expectedDatabaseOwner(env) };
+}
+
+export async function runCommercialV22Migration(args: string[], env: NodeJS.ProcessEnv): Promise<void> {
+  return runValidatedMigration(validateCommercialV22Migration(args, env), 22, "commercial");
+}
+
+async function runValidatedMigration(binding: ReturnType<typeof validatePinnedMigration> & { databaseOwner?: string }, target: keyof typeof migrations, scope: "devtest" | "client" | "commercial"): Promise<void> {
   let ca: Buffer;
   try { ca = readFileSync(binding.caFile); } catch { return fail("APPROVED_CA_REQUIRED"); }
   if (createHash("sha256").update(ca).digest("hex") !== caSha256) fail("APPROVED_CA_REQUIRED");
+  if (target === 22 && scope !== "devtest") assertApprovedProductionCa(ca);
   const client = new Client({ connectionString: binding.connectionString,
     ssl: { ca: ca.toString("utf8"), rejectUnauthorized: true },
     application_name: `barrels-${scope}-v${target}-migration`, connectionTimeoutMillis: 10_000 });
@@ -152,7 +168,7 @@ async function runValidatedMigration(binding: ReturnType<typeof validatePinnedMi
   try {
     await client.connect(); connected = true;
     await migrateLegacyDevTestSchema({ query: (sql, values) => client.query(sql, values ? [...values] : undefined),
-      exec: async sql => { await client.query(sql); } }, target, "postgres", controller.signal);
+      exec: async sql => { await client.query(sql); } }, target, "postgres", controller.signal, scope, binding.databaseOwner);
     finished = true;
   } catch (error) {
     if (error instanceof DevTestMigrationError) throw error;

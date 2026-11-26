@@ -6,6 +6,8 @@ import type {
   AuthPrincipal,
   LinkedApprovalDto,
   ManagerNotificationDto,
+  ManagerNotificationSummaryDto,
+  TaskSummaryDto,
   TaskDto,
   TaskFilterCatalogDto,
   TaskResumePlanDecisionDto,
@@ -13,6 +15,8 @@ import type {
 } from "@barrels/contracts";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, Optional, ServiceUnavailableException } from "@nestjs/common";
 import { isUUID } from "class-validator";
+import { managerNotificationTypes } from "@barrels/contracts";
+import { operationalManagerRoles } from "../authorization/authorization.service";
 import { readTaskFilterCatalog } from "./task-filter-options.repository";
 import { IdentityService } from "../auth/identity.service";
 import { TaskOperationalEventsRepository } from "./task-operational-events.repository";
@@ -206,6 +210,17 @@ const taskDisplayProjection = `fulfillment_approval_id, predecessor_task_id, (SE
   LEFT JOIN locations location ON location.id = tasks.location_id
   LEFT JOIN divisions division ON division.id = tasks.responsible_division_id
 ) AS display_metadata`;
+
+// Both detail and counters choose the last authorized notice before evaluating read state.
+const latestManagerNotices = `SELECT DISTINCT ON (n.task_id) n.task_id,n.id,n.created_at,n.notification_type,n.payload
+  FROM manager_notifications n JOIN users viewer ON viewer.id=$1
+  WHERE n.task_id IN (${TASK_READ_IDS_SQL}) AND n.location_id=ANY($3::uuid[])
+    AND viewer.active AND viewer.roles ?| $4::text[]
+    AND viewer.location_ids @> jsonb_build_array(n.location_id)
+    AND n.notification_type=ANY($5::text[])
+    AND n.payload->>'type'=n.notification_type AND n.payload->>'taskId'=n.task_id::text
+    AND n.payload->>'locationId'=n.location_id::text
+  ORDER BY n.task_id,n.created_at DESC,n.id DESC`;
 
 interface TaskRow {
   fulfillment_approval_id?: string | null;
@@ -438,6 +453,58 @@ export class WorkRequestsRepository {
       [principal.userId, null],
     );
     return result.rows.map(taskFromRow);
+  }
+
+  async readTaskSummary(principal: AuthPrincipal, managerLocations: string[], now: string): Promise<TaskSummaryDto> {
+    const { rows } = await this.database!.query<TaskSummaryDto>(`
+      WITH visible AS (
+        SELECT t.id,t.assignee_id=$1 AS own,t.payload->>'status' AS status,t.blocked_review_at,
+          t.location_id=ANY($3::uuid[]) AND u.roles ?| $4::text[] AS manager,
+          NULLIF(t.payload->>'seenAt','') IS NULL AS unseen,
+          COALESCE(t.due_at,CASE WHEN pg_input_is_valid(t.payload->>'dueAt','timestamptz')
+            THEN (t.payload->>'dueAt')::timestamptz END) AS due
+        FROM tasks t JOIN users u ON u.id=$1 WHERE t.id IN (${TASK_READ_IDS_SQL})
+      ), flags AS (SELECT *,own AND status NOT IN ('RESOLVED','ADMIN_CLOSED') AS active FROM visible)
+      SELECT count(*) FILTER (WHERE active)::int AS active,
+        CASE WHEN count(*) FILTER (WHERE active)=1 THEN min(id::text) FILTER (WHERE active) END AS "singleActiveTaskId",
+        count(*) FILTER (WHERE own AND status='ASSIGNED')::int AS assigned,
+        count(*) FILTER (WHERE own AND status='BLOCKED')::int AS blocked,
+        count(*) FILTER (WHERE manager AND status='BLOCKED')::int AS "blockedActive",
+        count(*) FILTER (WHERE manager AND status='BLOCKED' AND
+          (blocked_review_at IS NULL OR blocked_review_at <= $5::timestamptz))::int AS "blockedNeedsDecision",
+        count(*) FILTER (WHERE own AND status='IN_PROGRESS')::int AS "inProgress",
+        count(*) FILTER (WHERE active AND status<>'BLOCKED' AND due < $5::timestamptz)::int AS overdue,
+        count(*) FILTER (WHERE active AND unseen)::int AS unread FROM flags`,
+      [principal.userId, null, managerLocations, [...operationalManagerRoles], now]);
+    return rows[0]!;
+  }
+
+  async listLatestManagerNotices(userId: string, locations: string[]) {
+    const result = await this.database!.query<TaskRow & { notice: ManagerNotificationRecord }>(`
+      WITH latest AS (${latestManagerNotices})
+      SELECT n.payload AS notice,tasks.payload,tasks.due_at,tasks.blocked_review_at,tasks.assignee_id,
+        tasks.location_id,tasks.responsible_division_id,tasks.source_request_id,${taskDisplayProjection}
+      FROM latest n JOIN tasks ON tasks.id=n.task_id ORDER BY n.created_at DESC,n.id DESC`,
+      [userId, null, locations, [...operationalManagerRoles], managerNotificationTypes]);
+    return result.rows.map(row => ({ notice: row.notice, task: taskFromRow(row) }));
+  }
+
+  async readManagerNoticeSummary(userId: string, locations: string[]): Promise<ManagerNotificationSummaryDto> {
+    const result = await this.database!.query<ManagerNotificationSummaryDto>(`
+      WITH latest AS (${latestManagerNotices}), unread AS (
+        SELECT n.notification_type AS type FROM latest n JOIN tasks t ON t.id=n.task_id
+        WHERE NULLIF(n.payload->'readAtByUserId'->>$1::text,'') IS NULL
+          AND (n.notification_type<>'TASK_ADMIN_CLOSED' OR t.payload->>'closedById' IS DISTINCT FROM $1::text)
+          AND (n.notification_type<>'TASK_RESOLVED' OR
+            (t.payload->>'status'='RESOLVED' AND NULLIF(t.payload->>'managerDecision','') IS NULL))
+      )
+      SELECT count(*)::int AS unread,
+        count(*) FILTER (WHERE type='TASK_ADMIN_CLOSED')::int AS "adminClosed",
+        count(*) FILTER (WHERE type IN ('TASK_BLOCKED','TASK_BLOCKAGE_REVIEW_DUE','TASK_BLOCKAGE_REVIEW_SCHEDULED'))::int AS blocked,
+        count(*) FILTER (WHERE type='TASK_RESUMED')::int AS resumed,
+        count(*) FILTER (WHERE type='TASK_RESOLVED')::int AS resolved FROM unread`,
+      [userId, null, locations, [...operationalManagerRoles], managerNotificationTypes]);
+    return result.rows[0]!;
   }
 
   get persistent(): boolean {

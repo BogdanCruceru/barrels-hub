@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { AttentionOverviewDto, AttentionNoticeRef } from "@barrels/contracts";
+import type { AttentionOverviewDto, AttentionNoticeRef, TaskSummaryDto, ManagerNotificationSummaryDto } from "@barrels/contracts";
+import { useOutletContext } from "react-router-dom";
 import { getAttentionOverview, markInformationRead } from "./api";
 import { watchTaskAccess } from "./task-access-refresh";
+
+export interface ShellCounters {
+  taskSummary: TaskSummaryDto | null;
+  notificationSummary: ManagerNotificationSummaryDto | null;
+  singleActiveTaskId: string | null;
+  detail?: { token: string; data?: AttentionOverviewDto; error: boolean };
+}
+
+export function useShellCounters() {
+  return useOutletContext<ShellCounters | null>();
+}
 
 export function useTaskAccessData<T>(
   token: string | null | undefined,
@@ -65,7 +77,10 @@ export function useTaskAccessData<T>(
 
 export function useAttentionOverview(token?: string | null, includeConversation = false) {
   const load = useCallback((token: string) => getAttentionOverview(token, includeConversation), [includeConversation]);
-  return useTaskAccessData<AttentionOverviewDto>(token, load);
+  const shell = useShellCounters();
+  const shared = token && includeConversation && shell?.detail?.token === token ? shell.detail : undefined;
+  const own = useTaskAccessData<AttentionOverviewDto>(shared ? undefined : token, load);
+  return shared || own;
 }
 export function InformationReadButton({
   token,

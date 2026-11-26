@@ -12,10 +12,10 @@ export class CommercialMigrationError extends Error {
 const fail = (code: string): never => { throw new CommercialMigrationError(code); };
 
 /** This validates all operator and target gates before opening a connection. */
-export function validateCommercialTarget(args: string[], env: NodeJS.ProcessEnv, version: 20 | 21 = 20) {
+export function validateCommercialTarget(args: string[], env: NodeJS.ProcessEnv, version: 20 | 21 | 22 = 20) {
   if (args.length !== 4 || args[0] !== `--execute-commercial-v${version}` ||
       args[1] !== "--writers-excluded" || args[2] !== "--ca-file" || !args[3] || args[3].startsWith("--") ||
-      env.COMMERCIAL_MIGRATION_APPROVED !== (version === 20 ? "v18-to-v20" : "v20-to-v21")) fail("EXPLICIT_APPROVAL_REQUIRED");
+      env.COMMERCIAL_MIGRATION_APPROVED !== ({20: "v18-to-v20", 21: "v20-to-v21", 22: "v21-to-v22"}[version])) fail("EXPLICIT_APPROVAL_REQUIRED");
   if (env.RAILWAY_PROJECT_ID !== "e46cb947-e96d-4fbe-8812-cefb98b64425" ||
       env.RAILWAY_ENVIRONMENT_ID !== "05f0f479-ad4a-4594-a747-465f008784bb" ||
       env.RAILWAY_SERVICE_ID !== "bd5c00ad-aaef-4c6f-b81b-9842d07dcd1d" ||
@@ -23,7 +23,7 @@ export function validateCommercialTarget(args: string[], env: NodeJS.ProcessEnv,
   if (["NODE_TLS_REJECT_UNAUTHORIZED", "PGSSLMODE", "PGSSLROOTCERT", "PGOPTIONS"].some(key => env[key] !== undefined))
     fail("UNEXPECTED_CONNECTION_OVERRIDE");
   if (version === 20 && !/^[a-f0-9]{64}$/.test(env.COMMERCIAL_CA_SHA256 ?? "")) fail("VERIFIED_CA_FINGERPRINT_REQUIRED");
-  if (version === 21 && (env.API_SCHEMA_POLICY !== "apply" || env.DATABASE_TLS_MODE !== "verify-full"))
+  if (version >= 21 && (env.API_SCHEMA_POLICY !== "apply" || env.DATABASE_TLS_MODE !== "verify-full"))
     fail("VERIFIED_TLS_AND_MIGRATION_POLICY_REQUIRED");
   let url: URL;
   try { url = new URL(env.DATABASE_URL ?? ""); } catch { return fail("DATABASE_BINDING_REJECTED"); }

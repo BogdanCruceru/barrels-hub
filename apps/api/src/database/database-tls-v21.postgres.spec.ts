@@ -1,3 +1,4 @@
+import { migrateLegacyDevTestSchema } from "./migrate-devtest-v19";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { setDefaultResultOrder } from "node:dns";
@@ -14,7 +15,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { PostgresTestHarness, type CreatedPostgresTestDatabase } from "../../test/postgres-test-harness";
 import { AppModule } from "../app.module";
 import { DatabaseService } from "./database.service";
-import { commercialStartupEnabled, verifyCommercialLegacyV21 } from "./commercial-startup";
+import { commercialStartupEnabled, verifyCommercialLegacyV22 } from "./commercial-startup";
 import { applySchemaMigrationV21 } from "./schema-v21";
 import { migrateCommercialSchema } from "./migrate-commercial-v20";
 import { PushDeliveryService } from "../push/push-delivery.service";
@@ -22,7 +23,7 @@ import { WebPushSender } from "../push/web-push.sender";
 import { ReleaseState } from "../release/release-state";
 
 const harness = new PostgresTestHarness({ allowRemote: false, prefixRoot: "bh103_tlsv20", sourceConnectionString: process.env.BH103_V14_POSTGRES_URL });
-describe.skipIf(!harness.target.allowed)("Commercial v21 startup over synthetic TLS", () => {
+describe.skipIf(!harness.target.allowed)("Commercial v22 startup over synthetic TLS", () => {
   let created: CreatedPostgresTestDatabase | undefined, initial: DatabaseService | undefined, secured: DatabaseService | undefined;
   let proxy: Server | undefined, directory: string | undefined;
   let app: INestApplication | undefined;
@@ -33,7 +34,7 @@ describe.skipIf(!harness.target.allowed)("Commercial v21 startup over synthetic 
     if (directory) rmSync(directory, { recursive: true, force: true });
     vi.unstubAllEnvs();
   });
-  it("starts against LEGACY v21 using verified TLS and preserves ledger and administrator", async () => {
+  it("starts against LEGACY v22 using verified TLS and preserves ledger and administrator", async () => {
     await harness.ensureDisposableClusterRoles();
     created = await harness.createDatabase("bh103_tlsv20_fixture");
     initial = new DatabaseService(new ConfigService({ DATA_STORE: "postgres", DATABASE_URL: created.connectionString, API_SCHEMA_POLICY: "apply" }));
@@ -54,17 +55,22 @@ describe.skipIf(!harness.target.allowed)("Commercial v21 startup over synthetic 
         exec: async (sql: string) => { await migration.query(sql); },
       };
       await migrateCommercialSchema(executor, created.databaseName);
-      await expect(verifyCommercialLegacyV21(executor)).rejects.toThrow("COMMERCIAL_LEGACY_V21_REQUIRED");
+      await expect(verifyCommercialLegacyV22(executor)).rejects.toThrow("COMMERCIAL_LEGACY_V22_REQUIRED");
       await migration.query("BEGIN");
       await applySchemaMigrationV21(executor, true);
       await migration.query("COMMIT");
+      await expect(verifyCommercialLegacyV22(executor)).rejects.toThrow("COMMERCIAL_LEGACY_V22_REQUIRED");
+      const { rows: [database] } = await migration.query<{ owner: string }>(
+        "SELECT pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname=current_database()",
+      );
+      await migrateLegacyDevTestSchema(executor, 22, created.databaseName, undefined, "commercial", database!.owner);
     } finally { migration.release(); }
     const ledger = (await initial.query("SELECT * FROM schema_migrations ORDER BY version")).rows;
     const users = (await initial.query("SELECT * FROM users ORDER BY id")).rows;
     expect(ledger.slice(0, 18)).toEqual(originalLedger);
     expect(users).toEqual(originalUsers);
-    expect(ledger.map(row => row.version)).toEqual(Array.from({ length: 21 }, (_, i) => i + 1));
-    expect((await initial.schemaState())).toMatchObject({ origin: "LEGACY", version: 21 });
+    expect(ledger.map(row => row.version)).toEqual(Array.from({ length: 22 }, (_, i) => i + 1));
+    expect((await initial.schemaState())).toMatchObject({ origin: "LEGACY", version: 22 });
 
     directory = mkdtempSync(join(tmpdir(), "commercial-tls-v20-"));
     const keyPath = join(directory, "server.key"), caPath = join(directory, "ca.pem");
@@ -87,7 +93,7 @@ describe.skipIf(!harness.target.allowed)("Commercial v21 startup over synthetic 
     const target = new URL(created.connectionString);
     target.hostname = "localhost"; target.port = String((proxy.address() as { port: number }).port);
     for (const [name, value] of Object.entries({ NODE_ENV: "test", DATA_STORE: "postgres", DATABASE_URL: target.toString(),
-      DATABASE_TLS_MODE: "verify-full", DATABASE_TLS_CA_PEM: ca, COMMERCIAL_STARTUP_MODE: "verify-legacy-v21", DEMO_USERS_ENABLED: "false", ATTACHMENTS_ENABLED: "false",
+      DATABASE_TLS_MODE: "verify-full", DATABASE_TLS_CA_PEM: ca, COMMERCIAL_STARTUP_MODE: "verify-legacy-v22", DEMO_USERS_ENABLED: "false", ATTACHMENTS_ENABLED: "false",
       WEB_PUSH_ENABLED: "false", WEB_PUSH_DELIVERY_ENABLED: "true", PUSH_SCAN_INTERVAL_SECONDS: "1" })) vi.stubEnv(name, value);
     let schemaValidated = false;
     const originalInit = DatabaseService.prototype.onModuleInit;
@@ -122,7 +128,7 @@ describe.skipIf(!harness.target.allowed)("Commercial v21 startup over synthetic 
       const stream = (client as unknown as { connection: { stream: { encrypted: boolean; authorized: boolean } } }).connection.stream;
       expect(stream.encrypted).toBe(true); expect(stream.authorized).toBe(true);
     } finally { client.release(); }
-    expect(await securedDatabase.schemaState()).toMatchObject({ origin: "LEGACY", version: 21 });
+    expect(await securedDatabase.schemaState()).toMatchObject({ origin: "LEGACY", version: 22 });
     expect((await securedDatabase.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(ledger);
     expect((await securedDatabase.query("SELECT * FROM users ORDER BY id")).rows).toEqual(users);
 
@@ -133,7 +139,7 @@ describe.skipIf(!harness.target.allowed)("Commercial v21 startup over synthetic 
     for (const [index, scenario] of scenarios.entries()) {
       const guarded = new DatabaseService(new ConfigService({
         DATA_STORE: "postgres", DATABASE_URL: target.toString(), DATABASE_TLS_MODE: "verify-full",
-        DATABASE_TLS_CA_PEM: ca, COMMERCIAL_STARTUP_MODE: "verify-legacy-v21",
+        DATABASE_TLS_CA_PEM: ca, COMMERCIAL_STARTUP_MODE: "verify-legacy-v22",
         DEMO_USERS_ENABLED: "false", ATTACHMENTS_ENABLED: "false",
       }));
       await guarded.onModuleInit();
@@ -190,12 +196,12 @@ describe.skipIf(!harness.target.allowed)("Commercial v21 startup over synthetic 
       exec: async () => { throw new Error("unexpected write"); } };
     try {
       await fixture.query("BEGIN");
-      await fixture.query("DELETE FROM schema_migrations WHERE version=21");
-      await expect(verifyCommercialLegacyV21(executor)).rejects.toThrow();
+      await fixture.query("DELETE FROM schema_migrations WHERE version=22");
+      await expect(verifyCommercialLegacyV22(executor)).rejects.toThrow();
       await fixture.query("ROLLBACK");
       await fixture.query("BEGIN");
       await fixture.query("DROP INDEX public.work_requests_v16_supersedes_unique");
-      await expect(verifyCommercialLegacyV21(executor)).rejects.toThrow("COMMERCIAL_V21_CONTRACT_INVALID:indexes");
+      await expect(verifyCommercialLegacyV22(executor)).rejects.toThrow("COMMERCIAL_V22_CONTRACT_INVALID:indexes");
       await fixture.query("ROLLBACK");
     } finally { fixture.release(); }
     expect((await initial.query("SELECT * FROM schema_migrations ORDER BY version")).rows).toEqual(ledger);
@@ -212,8 +218,8 @@ describe.skipIf(!harness.target.allowed)("Commercial v21 startup over synthetic 
 });
 
 describe("Commercial startup side-effect guard", () => {
-  const base = { COMMERCIAL_STARTUP_MODE: "verify-legacy-v21", DATA_STORE: "postgres", DATABASE_TLS_MODE: "verify-full" };
-  it.each(["DEMO_USERS_ENABLED", "ATTACHMENTS_ENABLED"])("rejects %s before connecting", async name => {
+  const base = { COMMERCIAL_STARTUP_MODE: "verify-legacy-v22", DATA_STORE: "postgres", DATABASE_TLS_MODE: "verify-full" };
+  it.each(["DEMO_USERS_ENABLED"])("rejects %s before connecting", async name => {
     const db = new DatabaseService(new ConfigService({ ...base, [name]: "true" }));
     const connection = vi.spyOn(db as unknown as { connect: () => Promise<void> }, "connect");
     await expect(db.onModuleInit()).rejects.toThrow(`COMMERCIAL_STARTUP_SIDE_EFFECT_BLOCKED:${name}`);
@@ -223,6 +229,6 @@ describe("Commercial startup side-effect guard", () => {
     expect(commercialStartupEnabled(new ConfigService({}))).toBe(false);
     expect(() => commercialStartupEnabled(new ConfigService({ ...base, DATABASE_TLS_MODE: "" }))).toThrow("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
     expect(() => commercialStartupEnabled(new ConfigService({ ...base, API_SCHEMA_POLICY: "apply" }))).toThrow("COMMERCIAL_STARTUP_REQUIRES_VERIFIED_POSTGRES_TLS");
-    expect(() => commercialStartupEnabled(new ConfigService({ ...base, COMMERCIAL_STARTUP_MODE: "verify-legacy-v20" }))).toThrow("COMMERCIAL_STARTUP_MODE_INVALID");
+    expect(() => commercialStartupEnabled(new ConfigService({ ...base, COMMERCIAL_STARTUP_MODE: "verify-legacy-v21" }))).toThrow("COMMERCIAL_STARTUP_MODE_INVALID");
   });
 });

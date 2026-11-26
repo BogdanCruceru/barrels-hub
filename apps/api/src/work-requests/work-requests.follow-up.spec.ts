@@ -20,6 +20,7 @@ import { AssignmentEligibilityRepository } from "./assignment-eligibility.reposi
 import { WorkRequestsController } from "./work-requests.controller";
 import { WorkRequestsRepository } from "./work-requests.repository";
 import { WorkRequestsService } from "./work-requests.service";
+import { TaskTimelineService } from "./task-timeline.service";
 
 const postgresUrl = process.env.BH103_V14_POSTGRES_URL;
 const harness = new PostgresTestHarness({ allowRemote: false, prefixRoot: "bh103_c2a", sourceConnectionString: postgresUrl });
@@ -119,6 +120,17 @@ describe("C2A atomic independent follow-up command", () => {
     expect(state.tasks).toHaveLength(2); expect(state.audit_events).toHaveLength(2); expect(state.outbox_events).toHaveLength(2);
     const notification = (state.manager_notifications as { payload: { readAtByUserId: Record<string, string> } }[])[0]!;
     expect(notification.payload.readAtByUserId[f.actor.userId]).toBe(result.predecessor.updatedAt);
+  });
+  it("displays a follow-up link only to readers of that child, with no identifying hint in other projections", async () => {
+    const f=await seed();
+    await database.query("UPDATE work_requests SET reporter_id=$2,payload=jsonb_set(payload,'{reporterId}',to_jsonb($2::uuid)) WHERE id=$1",[f.request.id,f.actor.userId]);
+    const result=await service().createTaskFollowUp(f.task.id,{...f.input,assigneeId:f.otherId},f.actor);
+    const api=new TaskTimelineService(database,new ConfigService({TASK_CONVERSATION_ENABLED:"true"}));
+    const managerPage=await api.read(f.task.id,f.actor,true);
+    expect(managerPage.entries).toMatchObject([{kind:"FOLLOW_UP_CREATED",followUpTaskId:result.task.id}]);
+    const parentAssignee:AuthPrincipal={...f.actor,userId:f.task.assigneeId,roles:["STAFF"]};
+    await expect(api.read(result.task.id,parentAssignee,true)).rejects.toMatchObject({status:404});
+    for(const full of [false,true])expect((await api.read(f.task.id,parentAssignee,full)).entries).toEqual([]);
   });
   it("replays matching requests once, including concurrent retries, and conflicts on changed payload", async () => {
     const f = await seed();

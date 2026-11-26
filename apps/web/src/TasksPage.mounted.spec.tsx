@@ -2,12 +2,14 @@
 
 import type {
   AttachmentDto,
+  AttentionOverviewDto,
   AuthPrincipal,
   TaskDto,
   TaskFilterCatalogDto,
   TaskResumePlanDto,
 } from "@barrels/contracts";
 import { createElement } from "react";
+import { taskStatuses } from "@barrels/contracts";
 import { MemoryRouter, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "./api";
@@ -27,7 +29,7 @@ import {
 } from "./test/mounted-react";
 
 const apiMocks = vi.hoisted(() => ({
-  getAttentionOverview: vi.fn(),
+  getAttentionOverview: vi.fn<() => Promise<AttentionOverviewDto>>(),
   getTaskFollowUpOptions: vi.fn(),
   getTaskConversation: vi.fn(),
   getTaskFilterOptions: vi.fn(),
@@ -61,10 +63,11 @@ const apiMocks = vi.hoisted(() => ({
 vi.mock("./reassignment-recovery-store", () => import("./reassignment-recovery-store.test-fixture"));
 vi.mock("./api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./api")>()),
+  getAttentionOverview: apiMocks.getAttentionOverview,
   checkReleaseCompatibility: async () => true,
   getReleaseCompatibility: () => "ready",
+  supportsTaskTimeline: () => false,
   subscribeReleaseCompatibility: () => () => {},
-  getAttentionOverview: apiMocks.getAttentionOverview,
   getTaskFollowUpOptions: apiMocks.getTaskFollowUpOptions,
   getTaskConversation: apiMocks.getTaskConversation,
   getTaskFilterOptions: apiMocks.getTaskFilterOptions,
@@ -321,12 +324,14 @@ describe("TasksPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal, token: "test-token" });
     for (const mock of Object.values(apiMocks)) mock.mockReset();
     apiMocks.reconcileTaskReassignment.mockImplementation((_token, _taskId, input) => Promise.resolve({operationId:input.operationId,state:"ABORTED"}));
-    apiMocks.getAttentionOverview.mockResolvedValue({ taskActions: [], tasks: [], entries: [], actionCount: 0, unreadInformationCount: 0 });
     apiMocks.getMe.mockResolvedValue(principal);
     apiMocks.getTaskFollowUpOptions.mockResolvedValue({ canCreateFollowUp: false, responsibleDivisions: [] });
     apiMocks.getTaskConversation.mockRejectedValue(new ApiError("Conversation unavailable", 404));
     apiMocks.getTaskFilterOptions.mockResolvedValue({ locations: [], divisions: [] });
     apiMocks.listTaskApprovals.mockResolvedValue([]);
+    apiMocks.getAttentionOverview.mockResolvedValue({
+      tasks: [], taskActions: [], entries: [], actionCount: 0, unreadInformationCount: 0,
+    });
     apiMocks.getTaskApprovalOptions.mockResolvedValue([]);
     apiMocks.getTaskResponsibleDivisionOptions.mockImplementation(
       (_token: string, currentTaskId: string) =>
@@ -396,12 +401,6 @@ describe("TasksPage mounted attachment integration", () => {
     saveStoredAuthSession(localStorage, { principal: currentPrincipal, token: "test-token" });
     apiMocks.getMe.mockResolvedValue(currentPrincipal);
     apiMocks.listTasks.mockResolvedValue(currentTasks);
-    // Filtering fixtures use an explicit synthetic priority projection.
-    const priorityOrder = [...currentTasks].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    apiMocks.getAttentionOverview.mockResolvedValue({
-      taskActions: [], tasks: priorityOrder.map((item, index) => ({ task: item, priority: index + 1, reasons: [], actions: [], managerial: false, workloadReasons: [], justificationActions: [] })),
-      entries: [], actionCount: 0, unreadInformationCount: 0,
-    });
     const mounted = await mountReact(
       createElement(
         MemoryRouter,
@@ -425,16 +424,63 @@ describe("TasksPage mounted attachment integration", () => {
     return taskCard(mounted.container, currentTaskId);
   }
 
+  async function returnToTaskList(mounted: MountedReact) {
+    await dispatchClick(exactButton(mounted.container, "Înapoi la listă"));
+    await flushReact();
+    expect(mounted.container.querySelector(".focused-task")).toBeNull();
+  }
+
   it.each(["EXECUTIVE_MANAGER", "DIVISION_MANAGER", "LOCATION_MANAGER", "DEPARTMENT_MANAGER"] as const)("shows the existing resolved review actions for %s without BLOCKED controls", async role => {
     const viewer: AuthPrincipal = { ...principal, roles: [role] };
     const resolved: TaskDto = { ...task, assigneeId: "another-executor", status: "RESOLVED", resolutionNotes: "Rezolvare originală" };
+    apiMocks.getTaskConversation.mockResolvedValue({ messages: [], nextBefore: null, unreadCount: 0 });
     const mounted = await mountTasks(viewer, [resolved], `/tasks?taskId=${taskId}`);
     expect(exactButton(mounted.container, "Confirmă și închide").disabled).toBe(false);
     expect(exactButton(mounted.container, "Solicită corectare").disabled).toBe(false);
-    expect(exactButton(mounted.container, "Deschide conversația").disabled).toBe(false);
+    const actions = mounted.container.querySelector(".resolution-correction-actions");
+    expect([...actions!.querySelectorAll("button")].map(button => button.textContent)).toEqual(["Confirmă și închide", "Solicită corectare"]);
+    expect(mounted.container.querySelector(".verification-panel")?.textContent).not.toContain("Deschide conversația");
+    expect(mounted.container.querySelector('section[aria-label="Conversație"] button[aria-haspopup="dialog"]')).not.toBeNull();
+    expect(mounted.container.querySelector(".resolution-note strong")?.textContent).toBe(resolved.resolutionNotes);
     expect(mounted.container.querySelector(".verification-panel textarea")).toBeNull();
     expect(mounted.container.querySelector('[aria-label="Clarificare managerială"]')).toBeNull();
     expect(mounted.container.textContent).not.toContain("Trimite clarificarea");
+  });
+
+  it.each(taskStatuses)("displays the same title and description only once for %s", async status => {
+    const item = { ...task, status, title: "Verifică presiunea", description: "  Verifică\n\tpresiunea  " };
+    const mounted = await mountTasks(principal, [item], `/tasks?taskId=${item.id}`);
+    expect(mounted.container.querySelector(".task-card h2")?.textContent).toBe(item.title);
+    expect(mounted.container.querySelector(".task-detail-description")).toBeNull();
+  });
+
+  it.each(["Verifică Presiunea", "Verifica presiunea", "Verifică presiunea.", "Verifică presiunea\n" + "detalii ".repeat(80)])(
+    "preserves the original text of a distinct task description", async description => {
+      const item = { ...task, title: "Verifică presiunea", description };
+      const mounted = await mountTasks(principal, [item], `/tasks?taskId=${item.id}`);
+      expect(mounted.container.querySelector(".task-detail-description")?.textContent).toBe(description);
+    },
+  );
+
+  it("returns from the conversation to the same Task on browser Back", async () => {
+    // jsdom does not resolve the Ant textarea's CSS variables for autosizing.
+    const computed = window.getComputedStyle.bind(window);
+    const metrics = document.createElement("textarea").style;
+    metrics.cssText = "box-sizing: border-box; padding: 4px; border: 1px solid; line-height: 20px";
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element, pseudo) =>
+      element instanceof HTMLTextAreaElement ? metrics : computed(element, pseudo));
+    apiMocks.getTaskConversation.mockResolvedValue({ messages: [], nextBefore: null, unreadCount: 0 });
+    const search = `?sort=oldest&taskId=${taskId}`;
+    const mounted = await mountTasks(principal, [task], "/tasks" + search, true);
+    await dispatchClick(mounted.container.querySelector(".task-conversation-preview")!);
+    const address = mounted.container.querySelector('[data-testid="filter-url"]')!;
+    expect(address.textContent).toContain("conversation=1");
+    expect(document.querySelector(".task-conversation-modal [role], .task-conversation-modal textarea")).not.toBeNull();
+    await dispatchClick(exactButton(mounted.container, "Test Back"));
+    await flushReact();
+    expect(address.textContent).toBe(search);
+    expect(mounted.container.querySelector(".task-conversation-preview")).not.toBeNull();
+    expect(apiMocks.getTaskConversation.mock.lastCall?.slice(0, 4)).toEqual(["test-token", taskId, false, undefined]);
   });
 
   it("shows deadline and assignee on closed cards without expanding secondary details", async () => {
@@ -553,6 +599,15 @@ describe("TasksPage mounted attachment integration", () => {
     const third: TaskDto = { ...task, id: "third", code: "BT-THIRD", title: "Approved action", fulfillmentApprovalId: "approval",
       status: "ASSIGNED", acknowledgedAt: undefined, dueAt: undefined, createdAt: "2026-08-25T00:00:00Z" };
     const rows = [third, second, task];
+    beforeEach(() => {
+      const priorities: AttentionOverviewDto["tasks"] = [second, third, task].map((row, index) => ({
+        task: row, priority: index === 0 ? 1 : index === 1 ? 2 : 4,
+        reasons: [], actions: [], managerial: false, workloadReasons: [], justificationActions: [],
+      }));
+      apiMocks.getAttentionOverview.mockResolvedValue({
+        tasks: priorities, taskActions: [], entries: [], actionCount: 0, unreadInformationCount: 0,
+      });
+    });
     const ids = (page: MountedReact) => [...page.container.querySelectorAll(".task-card")].map(card => card.id.replace("task-", ""));
     const field = (page: MountedReact, label: string) => [...page.container.querySelectorAll(".task-filters label")]
       .find(node => node.firstChild?.textContent === label)!.querySelector<HTMLInputElement | HTMLSelectElement>("input,select")!;
@@ -599,7 +654,7 @@ describe("TasksPage mounted attachment integration", () => {
         expect(page.container.querySelector('[role="alert"]')).toBeNull();
         expect(page.container.querySelector(".task-filter-panel")?.textContent).toContain("Synthetic operations");
         await dispatchClick(exactButton(page.container, "Resetează filtrele"));
-        expect(ids(page)).toEqual(["third", "second", task.id]);
+        expect(ids(page)).toEqual(["second", "third", task.id]);
       },
     );
 
@@ -641,12 +696,12 @@ describe("TasksPage mounted attachment integration", () => {
       stale.resolve(catalog); await flushReact();
       expect(page.container.querySelector(".task-filter-panel")?.textContent).not.toContain("Synthetic corner");
       expect(page.container.querySelector(".task-filter-panel")?.textContent).toContain("Nava");
-      expect(ids(page)).toEqual(["third", "second", task.id]);
+      expect(ids(page)).toEqual(["second", "third", task.id]);
     });
 
     it("shows all authorized tasks by default without directory/detail fetches and searches public text locally", async () => {
       const page = await mountTasks(principal, rows);
-      expect(ids(page)).toEqual(["third", "second", task.id]);
+      expect(ids(page)).toEqual(["second", "third", task.id]);
       await changeValue(field(page, "Căutare"), "USA BLOCATA");
       expect(ids(page)).toEqual(["second"]);
       expect(apiMocks.listTasks).toHaveBeenCalledTimes(1);
@@ -694,8 +749,10 @@ describe("TasksPage mounted attachment integration", () => {
       await changeValue(field(page, "Sortare"), "oldest");
       await changeValue(field(page, "Căutare"), "Approved");
       await dispatchClick(exactButton(page.container, "Resetează filtrele"));
-      expect(ids(page)).toEqual(["third", "second", task.id]);
+      expect(ids(page)).toEqual(["second", "third", task.id]);
       expect(field(page, "Sortare").value).toBe("attention");
+      await changeValue(field(page, "Sortare"), "newest");
+      expect(ids(page)).toEqual(["third", "second", task.id]);
       expect(field(page, "Căutare").value).toBe("");
       expect(exactButton(page.container, "Filtre")).toBeDefined();
     });
@@ -1018,6 +1075,7 @@ describe("TasksPage mounted attachment integration", () => {
       ...principal, roles: ["DIVISION_MANAGER"], locationIds: [locationId, secondTask.locationId],
     }, [task, secondTask]);
     await openMountedTask(mounted);
+    await returnToTaskList(mounted);
     const secondCard = await openMountedTask(mounted, secondTask.id);
     const secondForm = actionForm(secondCard, "Reatribuie taskul");
     second.resolve([{ userId: principal.userId, displayName: "Current B" }]);
@@ -1030,6 +1088,7 @@ describe("TasksPage mounted attachment integration", () => {
     expect(apiMocks.listAssignmentEligibleAssignees).toHaveBeenNthCalledWith(
       2, "test-token", secondTask.locationId, technicalId,
     );
+    await returnToTaskList(mounted);
     const firstForm = actionForm(await openMountedTask(mounted), "Reatribuie taskul");
     expect(firstForm.querySelector("select")?.value).toBe("");
     expect(firstForm.textContent).not.toContain("Current B");
@@ -1182,7 +1241,10 @@ describe("TasksPage mounted attachment integration", () => {
 
     expect(openedCard.classList.contains("focused-task")).toBe(true);
     expect(photoButton(openedCard).textContent).toBe("Fotografii (0)");
-    expect(taskCard(mounted.container).classList.contains("focused-task")).toBe(false);
+    expect([...mounted.container.querySelectorAll(".task-card")]).toEqual([openedCard]);
+    await returnToTaskList(mounted);
+    expect(mounted.container.querySelectorAll(".task-card")).toHaveLength(2);
+    expect(mounted.container.textContent).not.toContain("Fotografii");
     expect(taskCard(mounted.container).textContent).not.toContain("Fotografii");
     expect(exactButton(taskCard(mounted.container), "Deschide taskul")).toBeInstanceOf(
       HTMLButtonElement,
@@ -1205,7 +1267,7 @@ describe("TasksPage mounted attachment integration", () => {
     expect(taskCard(mounted.container, secondTask.id).classList.contains("focused-task")).toBe(true);
     expect(document.activeElement).toBe(taskCard(mounted.container, secondTask.id));
     expect(taskCard(mounted.container, secondTask.id).textContent).toContain(secondTask.description);
-    expect(taskCard(mounted.container).classList.contains("focused-task")).toBe(false);
+    expect([...mounted.container.querySelectorAll(".task-card")]).toEqual([taskCard(mounted.container, secondTask.id)]);
   });
 
   it("focuses each explicit task selection, including returning to a previously opened task", async () => {
@@ -1213,10 +1275,13 @@ describe("TasksPage mounted attachment integration", () => {
     const mounted = await mountTasks(principal, [task, secondTask]);
     const firstCard = await openMountedTask(mounted);
     expect(document.activeElement).toBe(firstCard);
+    await returnToTaskList(mounted);
     const secondCard = await openMountedTask(mounted, secondTask.id);
     expect(document.activeElement).toBe(secondCard);
-    await openMountedTask(mounted);
-    expect(document.activeElement).toBe(firstCard);
+    await returnToTaskList(mounted);
+    const reopened = await openMountedTask(mounted);
+    expect(reopened.id).toBe(firstCard.id);
+    expect(document.activeElement).toBe(reopened);
   });
 
   it.each(["ASSIGNED", "IN_PROGRESS", "BLOCKED"] as const)("explicit takeover makes the current %s assignment approval-eligible", async status => {
@@ -1827,9 +1892,8 @@ describe("TasksPage mounted attachment integration", () => {
     }
     await recover();
     apiMocks.getTaskResumePlan.mockResolvedValue({ canDecide: false, state: "NONE" });
-    await dispatchClick(exactButton(taskCard(mounted.container, taskB.id), "Deschide taskul"));
-    await flushReact();
-    const bCard = taskCard(mounted.container, taskB.id);
+    await returnToTaskList(mounted);
+    const bCard = await openMountedTask(mounted, taskB.id);
     const bPanel = bCard.querySelector(".task-approvals");
     if (phase === "list") oldList.resolve([resumedTask]); else oldPlan.resolve(plan);
     await flushReact();

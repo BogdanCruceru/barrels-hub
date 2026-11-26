@@ -1,6 +1,7 @@
 import type { AttachmentDto, TaskBlockageEpisodeDto } from "@barrels/contracts";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import {
+  ApiError,
   getTaskSourceReportAttachmentDownload,
   listRequestAttachments,
   listTaskAttachments,
@@ -88,6 +89,7 @@ export function AttachmentPanel({
   >([]);
   const [sourceReportAttachments, setSourceReportAttachments] = useState<AttachmentDto[]>([]);
   const [sourceReportError, setSourceReportError] = useState(false);
+  const [sourceDenied,setSourceDenied]=useState(false);
   const [sourceReportLoaded, setSourceReportLoaded] = useState(false);
   const [sourceReportLoading, setSourceReportLoading] = useState(false);
   const [online, setOnline] = useState(() =>
@@ -174,6 +176,7 @@ export function AttachmentPanel({
         setLoading(false);
       },
       onError(caught) {
+        setAttachments([]);
         if (!disableAttachmentFeatureIfUnavailable(caught)) {
           setError(true);
         }
@@ -210,6 +213,8 @@ export function AttachmentPanel({
         setSourceReportLoading(false);
       },
       onError(caught) {
+        setSourceReportAttachments([]);
+        setSourceDenied(caught instanceof ApiError && [403,404].includes(caught.status));
         if (!disableAttachmentFeatureIfUnavailable(caught)) setSourceReportError(true);
       },
       onStart() {
@@ -217,7 +222,7 @@ export function AttachmentPanel({
         setSourceReportError(false);
       },
       onSuccess(next) {
-        setSourceReportAttachments(next);
+        setSourceDenied(false);setSourceReportAttachments(next);
         markAttachmentFeatureAvailable();
       },
       request: () => listTaskSourceReportAttachments(token, targetId),
@@ -373,6 +378,13 @@ export function AttachmentPanel({
     autoRefreshController.syncPolling();
   }, [autoRefreshController, pollingLifecycleKey]);
 
+  const chatPhotos=attachments.filter(photo=>photo.role==="CONVERSATION");
+  const operationalPhotos=attachments.filter(photo=>photo.role!=="CONVERSATION");
+  useEffect(()=>{
+    const refresh=(event:Event)=>{if(targetType==="task" && (event as CustomEvent).detail===targetId) void load();};
+    window.addEventListener("barrels:task-photos-changed",refresh);
+    return ()=>window.removeEventListener("barrels:task-photos-changed",refresh);
+  },[targetType,targetId,load]);
   const taskAttachmentGroups =
     targetType === "task" ? groupTaskAttachmentsByCategory(attachments) : [];
   const taskProgressAttachments =
@@ -404,7 +416,7 @@ export function AttachmentPanel({
           allowNewSelection={allowTaskBlockageUpload}
           attachmentPurpose="BLOCKAGE_EVIDENCE"
           attachmentRole="PROGRESS"
-          attachments={attachments}
+          attachments={operationalPhotos}
           concurrencyCoordinator={taskUploadCoordinator}
           contextualAttachments={episode.attachments}
           key={`task-blockage:${episode.id}`}
@@ -451,16 +463,16 @@ export function AttachmentPanel({
   }
 
   const sourceReportAvailable = !allowTaskSourceReportRead ||
-    (sourceReportLoaded && !sourceReportLoading && !sourceReportError);
+    (sourceReportLoaded && !sourceReportLoading && (!sourceReportError || sourceDenied));
   const photoCountUnavailable = availability === "disabled" || error ||
-    (allowTaskSourceReportRead && sourceReportError);
+    (allowTaskSourceReportRead && sourceReportError && !sourceDenied);
   const photoCount = availability === "enabled" && loaded && !loading && !error && sourceReportAvailable
     ? new Set([...attachments, ...(allowTaskSourceReportRead ? sourceReportAttachments : [])]
       .filter(photo => photo.status === "AVAILABLE" &&
         (photo.normalizedMimeType === "image/jpeg" || photo.normalizedMimeType === "image/png"))
       .map(photo => photo.id)).size
-    : photoCountUnavailable ? 0 : undefined;
-  const photoLabel = photoCount === undefined ? taskPhotoLabel : `${taskPhotoLabel} (${photoCount})`;
+    : undefined;
+  const photoLabel = availability === "disabled" ? taskPhotoLabel + " (0)" : photoCountUnavailable ? taskPhotoLabel + " (număr indisponibil)" : photoCount === undefined ? taskPhotoLabel : `${taskPhotoLabel} (${photoCount})`;
 
   return (
     <section className="attachment-panel">
@@ -592,7 +604,7 @@ export function AttachmentPanel({
             <AttachmentUploader
               allowNewSelection={allowTaskProgressUpload}
               attachmentRole="PROGRESS"
-              attachments={attachments}
+              attachments={operationalPhotos}
               concurrencyCoordinator={taskUploadCoordinator}
               contextualAttachments={taskProgressAttachments}
               key="task-progress"
@@ -639,7 +651,7 @@ export function AttachmentPanel({
             <AttachmentUploader
               allowNewSelection={allowTaskResolutionUpload}
               attachmentRole="RESOLUTION"
-              attachments={attachments}
+              attachments={operationalPhotos}
               concurrencyCoordinator={taskUploadCoordinator}
               contextualAttachments={taskResolutionAttachments}
               key="task-resolution"
@@ -653,6 +665,8 @@ export function AttachmentPanel({
               visible={availability === "enabled" && loaded}
             />
           ) : null}
+          {targetType==="task" && chatPhotos.length>0 && <section className="attachment-role-group"><h4>Fotografii din conversație</h4>
+            <AttachmentGallery attachments={chatPhotos} token={token} /></section>}
           {pollingExpired ? (
             <div className="attachment-polling-stopped" role="status">
               <span>Actualizarea automată s-a oprit.</span>
